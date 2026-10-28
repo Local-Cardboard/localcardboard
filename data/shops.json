@@ -33,6 +33,21 @@
         "name": "Pauper Night",
         "feeCents": 0,
         "note": "Promo packs for players"
+      },
+      {
+        "day": "wed",
+        "startsAt": "17:30",
+        "format": "commander",
+        "name": "Commander Night",
+        "feeCents": 0,
+        "note": "Start time approximate (5:30–6pm); casual pods for all power levels"
+      },
+      {
+        "day": "fri",
+        "startsAt": "18:00",
+        "format": "commander",
+        "name": "Commander Pods",
+        "note": "Start time approximate"
       }
     ],
     "scheduleCheckedOn": "2026-10-28"
