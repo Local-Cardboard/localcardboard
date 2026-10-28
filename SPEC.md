@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Status** | Agreed with Ronny on Oct 27, 2026. Not yet built. |
+| **Status** | Agreed with Ronny on Oct 27, 2026. Built on this branch. |
 | **Branch** | `m0-scaffold` (this file is its first commit) |
 | **Source** | Grilling session of Oct 27, 2026, based on [`docs/architecture.md`](docs/architecture.md) |
 | **Containers touched** | Web app, database, CI. The import jobs get stub entry points only. |
@@ -63,7 +63,7 @@ test/
 .nvmrc                       # 24
 drizzle.config.ts
 eslint.config.mjs
-.prettierrc / .prettierignore
+.prettierrc.json / .prettierignore
 next.config.ts
 tsconfig.json
 vitest.config.ts
@@ -81,7 +81,8 @@ Pin exact versions in `package.json`, with no `^` or `~`. Commit `package-lock.j
 - `drizzle-orm` and `drizzle-kit` at exactly `1.0.0-rc.5`
 - `postgres` (postgres.js) 3.x, `zod` 4.x, `vitest` 5.x, `prettier` 3.x
 - `@electric-sql/pglite` and `@electric-sql/pglite-postgis` as devDependencies only. Never import them from `src/`.
-- `eslint`: the newest major that installs cleanly next to `eslint-config-next` without `--legacy-peer-deps`, `overrides` or peer warnings. ESLint 10 gave peer warnings in a dry run on Oct 27 (vercel/next.js#99628). If it still does, use ESLint 9 and note why in the PR.
+- `eslint` 10. It installs with three "overriding peer dependency" warnings, because `eslint-plugin-react`, `eslint-plugin-import` and `eslint-plugin-jsx-a11y` haven't widened their peer ranges yet (vercel/next.js#99628). Next.js 16.4 supports ESLint 10, and a probe confirmed the React hooks, Next.js, accessibility and TypeScript rules all fire. ESLint 9 was the planned fallback, but npm now marks it unsupported, so it was rejected. Needs no `--legacy-peer-deps` or `overrides`.
+- Install scripts: `esbuild` and `unrs-resolver` work without their postinstall scripts, so `package.json` `allowScripts` records both as denied, and no dependency runs an install script.
 - `"engines": { "node": ">=24 <25" }` and `.nvmrc` containing `24`
 
 ### `package.json` scripts
@@ -91,7 +92,7 @@ Pin exact versions in `package.json`, with no `^` or `~`. Commit `package-lock.j
 | `dev` | `next dev` |
 | `build` | `next build`. Must not need `DATABASE_URL`. |
 | `start` | `next start` |
-| `lint` | `eslint .` and `prettier --check .` (ESLint CLI directly; `next lint` no longer exists) |
+| `lint` | `eslint . --max-warnings 0` and `prettier --check .` (ESLint CLI directly; `next lint` no longer exists). Markdown is left out of Prettier so doc diffs show only real changes. |
 | `format` | `prettier --write .` |
 | `typecheck` | `tsc --noEmit` |
 | `test` | `vitest run` |
@@ -152,7 +153,7 @@ One file, `.github/workflows/ci.yml`, with **one job**. The old attempt at this 
 
 ### Documentation changes
 
-- **CLAUDE.md:** replace the Commands section with the real commands and what each needs (for example, `db:migrate` needs `DATABASE_URL`, and local tests use PGlite automatically). Change nothing else.
+- **CLAUDE.md:** replace the Commands section with the real commands and what each needs (for example, `db:migrate` needs `DATABASE_URL`, and local tests use PGlite automatically). Add one line under Conventions: read library and framework docs through the Context7 tools, and use web search only for what Context7 doesn't cover (requested by Ronny on Oct 27, 2026). Change nothing else.
 - **README.md:** one short paragraph saying what Local Cardboard is, plus links to CLAUDE.md and `docs/architecture.md`.
 - **docs/architecture.md §8:** add these rows, dated Oct 27, 2026, all with status Accepted:
 

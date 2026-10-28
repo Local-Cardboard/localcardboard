@@ -1,6 +1,6 @@
 # Local Cardboard
 
-Shows Magic players which local game shops have a card in stock, then sends them to the shop. Pilot: Tulsa. The repo holds docs only; no code yet.
+Shows Magic players which local game shops have a card in stock, then sends them to the shop. Pilot: Tulsa.
 
 Read `docs/architecture.md` before any design or data-model work. It holds the decisions, the trade-offs, and the open questions. Do not re-decide anything listed in its decision log without asking.
 
@@ -13,18 +13,20 @@ Read `docs/architecture.md` before any design or data-model work. It holds the d
 
 ## Commands
 
-The repo is empty. The first milestone scaffolds the project and replaces this section with the real commands.
+Run with `npm run <name>`. Node 24 (`.nvmrc`); install with `npm ci`.
 
-Use these `package.json` script names, run with `npm run <name>`:
+- `dev`: local dev server. Needs no database.
+- `build`: production build (runs in GitHub Actions, not on the server). Needs no database.
+- `test`: Vitest. Database tests use real Postgres when `DATABASE_URL` is set (CI) and an in-process PGlite with PostGIS and `pg_trgm` otherwise (this machine). CI is the source of truth; gate postgres.js-only tests (e.g. `COPY`) on `hasRealPostgres` from `test/db.ts`.
+- `lint`: ESLint (no warnings allowed), then `prettier --check`. `format` rewrites with Prettier. Markdown is not Prettier-formatted.
+- `typecheck`: `tsc --noEmit`
+- `db:generate`: Drizzle migration from `src/db/schema.ts` into `drizzle/`. Extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
+- `db:migrate`: apply migrations. Needs `DATABASE_URL`.
+- `import:scryfall`, `import:prices`, `import:stock`: nightly import jobs (stubs until their milestones; they exit 1).
 
-- `dev`: local dev server
-- `build`: production build (runs in GitHub Actions, not on the server)
-- `test`: unit and integration tests
-- `lint`, `typecheck`: must pass before any PR
-- `db:generate`, `db:migrate`: Drizzle migrations
-- `import:scryfall`, `import:prices`, `import:stock`: nightly import jobs
+Settings come from environment variables; `.env.example` lists them. Dependency versions are pinned exactly.
 
-Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`.
+Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI runs on ready (non-draft) PRs and pushes to `main`: lint, typecheck, migrate, test and build against Postgres 18 + PostGIS 3.6 in one job. Push work in progress without a PR, or as a draft, so it costs no CI minutes.
 
 ## Workflow
 
@@ -32,6 +34,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
 - Prefer small diffs. If a change touches more than one container (web, database, imports), say so up front.
 - GitHub Actions runs tests, builds and deploys. Do not run production builds on the server.
+- Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month.
 - Update `docs/architecture.md` in the same PR whenever a decision changes.
 
 ## Hard rules
@@ -49,6 +52,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`.
 - Plain SQL-shaped queries through Drizzle; no Prisma.
 - Keep Postgres closed to the internet; the app and imports connect locally.
 - Commands for the server are bash.
+- Read library and framework docs through the Context7 tools; use web search only for what Context7 doesn't cover.
 
 ## Agent skills
 

@@ -1,1 +1,6 @@
-# localcardboard
+# Local Cardboard
+
+Local Cardboard shows Magic: The Gathering players which local game shops have a card in stock, then sends them to the shop to buy it. The pilot covers Tulsa. Card data comes from Scryfall, prices from MTGJSON, and stock only through routes each shop agrees to.
+
+- [`CLAUDE.md`](CLAUDE.md): stack, commands, workflow and hard rules
+- [`docs/architecture.md`](docs/architecture.md): architecture, decisions and open questions
