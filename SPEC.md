@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Status** | Agreed with Ronny on Oct 28, 2026, including the four follow-up details. Waiting for his read before the build starts. |
+| **Status** | Agreed with Ronny on Oct 28, 2026, including the four follow-up details and the three guards against Scryfall changes. Waiting for his read before the build starts. |
 | **Branch** | `m2-scryfall` (this file is its first commit) |
 | **Issue** | [#9](https://github.com/healingpro/localcardboard/issues/9). The PR body says `Closes #9`. |
 | **Source** | Grilling session of Oct 28, 2026, based on [`docs/architecture.md`](docs/architecture.md), issue #9, and Scryfall's API docs and changelog (bulk data, cards, images, manifest, syntax, card symbols, sets; changelog up to Oct 14, 2026) |
@@ -54,6 +54,14 @@ All agreed on Oct 28, 2026.
 
 **Why daily, when Scryfall says weekly is enough:** Scryfall's note is about gameplay data (names, rules text), which rarely changes. We need two things that change often. New printings arrive every week or two (Secret Lairs, promos, Commander decks, preview season), and a shop's newest stock can't match until its printing is in the catalogue. TCGplayer IDs also often reach Scryfall days after the printing itself. A quiet night costs one 76 MB download and about a minute of work. Ronny confirmed daily. M6 sets the schedule.
 
+**Guarding against Scryfall changes**, agreed after the follow-up details:
+
+| G | Area | Decision |
+| --- | --- | --- |
+| 1 | Hearing about changes early | A **daily scheduled Claude task, running on Haiku**, reads Scryfall's blog feed (`scryfall.com/blog/feed`, Atom, all posts). For each new **API & Data** post without an issue already, it opens a GitHub issue labelled `needs-triage`. The issue has the post link, a summary, any deadline, the parts of our code it likely affects and what we'd change. Errata and other posts are ignored, since card text changes arrive through the daily import. The task isn't code in the repo; Claude creates it during the M2 build. Notice can be short: 19 days for JSONL, 3 weeks for the `/cards` removal, none for the User-Agent rule. A GitHub Actions schedule was rejected (CI cost rule), and so were a feed-to-email service (every post, no triage) and a check inside the nightly job (no alert channel until M7). **Rule:** every outside data source we depend on gets a watcher like this in the milestone that adds it: MTGJSON in M3, each shop system's API in the milestone that builds its importer. |
+| 2 | Failing loudly on shape changes | Every card line is checked (zod) for the fields we rely on: `id`, `name`, `set`, `collector_number`, `lang`, `released_at`, `finishes`, `games`, `digital`, `tcgplayer_id`, `tcgplayer_etched_id`, and `oracle_id` except on `reversible_card`. Each must be present and of the right kind. New fields are fine and stay in `data`. **1–10 failing cards** are skipped and listed (ID and problem) in the run's `counts`; the rest applies. **More than 10** means the format changed: nothing changes, and the error names the field. The bulk-file listing, set list and symbol list are checked the same way, and any problem there fails the run outright (e.g. "`jsonl_download_uri` missing"). |
+| 3 | Being told a run failed | Alerts stay in M7 (#14). The first one to build: **"no successful Scryfall import in the last 48 hours"**. It catches failed runs and runs that never happened, and ignores a single bad night that fixes itself. Prices and stock get the same kind of check with their own time limits. |
+
 ## What gets built
 
 ### Files
@@ -65,6 +73,7 @@ src/imports/scryfall.ts             # npm run import:scryfall [--force] [--allow
 src/lib/scryfall/client.ts          # fetch with our headers, retries, Retry-After
 src/lib/scryfall/cards.ts           # one JSONL line → a card_printing row (filter, strip, pick columns)
 src/lib/scryfall/sets.ts            # set and symbol objects → rows
+src/lib/scryfall/shapes.ts          # zod shapes for the fields we rely on (cards, bulk listing, sets, symbols)
 src/lib/version.ts                  # app version from package.json, used in the User-Agent
 drizzle/<timestamp>_scryfall/       # generated migration
 test/fixtures/scryfall/             # sample default-cards.jsonl (~20 real cards), sets.json, symbology.json
@@ -144,7 +153,7 @@ Indexes: `tcgplayer_id`, `tcgplayer_etched_id`, `(set_code, collector_number)`, 
 3. Otherwise download `jsonl_download_uri` to a temp file and check its size against `compressed_size`. Retry the download on mismatch.
 4. In one transaction:
    - Load sets and symbols into staging tables.
-   - Stream the file: gunzip → one line at a time → parse → skip digital-only → drop `prices` and `purchase_uris` → `COPY` into a card staging table. A line that fails to parse fails the run.
+   - Stream the file: gunzip → one line at a time → parse → check its shape (G2) → skip digital-only → drop `prices` and `purchase_uris` → `COPY` into a card staging table. A line that isn't valid JSON, or fails the shape check, counts as a bad card. 1–10 bad cards are skipped and listed; more than 10 fail the run.
    - For each of the three tables: insert new rows; update rows whose `data` differs (`IS DISTINCT FROM`); set `missing_since` on rows not in staging; clear it on rows that came back. If the card file was skipped, `card_printing` is left alone.
    - Apply the brake (more than 1% and at least 5 rows marked missing in one table → roll back and fail), unless `--allow-missing` is set.
    - Write the `import_run` row.
@@ -159,13 +168,15 @@ It needs `DATABASE_URL`, like the other import jobs. Running it nightly is M6's 
 - printings without a TCGplayer ID
 - lines that failed to parse
 - sets and symbols fetched
+- cards failing the shape check, with the reason for each
+- printings whose set isn't in the set list
 - peak memory
 
 ### Tests
 
 All run on PGlite here and real Postgres in CI. The `COPY` step runs only on real Postgres (`hasRealPostgres`). On PGlite the staging table is filled with plain inserts, and the same merge SQL is tested.
 
-1. **Card rows** (no database): from the sample file, a double-faced card, a split card, a `reversible_card` (null `oracle_id`), a token, an etched foil with its own TCGplayer ID, a Japanese-only printing and a card without a TCGplayer ID all become the expected rows. A digital-only card is skipped. `prices` and `purchase_uris` are gone from `data`.
+1. **Card rows** (no database): from the sample file, a double-faced card, a split card, a `reversible_card` (null `oracle_id`), a token, an etched foil with its own TCGplayer ID, a Japanese-only printing and a card without a TCGplayer ID all become the expected rows. A digital-only card is skipped. `prices` and `purchase_uris` are gone from `data`. A card missing `collector_number`, or with a number where text belongs, fails the shape check with a message naming the field. A new unknown field passes and is kept.
 2. **Client** (fake fetch, no network): sends our User-Agent and the right Accept header; retries a 429 and a 503 and honours `Retry-After`; gives up after 3 retries; rejects a download whose size doesn't match.
 3. **Import** (database):
    - the first load adds everything
@@ -174,6 +185,8 @@ All run on PGlite here and real Postgres in CI. The `COPY` step runs only on rea
    - a dropped card gets `missing_since`, and putting it back clears it
    - a file dropping more than 1% (and at least 5 rows) fails and changes nothing; the same file with `--allow-missing` succeeds
    - one vanished symbol doesn't trip the brake; five do
+   - 10 bad cards are skipped and listed and the rest loads; 11 fail the run and change nothing
+   - a bulk listing without `jsonl_download_uri` fails with that name in the error
    - a failure partway (e.g. a bad card line after sets and symbols are staged) changes nothing and logs a failed run
    - an unchanged `updated_at` skips the cards but still refreshes sets and symbols
    - `--force` loads anyway
@@ -200,11 +213,14 @@ All run on PGlite here and real Postgres in CI. The `COPY` step runs only on rea
   | 35 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with a capped memory limit (256 MB for Scryfall) |
   | 36 | Every Scryfall request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone |
   | 37 | Scryfall's set list and card symbols are loaded alongside the cards |
+  | 38 | Every outside data source gets a daily changelog watcher (a scheduled Claude task on Haiku that opens a `needs-triage` issue for each relevant change), set up in the milestone that adds the source |
+  | 39 | Imports check the shape of what they receive and fail loudly on a format change; a handful of odd records are skipped and listed instead of blocking the run |
 
 - **§9 Open questions**, new row: "Host our own copy of Scryfall's card images and symbols?"
   - For: Scryfall now asks large apps to; images keep working through Scryfall outages, renames or limits; one domain; players' browsers don't contact Scryfall.
   - Against: about 10–11 GB for `grid` + `thumb`, an initial download of about 220,000 files, and one more nightly job.
   - Blocks nothing. Needed by: before a wider launch, or sooner if Scryfall makes it a rule. Owner: Ronny + Claude. Decision 4 stands until then.
+- **§6 Observability:** the Scryfall changelog watcher exists (decision 38). Import-failure alerts are planned for M7, starting with "no successful import in 48 hours".
 - **§10 Risks:** Scryfall's Jan 1, 2027 image change. Screens must use WebP `thumb`/`grid`/`display`, never the retired JPEG names, and must not hotlink PNGs.
 - **§12 Glossary:** add Oracle ID, Block and Set group. Update Bulk file to say JSONL.
 - Update "Last updated". Change nothing else.
@@ -221,7 +237,9 @@ Posted by Claude during the build:
   - Draw mana costs and rules-text symbols from `card_symbol`, with its English alt text. Set symbols come from `card_set`.
   - For advanced search: `b:` and `g:` have their data in `card_set`. Tagger tags (`otag:`/`atag:`) need their bulk files loaded in that milestone. `cube:` can't be supported (Scryfall doesn't publish cube lists). `lang:` is answered from shop stock, since the catalogue holds one language per printing. Digital-only filters return nothing.
   - The image-hosting open question (§9).
-- **#10 (M3 prices):** advanced search's `usd`, `eur` and `tix` filters need those prices. MTGJSON carries TCGplayer (USD), Cardmarket (EUR) and Cardhoarder (TIX), so which to keep is one of M3's grilling questions.
+- **#10 (M3 prices):** advanced search's `usd`, `eur` and `tix` filters need those prices. MTGJSON carries TCGplayer (USD), Cardmarket (EUR) and Cardhoarder (TIX), so which to keep is one of M3's grilling questions. M3 also sets up MTGJSON's changelog watcher (decision 38).
+- **#11 (M4 stock):** each shop system whose API we call (Shopify, Square, Lightspeed) gets a changelog watcher in the milestone that builds its importer (decision 38). Shopify releases a new API version every quarter and retires each about a year later, so its importer needs planned updates. M4 also moves stock off merged printings using Scryfall's migrations list.
+- **#14 (M7 launch prep):** the first import alert is "no successful Scryfall import in the last 48 hours", with matching checks for prices and stock.
 
 ## Done when
 
@@ -229,12 +247,14 @@ Posted by Claude during the build:
 - [ ] CI is green on the PR against real Postgres 18 + PostGIS 3.6.
 - [ ] `npm run import:scryfall -- --check` has run against the real Default Cards file, and the PR shows its numbers: lines, kept, digital-only skipped, no TCGplayer ID, parse failures, sets, symbols, and peak memory under 256 MB.
 - [ ] `docs/architecture.md` and `CLAUDE.md` are updated as above.
-- [ ] #12 and #10 have their comments.
+- [ ] #12, #10, #11 and #14 have their comments.
+- [ ] The Scryfall changelog watcher exists as a daily scheduled task running on Haiku, and one test run has shown it finds the latest API post and doesn't duplicate an existing issue.
 
 ## Follow-ups (not in M2)
 
-- M3: which prices to keep, including what advanced search needs.
-- M4: language on the stock line; moving stock off merged printings using Scryfall's migrations list.
+- M3: which prices to keep, including what advanced search needs; MTGJSON's changelog watcher.
+- M4: language on the stock line; changelog watchers for shop system APIs; moving stock off merged printings using Scryfall's migrations list.
 - M5: WebP image names, symbols, hiding missing printings, depth of search syntax, Tagger tags.
 - M6: the first full load against real Postgres, then the nightly schedule.
+- M7: the "no successful import in 48 hours" alert.
 - Before a wider launch: host our own copy of Scryfall's images and symbols? (§9)
