@@ -23,6 +23,7 @@ Run with `npm run <name>`. Node 24 (`.nvmrc`); install with `npm ci`.
 - `db:generate`: Drizzle migration from `src/db/schema.ts` into `drizzle/`. Extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
 - `db:migrate`: apply migrations. Needs `DATABASE_URL`.
 - `import:scryfall`, `import:prices`, `import:stock`: nightly import jobs (stubs until their milestones; they exit 1).
+- `import:shops`: validates `data/shops.json` and loads it into the database. Run by hand after the file changes. Needs `DATABASE_URL`.
 
 Settings come from environment variables; `.env.example` lists them. Dependency versions are pinned exactly.
 

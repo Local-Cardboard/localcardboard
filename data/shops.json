@@ -1,0 +1,706 @@
+[
+  {
+    "slug": "board-wipe-owasso",
+    "name": "Board Wipe",
+    "street": "12656 E 86th Pl N",
+    "city": "Owasso",
+    "state": "OK",
+    "postalCode": "74055",
+    "phone": "(918) 376-4369",
+    "website": "https://boardwipe.com",
+    "location": {
+      "lat": 36.279315,
+      "lng": -95.832255,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["13:30", "22:00"]],
+      "tue": [["13:30", "22:00"]],
+      "wed": [["13:30", "22:00"]],
+      "thu": [["13:30", "22:00"]],
+      "fri": [["13:30", "23:00"]],
+      "sat": [["11:00", "23:00"]],
+      "sun": [["11:00", "22:00"]]
+    },
+    "weeklyEvents": [
+      {
+        "day": "tue",
+        "startsAt": "18:30",
+        "format": "pauper",
+        "name": "Pauper Night",
+        "feeCents": 0,
+        "note": "Promo packs for players"
+      },
+      {
+        "day": "wed",
+        "startsAt": "17:30",
+        "format": "commander",
+        "name": "Commander Night",
+        "feeCents": 0,
+        "note": "Start time approximate (5:30–6pm); casual pods for all power levels"
+      },
+      {
+        "day": "fri",
+        "startsAt": "18:00",
+        "format": "commander",
+        "name": "Commander Pods",
+        "note": "Start time approximate"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "brick-and-board-glenpool",
+    "name": "Brick & Board Games and Cards",
+    "street": "14010 S Peoria Ave Suite 106",
+    "city": "Glenpool",
+    "state": "OK",
+    "postalCode": "74033",
+    "phone": "(918) 895-5195",
+    "website": "https://brickandboardgames.com",
+    "location": {
+      "lat": 35.960486,
+      "lng": -95.976551,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["11:00", "20:00"]],
+      "tue": [["11:00", "20:00"]],
+      "wed": [["11:00", "20:00"]],
+      "thu": [["11:00", "20:00"]],
+      "fri": [["11:00", "21:00"]],
+      "sat": [["11:00", "21:00"]],
+      "sun": [["12:00", "19:00"]]
+    },
+    "weeklyEvents": [
+      {
+        "day": "fri",
+        "startsAt": "18:00",
+        "format": "other",
+        "name": "Friday Night Magic"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "dragonslayer-games-tulsa",
+    "name": "Dragonslayer Games",
+    "street": "3944 S Hudson Ave",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74135",
+    "phone": "(918) 991-0264",
+    "website": "https://dragonslayergames.tcgplayerpro.com",
+    "location": {
+      "lat": 36.106185,
+      "lng": -95.913643,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [],
+      "tue": [["15:00", "22:00"]],
+      "wed": [["15:00", "22:00"]],
+      "thu": [["15:00", "22:00"]],
+      "fri": [["12:00", "22:00"]],
+      "sat": [["12:00", "22:00"]],
+      "sun": [["12:00", "19:00"]]
+    },
+    "weeklyEvents": [
+      {
+        "day": "tue",
+        "startsAt": "19:00",
+        "format": "modern",
+        "name": "Modern",
+        "note": "Prize card for 1st; 2 packs per entry go into the prize pool"
+      },
+      {
+        "day": "wed",
+        "startsAt": "19:00",
+        "format": "commander",
+        "name": "Casual Commander",
+        "feeCents": 0,
+        "note": "Promos for players"
+      },
+      {
+        "day": "fri",
+        "startsAt": "19:00",
+        "format": "commander",
+        "name": "Friday Night Magic: Casual Commander",
+        "feeCents": 0,
+        "note": "A promo for each player"
+      },
+      {
+        "day": "fri",
+        "startsAt": "19:00",
+        "format": "draft",
+        "name": "Friday Night Magic: Draft",
+        "feeCents": 4000,
+        "note": "2 Play Boosters per entry into the prize pool"
+      },
+      {
+        "day": "fri",
+        "startsAt": "19:00",
+        "format": "modern",
+        "name": "Friday Night Magic: Modern",
+        "feeCents": 1200,
+        "note": "2 Play Boosters per entry into prize support"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "trade-routes-tulsa",
+    "name": "Trade Routes",
+    "street": "5625 E 41st St",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74135",
+    "phone": "(918) 771-3811",
+    "website": "https://traderoutes.games",
+    "location": {
+      "lat": 36.10512,
+      "lng": -95.91402,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["16:00", "21:00"]],
+      "tue": [],
+      "wed": [["12:00", "18:00"]],
+      "thu": [["12:00", "18:00"]],
+      "fri": [["12:00", "18:00"]],
+      "sat": [["12:00", "18:00"]],
+      "sun": [["12:00", "18:00"]]
+    },
+    "weeklyEvents": [
+      {
+        "day": "sun",
+        "startsAt": "13:30",
+        "format": "commander",
+        "name": "Commander Matinee"
+      },
+      {
+        "day": "mon",
+        "startsAt": "19:00",
+        "format": "commander",
+        "name": "'Mander Monday",
+        "note": "Limited space; RSVP"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "chronoforge-broken-arrow",
+    "name": "Chronoforge",
+    "street": "2720 W Kenosha St",
+    "city": "Broken Arrow",
+    "state": "OK",
+    "postalCode": "74012",
+    "website": "https://chronoforgecollectibles.com",
+    "location": {
+      "lat": 36.061597,
+      "lng": -95.824934,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["10:00", "21:00"]],
+      "tue": [["10:00", "19:00"]],
+      "wed": [["10:00", "19:00"]],
+      "thu": [["10:00", "22:00"]],
+      "fri": [["10:00", "19:00"]],
+      "sat": [["10:00", "19:00"]],
+      "sun": [["10:00", "19:00"]]
+    },
+    "weeklyEvents": [
+      {
+        "day": "thu",
+        "startsAt": "19:00",
+        "format": "commander",
+        "name": "Commander Night"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "dice-addiction-tulsa",
+    "name": "Dice Addiction",
+    "street": "4622 E 11th St",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74112",
+    "phone": "(918) 932-8226",
+    "website": "https://diceaddictionpro.tcgplayerpro.com",
+    "location": {
+      "lat": 36.147656,
+      "lng": -95.9249,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["10:00", "22:00"]],
+      "tue": [["10:00", "22:00"]],
+      "wed": [["10:00", "22:00"]],
+      "thu": [["10:00", "22:00"]],
+      "fri": [["10:00", "22:00"]],
+      "sat": [["10:00", "22:00"]],
+      "sun": [["12:00", "18:00"]]
+    },
+    "weeklyEvents": [
+      {
+        "day": "thu",
+        "startsAt": "16:00",
+        "format": "commander",
+        "name": "Casual Commander"
+      },
+      {
+        "day": "sat",
+        "startsAt": "16:00",
+        "format": "commander",
+        "name": "Casual Commander"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "planar-games-tulsa",
+    "name": "Planar Games",
+    "street": "8722 E 41st St",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74145",
+    "phone": "(918) 300-3636",
+    "website": "https://www.planargames.com",
+    "location": {
+      "lat": 36.103875,
+      "lng": -95.878607,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["11:00", "20:00"]],
+      "tue": [["11:00", "20:00"]],
+      "wed": [["11:00", "20:00"]],
+      "thu": [["11:00", "20:00"]],
+      "fri": [["11:00", "20:00"]],
+      "sat": [["12:00", "18:00"]],
+      "sun": []
+    },
+    "weeklyEvents": [
+      {
+        "day": "tue",
+        "startsAt": "18:00",
+        "format": "commander",
+        "name": "Casual Commander"
+      },
+      {
+        "day": "tue",
+        "startsAt": "18:30",
+        "format": "pauper",
+        "name": "Pauper Night"
+      },
+      {
+        "day": "wed",
+        "startsAt": "18:30",
+        "format": "other",
+        "name": "Pauper Commander Night"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "safe-room-games-tulsa",
+    "name": "Safe Room Games",
+    "street": "6740 S Lewis Ave",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74136",
+    "phone": "(539) 867-1493",
+    "website": "https://tcgtracking.com/store/safe-room-games-tulsa/",
+    "location": {
+      "lat": 36.064289,
+      "lng": -95.958352,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [],
+      "tue": [["15:00", "21:00"]],
+      "wed": [["15:00", "21:00"]],
+      "thu": [["15:00", "21:00"]],
+      "fri": [["12:00", "23:00"]],
+      "sat": [["12:00", "23:00"]],
+      "sun": [["15:00", "21:00"]]
+    },
+    "weeklyEvents": [
+      {
+        "day": "tue",
+        "startsAt": "15:00",
+        "format": "other",
+        "name": "Free Play"
+      },
+      {
+        "day": "fri",
+        "startsAt": "12:00",
+        "format": "commander",
+        "name": "Friday Night Magic: Commander",
+        "note": "All day; every player gets a promo"
+      },
+      {
+        "day": "sun",
+        "startsAt": "16:00",
+        "format": "commander",
+        "name": "Cali Commander Tournament",
+        "feeCents": 1000
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "2d6-games-tulsa",
+    "name": "2d6 Games",
+    "street": "6939 E 71st St",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74133",
+    "phone": "(918) 764-8103",
+    "website": "https://www.facebook.com/p/2d6-Games-61566513723025/",
+    "location": {
+      "lat": 36.061585,
+      "lng": -95.89937,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["13:00", "20:00"]],
+      "tue": [["13:00", "20:00"]],
+      "wed": [["13:00", "21:00"]],
+      "thu": [["13:00", "21:00"]],
+      "fri": [["13:00", "22:00"]],
+      "sat": [["10:00", "22:00"]],
+      "sun": [["11:00", "19:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "black-cat-gaming-sperry",
+    "name": "Black Cat Gaming",
+    "street": "104 OK-11",
+    "city": "Sperry",
+    "state": "OK",
+    "postalCode": "74073",
+    "phone": "(918) 405-6161",
+    "website": "https://blackcatgamingtcg.tcgplayerpro.com/",
+    "location": {
+      "lat": 36.299058,
+      "lng": -95.991216,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["15:00", "20:00"]],
+      "tue": [["15:00", "20:00"]],
+      "wed": [["15:00", "20:00"]],
+      "thu": [["15:00", "02:00"]],
+      "fri": [["15:00", "00:00"]],
+      "sat": [["12:00", "00:00"]],
+      "sun": [["12:00", "20:00"]]
+    },
+    "weeklyEvents": [
+      {
+        "day": "fri",
+        "startsAt": "18:00",
+        "format": "other",
+        "name": "Friday Night Magic"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "card-vault-owasso",
+    "name": "The Card Vault",
+    "street": "9220 N Garnett Rd Ste. G",
+    "city": "Owasso",
+    "state": "OK",
+    "postalCode": "74055",
+    "phone": "(918) 557-8805",
+    "website": "https://www.facebook.com/p/The-Card-Vault-100088813527343/",
+    "location": {
+      "lat": 36.288071,
+      "lng": -95.848702,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [],
+      "tue": [["10:00", "18:00"]],
+      "wed": [["10:00", "18:00"]],
+      "thu": [["10:00", "18:00"]],
+      "fri": [["10:00", "18:00"]],
+      "sat": [["10:00", "18:00"]],
+      "sun": [["10:00", "17:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "gaming-hoard-broken-arrow",
+    "name": "The Gaming Hoard",
+    "street": "1825 S Aspen Ave",
+    "city": "Broken Arrow",
+    "state": "OK",
+    "postalCode": "74012",
+    "phone": "(918) 282-5941",
+    "website": "https://www.thegaminghoard.com",
+    "location": {
+      "lat": 36.032804,
+      "lng": -95.813975,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["12:00", "20:00"]],
+      "tue": [["12:00", "20:00"]],
+      "wed": [],
+      "thu": [["12:00", "20:00"]],
+      "fri": [["11:00", "22:00"]],
+      "sat": [["11:00", "22:00"]],
+      "sun": []
+    },
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "wizards-asylum-tulsa",
+    "name": "Wizards Asylum Comics & Games",
+    "street": "7165 S Mingo Rd",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74133",
+    "phone": "(918) 250-2077",
+    "website": "https://www.facebook.com/WizardsAsylumComicsandGames/",
+    "location": {
+      "lat": 36.059451,
+      "lng": -95.867809,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["11:00", "19:00"]],
+      "tue": [["11:00", "19:00"]],
+      "wed": [["11:00", "19:00"]],
+      "thu": [["11:00", "19:00"]],
+      "fri": [["11:00", "19:00"]],
+      "sat": [["11:00", "19:00"]],
+      "sun": [["12:00", "17:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "yesterplay-collectibles-tulsa",
+    "name": "YesterPlay Collectibles",
+    "street": "10301 E 51st St Ste. F",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74146",
+    "phone": "(539) 867-1866",
+    "website": "https://www.facebook.com/YesterPlayCollectibles/",
+    "location": {
+      "lat": 36.090415,
+      "lng": -95.860728,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["10:00", "20:00"]],
+      "tue": [["10:00", "20:00"]],
+      "wed": [["10:00", "20:00"]],
+      "thu": [["10:00", "20:00"]],
+      "fri": [["10:00", "20:00"]],
+      "sat": [["10:00", "20:00"]],
+      "sun": [["12:00", "18:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "oinkers-island-broken-arrow",
+    "name": "Oinkers Island",
+    "street": "745 N Aspen Ave",
+    "city": "Broken Arrow",
+    "state": "OK",
+    "postalCode": "74012",
+    "phone": "(918) 957-5613",
+    "website": "https://oinkersisland.tcgplayerpro.com",
+    "location": {
+      "lat": 36.059383,
+      "lng": -95.814208,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["17:00", "20:00"]],
+      "tue": [["11:00", "20:00"]],
+      "wed": [["11:00", "20:00"]],
+      "thu": [["11:00", "20:00"]],
+      "fri": [["11:00", "20:00"]],
+      "sat": [["11:00", "20:00"]],
+      "sun": [["12:00", "17:00"]]
+    },
+    "weeklyEvents": [
+      {
+        "day": "mon",
+        "startsAt": "17:00",
+        "format": "commander",
+        "name": "Commander Night"
+      },
+      {
+        "day": "tue",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day",
+        "note": "At 1408 W Kenosha St (Oinkers Island 2)"
+      },
+      {
+        "day": "tue",
+        "startsAt": "18:00",
+        "format": "pauper",
+        "name": "Pauper Night",
+        "feeCents": 500
+      },
+      {
+        "day": "wed",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day",
+        "note": "At 1408 W Kenosha St (Oinkers Island 2)"
+      },
+      {
+        "day": "wed",
+        "startsAt": "18:00",
+        "format": "pioneer",
+        "name": "Pioneer Night",
+        "feeCents": 500
+      },
+      {
+        "day": "thu",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day",
+        "note": "At 1408 W Kenosha St (Oinkers Island 2)"
+      },
+      {
+        "day": "thu",
+        "startsAt": "18:00",
+        "format": "draft",
+        "name": "Draft Night"
+      },
+      {
+        "day": "fri",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day"
+      },
+      {
+        "day": "sat",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day",
+        "note": "At 1408 W Kenosha St (Oinkers Island 2)"
+      },
+      {
+        "day": "sun",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day",
+        "note": "At 1408 W Kenosha St (Oinkers Island 2)"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "top-shelf-hobbies-owasso",
+    "name": "Top Shelf Hobbies",
+    "street": "119 S Main Street",
+    "city": "Owasso",
+    "state": "OK",
+    "postalCode": "74055",
+    "phone": "(539) 208-5161",
+    "website": "https://www.topshelfhobbies.com",
+    "location": {
+      "lat": 36.264515,
+      "lng": -95.85446,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["10:00", "21:00"]],
+      "tue": [["10:00", "21:00"]],
+      "wed": [["10:00", "21:00"]],
+      "thu": [["10:00", "21:00"]],
+      "fri": [["10:00", "21:00"]],
+      "sat": [["10:00", "21:00"]],
+      "sun": []
+    },
+    "weeklyEvents": [
+      {
+        "day": "mon",
+        "startsAt": "17:00",
+        "format": "modern",
+        "name": "Modern Mondays"
+      },
+      {
+        "day": "thu",
+        "startsAt": "18:00",
+        "format": "pauper",
+        "name": "Pauper Thursday"
+      },
+      {
+        "day": "fri",
+        "startsAt": "17:00",
+        "format": "other",
+        "name": "Friday Night Magic",
+        "note": "Casual Commander or Standard"
+      },
+      {
+        "day": "sat",
+        "startsAt": "10:00",
+        "format": "commander",
+        "name": "Casual Commander"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
+  }
+]
