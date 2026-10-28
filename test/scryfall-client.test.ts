@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fetchBulkListing, fetchSets, fetchSymbols } from "@/lib/scryfall/api";
+import { createHttpClient } from "@/lib/http-client";
 import { createScryfallClient, userAgent } from "@/lib/scryfall/client";
 import { appVersion } from "@/lib/version";
 import { fakeScryfall, PAPER_SETS, SYMBOLS } from "./scryfall-fixtures";
@@ -28,9 +29,9 @@ const url = "https://api.scryfall.com/bulk-data/default_cards";
 
 describe("Scryfall client", () => {
   it("names the app, its version and a contact in the User-Agent", () => {
-    expect(appVersion).toBe("0.2.0");
+    expect(appVersion).toBe("0.3.0");
     expect(userAgent).toBe(
-      "LocalCardboard/0.2.0 (+https://localcardboard.com; contact@localcardboard.com)",
+      "LocalCardboard/0.3.0 (+https://localcardboard.com; contact@localcardboard.com)",
     );
   });
 
@@ -40,7 +41,9 @@ describe("Scryfall client", () => {
     const listing = await fetchBulkListing(client);
     const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
     try {
-      await client.download(listing.jsonl_download_uri, join(dir, "f.gz"), listing.compressed_size);
+      await client.download(listing.jsonl_download_uri, join(dir, "f.gz"), {
+        bytes: listing.compressed_size,
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -125,17 +128,53 @@ describe("Scryfall client", () => {
     try {
       const short = scripted([() => new Response("abc"), () => new Response("abcdef")]);
       const client = createScryfallClient({ fetch: short.fetch, sleep: async () => {} });
-      await client.download(file, join(dir, "a"), 6);
+      await client.download(file, join(dir, "a"), { bytes: 6 });
       expect(await readFile(join(dir, "a"), "utf8")).toBe("abcdef");
 
       const never = scripted(Array.from({ length: 4 }, () => () => new Response("abc")));
       const failing = createScryfallClient({ fetch: never.fetch, sleep: async () => {} });
-      await expect(failing.download(file, join(dir, "b"), 6)).rejects.toThrow(
+      await expect(failing.download(file, join(dir, "b"), { bytes: 6 })).rejects.toThrow(
         "gave up after 4 tries (got 3 bytes, expected 6)",
       );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("retries a download whose SHA-256 doesn't match the published one, then gives up", async () => {
+    const file = "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz";
+    const sha256 = "bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721"; // "abcdef"
+    const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
+    try {
+      const corrupt = scripted([() => new Response("abcxyz"), () => new Response("abcdef")]);
+      const client = createHttpClient({ fetch: corrupt.fetch, sleep: async () => {} });
+      await client.download(file, join(dir, "a"), { sha256 });
+      expect(await readFile(join(dir, "a"), "utf8")).toBe("abcdef");
+      expect(corrupt.calls).toHaveLength(2);
+
+      const never = scripted(Array.from({ length: 4 }, () => () => new Response("abc")));
+      const failing = createHttpClient({ fetch: never.fetch, sleep: async () => {} });
+      await expect(failing.download(file, join(dir, "b"), { sha256 })).rejects.toThrow(
+        `gave up after 4 tries (SHA-256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad ` +
+          `doesn't match the published ${sha256})`,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("sends our User-Agent to MTGJSON and reads its checksum files as text", async () => {
+    const seen: (string | null)[] = [];
+    const client = createHttpClient({
+      fetch: async (_input, init) => {
+        seen.push(new Headers(init?.headers).get("user-agent"));
+        return new Response("bef57ec7  \n");
+      },
+    });
+    expect(await client.getText("https://mtgjson.com/api/v5/Meta.json.sha256")).toBe(
+      "bef57ec7  \n",
+    );
+    expect(seen).toEqual([userAgent]);
   });
 
   it("fails clearly when the bulk listing loses a field we rely on", async () => {

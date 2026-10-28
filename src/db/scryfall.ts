@@ -1,13 +1,11 @@
-import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
-import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { and, inArray, isNull, sql } from "drizzle-orm";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Sql } from "postgres";
 import type { BadCard, StagedCard } from "@/lib/scryfall/cards";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
+import { count, countChanged, type Db } from "./query";
 import { cardPrinting, importRun } from "./schema";
-
-type Db = PgAsyncDatabase<PgQueryResultHKT>;
 
 export const SCRYFALL_SOURCE = "scryfall";
 
@@ -311,58 +309,4 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
   );
 
   return { added, changed, markedMissing, returned, present };
-}
-
-// Wraps a data-changing statement so only a count comes back, not every row.
-function countChanged(db: Db, statement: string): Promise<number> {
-  return count(db, `WITH changed AS (${statement}) SELECT count(*) AS n FROM changed`);
-}
-
-async function count(db: Db, query: string): Promise<number> {
-  const [row] = await rows<{ n: number | string }>(db, sql.raw(query));
-  return Number(row?.n ?? 0);
-}
-
-// postgres.js returns rows as an array; PGlite (used by local tests) wraps them.
-async function rows<T>(db: Db, query: SQL): Promise<T[]> {
-  const result = (await db.execute(query)) as unknown;
-  return Array.isArray(result) ? (result as T[]) : (result as { rows: T[] }).rows;
-}
-
-// The file the last successful run used, to skip a download when nothing changed.
-export async function lastImportedFile(db: Db): Promise<Date | null> {
-  const [last] = await db
-    .select({ fileUpdatedAt: importRun.fileUpdatedAt })
-    .from(importRun)
-    .where(
-      and(
-        eq(importRun.source, SCRYFALL_SOURCE),
-        inArray(importRun.status, ["succeeded", "unchanged"]),
-      ),
-    )
-    .orderBy(desc(importRun.finishedAt), desc(importRun.id))
-    .limit(1);
-  return last?.fileUpdatedAt ?? null;
-}
-
-export async function logFailedRun(
-  db: Db,
-  run: {
-    startedAt: Date;
-    fileUri?: string;
-    fileUpdatedAt?: Date;
-    counts: Record<string, unknown>;
-    error: string;
-  },
-): Promise<void> {
-  await db.insert(importRun).values({
-    source: SCRYFALL_SOURCE,
-    status: "failed",
-    startedAt: run.startedAt,
-    finishedAt: new Date(),
-    fileUri: run.fileUri ?? null,
-    fileUpdatedAt: run.fileUpdatedAt ?? null,
-    counts: run.counts,
-    error: run.error,
-  });
 }

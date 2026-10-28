@@ -1,14 +1,14 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { lastLoadedFile, logRun } from "@/db/import-run";
+import type { Db } from "@/db/query";
 import {
   applyStaged,
   createStaging,
   dropStaging,
   keepSkippedCards,
-  lastImportedFile,
-  logFailedRun,
+  SCRYFALL_SOURCE,
   stageSets,
   stageSymbols,
   type CardStager,
@@ -17,8 +17,6 @@ import {
 import { fetchBulkListing, fetchSets, fetchSymbols } from "./api";
 import { CardTally, readCards, type BadCard } from "./cards";
 import type { ScryfallClient } from "./client";
-
-type Db = PgAsyncDatabase<PgQueryResultHKT>;
 
 export interface ImportOptions {
   // Must be a single connection: staging uses temporary tables.
@@ -52,7 +50,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     const sets = await fetchSets(client);
     const symbols = await fetchSymbols(client);
 
-    const last = await lastImportedFile(db);
+    const last = await lastLoadedFile(db, SCRYFALL_SOURCE);
     const loadCards = options.force || last?.getTime() !== file.updatedAt.getTime();
 
     await createStaging(db);
@@ -62,7 +60,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
       // Download first, so the database never waits on a slow or broken download.
       workDir = await mkdtemp(join(tmpdir(), "localcardboard-scryfall-"));
       const path = join(workDir, "default-cards.jsonl.gz");
-      await client.download(file.uri, path, listing.compressed_size);
+      await client.download(file.uri, path, { bytes: listing.compressed_size });
       await options.stageCards(db, readCards(path, tally));
       await keepSkippedCards(db, tally.badCards);
     }
@@ -79,7 +77,9 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     });
     return { status: loadCards ? "succeeded" : "unchanged", fileUri: file.uri, counts };
   } catch (error) {
-    await logFailedRun(db, {
+    await logRun(db, {
+      source: SCRYFALL_SOURCE,
+      status: "failed",
       startedAt,
       fileUri: file?.uri,
       fileUpdatedAt: file?.updatedAt,
@@ -118,7 +118,7 @@ export async function checkScryfall(client: ScryfallClient): Promise<CheckReport
   const tally = new CardTally();
   try {
     const path = join(workDir, "default-cards.jsonl.gz");
-    await client.download(listing.jsonl_download_uri, path, listing.compressed_size);
+    await client.download(listing.jsonl_download_uri, path, { bytes: listing.compressed_size });
     for await (const card of readCards(path, tally)) void card;
   } finally {
     await rm(workDir, { recursive: true, force: true });
