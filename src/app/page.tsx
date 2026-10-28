@@ -1,0 +1,8 @@
+export default function HomePage() {
+  return (
+    <main>
+      <h1>Local Cardboard</h1>
+      <p>Find which local game shops have the Magic card you want. Coming soon to Tulsa.</p>
+    </main>
+  );
+}

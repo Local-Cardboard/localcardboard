@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Status** | Draft, pre-build. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard) (docs only, no code yet). |
+| **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestone 0 (scaffold) under way. |
 | **Owner** | Ronny Huddleston |
 | **Last updated** | Oct 27, 2026 |
 | **Next review** | After shop replies to the Oct 28 outreach, before any code starts |
@@ -165,6 +165,18 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 8 | Oct 27, 2026 | Claude writes all code, one milestone per branch, Ronny approves merges; CI on GitHub Actions | Accepted |
 | 9 | Oct 2026 | Drizzle over Prisma for database access | Accepted |
 | 10 | Oct 27, 2026 | npm as the package manager (ships with Node, nothing extra to install on the server or in CI) | Accepted |
+| 11 | Oct 27, 2026 | One npm package at the repo root (`src/app`, `src/db`, `src/imports`, `src/lib`); split into workspaces when an iOS app starts | Accepted |
+| 12 | Oct 27, 2026 | postgres.js as the Postgres driver under Drizzle (built-in `COPY` for bulk imports) | Accepted |
+| 13 | Oct 27, 2026 | ESLint (Next.js config) + Prettier for lint and formatting | Accepted |
+| 14 | Oct 27, 2026 | Vitest for tests; Playwright deferred to the first UI milestone | Accepted |
+| 15 | Oct 27, 2026 | Node 24 LTS pinned everywhere | Accepted |
+| 16 | Oct 27, 2026 | TypeScript 6.0.x until typescript-eslint supports TS 7 | Accepted |
+| 17 | Oct 27, 2026 | Drizzle 1.0 RC, pinned exactly (`1.0.0-rc.5`); move to 1.0 final when released | Accepted |
+| 18 | Oct 27, 2026 | PostgreSQL 18 + PostGIS 3.6 everywhere; server on Ubuntu 26.04 LTS | Accepted |
+| 19 | Oct 27, 2026 | Database tests run locally on PGlite; CI runs them against real Postgres + PostGIS and is the source of truth | Accepted |
+| 20 | Oct 27, 2026 | Config only from environment variables, `.env.example` committed, validated when first used | Accepted |
+| 21 | Oct 27, 2026 | CI: one workflow and one job with cost guardrails, required on `main`, Actions budget $0 with stop usage | Accepted |
+| 22 | Oct 27, 2026 | Dependabot security alerts and security-update PRs only; no routine version-update PRs | Accepted |
 
 ## 9. Open questions
 
@@ -174,6 +186,9 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | How the business makes money (a small shop fee after the pilot is under consideration; must fit Wizards' Fan Content Policy and keep card data free; MTGJSON's developer sees no restriction on fees, see §6) and whether to support MTGJSON on Patreon | Nothing in the pilot build | After pilot | Ronny |
 | Analytics: whether to run any, and which tool | Privacy section; Cloudflare config | Before launch | Ronny |
 | Uptime monitoring and import-failure alerts | Observability section | Before launch | Ronny + Claude |
+| Styling approach (e.g. Tailwind or plain CSS) | First UI milestone | Once Paper designs exist | Ronny + Claude |
+| Move to TypeScript 7 | Nothing; TS 6 works | Once typescript-eslint supports it (expected with TS 7.1) | Claude |
+| Move to Drizzle 1.0 final | Nothing; RC pinned | Once released, in its own small PR | Claude |
 
 ## 10. Risks and technical debt
 
