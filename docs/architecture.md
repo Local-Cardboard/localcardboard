@@ -138,7 +138,6 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 
 - Vultr automatic backups plus a nightly database export copied off the server. The restore procedure should be tested once before launch.
 - Uptime monitoring and import-failure alerting are undecided (see §9). Import alerts are planned for M7, starting with "no successful import in 48 hours".
-- A daily scheduled Claude task (on Haiku) watches Scryfall's API changelog and opens a `needs-triage` issue for each new API change. Every outside data source gets one in the milestone that adds it (decision 38).
 
 **Delivery**
 
@@ -162,7 +161,6 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | Shop map points | US Census geocoder, once, saved in the file | Geocoding at run time | Same answer every time; adds an outside dependency, rate limits and keys for nothing |
 | Scryfall bulk file | Default Cards (one row per printing) | All Cards (one row per printing per language) | Five times the size (383 MB); a stock line's language is stored on the stock line instead |
 | Scryfall sync | Bulk file, daily | `/cards/manifest` plus per-card API calls | The manifest is limited to 10 requests a minute, and every changed card would then be fetched one by one |
-| Scryfall changelog watcher | Daily scheduled Claude task | GitHub Actions schedule; feed-to-email service; check in the nightly job | Actions minutes (CI cost rule); every blog post by email with no triage; no alert channel before M7 |
 
 ## 8. Decision log
 
@@ -205,7 +203,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 35 | Oct 28, 2026 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with capped memory (256 MB heap and a 4 MB young generation for Scryfall) | Accepted |
 | 36 | Oct 28, 2026 | Every Scryfall request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone | Accepted |
 | 37 | Oct 28, 2026 | Scryfall's set list and card symbols are loaded alongside the cards | Accepted |
-| 38 | Oct 28, 2026 | Every outside data source gets a daily changelog watcher (a scheduled Claude task on Haiku that opens a `needs-triage` issue for each relevant change), set up in the milestone that adds the source | Accepted |
+| 38 | Oct 28, 2026 | ~~Every outside data source gets a daily changelog watcher~~. Withdrawn the same day: not worth the setup for the risk. Format changes fail loudly through shape checks (decision 39), and M7's import alert reports failed runs | Withdrawn |
 | 39 | Oct 28, 2026 | Imports check the shape of what they receive and fail loudly on a format change; a handful of odd records (up to 10) are skipped and listed instead of blocking the run | Accepted |
 
 ## 9. Open questions
@@ -231,7 +229,7 @@ Ordered by likely impact.
 2. **Single server.** Site, database and imports share one box. An import spike or a crash takes everything down. Accepted for the pilot; see §11.
 3. **Fee legality rests on our own reading.** MTGJSON's developer sees no restriction on charging shops, but says so as a non-lawyer. Any shop fee still needs a check against Wizards' Fan Content Policy and TCGplayer's terms.
 4. **4 GB may be tight** with Postgres, Next.js and imports resident. Mitigation: builds run on GitHub Actions; server resizes without a rebuild.
-5. **Dependence on Scryfall's rules.** A rule change could affect images or data use. Mitigation: all data lives in our database; only images are loaded live; a daily watcher opens an issue for every Scryfall API change (decision 38).
+5. **Dependence on Scryfall's rules.** A rule change could affect images or data use. Mitigation: all data lives in our database; only images are loaded live; imports check the shape of what they receive and fail loudly on a format change (decision 39).
 6. **Scryfall's Jan 1, 2027 image change.** The `small`, `large`, `border_crop` and `art_crop` JPEGs go away, `normal` becomes `jpeg`, and PNGs can no longer be hotlinked. Screens must use the WebP `thumb`, `grid` and `display` images.
 7. **Hosting and pricing figures** in this doc were checked Oct 27, 2026 and will drift.
 
