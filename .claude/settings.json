@@ -1,7 +1,18 @@
 {
   "permissions": {
-    "ask": [
-      "Bash(git push *)"
+    "allow": [
+      "Bash(git pull)",
+      "Bash(git pull *)",
+      "Bash(git fetch *)",
+      "Bash(git switch *)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr view *)"
     ],
     "deny": [
       "Bash(gh pr merge *)",
@@ -9,6 +20,18 @@
       "Read(./.env)",
       "Read(./.env.local)",
       "Read(./secrets/**)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$(git branch --show-current)\" = main ] && [ -z \"$(git status --porcelain)\" ] && git pull -q --ff-only || true"
+          }
+        ]
+      }
     ]
   }
 }
