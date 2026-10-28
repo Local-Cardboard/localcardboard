@@ -5,3 +5,5 @@ node_modules/
 package-lock.json
 # Docs keep their hand-written layout, so doc PRs show only real changes.
 *.md
+# Real Scryfall responses, kept byte for byte.
+test/fixtures/scryfall/

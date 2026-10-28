@@ -7,13 +7,15 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
-import postgres from "postgres";
+import postgres, { type Sql } from "postgres";
 
 const migrationsFolder = "./drizzle";
 
 export interface TestDatabase {
   backend: "postgres" | "pglite";
   db: PgAsyncDatabase<PgQueryResultHKT>;
+  // The postgres.js client, for COPY. Only set on real Postgres.
+  client?: Sql;
   rows<T>(query: SQL): Promise<T[]>;
   close(): Promise<void>;
 }
@@ -24,12 +26,14 @@ export async function openTestDatabase(): Promise<TestDatabase> {
   const url = process.env.DATABASE_URL;
 
   if (url) {
-    const client = postgres(url, { onnotice: () => {} });
+    // One connection, like the import jobs, so temporary staging tables stay visible.
+    const client = postgres(url, { onnotice: () => {}, max: 1 });
     const db = drizzlePostgres({ client });
     await migratePostgres(db, { migrationsFolder });
     return {
       backend: "postgres",
       db,
+      client,
       rows: async <T>(query: SQL) => (await db.execute(query)) as unknown as T[],
       close: () => client.end(),
     };
@@ -52,4 +56,11 @@ export const hasRealPostgres = Boolean(process.env.DATABASE_URL);
 // Empties the shop tables, for tests that load their own shops.
 export async function resetShops(database: TestDatabase): Promise<void> {
   await database.rows(sql`TRUNCATE shop_weekly_event, shop RESTART IDENTITY`);
+}
+
+// Empties the Scryfall tables and the run log.
+export async function resetScryfall(database: TestDatabase): Promise<void> {
+  await database.rows(
+    sql`TRUNCATE card_printing, card_set, card_symbol, import_run RESTART IDENTITY`,
+  );
 }

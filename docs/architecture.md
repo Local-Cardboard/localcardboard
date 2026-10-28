@@ -71,7 +71,7 @@ flowchart LR
 
 **How a search works:** the player's request hits Cloudflare, which serves a cached page when it can. Otherwise the Next.js app queries our own Postgres database and renders the result. Nothing waits on Scryfall, MTGJSON or a shop's system at search time; card images are the one thing fetched from Scryfall directly, per their rules.
 
-**How data gets in:** nightly jobs on the same server pull Scryfall's Default Cards bulk file (about 80 MB compressed), MTGJSON's price file, and each shop's stock through its agreed route, then write everything into Postgres.
+**How data gets in:** nightly jobs on the same server pull Scryfall's Default Cards bulk file (gzipped JSONL, one card per line, about 76 MB compressed) with its set list and card symbols, MTGJSON's price file, and each shop's stock through its agreed route, then write everything into Postgres.
 
 ### Containers
 
@@ -89,7 +89,10 @@ flowchart LR
 
 Three core entities. Full schema lives in the code, not here.
 
-- **Card printing** — one row per Scryfall printing, keyed by Scryfall ID, carrying the nested Scryfall JSON plus the TCGplayer product ID where Scryfall provides one. MTGJSON prices attach here.
+- **Card printing** — one row per paper printing in Scryfall's Default Cards file, keyed by Scryfall ID. Columns for what we look things up by (oracle ID, name, set code and collector number, language, release date, finishes, TCGplayer product IDs), plus Scryfall's whole card object without its prices and purchase links. Never deleted: a printing that leaves Scryfall's file gets a "missing since" date. MTGJSON prices attach here.
+- **Card set** — Scryfall's set list without digital-only sets: code, name, type, release date, block, parent set, TCGplayer group ID and set symbol. Printings refer to sets by code.
+- **Card symbol** — Scryfall's card symbols ({T}, {W}, {2/G}, …), each with its SVG and English alt text.
+- **Import run** — one row per run of any import job, including skipped and failed runs, with its counts and any error.
 - **Shop** — slug, name, address (street, city, state, ZIP), phone, website, geographic point (PostGIS geography), time zone, inventory route, listed flag, weekly opening hours, and the date hours and events were last checked. Public details only; outreach notes and private contacts stay in the shop tracker. The list lives in `data/shops.json` and is loaded by `npm run import:shops`.
 - **Weekly event** — a shop's recurring Magic game night: day of week, start time, format (Commander, Modern, Draft, …), optional name, entry fee and note. Other games' nights (Pokémon, Lorcana, …) are not listed. Dated events are a later milestone.
 - **Stock item** — the one table every import route writes to: shop, card printing, condition, finish, language, quantity or in-stock flag, price, last updated, source.
@@ -134,7 +137,8 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 **Observability and recovery**
 
 - Vultr automatic backups plus a nightly database export copied off the server. The restore procedure should be tested once before launch.
-- Uptime monitoring and import-failure alerting are undecided (see §9).
+- Uptime monitoring and import-failure alerting are undecided (see §9). Import alerts are planned for M7, starting with "no successful import in 48 hours".
+- A daily scheduled Claude task (on Haiku) watches Scryfall's API changelog and opens a `needs-triage` issue for each new API change. Every outside data source gets one in the milestone that adds it (decision 38).
 
 **Delivery**
 
@@ -156,6 +160,9 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | Shop hours source | Shops, or web-search drafts Ronny confirms | Google Places API | Results can't be stored (only place IDs may be kept); hours are in the Place Details Enterprise tier, 1,000 free requests a month; results may only be shown on a Google map ([policies](https://developers.google.com/maps/documentation/places/web-service/policies), checked Oct 28, 2026) |
 | Shop hours source | Shops, or web-search drafts Ronny confirms | Reading shop websites | No scraping of any shop website, even with permission; several shops' terms ban it outright |
 | Shop map points | US Census geocoder, once, saved in the file | Geocoding at run time | Same answer every time; adds an outside dependency, rate limits and keys for nothing |
+| Scryfall bulk file | Default Cards (one row per printing) | All Cards (one row per printing per language) | Five times the size (383 MB); a stock line's language is stored on the stock line instead |
+| Scryfall sync | Bulk file, daily | `/cards/manifest` plus per-card API calls | The manifest is limited to 10 requests a minute, and every changed card would then be fetched one by one |
+| Scryfall changelog watcher | Daily scheduled Claude task | GitHub Actions schedule; feed-to-email service; check in the nightly job | Actions minutes (CI cost rule); every blog post by email with no triage; no alert channel before M7 |
 
 ## 8. Decision log
 
@@ -190,6 +197,16 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 27 | Oct 28, 2026 | A shop's slug is its common name plus city and never changes | Accepted |
 | 28 | Oct 28, 2026 | Shops carry weekly hours, weekly events and a "checked on" date, from the shops or from web-search drafts Ronny confirms, never from reading shop websites | Accepted |
 | 29 | Oct 28, 2026 | Only Magic events are listed; Pokémon and other card games may come later, not soon | Accepted |
+| 30 | Oct 28, 2026 | Card data comes from Scryfall's Default Cards bulk file; a stock line's language is stored on the stock line, not as a separate printing | Accepted |
+| 31 | Oct 28, 2026 | Printings not available in paper, and digital-only sets, are not loaded | Accepted |
+| 32 | Oct 28, 2026 | Scryfall's prices and purchase links are dropped on import; prices come only from MTGJSON | Accepted |
+| 33 | Oct 28, 2026 | Printings, sets and symbols are never deleted; missing ones get `missing_since`; a run that would mark more than 1% (and at least 5 rows) of a table missing changes nothing and fails, unless a person reruns it with `--allow-missing` | Accepted |
+| 34 | Oct 28, 2026 | The Scryfall import runs daily (new printings and TCGplayer IDs arrive often), skips an unchanged bulk file, and is all or nothing; every import run, including failures, is logged in `import_run` | Accepted |
+| 35 | Oct 28, 2026 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with capped memory (256 MB heap and a 4 MB young generation for Scryfall) | Accepted |
+| 36 | Oct 28, 2026 | Every Scryfall request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone | Accepted |
+| 37 | Oct 28, 2026 | Scryfall's set list and card symbols are loaded alongside the cards | Accepted |
+| 38 | Oct 28, 2026 | Every outside data source gets a daily changelog watcher (a scheduled Claude task on Haiku that opens a `needs-triage` issue for each relevant change), set up in the milestone that adds the source | Accepted |
+| 39 | Oct 28, 2026 | Imports check the shape of what they receive and fail loudly on a format change; a handful of odd records (up to 10) are skipped and listed instead of blocking the run | Accepted |
 
 ## 9. Open questions
 
@@ -203,6 +220,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | Move to TypeScript 7 | Nothing; TS 6 works | Once typescript-eslint supports it (expected with TS 7.1) | Claude |
 | Move to Drizzle 1.0 final | Nothing; RC pinned | Once released, in its own small PR | Claude |
 | How shop details stay current at scale (confirmation emails, hours from shop systems, shop self-service) | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny + Claude |
+| Host our own copy of Scryfall's card images and symbols? For: Scryfall now asks large apps to; images keep working through Scryfall outages, renames or limits; one domain; players' browsers don't contact Scryfall. Against: about 10–11 GB for `grid` + `thumb` images, a first download of about 220,000 files, and one more nightly job. Decision 4 stands until then | Nothing | Before a wider launch, or sooner if Scryfall makes it a rule | Ronny + Claude |
 | How to list a shop with several locations (for now Oinkers Island is one shop, and events at its second address carry a note) | Nothing yet | When a second multi-location shop appears, or before M4 if stock differs by location | Ronny + Claude |
 
 ## 10. Risks and technical debt
@@ -213,8 +231,9 @@ Ordered by likely impact.
 2. **Single server.** Site, database and imports share one box. An import spike or a crash takes everything down. Accepted for the pilot; see §11.
 3. **Fee legality rests on our own reading.** MTGJSON's developer sees no restriction on charging shops, but says so as a non-lawyer. Any shop fee still needs a check against Wizards' Fan Content Policy and TCGplayer's terms.
 4. **4 GB may be tight** with Postgres, Next.js and imports resident. Mitigation: builds run on GitHub Actions; server resizes without a rebuild.
-5. **Dependence on Scryfall's rules.** A rule change could affect images or data use. Mitigation: all data lives in our database; only images are loaded live.
-6. **Hosting and pricing figures** in this doc were checked Oct 27, 2026 and will drift.
+5. **Dependence on Scryfall's rules.** A rule change could affect images or data use. Mitigation: all data lives in our database; only images are loaded live; a daily watcher opens an issue for every Scryfall API change (decision 38).
+6. **Scryfall's Jan 1, 2027 image change.** The `small`, `large`, `border_crop` and `art_crop` JPEGs go away, `normal` becomes `jpeg`, and PNGs can no longer be hotlinked. Screens must use the WebP `thumb`, `grid` and `display` images.
+7. **Hosting and pricing figures** in this doc were checked Oct 27, 2026 and will drift.
 
 ## 11. Cost and scale-up path
 
@@ -241,7 +260,10 @@ Nationwide coverage doesn't change the design: Dallas with Cloudflare serves the
 
 - **Printing** — one specific version of a card (set, collector number, art). The unit stock is matched to.
 - **Finish / condition** — foil vs. non-foil; Near Mint, Lightly Played, etc. Both are per stock line.
-- **Bulk file** — Scryfall's daily downloadable dump of all card data, used instead of per-card API calls.
+- **Bulk file** — Scryfall's daily downloadable dump of all card data (gzipped JSONL, one card per line), used instead of per-card API calls.
+- **Oracle ID** — Scryfall's ID for a card as a game piece. Every printing of Lightning Bolt shares one oracle ID; each printing has its own Scryfall ID.
+- **Block** — Wizards' old storyline grouping of consecutive sets (1997–2019), e.g. Zendikar, Worldwake and Rise of the Eldrazi. Searched with `b:`.
+- **Set group** — a set plus the products released with it (Commander decks, tokens, promos, art series), e.g. everything that came out with Bloomburrow. Searched with `g:`.
 - **PostGIS** — Postgres extension for geographic queries ("shops within 25 miles").
 - **TCGplayer product ID** — identifier many shop systems carry; the most reliable key for matching stock to a printing.
 - **Slug** — a shop's permanent short name: its common name plus city, e.g. `board-wipe-owasso`. Never changes, even if the shop renames itself or moves.

@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Status** | Agreed with Ronny on Oct 28, 2026, including the four follow-up details and the three guards against Scryfall changes. Waiting for his read before the build starts. |
+| **Status** | Agreed with Ronny on Oct 28, 2026, including the four follow-up details and the three guards against Scryfall changes. Read by Ronny the same day; built on this branch. |
 | **Branch** | `m2-scryfall` (this file is its first commit) |
 | **Issue** | [#9](https://github.com/healingpro/localcardboard/issues/9). The PR body says `Closes #9`. |
 | **Source** | Grilling session of Oct 28, 2026, based on [`docs/architecture.md`](docs/architecture.md), issue #9, and Scryfall's API docs and changelog (bulk data, cards, images, manifest, syntax, card symbols, sets; changelog up to Oct 14, 2026) |
@@ -67,22 +67,27 @@ All agreed on Oct 28, 2026.
 ### Files
 
 ```
+src/db/client.ts                    # + connectForImport: a one-connection client for import jobs
 src/db/schema.ts                    # + card_printing, card_set, card_symbol, import_run, import_status enum
-src/db/scryfall.ts                  # staging tables, the merge SQL, missing/returned marking, brake, run log
+src/db/scryfall.ts                  # staging tables, COPY, the merge SQL, missing/returned marking, brake, run log
 src/imports/scryfall.ts             # npm run import:scryfall [--force] [--allow-missing] [--check]
-src/lib/scryfall/client.ts          # fetch with our headers, retries, Retry-After
-src/lib/scryfall/cards.ts           # one JSONL line → a card_printing row (filter, strip, pick columns)
-src/lib/scryfall/sets.ts            # set and symbol objects → rows
+src/lib/scryfall/api.ts             # the bulk listing, set list (all pages) and symbol list, shape-checked
+src/lib/scryfall/cards.ts           # one JSONL line → a checked, stripped card; streams the file
+src/lib/scryfall/client.ts          # fetch with our headers, retries, Retry-After, size-checked download
+src/lib/scryfall/import.ts          # the run itself, and --check
 src/lib/scryfall/shapes.ts          # zod shapes for the fields we rely on (cards, bulk listing, sets, symbols)
 src/lib/version.ts                  # app version from package.json, used in the User-Agent
-drizzle/<timestamp>_scryfall/       # generated migration
-test/fixtures/scryfall/             # sample default-cards.jsonl (~20 real cards), sets.json, symbology.json
+drizzle/20261028203540_scryfall/    # generated migration
+test/fixtures/scryfall/             # 18 real lines from Default Cards, their sets, all 84 symbols
+test/scryfall-fixtures.ts           # loads the fixtures; a fake Scryfall API and file host
 test/scryfall-cards.test.ts
 test/scryfall-client.test.ts
 test/import-scryfall.test.ts
 ```
 
-`package.json`: version `0.2.0`. `import:scryfall` runs with the 256 MB heap cap.
+`package.json`: version `0.2.0`. `import:scryfall` runs with `--max-old-space-size=256 --max-semi-space-size=4`.
+
+**Why two memory settings:** the first real `--check` peaked at 257 MB with only the 256 MB heap cap. The extra wasn't the heap. Even with a 64 MB heap cap the peak stayed around 245 MB. Node lets its short-lived "young generation" grow with the heap limit, and the heap cap doesn't cover it. Capping that at 4 MB brought the peak to 161 MB, download included, at the same speed (about 15 seconds). About 90 MB of that is Node and `tsx` before any work starts.
 
 ### Database
 
@@ -151,13 +156,14 @@ Indexes: `tcgplayer_id`, `tcgplayer_etched_id`, `(set_code, collector_number)`, 
 1. Ask the API for `GET /bulk-data/default_cards`, `GET /sets` and `GET /symbology`, about 100 ms apart, with our headers. The sets list may page; follow `next_page`.
 2. If the card file's `updated_at` equals the last successful run's and `--force` isn't set, skip the download.
 3. Otherwise download `jsonl_download_uri` to a temp file and check its size against `compressed_size`. Retry the download on mismatch.
-4. In one transaction:
-   - Load sets and symbols into staging tables.
-   - Stream the file: gunzip → one line at a time → parse → check its shape (G2) → skip digital-only → drop `prices` and `purchase_uris` → `COPY` into a card staging table. A line that isn't valid JSON, or fails the shape check, counts as a bad card. 1–10 bad cards are skipped and listed; more than 10 fail the run.
+4. Fill the staging tables. These are temporary tables on the job's one connection, so nothing anyone can see changes yet:
+   - Load sets and symbols.
+   - Stream the file: gunzip → one line at a time → parse → check its shape (G2) → skip digital-only → drop `prices` and `purchase_uris` → `COPY` into the card staging table. A line that isn't valid JSON, or fails the shape check, counts as a bad card. 1–10 bad cards are skipped and listed; more than 10 fail the run.
+5. In one transaction:
    - For each of the three tables: insert new rows; update rows whose `data` differs (`IS DISTINCT FROM`); set `missing_since` on rows not in staging; clear it on rows that came back. If the card file was skipped, `card_printing` is left alone.
    - Apply the brake (more than 1% and at least 5 rows marked missing in one table → roll back and fail), unless `--allow-missing` is set.
    - Write the `import_run` row.
-5. Delete the temp file. Print a summary of the counts. Exit 1 on failure, after logging the failed run in its own small transaction.
+6. Delete the temp file and drop the staging tables. Print a summary of the counts. Exit 1 on failure, after logging the failed run in its own small transaction.
 
 It needs `DATABASE_URL`, like the other import jobs. Running it nightly is M6's job.
 
@@ -210,7 +216,7 @@ All run on PGlite here and real Postgres in CI. The `COPY` step runs only on rea
   | 32 | Scryfall's prices and purchase links are dropped on import; prices come only from MTGJSON |
   | 33 | Printings, sets and symbols are never deleted; missing ones get `missing_since`; a run that would mark more than 1% (and at least 5 rows) of a table missing changes nothing and fails, unless a person reruns it with `--allow-missing` |
   | 34 | The Scryfall import runs daily (new printings and TCGplayer IDs arrive often), skips an unchanged bulk file, and is all or nothing; every import run, including failures, is logged in `import_run` |
-  | 35 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with a capped memory limit (256 MB for Scryfall) |
+  | 35 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with capped memory (256 MB heap and a 4 MB young generation for Scryfall) |
   | 36 | Every Scryfall request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone |
   | 37 | Scryfall's set list and card symbols are loaded alongside the cards |
   | 38 | Every outside data source gets a daily changelog watcher (a scheduled Claude task on Haiku that opens a `needs-triage` issue for each relevant change), set up in the milestone that adds the source |

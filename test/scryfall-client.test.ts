@@ -1,0 +1,142 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { fetchBulkListing, fetchSets, fetchSymbols } from "@/lib/scryfall/api";
+import { createScryfallClient, userAgent } from "@/lib/scryfall/client";
+import { appVersion } from "@/lib/version";
+import { fakeScryfall, PAPER_SETS, SYMBOLS } from "./scryfall-fixtures";
+
+// Answers each request with the next response in the list.
+function scripted(responses: (() => Response | Promise<Response>)[]) {
+  const calls: string[] = [];
+  const fetch = async (input: string | URL | Request) => {
+    calls.push(String(input));
+    const next = responses.shift();
+    if (!next) throw new Error("no more responses");
+    return next();
+  };
+  return { fetch, calls };
+}
+
+function sleeps() {
+  const waited: number[] = [];
+  return { waited, sleep: async (ms: number) => void waited.push(ms) };
+}
+
+const url = "https://api.scryfall.com/bulk-data/default_cards";
+
+describe("Scryfall client", () => {
+  it("names the app, its version and a contact in the User-Agent", () => {
+    expect(appVersion).toBe("0.2.0");
+    expect(userAgent).toBe(
+      "LocalCardboard/0.2.0 (+https://localcardboard.com; contact@localcardboard.com)",
+    );
+  });
+
+  it("sends our User-Agent and the right Accept header to the API and the file host", async () => {
+    const fake = fakeScryfall();
+    const client = createScryfallClient({ fetch: fake.fetch, minApiIntervalMs: 0 });
+    const listing = await fetchBulkListing(client);
+    const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
+    try {
+      await client.download(listing.jsonl_download_uri, join(dir, "f.gz"), listing.compressed_size);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    expect(fake.requests).toEqual([
+      { url, userAgent, accept: "application/json" },
+      { url: listing.jsonl_download_uri, userAgent, accept: "*/*" },
+    ]);
+  });
+
+  it("follows the set list's pages and leaves out digital-only sets", async () => {
+    const fake = fakeScryfall({ pagedSets: true });
+    const client = createScryfallClient({ fetch: fake.fetch, minApiIntervalMs: 0 });
+    const sets = await fetchSets(client);
+    expect(fake.requests.map((r) => r.url)).toEqual([
+      "https://api.scryfall.com/sets",
+      "https://api.scryfall.com/sets?page=2",
+    ]);
+    expect(sets).toHaveLength(PAPER_SETS);
+    expect(sets.some((set) => set.code === "yone")).toBe(false);
+    expect(await fetchSymbols(client)).toHaveLength(SYMBOLS);
+  });
+
+  it("retries a 429, waiting as long as Retry-After says", async () => {
+    const { fetch, calls } = scripted([
+      () => new Response("slow down", { status: 429, headers: { "Retry-After": "2" } }),
+      () => Response.json({ ok: true }),
+    ]);
+    const { waited, sleep } = sleeps();
+    const client = createScryfallClient({ fetch, sleep, minApiIntervalMs: 0 });
+    expect(await client.getJson(url)).toEqual({ ok: true });
+    expect(calls).toHaveLength(2);
+    expect(waited).toEqual([2000]);
+  });
+
+  it("retries a 503 and a network error with growing waits", async () => {
+    const { fetch } = scripted([
+      () => new Response("down", { status: 503 }),
+      () => Promise.reject(new TypeError("fetch failed")),
+      () => Response.json({ ok: true }),
+    ]);
+    const { waited, sleep } = sleeps();
+    const client = createScryfallClient({ fetch, sleep, minApiIntervalMs: 0 });
+    expect(await client.getJson(url)).toEqual({ ok: true });
+    expect(waited).toEqual([1000, 2000]);
+  });
+
+  it("gives up after 3 retries", async () => {
+    const { fetch, calls } = scripted(
+      Array.from({ length: 5 }, () => () => new Response("down", { status: 503 })),
+    );
+    const { waited, sleep } = sleeps();
+    const client = createScryfallClient({ fetch, sleep, minApiIntervalMs: 0 });
+    await expect(client.getJson(url)).rejects.toThrow(`${url}: gave up after 4 tries (HTTP 503)`);
+    expect(calls).toHaveLength(4);
+    expect(waited).toEqual([1000, 2000, 4000]);
+  });
+
+  it("doesn't retry a 404", async () => {
+    const { fetch, calls } = scripted([() => new Response("nope", { status: 404 })]);
+    const client = createScryfallClient({ fetch, minApiIntervalMs: 0 });
+    await expect(client.getJson(url)).rejects.toThrow("HTTP 404");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("retries a download of the wrong size, then gives up", async () => {
+    const file = "https://data.scryfall.io/default-cards/x.jsonl.gz";
+    const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
+    try {
+      const short = scripted([() => new Response("abc"), () => new Response("abcdef")]);
+      const client = createScryfallClient({ fetch: short.fetch, sleep: async () => {} });
+      await client.download(file, join(dir, "a"), 6);
+      expect(await readFile(join(dir, "a"), "utf8")).toBe("abcdef");
+
+      const never = scripted(Array.from({ length: 4 }, () => () => new Response("abc")));
+      const failing = createScryfallClient({ fetch: never.fetch, sleep: async () => {} });
+      await expect(failing.download(file, join(dir, "b"), 6)).rejects.toThrow(
+        "gave up after 4 tries (got 3 bytes, expected 6)",
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails clearly when the bulk listing loses a field we rely on", async () => {
+    const { fetch } = scripted([
+      () =>
+        Response.json({
+          type: "default_cards",
+          updated_at: "2026-10-28T09:05:49.381+00:00",
+          download_uri: "https://data.scryfall.io/default-cards/x.json.gz",
+          compressed_size: 10,
+        }),
+    ]);
+    const client = createScryfallClient({ fetch, minApiIntervalMs: 0 });
+    await expect(fetchBulkListing(client)).rejects.toThrow(
+      /^Scryfall bulk listing: jsonl_download_uri: /,
+    );
+  });
+});

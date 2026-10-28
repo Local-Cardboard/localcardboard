@@ -13,6 +13,7 @@ import {
   text,
   time,
   timestamp,
+  uuid,
 } from "drizzle-orm/pg-core";
 // Relative imports: drizzle-kit loads this file without the @/ path alias.
 import { eventFormats, inventoryRoutes, type Hours } from "../lib/shop-file";
@@ -71,4 +72,89 @@ export const shopWeeklyEvent = pgTable(
     check("shop_weekly_event_day_of_week", sql`${table.dayOfWeek} BETWEEN 1 AND 7`),
     check("shop_weekly_event_fee_cents", sql`${table.feeCents} >= 0`),
   ],
+);
+
+// Scryfall objects as stored: the card, set or symbol exactly as Scryfall sent it,
+// except that cards lose `prices` and `purchase_uris` on import.
+type ScryfallObject = Record<string, unknown>;
+
+// One row per paper printing in Scryfall's Default Cards file. Never deleted:
+// a printing that disappears from the file gets `missing_since` instead.
+export const cardPrinting = pgTable(
+  "card_printing",
+  {
+    scryfallId: uuid("scryfall_id").primaryKey(),
+    // Null only for the reversible_card layout, which has it on each face.
+    oracleId: uuid("oracle_id"),
+    name: text().notNull(),
+    setCode: text("set_code").notNull(),
+    collectorNumber: text("collector_number").notNull(),
+    lang: text().notNull(),
+    releasedAt: date("released_at", { mode: "string" }).notNull(),
+    finishes: text().array().notNull(),
+    tcgplayerId: integer("tcgplayer_id"),
+    tcgplayerEtchedId: integer("tcgplayer_etched_id"),
+    data: jsonb().$type<ScryfallObject>().notNull(),
+    missingSince: date("missing_since", { mode: "string" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // Changes only when the stored data changes.
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("card_printing_tcgplayer_id_idx").on(table.tcgplayerId),
+    index("card_printing_tcgplayer_etched_id_idx").on(table.tcgplayerEtchedId),
+    index("card_printing_set_number_idx").on(table.setCode, table.collectorNumber),
+    index("card_printing_oracle_id_idx").on(table.oracleId),
+  ],
+);
+
+// Scryfall's set list, without digital-only sets. Printings refer to sets by code,
+// without a foreign key, so a set Scryfall hasn't listed yet can't block an import.
+export const cardSet = pgTable("card_set", {
+  scryfallId: uuid("scryfall_id").primaryKey(),
+  code: text().notNull().unique(),
+  name: text().notNull(),
+  setType: text("set_type").notNull(),
+  releasedAt: date("released_at", { mode: "string" }),
+  blockCode: text("block_code"),
+  block: text(),
+  parentSetCode: text("parent_set_code"),
+  // TCGplayer's group ID for the set.
+  tcgplayerId: integer("tcgplayer_id"),
+  iconSvgUri: text("icon_svg_uri").notNull(),
+  data: jsonb().$type<ScryfallObject>().notNull(),
+  missingSince: date("missing_since", { mode: "string" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Scryfall's card symbols ({T}, {W}, {2/G}, ...), with alt text for each.
+export const cardSymbol = pgTable("card_symbol", {
+  symbol: text().primaryKey(),
+  english: text().notNull(),
+  svgUri: text("svg_uri"),
+  representsMana: boolean("represents_mana").notNull(),
+  data: jsonb().$type<ScryfallObject>().notNull(),
+  missingSince: date("missing_since", { mode: "string" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const importStatus = pgEnum("import_status", ["succeeded", "unchanged", "failed"]);
+
+// One row per run of any import job, including skipped and failed runs.
+export const importRun = pgTable(
+  "import_run",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    source: text().notNull(),
+    status: importStatus().notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }).notNull(),
+    fileUri: text("file_uri"),
+    fileUpdatedAt: timestamp("file_updated_at", { withTimezone: true }),
+    counts: jsonb().$type<Record<string, unknown>>().notNull(),
+    error: text(),
+  },
+  (table) => [index("import_run_source_finished_at_idx").on(table.source, table.finishedAt)],
 );

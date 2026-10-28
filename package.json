@@ -1,6 +1,6 @@
 {
   "name": "localcardboard",
-  "version": "0.0.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,7 +16,7 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "import:scryfall": "tsx src/imports/scryfall.ts",
+    "import:scryfall": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/scryfall.ts",
     "import:prices": "tsx src/imports/prices.ts",
     "import:stock": "tsx src/imports/stock.ts",
     "import:shops": "tsx src/imports/shops.ts"
