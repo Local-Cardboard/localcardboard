@@ -15,7 +15,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["13:30", "22:00"]],
+      "tue": [["13:30", "22:00"]],
+      "wed": [["13:30", "22:00"]],
+      "thu": [["13:30", "22:00"]],
+      "fri": [["13:30", "23:00"]],
+      "sat": [["11:00", "23:00"]],
+      "sun": [["11:00", "22:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "brick-and-board-glenpool",
@@ -33,7 +43,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["11:00", "20:00"]],
+      "tue": [["11:00", "20:00"]],
+      "wed": [["11:00", "20:00"]],
+      "thu": [["11:00", "20:00"]],
+      "fri": [["11:00", "21:00"]],
+      "sat": [["11:00", "21:00"]],
+      "sun": [["12:00", "19:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "dragonslayer-games-tulsa",
@@ -51,7 +71,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [],
+      "tue": [["15:00", "22:00"]],
+      "wed": [["15:00", "22:00"]],
+      "thu": [["15:00", "22:00"]],
+      "fri": [["12:00", "22:00"]],
+      "sat": [["12:00", "22:00"]],
+      "sun": [["12:00", "19:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "trade-routes-tulsa",
@@ -69,7 +99,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["16:00", "21:00"]],
+      "tue": [],
+      "wed": [["12:00", "18:00"]],
+      "thu": [["12:00", "18:00"]],
+      "fri": [["12:00", "18:00"]],
+      "sat": [["12:00", "18:00"]],
+      "sun": [["12:00", "18:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "chronoforge-broken-arrow",
@@ -86,7 +126,25 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["10:00", "21:00"]],
+      "tue": [["10:00", "19:00"]],
+      "wed": [["10:00", "19:00"]],
+      "thu": [["10:00", "22:00"]],
+      "fri": [["10:00", "19:00"]],
+      "sat": [["10:00", "19:00"]],
+      "sun": [["10:00", "19:00"]]
+    },
+    "weeklyEvents": [
+      {
+        "day": "thu",
+        "startsAt": "19:00",
+        "format": "commander",
+        "name": "Commander Night"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "dice-addiction-tulsa",
@@ -104,7 +162,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["10:00", "22:00"]],
+      "tue": [["10:00", "22:00"]],
+      "wed": [["10:00", "22:00"]],
+      "thu": [["10:00", "22:00"]],
+      "fri": [["10:00", "22:00"]],
+      "sat": [["10:00", "22:00"]],
+      "sun": [["12:00", "18:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "planar-games-tulsa",
@@ -122,7 +190,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["11:00", "20:00"]],
+      "tue": [["11:00", "20:00"]],
+      "wed": [["11:00", "20:00"]],
+      "thu": [["11:00", "20:00"]],
+      "fri": [["11:00", "20:00"]],
+      "sat": [["12:00", "18:00"]],
+      "sun": []
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "safe-room-games-tulsa",
@@ -140,7 +218,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [],
+      "tue": [["15:00", "21:00"]],
+      "wed": [["15:00", "21:00"]],
+      "thu": [["15:00", "21:00"]],
+      "fri": [["12:00", "23:00"]],
+      "sat": [["12:00", "23:00"]],
+      "sun": [["15:00", "21:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "2d6-games-tulsa",
@@ -158,7 +246,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["13:00", "20:00"]],
+      "tue": [["13:00", "20:00"]],
+      "wed": [["13:00", "21:00"]],
+      "thu": [["13:00", "21:00"]],
+      "fri": [["13:00", "22:00"]],
+      "sat": [["10:00", "22:00"]],
+      "sun": [["11:00", "19:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "black-cat-gaming-sperry",
@@ -176,7 +274,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["15:00", "20:00"]],
+      "tue": [["15:00", "20:00"]],
+      "wed": [["15:00", "20:00"]],
+      "thu": [["15:00", "02:00"]],
+      "fri": [["15:00", "00:00"]],
+      "sat": [["12:00", "00:00"]],
+      "sun": [["12:00", "20:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "card-vault-owasso",
@@ -194,7 +302,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [],
+      "tue": [["10:00", "18:00"]],
+      "wed": [["10:00", "18:00"]],
+      "thu": [["10:00", "18:00"]],
+      "fri": [["10:00", "18:00"]],
+      "sat": [["10:00", "18:00"]],
+      "sun": [["10:00", "17:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "gaming-hoard-broken-arrow",
@@ -212,7 +330,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["12:00", "20:00"]],
+      "tue": [["12:00", "20:00"]],
+      "wed": [],
+      "thu": [["12:00", "20:00"]],
+      "fri": [["11:00", "22:00"]],
+      "sat": [["11:00", "22:00"]],
+      "sun": []
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "wizards-asylum-tulsa",
@@ -230,7 +358,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["11:00", "19:00"]],
+      "tue": [["11:00", "19:00"]],
+      "wed": [["11:00", "19:00"]],
+      "thu": [["11:00", "19:00"]],
+      "fri": [["11:00", "19:00"]],
+      "sat": [["11:00", "19:00"]],
+      "sun": [["12:00", "17:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "yesterplay-collectibles-tulsa",
@@ -248,7 +386,17 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["10:00", "20:00"]],
+      "tue": [["10:00", "20:00"]],
+      "wed": [["10:00", "20:00"]],
+      "thu": [["10:00", "20:00"]],
+      "fri": [["10:00", "20:00"]],
+      "sat": [["10:00", "20:00"]],
+      "sun": [["12:00", "18:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   },
   {
     "slug": "oinkers-island-broken-arrow",
@@ -266,6 +414,16 @@
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
-    "listed": true
+    "listed": true,
+    "hours": {
+      "mon": [["17:00", "20:00"]],
+      "tue": [["11:00", "20:00"]],
+      "wed": [["11:00", "20:00"]],
+      "thu": [["11:00", "20:00"]],
+      "fri": [["11:00", "20:00"]],
+      "sat": [["11:00", "20:00"]],
+      "sun": [["12:00", "17:00"]]
+    },
+    "scheduleCheckedOn": "2026-10-28"
   }
 ]
