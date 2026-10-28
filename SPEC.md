@@ -208,7 +208,7 @@ Posted by Claude during the build:
 - [ ] CI is green on the PR against real Postgres 18 + PostGIS 3.6.
 - [x] `npm run import:prices -- --check` has run against the real files (Oct 28 build): 124,856 ID rows, 758,815 price rows, 154,507 TCGplayer rows (89,550 nonfoil, 63,737 foil, 1,220 etched), 0 odd records, peak memory 133 MB, 3 seconds. The PR shows these numbers.
 - [x] `docs/architecture.md` and `CLAUDE.md` are updated as above.
-- [ ] #12, #13 and #14 have their comments.
+- [x] #12, #13 and #14 have their comments.
 
 ## Follow-ups (not in M3)
 
