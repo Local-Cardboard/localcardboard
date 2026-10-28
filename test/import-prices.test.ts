@@ -160,7 +160,9 @@ describe("importPrices", () => {
     );
 
     const result = await run(fake);
-    expect(result.counts.oddRecords).toEqual([
+    expect(result.status).toBe("succeeded");
+    expect(result.counts).toMatchObject({ keptFromBefore: 0 });
+    expect(result.status === "succeeded" && result.counts.oddRecords).toEqual([
       {
         file: "cardPrices.csv",
         line: 2,
@@ -269,6 +271,20 @@ describe("importPrices", () => {
       return { fake, before: await storedPrices() };
     }
 
+    it("loads the rest when there are 10 odd records", async () => {
+      const fake = fakeMtgjson({
+        prices: [
+          ...priceLines,
+          ...Array.from({ length: 10 }, () => priceRow({ uuid: uuids.bolt, price: "lots" })),
+        ],
+      });
+      const result = await run(fake);
+      expect(result.status).toBe("succeeded");
+      expect(result.counts).toMatchObject({ added: EXPECTED_PRICES });
+      expect(result.status === "succeeded" && result.counts.oddRecords).toHaveLength(10);
+      expect(await priceTable()).toEqual(expectedPrices);
+    });
+
     it("counts faces that disagree toward the limit of 10 odd records, and rolls back past it", async () => {
       const { fake, before } = await loaded();
       fake.state.date = "2026-10-29";
@@ -289,6 +305,7 @@ describe("importPrices", () => {
       expect(failed).toMatchObject({
         status: "failed",
         fileUpdatedAt: new Date("2026-10-29T00:00:00Z"),
+        counts: { mtgjsonVersion: "5.3.0+20261028", tcgplayerRows: TCGPLAYER_ROWS + 10 },
       });
       expect(failed?.error).toContain("more than 10 odd records");
     });
@@ -313,6 +330,14 @@ describe("importPrices", () => {
         keptFromBefore: 2,
       });
       expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "failed", "succeeded"]);
+    });
+
+    it("has no brake on the first run", async () => {
+      const fake = fakeMtgjson({
+        prices: [priceLines[0]!, priceRow({ uuid: uuids.bolt, price: "1.02" })],
+      });
+      const result = await run(fake);
+      expect(result).toMatchObject({ status: "succeeded", counts: { added: 1 } });
     });
 
     it("lets a drop of 5% or less through", async () => {
@@ -382,5 +407,9 @@ describe("checkPrices (--check)", () => {
       "csv/cardPrices.csv.gz",
     ]);
     expect(fake.requests.every((r) => r.userAgent?.startsWith("LocalCardboard/0.3.0 "))).toBe(true);
+    expect(fake.requests.map((r) => r.accept)).toEqual([
+      "application/json",
+      ...Array.from({ length: 6 }, () => "*/*"),
+    ]);
   });
 });

@@ -2,9 +2,14 @@ import { sql } from "drizzle-orm";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Sql } from "postgres";
-import { tooManyOddRecords, MAX_ODD_RECORDS, type OddRecord } from "@/lib/mtgjson/csv";
+import {
+  MAX_ODD_RECORDS,
+  tooManyOddRecords,
+  type MtgjsonTally,
+  type OddRecord,
+} from "@/lib/mtgjson/csv";
+import { logRun } from "./import-run";
 import { count, countChanged, rows, type Db } from "./query";
-import { importRun } from "./schema";
 
 export const MTGJSON_SOURCE = "mtgjson";
 // The only provider loaded (decision 40), in MTGJSON's word.
@@ -95,8 +100,19 @@ export const insertRows: RowStager = async (db, table, source) => {
   await flush();
 };
 
-export interface PriceCounts extends Record<string, unknown> {
-  oddRecords: OddRecord[];
+export interface BrakeOverride {
+  tcgplayerRows: number;
+  before: number;
+}
+
+// What the reading step found, before anything is linked to printings.
+export type ReadingCounts = ReturnType<MtgjsonTally["summary"]> & {
+  mtgjsonVersion: string;
+  // Set when --allow-missing let a large drop through.
+  brakeOverridden?: BrakeOverride;
+};
+
+export type PriceCounts = ReadingCounts & {
   // Price rows whose MTGJSON ID isn't linked to a printing in our catalogue.
   notInCatalogue: number;
   // Printing and finish pairs dropped because the printing doesn't come in that finish.
@@ -105,19 +121,14 @@ export interface PriceCounts extends Record<string, unknown> {
   changed: number;
   // Same price, newer date.
   redated: number;
-  // Stored prices missing from this file, left with their old date.
+  // Stored prices with no price in this file, left with their old date.
   keptFromBefore: number;
-}
+};
 
 export interface ApplyPricesOptions {
   // MTGJSON's date for the file, from Meta.json.
   date: string;
-  run: {
-    startedAt: Date;
-    fileUri: string;
-    // The reading step's counts, including its odd records.
-    extra: Record<string, unknown> & { oddRecords: OddRecord[] };
-  };
+  run: { startedAt: Date; fileUri: string; reading: ReadingCounts };
 }
 
 // Links the staged prices to printings and applies them in one transaction:
@@ -165,7 +176,7 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
           WHERE on_printing AND variants > 1 ORDER BY line`,
     );
     const oddRecords: OddRecord[] = [
-      ...options.run.extra.oddRecords,
+      ...options.run.reading.oddRecords,
       ...conflicts.map((conflict) => ({
         file: "cardPrices.csv",
         line: Number(conflict.line),
@@ -197,13 +208,18 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
             AND NOT EXISTS (SELECT 1 FROM card_price t WHERE ${match})
           RETURNING 1`,
     );
+    // Prices the file had but skipped (odd, or faces disagreeing) aren't "kept":
+    // they're listed in oddRecords instead.
     const keptFromBefore = await count(
       tx,
-      sql`SELECT count(*) AS n FROM card_price WHERE provider = ${PROVIDER} AND price_date < ${date}`,
+      sql`SELECT count(*) AS n FROM card_price t
+          WHERE t.provider = ${PROVIDER} AND NOT EXISTS (
+            SELECT 1 FROM mtgjson_price_grouped g
+            WHERE g.scryfall_id = t.scryfall_id AND g.finish = t.finish)`,
     );
 
     const counts: PriceCounts = {
-      ...options.run.extra,
+      ...options.run.reading,
       oddRecords,
       notInCatalogue,
       finishNotOnPrinting,
@@ -212,11 +228,10 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
       redated,
       keptFromBefore,
     };
-    await tx.insert(importRun).values({
+    await logRun(tx, {
       source: MTGJSON_SOURCE,
       status: "succeeded",
       startedAt: options.run.startedAt,
-      finishedAt: new Date(),
       fileUri: options.run.fileUri,
       fileUpdatedAt: mtgjsonDate(options.date),
       counts,

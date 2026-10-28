@@ -47,9 +47,9 @@ try {
         force: values.force,
         allowMissing: values["allow-missing"],
       });
-      const { counts } = result;
       console.log(`import:prices: ${result.status}, MTGJSON build ${result.date}`);
       if (result.status === "succeeded") {
+        const { counts } = result;
         console.log(
           `  prices     ${counts.added} added, ${counts.changed} changed, ` +
             `${counts.redated} re-dated, ${counts.keptFromBefore} kept from before`,
@@ -58,9 +58,8 @@ try {
           `  skipped    ${counts.notInCatalogue} not in our catalogue, ` +
             `${counts.finishNotOnPrinting} for a finish the printing doesn't have`,
         );
-        printOdd(counts.oddRecords as OddRecord[], "  odd        ");
-        const override = counts.brakeOverridden as
-          { tcgplayerRows: number; before: number } | undefined;
+        printOdd(counts.oddRecords, "  odd        ");
+        const override = counts.brakeOverridden;
         if (override) {
           console.warn(
             `  warning: --allow-missing let ${override.tcgplayerRows} TCGplayer prices through, ` +

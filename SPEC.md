@@ -51,6 +51,7 @@ All agreed on Oct 28, 2026.
 - **A file dated differently from `Meta.json` fails the run.** This happens if MTGJSON is midway through publishing. The next night tries again.
 - **Prices are stored in dollars and cents.** Anything finer is rounded to the cent.
 - **A price is never overwritten by an older one**, even with `--force`.
+- **A price file with no TCGplayer prices at all fails the run**, even on the first run, when the brake has nothing to compare against.
 
 ## What gets built
 
@@ -203,10 +204,10 @@ Posted by Claude during the build:
 
 ## Done when
 
-- [ ] `npm run lint`, `npm run typecheck` and `npm test` pass on this machine (PGlite).
+- [x] `npm run lint`, `npm run typecheck` and `npm test` pass on this machine (PGlite): 87 tests.
 - [ ] CI is green on the PR against real Postgres 18 + PostGIS 3.6.
-- [ ] `npm run import:prices -- --check` has run against the real files, and the PR shows its numbers.
-- [ ] `docs/architecture.md` and `CLAUDE.md` are updated as above.
+- [x] `npm run import:prices -- --check` has run against the real files (Oct 28 build): 124,856 ID rows, 758,815 price rows, 154,507 TCGplayer rows (89,550 nonfoil, 63,737 foil, 1,220 etched), 0 odd records, peak memory 133 MB, 3 seconds. The PR shows these numbers.
+- [x] `docs/architecture.md` and `CLAUDE.md` are updated as above.
 - [ ] #12, #13 and #14 have their comments.
 
 ## Follow-ups (not in M3)

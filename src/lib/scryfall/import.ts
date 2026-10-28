@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastLoadedFile, logRun } from "@/db/import-run";
+import { lastLoadedFileDate, logRun } from "@/db/import-run";
 import type { Db } from "@/db/query";
 import {
   applyStaged,
@@ -50,7 +50,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     const sets = await fetchSets(client);
     const symbols = await fetchSymbols(client);
 
-    const last = await lastLoadedFile(db, SCRYFALL_SOURCE);
+    const last = await lastLoadedFileDate(db, SCRYFALL_SOURCE);
     const loadCards = options.force || last?.getTime() !== file.updatedAt.getTime();
 
     await createStaging(db);

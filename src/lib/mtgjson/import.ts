@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastLoadedFile, lastSucceededCounts, logRun } from "@/db/import-run";
+import { lastLoadedFileDate, lastSucceededCounts, logRun } from "@/db/import-run";
 import {
   applyPrices,
   createPriceStaging,
@@ -9,6 +9,7 @@ import {
   MTGJSON_SOURCE,
   mtgjsonDate,
   STAGING,
+  type BrakeOverride,
   type PriceCounts,
   type RowStager,
   type StagingRow,
@@ -29,11 +30,9 @@ export interface PriceImportOptions {
   allowMissing?: boolean;
 }
 
-export interface PriceImportResult {
-  status: "succeeded" | "unchanged";
-  date: string;
-  counts: Record<string, unknown>;
-}
+export type PriceImportResult =
+  | { status: "succeeded"; date: string; counts: PriceCounts }
+  | { status: "unchanged"; date: string; counts: { mtgjsonVersion: string } };
 
 // The brake trips when today's file has more than this share fewer TCGplayer
 // prices than the last successful load. The worst normal day in 90 was 0.2%.
@@ -41,8 +40,8 @@ const BRAKE_DROP = 0.05;
 
 export class BrakeError extends Error {}
 
-export function brakeTrips(now: number, before: number): boolean {
-  return now < before * (1 - BRAKE_DROP);
+export function brakeTrips(tcgplayerRows: number, lastTime: number): boolean {
+  return tcgplayerRows < lastTime * (1 - BRAKE_DROP);
 }
 
 // One run of `npm run import:prices`. Either everything is applied or nothing is;
@@ -51,13 +50,12 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
   const { db, client } = options;
   const startedAt = new Date();
   const tally = new MtgjsonTally();
-  let date: string | undefined;
+  let meta: { date: string; version: string } | undefined;
   let workDir: string | undefined;
 
   try {
-    const meta = await fetchMeta(client);
-    date = meta.date;
-    const last = await lastLoadedFile(db, MTGJSON_SOURCE);
+    meta = await fetchMeta(client);
+    const last = await lastLoadedFileDate(db, MTGJSON_SOURCE);
     if (!options.force && last && last.getTime() >= mtgjsonDate(meta.date).getTime()) {
       const counts = { mtgjsonVersion: meta.version };
       await logRun(db, {
@@ -102,12 +100,12 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
       tally.tcgplayerRows,
       options.allowMissing ?? false,
     );
-    const counts: PriceCounts = await applyPrices(db, {
+    const counts = await applyPrices(db, {
       date: meta.date,
       run: {
         startedAt,
         fileUri: FILES.prices,
-        extra: {
+        reading: {
           ...tally.summary(),
           mtgjsonVersion: meta.version,
           ...(brakeOverridden ? { brakeOverridden } : {}),
@@ -121,8 +119,11 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
       status: "failed",
       startedAt,
       fileUri: FILES.prices,
-      fileUpdatedAt: date ? mtgjsonDate(date) : undefined,
-      counts: tally.priceRows + tally.identifierRows > 0 ? tally.summary() : {},
+      fileUpdatedAt: meta ? mtgjsonDate(meta.date) : undefined,
+      counts: {
+        ...(tally.priceRows + tally.identifierRows > 0 ? tally.summary() : {}),
+        ...(meta ? { mtgjsonVersion: meta.version } : {}),
+      },
       error: error instanceof Error ? error.message : String(error),
     });
     throw error;
@@ -134,18 +135,22 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
 
 // Fails the run if today's file has far fewer TCGplayer prices than the last
 // successful load (decision 45), unless a person has said the drop is real.
-async function applyBrake(db: Db, now: number, allowMissing: boolean) {
+async function applyBrake(
+  db: Db,
+  tcgplayerRows: number,
+  allowMissing: boolean,
+): Promise<BrakeOverride | undefined> {
   const last = await lastSucceededCounts(db, MTGJSON_SOURCE);
   const before = typeof last?.tcgplayerRows === "number" ? last.tcgplayerRows : undefined;
-  if (before === undefined || !brakeTrips(now, before)) return undefined;
-  const drop = (((before - now) / before) * 100).toFixed(1);
+  if (before === undefined || !brakeTrips(tcgplayerRows, before)) return undefined;
+  const drop = (((before - tcgplayerRows) / before) * 100).toFixed(1);
   if (!allowMissing) {
     throw new BrakeError(
-      `safety brake: MTGJSON's file has ${now} TCGplayer prices, ${drop}% fewer than the ${before} ` +
-        `last time, so nothing was changed. If the drop is real, rerun with --allow-missing.`,
+      `safety brake: MTGJSON's file has ${tcgplayerRows} TCGplayer prices, ${drop}% fewer than ` +
+        `the ${before} last time, so nothing was changed. If the drop is real, rerun with --allow-missing.`,
     );
   }
-  return { tcgplayerRows: now, before };
+  return { tcgplayerRows, before };
 }
 
 async function download(client: HttpClient, workDir: string) {

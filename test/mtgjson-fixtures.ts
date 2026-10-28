@@ -101,6 +101,7 @@ export interface FakeMtgjsonState {
 export interface FakeRequest {
   url: string;
   userAgent: string | null;
+  accept: string | null;
 }
 
 const BASE = "https://mtgjson.com/api/v5";
@@ -127,7 +128,8 @@ export function fakeMtgjson(overrides: Partial<FakeMtgjsonState> = {}) {
 
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = String(input);
-    requests.push({ url, userAgent: new Headers(init?.headers).get("user-agent") });
+    const headers = new Headers(init?.headers);
+    requests.push({ url, userAgent: headers.get("user-agent"), accept: headers.get("accept") });
     const path = url.startsWith(`${BASE}/`) ? url.slice(BASE.length + 1) : "";
     if (path === "Meta.json") {
       const meta = { date: state.date, version: state.version };

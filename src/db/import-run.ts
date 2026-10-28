@@ -1,10 +1,10 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "./query";
-import { importRun } from "./schema";
+import { importRun, importStatus } from "./schema";
 
-// The file the last successful or unchanged run of `source` used, to skip a
-// download when nothing changed.
-export async function lastLoadedFile(db: Db, source: string): Promise<Date | null> {
+// The date of the file the last successful or unchanged run of `source` used, to
+// skip a download when nothing changed.
+export async function lastLoadedFileDate(db: Db, source: string): Promise<Date | null> {
   const [last] = await db
     .select({ fileUpdatedAt: importRun.fileUpdatedAt })
     .from(importRun)
@@ -30,7 +30,7 @@ export async function lastSucceededCounts(
 
 export interface RunRecord {
   source: string;
-  status: "succeeded" | "unchanged" | "failed";
+  status: (typeof importStatus.enumValues)[number];
   startedAt: Date;
   fileUri?: string;
   fileUpdatedAt?: Date;
