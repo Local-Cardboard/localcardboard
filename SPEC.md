@@ -94,7 +94,7 @@ Pin exact versions in `package.json`, with no `^` or `~`. Commit `package-lock.j
 | `start` | `next start` |
 | `lint` | `eslint . --max-warnings 0` and `prettier --check .` (ESLint CLI directly; `next lint` no longer exists). Markdown is left out of Prettier so doc diffs show only real changes. |
 | `format` | `prettier --write .` |
-| `typecheck` | `tsc --noEmit` |
+| `typecheck` | `next typegen && tsc --noEmit` (the bundled Next.js docs' CI recipe: generates `next-env.d.ts` and route types first) |
 | `test` | `vitest run` |
 | `db:generate` | `drizzle-kit generate` |
 | `db:migrate` | `drizzle-kit migrate` (needs `DATABASE_URL`) |
@@ -106,6 +106,7 @@ Pin exact versions in `package.json`, with no `^` or `~`. Commit `package-lock.j
 - One page at `/` showing text only: the name "Local Cardboard" and a line saying it's coming soon. No card images and no prices, so the Scryfall and MTGJSON credit rules don't apply yet.
 - One plain `globals.css`. No Tailwind or any other styling framework.
 - The page never touches the database. `npm run dev` and `npm run build` work without `DATABASE_URL`.
+- `next.config.ts` sets `agentRules: false`. Otherwise `next dev` writes an `AGENTS.md` telling agents to read the version-matched docs in `node_modules/next/dist/docs/`. That instruction lives in CLAUDE.md instead, keeping one instructions file.
 
 ### Database
 

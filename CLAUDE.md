@@ -19,7 +19,7 @@ Run with `npm run <name>`. Node 24 (`.nvmrc`); install with `npm ci`.
 - `build`: production build (runs in GitHub Actions, not on the server). Needs no database.
 - `test`: Vitest. Database tests use real Postgres when `DATABASE_URL` is set (CI) and an in-process PGlite with PostGIS and `pg_trgm` otherwise (this machine). CI is the source of truth; gate postgres.js-only tests (e.g. `COPY`) on `hasRealPostgres` from `test/db.ts`.
 - `lint`: ESLint (no warnings allowed), then `prettier --check`. `format` rewrites with Prettier. Markdown is not Prettier-formatted.
-- `typecheck`: `tsc --noEmit`
+- `typecheck`: `next typegen` (generates `next-env.d.ts` and route types, both git-ignored) then `tsc --noEmit`
 - `db:generate`: Drizzle migration from `src/db/schema.ts` into `drizzle/`. Extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
 - `db:migrate`: apply migrations. Needs `DATABASE_URL`.
 - `import:scryfall`, `import:prices`, `import:stock`: nightly import jobs (stubs until their milestones; they exit 1).
@@ -53,6 +53,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 - Keep Postgres closed to the internet; the app and imports connect locally.
 - Commands for the server are bash.
 - Read library and framework docs through the Context7 tools; use web search only for what Context7 doesn't cover.
+- Next.js: before writing Next.js code, read the relevant guide in `node_modules/next/dist/docs/`. It ships with the installed version, so it beats Context7 and memory; this Next.js has breaking changes from older versions. (`next.config.ts` sets `agentRules: false` so `next dev` doesn't write an `AGENTS.md` saying the same thing.)
 
 ## Agent skills
 
