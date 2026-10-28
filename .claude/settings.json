@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$(git branch --show-current)\" = main ] && [ -z \"$(git status --porcelain)\" ] && git pull -q --ff-only || true"
+            "command": "[ -z \"$(git status --porcelain)\" ] && git switch -q main && git pull -q --ff-only || true"
           }
         ]
       }
