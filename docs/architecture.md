@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestone 0 (scaffold) under way. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Oct 27, 2026 |
+| **Last updated** | Oct 28, 2026 |
 | **Next review** | After shop replies to the Oct 28 outreach, before any code starts |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -90,7 +90,8 @@ flowchart LR
 Three core entities. Full schema lives in the code, not here.
 
 - **Card printing** — one row per Scryfall printing, keyed by Scryfall ID, carrying the nested Scryfall JSON plus the TCGplayer product ID where Scryfall provides one. MTGJSON prices attach here.
-- **Shop** — name, address, geographic point (PostGIS), inventory route, contact.
+- **Shop** — slug, name, address (street, city, state, ZIP), phone, website, geographic point (PostGIS geography), time zone, inventory route, listed flag, weekly opening hours, and the date hours and events were last checked. Public details only; outreach notes and private contacts stay in the shop tracker. The list lives in `data/shops.json` and is loaded by `npm run import:shops`.
+- **Weekly event** — a shop's recurring game night: day of week, start time, format (Commander, Modern, Draft, …), optional name, entry fee and note. Dated events are a later milestone.
 - **Stock item** — the one table every import route writes to: shop, card printing, condition, finish, language, quantity or in-stock flag, price, last updated, source.
 
 Matching rule: every stock line is resolved to an exact Scryfall printing, using TCGplayer product IDs when the shop's system has them and name/set/collector-number matching otherwise. Because every route lands in the same stock table, adding a new import method never changes the rest of the site.
@@ -105,7 +106,9 @@ Stock arrives only through a route the shop agrees to. Shop replies to the Oct 2
 | Scheduled export | Shop's system emails or drops an inventory file on a schedule | Daily or weekly | Depends on the shop's system |
 | Spreadsheet export | Shop exports a file and sends it | As fresh as the last export | Any shop, including TCGplayer Pro shops |
 
-Ruled out: scraping TCGplayer storefronts (their terms forbid it, even with the shop's permission) and reading Shopify sites without written permission from the shop.
+Each shop's route is recorded as one of `none`, `store_access`, `scheduled_export` or `spreadsheet_export`. Every shop starts at `none`, and its stock is loaded only once the route changes.
+
+Ruled out: reading any storefront or shop website, with or without the shop's permission. Read-only store access means the store system's API, with a key the shop issues. The same rule covers shop details: hours and weekly events come from the shops, or from web-search drafts Ronny confirms, never from reading shop websites, Google Maps or Facebook.
 
 Outreach status and per-shop details live in the [shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit), not here.
 
@@ -150,6 +153,9 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | Database hosting | Postgres on the app server | Vultr managed Postgres | $30/mo for 2 GB, $50 with standby. Worth it once customers depend on uptime, not for the pilot |
 | Server size | 2 vCPU / 4 GB | 1 vCPU / 2 GB ($14.40 with backups) | Too tight to run Next.js, Postgres and imports together |
 | Region | Dallas | Other regions | Central, so one server answers most of the US quickly; Cloudflare caches the rest |
+| Shop hours source | Shops, or web-search drafts Ronny confirms | Google Places API | Results can't be stored (only place IDs may be kept); hours are in the Place Details Enterprise tier, 1,000 free requests a month; results may only be shown on a Google map ([policies](https://developers.google.com/maps/documentation/places/web-service/policies), checked Oct 28, 2026) |
+| Shop hours source | Shops, or web-search drafts Ronny confirms | Reading shop websites | No scraping of any shop website, even with permission; several shops' terms ban it outright |
+| Shop map points | US Census geocoder, once, saved in the file | Geocoding at run time | Same answer every time; adds an outside dependency, rate limits and keys for nothing |
 
 ## 8. Decision log
 
@@ -177,6 +183,12 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 20 | Oct 27, 2026 | Config only from environment variables, `.env.example` committed, validated when first used | Accepted |
 | 21 | Oct 27, 2026 | CI: one workflow and one job with cost guardrails, required on `main`, Actions budget $0 with stop usage | Accepted |
 | 22 | Oct 27, 2026 | Dependabot security alerts and security-update PRs only; no routine version-update PRs | Accepted |
+| 23 | Oct 28, 2026 | The shop list lives in `data/shops.json`, loaded by `npm run import:shops`; changes go through PRs | Accepted |
+| 24 | Oct 28, 2026 | Shop map points are looked up once (Census geocoder, or placed by hand) and saved in the file; nothing is geocoded at run time | Accepted |
+| 25 | Oct 28, 2026 | The database holds public shop details only; outreach and private contacts stay in the shop tracker | Accepted |
+| 26 | Oct 28, 2026 | Every loaded shop is shown unless `listed` is false; shops are never deleted | Accepted |
+| 27 | Oct 28, 2026 | A shop's slug is its common name plus city and never changes | Accepted |
+| 28 | Oct 28, 2026 | Shops carry weekly hours, weekly events and a "checked on" date, from the shops or from web-search drafts Ronny confirms, never from reading shop websites | Accepted |
 
 ## 9. Open questions
 
@@ -189,6 +201,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | Styling approach (e.g. Tailwind or plain CSS) | First UI milestone | Once Paper designs exist | Ronny + Claude |
 | Move to TypeScript 7 | Nothing; TS 6 works | Once typescript-eslint supports it (expected with TS 7.1) | Claude |
 | Move to Drizzle 1.0 final | Nothing; RC pinned | Once released, in its own small PR | Claude |
+| How shop details stay current at scale (confirmation emails, hours from shop systems, shop self-service) | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny + Claude |
 
 ## 10. Risks and technical debt
 
@@ -229,6 +242,10 @@ Nationwide coverage doesn't change the design: Dallas with Cloudflare serves the
 - **Bulk file** — Scryfall's daily downloadable dump of all card data, used instead of per-card API calls.
 - **PostGIS** — Postgres extension for geographic queries ("shops within 25 miles").
 - **TCGplayer product ID** — identifier many shop systems carry; the most reliable key for matching stock to a printing.
+- **Slug** — a shop's permanent short name: its common name plus city, e.g. `board-wipe-owasso`. Never changes, even if the shop renames itself or moves.
+- **Inventory route** — how a shop's stock reaches us (§5); `none` until the shop agrees to one.
+- **Listed** — whether a shop is shown on the site. Shops are hidden, never deleted.
+- **Weekly event** — a game night that repeats every week at the same time, e.g. Commander on Thursdays at 6 pm.
 
 ## Sources
 

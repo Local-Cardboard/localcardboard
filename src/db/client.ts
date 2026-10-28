@@ -1,11 +1,14 @@
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
+import postgres, { type Sql } from "postgres";
 import { getDatabaseUrl } from "@/lib/env";
 
-let db: PostgresJsDatabase | undefined;
+// $client lets a one-off job close the connection when it's done.
+type Db = PostgresJsDatabase & { $client: Sql };
+
+let db: Db | undefined;
 
 // Connects on the first call; importing this module does nothing.
-export function getDb(): PostgresJsDatabase {
+export function getDb(): Db {
   db ??= drizzle({ client: postgres(getDatabaseUrl()) });
   return db;
 }

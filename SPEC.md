@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Status** | Agreed with Ronny on Oct 28, 2026. Waiting for Ronny's read before building. |
+| **Status** | Agreed with Ronny on Oct 28, 2026, and read by him the same day. Built on this branch. |
 | **Branch** | `m1-shops` (this file is its first commit) |
 | **Issue** | [#8](https://github.com/healingpro/localcardboard/issues/8). The PR body says `Closes #8`. |
 | **Source** | Grilling session of Oct 27–28, 2026, based on [`docs/architecture.md`](docs/architecture.md), issue #8 and the [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
@@ -49,10 +49,12 @@ Q11 was merged into Q18.
 ```
 data/shops.json              # the 15 shops; the source of truth
 src/db/schema.ts             # shop and shop_weekly_event tables, two enums
-src/db/shops.ts              # shopsNear query
+src/db/geography.ts          # geography(Point, 4326) column type
+src/db/shops.ts              # shopsNear query and loadShops (used by the loader)
 src/imports/shops.ts         # npm run import:shops
 src/lib/shop-file.ts         # zod schema for data/shops.json, shared by loader and tests
 drizzle/<timestamp>_shops/   # generated migration
+test/fixtures.ts             # the real file and a made-up test shop
 test/shop-file.test.ts
 test/import-shops.test.ts
 test/shops-near.test.ts
@@ -197,7 +199,7 @@ Websites are copied from the tracker as of Oct 28, 2026.
 - **§12 Glossary:** add Slug, Inventory route, Listed, Weekly event.
 - Update "Last updated". Change nothing else.
 
-CLAUDE.md, decision #6 and CI are unchanged.
+Decision #6 and CI are unchanged. CLAUDE.md gets one line under Commands for `import:shops`; its rules are unchanged.
 
 ## After Ronny's read
 

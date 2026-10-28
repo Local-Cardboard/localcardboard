@@ -1,0 +1,271 @@
+[
+  {
+    "slug": "board-wipe-owasso",
+    "name": "Board Wipe",
+    "street": "12656 E 86th Pl N",
+    "city": "Owasso",
+    "state": "OK",
+    "postalCode": "74055",
+    "phone": "(918) 376-4369",
+    "website": "https://boardwipe.com",
+    "location": {
+      "lat": 36.279468,
+      "lng": -95.832108,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "brick-and-board-glenpool",
+    "name": "Brick & Board Games and Cards",
+    "street": "14010 S Peoria Ave Suite 106",
+    "city": "Glenpool",
+    "state": "OK",
+    "postalCode": "74033",
+    "phone": "(918) 895-5195",
+    "website": "https://brickandboardgames.com",
+    "location": {
+      "lat": 35.961674,
+      "lng": -95.976029,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "dragonslayer-games-tulsa",
+    "name": "Dragonslayer Games",
+    "street": "3944 S Hudson Ave",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74135",
+    "phone": "(918) 991-0264",
+    "website": "https://dragonslayergames.tcgplayerpro.com",
+    "location": {
+      "lat": 36.106006,
+      "lng": -95.913321,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "trade-routes-tulsa",
+    "name": "Trade Routes",
+    "street": "5625 E 41st St",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74135",
+    "phone": "(918) 771-3811",
+    "website": "https://traderoutes.games",
+    "location": {
+      "lat": 36.104426,
+      "lng": -95.913549,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "chronoforge-broken-arrow",
+    "name": "Chronoforge",
+    "street": "2720 W Kenosha St",
+    "city": "Broken Arrow",
+    "state": "OK",
+    "postalCode": "74012",
+    "website": "https://chronoforgecollectibles.com",
+    "location": {
+      "lat": 36.060919,
+      "lng": -95.824861,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "dice-addiction-tulsa",
+    "name": "Dice Addiction",
+    "street": "4622 E 11th St",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74112",
+    "phone": "(918) 932-8226",
+    "website": "https://diceaddictionpro.tcgplayerpro.com",
+    "location": {
+      "lat": 36.147748,
+      "lng": -95.925566,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "planar-games-tulsa",
+    "name": "Planar Games",
+    "street": "8722 E 41st St",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74145",
+    "phone": "(918) 300-3636",
+    "website": "https://www.planargames.com",
+    "location": {
+      "lat": 36.104379,
+      "lng": -95.881431,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "safe-room-games-tulsa",
+    "name": "Safe Room Games",
+    "street": "6740 S Lewis Ave",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74136",
+    "phone": "(539) 867-1493",
+    "website": "https://tcgtracking.com/store/safe-room-games-tulsa/",
+    "location": {
+      "lat": 36.064396,
+      "lng": -95.95799,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "2d6-games-tulsa",
+    "name": "2d6 Games",
+    "street": "6939 E 71st St",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74133",
+    "phone": "(918) 764-8103",
+    "website": "https://www.facebook.com/p/2d6-Games-61566513723025/",
+    "location": {
+      "lat": 36.060949,
+      "lng": -95.899591,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "black-cat-gaming-sperry",
+    "name": "Black Cat Gaming",
+    "street": "104 OK-11",
+    "city": "Sperry",
+    "state": "OK",
+    "postalCode": "74073",
+    "phone": "(918) 405-6161",
+    "website": "https://blackcatgamingtcg.tcgplayerpro.com/",
+    "location": {
+      "lat": 36.297835,
+      "lng": -95.989595,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "card-vault-owasso",
+    "name": "The Card Vault",
+    "street": "9220 N Garnett Rd Ste. G",
+    "city": "Owasso",
+    "state": "OK",
+    "postalCode": "74055",
+    "phone": "(918) 557-8805",
+    "website": "https://www.facebook.com/p/The-Card-Vault-100088813527343/",
+    "location": {
+      "lat": 36.285808,
+      "lng": -95.848283,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "gaming-hoard-broken-arrow",
+    "name": "The Gaming Hoard",
+    "street": "1825 S Aspen Ave",
+    "city": "Broken Arrow",
+    "state": "OK",
+    "postalCode": "74012",
+    "phone": "(918) 282-5941",
+    "website": "https://www.thegaminghoard.com",
+    "location": {
+      "lat": 36.033074,
+      "lng": -95.815241,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "wizards-asylum-tulsa",
+    "name": "Wizards Asylum Comics & Games",
+    "street": "7165 S Mingo Rd",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74133",
+    "phone": "(918) 250-2077",
+    "website": "https://www.facebook.com/WizardsAsylumComicsandGames/",
+    "location": {
+      "lat": 36.054101,
+      "lng": -95.868436,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "yesterplay-collectibles-tulsa",
+    "name": "YesterPlay Collectibles",
+    "street": "10301 E 51st St Ste. F",
+    "city": "Tulsa",
+    "state": "OK",
+    "postalCode": "74146",
+    "phone": "(539) 867-1866",
+    "website": "https://www.facebook.com/YesterPlayCollectibles/",
+    "location": {
+      "lat": 36.089999,
+      "lng": -95.861149,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  },
+  {
+    "slug": "oinkers-island-broken-arrow",
+    "name": "Oinkers Island",
+    "street": "745 N Aspen Ave",
+    "city": "Broken Arrow",
+    "state": "OK",
+    "postalCode": "74012",
+    "phone": "(918) 957-5613",
+    "website": "https://oinkersisland.tcgplayerpro.com",
+    "location": {
+      "lat": 36.059298,
+      "lng": -95.815236,
+      "source": "census"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true
+  }
+]

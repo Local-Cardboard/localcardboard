@@ -18,7 +18,8 @@
     "db:migrate": "drizzle-kit migrate",
     "import:scryfall": "tsx src/imports/scryfall.ts",
     "import:prices": "tsx src/imports/prices.ts",
-    "import:stock": "tsx src/imports/stock.ts"
+    "import:stock": "tsx src/imports/stock.ts",
+    "import:shops": "tsx src/imports/shops.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",
