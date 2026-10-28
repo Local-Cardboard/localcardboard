@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Status** | Agreed with Ronny on Oct 28, 2026, including the four follow-up details and the guards against Scryfall changes (the changelog watcher was later withdrawn). Read by Ronny the same day; built on this branch. |
+| **Status** | Agreed with Ronny on Oct 28, 2026, including the four follow-up details and the guards against Scryfall changes (the changelog watcher was later withdrawn). Read by Ronny the same day; built on this branch. Two details were settled in code review the same day: a card that fails the shape check keeps its stored row, and a `Retry-After` over 60 seconds stops the run. |
 | **Branch** | `m2-scryfall` (this file is its first commit) |
 | **Issue** | [#9](https://github.com/healingpro/localcardboard/issues/9). The PR body says `Closes #9`. |
 | **Source** | Grilling session of Oct 28, 2026, based on [`docs/architecture.md`](docs/architecture.md), issue #9, and Scryfall's API docs and changelog (bulk data, cards, images, manifest, syntax, card symbols, sets; changelog up to Oct 14, 2026) |
@@ -38,7 +38,7 @@ All agreed on Oct 28, 2026.
 | 7 | Skip and log | If the card file's `updated_at` matches the last successful run, the card download is skipped (`--force` overrides). Every run, including skipped and failed ones, gets a row in a shared `import_run` table with its counts. |
 | 8 | Memory | Download to a temp file and check its size. Then stream it: unzip, one line at a time, filter and strip, `COPY` into a staging table. Apply everything in one transaction. Cap Node at 256 MB. Delete the temp file whatever happens. No new dependencies. |
 | 9 | Proving it | CI tests use a sample file of about 20 real cards and never download from Scryfall. Before the PR is marked ready, a `--check` run on the real file on Claude's machine runs every step except writing to the database, and its numbers go in the PR. The first full load against real Postgres is in M6. |
-| 10 | Identifying ourselves | `User-Agent: LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)` on every request to the API and to file hosts. `Accept: application/json` for the API and `*/*` for files. The version comes from `package.json` and is bumped each milestone (0.2.0 now). On 429, 5xx or a network error, retry up to 3 times with backoff, honouring `Retry-After`. |
+| 10 | Identifying ourselves | `User-Agent: LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)` on every request to the API and to file hosts. `Accept: application/json` for the API and `*/*` for files. The version comes from `package.json` and is bumped each milestone (0.2.0 now). On 429, 5xx or a network error, retry up to 3 times with backoff, honouring `Retry-After` in full. If it asks for more than 60 seconds, the run stops instead of retrying early, and the next night tries again. |
 | 11 | Sets | Load Scryfall's set list into `card_set` (one API call, about 1,000 sets). It's the only source of block and parent set (needed by search's `b:` and `g:` filters) and of set symbol SVGs. It also gives M4 set names and TCGplayer group IDs. Tagger tags (`otag:`/`atag:`) wait for the advanced-search milestone. |
 | 12 | Symbols | Load Scryfall's `/symbology` list (84 symbols) into `card_symbol`, with each SVG link and English alt text, so screens can draw `{T}`, mana costs and so on. Whether we link these SVGs or host copies follows the image-hosting question (§9). |
 | 13 | Records | As in [Documentation changes](#documentation-changes) and [Follow-up comments](#follow-up-comments). |
@@ -59,7 +59,7 @@ All agreed on Oct 28, 2026.
 | G | Area | Decision |
 | --- | --- | --- |
 | 1 | Hearing about changes early | ~~A daily scheduled Claude task on Haiku watching Scryfall's API changelog, and the same for every outside data source.~~ **Withdrawn by Ronny after the build:** low risk, and not worth the setup. On the home server, a scheduled session would also have run the start-up hook (switch to `main` and pull) in the shared folder, mid-build. Format changes are still caught by G2 the night they ship, and reported by G3. |
-| 2 | Failing loudly on shape changes | Every card line is checked (zod) for the fields we rely on: `id`, `name`, `set`, `collector_number`, `lang`, `released_at`, `finishes`, `games`, `digital`, `tcgplayer_id`, `tcgplayer_etched_id`, and `oracle_id` except on `reversible_card`. Each must be present and of the right kind. New fields are fine and stay in `data`. **1–10 failing cards** are skipped and listed (ID and problem) in the run's `counts`; the rest applies. **More than 10** means the format changed: nothing changes, and the error names the field. The bulk-file listing, set list and symbol list are checked the same way, and any problem there fails the run outright (e.g. "`jsonl_download_uri` missing"). |
+| 2 | Failing loudly on shape changes | Every card line is checked (zod) for the fields we rely on: `id`, `name`, `set`, `collector_number`, `lang`, `released_at`, `finishes`, `games`, `digital`, `tcgplayer_id`, `tcgplayer_etched_id`, and `oracle_id` except on `reversible_card`. Each must be present and of the right kind. New fields are fine and stay in `data`. **1–10 failing cards** are skipped and listed (ID and problem) in the run's `counts`; the rest applies. A skipped card is still in the file, so its stored row is left exactly as it was, not marked missing. Only a line too broken to show a valid ID can't be matched, and is treated like a dropped card. **More than 10** means the format changed: nothing changes, and the error names the field. The bulk-file listing, set list and symbol list are checked the same way, and any problem there fails the run outright (e.g. "`jsonl_download_uri` missing"). |
 | 3 | Being told a run failed | Alerts stay in M7 (#14). The first one to build: **"no successful Scryfall import in the last 48 hours"**. It catches failed runs and runs that never happened, and ignores a single bad night that fixes itself. Prices and stock get the same kind of check with their own time limits. |
 
 ## What gets built
@@ -160,7 +160,7 @@ Indexes: `tcgplayer_id`, `tcgplayer_etched_id`, `(set_code, collector_number)`, 
    - Load sets and symbols.
    - Stream the file: gunzip → one line at a time → parse → check its shape (G2) → skip digital-only → drop `prices` and `purchase_uris` → `COPY` into the card staging table. A line that isn't valid JSON, or fails the shape check, counts as a bad card. 1–10 bad cards are skipped and listed; more than 10 fail the run.
 5. In one transaction:
-   - For each of the three tables: insert new rows; update rows whose `data` differs (`IS DISTINCT FROM`); set `missing_since` on rows not in staging; clear it on rows that came back. If the card file was skipped, `card_printing` is left alone.
+   - For each of the three tables: insert new rows; update rows whose `data` differs (`IS DISTINCT FROM`); set `missing_since` on rows not in staging; clear it on rows that came back. A card skipped as bad is staged from its stored row, so it's left as it was. If the card file was skipped, `card_printing` is left alone.
    - Apply the brake (more than 1% and at least 5 rows marked missing in one table → roll back and fail), unless `--allow-missing` is set.
    - Write the `import_run` row.
 6. Delete the temp file and drop the staging tables. Print a summary of the counts. Exit 1 on failure, after logging the failed run in its own small transaction.
@@ -183,7 +183,7 @@ It needs `DATABASE_URL`, like the other import jobs. Running it nightly is M6's 
 All run on PGlite here and real Postgres in CI. The `COPY` step runs only on real Postgres (`hasRealPostgres`). On PGlite the staging table is filled with plain inserts, and the same merge SQL is tested.
 
 1. **Card rows** (no database): from the sample file, a double-faced card, a split card, a `reversible_card` (null `oracle_id`), a token, an etched foil with its own TCGplayer ID, a Japanese-only printing and a card without a TCGplayer ID all become the expected rows. A digital-only card is skipped. `prices` and `purchase_uris` are gone from `data`. A card missing `collector_number`, or with a number where text belongs, fails the shape check with a message naming the field. A new unknown field passes and is kept.
-2. **Client** (fake fetch, no network): sends our User-Agent and the right Accept header; retries a 429 and a 503 and honours `Retry-After`; gives up after 3 retries; rejects a download whose size doesn't match.
+2. **Client** (fake fetch, no network): sends our User-Agent and the right Accept header; retries a 429 and a 503 and honours `Retry-After`; stops at once if `Retry-After` asks for more than 60 seconds; gives up after 3 retries; rejects a download whose size doesn't match.
 3. **Import** (database):
    - the first load adds everything
    - a second identical load changes nothing
@@ -192,6 +192,7 @@ All run on PGlite here and real Postgres in CI. The `COPY` step runs only on rea
    - a file dropping more than 1% (and at least 5 rows) fails and changes nothing; the same file with `--allow-missing` succeeds
    - one vanished symbol doesn't trip the brake; five do
    - 10 bad cards are skipped and listed and the rest loads; 11 fail the run and change nothing
+   - a stored card that fails the shape check is left as it was, not marked missing; one already missing stays missing
    - a bulk listing without `jsonl_download_uri` fails with that name in the error
    - a failure partway (e.g. a bad card line after sets and symbols are staged) changes nothing and logs a failed run
    - an unchanged `updated_at` skips the cards but still refreshes sets and symbols
@@ -220,7 +221,7 @@ All run on PGlite here and real Postgres in CI. The `COPY` step runs only on rea
   | 36 | Every Scryfall request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone |
   | 37 | Scryfall's set list and card symbols are loaded alongside the cards |
   | 38 | ~~Every outside data source gets a daily changelog watcher~~. Withdrawn the same day: not worth the setup for the risk; G2's shape checks and M7's alert cover it |
-  | 39 | Imports check the shape of what they receive and fail loudly on a format change; a handful of odd records are skipped and listed instead of blocking the run |
+  | 39 | Imports check the shape of what they receive and fail loudly on a format change; a handful of odd records are skipped and listed instead of blocking the run, and a skipped record's stored row is left as it was |
 
 - **§9 Open questions**, new row: "Host our own copy of Scryfall's card images and symbols?"
   - For: Scryfall now asks large apps to; images keep working through Scryfall outages, renames or limits; one domain; players' browsers don't contact Scryfall.

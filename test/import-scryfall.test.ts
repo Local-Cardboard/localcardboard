@@ -299,6 +299,35 @@ describe("failures", () => {
     });
   });
 
+  it("leaves a stored card that fails the shape check as it was, not marked missing", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    const bolt = await printing(ids.bolt);
+    // A field of the wrong kind, plus a change that must not reach the database.
+    const broken = (id: string) =>
+      JSON.stringify({ ...JSON.parse(line(id)), name: "Changed", collector_number: 149 });
+
+    // Bolt fails the check and the split card is dropped: only the split card goes missing.
+    fake.state.lines = fixtureLines
+      .filter((l) => l !== line(ids.split))
+      .map((l) => (l === line(ids.bolt) ? broken(ids.bolt) : l));
+    fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
+    const result = await run(fake);
+    expect(result.counts.cards).toEqual({ ...nothing, markedMissing: 1 });
+    expect(result.counts.badCards).toMatchObject([
+      { id: ids.bolt, problem: /^collector_number: / },
+    ]);
+    expect(await printing(ids.bolt)).toEqual(bolt);
+
+    // The split card comes back failing the check too: it stays missing.
+    const split = await printing(ids.split);
+    expect(split?.missingSince).not.toBeNull();
+    fake.state.lines = [...fake.state.lines, broken(ids.split)];
+    fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
+    expect((await run(fake)).counts.cards).toEqual(nothing);
+    expect(await printing(ids.split)).toEqual(split);
+  });
+
   it("changes nothing and logs the failure when more than 10 cards are bad", async () => {
     const fake = fakeScryfall();
     await run(fake);

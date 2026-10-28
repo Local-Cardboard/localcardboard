@@ -75,6 +75,20 @@ describe("Scryfall client", () => {
     expect(waited).toEqual([2000]);
   });
 
+  it("stops instead of retrying early when Retry-After asks for more than a minute", async () => {
+    const { fetch, calls } = scripted([
+      () => new Response("slow down", { status: 429, headers: { "Retry-After": "120" } }),
+      () => Response.json({ ok: true }),
+    ]);
+    const { waited, sleep } = sleeps();
+    const client = createScryfallClient({ fetch, sleep, minApiIntervalMs: 0 });
+    await expect(client.getJson(url)).rejects.toThrow(
+      `${url}: gave up after 1 try (HTTP 429, asked to wait 120 seconds, more than the 60 we allow)`,
+    );
+    expect(calls).toHaveLength(1);
+    expect(waited).toEqual([]);
+  });
+
   it("retries a 503 and a network error with growing waits", async () => {
     const { fetch } = scripted([
       () => new Response("down", { status: 503 }),

@@ -6,6 +6,10 @@ import { z } from "zod";
 // Scryfall's IDs are UUIDs; guid() checks the shape without RFC version rules.
 const id = z.guid();
 
+export function isScryfallId(value: unknown): value is string {
+  return id.safeParse(value).success;
+}
+
 export const bulkListingShape = z.looseObject({
   type: z.literal("default_cards"),
   updated_at: z.iso.datetime({ offset: true }),

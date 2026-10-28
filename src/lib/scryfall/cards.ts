@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
-import { cardShape, describeProblem } from "./shapes";
+import { cardShape, describeProblem, isScryfallId } from "./shapes";
 
 // A handful of odd cards (e.g. a fresh spoiler still being entered) are skipped
 // and listed. More than this means Scryfall changed its format, so the run stops.
@@ -15,6 +15,7 @@ export interface StagedCard {
 
 export interface BadCard {
   line: number;
+  // Set when the line has a valid Scryfall ID, so its stored row can be kept.
   id?: string;
   problem: string;
 }
@@ -41,7 +42,7 @@ export function processCardLine(line: string, lineNumber: number): CardLineResul
       kind: "bad",
       bad: {
         line: lineNumber,
-        ...(typeof rawId === "string" ? { id: rawId } : {}),
+        ...(isScryfallId(rawId) ? { id: rawId } : {}),
         problem: describeProblem(result.error),
       },
     };

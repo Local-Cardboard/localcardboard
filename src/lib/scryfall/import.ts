@@ -6,6 +6,7 @@ import {
   applyStaged,
   createStaging,
   dropStaging,
+  keepSkippedCards,
   lastImportedFile,
   logFailedRun,
   stageSets,
@@ -63,6 +64,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
       const path = join(workDir, "default-cards.jsonl.gz");
       await client.download(file.uri, path, listing.compressed_size);
       await options.stageCards(db, readCards(path, tally));
+      await keepSkippedCards(db, tally.badCards);
     }
 
     const counts = await applyStaged(db, {

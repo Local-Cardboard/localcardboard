@@ -204,7 +204,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 36 | Oct 28, 2026 | Every Scryfall request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone | Accepted |
 | 37 | Oct 28, 2026 | Scryfall's set list and card symbols are loaded alongside the cards | Accepted |
 | 38 | Oct 28, 2026 | ~~Every outside data source gets a daily changelog watcher~~. Withdrawn the same day: not worth the setup for the risk. Format changes fail loudly through shape checks (decision 39), and M7's import alert reports failed runs | Withdrawn |
-| 39 | Oct 28, 2026 | Imports check the shape of what they receive and fail loudly on a format change; a handful of odd records (up to 10) are skipped and listed instead of blocking the run | Accepted |
+| 39 | Oct 28, 2026 | Imports check the shape of what they receive and fail loudly on a format change; a handful of odd records (up to 10) are skipped and listed instead of blocking the run, and a skipped record's stored row is left as it was | Accepted |
 
 ## 9. Open questions
 

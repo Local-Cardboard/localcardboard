@@ -11,6 +11,8 @@ import { appVersion } from "@/lib/version";
 export const userAgent = `LocalCardboard/${appVersion} (+https://localcardboard.com; contact@localcardboard.com)`;
 
 const API_HOST = "api.scryfall.com";
+// Retry-After is honoured in full. Asked to wait longer than this, the run stops
+// instead, and the next night's run tries again.
 const MAX_RETRY_AFTER_MS = 60_000;
 
 export interface ScryfallClientOptions {
@@ -59,7 +61,16 @@ export function createScryfallClient(options: ScryfallClientOptions = {}): Scryf
       await response.body?.cancel();
       if (!retryable) throw new Error(`${url}: HTTP ${response.status}`);
       if (attempt >= maxRetries) throw failure(url, attempt, `HTTP ${response.status}`);
-      await sleep(retryAfterMs(response) ?? backoff(attempt));
+      const asked = retryAfterMs(response);
+      if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
+        throw failure(
+          url,
+          attempt,
+          `HTTP ${response.status}, asked to wait ${Math.ceil(asked / 1000)} seconds, ` +
+            `more than the ${MAX_RETRY_AFTER_MS / 1000} we allow`,
+        );
+      }
+      await sleep(asked ?? backoff(attempt));
     }
   }
 
@@ -97,7 +108,7 @@ function retryAfterMs(response: Response): number | undefined {
   const seconds = Number(header);
   const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
   if (!Number.isFinite(ms)) return undefined;
-  return Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS);
+  return Math.max(ms, 0);
 }
 
 function failure(url: string, attempt: number, problem: string): Error {

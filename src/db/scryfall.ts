@@ -1,11 +1,11 @@
-import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Sql } from "postgres";
 import type { BadCard, StagedCard } from "@/lib/scryfall/cards";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
-import { importRun } from "./schema";
+import { cardPrinting, importRun } from "./schema";
 
 type Db = PgAsyncDatabase<PgQueryResultHKT>;
 
@@ -175,6 +175,19 @@ export const insertCards: CardStager = async (db, cards) => {
   }
   await insertStaging(db, STAGING.cards.table, batch);
 };
+
+// A card skipped for failing the shape check is still in the file, so it isn't
+// missing. Its stored row is staged as it is, and the merge leaves it alone. One
+// already marked missing stays missing.
+export async function keepSkippedCards(db: Db, badCards: BadCard[]): Promise<void> {
+  const ids = badCards.flatMap((bad) => (bad.id ? [bad.id] : []));
+  if (ids.length === 0) return;
+  await db.execute(sql`
+    INSERT INTO ${sql.identifier(STAGING.cards.table)} (key, data)
+    SELECT ${cardPrinting.scryfallId}, ${cardPrinting.data} FROM ${cardPrinting}
+    WHERE ${and(isNull(cardPrinting.missingSince), inArray(cardPrinting.scryfallId, ids))}
+    ON CONFLICT (key) DO NOTHING`);
+}
 
 async function* copyLines(cards: AsyncIterable<StagedCard>): AsyncGenerator<string> {
   // COPY's text format: tab between columns, newline between rows, and backslash
