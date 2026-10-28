@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Status** | Agreed with Ronny on Oct 28, 2026. Waiting for his read before the build starts. |
+| **Status** | Agreed with Ronny on Oct 28, 2026, including the four follow-up details. Waiting for his read before the build starts. |
 | **Branch** | `m2-scryfall` (this file is its first commit) |
 | **Issue** | [#9](https://github.com/healingpro/localcardboard/issues/9). The PR body says `Closes #9`. |
 | **Source** | Grilling session of Oct 28, 2026, based on [`docs/architecture.md`](docs/architecture.md), issue #9, and Scryfall's API docs and changelog (bulk data, cards, images, manifest, syntax, card symbols, sets; changelog up to Oct 14, 2026) |
@@ -34,7 +34,7 @@ All agreed on Oct 28, 2026.
 | 3 | Which printings | Skip printings not available in paper (`digital: true`, or `paper` missing from `games`). Keep every paper printing, including tokens, emblems, Art Series, oversized, playtest and gold-bordered cards. Digital-only sets are skipped the same way. |
 | 4 | Columns | Only the fields we look things up by get their own columns (see [Database](#database)). The rest of Scryfall's object goes in a `data` JSON column. Four lookup indexes. The fuzzy name-search index waits for M5. |
 | 5 | Prices and buy links | Drop `prices` and `purchase_uris` before storing. Our prices come from MTGJSON with credit (decision 5). Shops are the place to buy, not online stores. Without them, a normal night rewrites only cards that really changed. |
-| 6 | Removed printings | Never delete. A printing missing from the file gets `missing_since` set; it's cleared if the printing returns. Moving stock off merged printings with Scryfall's migrations list is M4's job. **Safety brake:** if a run would mark more than 1% of a table's rows missing, it changes nothing and fails. |
+| 6 | Removed printings | Never delete. A printing missing from the file gets `missing_since` set; it's cleared if the printing returns. Moving stock off merged printings with Scryfall's migrations list is M4's job. **Safety brake:** if a run would mark more than 1% of a table's rows missing, it changes nothing and fails (floor and override: D4 below). |
 | 7 | Skip and log | If the card file's `updated_at` matches the last successful run, the card download is skipped (`--force` overrides). Every run, including skipped and failed ones, gets a row in a shared `import_run` table with its counts. |
 | 8 | Memory | Download to a temp file and check its size. Then stream it: unzip, one line at a time, filter and strip, `COPY` into a staging table. Apply everything in one transaction. Cap Node at 256 MB. Delete the temp file whatever happens. No new dependencies. |
 | 9 | Proving it | CI tests use a sample file of about 20 real cards and never download from Scryfall. Before the PR is marked ready, a `--check` run on the real file on Claude's machine runs every step except writing to the database, and its numbers go in the PR. The first full load against real Postgres is in M6. |
@@ -43,12 +43,16 @@ All agreed on Oct 28, 2026.
 | 12 | Symbols | Load Scryfall's `/symbology` list (84 symbols) into `card_symbol`, with each SVG link and English alt text, so screens can draw `{T}`, mana costs and so on. Whether we link these SVGs or host copies follows the image-hosting question (§9). |
 | 13 | Records | As in [Documentation changes](#documentation-changes) and [Follow-up comments](#follow-up-comments). |
 
-**Details that follow from the answers** (stated at the end of the grilling, not objected to):
+**Follow-up details**, agreed one at a time after Ronny's first look at this file:
 
-- Sets and symbols are refreshed on every run, even when the card file is unchanged. That's two small requests, and only rows that changed get rewritten.
-- If any part fails (sets, symbols or cards), the transaction rolls back and nothing changes. The run is logged as failed.
-- `card_printing.set_code` isn't a foreign key to `card_set`. That way a new set Scryfall hasn't listed yet can't block the card import. A test checks that every printing in the sample finds its set.
-- The 1% brake can't trip on a single removal. It needs more than 1% of the table **and** at least 5 rows. For `card_symbol` (84 rows) that means 5 or more symbols vanishing at once.
+| D | Area | Decision |
+| --- | --- | --- |
+| 1 | Sets and symbols every run | Sets and symbols are refreshed on every run, even when the card file is unchanged. That's two small requests (about 630 KB and 29 KB), and only rows that changed get rewritten. |
+| 2 | All or nothing | If any part fails (sets, symbols or cards), the transaction rolls back and nothing changes. The failed run is still logged, in its own small transaction. |
+| 3 | No enforced link to sets | `card_printing.set_code` isn't a foreign key to `card_set`, so a set Scryfall hasn't listed yet (or a skipped digital-only set) can't fail the whole night's update. A test checks every sample printing finds its set, and `--check` reports any real printing whose set is missing. Stock (M4) *will* be hard-linked to printings. |
+| 4 | Brake floor and override | The brake trips only when a run would mark more than 1% of a table **and** at least 5 rows missing. Cards trip at 1,001, sets at 11, symbols at 5 instead of 1. When a trip turns out to be a genuine removal, a person checks what vanished and runs the job once by hand with `--allow-missing`. Nightly runs never use it. |
+
+**Why daily, when Scryfall says weekly is enough:** Scryfall's note is about gameplay data (names, rules text), which rarely changes. We need two things that change often. New printings arrive every week or two (Secret Lairs, promos, Commander decks, preview season), and a shop's newest stock can't match until its printing is in the catalogue. TCGplayer IDs also often reach Scryfall days after the printing itself. A quiet night costs one 76 MB download and about a minute of work. Ronny confirmed daily. M6 sets the schedule.
 
 ## What gets built
 
@@ -57,7 +61,7 @@ All agreed on Oct 28, 2026.
 ```
 src/db/schema.ts                    # + card_printing, card_set, card_symbol, import_run, import_status enum
 src/db/scryfall.ts                  # staging tables, the merge SQL, missing/returned marking, brake, run log
-src/imports/scryfall.ts             # npm run import:scryfall [--force] [--check]
+src/imports/scryfall.ts             # npm run import:scryfall [--force] [--allow-missing] [--check]
 src/lib/scryfall/client.ts          # fetch with our headers, retries, Retry-After
 src/lib/scryfall/cards.ts           # one JSONL line → a card_printing row (filter, strip, pick columns)
 src/lib/scryfall/sets.ts            # set and symbol objects → rows
@@ -142,11 +146,13 @@ Indexes: `tcgplayer_id`, `tcgplayer_etched_id`, `(set_code, collector_number)`, 
    - Load sets and symbols into staging tables.
    - Stream the file: gunzip → one line at a time → parse → skip digital-only → drop `prices` and `purchase_uris` → `COPY` into a card staging table. A line that fails to parse fails the run.
    - For each of the three tables: insert new rows; update rows whose `data` differs (`IS DISTINCT FROM`); set `missing_since` on rows not in staging; clear it on rows that came back. If the card file was skipped, `card_printing` is left alone.
-   - Apply the brake (more than 1% and at least 5 rows marked missing in one table → roll back and fail).
+   - Apply the brake (more than 1% and at least 5 rows marked missing in one table → roll back and fail), unless `--allow-missing` is set.
    - Write the `import_run` row.
 5. Delete the temp file. Print a summary of the counts. Exit 1 on failure, after logging the failed run in its own small transaction.
 
 It needs `DATABASE_URL`, like the other import jobs. Running it nightly is M6's job.
+
+**`--allow-missing`** lets one run past the brake. It's for a person to use by hand after checking that a large removal is genuine. The run's `counts` record that the brake was overridden.
 
 **`--check`** needs no database. It runs steps 1–3 and the streaming part of step 4 against the real file, then prints:
 - lines read, kept and skipped as digital-only
@@ -166,7 +172,9 @@ All run on PGlite here and real Postgres in CI. The `COPY` step runs only on rea
    - a second identical load changes nothing
    - a changed card updates only that row
    - a dropped card gets `missing_since`, and putting it back clears it
-   - a file dropping more than 1% fails and changes nothing
+   - a file dropping more than 1% (and at least 5 rows) fails and changes nothing; the same file with `--allow-missing` succeeds
+   - one vanished symbol doesn't trip the brake; five do
+   - a failure partway (e.g. a bad card line after sets and symbols are staged) changes nothing and logs a failed run
    - an unchanged `updated_at` skips the cards but still refreshes sets and symbols
    - `--force` loads anyway
    - every run writes an `import_run` row with the right status and counts
@@ -187,8 +195,8 @@ All run on PGlite here and real Postgres in CI. The `COPY` step runs only on rea
   | 30 | Card data comes from Scryfall's Default Cards bulk file; a stock line's language is stored on the stock line, not as a separate printing |
   | 31 | Printings not available in paper, and digital-only sets, are not loaded |
   | 32 | Scryfall's prices and purchase links are dropped on import; prices come only from MTGJSON |
-  | 33 | Printings, sets and symbols are never deleted; missing ones get `missing_since`; a run that would mark more than 1% (and at least 5 rows) of a table missing changes nothing and fails |
-  | 34 | The Scryfall import skips an unchanged bulk file; every import run is logged in `import_run` |
+  | 33 | Printings, sets and symbols are never deleted; missing ones get `missing_since`; a run that would mark more than 1% (and at least 5 rows) of a table missing changes nothing and fails, unless a person reruns it with `--allow-missing` |
+  | 34 | The Scryfall import runs daily (new printings and TCGplayer IDs arrive often), skips an unchanged bulk file, and is all or nothing; every import run, including failures, is logged in `import_run` |
   | 35 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with a capped memory limit (256 MB for Scryfall) |
   | 36 | Every Scryfall request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone |
   | 37 | Scryfall's set list and card symbols are loaded alongside the cards |
