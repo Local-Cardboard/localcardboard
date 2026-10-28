@@ -87,7 +87,7 @@ test/import-scryfall.test.ts
 
 `package.json`: version `0.2.0`. `import:scryfall` runs with `--max-old-space-size=256 --max-semi-space-size=4`.
 
-**Why two memory settings:** the first real `--check` peaked at 257 MB with only the 256 MB heap cap. The extra wasn't the heap. Even with a 64 MB heap cap the peak stayed around 245 MB. Node lets its short-lived "young generation" grow with the heap limit, and the heap cap doesn't cover it. Capping that at 4 MB brought the peak to 161 MB, download included, at the same speed (about 15 seconds). About 90 MB of that is Node and `tsx` before any work starts.
+**Why two memory settings:** the first real `--check` peaked at 257 MB with only the 256 MB heap cap. The extra wasn't the heap. Even with a 64 MB heap cap the peak stayed around 245 MB. Node lets its short-lived "young generation" grow with the heap limit, and the heap cap doesn't cover it. It's made of two halves (semi-spaces). Capping each at 4 MB brought the peak to 161 MB, download included, at the same speed (about 15 seconds). About 90 MB of that is Node and `tsx` before any work starts.
 
 ### Database
 
@@ -217,7 +217,7 @@ All run on PGlite here and real Postgres in CI. The `COPY` step runs only on rea
   | 32 | Scryfall's prices and purchase links are dropped on import; prices come only from MTGJSON |
   | 33 | Printings, sets and symbols are never deleted; missing ones get `missing_since`; a run that would mark more than 1% (and at least 5 rows) of a table missing changes nothing and fails, unless a person reruns it with `--allow-missing` |
   | 34 | The Scryfall import runs daily (new printings and TCGplayer IDs arrive often), skips an unchanged bulk file, and is all or nothing; every import run, including failures, is logged in `import_run` |
-  | 35 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with capped memory (256 MB heap and a 4 MB young generation for Scryfall) |
+  | 35 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with capped memory (for Scryfall: a 256 MB heap, and Node's young generation held to two 4 MB halves) |
   | 36 | Every Scryfall request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone |
   | 37 | Scryfall's set list and card symbols are loaded alongside the cards |
   | 38 | ~~Every outside data source gets a daily changelog watcher~~. Withdrawn the same day: not worth the setup for the risk; G2's shape checks and M7's alert cover it |

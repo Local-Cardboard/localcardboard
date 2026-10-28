@@ -1,7 +1,7 @@
 import { asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardPrinting, cardSet, cardSymbol, importRun } from "@/db/schema";
-import { brakeTrips, copyCards, insertCards } from "@/db/scryfall";
+import { brakeTrips, copyCards, insertCards, type CardStager } from "@/db/scryfall";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall, type ImportOptions } from "@/lib/scryfall/import";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
@@ -31,7 +31,6 @@ afterAll(async () => {
   await database.close();
 });
 
-// Real Postgres (CI) stages cards with COPY, as the job does; PGlite uses inserts.
 function run(
   fake: ReturnType<typeof fakeScryfall>,
   options: Partial<Pick<ImportOptions, "force" | "allowMissing">> = {},
@@ -39,9 +38,18 @@ function run(
   return importScryfall({
     db: database.db,
     client: createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 }),
-    stageCards: database.client ? copyCards(database.client) : insertCards,
+    stageCards: stageCards(),
     ...options,
   });
+}
+
+// Real Postgres (CI) stages cards with COPY, as the job does; PGlite uses inserts.
+// Without the client COPY needs, every import test fails rather than quietly
+// testing inserts on real Postgres.
+function stageCards(): CardStager {
+  if (!hasRealPostgres) return insertCards;
+  if (!database.client) throw new Error("real Postgres, but no postgres.js client for COPY");
+  return copyCards(database.client);
 }
 
 const printings = () =>
@@ -208,6 +216,7 @@ describe("importScryfall", () => {
   });
 
   it("stores JSON with backslashes, quotes and tabs exactly", async () => {
+    // On real Postgres this goes through COPY, whose escaping is the risky part.
     const tricky = 'C:\\path "quoted"\ttab\nline \\N end\\';
     const fake = fakeScryfall({
       lines: [JSON.stringify({ ...JSON.parse(line(ids.bolt)), flavor_text: tricky })],
@@ -355,9 +364,5 @@ describe("failures", () => {
     await expect(result).rejects.toThrow(/gave up after 4 tries \(HTTP 503\)/);
     expect(await printings()).toEqual([]);
     expect((await runs()).map((r) => r.status)).toEqual(["failed"]);
-  });
-
-  it.runIf(hasRealPostgres)("stages with COPY on real Postgres", () => {
-    expect(database.client).toBeDefined();
   });
 });
