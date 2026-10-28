@@ -5,9 +5,9 @@ import { readShopFile, testShop } from "./fixtures";
 describe("data/shops.json", () => {
   const shops = parseShopFile(readShopFile());
 
-  it("holds the 15 pilot shops, each with its own slug", () => {
-    expect(shops).toHaveLength(15);
-    expect(new Set(shops.map((shop) => shop.slug)).size).toBe(15);
+  it("holds the 16 pilot shops, each with its own slug", () => {
+    expect(shops).toHaveLength(16);
+    expect(new Set(shops.map((shop) => shop.slug)).size).toBe(16);
   });
 
   it("starts every shop listed, with no inventory route, on Tulsa time", () => {

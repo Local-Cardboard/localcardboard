@@ -23,7 +23,7 @@ All agreed on Oct 28, 2026.
 | Q | Area | Decision |
 | --- | --- | --- |
 | 1 | Scope | As in the summary. Every shop starts with inventory route `none`; shop replies don't block M1. |
-| 2 | Which shops | The 15 shops in the tracker that sell Magic or are getting the interest-check email. Top Deck Games, Critical Hit Table-Top Gaming and ThrillHouse Games ("Not viable") are left out. |
+| 2 | Which shops | The 15 shops in the tracker that sell Magic or are getting the interest-check email. Top Deck Games, Critical Hit Table-Top Gaming and ThrillHouse Games ("Not viable") are left out. Top Shelf Hobbies, added to the tracker after the build, became the 16th (it runs weekly Magic nights; card stock unconfirmed). |
 | 3 | Public vs private | The database and `data/shops.json` hold public details only: name, address, phone, website, plus map point, route, hours and events. Email, contact name, outreach status, consent, platform research and notes stay in the tracker. Shop API keys (M4) go in environment variables. |
 | 4 | Source of truth | `data/shops.json`, loaded by `npm run import:shops`. Every change goes through a PR. |
 | 5 | Map points | Looked up once and saved in the file: the US Census geocoder first, a hand-placed point when it misses. The PR shows a map link per shop for Ronny to check. Nothing is geocoded at run time. |
@@ -144,7 +144,7 @@ For each shop, Claude queries the Census geocoder (`geocoding.geo.census.gov`, o
 
 All run on PGlite here and real Postgres in CI.
 
-1. **The real file validates:** 15 shops, unique slugs, all `listed`, all `none`, all `America/Chicago`, all inside Oklahoma.
+1. **The real file validates:** 16 shops, unique slugs, all `listed`, all `none`, all `America/Chicago`, all inside Oklahoma.
 2. **The loader:**
    - loads a small fixture file
    - running it twice gives the same rows, with changed fields updated
@@ -152,7 +152,7 @@ All run on PGlite here and real Postgres in CI.
    - removing a shop from the file leaves it in the database and warns
    - reloading replaces that shop's events
 3. **`shopsNear`**, from downtown Tulsa (36.1540, −95.9928, near the BOK Center), with the real 15 loaded plus test-only shops in Oklahoma City, in Dallas, and a hidden one next door:
-   - 25 miles returns exactly the 15 real shops, nearest first
+   - 25 miles returns exactly the 16 real shops, nearest first
    - 5 miles returns exactly the in-town shops, in order. The test names them; Claude works out the list from the final coordinates and shows it in the PR.
    - the Oklahoma City and Dallas shops never come back
    - the hidden shop never comes back
@@ -178,6 +178,7 @@ Display names follow the tracker, minus "LLC". Slugs drop a leading "The". Ronny
 | `wizards-asylum-tulsa` | Wizards Asylum Comics & Games | 7165 S Mingo Rd, Tulsa, OK 74133 | (918) 250-2077 |
 | `yesterplay-collectibles-tulsa` | YesterPlay Collectibles | 10301 E 51st St Ste. F, Tulsa, OK 74146 | (539) 867-1866 |
 | `oinkers-island-broken-arrow` | Oinkers Island | 745 N Aspen Ave, Broken Arrow, OK 74012 | (918) 957-5613 |
+| `top-shelf-hobbies-owasso` | Top Shelf Hobbies | 119 S Main Street, Owasso, OK 74055 | (539) 208-5161 |
 
 Websites are copied from the tracker as of Oct 28, 2026.
 

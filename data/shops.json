@@ -597,5 +597,60 @@
       }
     ],
     "scheduleCheckedOn": "2026-10-28"
+  },
+  {
+    "slug": "top-shelf-hobbies-owasso",
+    "name": "Top Shelf Hobbies",
+    "street": "119 S Main Street",
+    "city": "Owasso",
+    "state": "OK",
+    "postalCode": "74055",
+    "phone": "(539) 208-5161",
+    "website": "https://www.topshelfhobbies.com",
+    "location": {
+      "lat": 36.264515,
+      "lng": -95.85446,
+      "source": "manual"
+    },
+    "timeZone": "America/Chicago",
+    "inventoryRoute": "none",
+    "listed": true,
+    "hours": {
+      "mon": [["10:00", "21:00"]],
+      "tue": [["10:00", "21:00"]],
+      "wed": [["10:00", "21:00"]],
+      "thu": [["10:00", "21:00"]],
+      "fri": [["10:00", "21:00"]],
+      "sat": [["10:00", "21:00"]],
+      "sun": []
+    },
+    "weeklyEvents": [
+      {
+        "day": "mon",
+        "startsAt": "17:00",
+        "format": "modern",
+        "name": "Modern Mondays"
+      },
+      {
+        "day": "thu",
+        "startsAt": "18:00",
+        "format": "pauper",
+        "name": "Pauper Thursday"
+      },
+      {
+        "day": "fri",
+        "startsAt": "17:00",
+        "format": "other",
+        "name": "Friday Night Magic",
+        "note": "Casual Commander or Standard"
+      },
+      {
+        "day": "sat",
+        "startsAt": "10:00",
+        "format": "commander",
+        "name": "Casual Commander"
+      }
+    ],
+    "scheduleCheckedOn": "2026-10-28"
   }
 ]

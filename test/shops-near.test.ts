@@ -37,7 +37,7 @@ afterAll(async () => {
 });
 
 describe("shopsNear", () => {
-  it("finds all 15 pilot shops within 25 miles of downtown Tulsa, nearest first", async () => {
+  it("finds all 16 pilot shops within 25 miles of downtown Tulsa, nearest first", async () => {
     const found = await shopsNear(database.db, downtownTulsa, 25);
     expect(found.map((shop) => shop.slug).sort()).toEqual(
       realShops.map((shop) => shop.slug).sort(),
@@ -60,7 +60,7 @@ describe("shopsNear", () => {
   it("never returns far-away shops for a Tulsa search", async () => {
     // Oklahoma City is about 99 miles away and Dallas about 230.
     const found = await shopsNear(database.db, downtownTulsa, 50);
-    expect(found).toHaveLength(15);
+    expect(found).toHaveLength(16);
     const slugs = found.map((shop) => shop.slug);
     expect(slugs).not.toContain("test-oklahoma-city");
     expect(slugs).not.toContain("test-dallas");
