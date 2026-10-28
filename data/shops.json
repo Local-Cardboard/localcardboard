@@ -9,9 +9,9 @@
     "phone": "(918) 376-4369",
     "website": "https://boardwipe.com",
     "location": {
-      "lat": 36.279468,
-      "lng": -95.832108,
-      "source": "census"
+      "lat": 36.279315,
+      "lng": -95.832255,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -27,8 +27,8 @@
     "phone": "(918) 895-5195",
     "website": "https://brickandboardgames.com",
     "location": {
-      "lat": 35.961674,
-      "lng": -95.976029,
+      "lat": 35.960486,
+      "lng": -95.976551,
       "source": "manual"
     },
     "timeZone": "America/Chicago",
@@ -45,9 +45,9 @@
     "phone": "(918) 991-0264",
     "website": "https://dragonslayergames.tcgplayerpro.com",
     "location": {
-      "lat": 36.106006,
-      "lng": -95.913321,
-      "source": "census"
+      "lat": 36.106185,
+      "lng": -95.913643,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -63,9 +63,9 @@
     "phone": "(918) 771-3811",
     "website": "https://traderoutes.games",
     "location": {
-      "lat": 36.104426,
-      "lng": -95.913549,
-      "source": "census"
+      "lat": 36.10512,
+      "lng": -95.91402,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -80,9 +80,9 @@
     "postalCode": "74012",
     "website": "https://chronoforgecollectibles.com",
     "location": {
-      "lat": 36.060919,
-      "lng": -95.824861,
-      "source": "census"
+      "lat": 36.061597,
+      "lng": -95.824934,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -98,9 +98,9 @@
     "phone": "(918) 932-8226",
     "website": "https://diceaddictionpro.tcgplayerpro.com",
     "location": {
-      "lat": 36.147748,
-      "lng": -95.925566,
-      "source": "census"
+      "lat": 36.147656,
+      "lng": -95.9249,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -116,9 +116,9 @@
     "phone": "(918) 300-3636",
     "website": "https://www.planargames.com",
     "location": {
-      "lat": 36.104379,
-      "lng": -95.881431,
-      "source": "census"
+      "lat": 36.103875,
+      "lng": -95.878607,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -134,9 +134,9 @@
     "phone": "(539) 867-1493",
     "website": "https://tcgtracking.com/store/safe-room-games-tulsa/",
     "location": {
-      "lat": 36.064396,
-      "lng": -95.95799,
-      "source": "census"
+      "lat": 36.064289,
+      "lng": -95.958352,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -152,9 +152,9 @@
     "phone": "(918) 764-8103",
     "website": "https://www.facebook.com/p/2d6-Games-61566513723025/",
     "location": {
-      "lat": 36.060949,
-      "lng": -95.899591,
-      "source": "census"
+      "lat": 36.061585,
+      "lng": -95.89937,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -170,9 +170,9 @@
     "phone": "(918) 405-6161",
     "website": "https://blackcatgamingtcg.tcgplayerpro.com/",
     "location": {
-      "lat": 36.297835,
-      "lng": -95.989595,
-      "source": "census"
+      "lat": 36.299058,
+      "lng": -95.991216,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -188,9 +188,9 @@
     "phone": "(918) 557-8805",
     "website": "https://www.facebook.com/p/The-Card-Vault-100088813527343/",
     "location": {
-      "lat": 36.285808,
-      "lng": -95.848283,
-      "source": "census"
+      "lat": 36.288071,
+      "lng": -95.848702,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -206,9 +206,9 @@
     "phone": "(918) 282-5941",
     "website": "https://www.thegaminghoard.com",
     "location": {
-      "lat": 36.033074,
-      "lng": -95.815241,
-      "source": "census"
+      "lat": 36.032804,
+      "lng": -95.813975,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -224,9 +224,9 @@
     "phone": "(918) 250-2077",
     "website": "https://www.facebook.com/WizardsAsylumComicsandGames/",
     "location": {
-      "lat": 36.054101,
-      "lng": -95.868436,
-      "source": "census"
+      "lat": 36.059451,
+      "lng": -95.867809,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -242,9 +242,9 @@
     "phone": "(539) 867-1866",
     "website": "https://www.facebook.com/YesterPlayCollectibles/",
     "location": {
-      "lat": 36.089999,
-      "lng": -95.861149,
-      "source": "census"
+      "lat": 36.090415,
+      "lng": -95.860728,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",
@@ -260,9 +260,9 @@
     "phone": "(918) 957-5613",
     "website": "https://oinkersisland.tcgplayerpro.com",
     "location": {
-      "lat": 36.059298,
-      "lng": -95.815236,
-      "source": "census"
+      "lat": 36.059383,
+      "lng": -95.814208,
+      "source": "manual"
     },
     "timeZone": "America/Chicago",
     "inventoryRoute": "none",

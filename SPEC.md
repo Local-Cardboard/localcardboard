@@ -137,6 +137,8 @@ Returns listed shops whose `location` is within `miles` of `point`, nearest firs
 
 For each shop, Claude queries the Census geocoder (`geocoding.geo.census.gov`, onelineaddress, `Public_AR_Current`) with an honest project User-Agent and no personal details. When it misses (it already misses Brick & Board's Glenpool address), Claude tries the same street under the neighbouring city name, then a nearby address on the same block, and marks the result `manual`. The PR lists every shop with a Google Maps link to its coordinates. Ronny checks each pin sits on the right building, and any wrong pin is corrected by hand from Ronny's own Google Maps reading.
 
+**Oct 28, 2026:** Ronny placed all 15 pins by hand (right-click in Google Maps, recorded in the tracker's Shop info tab). They replaced the Census points, which sat 22–600 m off the buildings because the Census estimates a point along the street from house-number ranges. Every shop's `location.source` is now `manual`.
+
 ### Tests
 
 All run on PGlite here and real Postgres in CI.
