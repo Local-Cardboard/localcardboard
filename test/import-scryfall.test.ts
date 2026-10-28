@@ -1,0 +1,368 @@
+import { asc, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { cardPrinting, cardSet, cardSymbol, importRun } from "@/db/schema";
+import { brakeTrips, copyCards, insertCards, type CardStager } from "@/db/scryfall";
+import { createScryfallClient } from "@/lib/scryfall/client";
+import { importScryfall, type ImportOptions } from "@/lib/scryfall/import";
+import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import {
+  fakeScryfall,
+  fixtureLines,
+  fixtureSymbolList,
+  ids,
+  line,
+  PAPER_CARDS,
+  PAPER_SETS,
+  SYMBOLS,
+  syntheticLines,
+} from "./scryfall-fixtures";
+
+let database: TestDatabase;
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+});
+
+beforeEach(async () => {
+  await resetScryfall(database);
+});
+
+afterAll(async () => {
+  await database.close();
+});
+
+function run(
+  fake: ReturnType<typeof fakeScryfall>,
+  options: Partial<Pick<ImportOptions, "force" | "allowMissing">> = {},
+) {
+  return importScryfall({
+    db: database.db,
+    client: createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 }),
+    stageCards: stageCards(),
+    ...options,
+  });
+}
+
+// Real Postgres (CI) stages cards with COPY, as the job does; PGlite uses inserts.
+// Without the client COPY needs, every import test fails rather than quietly
+// testing inserts on real Postgres.
+function stageCards(): CardStager {
+  if (!hasRealPostgres) return insertCards;
+  if (!database.client) throw new Error("real Postgres, but no postgres.js client for COPY");
+  return copyCards(database.client);
+}
+
+const printings = () =>
+  database.db.select().from(cardPrinting).orderBy(asc(cardPrinting.scryfallId));
+const printing = async (id: string) =>
+  (await database.db.select().from(cardPrinting).where(eq(cardPrinting.scryfallId, id)))[0];
+const runs = () => database.db.select().from(importRun).orderBy(asc(importRun.id));
+const missingCount = async (table: typeof cardPrinting | typeof cardSymbol) =>
+  (await database.db.select().from(table).where(isNotNull(table.missingSince))).length;
+
+const nothing = { added: 0, changed: 0, markedMissing: 0, returned: 0 };
+
+describe("importScryfall", () => {
+  it("loads every paper printing, set and symbol on the first run", async () => {
+    const result = await run(fakeScryfall());
+    expect(result.status).toBe("succeeded");
+    expect(result.counts).toMatchObject({
+      cards: { ...nothing, added: PAPER_CARDS },
+      sets: { ...nothing, added: PAPER_SETS },
+      symbols: { ...nothing, added: SYMBOLS },
+      lines: 18,
+      kept: PAPER_CARDS,
+      digitalSkipped: 2,
+      withoutTcgplayerId: 2,
+      badCards: [],
+    });
+
+    expect(await printings()).toHaveLength(PAPER_CARDS);
+    expect(await printing(ids.digital)).toBeUndefined();
+    expect(await printing(ids.notInPaper)).toBeUndefined();
+
+    const bolt = await printing(ids.bolt);
+    expect(bolt).toMatchObject({
+      oracleId: "4457ed35-7c10-48c8-9776-456485fdf070",
+      name: "Lightning Bolt",
+      setCode: "m11",
+      collectorNumber: "149",
+      lang: "en",
+      releasedAt: "2010-07-16",
+      finishes: ["nonfoil", "foil"],
+      tcgplayerId: 35427,
+      tcgplayerEtchedId: null,
+      missingSince: null,
+    });
+    expect(bolt?.data.prices).toBeUndefined();
+    expect(bolt?.data.purchase_uris).toBeUndefined();
+    expect(bolt?.data.image_uris).toBeDefined();
+
+    expect(await printing(ids.reversible)).toMatchObject({ oracleId: null });
+    expect(await printing(ids.etched)).toMatchObject({
+      finishes: ["nonfoil", "foil", "etched"],
+      tcgplayerId: 235270,
+      tcgplayerEtchedId: 235269,
+    });
+    expect(await printing(ids.japaneseOnly)).toMatchObject({ lang: "ja", tcgplayerId: null });
+
+    const [tm21] = await database.db.select().from(cardSet).where(eq(cardSet.code, "tm21"));
+    expect(tm21).toMatchObject({
+      name: "Core Set 2021 Tokens",
+      setType: "token",
+      parentSetCode: "m21",
+    });
+    const [isd] = await database.db.select().from(cardSet).where(eq(cardSet.code, "isd"));
+    expect(isd).toMatchObject({ blockCode: "isd", block: "Innistrad" });
+    expect(await database.db.select().from(cardSet).where(eq(cardSet.code, "yone"))).toEqual([]);
+
+    // Stored as objects, not as JSON text wrapped in a string.
+    const kinds = await database.rows<{ kind: string }>(sql`
+      SELECT DISTINCT jsonb_typeof(data) AS kind FROM card_printing
+      UNION SELECT DISTINCT jsonb_typeof(data) FROM card_set
+      UNION SELECT DISTINCT jsonb_typeof(data) FROM card_symbol`);
+    expect(kinds).toEqual([{ kind: "object" }]);
+
+    const [tap] = await database.db.select().from(cardSymbol).where(eq(cardSymbol.symbol, "{T}"));
+    expect(tap).toMatchObject({
+      english: "tap this permanent",
+      svgUri: "https://svgs.scryfall.io/card-symbols/T.svg",
+      representsMana: false,
+    });
+
+    const [logged] = await runs();
+    expect(logged).toMatchObject({
+      source: "scryfall",
+      status: "succeeded",
+      fileUpdatedAt: new Date("2026-10-28T09:05:49.381Z"),
+      error: null,
+    });
+    expect(logged?.counts).toEqual(JSON.parse(JSON.stringify(result.counts)));
+  });
+
+  it("finds the set of every printing", async () => {
+    await run(fakeScryfall());
+    const orphans = await database.rows<{ set_code: string }>(sql`
+      SELECT p.set_code FROM card_printing p
+      LEFT JOIN card_set s ON s.code = p.set_code
+      WHERE s.code IS NULL`);
+    expect(orphans).toEqual([]);
+  });
+
+  it("changes nothing when the same data comes again", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    const before = await printings();
+    const again = await run(fake, { force: true });
+    expect(again.counts).toMatchObject({ cards: nothing, sets: nothing, symbols: nothing });
+    expect(await printings()).toEqual(before);
+  });
+
+  it("skips the card file when it hasn't changed, but still refreshes sets and symbols", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    fake.state.symbols = [
+      ...fixtureSymbolList.data,
+      { symbol: "{NEW}", english: "a new symbol", represents_mana: false, svg_uri: null },
+    ];
+    fake.requests.length = 0;
+
+    const result = await run(fake);
+    expect(result.status).toBe("unchanged");
+    expect(result.counts.cards).toBeNull();
+    expect(result.counts.symbols).toEqual({ ...nothing, added: 1 });
+    expect(
+      fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
+    ).toBe(false);
+    expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "unchanged"]);
+  });
+
+  it("loads an unchanged card file anyway with --force", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    const result = await run(fake, { force: true });
+    expect(result.status).toBe("succeeded");
+    expect(result.counts.cards).toEqual(nothing);
+  });
+
+  it("updates only the card that changed", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    const before = await printing(ids.split);
+    const bolt = JSON.parse(line(ids.bolt));
+    fake.state.lines = fixtureLines.map((l) =>
+      l === line(ids.bolt) ? JSON.stringify({ ...bolt, tcgplayer_id: 99999 }) : l,
+    );
+    fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
+
+    const result = await run(fake);
+    expect(result.counts.cards).toEqual({ ...nothing, changed: 1 });
+    expect(await printing(ids.bolt)).toMatchObject({ tcgplayerId: 99999 });
+    expect(await printing(ids.split)).toEqual(before);
+  });
+
+  it("marks a dropped card missing, and clears it when the card comes back", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    fake.state.lines = fixtureLines.filter((l) => l !== line(ids.bolt));
+    fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
+    expect((await run(fake)).counts.cards).toEqual({ ...nothing, markedMissing: 1 });
+    expect((await printing(ids.bolt))?.missingSince).not.toBeNull();
+
+    fake.state.lines = fixtureLines;
+    fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
+    expect((await run(fake)).counts.cards).toEqual({ ...nothing, returned: 1 });
+    expect((await printing(ids.bolt))?.missingSince).toBeNull();
+  });
+
+  it("stores JSON with backslashes, quotes and tabs exactly", async () => {
+    // On real Postgres this goes through COPY, whose escaping is the risky part.
+    const tricky = 'C:\\path "quoted"\ttab\nline \\N end\\';
+    const fake = fakeScryfall({
+      lines: [JSON.stringify({ ...JSON.parse(line(ids.bolt)), flavor_text: tricky })],
+    });
+    await run(fake);
+    expect((await printing(ids.bolt))?.data.flavor_text).toBe(tricky);
+  });
+});
+
+describe("the safety brake", () => {
+  it("trips above 1% and at 5 rows or more", () => {
+    expect(brakeTrips(10, 1000)).toBe(false);
+    expect(brakeTrips(11, 1000)).toBe(true);
+    expect(brakeTrips(1001, 100_000)).toBe(true);
+    expect(brakeTrips(4, 84)).toBe(false);
+    expect(brakeTrips(5, 84)).toBe(true);
+  });
+
+  it("lets 1% of printings go, stops at more, and --allow-missing lets it through", async () => {
+    const many = [...fixtureLines, ...syntheticLines(1000)];
+    const fake = fakeScryfall({ lines: many });
+    await run(fake);
+    const present = PAPER_CARDS + 1000;
+
+    fake.state.lines = many.slice(0, -10);
+    fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
+    expect((await run(fake)).counts.cards?.markedMissing).toBe(10);
+
+    fake.state.lines = many.slice(0, -21);
+    fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
+    await expect(run(fake)).rejects.toThrow(
+      `safety brake: 11 of ${present - 10} printings (1.1%) would be marked missing`,
+    );
+    expect(await missingCount(cardPrinting)).toBe(10);
+    const [failed] = await database.db
+      .select()
+      .from(importRun)
+      .orderBy(desc(importRun.id))
+      .limit(1);
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/^safety brake/),
+    });
+
+    const allowed = await run(fake, { allowMissing: true });
+    expect(allowed.counts.cards?.markedMissing).toBe(11);
+    expect(allowed.counts.brakeOverridden).toEqual([
+      { table: "card_printing", missing: 11, present: present - 10 },
+    ]);
+    expect(await missingCount(cardPrinting)).toBe(21);
+  });
+
+  it("doesn't trip on one vanished symbol, but does on five", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    fake.state.symbols = fixtureSymbolList.data.slice(1);
+    expect((await run(fake)).counts.symbols.markedMissing).toBe(1);
+
+    fake.state.symbols = fixtureSymbolList.data.slice(6);
+    await expect(run(fake)).rejects.toThrow(/safety brake: 5 of 83 symbols/);
+    expect(await missingCount(cardSymbol)).toBe(1);
+  });
+
+  it("doesn't trip on 4 dropped printings of 16, but does on 5", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    const paper = fixtureLines.filter(
+      (l) => !l.includes(ids.digital) && !l.includes(ids.notInPaper),
+    );
+    fake.state.lines = paper.slice(4);
+    fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
+    expect((await run(fake)).counts.cards?.markedMissing).toBe(4);
+    fake.state.lines = paper.slice(9);
+    fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
+    await expect(run(fake)).rejects.toThrow(/safety brake: 5 of 12 printings/);
+  });
+});
+
+describe("failures", () => {
+  const bad = (n: number) => Array.from({ length: n }, (_, i) => `{"id": ${i}}`);
+
+  it("skips and lists up to 10 bad cards, and loads the rest", async () => {
+    const result = await run(fakeScryfall({ lines: [...fixtureLines, ...bad(10)] }));
+    expect(result.counts.cards?.added).toBe(PAPER_CARDS);
+    expect(result.counts.badCards).toHaveLength(10);
+    expect(result.counts.badCards?.[0]).toEqual({
+      line: 19,
+      problem: expect.stringMatching(/^id: /),
+    });
+  });
+
+  it("leaves a stored card that fails the shape check as it was, not marked missing", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    const bolt = await printing(ids.bolt);
+    // A field of the wrong kind, plus a change that must not reach the database.
+    const broken = (id: string) =>
+      JSON.stringify({ ...JSON.parse(line(id)), name: "Changed", collector_number: 149 });
+
+    // Bolt fails the check and the split card is dropped: only the split card goes missing.
+    fake.state.lines = fixtureLines
+      .filter((l) => l !== line(ids.split))
+      .map((l) => (l === line(ids.bolt) ? broken(ids.bolt) : l));
+    fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
+    const result = await run(fake);
+    expect(result.counts.cards).toEqual({ ...nothing, markedMissing: 1 });
+    expect(result.counts.badCards).toMatchObject([
+      { id: ids.bolt, problem: /^collector_number: / },
+    ]);
+    expect(await printing(ids.bolt)).toEqual(bolt);
+
+    // The split card comes back failing the check too: it stays missing.
+    const split = await printing(ids.split);
+    expect(split?.missingSince).not.toBeNull();
+    fake.state.lines = [...fake.state.lines, broken(ids.split)];
+    fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
+    expect((await run(fake)).counts.cards).toEqual(nothing);
+    expect(await printing(ids.split)).toEqual(split);
+  });
+
+  it("changes nothing and logs the failure when more than 10 cards are bad", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    fake.state.lines = [...fixtureLines.slice(1), ...bad(11)];
+    fake.state.symbols = fixtureSymbolList.data.slice(1);
+    fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
+
+    await expect(run(fake)).rejects.toThrow(/more than 10 cards failed the shape check/);
+    expect(await missingCount(cardPrinting)).toBe(0);
+    expect(await missingCount(cardSymbol)).toBe(0);
+    const [, failed] = await runs();
+    expect(failed).toMatchObject({
+      status: "failed",
+      fileUpdatedAt: new Date("2026-10-29T09:05:00.000Z"),
+      error: expect.stringMatching(/more than 10 cards/),
+    });
+    expect((failed?.counts as { badCards: unknown[] }).badCards).toHaveLength(11);
+  });
+
+  it("changes nothing and logs the failure when Scryfall can't be reached", async () => {
+    const result = run({
+      ...fakeScryfall(),
+      fetch: async () => new Response("down", { status: 503 }),
+    });
+    await expect(result).rejects.toThrow(/gave up after 4 tries \(HTTP 503\)/);
+    expect(await printings()).toEqual([]);
+    expect((await runs()).map((r) => r.status)).toEqual(["failed"]);
+  });
+});

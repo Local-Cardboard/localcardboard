@@ -12,3 +12,9 @@ export function getDb(): Db {
   db ??= drizzle({ client: postgres(getDatabaseUrl()) });
   return db;
 }
+
+// For import jobs: a client with exactly one connection, so temporary staging
+// tables, COPY and the final transaction all happen on the same session.
+export function connectForImport(): Db {
+  return drizzle({ client: postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} }) });
+}

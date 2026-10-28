@@ -1,0 +1,138 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import {
+  applyStaged,
+  createStaging,
+  dropStaging,
+  keepSkippedCards,
+  lastImportedFile,
+  logFailedRun,
+  stageSets,
+  stageSymbols,
+  type CardStager,
+  type ScryfallCounts,
+} from "@/db/scryfall";
+import { fetchBulkListing, fetchSets, fetchSymbols } from "./api";
+import { CardTally, readCards, type BadCard } from "./cards";
+import type { ScryfallClient } from "./client";
+
+type Db = PgAsyncDatabase<PgQueryResultHKT>;
+
+export interface ImportOptions {
+  // Must be a single connection: staging uses temporary tables.
+  db: Db;
+  client: ScryfallClient;
+  stageCards: CardStager;
+  // Load the card file even if it matches the last successful run.
+  force?: boolean;
+  // Let a run past the safety brake, after a person has checked the removals.
+  allowMissing?: boolean;
+}
+
+export interface ImportResult {
+  status: "succeeded" | "unchanged";
+  fileUri: string;
+  counts: ScryfallCounts;
+}
+
+// One run of `npm run import:scryfall`. Either everything is applied or nothing is;
+// a failed run is still logged in import_run, then the error is thrown on.
+export async function importScryfall(options: ImportOptions): Promise<ImportResult> {
+  const { db, client } = options;
+  const startedAt = new Date();
+  const tally = new CardTally();
+  let file: { uri: string; updatedAt: Date } | undefined;
+  let workDir: string | undefined;
+
+  try {
+    const listing = await fetchBulkListing(client);
+    file = { uri: listing.jsonl_download_uri, updatedAt: new Date(listing.updated_at) };
+    const sets = await fetchSets(client);
+    const symbols = await fetchSymbols(client);
+
+    const last = await lastImportedFile(db);
+    const loadCards = options.force || last?.getTime() !== file.updatedAt.getTime();
+
+    await createStaging(db);
+    await stageSets(db, sets);
+    await stageSymbols(db, symbols);
+    if (loadCards) {
+      // Download first, so the database never waits on a slow or broken download.
+      workDir = await mkdtemp(join(tmpdir(), "localcardboard-scryfall-"));
+      const path = join(workDir, "default-cards.jsonl.gz");
+      await client.download(file.uri, path, listing.compressed_size);
+      await options.stageCards(db, readCards(path, tally));
+      await keepSkippedCards(db, tally.badCards);
+    }
+
+    const counts = await applyStaged(db, {
+      cards: loadCards,
+      allowMissing: options.allowMissing ?? false,
+      run: {
+        startedAt,
+        fileUri: file.uri,
+        fileUpdatedAt: file.updatedAt,
+        extra: loadCards ? tally.summary() : {},
+      },
+    });
+    return { status: loadCards ? "succeeded" : "unchanged", fileUri: file.uri, counts };
+  } catch (error) {
+    await logFailedRun(db, {
+      startedAt,
+      fileUri: file?.uri,
+      fileUpdatedAt: file?.updatedAt,
+      counts: tally.lines > 0 ? tally.summary() : {},
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  } finally {
+    if (workDir) await rm(workDir, { recursive: true, force: true });
+    await dropStaging(db).catch(() => {});
+  }
+}
+
+export interface CheckReport {
+  fileUri: string;
+  fileUpdatedAt: string;
+  compressedBytes: number;
+  lines: number;
+  kept: number;
+  digitalSkipped: number;
+  withoutTcgplayerId: number;
+  badCards: BadCard[];
+  sets: number;
+  symbols: number;
+  // Set codes used by printings but missing from the set list.
+  setsNotListed: string[];
+  peakMemoryMb: number;
+}
+
+// `--check`: every step against the real file except writing to the database.
+export async function checkScryfall(client: ScryfallClient): Promise<CheckReport> {
+  const listing = await fetchBulkListing(client);
+  const sets = await fetchSets(client);
+  const symbols = await fetchSymbols(client);
+  const workDir = await mkdtemp(join(tmpdir(), "localcardboard-scryfall-"));
+  const tally = new CardTally();
+  try {
+    const path = join(workDir, "default-cards.jsonl.gz");
+    await client.download(listing.jsonl_download_uri, path, listing.compressed_size);
+    for await (const card of readCards(path, tally)) void card;
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+  const listed = new Set(sets.map((set) => set.code));
+  return {
+    fileUri: listing.jsonl_download_uri,
+    fileUpdatedAt: listing.updated_at,
+    compressedBytes: listing.compressed_size,
+    ...tally.summary(),
+    sets: sets.length,
+    symbols: symbols.length,
+    setsNotListed: [...tally.setCodes].filter((code) => !listed.has(code)).sort(),
+    // maxRSS is in kilobytes.
+    peakMemoryMb: Math.round(process.resourceUsage().maxRSS / 1024),
+  };
+}

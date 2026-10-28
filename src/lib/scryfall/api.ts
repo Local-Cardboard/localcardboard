@@ -1,0 +1,59 @@
+import type { ScryfallClient } from "./client";
+import {
+  bulkListingShape,
+  listPageShape,
+  parseOrThrow,
+  setShape,
+  symbolShape,
+  type BulkListing,
+  type ListPage,
+  type ScryfallSet,
+  type ScryfallSymbol,
+} from "./shapes";
+
+const API = "https://api.scryfall.com";
+
+// Where today's Default Cards file is, how big it is and when it was made.
+export async function fetchBulkListing(client: ScryfallClient): Promise<BulkListing> {
+  const value = await client.getJson(`${API}/bulk-data/default_cards`);
+  return parseOrThrow(bulkListingShape, value, "Scryfall bulk listing");
+}
+
+// Every set, digital-only sets left out. Any set that doesn't look as expected
+// fails the run: unlike cards, the set list has no room for odd entries.
+export async function fetchSets(client: ScryfallClient): Promise<ScryfallSet[]> {
+  const sets = await fetchList(client, `${API}/sets`, "Scryfall set list");
+  return sets
+    .map((value, index) =>
+      parseOrThrow(setShape, value, `Scryfall set list: ${label(value, index)}`),
+    )
+    .filter((set) => !set.digital);
+}
+
+export async function fetchSymbols(client: ScryfallClient): Promise<ScryfallSymbol[]> {
+  const symbols = await fetchList(client, `${API}/symbology`, "Scryfall symbol list");
+  return symbols.map((value, index) =>
+    parseOrThrow(symbolShape, value, `Scryfall symbol list: ${label(value, index)}`),
+  );
+}
+
+async function fetchList(client: ScryfallClient, url: string, what: string): Promise<unknown[]> {
+  const items: unknown[] = [];
+  let next: string | null | undefined = url;
+  while (next) {
+    const page: ListPage = parseOrThrow(listPageShape, await client.getJson(next), what);
+    items.push(...page.data);
+    next = page.has_more ? page.next_page : null;
+    if (page.has_more && !next)
+      throw new Error(`${what}: has_more is set but next_page is missing`);
+  }
+  return items;
+}
+
+// "set 'blb'" or "symbol '{T}'" when the entry says what it is, else its position.
+function label(value: unknown, index: number): string {
+  const entry = value as { code?: unknown; symbol?: unknown } | null;
+  if (typeof entry?.code === "string") return `set '${entry.code}'`;
+  if (typeof entry?.symbol === "string") return `symbol '${entry.symbol}'`;
+  return `entry ${index + 1}`;
+}
