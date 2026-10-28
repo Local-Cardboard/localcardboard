@@ -49,3 +49,17 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`.
 - Plain SQL-shaped queries through Drizzle; no Prisma.
 - Keep Postgres closed to the internet; the app and imports connect locally.
 - Commands for the server are bash.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues on `healingpro/localcardboard`, via the `gh` wrapper. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
