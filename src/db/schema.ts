@@ -7,8 +7,10 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
+  primaryKey,
   smallint,
   text,
   time,
@@ -157,4 +159,31 @@ export const importRun = pgTable(
     error: text(),
   },
   (table) => [index("import_run_source_finished_at_idx").on(table.source, table.finishedAt)],
+);
+
+// The latest price for each printing, provider and finish (M3: TCGplayer's Market
+// Price only, via MTGJSON). Never deleted: a price that drops out of MTGJSON's file
+// keeps its old `price_date`, and screens decide when it's too old to show.
+export const cardPrice = pgTable(
+  "card_price",
+  {
+    scryfallId: uuid("scryfall_id")
+      .notNull()
+      .references(() => cardPrinting.scryfallId),
+    // The marketplace the price comes from, in MTGJSON's word: `tcgplayer`.
+    provider: text().notNull(),
+    finish: text().notNull(),
+    price: numeric({ precision: 10, scale: 2 }).notNull(),
+    currency: text().notNull(),
+    // MTGJSON's date for the price.
+    priceDate: date("price_date", { mode: "string" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // Changes only when the price changes.
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scryfallId, table.provider, table.finish] }),
+    check("card_price_finish", sql`${table.finish} IN ('nonfoil', 'foil', 'etched')`),
+    check("card_price_price", sql`${table.price} > 0`),
+  ],
 );

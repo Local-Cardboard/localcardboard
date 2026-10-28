@@ -85,7 +85,10 @@ describe("readPrices", () => {
   });
 
   it("lists a row with the wrong number of fields as odd", async () => {
-    const { staged, tally } = await prices([priceLines[0]!, "foil,USD,2026-10-28,paper,1.00,tcgplayer"]);
+    const { staged, tally } = await prices([
+      priceLines[0]!,
+      "foil,USD,2026-10-28,paper,1.00,tcgplayer",
+    ]);
     expect(staged).toEqual([]);
     expect(tally.oddRecords).toEqual([
       { file: "cardPrices.csv", line: 2, problem: "6 fields, expected 8" },
@@ -95,7 +98,11 @@ describe("readPrices", () => {
   it("loads 10 odd rows, but fails on the 11th as a sign MTGJSON changed its format", async () => {
     const odd = (n: number) =>
       Array.from({ length: n }, () => priceRow({ uuid: uuids.bolt, price: "lots" }));
-    const ten = await prices([priceLines[0]!, ...odd(10), priceRow({ uuid: uuids.bolt, price: "1.02" })]);
+    const ten = await prices([
+      priceLines[0]!,
+      ...odd(10),
+      priceRow({ uuid: uuids.bolt, price: "1.02" }),
+    ]);
     expect(ten.tally.oddRecords).toHaveLength(10);
     expect(ten.staged).toHaveLength(1);
 
