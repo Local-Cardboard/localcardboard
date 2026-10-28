@@ -25,6 +25,16 @@
       "sat": [["11:00", "23:00"]],
       "sun": [["11:00", "22:00"]]
     },
+    "weeklyEvents": [
+      {
+        "day": "tue",
+        "startsAt": "18:30",
+        "format": "pauper",
+        "name": "Pauper Night",
+        "feeCents": 0,
+        "note": "Promo packs for players"
+      }
+    ],
     "scheduleCheckedOn": "2026-10-28"
   },
   {
@@ -53,6 +63,14 @@
       "sat": [["11:00", "21:00"]],
       "sun": [["12:00", "19:00"]]
     },
+    "weeklyEvents": [
+      {
+        "day": "fri",
+        "startsAt": "18:00",
+        "format": "other",
+        "name": "Friday Night Magic"
+      }
+    ],
     "scheduleCheckedOn": "2026-10-28"
   },
   {
@@ -81,6 +99,47 @@
       "sat": [["12:00", "22:00"]],
       "sun": [["12:00", "19:00"]]
     },
+    "weeklyEvents": [
+      {
+        "day": "tue",
+        "startsAt": "19:00",
+        "format": "modern",
+        "name": "Modern",
+        "note": "Prize card for 1st; 2 packs per entry go into the prize pool"
+      },
+      {
+        "day": "wed",
+        "startsAt": "19:00",
+        "format": "commander",
+        "name": "Casual Commander",
+        "feeCents": 0,
+        "note": "Promos for players"
+      },
+      {
+        "day": "fri",
+        "startsAt": "19:00",
+        "format": "commander",
+        "name": "Friday Night Magic: Casual Commander",
+        "feeCents": 0,
+        "note": "A promo for each player"
+      },
+      {
+        "day": "fri",
+        "startsAt": "19:00",
+        "format": "draft",
+        "name": "Friday Night Magic: Draft",
+        "feeCents": 4000,
+        "note": "2 Play Boosters per entry into the prize pool"
+      },
+      {
+        "day": "fri",
+        "startsAt": "19:00",
+        "format": "modern",
+        "name": "Friday Night Magic: Modern",
+        "feeCents": 1200,
+        "note": "2 Play Boosters per entry into prize support"
+      }
+    ],
     "scheduleCheckedOn": "2026-10-28"
   },
   {
@@ -109,6 +168,21 @@
       "sat": [["12:00", "18:00"]],
       "sun": [["12:00", "18:00"]]
     },
+    "weeklyEvents": [
+      {
+        "day": "sun",
+        "startsAt": "13:30",
+        "format": "commander",
+        "name": "Commander Matinee"
+      },
+      {
+        "day": "mon",
+        "startsAt": "19:00",
+        "format": "commander",
+        "name": "'Mander Monday",
+        "note": "Limited space; RSVP"
+      }
+    ],
     "scheduleCheckedOn": "2026-10-28"
   },
   {
@@ -172,6 +246,20 @@
       "sat": [["10:00", "22:00"]],
       "sun": [["12:00", "18:00"]]
     },
+    "weeklyEvents": [
+      {
+        "day": "thu",
+        "startsAt": "16:00",
+        "format": "commander",
+        "name": "Casual Commander"
+      },
+      {
+        "day": "sat",
+        "startsAt": "16:00",
+        "format": "commander",
+        "name": "Casual Commander"
+      }
+    ],
     "scheduleCheckedOn": "2026-10-28"
   },
   {
@@ -200,6 +288,26 @@
       "sat": [["12:00", "18:00"]],
       "sun": []
     },
+    "weeklyEvents": [
+      {
+        "day": "tue",
+        "startsAt": "18:00",
+        "format": "commander",
+        "name": "Casual Commander"
+      },
+      {
+        "day": "tue",
+        "startsAt": "18:30",
+        "format": "pauper",
+        "name": "Pauper Night"
+      },
+      {
+        "day": "wed",
+        "startsAt": "18:30",
+        "format": "other",
+        "name": "Pauper Commander Night"
+      }
+    ],
     "scheduleCheckedOn": "2026-10-28"
   },
   {
@@ -228,6 +336,28 @@
       "sat": [["12:00", "23:00"]],
       "sun": [["15:00", "21:00"]]
     },
+    "weeklyEvents": [
+      {
+        "day": "tue",
+        "startsAt": "15:00",
+        "format": "other",
+        "name": "Free Play"
+      },
+      {
+        "day": "fri",
+        "startsAt": "12:00",
+        "format": "commander",
+        "name": "Friday Night Magic: Commander",
+        "note": "All day; every player gets a promo"
+      },
+      {
+        "day": "sun",
+        "startsAt": "16:00",
+        "format": "commander",
+        "name": "Cali Commander Tournament",
+        "feeCents": 1000
+      }
+    ],
     "scheduleCheckedOn": "2026-10-28"
   },
   {
@@ -284,6 +414,14 @@
       "sat": [["12:00", "00:00"]],
       "sun": [["12:00", "20:00"]]
     },
+    "weeklyEvents": [
+      {
+        "day": "fri",
+        "startsAt": "18:00",
+        "format": "other",
+        "name": "Friday Night Magic"
+      }
+    ],
     "scheduleCheckedOn": "2026-10-28"
   },
   {
@@ -424,6 +562,40 @@
       "sat": [["11:00", "20:00"]],
       "sun": [["12:00", "17:00"]]
     },
+    "weeklyEvents": [
+      {
+        "day": "mon",
+        "startsAt": "17:00",
+        "format": "commander",
+        "name": "Commander Night"
+      },
+      {
+        "day": "tue",
+        "startsAt": "18:00",
+        "format": "pauper",
+        "name": "Pauper Night",
+        "feeCents": 500
+      },
+      {
+        "day": "wed",
+        "startsAt": "18:00",
+        "format": "pioneer",
+        "name": "Pioneer Night",
+        "feeCents": 500
+      },
+      {
+        "day": "thu",
+        "startsAt": "18:00",
+        "format": "draft",
+        "name": "Draft Night"
+      },
+      {
+        "day": "fri",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day"
+      }
+    ],
     "scheduleCheckedOn": "2026-10-28"
   }
 ]
