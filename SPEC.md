@@ -229,3 +229,4 @@ Done by Claude once Ronny has read this file, before or alongside the build:
 - M5: report link, default distance, hours display and "open now", rename redirects.
 - M6: run `import:shops` on the live server.
 - Before growing past Tulsa: how shop details stay current (§9).
+- Shops with several locations (§9). Oinkers Island is one shop for now; its events at 1408 W Kenosha St carry the note "At 1408 W Kenosha St (Oinkers Island 2)". Agreed after the build.

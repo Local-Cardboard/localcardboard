@@ -203,6 +203,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | Move to TypeScript 7 | Nothing; TS 6 works | Once typescript-eslint supports it (expected with TS 7.1) | Claude |
 | Move to Drizzle 1.0 final | Nothing; RC pinned | Once released, in its own small PR | Claude |
 | How shop details stay current at scale (confirmation emails, hours from shop systems, shop self-service) | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny + Claude |
+| How to list a shop with several locations (for now Oinkers Island is one shop, and events at its second address carry a note) | Nothing yet | When a second multi-location shop appears, or before M4 if stock differs by location | Ronny + Claude |
 
 ## 10. Risks and technical debt
 

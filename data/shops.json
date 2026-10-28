@@ -571,6 +571,13 @@
       },
       {
         "day": "tue",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day",
+        "note": "At 1408 W Kenosha St (Oinkers Island 2)"
+      },
+      {
+        "day": "tue",
         "startsAt": "18:00",
         "format": "pauper",
         "name": "Pauper Night",
@@ -578,10 +585,24 @@
       },
       {
         "day": "wed",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day",
+        "note": "At 1408 W Kenosha St (Oinkers Island 2)"
+      },
+      {
+        "day": "wed",
         "startsAt": "18:00",
         "format": "pioneer",
         "name": "Pioneer Night",
         "feeCents": 500
+      },
+      {
+        "day": "thu",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day",
+        "note": "At 1408 W Kenosha St (Oinkers Island 2)"
       },
       {
         "day": "thu",
@@ -594,6 +615,20 @@
         "startsAt": "11:00",
         "format": "commander",
         "name": "Casual Commander Day"
+      },
+      {
+        "day": "sat",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day",
+        "note": "At 1408 W Kenosha St (Oinkers Island 2)"
+      },
+      {
+        "day": "sun",
+        "startsAt": "11:00",
+        "format": "commander",
+        "name": "Casual Commander Day",
+        "note": "At 1408 W Kenosha St (Oinkers Island 2)"
       }
     ],
     "scheduleCheckedOn": "2026-10-28"
