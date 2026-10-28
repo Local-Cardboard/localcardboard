@@ -1,20 +1,27 @@
-# Milestone 1: Shops
+# Milestone 2: Card data from Scryfall
 
 | | |
 | --- | --- |
-| **Status** | Agreed with Ronny on Oct 28, 2026, and read by him the same day. Built on this branch. |
-| **Branch** | `m1-shops` (this file is its first commit) |
-| **Issue** | [#8](https://github.com/healingpro/localcardboard/issues/8). The PR body says `Closes #8`. |
-| **Source** | Grilling session of Oct 27–28, 2026, based on [`docs/architecture.md`](docs/architecture.md), issue #8 and the [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
+| **Status** | Agreed with Ronny on Oct 28, 2026. Waiting for his read before the build starts. |
+| **Branch** | `m2-scryfall` (this file is its first commit) |
+| **Issue** | [#9](https://github.com/healingpro/localcardboard/issues/9). The PR body says `Closes #9`. |
+| **Source** | Grilling session of Oct 28, 2026, based on [`docs/architecture.md`](docs/architecture.md), issue #9, and Scryfall's API docs and changelog (bulk data, cards, images, manifest, syntax, card symbols, sets; changelog up to Oct 14, 2026) |
 | **Containers touched** | Database and import jobs. The web app is not touched. CI is unchanged. |
 
 ## Summary
 
-Milestone 1 puts the Tulsa pilot shops in the database with their public details, a map point each, weekly opening hours and weekly events, so "near me" works from day one. It covers four things. A `shop` table and a `shop_weekly_event` table. A file, `data/shops.json`, holding the 15 pilot shops. A loader, `npm run import:shops`, that checks the file and writes it to the database. A `shopsNear` query, tested against real and made-up shops.
+Milestone 2 copies Scryfall's catalogue into our own database: every paper printing of every Magic card (`card_printing`), Scryfall's set list (`card_set`) and its card symbols (`card_symbol`). One job, `npm run import:scryfall`, refreshes all three and records each run in a shared `import_run` log. Every shop's stock will later be matched to a row in `card_printing`, so this comes before any stock.
 
-It does **not** cover: stock (M4); shop pages or any screen (M5); shop logins or self-service; dated events such as prereleases, monthly events and holiday closures (a new issue); putting anything on the live server (M6).
+It does **not** cover: prices (M3); matching stock to printings, or handling Scryfall's card migrations (M4); search, card pages, images or symbols on screen (M5); running the job nightly on the server (M6); Scryfall's Tagger tag files (the milestone that builds advanced search).
 
-In plain terms, M1 is the shop address book. It knows where every shop is, when it's open and what it runs each week, and it can measure who is near a player. Nobody can see it on the website yet.
+In plain terms, M2 is the card catalogue. It knows every version of every card that exists on cardboard, every set, and every symbol printed on cards. Nobody sees it on the website yet.
+
+## What changed at Scryfall since the architecture was written
+
+- **Bulk files are gzipped JSONL** (one card per line, `.jsonl.gz`), fetched from `jsonl_download_uri`. The old JSON format was retired on July 20, 2026.
+- **Image names change on Jan 1, 2027.** The `small`, `large`, `border_crop` and `art_crop` JPEGs go away, `normal` becomes `jpeg`, and PNGs can no longer be hotlinked. The WebP versions `thumb`, `grid`, `display`, `crop` and `art` replace them. This matters to M5, not M2.
+- **User-Agent rules are now enforced on file and image downloads**, not only the API. The name must be unique to our software, never a generic `node`.
+- **Scryfall now asks large apps to consider hosting their own copy of the images.** This isn't required. A new `/cards/manifest` endpoint and an `image_updated_at` field on every card support it.
 
 ## Decisions
 
@@ -22,211 +29,204 @@ All agreed on Oct 28, 2026.
 
 | Q | Area | Decision |
 | --- | --- | --- |
-| 1 | Scope | As in the summary. Every shop starts with inventory route `none`; shop replies don't block M1. |
-| 2 | Which shops | The 15 shops in the tracker that sell Magic or are getting the interest-check email. Top Deck Games, Critical Hit Table-Top Gaming and ThrillHouse Games ("Not viable") are left out. Top Shelf Hobbies, added to the tracker after the build, became the 16th (it runs weekly Magic nights; card stock unconfirmed). |
-| 3 | Public vs private | The database and `data/shops.json` hold public details only: name, address, phone, website, plus map point, route, hours and events. Email, contact name, outreach status, consent, platform research and notes stay in the tracker. Shop API keys (M4) go in environment variables. |
-| 4 | Source of truth | `data/shops.json`, loaded by `npm run import:shops`. Every change goes through a PR. |
-| 5 | Map points | Looked up once and saved in the file: the US Census geocoder first, a hand-placed point when it misses. The PR shows a map link per shop for Ronny to check. Nothing is geocoded at run time. |
-| 6 | Inventory route | One of `none`, `store_access`, `scheduled_export`, `spreadsheet_export`. All 15 start at `none`. |
-| 7 | Visibility | Every loaded shop is shown unless `listed` is false. The loader never deletes a shop. |
-| 8 | Address | Four parts: street (with suite), city, state, ZIP. Country is US. Three clean-ups: see [The 15 shops](#the-15-shops). |
-| 9 | Slug | Common name plus city, lowercase with hyphens, never changed once set. A rename changes the name only; redirects, if ever wanted, are M5's. |
-| 10 | Near-me test | `shopsNear` checked at 25 miles and 5 miles from downtown Tulsa, against far-away and hidden test shops. The default search distance is M5's choice. |
-| 12 | Events | Weekly events are in M1. Dated events go to a new issue. |
-| 13 | Hours | A weekly schedule per shop with split days and after-midnight closing, a time zone per shop, hours optional, and one "checked on" date for hours and events. Holiday closures go to the dated-events issue. |
-| 14 | Player reports | A "Report a mistake" link to a pre-filled Google Form on each shop page, built in M5. No backend. |
-| 15 | Hours source | The shops themselves, or drafts Claude writes from **web search only**, marked unverified, which Ronny confirms. Only confirmed shops get hours and events in the file. M1 doesn't wait for them. |
-| 16 | No scraping | No automated reading of any shop website, Google Maps or Facebook, even with the shop's permission. This includes Firecrawl's scraper and Claude in Chrome. The Google Places API was rejected for hours (see [Documentation changes](#documentation-changes)). |
-| 17 | Weekly event | Day, start time, format (fixed list), optional name, fee and note. Weekly only. |
-| 18 | Records | As in [Documentation changes](#documentation-changes) and [After Ronny's read](#after-ronnys-read). |
-| 19 | Other games | Magic events only. Pokémon and other card games may come later, not soon (decision 29). Agreed after the build. |
+| 1 | Scope | As in the summary. |
+| 2 | Bulk file | **Default Cards** (about 76 MB compressed): every printing once, in English or in its only printed language. Language belongs on the stock line (M4), as the architecture already says, and as TCGplayer does for most sets. All Cards (383 MB, one row per language) was rejected. |
+| 3 | Which printings | Skip printings not available in paper (`digital: true`, or `paper` missing from `games`). Keep every paper printing, including tokens, emblems, Art Series, oversized, playtest and gold-bordered cards. Digital-only sets are skipped the same way. |
+| 4 | Columns | Only the fields we look things up by get their own columns (see [Database](#database)). The rest of Scryfall's object goes in a `data` JSON column. Four lookup indexes. The fuzzy name-search index waits for M5. |
+| 5 | Prices and buy links | Drop `prices` and `purchase_uris` before storing. Our prices come from MTGJSON with credit (decision 5). Shops are the place to buy, not online stores. Without them, a normal night rewrites only cards that really changed. |
+| 6 | Removed printings | Never delete. A printing missing from the file gets `missing_since` set; it's cleared if the printing returns. Moving stock off merged printings with Scryfall's migrations list is M4's job. **Safety brake:** if a run would mark more than 1% of a table's rows missing, it changes nothing and fails. |
+| 7 | Skip and log | If the card file's `updated_at` matches the last successful run, the card download is skipped (`--force` overrides). Every run, including skipped and failed ones, gets a row in a shared `import_run` table with its counts. |
+| 8 | Memory | Download to a temp file and check its size. Then stream it: unzip, one line at a time, filter and strip, `COPY` into a staging table. Apply everything in one transaction. Cap Node at 256 MB. Delete the temp file whatever happens. No new dependencies. |
+| 9 | Proving it | CI tests use a sample file of about 20 real cards and never download from Scryfall. Before the PR is marked ready, a `--check` run on the real file on Claude's machine runs every step except writing to the database, and its numbers go in the PR. The first full load against real Postgres is in M6. |
+| 10 | Identifying ourselves | `User-Agent: LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)` on every request to the API and to file hosts. `Accept: application/json` for the API and `*/*` for files. The version comes from `package.json` and is bumped each milestone (0.2.0 now). On 429, 5xx or a network error, retry up to 3 times with backoff, honouring `Retry-After`. |
+| 11 | Sets | Load Scryfall's set list into `card_set` (one API call, about 1,000 sets). It's the only source of block and parent set (needed by search's `b:` and `g:` filters) and of set symbol SVGs. It also gives M4 set names and TCGplayer group IDs. Tagger tags (`otag:`/`atag:`) wait for the advanced-search milestone. |
+| 12 | Symbols | Load Scryfall's `/symbology` list (84 symbols) into `card_symbol`, with each SVG link and English alt text, so screens can draw `{T}`, mana costs and so on. Whether we link these SVGs or host copies follows the image-hosting question (§9). |
+| 13 | Records | As in [Documentation changes](#documentation-changes) and [Follow-up comments](#follow-up-comments). |
 
-Q11 was merged into Q18.
+**Details that follow from the answers** (stated at the end of the grilling, not objected to):
+
+- Sets and symbols are refreshed on every run, even when the card file is unchanged. That's two small requests, and only rows that changed get rewritten.
+- If any part fails (sets, symbols or cards), the transaction rolls back and nothing changes. The run is logged as failed.
+- `card_printing.set_code` isn't a foreign key to `card_set`. That way a new set Scryfall hasn't listed yet can't block the card import. A test checks that every printing in the sample finds its set.
+- The 1% brake can't trip on a single removal. It needs more than 1% of the table **and** at least 5 rows. For `card_symbol` (84 rows) that means 5 or more symbols vanishing at once.
 
 ## What gets built
 
 ### Files
 
 ```
-data/shops.json              # the 15 shops; the source of truth
-src/db/schema.ts             # shop and shop_weekly_event tables, two enums
-src/db/geography.ts          # geography(Point, 4326) column type
-src/db/shops.ts              # shopsNear query and loadShops (used by the loader)
-src/imports/shops.ts         # npm run import:shops
-src/lib/shop-file.ts         # zod schema for data/shops.json, shared by loader and tests
-drizzle/<timestamp>_shops/   # generated migration
-test/fixtures.ts             # the real file and a made-up test shop
-test/shop-file.test.ts
-test/import-shops.test.ts
-test/shops-near.test.ts
+src/db/schema.ts                    # + card_printing, card_set, card_symbol, import_run, import_status enum
+src/db/scryfall.ts                  # staging tables, the merge SQL, missing/returned marking, brake, run log
+src/imports/scryfall.ts             # npm run import:scryfall [--force] [--check]
+src/lib/scryfall/client.ts          # fetch with our headers, retries, Retry-After
+src/lib/scryfall/cards.ts           # one JSONL line → a card_printing row (filter, strip, pick columns)
+src/lib/scryfall/sets.ts            # set and symbol objects → rows
+src/lib/version.ts                  # app version from package.json, used in the User-Agent
+drizzle/<timestamp>_scryfall/       # generated migration
+test/fixtures/scryfall/             # sample default-cards.jsonl (~20 real cards), sets.json, symbology.json
+test/scryfall-cards.test.ts
+test/scryfall-client.test.ts
+test/import-scryfall.test.ts
 ```
 
-`package.json` gains `"import:shops": "tsx src/imports/shops.ts"`.
+`package.json`: version `0.2.0`. `import:scryfall` runs with the 256 MB heap cap.
 
 ### Database
 
-**Enums**
-- `inventory_route`: `none`, `store_access`, `scheduled_export`, `spreadsheet_export`
-- `event_format`: `commander`, `cedh`, `standard`, `pioneer`, `modern`, `legacy`, `vintage`, `pauper`, `draft`, `sealed`, `other`
-
-**`shop`**
+**`card_printing`**: one row per paper printing in Default Cards.
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `id` | integer, generated identity | Internal only |
-| `slug` | text, unique | e.g. `board-wipe-owasso` |
-| `name` | text | |
-| `street` | text | Includes any suite |
-| `city` | text | |
-| `state` | char(2) | |
-| `postal_code` | text | 5 digits, or ZIP+4 |
-| `phone` | text, nullable | Stored as `(918) 376-4369` |
-| `website` | text | Shop site, TCGplayer Pro storefront or Facebook page |
-| `location` | `geography(Point, 4326)` | GiST index. Drizzle custom type. |
-| `time_zone` | text | IANA name; `America/Chicago` for all 15 |
-| `inventory_route` | `inventory_route`, default `none` | |
-| `listed` | boolean, default true | |
-| `hours` | jsonb, nullable | Null means "hours not listed" (shape below) |
-| `schedule_checked_on` | date, nullable | When hours and events were last confirmed |
-| `created_at`, `updated_at` | timestamptz | |
+| `scryfall_id` | uuid, primary key | Scryfall's `id`. MTGJSON prices (M3) join on it |
+| `oracle_id` | uuid, nullable | Null only for the `reversible_card` layout, where it sits on each face |
+| `name` | text | Both faces joined with ` // ` for multi-face cards, as Scryfall sends it |
+| `set_code` | text | e.g. `m21` |
+| `collector_number` | text | Text: can contain letters or `★` |
+| `lang` | text | Mostly `en` |
+| `released_at` | date | |
+| `finishes` | text[] | Any of `nonfoil`, `foil`, `etched` |
+| `tcgplayer_id` | integer, nullable | TCGplayer product ID |
+| `tcgplayer_etched_id` | integer, nullable | Separate TCGplayer product for the etched version, if any |
+| `data` | jsonb | The Scryfall card object without `prices` and `purchase_uris` |
+| `missing_since` | date, nullable | Set when the printing disappears from the file; cleared if it returns |
+| `created_at`, `updated_at` | timestamptz | `updated_at` changes only when the stored data changes |
 
-**`shop_weekly_event`**
+Indexes: `tcgplayer_id`, `tcgplayer_etched_id`, `(set_code, collector_number)`, `oracle_id`.
+
+**`card_set`**: Scryfall's set list, digital-only sets skipped.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `scryfall_id` | uuid, primary key | |
+| `code` | text, unique | |
+| `name` | text | |
+| `set_type` | text | e.g. `expansion`, `commander`, `token` |
+| `released_at` | date, nullable | |
+| `block_code`, `block` | text, nullable | e.g. `zen`, "Zendikar". For `b:` |
+| `parent_set_code` | text, nullable | e.g. `blc` → `blb`. For `g:` |
+| `tcgplayer_id` | integer, nullable | TCGplayer group ID, for M4 |
+| `icon_svg_uri` | text | Set symbol |
+| `data` | jsonb | The whole set object |
+| `missing_since`, `created_at`, `updated_at` | | As above |
+
+**`card_symbol`**: Scryfall's `/symbology` list.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `symbol` | text, primary key | e.g. `{T}`, `{2/G}` |
+| `english` | text | Alt text, e.g. "tap this permanent" |
+| `svg_uri` | text, nullable | |
+| `represents_mana` | boolean | |
+| `data` | jsonb | The whole symbol object (colours, mana value, hybrid, Phyrexian…) |
+| `missing_since`, `created_at`, `updated_at` | | As above |
+
+**`import_run`**: one row per run of any import job (M3 and M4 will use it too).
 
 | Column | Type | Notes |
 | --- | --- | --- |
 | `id` | integer, generated identity | |
-| `shop_id` | integer, FK to `shop` | |
-| `day_of_week` | smallint, 1–7 | ISO: Monday is 1 |
-| `starts_at` | time | Shop's local time |
-| `format` | `event_format` | |
-| `name` | text, nullable | Shown as "<Format> night" when empty |
-| `fee_cents` | integer, nullable | 0 means free; null means unknown |
-| `note` | text, nullable | One short line |
+| `source` | text | `scryfall` here |
+| `status` | enum `import_status` | `succeeded`, `unchanged` (card file same as last success; sets and symbols still checked), `failed` |
+| `started_at`, `finished_at` | timestamptz | |
+| `file_uri` | text, nullable | The bulk file used |
+| `file_updated_at` | timestamptz, nullable | Its `updated_at`; the skip check compares against this |
+| `counts` | jsonb | Per table: added, changed, marked missing, returned, plus digital-only skipped and total lines read |
+| `error` | text, nullable | For failed runs |
 
-**Hours shape** (validated by zod before it is stored): all seven days present, each a list of `[opens, closes]` pairs in 24-hour `HH:MM`. An empty list means closed that day. A closing time earlier than its opening time means after midnight.
+### Job: `npm run import:scryfall`
 
-```json
-{ "mon": [], "tue": [["12:00", "21:00"]], "fri": [["12:00", "01:00"]],
-  "sat": [["10:00", "14:00"], ["15:00", "23:00"]], "...": "all seven days" }
-```
+1. Ask the API for `GET /bulk-data/default_cards`, `GET /sets` and `GET /symbology`, about 100 ms apart, with our headers. The sets list may page; follow `next_page`.
+2. If the card file's `updated_at` equals the last successful run's and `--force` isn't set, skip the download.
+3. Otherwise download `jsonl_download_uri` to a temp file and check its size against `compressed_size`. Retry the download on mismatch.
+4. In one transaction:
+   - Load sets and symbols into staging tables.
+   - Stream the file: gunzip → one line at a time → parse → skip digital-only → drop `prices` and `purchase_uris` → `COPY` into a card staging table. A line that fails to parse fails the run.
+   - For each of the three tables: insert new rows; update rows whose `data` differs (`IS DISTINCT FROM`); set `missing_since` on rows not in staging; clear it on rows that came back. If the card file was skipped, `card_printing` is left alone.
+   - Apply the brake (more than 1% and at least 5 rows marked missing in one table → roll back and fail).
+   - Write the `import_run` row.
+5. Delete the temp file. Print a summary of the counts. Exit 1 on failure, after logging the failed run in its own small transaction.
 
-Hours live in a column rather than their own table because they are always read with the shop, and null cleanly means "unknown." "Open now" (M5) is worked out in TypeScript.
+It needs `DATABASE_URL`, like the other import jobs. Running it nightly is M6's job.
 
-### `data/shops.json`
-
-One JSON array, one object per shop, keys in camelCase matching the columns. `location` is `{ "lat": …, "lng": …, "source": "census" | "manual" }`. `source` stays in the file as a record and isn't stored in the database. `hours`, `weeklyEvents` and `scheduleCheckedOn` are omitted until Ronny confirms them. The file is validated with zod:
-
-- slugs are unique and match `^[a-z0-9]+(-[a-z0-9]+)*$`
-- state is two capital letters, ZIP is valid, website starts with `https://` or `http://`, phone matches the stored format
-- coordinates are inside the US, and time zones are real IANA names
-- hours and events follow the shapes above; a shop with hours or events must have `scheduleCheckedOn`
-
-### Loader: `npm run import:shops`
-
-1. Reads `data/shops.json` (or a path given as an argument) and validates the whole file first. On any error it names the shop and field, writes nothing, and exits 1.
-2. In one transaction: inserts or updates each shop by slug, and replaces that shop's weekly events with the ones in the file.
-3. A shop in the database but missing from the file is left alone and named in a warning. It is never deleted; hiding is done with `listed: false`.
-4. Prints a summary: shops added, shops updated, weekly events written.
-
-It needs `DATABASE_URL`, like the other import jobs. It runs by hand after a change to the file; running it on the live server is M6's job.
-
-### Query: `shopsNear(db, point, miles)`
-
-Returns listed shops whose `location` is within `miles` of `point`, nearest first, each with `distanceMiles`. It uses `ST_DWithin` on `geography` (miles × 1609.344 metres) so the GiST index is used, and `ST_Distance` for ordering.
-
-### Map points
-
-For each shop, Claude queries the Census geocoder (`geocoding.geo.census.gov`, onelineaddress, `Public_AR_Current`) with an honest project User-Agent and no personal details. When it misses (it already misses Brick & Board's Glenpool address), Claude tries the same street under the neighbouring city name, then a nearby address on the same block, and marks the result `manual`. The PR lists every shop with a Google Maps link to its coordinates. Ronny checks each pin sits on the right building, and any wrong pin is corrected by hand from Ronny's own Google Maps reading.
-
-**Oct 28, 2026:** Ronny placed all 15 pins by hand (right-click in Google Maps, recorded in the tracker's Shop info tab). They replaced the Census points, which sat 22–600 m off the buildings because the Census estimates a point along the street from house-number ranges. Every shop's `location.source` is now `manual`.
+**`--check`** needs no database. It runs steps 1–3 and the streaming part of step 4 against the real file, then prints:
+- lines read, kept and skipped as digital-only
+- printings without a TCGplayer ID
+- lines that failed to parse
+- sets and symbols fetched
+- peak memory
 
 ### Tests
 
-All run on PGlite here and real Postgres in CI.
+All run on PGlite here and real Postgres in CI. The `COPY` step runs only on real Postgres (`hasRealPostgres`). On PGlite the staging table is filled with plain inserts, and the same merge SQL is tested.
 
-1. **The real file validates:** 16 shops, unique slugs, all `listed`, all `none`, all `America/Chicago`, all inside Oklahoma.
-2. **The loader:**
-   - loads a small fixture file
-   - running it twice gives the same rows, with changed fields updated
-   - an invalid file writes nothing
-   - removing a shop from the file leaves it in the database and warns
-   - reloading replaces that shop's events
-3. **`shopsNear`**, from downtown Tulsa (36.1540, −95.9928, near the BOK Center), with the real 15 loaded plus test-only shops in Oklahoma City, in Dallas, and a hidden one next door:
-   - 25 miles returns exactly the 16 real shops, nearest first
-   - 5 miles returns exactly the in-town shops, in order. The test names them; Claude works out the list from the final coordinates and shows it in the PR.
-   - the Oklahoma City and Dallas shops never come back
-   - the hidden shop never comes back
-
-## The 15 shops
-
-Display names follow the tracker, minus "LLC". Slugs drop a leading "The". Ronny checks this table in the PR.
-
-| Slug | Name | Address as stored | Phone |
-| --- | --- | --- | --- |
-| `board-wipe-owasso` | Board Wipe | 12656 E 86th Pl N, Owasso, OK 74055 | (918) 376-4369 |
-| `brick-and-board-glenpool` | Brick & Board Games and Cards | 14010 S Peoria Ave Suite 106, **Glenpool**, OK 74033 | (918) 895-5195 |
-| `dragonslayer-games-tulsa` | Dragonslayer Games | 3944 S Hudson Ave, Tulsa, OK 74135 | (918) 991-0264 |
-| `trade-routes-tulsa` | Trade Routes | 5625 E 41st St, Tulsa, OK 74135 | (918) 771-3811 |
-| `chronoforge-broken-arrow` | Chronoforge | **2720 W Kenosha St**, Broken Arrow, OK 74012 | none |
-| `dice-addiction-tulsa` | Dice Addiction | 4622 E 11th St, Tulsa, OK 74112 | (918) 932-8226 |
-| `planar-games-tulsa` | Planar Games | **8722** E 41st St, Tulsa, OK 74145 (moved recently; confirmed by Ronny) | (918) 300-3636 |
-| `safe-room-games-tulsa` | Safe Room Games | 6740 S Lewis Ave, Tulsa, OK 74136 | (539) 867-1493 |
-| `2d6-games-tulsa` | 2d6 Games | 6939 E 71st St, Tulsa, OK 74133 | (918) 764-8103 |
-| `black-cat-gaming-sperry` | Black Cat Gaming | 104 OK-11, Sperry, OK 74073 | (918) 405-6161 |
-| `card-vault-owasso` | The Card Vault | 9220 N Garnett Rd Ste. G, Owasso, OK 74055 | (918) 557-8805 |
-| `gaming-hoard-broken-arrow` | The Gaming Hoard | 1825 S Aspen Ave, Broken Arrow, OK 74012 | (918) 282-5941 |
-| `wizards-asylum-tulsa` | Wizards Asylum Comics & Games | 7165 S Mingo Rd, Tulsa, OK 74133 | (918) 250-2077 |
-| `yesterplay-collectibles-tulsa` | YesterPlay Collectibles | 10301 E 51st St Ste. F, Tulsa, OK 74146 | (539) 867-1866 |
-| `oinkers-island-broken-arrow` | Oinkers Island | 745 N Aspen Ave, Broken Arrow, OK 74012 | (918) 957-5613 |
-| `top-shelf-hobbies-owasso` | Top Shelf Hobbies | 119 S Main Street, Owasso, OK 74055 | (539) 208-5161 |
-
-Websites are copied from the tracker as of Oct 28, 2026.
+1. **Card rows** (no database): from the sample file, a double-faced card, a split card, a `reversible_card` (null `oracle_id`), a token, an etched foil with its own TCGplayer ID, a Japanese-only printing and a card without a TCGplayer ID all become the expected rows. A digital-only card is skipped. `prices` and `purchase_uris` are gone from `data`.
+2. **Client** (fake fetch, no network): sends our User-Agent and the right Accept header; retries a 429 and a 503 and honours `Retry-After`; gives up after 3 retries; rejects a download whose size doesn't match.
+3. **Import** (database):
+   - the first load adds everything
+   - a second identical load changes nothing
+   - a changed card updates only that row
+   - a dropped card gets `missing_since`, and putting it back clears it
+   - a file dropping more than 1% fails and changes nothing
+   - an unchanged `updated_at` skips the cards but still refreshes sets and symbols
+   - `--force` loads anyway
+   - every run writes an `import_run` row with the right status and counts
+   - every printing's `set_code` is found in `card_set`
 
 ## Documentation changes
 
 **`docs/architecture.md`**
+- **§3:** the nightly Scryfall pull is the Default Cards bulk file as gzipped JSONL (about 76 MB compressed), plus the set list and symbols.
+- **§4 Data storage:** Card printing lists its lookup columns. It stores Scryfall's object without prices and buy links, and is never deleted (`missing_since`). Add **Card set**, **Card symbol** and **Import run**.
+- **§7 Alternatives**, two rows:
+  - All Cards instead of Default Cards: five times the size; language lives on the stock line instead.
+  - `/cards/manifest` with per-card API calls instead of the bulk file: 10 requests a minute, and about 100,000 cards fetched one by one.
 - **§8 Decision log**, rows dated Oct 28, 2026, status Accepted:
 
   | # | Decision |
   | --- | --- |
-  | 23 | The shop list lives in `data/shops.json`, loaded by `npm run import:shops`; changes go through PRs |
-  | 24 | Shop map points are looked up once (Census geocoder, or placed by hand) and saved in the file; nothing is geocoded at run time |
-  | 25 | The database holds public shop details only; outreach and private contacts stay in the shop tracker |
-  | 26 | Every loaded shop is shown unless `listed` is false; shops are never deleted |
-  | 27 | A shop's slug is its common name plus city and never changes |
-  | 28 | Shops carry weekly hours, weekly events and a "checked on" date, from the shops or from web-search drafts Ronny confirms, never from reading shop websites |
-  | 29 | Only Magic events are listed; Pokémon and other card games may come later, not soon |
+  | 30 | Card data comes from Scryfall's Default Cards bulk file; a stock line's language is stored on the stock line, not as a separate printing |
+  | 31 | Printings not available in paper, and digital-only sets, are not loaded |
+  | 32 | Scryfall's prices and purchase links are dropped on import; prices come only from MTGJSON |
+  | 33 | Printings, sets and symbols are never deleted; missing ones get `missing_since`; a run that would mark more than 1% (and at least 5 rows) of a table missing changes nothing and fails |
+  | 34 | The Scryfall import skips an unchanged bulk file; every import run is logged in `import_run` |
+  | 35 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with a capped memory limit (256 MB for Scryfall) |
+  | 36 | Every Scryfall request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone |
+  | 37 | Scryfall's set list and card symbols are loaded alongside the cards |
 
-- **§4:** Shop lists its real fields (no "contact"). Add a Weekly event entity.
-- **§5:** list the four route values, with every shop starting at `none`. Replace the "Ruled out" line with: "Ruled out: reading any storefront or shop website, with or without the shop's permission. Read-only store access means the store system's API, with a key the shop issues."
-- **§7 Alternatives:** add two rows. Shop hours from the Google Places API: results can't be stored (only place IDs may be kept), hours are in the Place Details Enterprise tier with 1,000 free requests a month, and its results may only be shown on a Google map. Shop hours read from shop websites: no scraping, even with permission.
-- **§9 Open questions:** add "How shop details stay current at scale (confirmation emails, hours from shop systems, shop self-service)", blocking growth beyond Tulsa, owned by Ronny + Claude.
-- **§12 Glossary:** add Slug, Inventory route, Listed, Weekly event.
+- **§9 Open questions**, new row: "Host our own copy of Scryfall's card images and symbols?"
+  - For: Scryfall now asks large apps to; images keep working through Scryfall outages, renames or limits; one domain; players' browsers don't contact Scryfall.
+  - Against: about 10–11 GB for `grid` + `thumb`, an initial download of about 220,000 files, and one more nightly job.
+  - Blocks nothing. Needed by: before a wider launch, or sooner if Scryfall makes it a rule. Owner: Ronny + Claude. Decision 4 stands until then.
+- **§10 Risks:** Scryfall's Jan 1, 2027 image change. Screens must use WebP `thumb`/`grid`/`display`, never the retired JPEG names, and must not hotlink PNGs.
+- **§12 Glossary:** add Oracle ID, Block and Set group. Update Bulk file to say JSONL.
 - Update "Last updated". Change nothing else.
 
-Decision #6 and CI are unchanged. CLAUDE.md gets one line under Commands for `import:shops`; its rules are unchanged.
+**`CLAUDE.md`:** under Commands, `import:scryfall` is no longer a stub. Its rules are unchanged.
 
-## After Ronny's read
+## Follow-up comments
 
-Done by Claude once Ronny has read this file, before or alongside the build:
+Posted by Claude during the build:
 
-- **New issue, "Dated events and holiday closures":** prereleases, tournaments, monthly and every-other-week events, and one-off closures. Each needs a way to stay fresh.
-- **Comment on #12 (M5):** M5 now owns the "Report a mistake" Google Form link, the default "near me" distance, showing hours and "open now", and redirects for renamed shops if ever needed.
-- **Shop tracker:** three new columns, **Hours**, **Weekly events** and **Checked on** (already added, empty). During the build, Claude pre-fills Hours and Weekly events from web search only, each starting "Unverified, from search:". Ronny confirms or corrects each and fills in Checked on. Confirmed shops go into `data/shops.json` in this PR or a later small one.
+- **#12 (M5 screens):**
+  - Use the WebP image names (`thumb`, `grid`, `display`), never `small`/`normal`/`large`, and don't hotlink PNGs.
+  - Hide printings with `missing_since`.
+  - Draw mana costs and rules-text symbols from `card_symbol`, with its English alt text. Set symbols come from `card_set`.
+  - For advanced search: `b:` and `g:` have their data in `card_set`. Tagger tags (`otag:`/`atag:`) need their bulk files loaded in that milestone. `cube:` can't be supported (Scryfall doesn't publish cube lists). `lang:` is answered from shop stock, since the catalogue holds one language per printing. Digital-only filters return nothing.
+  - The image-hosting open question (§9).
+- **#10 (M3 prices):** advanced search's `usd`, `eur` and `tix` filters need those prices. MTGJSON carries TCGplayer (USD), Cardmarket (EUR) and Cardhoarder (TIX), so which to keep is one of M3's grilling questions.
 
 ## Done when
 
 - [ ] `npm run lint`, `npm run typecheck` and `npm test` pass on this machine (PGlite).
 - [ ] CI is green on the PR against real Postgres 18 + PostGIS 3.6.
-- [ ] `npm run import:shops` against a real database loads 15 shops, and a second run changes nothing.
-- [ ] The PR lists a map link for every shop, the 5-mile result, and the address clean-ups, for Ronny to check.
-- [ ] `docs/architecture.md` is updated as above.
-- [ ] The dated-events issue exists and #12 has its comment.
+- [ ] `npm run import:scryfall -- --check` has run against the real Default Cards file, and the PR shows its numbers: lines, kept, digital-only skipped, no TCGplayer ID, parse failures, sets, symbols, and peak memory under 256 MB.
+- [ ] `docs/architecture.md` and `CLAUDE.md` are updated as above.
+- [ ] #12 and #10 have their comments.
 
-## Follow-ups (not in M1)
+## Follow-ups (not in M2)
 
-- Dated events and holiday closures (new issue).
-- M5: report link, default distance, hours display and "open now", rename redirects.
-- M6: run `import:shops` on the live server.
-- Before growing past Tulsa: how shop details stay current (§9).
-- Shops with several locations (§9). Oinkers Island is one shop for now; its events at 1408 W Kenosha St carry the note "At 1408 W Kenosha St (Oinkers Island 2)". Agreed after the build.
+- M3: which prices to keep, including what advanced search needs.
+- M4: language on the stock line; moving stock off merged printings using Scryfall's migrations list.
+- M5: WebP image names, symbols, hiding missing printings, depth of search syntax, Tagger tags.
+- M6: the first full load against real Postgres, then the nightly schedule.
+- Before a wider launch: host our own copy of Scryfall's images and symbols? (§9)
