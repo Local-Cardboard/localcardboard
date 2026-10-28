@@ -187,7 +187,9 @@ async function insertStaging(db: Db, table: string, rows: { key: string; json: s
   for (let start = 0; start < rows.length; start += 500) {
     const values = rows
       .slice(start, start + 500)
-      .map((row) => sql`(${row.key}, ${row.json}::jsonb)`);
+      // Sent as text: postgres.js would JSON-encode a value it sees typed as jsonb,
+      // turning our already-encoded JSON into one long string.
+      .map((row) => sql`(${row.key}, ${row.json}::text::jsonb)`);
     await db.execute(
       sql`INSERT INTO ${sql.identifier(table)} (key, data) VALUES ${sql.join(values, sql`, `)}`,
     );

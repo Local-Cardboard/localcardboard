@@ -108,6 +108,13 @@ describe("importScryfall", () => {
     expect(isd).toMatchObject({ blockCode: "isd", block: "Innistrad" });
     expect(await database.db.select().from(cardSet).where(eq(cardSet.code, "yone"))).toEqual([]);
 
+    // Stored as objects, not as JSON text wrapped in a string.
+    const kinds = await database.rows<{ kind: string }>(sql`
+      SELECT DISTINCT jsonb_typeof(data) AS kind FROM card_printing
+      UNION SELECT DISTINCT jsonb_typeof(data) FROM card_set
+      UNION SELECT DISTINCT jsonb_typeof(data) FROM card_symbol`);
+    expect(kinds).toEqual([{ kind: "object" }]);
+
     const [tap] = await database.db.select().from(cardSymbol).where(eq(cardSymbol.symbol, "{T}"));
     expect(tap).toMatchObject({
       english: "tap this permanent",
