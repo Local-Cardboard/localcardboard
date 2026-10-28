@@ -257,13 +257,15 @@ Nationwide coverage doesn't change the design: Dallas with Cloudflare serves the
 ## 12. Glossary
 
 - **Printing** — one specific version of a card (set, collector number, art). The unit stock is matched to.
-- **Finish / condition** — foil vs. non-foil; Near Mint, Lightly Played, etc. Both are per stock line.
+- **Finish** — how a card's surface is made: nonfoil, foil or etched (Scryfall's words; MTGJSON says "normal" for nonfoil). A printing comes in one or more finishes; prices and stock lines are each for one finish.
+- **Condition** — wear on a physical copy: Near Mint, Lightly Played, etc. Belongs only to a stock line.
 - **Bulk file** — Scryfall's daily downloadable dump of all card data (gzipped JSONL, one card per line), used instead of per-card API calls.
 - **Oracle ID** — Scryfall's ID for a card as a game piece. Every printing of Lightning Bolt shares one oracle ID; each printing has its own Scryfall ID.
 - **Block** — Wizards' old storyline grouping of consecutive sets (1997–2019), e.g. Zendikar, Worldwake and Rise of the Eldrazi. Searched with `b:`.
 - **Set group** — a set plus the products released with it (Commander decks, tokens, promos, art series), e.g. everything that came out with Bloomburrow. Searched with `g:`.
 - **PostGIS** — Postgres extension for geographic queries ("shops within 25 miles").
 - **TCGplayer product ID** — identifier many shop systems carry; the most reliable key for matching stock to a printing.
+- **Market price** — TCGplayer's price for a printing in one finish, worked out from recent sales on TCGplayer and published daily through MTGJSON. The only reference price we keep; prices from other sellers (Cardmarket, Card Kingdom, …) are not loaded.
 - **Slug** — a shop's permanent short name: its common name plus city, e.g. `board-wipe-owasso`. Never changes, even if the shop renames itself or moves.
 - **Inventory route** — how a shop's stock reaches us (§5); `none` until the shop agrees to one.
 - **Listed** — whether a shop is shown on the site. Shops are hidden, never deleted.
