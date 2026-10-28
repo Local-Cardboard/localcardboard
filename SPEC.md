@@ -39,6 +39,7 @@ All agreed on Oct 28, 2026.
 | 16 | No scraping | No automated reading of any shop website, Google Maps or Facebook, even with the shop's permission. This includes Firecrawl's scraper and Claude in Chrome. The Google Places API was rejected for hours (see [Documentation changes](#documentation-changes)). |
 | 17 | Weekly event | Day, start time, format (fixed list), optional name, fee and note. Weekly only. |
 | 18 | Records | As in [Documentation changes](#documentation-changes) and [After Ronny's read](#after-ronnys-read). |
+| 19 | Other games | Magic events only. Pokémon and other card games may come later, not soon (decision 29). Agreed after the build. |
 
 Q11 was merged into Q18.
 
@@ -193,6 +194,7 @@ Websites are copied from the tracker as of Oct 28, 2026.
   | 26 | Every loaded shop is shown unless `listed` is false; shops are never deleted |
   | 27 | A shop's slug is its common name plus city and never changes |
   | 28 | Shops carry weekly hours, weekly events and a "checked on" date, from the shops or from web-search drafts Ronny confirms, never from reading shop websites |
+  | 29 | Only Magic events are listed; Pokémon and other card games may come later, not soon |
 
 - **§4:** Shop lists its real fields (no "contact"). Add a Weekly event entity.
 - **§5:** list the four route values, with every shop starting at `none`. Replace the "Ruled out" line with: "Ruled out: reading any storefront or shop website, with or without the shop's permission. Read-only store access means the store system's API, with a key the shop issues."

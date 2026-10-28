@@ -91,7 +91,7 @@ Three core entities. Full schema lives in the code, not here.
 
 - **Card printing** — one row per Scryfall printing, keyed by Scryfall ID, carrying the nested Scryfall JSON plus the TCGplayer product ID where Scryfall provides one. MTGJSON prices attach here.
 - **Shop** — slug, name, address (street, city, state, ZIP), phone, website, geographic point (PostGIS geography), time zone, inventory route, listed flag, weekly opening hours, and the date hours and events were last checked. Public details only; outreach notes and private contacts stay in the shop tracker. The list lives in `data/shops.json` and is loaded by `npm run import:shops`.
-- **Weekly event** — a shop's recurring game night: day of week, start time, format (Commander, Modern, Draft, …), optional name, entry fee and note. Dated events are a later milestone.
+- **Weekly event** — a shop's recurring Magic game night: day of week, start time, format (Commander, Modern, Draft, …), optional name, entry fee and note. Other games' nights (Pokémon, Lorcana, …) are not listed. Dated events are a later milestone.
 - **Stock item** — the one table every import route writes to: shop, card printing, condition, finish, language, quantity or in-stock flag, price, last updated, source.
 
 Matching rule: every stock line is resolved to an exact Scryfall printing, using TCGplayer product IDs when the shop's system has them and name/set/collector-number matching otherwise. Because every route lands in the same stock table, adding a new import method never changes the rest of the site.
@@ -189,6 +189,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 26 | Oct 28, 2026 | Every loaded shop is shown unless `listed` is false; shops are never deleted | Accepted |
 | 27 | Oct 28, 2026 | A shop's slug is its common name plus city and never changes | Accepted |
 | 28 | Oct 28, 2026 | Shops carry weekly hours, weekly events and a "checked on" date, from the shops or from web-search drafts Ronny confirms, never from reading shop websites | Accepted |
+| 29 | Oct 28, 2026 | Only Magic events are listed; Pokémon and other card games may come later, not soon | Accepted |
 
 ## 9. Open questions
 
