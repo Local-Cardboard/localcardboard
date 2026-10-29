@@ -39,6 +39,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 - GitHub Actions runs tests, builds and deploys. Do not run production builds on the server.
 - Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month.
 - Update `docs/architecture.md` in the same PR whenever a decision changes.
+- When a milestone, PR or issue's work is done, or a session is nearing its end, remind Ronny to type `/mattpocock-skills:ask-matt` to decide what to do with the context (`/clear`, `/compact`, `/handoff`, continue, or subagent) and which skill comes next. Only remind him; do not run it yourself.
 
 ## Hard rules
 
@@ -71,7 +72,3 @@ Default five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, 
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` at the repo root. Decisions live in the decision log, `docs/architecture.md` §8, in place of `docs/adr/`: record new ones there as numbered rows. See `docs/agents/domain.md`.
-
-### Running skills
-
-`grill-with-docs`, `implement`, `improve-codebase-architecture`, `to-spec`, `to-tickets`, `handoff`, `retro` and the other user-only `mattpocock-skills` start only when Ronny types them. At each phase boundary, give him the exact command to type next, with what goes after it on the same line (the scope, or his answers), and say whether to continue, compact or start a fresh session.

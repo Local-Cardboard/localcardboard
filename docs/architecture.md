@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestone 0 (scaffold) under way. |
+| **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) are merged; GitHub Issues track what comes next. |
 | **Owner** | Ronny Huddleston |
 | **Last updated** | Oct 29, 2026 (generated lookup columns: decision 52) |
 | **Next review** | After shop replies to the Oct 28 outreach, before any code starts |
@@ -109,7 +109,7 @@ Matching rule: every stock line is resolved to an exact Scryfall printing, using
 
 ## 5. Stock ingestion
 
-Stock arrives only through a route the shop agrees to. Shop replies to the Oct 28 outreach decide which importer is built first.
+Stock arrives only through a route the shop agrees to. Shop replies to the outreach emails decide which importer is built first.
 
 | Route | How it works | Freshness | Likely fit |
 | --- | --- | --- | --- |
@@ -121,7 +121,7 @@ Each shop's route is recorded as one of `none`, `store_access`, `scheduled_expor
 
 Ruled out: reading any storefront or shop website, with or without the shop's permission. Read-only store access means the store system's API, with a key the shop issues. The same rule covers shop details: hours and weekly events come from the shops, or from web-search drafts Ronny confirms, never from reading shop websites, Google Maps or Facebook.
 
-Outreach status and per-shop details live in the [shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit), not here.
+Outreach status and per-shop details live in the [shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit?usp=drivesdk), not here.
 
 ## 6. Cross-cutting concerns
 
