@@ -14,6 +14,7 @@ The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codeb
 - A resolved term goes into `GLOSSARY.md` straight away.
 - A decision goes into the decision log as a new numbered row: date, decision, status. Where a skill says to write an ADR, this row is the ADR.
 - A changed decision is edited in its own row with a dated note, e.g. "(widened Oct 29, 2026, …)"; a withdrawn one is struck through and marked Withdrawn.
+- A Hard rule in `CLAUDE.md` that restates a changed decision changes with it, in the same PR.
 - The "Last updated" line at the top of `docs/architecture.md` changes in the same PR.
 
 ## Use the glossary's vocabulary
