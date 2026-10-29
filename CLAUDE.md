@@ -55,7 +55,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 - Plain SQL-shaped queries through Drizzle; no Prisma.
 - Keep Postgres closed to the internet; the app and imports connect locally.
 - Commands for the server are bash.
-- Read library and framework docs through the Context7 tools; use web search only for what Context7 doesn't cover.
+- Read library and framework docs through the Context7 tools, Scryfall's API docs included (`/websites/scryfall_api`); use web search only for what Context7 doesn't cover. Confirm Scryfall's rules, numbers and dates on scryfall.com itself with curl, sending our User-Agent and an Accept header: scryfall.com refuses WebFetch.
 - Next.js: before writing Next.js code, read the relevant guide in `node_modules/next/dist/docs/`. It ships with the installed version, so it beats Context7 and memory; this Next.js has breaking changes from older versions. (`next.config.ts` sets `agentRules: false` so `next dev` doesn't write an `AGENTS.md` saying the same thing.)
 
 ## Agent skills
@@ -70,4 +70,8 @@ Default five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, 
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: one `GLOSSARY.md` at the repo root. Decisions live in the decision log, `docs/architecture.md` §8, in place of `docs/adr/`: record new ones there as numbered rows. See `docs/agents/domain.md`.
+
+### Running skills
+
+`grill-with-docs`, `implement`, `improve-codebase-architecture`, `to-spec`, `to-tickets`, `handoff`, `retro` and the other user-only `mattpocock-skills` start only when Ronny types them. At each phase boundary, give him the exact command to type next, with what goes after it on the same line (the scope, or his answers), and say whether to continue, compact or start a fresh session.
