@@ -1,0 +1,147 @@
+# Local Cardboard
+
+Shows Magic players which local game shops have a card in stock, then sends them to the shop to buy it.
+
+## Language
+
+### People
+
+**Player**:
+Someone who uses the site to find cards.
+_Avoid_: user, customer, buyer
+
+**Shop**:
+A local game shop players can visit in person to buy cards.
+_Avoid_: store, LGS, seller, retailer
+
+**Format**:
+A way of playing Magic with its own rules for which cards are allowed, e.g. Commander, Modern or Draft.
+_Avoid_: game type, event type
+
+### Cards
+
+**Card**:
+A game piece as players know it, e.g. Lightning Bolt, whatever set it was printed in. All its printings share one oracle ID. One search result is one card.
+
+**Printing**:
+One specific version of a card: its set, collector number and art. Stock lines and market prices each belong to one printing.
+_Avoid_: card (Scryfall's word for one printing)
+
+**Oracle ID**:
+Scryfall's ID for a card as a game piece. Every printing of Lightning Bolt shares one oracle ID; each printing has its own Scryfall ID.
+
+**Extras**:
+Cards outside a normal deck: tokens, emblems, art-series cards and the like (Scryfall's word). They have printings and stock lines like any other card.
+
+**Set**:
+Printings released together under one Scryfall code, e.g. BLB. Token, promo and Commander-deck products count as sets of their own.
+_Avoid_: expansion, edition
+
+**Set group**:
+A set plus the products released with it (Commander decks, tokens, promos, art series), e.g. everything that came out with Bloomburrow. What players usually mean by a set.
+
+**Block**:
+Wizards' old storyline grouping of consecutive sets (1997–2019), e.g. Zendikar, Worldwake and Rise of the Eldrazi.
+
+**Finish**:
+How a printing's surface is made: nonfoil, foil or etched. A printing comes in one or more finishes. Special foils (surge, galaxy, textured, …) are foil.
+_Avoid_: normal (MTGJSON's word for nonfoil)
+
+**Condition**:
+Wear on a physical copy: Near Mint, Lightly Played, etc. Belongs only to a stock line; a printing has no condition.
+
+**Language**:
+The language a copy is printed in, recorded on its stock line. An English and a Japanese copy of the same printing are one printing.
+
+**Card symbol**:
+A symbol used in mana costs and card text, e.g. {T}, {W} or {2/G}.
+_Avoid_: mana symbol ({T} isn't mana)
+
+### Stock
+
+**Stock line**:
+One shop's copies of one printing in one finish, condition and language, with a quantity (or just "in stock") and a shop price. Two Near Mint copies and one Lightly Played copy of the same printing are two stock lines.
+_Avoid_: stock item, listing, inventory item
+
+**In stock**:
+A shop has a card, or one printing of it, in stock when it has a stock line for it with at least one copy, according to the latest stock the shop gave us.
+_Avoid_: available
+
+**Shop price**:
+What a shop asks for one copy on a stock line.
+_Avoid_: price on its own (say which)
+
+**Inventory system**:
+The software a shop keeps its stock in: Shopify, Square, Lightspeed, TCGplayer Pro, or a spreadsheet.
+_Avoid_: shop system
+
+**Inventory route**:
+How a shop's stock reaches us from its inventory system; `none` until the shop agrees to one.
+_Avoid_: stock route
+
+**Store access**:
+An inventory route where the shop gives us a read-only key to its inventory system. Never reading the shop's website.
+
+**Scheduled export**:
+An inventory route where the inventory system sends us a stock file on a schedule.
+
+**Spreadsheet export**:
+An inventory route where the shop exports a stock file and sends it.
+
+### Prices
+
+**Market price**:
+TCGplayer's price for a printing in one finish, worked out from recent sales on TCGplayer. The only reference price we keep.
+_Avoid_: price on its own (say which)
+
+**TCGplayer product ID**:
+TCGplayer's number for one product it sells, carried by many inventory systems. Usually one per printing, though an etched version can have its own and a few old printings share one with their ★ foil twin.
+_Avoid_: TCGplayer ID on its own (a set has a TCGplayer number too)
+
+### Search
+
+**Search syntax**:
+Scryfall's search language, e.g. `id<=bg t:creature o:dies`, as our search understands it.
+
+**Search word**:
+One part of the search syntax that tests one thing about a card, e.g. `t:creature` or `usd<5`.
+_Avoid_: keyword (in Magic, a keyword is an ability like flying)
+
+**Advanced search**:
+The popup form that writes search syntax into the search bar, and fills itself in from the bar.
+
+**Representative printing**:
+The printing whose image stands for a card in search results.
+
+**Function tag**:
+A community-written Scryfall tag for what a card does in the game, e.g. sacrifice outlet.
+_Avoid_: oracle tag (Scryfall's name), art tag (describes the picture instead)
+
+**Nickname**:
+A search word for a named group of cards that Scryfall doesn't define publicly, e.g. `is:fetchland` or `is:commander`.
+
+### Shops
+
+**Slug**:
+A shop's permanent short name: its common name plus city, e.g. `board-wipe-owasso`. Never changes, even if the shop renames itself or moves.
+
+**Listed**:
+Whether a shop is shown on the site. Shops are hidden, never deleted.
+
+**Weekly event**:
+A game night that repeats every week at the same time, e.g. Commander on Thursdays at 6 pm.
+
+**Schedule**:
+A shop's opening hours and weekly events together.
+_Avoid_: calendar
+
+### Imports
+
+**Odd record**:
+A record in a source file that doesn't look right. It is skipped and listed; a few are allowed per run.
+
+**Safety brake**:
+An import's stop when a run would remove or drop too much at once: nothing changes until a person checks and reruns it.
+
+**Missing**:
+A printing, set or card symbol that has left Scryfall's file. It is kept, never deleted.

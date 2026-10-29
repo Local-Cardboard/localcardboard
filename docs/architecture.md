@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestone 0 (scaffold) under way. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Oct 29, 2026 (Scryfall skips an older card file) |
+| **Last updated** | Oct 29, 2026 (glossary moved to `GLOSSARY.md`) |
 | **Next review** | After shop replies to the Oct 28 outreach, before any code starts |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -69,7 +69,14 @@ flowchart LR
     end
 ```
 
-**How a search works:** the player's request hits Cloudflare, which serves a cached page when it can. Otherwise the Next.js app queries our own Postgres database and renders the result. Nothing waits on Scryfall, MTGJSON or a shop's system at search time; card images are the one thing fetched from Scryfall directly, per their rules.
+**How a search works:** the player's request hits Cloudflare, which serves a cached page when it can. Otherwise the Next.js app queries our own Postgres database and renders the result. Nothing waits on Scryfall, MTGJSON or a shop's inventory system at search time; card images are the one thing fetched from Scryfall directly, per their rules.
+
+**Search notes** (draft until the search plan replaces them; terms as in [`GLOSSARY.md`](../GLOSSARY.md)):
+
+- Search syntax is typed in the search bar, or written there by advanced search.
+- A card's representative printing is one a shop has in stock, chosen by `prefer:`, or else the newest with an ordinary frame.
+- We keep the nickname definitions (`is:fetchland`, `is:commander`, …) ourselves, because Scryfall doesn't publish them.
+- Search words for glossary terms: `b:` block, `g:` set group, `otag:` function tag, `art:` art tag (the picture), `kw:` keyword ability.
 
 **How data gets in:** nightly jobs on the same server pull Scryfall's Default Cards bulk file (gzipped JSONL, one card per line, about 76 MB compressed) with its set list and card symbols, MTGJSON's daily TCGplayer prices with the lists linking MTGJSON's card IDs to Scryfall's (about 35 MB from its `csv/` folder), and each shop's stock through its agreed route, then write everything into Postgres.
 
@@ -96,9 +103,9 @@ Three core entities. Full schema lives in the code, not here.
 - **Import run** — one row per run of any import job, including skipped and failed runs, with its counts and any error.
 - **Shop** — slug, name, address (street, city, state, ZIP), phone, website, geographic point (PostGIS geography), time zone, inventory route, listed flag, weekly opening hours, and the date hours and events were last checked. Public details only; outreach notes and private contacts stay in the shop tracker. The list lives in `data/shops.json` and is loaded by `npm run import:shops`.
 - **Weekly event** — a shop's recurring Magic game night: day of week, start time, format (Commander, Modern, Draft, …), optional name, entry fee and note. Other games' nights (Pokémon, Lorcana, …) are not listed. Dated events are a later milestone.
-- **Stock item** — the one table every import route writes to: shop, card printing, condition, finish, language, quantity or in-stock flag, price, last updated, source.
+- **Stock line** — one row in the one table every inventory route writes to: shop, card printing, condition, finish, language, quantity or in-stock flag, shop price, last updated, source.
 
-Matching rule: every stock line is resolved to an exact Scryfall printing, using TCGplayer product IDs when the shop's system has them and name/set/collector-number matching otherwise. Because every route lands in the same stock table, adding a new import method never changes the rest of the site.
+Matching rule: every stock line is resolved to an exact Scryfall printing, using TCGplayer product IDs when the shop's inventory system has them and name/set/collector-number matching otherwise. Because every route lands in the same stock table, adding a new import method never changes the rest of the site.
 
 ## 5. Stock ingestion
 
@@ -107,7 +114,7 @@ Stock arrives only through a route the shop agrees to. Shop replies to the Oct 2
 | Route | How it works | Freshness | Likely fit |
 | --- | --- | --- | --- |
 | Read-only store access | Shop grants read-only API access to its Shopify, Square or Lightspeed store | Near real time | Trade Routes, Board Wipe, Brick & Board, Chronoforge |
-| Scheduled export | Shop's system emails or drops an inventory file on a schedule | Daily or weekly | Depends on the shop's system |
+| Scheduled export | Shop's inventory system emails or drops a stock file on a schedule | Daily or weekly | Depends on the shop's inventory system |
 | Spreadsheet export | Shop exports a file and sends it | As fresh as the last export | Any shop, including TCGplayer Pro shops |
 
 Each shop's route is recorded as one of `none`, `store_access`, `scheduled_export` or `spreadsheet_export`. Every shop starts at `none`, and its stock is loaded only once the route changes.
@@ -221,14 +228,14 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 
 | Question | Blocks | Needed by | Owner |
 | --- | --- | --- | --- |
-| Which stock route each pilot shop will use | First importer; milestone order | After Oct 28 outreach replies | Ronny |
+| Which inventory route each pilot shop will use | First importer; milestone order | After Oct 28 outreach replies | Ronny |
 | How the business makes money (a small shop fee after the pilot is under consideration; must fit Wizards' Fan Content Policy and keep card data free; MTGJSON's developer sees no restriction on fees, see §6) and whether to support MTGJSON on Patreon | Nothing in the pilot build | After pilot | Ronny |
 | Analytics: whether to run any, and which tool | Privacy section; Cloudflare config | Before launch | Ronny |
 | Uptime monitoring and import-failure alerts | Observability section | Before launch | Ronny + Claude |
 | Styling approach (e.g. Tailwind or plain CSS) | First UI milestone | Once Paper designs exist | Ronny + Claude |
 | Move to TypeScript 7 | Nothing; TS 6 works | Once typescript-eslint supports it (expected with TS 7.1) | Claude |
 | Move to Drizzle 1.0 final | Nothing; RC pinned | Once released, in its own small PR | Claude |
-| How shop details stay current at scale (confirmation emails, hours from shop systems, shop self-service) | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny + Claude |
+| How shop details stay current at scale (confirmation emails, hours from inventory systems, shop self-service) | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny + Claude |
 | Host our own copy of Scryfall's card images and symbols? For: Scryfall now asks large apps to; images keep working through Scryfall outages, renames or limits; one domain; players' browsers don't contact Scryfall. Against: about 10–11 GB for `grid` + `thumb` images, a first download of about 220,000 files, and one more nightly job. Decision 4 stands until then | Nothing | Before a wider launch, or sooner if Scryfall makes it a rule | Ronny + Claude |
 | How to list a shop with several locations (for now Oinkers Island is one shop, and events at its second address carry a note) | Nothing yet | When a second multi-location shop appears, or before M4 if stock differs by location | Ronny + Claude |
 
@@ -268,20 +275,7 @@ Nationwide coverage doesn't change the design: Dallas with Cloudflare serves the
 
 ## 12. Glossary
 
-- **Printing** — one specific version of a card (set, collector number, art). The unit stock is matched to.
-- **Finish** — how a card's surface is made: nonfoil, foil or etched (Scryfall's words; MTGJSON says "normal" for nonfoil). A printing comes in one or more finishes; prices and stock lines are each for one finish.
-- **Condition** — wear on a physical copy: Near Mint, Lightly Played, etc. Belongs only to a stock line.
-- **Bulk file** — Scryfall's daily downloadable dump of all card data (gzipped JSONL, one card per line), used instead of per-card API calls.
-- **Oracle ID** — Scryfall's ID for a card as a game piece. Every printing of Lightning Bolt shares one oracle ID; each printing has its own Scryfall ID.
-- **Block** — Wizards' old storyline grouping of consecutive sets (1997–2019), e.g. Zendikar, Worldwake and Rise of the Eldrazi. Searched with `b:`.
-- **Set group** — a set plus the products released with it (Commander decks, tokens, promos, art series), e.g. everything that came out with Bloomburrow. Searched with `g:`.
-- **PostGIS** — Postgres extension for geographic queries ("shops within 25 miles").
-- **TCGplayer product ID** — identifier many shop systems carry; the most reliable key for matching stock to a printing.
-- **Market price** — TCGplayer's price for a printing in one finish, worked out from recent sales on TCGplayer and published daily through MTGJSON. The only reference price we keep; prices from other sellers (Cardmarket, Card Kingdom, …) are not loaded.
-- **Slug** — a shop's permanent short name: its common name plus city, e.g. `board-wipe-owasso`. Never changes, even if the shop renames itself or moves.
-- **Inventory route** — how a shop's stock reaches us (§5); `none` until the shop agrees to one.
-- **Listed** — whether a shop is shown on the site. Shops are hidden, never deleted.
-- **Weekly event** — a game night that repeats every week at the same time, e.g. Commander on Thursdays at 6 pm.
+Terms are defined in [`GLOSSARY.md`](../GLOSSARY.md) at the repository root.
 
 ## Sources
 
