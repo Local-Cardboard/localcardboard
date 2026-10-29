@@ -20,7 +20,7 @@ export async function fetchBulkListing(client: ScryfallClient): Promise<BulkList
 }
 
 // Every set, digital-only sets left out. Any set that doesn't look as expected
-// fails the run: unlike cards, the set list has no room for odd entries.
+// fails the run: unlike the card file, the set list has no room for odd entries.
 export async function fetchSets(client: ScryfallClient): Promise<ScryfallSet[]> {
   const sets = await fetchList(client, `${API}/sets`, "Scryfall set list");
   return sets

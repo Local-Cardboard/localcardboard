@@ -29,7 +29,7 @@ export const listPageShape = z.looseObject({
   next_page: z.url().nullish(),
 });
 
-export const cardShape = z
+export const printingShape = z
   .looseObject({
     id,
     oracle_id: id.nullish(),
@@ -47,7 +47,7 @@ export const cardShape = z
     // A reversible card has its oracle ID on each side instead (decision 47).
     card_faces: z.array(z.looseObject({ oracle_id: id.nullish() })).nullish(),
   })
-  .refine((card) => card.layout === "reversible_card" || card.oracle_id != null, {
+  .refine((printing) => printing.layout === "reversible_card" || printing.oracle_id != null, {
     message: "missing (only reversible_card may leave it out)",
     path: ["oracle_id"],
   })
@@ -83,6 +83,6 @@ export const symbolShape = z.looseObject({
 
 export type BulkListing = z.infer<typeof bulkListingShape>;
 export type ListPage = z.infer<typeof listPageShape>;
-export type ScryfallCard = z.infer<typeof cardShape>;
+export type ScryfallPrinting = z.infer<typeof printingShape>;
 export type ScryfallSet = z.infer<typeof setShape>;
 export type ScryfallSymbol = z.infer<typeof symbolShape>;

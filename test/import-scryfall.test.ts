@@ -12,7 +12,7 @@ import {
   fixtureSymbolList,
   ids,
   line,
-  PAPER_CARDS,
+  PAPER_PRINTINGS,
   PAPER_SETS,
   SYMBOLS,
   syntheticId,
@@ -68,17 +68,17 @@ describe("importScryfall", () => {
     const result = await run(fakeScryfall());
     expect(result.status).toBe("succeeded");
     expect(result.counts).toMatchObject({
-      cards: { ...nothing, added: PAPER_CARDS },
+      printings: { ...nothing, added: PAPER_PRINTINGS },
       sets: { ...nothing, added: PAPER_SETS },
       symbols: { ...nothing, added: SYMBOLS },
       lines: 18,
-      kept: PAPER_CARDS,
+      kept: PAPER_PRINTINGS,
       digitalSkipped: 2,
-      withoutTcgplayerId: 2,
+      withoutTcgplayerProductId: 2,
       oddRecords: [],
     });
 
-    expect(await printings()).toHaveLength(PAPER_CARDS);
+    expect(await printings()).toHaveLength(PAPER_PRINTINGS);
     expect(await printing(ids.digital)).toBeUndefined();
     expect(await printing(ids.notInPaper)).toBeUndefined();
 
@@ -267,7 +267,7 @@ describe("importScryfall", () => {
     await run(fake);
     const before = await printings();
     const again = await run(fake, { force: true });
-    expect(again.counts).toMatchObject({ cards: nothing, sets: nothing, symbols: nothing });
+    expect(again.counts).toMatchObject({ printings: nothing, sets: nothing, symbols: nothing });
     expect(await printings()).toEqual(before);
   });
 
@@ -282,7 +282,7 @@ describe("importScryfall", () => {
 
     const result = await run(fake);
     expect(result.status).toBe("unchanged");
-    expect(result.counts.cards).toBeNull();
+    expect(result.counts.printings).toBeNull();
     expect(result.counts.symbols).toEqual({ ...nothing, added: 1 });
     expect(
       fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
@@ -295,10 +295,10 @@ describe("importScryfall", () => {
     await run(fake);
     const result = await run(fake, { force: true });
     expect(result.status).toBe("succeeded");
-    expect(result.counts.cards).toEqual(nothing);
+    expect(result.counts.printings).toEqual(nothing);
   });
 
-  it("skips an older card file, as a stale listing might offer, and keeps the newer cards", async () => {
+  it("skips an older card file, as a stale listing might offer, and keeps the newer printings", async () => {
     const fake = fakeScryfall();
     await run(fake);
     const before = await printings();
@@ -309,7 +309,7 @@ describe("importScryfall", () => {
 
     const result = await run(fake);
     expect(result.status).toBe("unchanged");
-    expect(result.counts.cards).toBeNull();
+    expect(result.counts.printings).toBeNull();
     expect(
       fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
     ).toBe(false);
@@ -322,7 +322,7 @@ describe("importScryfall", () => {
     expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "unchanged", "unchanged"]);
   });
 
-  it("updates only the card that changed", async () => {
+  it("updates only the printing that changed", async () => {
     const fake = fakeScryfall();
     await run(fake);
     const before = await printing(ids.split);
@@ -333,22 +333,22 @@ describe("importScryfall", () => {
     fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
 
     const result = await run(fake);
-    expect(result.counts.cards).toEqual({ ...nothing, changed: 1 });
+    expect(result.counts.printings).toEqual({ ...nothing, changed: 1 });
     expect(await printing(ids.bolt)).toMatchObject({ tcgplayerId: 99999 });
     expect(await printing(ids.split)).toEqual(before);
   });
 
-  it("marks a dropped card missing, and clears it when the card comes back", async () => {
+  it("marks a dropped printing missing, and clears it when the printing comes back", async () => {
     const fake = fakeScryfall();
     await run(fake);
     fake.state.lines = fixtureLines.filter((l) => l !== line(ids.bolt));
     fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
-    expect((await run(fake)).counts.cards).toEqual({ ...nothing, markedMissing: 1 });
+    expect((await run(fake)).counts.printings).toEqual({ ...nothing, markedMissing: 1 });
     expect((await printing(ids.bolt))?.missingSince).not.toBeNull();
 
     fake.state.lines = fixtureLines;
     fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
-    expect((await run(fake)).counts.cards).toEqual({ ...nothing, returned: 1 });
+    expect((await run(fake)).counts.printings).toEqual({ ...nothing, returned: 1 });
     expect((await printing(ids.bolt))?.missingSince).toBeNull();
   });
 
@@ -376,11 +376,11 @@ describe("the safety brake", () => {
     const many = [...fixtureLines, ...syntheticLines(1000)];
     const fake = fakeScryfall({ lines: many });
     await run(fake);
-    const present = PAPER_CARDS + 1000;
+    const present = PAPER_PRINTINGS + 1000;
 
     fake.state.lines = many.slice(0, -10);
     fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
-    expect((await run(fake)).counts.cards?.markedMissing).toBe(10);
+    expect((await run(fake)).counts.printings?.markedMissing).toBe(10);
 
     fake.state.lines = many.slice(0, -21);
     fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
@@ -399,7 +399,7 @@ describe("the safety brake", () => {
     });
 
     const allowed = await run(fake, { allowMissing: true });
-    expect(allowed.counts.cards?.markedMissing).toBe(11);
+    expect(allowed.counts.printings?.markedMissing).toBe(11);
     expect(allowed.counts.brakeOverridden).toEqual([
       { table: "card_printing", missing: 11, present: present - 10 },
     ]);
@@ -425,7 +425,7 @@ describe("the safety brake", () => {
     );
     fake.state.lines = paper.slice(4);
     fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
-    expect((await run(fake)).counts.cards?.markedMissing).toBe(4);
+    expect((await run(fake)).counts.printings?.markedMissing).toBe(4);
     fake.state.lines = paper.slice(9);
     fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
     await expect(run(fake)).rejects.toThrow(/safety brake: 5 of 12 printings/);
@@ -437,7 +437,7 @@ describe("failures", () => {
 
   it("skips and lists up to 10 odd records, and loads the rest", async () => {
     const result = await run(fakeScryfall({ lines: [...fixtureLines, ...bad(10)] }));
-    expect(result.counts.cards?.added).toBe(PAPER_CARDS);
+    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS);
     expect(result.counts.oddRecords).toHaveLength(10);
     expect(result.counts.oddRecords?.[0]).toEqual({
       file: "default-cards.jsonl",
@@ -457,7 +457,7 @@ describe("failures", () => {
         ],
       }),
     );
-    expect(result.counts.cards?.added).toBe(PAPER_CARDS);
+    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS);
     expect(result.counts.oddRecords).toMatchObject([
       { id: syntheticId(1), problem: /^tcgplayer_id: / },
       { id: syntheticId(2), problem: /^tcgplayer_etched_id: / },
@@ -476,7 +476,7 @@ describe("failures", () => {
         ],
       }),
     );
-    expect(result.counts.cards?.added).toBe(PAPER_CARDS);
+    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS);
     expect(result.counts.oddRecords).toMatchObject([
       { id: syntheticId(1), problem: /^card_faces: / },
       { id: syntheticId(2), problem: /^card_faces: / },
@@ -490,13 +490,13 @@ describe("failures", () => {
         lines: [...fixtureLines, syntheticPrinting(1, { released_at: "0000-01-01" })],
       }),
     );
-    expect(result.counts.cards?.added).toBe(PAPER_CARDS);
+    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS);
     expect(result.counts.oddRecords).toMatchObject([
       { id: syntheticId(1), problem: /^released_at: / },
     ]);
   });
 
-  it("leaves a stored card that fails the shape check as it was, not marked missing", async () => {
+  it("leaves a stored printing that fails the shape check as it was, not marked missing", async () => {
     const fake = fakeScryfall();
     await run(fake);
     const bolt = await printing(ids.bolt);
@@ -510,7 +510,7 @@ describe("failures", () => {
       .map((l) => (l === line(ids.bolt) ? broken(ids.bolt) : l));
     fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
     const result = await run(fake);
-    expect(result.counts.cards).toEqual({ ...nothing, markedMissing: 1 });
+    expect(result.counts.printings).toEqual({ ...nothing, markedMissing: 1 });
     expect(result.counts.oddRecords).toMatchObject([
       { id: ids.bolt, problem: /^collector_number: / },
     ]);
@@ -521,7 +521,7 @@ describe("failures", () => {
     expect(split?.missingSince).not.toBeNull();
     fake.state.lines = [...fake.state.lines, broken(ids.split)];
     fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
-    expect((await run(fake)).counts.cards).toEqual(nothing);
+    expect((await run(fake)).counts.printings).toEqual(nothing);
     expect(await printing(ids.split)).toEqual(split);
   });
 
