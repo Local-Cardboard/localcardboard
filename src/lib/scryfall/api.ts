@@ -1,8 +1,8 @@
+import { parseOrThrow } from "@/lib/parse";
 import type { ScryfallClient } from "./client";
 import {
   bulkListingShape,
   listPageShape,
-  parseOrThrow,
   setShape,
   symbolShape,
   type BulkListing,

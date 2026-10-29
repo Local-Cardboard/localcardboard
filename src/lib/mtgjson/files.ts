@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { HttpClient } from "@/lib/http-client";
-import { parseOrThrow } from "@/lib/scryfall/shapes";
+import { parseOrThrow } from "@/lib/parse";
 
 const BASE = "https://mtgjson.com/api/v5";
 

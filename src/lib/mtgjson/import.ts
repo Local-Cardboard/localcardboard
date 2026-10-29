@@ -1,20 +1,17 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastSucceededCount, logRun, newestLoadedFileDate } from "@/db/import-run";
+import { BrakeError, lastSucceededCount, logRun, newestLoadedFileDate } from "@/db/import-run";
 import {
   applyPrices,
-  createPriceStaging,
-  dropPriceStaging,
   MTGJSON_SOURCE,
   mtgjsonDate,
-  STAGING,
-  type BrakeOverride,
+  PRICE_STAGING,
   type PriceCounts,
-  type RowStager,
-  type StagingRow,
+  type PriceDropOverride,
 } from "@/db/prices";
 import type { Db } from "@/db/query";
+import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
 import type { HttpClient } from "@/lib/http-client";
 import { MtgjsonTally, readIdentifiers, readPrices } from "./csv";
 import { downloadChecked, fetchMeta, FILES, type MtgjsonMeta } from "./files";
@@ -38,9 +35,7 @@ export type PriceImportResult =
 // prices than the last successful load. The worst normal day in 90 was 0.2%.
 const BRAKE_DROP = 0.05;
 
-export class BrakeError extends Error {}
-
-export function brakeTrips(tcgplayerRows: number, before: number): boolean {
+function tooFewPrices(tcgplayerRows: number, before: number): boolean {
   return tcgplayerRows < before * (1 - BRAKE_DROP);
 }
 
@@ -73,18 +68,18 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
     workDir = await mkdtemp(join(tmpdir(), "localcardboard-mtgjson-"));
     const paths = await download(client, workDir);
 
-    await createPriceStaging(db);
+    await createStaging(db, PRICE_STAGING);
     for (const path of [paths.cardIdentifiers, paths.tokenIdentifiers]) {
       await options.stageRows(
         db,
-        STAGING.identifiers,
-        mapRows(readIdentifiers(path, tally), (id) => [id.uuid, id.scryfallId]),
+        PRICE_STAGING.identifiers,
+        toRows(readIdentifiers(path, tally), (id) => [id.uuid, id.scryfallId]),
       );
     }
     await options.stageRows(
       db,
-      STAGING.prices,
-      mapRows(readPrices(paths.prices, meta.date, tally), (p) => [
+      PRICE_STAGING.prices,
+      toRows(readPrices(paths.prices, meta.date, tally), (p) => [
         p.line,
         p.uuid,
         p.finish,
@@ -130,7 +125,7 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
     throw error;
   } finally {
     if (workDir) await rm(workDir, { recursive: true, force: true });
-    await dropPriceStaging(db).catch(() => {});
+    await dropStaging(db, PRICE_STAGING).catch(() => {});
   }
 }
 
@@ -140,9 +135,9 @@ async function applyBrake(
   db: Db,
   tcgplayerRows: number,
   allowMissing: boolean,
-): Promise<BrakeOverride | undefined> {
+): Promise<PriceDropOverride | undefined> {
   const before = await lastSucceededCount(db, MTGJSON_SOURCE, "tcgplayerRows");
-  if (before === null || !brakeTrips(tcgplayerRows, before)) return undefined;
+  if (before === null || !tooFewPrices(tcgplayerRows, before)) return undefined;
   const drop = (((before - tcgplayerRows) / before) * 100).toFixed(1);
   if (!allowMissing) {
     throw new BrakeError(
@@ -163,13 +158,6 @@ async function download(client: HttpClient, workDir: string) {
     await downloadChecked(client, FILES[key], paths[key]);
   }
   return paths;
-}
-
-async function* mapRows<T>(
-  source: AsyncIterable<T>,
-  toRow: (item: T) => StagingRow,
-): AsyncGenerator<StagingRow> {
-  for await (const item of source) yield toRow(item);
 }
 
 export interface PriceCheckReport extends ReturnType<MtgjsonTally["summary"]> {

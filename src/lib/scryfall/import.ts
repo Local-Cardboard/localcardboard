@@ -5,24 +5,24 @@ import { lastLoadedFileDate, logRun } from "@/db/import-run";
 import type { Db } from "@/db/query";
 import {
   applyStaged,
-  createStaging,
-  dropStaging,
   keepSkippedCards,
   SCRYFALL_SOURCE,
+  SCRYFALL_STAGING,
   stageSets,
   stageSymbols,
-  type CardStager,
   type ScryfallCounts,
 } from "@/db/scryfall";
+import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
+import type { OddRecord } from "@/lib/odd-records";
 import { fetchBulkListing, fetchSets, fetchSymbols } from "./api";
-import { CardTally, readCards, type BadCard } from "./cards";
+import { CardTally, readCards } from "./cards";
 import type { ScryfallClient } from "./client";
 
 export interface ImportOptions {
   // Must be a single connection: staging uses temporary tables.
   db: Db;
   client: ScryfallClient;
-  stageCards: CardStager;
+  stageRows: RowStager;
   // Load the card file even if it matches the last successful run.
   force?: boolean;
   // Let a run past the safety brake, after a person has checked the removals.
@@ -53,7 +53,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     const last = await lastLoadedFileDate(db, SCRYFALL_SOURCE);
     const loadCards = options.force || last?.getTime() !== file.updatedAt.getTime();
 
-    await createStaging(db);
+    await createStaging(db, SCRYFALL_STAGING);
     await stageSets(db, sets);
     await stageSymbols(db, symbols);
     if (loadCards) {
@@ -61,8 +61,12 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
       workDir = await mkdtemp(join(tmpdir(), "localcardboard-scryfall-"));
       const path = join(workDir, "default-cards.jsonl.gz");
       await client.download(file.uri, path, { bytes: listing.compressed_size });
-      await options.stageCards(db, readCards(path, tally));
-      await keepSkippedCards(db, tally.badCards);
+      await options.stageRows(
+        db,
+        SCRYFALL_STAGING.cards,
+        toRows(readCards(path, tally), (card) => [card.id, card.json]),
+      );
+      await keepSkippedCards(db, tally.oddRecords);
     }
 
     const counts = await applyStaged(db, {
@@ -89,7 +93,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     throw error;
   } finally {
     if (workDir) await rm(workDir, { recursive: true, force: true });
-    await dropStaging(db).catch(() => {});
+    await dropStaging(db, SCRYFALL_STAGING).catch(() => {});
   }
 }
 
@@ -101,7 +105,7 @@ export interface CheckReport {
   kept: number;
   digitalSkipped: number;
   withoutTcgplayerId: number;
-  badCards: BadCard[];
+  oddRecords: OddRecord[];
   sets: number;
   symbols: number;
   // Set codes used by printings but missing from the set list.

@@ -2,6 +2,10 @@ import { and, desc, eq, inArray, max } from "drizzle-orm";
 import type { Db } from "./query";
 import { importRun, importStatus } from "./schema";
 
+// A run its safety brake stopped. Nothing was changed; a person checks the drop
+// is real, then reruns with --allow-missing.
+export class BrakeError extends Error {}
+
 // The date of the file the last successful or unchanged run of `source` used, to
 // skip a download when nothing changed.
 export async function lastLoadedFileDate(db: Db, source: string): Promise<Date | null> {
