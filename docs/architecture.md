@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestone 0 (scaffold) under way. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Oct 28, 2026 (M3 prices) |
+| **Last updated** | Oct 29, 2026 (Scryfall skips an older card file) |
 | **Next review** | After shop replies to the Oct 28 outreach, before any code starts |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -204,7 +204,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 31 | Oct 28, 2026 | Printings not available in paper, and digital-only sets, are not loaded | Accepted |
 | 32 | Oct 28, 2026 | Scryfall's prices and purchase links are dropped on import; prices come only from MTGJSON | Accepted |
 | 33 | Oct 28, 2026 | Printings, sets and symbols are never deleted; missing ones get `missing_since`; a run that would mark more than 1% (and at least 5 rows) of a table missing changes nothing and fails, unless a person reruns it with `--allow-missing` | Accepted |
-| 34 | Oct 28, 2026 | The Scryfall import runs daily (new printings and TCGplayer IDs arrive often), skips an unchanged bulk file, and is all or nothing; every import run, including failures, is logged in `import_run` | Accepted |
+| 34 | Oct 28, 2026 | The Scryfall import runs daily (new printings and TCGplayer IDs arrive often), skips a bulk file no newer than the newest one loaded (widened Oct 29, 2026, from "unchanged", so a stale listing of an older file can't roll cards back), and is all or nothing; every import run, including failures, is logged in `import_run` | Accepted |
 | 35 | Oct 28, 2026 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with capped memory (for Scryfall: a 256 MB heap, and Node's young generation held to two 4 MB halves) | Accepted |
 | 36 | Oct 28, 2026 | Every Scryfall and MTGJSON request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone (MTGJSON added in M3) | Accepted |
 | 37 | Oct 28, 2026 | Scryfall's set list and card symbols are loaded alongside the cards | Accepted |
