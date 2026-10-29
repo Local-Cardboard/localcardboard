@@ -1,8 +1,8 @@
 name: CI
 
 # One workflow, one job, kept small on purpose: an earlier attempt at this
-# project spent about 11,500 Actions minutes in a month (see SPEC.md). Ask
-# Ronny before adding workflows, jobs, schedules, Docker builds or bots.
+# project spent about 11,500 Actions minutes in a month. Ask Ronny before
+# adding workflows, jobs, schedules, Docker builds or bots.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]

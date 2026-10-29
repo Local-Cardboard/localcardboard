@@ -2,7 +2,7 @@
 //   npm run import:scryfall                    normal run; skips a card file no newer than the last
 //   npm run import:scryfall -- --force         load the card file anyway
 //   npm run import:scryfall -- --allow-missing let one run past the safety brake,
-//                                              after checking the removals are real
+//                                              after a person has checked the removals are real
 //   npm run import:scryfall -- --check         every step except the database
 import type { TableCounts } from "@/db/scryfall";
 import { copyRows } from "@/db/staging";
