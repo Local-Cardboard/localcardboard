@@ -58,7 +58,7 @@ _Avoid_: normal (MTGJSON's word for nonfoil)
 Wear on a physical copy: Near Mint, Lightly Played, etc. Belongs only to a stock line; a printing has no condition.
 
 **Language**:
-The language a copy is printed in, recorded on its stock line. An English and a Japanese copy of the same printing are one printing. A Japanese alternate-art card is a printing of its own, because its art and collector number differ.
+The language a copy is printed in, recorded on its stock line. An English and a Japanese copy of the same printing are one printing, but a Japanese alternate-art card is a printing of its own.
 
 **Card symbol**:
 A symbol used in mana costs and card text, e.g. {T}, {W} or {2/G}.

@@ -181,7 +181,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 1 | Oct 27, 2026 | TypeScript with Next.js for the site and server | Accepted |
 | 2 | Oct 27, 2026 | PostgreSQL with PostGIS, self-hosted on the app server for the pilot | Accepted |
 | 3 | Oct 27, 2026 | One Vultr High Performance server in Dallas (2 vCPU / 4 GB) with automatic backups; Cloudflare free plan in front | Accepted |
-| 4 | Oct 27, 2026 | Scryfall bulk files for card data; images linked directly from Scryfall | Accepted |
+| 4 | Oct 27, 2026 | Scryfall bulk files for card data; images linked directly from Scryfall (narrowed Oct 29, 2026: set and card symbols come from our own copy, decision 48) | Accepted |
 | 5 | Oct 27, 2026 | MTGJSON for prices, loaded nightly; site credits MTGJSON and TCGplayer | Accepted |
 | 6 | Oct 27, 2026 | No scraping of any storefront | Accepted |
 | 7 | Oct 27, 2026 | All stock routes write to one stock table matched to Scryfall printings | Accepted |
@@ -226,8 +226,8 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 46 | Oct 29, 2026 | After an HTTP 429, imports wait at least 30 seconds (Scryfall's lockout), or longer if `Retry-After` asks, up to 60, then retry once; a second 429 in the same run stops it until the next night | Accepted |
 | 47 | Oct 29, 2026 | A reversible card's printing takes the oracle ID its sides share; it has none only if the sides are different cards | Accepted |
 | 48 | Oct 29, 2026 | Set symbols and card symbols are shown from our own copy, downloaded from Scryfall, which asks this for set symbols; card images stay linked directly (decision 4) until the §9 question is settled. Built in M5 | Accepted |
-| 49 | Oct 29, 2026 | Printings with a content warning are loaded, so a shop's copy still matches, but screens don't show them | Accepted |
-| 50 | Oct 29, 2026 | Scryfall isn't asked about the "not for … sales" lines in its Terms of Service: the site sells nothing to players, who pay nothing and buy at the shop; any fee is charged to shops | Accepted |
+| 49 | Oct 29, 2026 | Printings with a content warning are loaded, so a shop's copy still matches, but screens don't show them; M5 works out how | Accepted |
+| 50 | Oct 29, 2026 | Scryfall isn't asked about the line in its Terms of Service "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards": the site sells nothing to players, who pay nothing and buy at the shop; any fee is charged to shops | Accepted |
 | 51 | Oct 29, 2026 | Every page shows Wizards' Fan Content notice in its footer, from the first public screens (M5): "Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC." | Accepted |
 
 ## 9. Open questions
@@ -242,7 +242,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | Move to TypeScript 7 | Nothing; TS 6 works | Once typescript-eslint supports it (expected with TS 7.1) | Claude |
 | Move to Drizzle 1.0 final | Nothing; RC pinned | Once released, in its own small PR | Claude |
 | How shop details stay current at scale (confirmation emails, hours from inventory systems, shop self-service) | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny + Claude |
-| Host our own copy of Scryfall's card images? For: Scryfall has announced it will ask large apps to (not yet in its docs on Oct 29, 2026); images keep working through Scryfall outages, renames or limits; one domain; players' browsers don't contact Scryfall. Against: about 10–11 GB for `grid` + `thumb` images, a first download of about 220,000 files, and one more nightly job. Decision 4 stands until then; set and card symbols are copied already (decision 48) | Nothing | Before a wider launch, or sooner if Scryfall makes it a rule | Ronny + Claude |
+| Host our own copy of Scryfall's card images? For: Scryfall has announced it will ask large apps to (not yet in its docs on Oct 29, 2026); images keep working through Scryfall outages, renames or limits; one domain; players' browsers don't contact Scryfall. Against: about 10–11 GB for `grid` + `thumb` images, a first download of about 220,000 files, and one more nightly job. Decision 4 stands until then; set and card symbols will be copied in M5 (decision 48) | Nothing | Before a wider launch, or sooner if Scryfall makes it a rule | Ronny + Claude |
 | How to list a shop with several locations (for now Oinkers Island is one shop, and events at its second address carry a note) | Nothing yet | When a second multi-location shop appears, or before M4 if stock differs by location | Ronny + Claude |
 
 ## 10. Risks and technical debt
@@ -253,7 +253,7 @@ Ordered by likely impact.
 2. **Single server.** Site, database and imports share one box. An import spike or a crash takes everything down. Accepted for the pilot; see §11.
 3. **Fee legality rests on our own reading.** MTGJSON's developer sees no restriction on charging shops, but says so as a non-lawyer. Any shop fee still needs a check against Wizards' Fan Content Policy and TCGplayer's terms.
 4. **4 GB may be tight** with Postgres, Next.js and imports resident. Mitigation: builds run on GitHub Actions; server resizes without a rebuild.
-5. **Dependence on Scryfall's rules.** A rule change could affect images or data use. Scryfall's Terms of Service also say it is "not for advertising, trades, or sales"; we read that as aimed at its own site and didn't ask (decision 50). Mitigation: all data lives in our database; only images are loaded live; imports check the shape of what they receive and fail loudly on a format change (decision 39).
+5. **Dependence on Scryfall's rules.** A rule change could affect images or data use. Scryfall's Terms of Service also say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards"; we didn't ask, because the site sells nothing to players (decision 50). Mitigation: all data lives in our database; only card images are loaded live; imports check the shape of what they receive and fail loudly on a format change (decision 39).
 6. **Scryfall's Jan 1, 2027 image change.** The `small`, `large`, `border_crop` and `art_crop` JPEGs go away, `normal` becomes `jpeg`, and PNGs can no longer be hotlinked. Screens must use the WebP `thumb`, `grid` and `display` images.
 7. **MTGJSON's `csv/` folder isn't on its downloads page.** The price import depends on it (decision 43). If it moves, the job fails loudly and prices go stale until it's fixed; M7's "prices more than 3 days old" alert reports it.
 8. **Hosting and pricing figures** in this doc were checked Oct 27, 2026 and will drift.
