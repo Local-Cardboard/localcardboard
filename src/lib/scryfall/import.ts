@@ -71,7 +71,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     }
 
     const counts = await applyStaged(db, {
-      printings: loadPrintings,
+      loadPrintings,
       allowMissing: options.allowMissing ?? false,
       run: {
         startedAt,

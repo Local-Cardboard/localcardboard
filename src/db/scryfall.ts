@@ -125,7 +125,7 @@ export async function keepSkippedPrintings(db: Db, oddRecords: OddRecord[]): Pro
 
 export interface ApplyOptions {
   // False when the card file was unchanged: card_printing is left alone.
-  printings: boolean;
+  loadPrintings: boolean;
   allowMissing: boolean;
   run: {
     startedAt: Date;
@@ -165,14 +165,14 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
     const counts: ScryfallCounts = {
       sets: await merge(SET_TABLE),
       symbols: await merge(SYMBOL_TABLE),
-      printings: options.printings ? await merge(PRINTING_TABLE) : null,
+      printings: options.loadPrintings ? await merge(PRINTING_TABLE) : null,
       ...options.run.extra,
       ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
     };
 
     await tx.insert(importRun).values({
       source: SCRYFALL_SOURCE,
-      status: options.printings ? "succeeded" : "unchanged",
+      status: options.loadPrintings ? "succeeded" : "unchanged",
       startedAt: options.run.startedAt,
       finishedAt: new Date(),
       fileUri: options.run.fileUri,
