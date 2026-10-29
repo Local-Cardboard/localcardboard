@@ -15,7 +15,7 @@ Read `docs/architecture.md` before any design or data-model work. It holds the d
 - `build`: production build (runs in GitHub Actions, not on the server). Needs no database.
 - `test`: database tests use real Postgres when `DATABASE_URL` is set (CI) and an in-process PGlite with PostGIS and `pg_trgm` otherwise (this machine). CI is the source of truth; gate postgres.js-only tests (e.g. `COPY`) on `hasRealPostgres` from `test/db.ts`.
 - `db:generate`: extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
-- `import:*`: before running or changing an import, read the flags listed at the top of its `src/imports/<name>.ts`.
+- `import:*`: before running or changing an import, read the usage comment at the top of its `src/imports/<name>.ts`.
 
 Settings come from environment variables; `.env.example` lists them.
 
