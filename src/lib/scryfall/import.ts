@@ -15,7 +15,7 @@ import {
 import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
 import { fetchBulkListing, fetchSets, fetchSymbols } from "./api";
 import type { ScryfallClient } from "./client";
-import { PrintingTally, readPrintings } from "./printings";
+import { PrintingTally, readPrintings, type ReadingCounts } from "./printings";
 
 export interface ImportOptions {
   // Must be a single connection: staging uses temporary tables.
@@ -76,7 +76,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
         startedAt,
         fileUri: file.uri,
         fileUpdatedAt: file.updatedAt,
-        extra: loadPrintings ? tally.summary() : {},
+        reading: loadPrintings ? tally.summary() : {},
       },
     });
     return { status: loadPrintings ? "succeeded" : "unchanged", fileUri: file.uri, counts };
@@ -97,7 +97,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
   }
 }
 
-export interface CheckReport extends ReturnType<PrintingTally["summary"]> {
+export interface CheckReport extends ReadingCounts {
   fileUri: string;
   fileUpdatedAt: string;
   compressedBytes: number;
