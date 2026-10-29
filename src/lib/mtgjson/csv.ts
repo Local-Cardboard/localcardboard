@@ -1,16 +1,12 @@
 import { createReadStream } from "node:fs";
-import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
 import type { Finish } from "@/db/schema";
+import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
 
 // The only provider loaded (decision 40), in MTGJSON's word, and its currency.
 export const PROVIDER = "tcgplayer";
 export const CURRENCY = "USD";
-
-// A handful of odd rows are skipped and listed (decision 39). More than this means
-// MTGJSON changed its format, so the run stops and changes nothing.
-const MAX_ODD_RECORDS = 10;
 
 // The highest price we believe. Today's highest real price is $24,500; MTGJSON
 // has published a bogus $22 million before.
@@ -31,12 +27,6 @@ export interface StagedPrice {
 export interface StagedIdentifier {
   uuid: string;
   scryfallId: string;
-}
-
-export interface OddRecord {
-  file: string;
-  line: number;
-  problem: string;
 }
 
 // An odd TCGplayer row whose card and finish can still be read, so its stored
@@ -70,19 +60,6 @@ export class MtgjsonTally {
       oddRecords: this.oddRecords,
     };
   }
-}
-
-// Throws once there are more odd records than we allow.
-export function checkOddLimit(records: readonly OddRecord[]): void {
-  if (records.length <= MAX_ODD_RECORDS) return;
-  const examples = records
-    .slice(0, 3)
-    .map((odd) => `${odd.file} line ${odd.line}: ${odd.problem}`)
-    .join("; ");
-  throw new Error(
-    `more than ${MAX_ODD_RECORDS} odd records in MTGJSON's files, so its format may have changed; ` +
-      `nothing was changed. First problems: ${examples}`,
-  );
 }
 
 const PRICE_COLUMNS = [
@@ -191,11 +168,6 @@ function toCents(text: string): number | undefined {
 
 function formatCents(cents: number): string {
   return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
-}
-
-// "cardPrices.csv" for ".../cardPrices.csv.gz", a path or an address.
-export function fileName(path: string): string {
-  return basename(path).replace(/\.gz$/, "");
 }
 
 type CsvLine<C extends string> =

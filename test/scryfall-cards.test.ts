@@ -58,8 +58,8 @@ describe("processCardLine", () => {
     const card = JSON.parse(line(ids.bolt)) as Record<string, unknown>;
     delete card.collector_number;
     expect(processCardLine(JSON.stringify(card), 7)).toEqual({
-      kind: "bad",
-      bad: {
+      kind: "odd",
+      odd: {
         line: 7,
         id: ids.bolt,
         problem: "collector_number: Invalid input: expected string, received undefined",
@@ -67,17 +67,17 @@ describe("processCardLine", () => {
     });
 
     const numbered = processCardLine(JSON.stringify({ ...card, collector_number: 149 }), 8);
-    expect(numbered).toMatchObject({ kind: "bad", bad: { problem: /^collector_number: / } });
+    expect(numbered).toMatchObject({ kind: "odd", odd: { problem: /^collector_number: / } });
 
     const noOracle = { ...JSON.parse(line(ids.bolt)), oracle_id: undefined };
     expect(processCardLine(JSON.stringify(noOracle), 9)).toMatchObject({
-      kind: "bad",
-      bad: { problem: /^oracle_id: missing/ },
+      kind: "odd",
+      odd: { problem: /^oracle_id: missing/ },
     });
 
     expect(processCardLine("{not json", 10)).toEqual({
-      kind: "bad",
-      bad: { line: 10, problem: "not valid JSON" },
+      kind: "odd",
+      odd: { line: 10, problem: "not valid JSON" },
     });
   });
 
@@ -116,17 +116,17 @@ describe("readCards", () => {
       kept: PAPER_CARDS,
       digitalSkipped: 2,
       withoutTcgplayerId: 2,
-      badCards: [],
+      oddRecords: [],
     });
   });
 
-  it("skips and lists up to 10 bad cards, and stops at 11", async () => {
+  it("skips and lists up to 10 odd records, and stops at 11", async () => {
     const bad = (n: number) => Array.from({ length: n }, () => '{"id": 1}');
     const ten = await read([...fixtureLines, ...bad(10)]);
     expect(ten.cards).toHaveLength(PAPER_CARDS);
-    expect(ten.tally.badCards).toHaveLength(10);
+    expect(ten.tally.oddRecords).toHaveLength(10);
     await expect(read([...fixtureLines, ...bad(11)])).rejects.toThrow(
-      /more than 10 cards failed the shape check/,
+      /more than 10 odd records, so the format may have changed/,
     );
   });
 });

@@ -114,8 +114,8 @@ describe("readPrices", () => {
     expect(ten.staged).toHaveLength(1);
 
     await expect(prices([priceLines[0]!, ...odd(11)])).rejects.toThrow(
-      "more than 10 odd records in MTGJSON's files, so its format may have changed; nothing was " +
-        "changed. First problems: cardPrices.csv line 2: price 'lots' isn't a number; " +
+      "more than 10 odd records, so the format may have changed; nothing was changed. " +
+        "First problems: cardPrices.csv line 2: price 'lots' isn't a number; " +
         "cardPrices.csv line 3: price 'lots' isn't a number; cardPrices.csv line 4: price 'lots' isn't a number",
     );
   });

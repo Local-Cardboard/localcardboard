@@ -1,13 +1,11 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardPrice, importRun } from "@/db/schema";
-import { copyCards, insertCards } from "@/db/scryfall";
-import { copyRows, insertRows, type RowStager } from "@/db/prices";
 import { createHttpClient } from "@/lib/http-client";
 import { checkPrices, importPrices, type PriceImportOptions } from "@/lib/mtgjson/import";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
-import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { openTestDatabase, resetScryfall, testStager, type TestDatabase } from "./db";
 import {
   EXPECTED_PRICES,
   expectedPrices,
@@ -35,7 +33,7 @@ beforeAll(async () => {
       sleep: async () => {},
       minApiIntervalMs: 0,
     }),
-    stageCards: hasRealPostgres ? copyCards(database.client!) : insertCards,
+    stageRows: testStager(database),
   });
 });
 
@@ -55,16 +53,9 @@ function run(
   return importPrices({
     db: database.db,
     client: createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
-    stageRows: stageRows(),
+    stageRows: testStager(database),
     ...options,
   });
-}
-
-// Real Postgres (CI) stages rows with COPY, as the job does; PGlite uses inserts.
-function stageRows(): RowStager {
-  if (!hasRealPostgres) return insertRows;
-  if (!database.client) throw new Error("real Postgres, but no postgres.js client for COPY");
-  return copyRows(database.client);
 }
 
 const storedPrices = () =>
@@ -352,7 +343,9 @@ describe("importPrices", () => {
         ),
         ...tenOdd,
       ];
-      await expect(run(fake)).rejects.toThrow("more than 10 odd records in MTGJSON's files");
+      await expect(run(fake)).rejects.toThrow(
+        "more than 10 odd records, so the format may have changed",
+      );
       expect(await storedPrices()).toEqual(before);
       const [, failed] = await runs();
       expect(failed).toMatchObject({

@@ -8,6 +8,7 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres, { type Sql } from "postgres";
+import { copyRows, insertRows, type RowStager } from "@/db/staging";
 
 const migrationsFolder = "./drizzle";
 
@@ -52,6 +53,15 @@ export async function openTestDatabase(): Promise<TestDatabase> {
 
 // For tests that need postgres.js-only features such as COPY.
 export const hasRealPostgres = Boolean(process.env.DATABASE_URL);
+
+// Real Postgres (CI) stages rows with COPY, as the jobs do; PGlite uses inserts.
+// Without the client COPY needs, every import test fails rather than quietly
+// testing inserts on real Postgres.
+export function testStager(database: TestDatabase): RowStager {
+  if (!hasRealPostgres) return insertRows;
+  if (!database.client) throw new Error("real Postgres, but no postgres.js client for COPY");
+  return copyRows(database.client);
+}
 
 // Empties the shop tables, for tests that load their own shops.
 export async function resetShops(database: TestDatabase): Promise<void> {

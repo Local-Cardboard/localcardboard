@@ -212,7 +212,7 @@ Posted by Claude during the build:
 
 ## Follow-ups (not in M3)
 
-- Before M4, agreed with Ronny on Oct 28: a small PR with no change in behaviour, sharing what the Scryfall and MTGJSON imports repeat. That's the staging tables and `COPY`, one set of names for the safety brake and odd records (and one limit of 10), a shared home for `parseOrThrow`, and the command-line start-up.
+- Before M4, agreed with Ronny on Oct 28: a small PR with no change in behaviour, sharing what the Scryfall and MTGJSON imports repeat. That's the staging tables and `COPY`, one set of names for the safety brake and odd records (and one limit of 10), a shared home for `parseOrThrow`, and the command-line start-up. Done on branch `share-import-code`.
 - M5: the price cut-off, credits, and no comparisons against shops.
 - M6: the first real load, then the overnight schedule.
 - M7: the "prices more than 3 days old" alert.

@@ -1,10 +1,10 @@
 import { asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardPrinting, cardSet, cardSymbol, importRun } from "@/db/schema";
-import { brakeTrips, copyCards, insertCards, type CardStager } from "@/db/scryfall";
+import { tooManyMissing } from "@/db/scryfall";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall, type ImportOptions } from "@/lib/scryfall/import";
-import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { openTestDatabase, resetScryfall, testStager, type TestDatabase } from "./db";
 import {
   fakeScryfall,
   fixtureLines,
@@ -38,18 +38,9 @@ function run(
   return importScryfall({
     db: database.db,
     client: createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 }),
-    stageCards: stageCards(),
+    stageRows: testStager(database),
     ...options,
   });
-}
-
-// Real Postgres (CI) stages cards with COPY, as the job does; PGlite uses inserts.
-// Without the client COPY needs, every import test fails rather than quietly
-// testing inserts on real Postgres.
-function stageCards(): CardStager {
-  if (!hasRealPostgres) return insertCards;
-  if (!database.client) throw new Error("real Postgres, but no postgres.js client for COPY");
-  return copyCards(database.client);
 }
 
 const printings = () =>
@@ -74,7 +65,7 @@ describe("importScryfall", () => {
       kept: PAPER_CARDS,
       digitalSkipped: 2,
       withoutTcgplayerId: 2,
-      badCards: [],
+      oddRecords: [],
     });
 
     expect(await printings()).toHaveLength(PAPER_CARDS);
@@ -228,11 +219,11 @@ describe("importScryfall", () => {
 
 describe("the safety brake", () => {
   it("trips above 1% and at 5 rows or more", () => {
-    expect(brakeTrips(10, 1000)).toBe(false);
-    expect(brakeTrips(11, 1000)).toBe(true);
-    expect(brakeTrips(1001, 100_000)).toBe(true);
-    expect(brakeTrips(4, 84)).toBe(false);
-    expect(brakeTrips(5, 84)).toBe(true);
+    expect(tooManyMissing(10, 1000)).toBe(false);
+    expect(tooManyMissing(11, 1000)).toBe(true);
+    expect(tooManyMissing(1001, 100_000)).toBe(true);
+    expect(tooManyMissing(4, 84)).toBe(false);
+    expect(tooManyMissing(5, 84)).toBe(true);
   });
 
   it("lets 1% of printings go, stops at more, and --allow-missing lets it through", async () => {
@@ -298,11 +289,12 @@ describe("the safety brake", () => {
 describe("failures", () => {
   const bad = (n: number) => Array.from({ length: n }, (_, i) => `{"id": ${i}}`);
 
-  it("skips and lists up to 10 bad cards, and loads the rest", async () => {
+  it("skips and lists up to 10 odd records, and loads the rest", async () => {
     const result = await run(fakeScryfall({ lines: [...fixtureLines, ...bad(10)] }));
     expect(result.counts.cards?.added).toBe(PAPER_CARDS);
-    expect(result.counts.badCards).toHaveLength(10);
-    expect(result.counts.badCards?.[0]).toEqual({
+    expect(result.counts.oddRecords).toHaveLength(10);
+    expect(result.counts.oddRecords?.[0]).toEqual({
+      file: "default-cards.jsonl",
       line: 19,
       problem: expect.stringMatching(/^id: /),
     });
@@ -323,7 +315,7 @@ describe("failures", () => {
     fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
     const result = await run(fake);
     expect(result.counts.cards).toEqual({ ...nothing, markedMissing: 1 });
-    expect(result.counts.badCards).toMatchObject([
+    expect(result.counts.oddRecords).toMatchObject([
       { id: ids.bolt, problem: /^collector_number: / },
     ]);
     expect(await printing(ids.bolt)).toEqual(bolt);
@@ -337,23 +329,23 @@ describe("failures", () => {
     expect(await printing(ids.split)).toEqual(split);
   });
 
-  it("changes nothing and logs the failure when more than 10 cards are bad", async () => {
+  it("changes nothing and logs the failure when there are more than 10 odd records", async () => {
     const fake = fakeScryfall();
     await run(fake);
     fake.state.lines = [...fixtureLines.slice(1), ...bad(11)];
     fake.state.symbols = fixtureSymbolList.data.slice(1);
     fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
 
-    await expect(run(fake)).rejects.toThrow(/more than 10 cards failed the shape check/);
+    await expect(run(fake)).rejects.toThrow(/more than 10 odd records/);
     expect(await missingCount(cardPrinting)).toBe(0);
     expect(await missingCount(cardSymbol)).toBe(0);
     const [, failed] = await runs();
     expect(failed).toMatchObject({
       status: "failed",
       fileUpdatedAt: new Date("2026-10-29T09:05:00.000Z"),
-      error: expect.stringMatching(/more than 10 cards/),
+      error: expect.stringMatching(/more than 10 odd records.*default-cards\.jsonl line 18/),
     });
-    expect((failed?.counts as { badCards: unknown[] }).badCards).toHaveLength(11);
+    expect((failed?.counts as { oddRecords: unknown[] }).oddRecords).toHaveLength(11);
   });
 
   it("changes nothing and logs the failure when Scryfall can't be reached", async () => {

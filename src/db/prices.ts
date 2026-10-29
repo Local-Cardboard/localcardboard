@@ -1,107 +1,27 @@
 import { sql } from "drizzle-orm";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import type { Sql } from "postgres";
-import {
-  checkOddLimit,
-  CURRENCY,
-  fileName,
-  PROVIDER,
-  type MtgjsonTally,
-  type OddRecord,
-  type SkippedPrice,
-} from "@/lib/mtgjson/csv";
+import { CURRENCY, PROVIDER, type MtgjsonTally, type SkippedPrice } from "@/lib/mtgjson/csv";
+import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
 import { logRun } from "./import-run";
 import { count, countChanged, rows, type Db } from "./query";
 import type { Finish } from "./schema";
+import type { StagingTable } from "./staging";
 
 export const MTGJSON_SOURCE = "mtgjson";
 
-// Staging lives in temporary tables, so the import must run on one connection.
-export const STAGING = {
+export const PRICE_STAGING = {
   identifiers: {
     name: "mtgjson_identifier_staging",
-    columns: ["uuid", "scryfall_id"],
-    definition: "uuid uuid PRIMARY KEY, scryfall_id uuid NOT NULL",
+    columns: { uuid: "uuid", scryfall_id: "uuid" },
+    primaryKey: "uuid",
   },
   prices: {
     name: "mtgjson_price_staging",
-    columns: ["line", "uuid", "finish", "price"],
-    definition:
-      "line integer NOT NULL, uuid uuid NOT NULL, finish text NOT NULL, price numeric(10,2) NOT NULL",
+    columns: { line: "integer", uuid: "uuid", finish: "text", price: "numeric(10,2)" },
   },
-} as const;
+} as const satisfies Record<string, StagingTable>;
 
-export type StagingTable = (typeof STAGING)[keyof typeof STAGING];
-export type StagingRow = readonly (string | number)[];
-
-export async function createPriceStaging(db: Db): Promise<void> {
-  for (const table of Object.values(STAGING)) {
-    await db.execute(
-      sql.raw(`CREATE TEMPORARY TABLE IF NOT EXISTS ${table.name} (${table.definition})`),
-    );
-    await db.execute(sql.raw(`TRUNCATE ${table.name}`));
-  }
-}
-
-export async function dropPriceStaging(db: Db): Promise<void> {
-  for (const table of Object.values(STAGING)) {
-    await db.execute(sql.raw(`DROP TABLE IF EXISTS ${table.name}`));
-  }
-}
-
-export type RowStager = (
-  db: Db,
-  table: StagingTable,
-  rows: AsyncIterable<StagingRow>,
-) => Promise<void>;
-
-// For the real job: streams rows into Postgres with COPY, with backpressure, so
-// only a few are in memory at once. `client` must be the job's one connection.
-export function copyRows(client: Sql): RowStager {
-  return async (_db, table, source) => {
-    const columns = [...table.columns];
-    const writable =
-      await client`COPY ${client(table.name)} (${client(columns)}) FROM STDIN`.writable();
-    await pipeline(Readable.from(copyLines(source)), writable);
-  };
-}
-
-async function* copyLines(source: AsyncIterable<StagingRow>): AsyncGenerator<string> {
-  // COPY's text format: tab between columns, newline between rows, backslash as
-  // its escape character. Our values are checked IDs, words and numbers, but
-  // backslashes are doubled anyway.
-  for await (const row of source) {
-    yield `${row.map((value) => String(value).replaceAll("\\", "\\\\")).join("\t")}\n`;
-  }
-}
-
-// For PGlite, which has no COPY from a stream: plain inserts in batches.
-export const insertRows: RowStager = async (db, table, source) => {
-  let batch: StagingRow[] = [];
-  const flush = async () => {
-    if (batch.length === 0) return;
-    const values = batch.map(
-      (row) =>
-        sql`(${sql.join(
-          row.map((value) => sql`${value}`),
-          sql`, `,
-        )})`,
-    );
-    await db.execute(
-      sql`INSERT INTO ${sql.identifier(table.name)} (${sql.raw(table.columns.join(", "))})
-          VALUES ${sql.join(values, sql`, `)}`,
-    );
-    batch = [];
-  };
-  for await (const row of source) {
-    batch.push(row);
-    if (batch.length === 500) await flush();
-  }
-  await flush();
-};
-
-export interface BrakeOverride {
+// Set when --allow-missing let a large drop through.
+export interface PriceDropOverride {
   tcgplayerRows: number;
   before: number;
 }
@@ -109,8 +29,7 @@ export interface BrakeOverride {
 // What the reading step found, before anything is linked to printings.
 export type ReadingCounts = ReturnType<MtgjsonTally["summary"]> & {
   mtgjsonVersion: string;
-  // Set when --allow-missing let a large drop through.
-  brakeOverridden?: BrakeOverride;
+  brakeOverridden?: PriceDropOverride;
 };
 
 export type PriceCounts = ReadingCounts & {
@@ -150,16 +69,16 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
              min(p.price) AS price, count(DISTINCT p.price) AS variants,
              string_agg(DISTINCT p.price::text, ', ' ORDER BY p.price::text) AS prices,
              min(p.line) AS line
-      FROM ${sql.identifier(STAGING.prices.name)} p
-      JOIN ${sql.identifier(STAGING.identifiers.name)} i ON i.uuid = p.uuid
+      FROM ${sql.identifier(PRICE_STAGING.prices.name)} p
+      JOIN ${sql.identifier(PRICE_STAGING.identifiers.name)} i ON i.uuid = p.uuid
       JOIN card_printing c ON c.scryfall_id = i.scryfall_id
       GROUP BY c.scryfall_id, p.finish`);
 
     const notInCatalogue = await count(
       tx,
-      sql`SELECT count(*) AS n FROM ${sql.identifier(STAGING.prices.name)} p
+      sql`SELECT count(*) AS n FROM ${sql.identifier(PRICE_STAGING.prices.name)} p
           WHERE NOT EXISTS (
-            SELECT 1 FROM ${sql.identifier(STAGING.identifiers.name)} i
+            SELECT 1 FROM ${sql.identifier(PRICE_STAGING.identifiers.name)} i
             JOIN card_printing c ON c.scryfall_id = i.scryfall_id
             WHERE i.uuid = p.uuid)`,
     );
@@ -221,7 +140,7 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
       skipped.length === 0
         ? sql``
         : sql`AND NOT EXISTS (
-            SELECT 1 FROM ${sql.identifier(STAGING.identifiers.name)} i
+            SELECT 1 FROM ${sql.identifier(PRICE_STAGING.identifiers.name)} i
             WHERE i.scryfall_id = t.scryfall_id
               AND (i.uuid, t.finish) IN (${sql.join(skipped, sql`, `)}))`;
     const keptFromBefore = await count(

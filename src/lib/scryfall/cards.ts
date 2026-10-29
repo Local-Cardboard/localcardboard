@@ -1,11 +1,9 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
-import { cardShape, describeProblem, isScryfallId } from "./shapes";
-
-// A handful of odd cards (e.g. a fresh spoiler still being entered) are skipped
-// and listed. More than this means Scryfall changed its format, so the run stops.
-export const MAX_BAD_CARDS = 10;
+import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
+import { describeProblem } from "@/lib/parse";
+import { cardShape, isScryfallId } from "./shapes";
 
 export interface StagedCard {
   id: string;
@@ -13,17 +11,12 @@ export interface StagedCard {
   json: string;
 }
 
-export interface BadCard {
-  line: number;
-  // Set when the line has a valid Scryfall ID, so its stored row can be kept.
-  id?: string;
-  problem: string;
-}
-
+// A card that fails the shape check (e.g. a fresh spoiler still being entered) is
+// an odd record (decision 39).
 export type CardLineResult =
   | { kind: "card"; card: StagedCard; hasTcgplayerId: boolean; set: string }
   | { kind: "digital" }
-  | { kind: "bad"; bad: BadCard };
+  | { kind: "odd"; odd: Omit<OddRecord, "file"> };
 
 // One line of the bulk file: check its shape, skip it if no shop could stock it,
 // and drop the fields we never keep.
@@ -32,15 +25,15 @@ export function processCardLine(line: string, lineNumber: number): CardLineResul
   try {
     value = JSON.parse(line);
   } catch {
-    return { kind: "bad", bad: { line: lineNumber, problem: "not valid JSON" } };
+    return { kind: "odd", odd: { line: lineNumber, problem: "not valid JSON" } };
   }
 
   const result = cardShape.safeParse(value);
   if (!result.success) {
     const rawId = (value as { id?: unknown } | null)?.id;
     return {
-      kind: "bad",
-      bad: {
+      kind: "odd",
+      odd: {
         line: lineNumber,
         ...(isScryfallId(rawId) ? { id: rawId } : {}),
         problem: describeProblem(result.error),
@@ -69,7 +62,7 @@ export class CardTally {
   kept = 0;
   digitalSkipped = 0;
   withoutTcgplayerId = 0;
-  badCards: BadCard[] = [];
+  oddRecords: OddRecord[] = [];
   setCodes = new Set<string>();
 
   summary() {
@@ -78,14 +71,15 @@ export class CardTally {
       kept: this.kept,
       digitalSkipped: this.digitalSkipped,
       withoutTcgplayerId: this.withoutTcgplayerId,
-      badCards: this.badCards,
+      oddRecords: this.oddRecords,
     };
   }
 }
 
 // Streams a .jsonl.gz file one card at a time, so memory stays flat however big
-// the file is. Throws once more than MAX_BAD_CARDS cards fail the shape check.
+// the file is. Throws once there are too many odd records.
 export async function* readCards(path: string, tally: CardTally): AsyncGenerator<StagedCard> {
+  const file = fileName(path);
   const lines = createInterface({
     input: createReadStream(path).pipe(createGunzip()),
     crlfDelay: Infinity,
@@ -96,18 +90,9 @@ export async function* readCards(path: string, tally: CardTally): AsyncGenerator
     const result = processCardLine(line, tally.lines);
     if (result.kind === "digital") {
       tally.digitalSkipped += 1;
-    } else if (result.kind === "bad") {
-      tally.badCards.push(result.bad);
-      if (tally.badCards.length > MAX_BAD_CARDS) {
-        const examples = tally.badCards
-          .slice(0, 3)
-          .map((bad) => `line ${bad.line}: ${bad.problem}`)
-          .join("; ");
-        throw new Error(
-          `more than ${MAX_BAD_CARDS} cards failed the shape check, so Scryfall may have changed ` +
-            `its format; nothing was changed. First problems: ${examples}`,
-        );
-      }
+    } else if (result.kind === "odd") {
+      tally.oddRecords.push({ file, ...result.odd });
+      checkOddLimit(tally.oddRecords);
     } else {
       tally.kept += 1;
       if (!result.hasTcgplayerId) tally.withoutTcgplayerId += 1;
