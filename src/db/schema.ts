@@ -211,7 +211,7 @@ export const importRun = pgTable(
   (table) => [index("import_run_source_finished_at_idx").on(table.source, table.finishedAt)],
 );
 
-// How a card's surface is made (glossary: Finish), in Scryfall's words.
+// How a printing's surface is made (glossary: Finish), in Scryfall's words.
 export type Finish = "nonfoil" | "foil" | "etched";
 
 // The latest price for each printing, provider and finish (M3: TCGplayer's Market

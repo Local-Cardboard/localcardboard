@@ -7,7 +7,7 @@ import { gzipSync } from "node:zlib";
 
 const dir = "test/fixtures/mtgjson";
 
-// Real rows from MTGJSON's csv/ folder (Oct 28, 2026), cut down to the cards in
+// Real rows from MTGJSON's csv/ folder (Oct 28, 2026), cut down to the printings in
 // test/fixtures/scryfall: every provider's prices for them, and their ID rows.
 // Header first.
 const read = (name: string) => readFileSync(`${dir}/${name}`, "utf8").trim().split("\n");
@@ -20,7 +20,7 @@ export const TCGPLAYER_ROWS = 37;
 export const PRICE_ROWS = 149;
 export const IDENTIFIER_ROWS = 24;
 
-// MTGJSON's IDs for some fixture cards. Multi-face cards have one per face.
+// MTGJSON's IDs for some fixture printings. Multi-face printings have one per face.
 export const uuids = {
   bolt: "6ca7af0b-4b6a-59ba-90be-6da4f62bcff1",
   fireIce: ["0ad9df53-068e-5bbd-9a83-d0dc4168ce6e", "d6bfcef0-7cb3-5651-b110-0e6ff432a887"],
