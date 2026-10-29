@@ -20,7 +20,7 @@ Run with `npm run <name>`. Node 24 (`.nvmrc`); install with `npm ci`.
 - `test`: Vitest. Database tests use real Postgres when `DATABASE_URL` is set (CI) and an in-process PGlite with PostGIS and `pg_trgm` otherwise (this machine). CI is the source of truth; gate postgres.js-only tests (e.g. `COPY`) on `hasRealPostgres` from `test/db.ts`.
 - `lint`: ESLint (no warnings allowed), then `prettier --check`. `format` rewrites with Prettier. Markdown is not Prettier-formatted.
 - `typecheck`: `next typegen` (generates `next-env.d.ts` and route types, both git-ignored) then `tsc --noEmit`
-- `db:generate`: Drizzle migration from `src/db/schema.ts` into `drizzle/`. Extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
+- `db:generate`: Drizzle migration from `src/db/schema.ts` into `drizzle/`. Extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`. drizzle-kit leaves NOT NULL off a generated column it adds or changes, so follow such a migration with a custom one that restores it; `test/schema.test.ts` names each column and its `SET NOT NULL` line.
 - `db:migrate`: apply migrations. Needs `DATABASE_URL`.
 - `import:scryfall`: loads Scryfall's cards, sets and symbols. Needs `DATABASE_URL`. `-- --check` runs everything except the database (no `DATABASE_URL` needed); `-- --force` loads a card file that isn't newer; `-- --allow-missing` lets one run past the safety brake after a person has checked the removals.
 - `import:prices`: loads TCGplayer's prices from MTGJSON onto printings. Needs `DATABASE_URL`. `-- --check` runs everything except the database; `-- --force` loads when MTGJSON's date isn't newer; `-- --allow-missing` lets one run past the safety brake after a person has checked the drop.
@@ -39,6 +39,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 - GitHub Actions runs tests, builds and deploys. Do not run production builds on the server.
 - Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month.
 - Update `docs/architecture.md` in the same PR whenever a decision changes.
+- When a milestone, PR or issue's work is done, or a session is nearing its end, remind Ronny to type `/mattpocock-skills:ask-matt` to decide what to do with the context (`/clear`, `/compact`, `/handoff`, continue, or subagent) and which skill comes next. Only remind him; do not run it yourself.
 
 ## Hard rules
 
@@ -71,7 +72,3 @@ Default five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, 
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` at the repo root. Decisions live in the decision log, `docs/architecture.md` §8, in place of `docs/adr/`: record new ones there as numbered rows. See `docs/agents/domain.md`.
-
-### Running skills
-
-`grill-with-docs`, `implement`, `improve-codebase-architecture`, `to-spec`, `to-tickets`, `handoff`, `retro` and the other user-only `mattpocock-skills` start only when Ronny types them. At each phase boundary, give him the exact command to type next, with what goes after it on the same line (the scope, or his answers), and say whether to continue, compact or start a fresh session.

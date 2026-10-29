@@ -1,0 +1,854 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "2bd2eacb-102b-4d2f-ac96-d6a1d247ea39",
+  "prevIds": [
+    "4fa259ea-5241-4796-8547-39104556d723"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "card_price"
+      ],
+      "writes": [
+        "s|fk|public.card_price.card_price_scryfall_id_card_printing_scryfall_id_fkey",
+        "n|fk|public.card_price.card_price_scryfall_id_card_printing_scryfall_id_fkey",
+        "e|fk|public.card_price.card_price_scryfall_id_card_printing_scryfall_id_fkey",
+        "n|con|public.card_price.card_price_scryfall_id_card_printing_scryfall_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.card_price",
+        "n|sch|public",
+        "e|col|public.card_price.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "scryfall_id"
+      ],
+      "writes": [
+        "s|col|public.card_printing.scryfall_id",
+        "n|col|public.card_printing.scryfall_id",
+        "e|col|public.card_printing.scryfall_id"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "0bbd926b8d81b75b"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "oracle_id"
+      ],
+      "writes": [
+        "s|col|public.card_printing.oracle_id",
+        "n|col|public.card_printing.oracle_id",
+        "e|col|public.card_printing.oracle_id"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "76ec3ddcf1950714"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "name"
+      ],
+      "writes": [
+        "s|col|public.card_printing.name",
+        "n|col|public.card_printing.name",
+        "e|col|public.card_printing.name"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "8d784514f4eda5ce"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "set_code"
+      ],
+      "writes": [
+        "s|col|public.card_printing.set_code",
+        "n|col|public.card_printing.set_code",
+        "e|col|public.card_printing.set_code"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "27de2ae2b2a2daf3"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "collector_number"
+      ],
+      "writes": [
+        "s|col|public.card_printing.collector_number",
+        "n|col|public.card_printing.collector_number",
+        "e|col|public.card_printing.collector_number"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "05000510f5756fde"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "lang"
+      ],
+      "writes": [
+        "s|col|public.card_printing.lang",
+        "n|col|public.card_printing.lang",
+        "e|col|public.card_printing.lang"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "54afa2d43b9cebdf"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "released_at"
+      ],
+      "writes": [
+        "s|col|public.card_printing.released_at",
+        "n|col|public.card_printing.released_at",
+        "e|col|public.card_printing.released_at"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "a746938e9bf1d0da"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "finishes"
+      ],
+      "writes": [
+        "s|col|public.card_printing.finishes",
+        "n|col|public.card_printing.finishes",
+        "e|col|public.card_printing.finishes"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "13aa32bddeb8f09c"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "tcgplayer_id"
+      ],
+      "writes": [
+        "s|col|public.card_printing.tcgplayer_id",
+        "n|col|public.card_printing.tcgplayer_id",
+        "e|col|public.card_printing.tcgplayer_id"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "6d55ebf66550796d"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "tcgplayer_etched_id"
+      ],
+      "writes": [
+        "s|col|public.card_printing.tcgplayer_etched_id",
+        "n|col|public.card_printing.tcgplayer_etched_id",
+        "e|col|public.card_printing.tcgplayer_etched_id"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "b389583e14c5c956"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_set",
+        "scryfall_id"
+      ],
+      "writes": [
+        "s|col|public.card_set.scryfall_id",
+        "n|col|public.card_set.scryfall_id",
+        "e|col|public.card_set.scryfall_id"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public"
+      ],
+      "sqlHash": "109a4504fdf1cc5c"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_set",
+        "code"
+      ],
+      "writes": [
+        "s|col|public.card_set.code",
+        "n|col|public.card_set.code",
+        "e|col|public.card_set.code"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public"
+      ],
+      "sqlHash": "3d1ba728d04e37c3"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_set",
+        "name"
+      ],
+      "writes": [
+        "s|col|public.card_set.name",
+        "n|col|public.card_set.name",
+        "e|col|public.card_set.name"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public"
+      ],
+      "sqlHash": "cb8e2e94acfa0659"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_set",
+        "set_type"
+      ],
+      "writes": [
+        "s|col|public.card_set.set_type",
+        "n|col|public.card_set.set_type",
+        "e|col|public.card_set.set_type"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public"
+      ],
+      "sqlHash": "becd170e7e35e11d"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_set",
+        "released_at"
+      ],
+      "writes": [
+        "s|col|public.card_set.released_at",
+        "n|col|public.card_set.released_at",
+        "e|col|public.card_set.released_at"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public"
+      ],
+      "sqlHash": "75a4f2d16c4fd190"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_set",
+        "block_code"
+      ],
+      "writes": [
+        "s|col|public.card_set.block_code",
+        "n|col|public.card_set.block_code",
+        "e|col|public.card_set.block_code"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public"
+      ],
+      "sqlHash": "312ee67368a0bb0f"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_set",
+        "block"
+      ],
+      "writes": [
+        "s|col|public.card_set.block",
+        "n|col|public.card_set.block",
+        "e|col|public.card_set.block"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public"
+      ],
+      "sqlHash": "6c29616b2a5bffae"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_set",
+        "parent_set_code"
+      ],
+      "writes": [
+        "s|col|public.card_set.parent_set_code",
+        "n|col|public.card_set.parent_set_code",
+        "e|col|public.card_set.parent_set_code"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public"
+      ],
+      "sqlHash": "d4d119a92667cb37"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_set",
+        "tcgplayer_id"
+      ],
+      "writes": [
+        "s|col|public.card_set.tcgplayer_id",
+        "n|col|public.card_set.tcgplayer_id",
+        "e|col|public.card_set.tcgplayer_id"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public"
+      ],
+      "sqlHash": "829ca64af22381d7"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_set",
+        "icon_svg_uri"
+      ],
+      "writes": [
+        "s|col|public.card_set.icon_svg_uri",
+        "n|col|public.card_set.icon_svg_uri",
+        "e|col|public.card_set.icon_svg_uri"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public"
+      ],
+      "sqlHash": "bf6543419314fac8"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_symbol",
+        "symbol"
+      ],
+      "writes": [
+        "s|col|public.card_symbol.symbol",
+        "n|col|public.card_symbol.symbol",
+        "e|col|public.card_symbol.symbol"
+      ],
+      "reads": [
+        "n|tbl|public.card_symbol",
+        "n|sch|public"
+      ],
+      "sqlHash": "e1de6cc4834b39ff"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_symbol",
+        "english"
+      ],
+      "writes": [
+        "s|col|public.card_symbol.english",
+        "n|col|public.card_symbol.english",
+        "e|col|public.card_symbol.english"
+      ],
+      "reads": [
+        "n|tbl|public.card_symbol",
+        "n|sch|public"
+      ],
+      "sqlHash": "560714ce6101698e"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_symbol",
+        "svg_uri"
+      ],
+      "writes": [
+        "s|col|public.card_symbol.svg_uri",
+        "n|col|public.card_symbol.svg_uri",
+        "e|col|public.card_symbol.svg_uri"
+      ],
+      "reads": [
+        "n|tbl|public.card_symbol",
+        "n|sch|public"
+      ],
+      "sqlHash": "20963468dc95f8e8"
+    },
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_symbol",
+        "represents_mana"
+      ],
+      "writes": [
+        "s|col|public.card_symbol.represents_mana",
+        "n|col|public.card_symbol.represents_mana",
+        "e|col|public.card_symbol.represents_mana"
+      ],
+      "reads": [
+        "n|tbl|public.card_symbol",
+        "n|sch|public"
+      ],
+      "sqlHash": "179ceddddd1341d4"
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "card_set"
+      ],
+      "writes": [
+        "s|uq|public.card_set.card_set_code_key",
+        "n|uq|public.card_set.card_set_code_key",
+        "e|uq|public.card_set.card_set_code_key",
+        "n|con|public.card_set.card_set_code_key",
+        "n|rel|public.card_set_code_key"
+      ],
+      "reads": [
+        "n|tbl|public.card_set",
+        "n|sch|public",
+        "n|col|public.card_set.code"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_oracle_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_oracle_id_idx",
+        "n|idx|public.card_printing_oracle_id_idx",
+        "e|idx|public.card_printing_oracle_id_idx",
+        "n|rel|public.card_printing_oracle_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.oracle_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_set_number_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_set_number_idx",
+        "n|idx|public.card_printing_set_number_idx",
+        "e|idx|public.card_printing_set_number_idx",
+        "n|rel|public.card_printing_set_number_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.set_code",
+        "n|col|public.card_printing.collector_number"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_tcgplayer_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_tcgplayer_id_idx",
+        "n|idx|public.card_printing_tcgplayer_id_idx",
+        "e|idx|public.card_printing_tcgplayer_id_idx",
+        "n|rel|public.card_printing_tcgplayer_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.tcgplayer_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_tcgplayer_etched_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_tcgplayer_etched_id_idx",
+        "n|idx|public.card_printing_tcgplayer_etched_id_idx",
+        "e|idx|public.card_printing_tcgplayer_etched_id_idx",
+        "n|rel|public.card_printing_tcgplayer_etched_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.tcgplayer_etched_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "card_price"
+      ],
+      "writes": [
+        "s|fk|public.card_price.card_price_scryfall_id_card_printing_scryfall_id_fkey",
+        "n|fk|public.card_price.card_price_scryfall_id_card_printing_scryfall_id_fkey",
+        "e|fk|public.card_price.card_price_scryfall_id_card_printing_scryfall_id_fkey",
+        "n|con|public.card_price.card_price_scryfall_id_card_printing_scryfall_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.card_price",
+        "n|sch|public",
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_price.scryfall_id",
+        "n|col|public.card_printing.scryfall_id",
+        "e|uniqueness|public.card_printing.scryfall_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"scryfall_id\"]",
+      "set": {
+        "generated": {
+          "as": "(data->>'id')::uuid",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"oracle_id\"]",
+      "set": {
+        "generated": {
+          "as": "COALESCE((data->>'oracle_id')::uuid,\n        CASE WHEN jsonb_array_length(data->'card_faces') = 2\n              AND data->'card_faces'->0->>'oracle_id' = data->'card_faces'->1->>'oracle_id'\n             THEN (data->'card_faces'->0->>'oracle_id')::uuid END)",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"name\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'name'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"set_code\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'set'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"collector_number\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'collector_number'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"lang\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'lang'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"released_at\"]",
+      "set": {
+        "generated": {
+          "as": "make_date(split_part(data->>'released_at', '-', 1)::int,\n  split_part(data->>'released_at', '-', 2)::int,\n  split_part(data->>'released_at', '-', 3)::int)",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"finishes\"]",
+      "set": {
+        "type": "jsonb",
+        "dimensions": 0,
+        "generated": {
+          "as": "data->'finishes'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"tcgplayer_id\"]",
+      "set": {
+        "generated": {
+          "as": "(data->>'tcgplayer_id')::integer",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"tcgplayer_etched_id\"]",
+      "set": {
+        "generated": {
+          "as": "(data->>'tcgplayer_etched_id')::integer",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_set\",\"scryfall_id\"]",
+      "set": {
+        "generated": {
+          "as": "(data->>'id')::uuid",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_set\",\"code\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'code'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_set\",\"name\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'name'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_set\",\"set_type\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'set_type'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_set\",\"released_at\"]",
+      "set": {
+        "generated": {
+          "as": "make_date(split_part(data->>'released_at', '-', 1)::int,\n  split_part(data->>'released_at', '-', 2)::int,\n  split_part(data->>'released_at', '-', 3)::int)",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_set\",\"block_code\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'block_code'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_set\",\"block\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'block'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_set\",\"parent_set_code\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'parent_set_code'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_set\",\"tcgplayer_id\"]",
+      "set": {
+        "generated": {
+          "as": "(data->>'tcgplayer_id')::integer",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_set\",\"icon_svg_uri\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'icon_svg_uri'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_symbol\",\"symbol\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'symbol'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_symbol\",\"english\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'english'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_symbol\",\"svg_uri\"]",
+      "set": {
+        "generated": {
+          "as": "data->>'svg_uri'",
+          "type": "stored"
+        }
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_symbol\",\"represents_mana\"]",
+      "set": {
+        "generated": {
+          "as": "(data->>'represents_mana')::boolean",
+          "type": "stored"
+        }
+      }
+    }
+  ]
+}

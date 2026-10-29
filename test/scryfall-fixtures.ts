@@ -42,14 +42,26 @@ export function line(id: string): string {
   return found;
 }
 
+export function syntheticId(n: number): string {
+  return `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+}
+
+// A made-up paper printing, cloned from Lightning Bolt with a new ID and number,
+// and `changes` on top.
+export function syntheticPrinting(n: number, changes: Record<string, unknown> = {}): string {
+  const bolt = JSON.parse(line(ids.bolt)) as Record<string, unknown>;
+  return JSON.stringify({
+    ...bolt,
+    id: syntheticId(n),
+    set: "m11",
+    collector_number: `s${n}`,
+    ...changes,
+  });
+}
+
 // `count` made-up paper cards, cloned from Lightning Bolt with new IDs and numbers.
 export function syntheticLines(count: number, seed = 0): string[] {
-  const bolt = JSON.parse(line(ids.bolt)) as Record<string, unknown>;
-  return Array.from({ length: count }, (_, i) => {
-    const n = seed + i;
-    const id = `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
-    return JSON.stringify({ ...bolt, id, set: "m11", collector_number: `s${n}` });
-  });
+  return Array.from({ length: count }, (_, i) => syntheticPrinting(seed + i));
 }
 
 export interface FakeScryfallState {
