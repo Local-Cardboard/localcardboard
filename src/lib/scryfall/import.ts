@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastLoadedFileDate, logRun } from "@/db/import-run";
+import { logRun, newestLoadedFileDate } from "@/db/import-run";
 import type { Db } from "@/db/query";
 import {
   applyStaged,
@@ -23,7 +23,7 @@ export interface ImportOptions {
   db: Db;
   client: ScryfallClient;
   stageRows: RowStager;
-  // Load the card file even if it matches the last successful run.
+  // Load the card file even if it isn't newer than the newest one loaded.
   force?: boolean;
   // Let a run past the safety brake, after a person has checked the removals.
   allowMissing?: boolean;
@@ -50,8 +50,9 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     const sets = await fetchSets(client);
     const symbols = await fetchSymbols(client);
 
-    const last = await lastLoadedFileDate(db, SCRYFALL_SOURCE);
-    const loadCards = options.force || last?.getTime() !== file.updatedAt.getTime();
+    // Only a newer file is loaded: a stale listing of an older one is skipped.
+    const newest = await newestLoadedFileDate(db, SCRYFALL_SOURCE);
+    const loadCards = options.force || !newest || file.updatedAt.getTime() > newest.getTime();
 
     await createStaging(db, SCRYFALL_STAGING);
     await stageSets(db, sets);

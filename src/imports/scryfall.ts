@@ -1,6 +1,6 @@
 // Loads Scryfall's cards, sets and symbols into the database. Run nightly (M6).
-//   npm run import:scryfall                    normal run; skips an unchanged card file
-//   npm run import:scryfall -- --force         load the card file even if unchanged
+//   npm run import:scryfall                    normal run; skips a card file no newer than the last
+//   npm run import:scryfall -- --force         load the card file anyway
 //   npm run import:scryfall -- --allow-missing let one run past the safety brake,
 //                                              after checking the removals are real
 //   npm run import:scryfall -- --check         every step except the database

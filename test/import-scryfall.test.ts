@@ -176,6 +176,30 @@ describe("importScryfall", () => {
     expect(result.counts.cards).toEqual(nothing);
   });
 
+  it("skips an older card file, as a stale listing might offer, and keeps the newer cards", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    const before = await printings();
+    // The day before's file, from before the split card was added.
+    fake.state.updatedAt = "2026-10-27T09:05:00.000+00:00";
+    fake.state.lines = fixtureLines.filter((l) => l !== line(ids.split));
+    fake.requests.length = 0;
+
+    const result = await run(fake);
+    expect(result.status).toBe("unchanged");
+    expect(result.counts.cards).toBeNull();
+    expect(
+      fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
+    ).toBe(false);
+    expect(await printings()).toEqual(before);
+
+    // The next night's listing is back to the file already loaded: skipped too.
+    fake.state.updatedAt = "2026-10-28T09:05:49.381+00:00";
+    fake.state.lines = fixtureLines;
+    expect((await run(fake)).status).toBe("unchanged");
+    expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "unchanged", "unchanged"]);
+  });
+
   it("updates only the card that changed", async () => {
     const fake = fakeScryfall();
     await run(fake);

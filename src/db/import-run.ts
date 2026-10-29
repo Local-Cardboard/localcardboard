@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, max } from "drizzle-orm";
+import { and, desc, eq, max } from "drizzle-orm";
 import type { Db } from "./query";
 import { importRun, importStatus } from "./schema";
 
@@ -6,20 +6,9 @@ import { importRun, importStatus } from "./schema";
 // is real, then reruns with --allow-missing.
 export class BrakeError extends Error {}
 
-// The date of the file the last successful or unchanged run of `source` used, to
-// skip a download when nothing changed.
-export async function lastLoadedFileDate(db: Db, source: string): Promise<Date | null> {
-  const [last] = await db
-    .select({ fileUpdatedAt: importRun.fileUpdatedAt })
-    .from(importRun)
-    .where(and(eq(importRun.source, source), inArray(importRun.status, ["succeeded", "unchanged"])))
-    .orderBy(desc(importRun.finishedAt), desc(importRun.id))
-    .limit(1);
-  return last?.fileUpdatedAt ?? null;
-}
-
-// The date of the newest file any successful run of `source` loaded. Unlike the
-// last run's, it can't slip back when a stale or forced older file comes along.
+// The date of the newest file any successful run of `source` loaded, so a file no
+// newer is skipped. Unlike the last run's, it can't slip back when a stale or
+// forced older file comes along.
 export async function newestLoadedFileDate(db: Db, source: string): Promise<Date | null> {
   const [newest] = await db
     .select({ fileUpdatedAt: max(importRun.fileUpdatedAt) })
