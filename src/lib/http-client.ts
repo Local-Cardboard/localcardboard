@@ -15,10 +15,15 @@ export const userAgent = `LocalCardboard/${appVersion} (+https://localcardboard.
 // instead, and the next night's run tries again.
 const MAX_RETRY_AFTER_MS = 60_000;
 
+// After a 429, Scryfall locks a client out for 30 seconds and says retrying through
+// that isn't acceptable, so a 429 is never retried sooner (decision 46).
+const RATE_LIMIT_LOCKOUT_MS = 30_000;
+
 export interface HttpClientOptions {
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
-  // Retries after the first try, for 429, 5xx, network errors and bad downloads.
+  // Retries after the first try, for 5xx, network errors and bad downloads. A 429
+  // gets one retry at most; the next one stops the run.
   maxRetries?: number;
   // Requests to this host are kept at least `minIntervalMs` apart (an API's rate limit).
   spacedHost?: string;
@@ -41,6 +46,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const maxRetries = options.maxRetries ?? 3;
   const minIntervalMs = options.minIntervalMs ?? 0;
   let lastSpacedRequestAt = 0;
+  // A job makes one client per run, so a second 429 anywhere in the run stops it.
+  let limitedEarlier = false;
 
   const backoff = (attempt: number) => 1000 * 2 ** attempt;
 
@@ -62,9 +69,15 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       }
 
       if (response.ok) return response;
-      const retryable = response.status === 429 || response.status >= 500;
+      const limited = response.status === 429;
+      const retryable = limited || response.status >= 500;
       await response.body?.cancel();
       if (!retryable) throw new Error(`${url}: HTTP ${response.status}`);
+      if (limited) {
+        if (limitedEarlier)
+          throw failure(url, attempt, "HTTP 429 again after waiting out the lockout");
+        limitedEarlier = true;
+      }
       if (attempt >= maxRetries) throw failure(url, attempt, `HTTP ${response.status}`);
       const asked = retryAfterMs(response);
       if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
@@ -75,7 +88,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
             `more than the ${MAX_RETRY_AFTER_MS / 1000} we allow`,
         );
       }
-      await sleep(asked ?? backoff(attempt));
+      await sleep(
+        limited ? Math.max(asked ?? 0, RATE_LIMIT_LOCKOUT_MS) : (asked ?? backoff(attempt)),
+      );
     }
   }
 

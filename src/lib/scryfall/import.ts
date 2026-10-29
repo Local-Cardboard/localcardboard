@@ -5,7 +5,7 @@ import { logRun, newestLoadedFileDate } from "@/db/import-run";
 import type { Db } from "@/db/query";
 import {
   applyStaged,
-  keepSkippedCards,
+  keepSkippedPrintings,
   SCRYFALL_SOURCE,
   SCRYFALL_STAGING,
   stageSets,
@@ -13,10 +13,9 @@ import {
   type ScryfallCounts,
 } from "@/db/scryfall";
 import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
-import type { OddRecord } from "@/lib/odd-records";
 import { fetchBulkListing, fetchSets, fetchSymbols } from "./api";
-import { CardTally, readCards } from "./cards";
 import type { ScryfallClient } from "./client";
+import { PrintingTally, readPrintings, type ReadingCounts } from "./printings";
 
 export interface ImportOptions {
   // Must be a single connection: staging uses temporary tables.
@@ -40,7 +39,7 @@ export interface ImportResult {
 export async function importScryfall(options: ImportOptions): Promise<ImportResult> {
   const { db, client } = options;
   const startedAt = new Date();
-  const tally = new CardTally();
+  const tally = new PrintingTally();
   let file: { uri: string; updatedAt: Date } | undefined;
   let workDir: string | undefined;
 
@@ -52,35 +51,35 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
 
     // Only a newer file is loaded: a stale listing of an older one is skipped.
     const newest = await newestLoadedFileDate(db, SCRYFALL_SOURCE);
-    const loadCards = options.force || !newest || file.updatedAt.getTime() > newest.getTime();
+    const loadPrintings = options.force || !newest || file.updatedAt.getTime() > newest.getTime();
 
     await createStaging(db, SCRYFALL_STAGING);
     await stageSets(db, sets);
     await stageSymbols(db, symbols);
-    if (loadCards) {
+    if (loadPrintings) {
       // Download first, so the database never waits on a slow or broken download.
       workDir = await mkdtemp(join(tmpdir(), "localcardboard-scryfall-"));
       const path = join(workDir, "default-cards.jsonl.gz");
       await client.download(file.uri, path, { bytes: listing.compressed_size });
       await options.stageRows(
         db,
-        SCRYFALL_STAGING.cards,
-        toRows(readCards(path, tally), (card) => [card.id, card.json]),
+        SCRYFALL_STAGING.printings,
+        toRows(readPrintings(path, tally), (printing) => [printing.id, printing.json]),
       );
-      await keepSkippedCards(db, tally.oddRecords);
+      await keepSkippedPrintings(db, tally.oddRecords);
     }
 
     const counts = await applyStaged(db, {
-      cards: loadCards,
+      loadPrintings,
       allowMissing: options.allowMissing ?? false,
       run: {
         startedAt,
         fileUri: file.uri,
         fileUpdatedAt: file.updatedAt,
-        extra: loadCards ? tally.summary() : {},
+        reading: loadPrintings ? tally.summary() : {},
       },
     });
-    return { status: loadCards ? "succeeded" : "unchanged", fileUri: file.uri, counts };
+    return { status: loadPrintings ? "succeeded" : "unchanged", fileUri: file.uri, counts };
   } catch (error) {
     await logRun(db, {
       source: SCRYFALL_SOURCE,
@@ -98,15 +97,10 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
   }
 }
 
-export interface CheckReport {
+export interface CheckReport extends ReadingCounts {
   fileUri: string;
   fileUpdatedAt: string;
   compressedBytes: number;
-  lines: number;
-  kept: number;
-  digitalSkipped: number;
-  withoutTcgplayerId: number;
-  oddRecords: OddRecord[];
   sets: number;
   symbols: number;
   // Set codes used by printings but missing from the set list.
@@ -120,11 +114,11 @@ export async function checkScryfall(client: ScryfallClient): Promise<CheckReport
   const sets = await fetchSets(client);
   const symbols = await fetchSymbols(client);
   const workDir = await mkdtemp(join(tmpdir(), "localcardboard-scryfall-"));
-  const tally = new CardTally();
+  const tally = new PrintingTally();
   try {
     const path = join(workDir, "default-cards.jsonl.gz");
     await client.download(listing.jsonl_download_uri, path, { bytes: listing.compressed_size });
-    for await (const card of readCards(path, tally)) void card;
+    for await (const printing of readPrintings(path, tally)) void printing;
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

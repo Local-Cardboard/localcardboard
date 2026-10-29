@@ -82,7 +82,7 @@ describe("readPrices", () => {
       { file: "cardPrices.csv", line: 7, problem: "currency 'EUR', expected USD" },
       { file: "cardPrices.csv", line: 8, problem: "uuid 'not-a-uuid' isn't an ID" },
     ]);
-    // The odd rows that still name a card and finish.
+    // The odd rows that still name a printing and finish.
     expect(tally.skippedPrices).toEqual([
       { uuid: uuids.bolt, finish: "foil" },
       { uuid: uuids.weatherTheStorm, finish: "nonfoil" },
@@ -147,13 +147,13 @@ async function identifiers(name: string, lines: string[], tally = new MtgjsonTal
 }
 
 describe("readIdentifiers", () => {
-  it("links each MTGJSON ID to its Scryfall ID, from the card and token lists", async () => {
+  it("links each MTGJSON ID to its Scryfall ID, from the cardIdentifiers and tokenIdentifiers files", async () => {
     const tally = new MtgjsonTally();
-    const cards = await identifiers("cardIdentifiers.csv", cardIdentifierLines, tally);
-    const tokens = await identifiers("tokenIdentifiers.csv", tokenIdentifierLines, tally);
-    expect(cards.staged).toHaveLength(20);
-    expect(tokens.staged).toHaveLength(4);
-    expect(cards.staged).toContainEqual({
+    const cardIdentifiers = await identifiers("cardIdentifiers.csv", cardIdentifierLines, tally);
+    const tokenIdentifiers = await identifiers("tokenIdentifiers.csv", tokenIdentifierLines, tally);
+    expect(cardIdentifiers.staged).toHaveLength(20);
+    expect(tokenIdentifiers.staged).toHaveLength(4);
+    expect(cardIdentifiers.staged).toContainEqual({
       uuid: uuids.bolt,
       scryfallId: "e768c957-3a1f-42f5-853a-96942f645df5",
     });

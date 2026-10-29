@@ -2,7 +2,7 @@
 //   npm run import:prices                    normal run; skips a night MTGJSON hasn't rebuilt
 //   npm run import:prices -- --force         load even if MTGJSON's date isn't newer
 //   npm run import:prices -- --allow-missing let one run past the safety brake,
-//                                            after checking the drop is real
+//                                            after a person has checked the drop is real
 //   npm run import:prices -- --check         every step except the database
 import { copyRows } from "@/db/staging";
 import { createHttpClient } from "@/lib/http-client";

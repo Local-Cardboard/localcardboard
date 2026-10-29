@@ -1,5 +1,6 @@
 import { and, inArray, isNull, sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
+import type { ReadingCounts } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BrakeError } from "./import-run";
 import { count, countChanged, type Db } from "./query";
@@ -8,11 +9,11 @@ import { insertRows, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
 
-// Each staging table holds a key and the object as Scryfall sent it; the columns
-// of the real tables are worked out from `data` in SQL, in one place.
+// Each staging table holds a key and the object as Scryfall sent it. The real
+// tables work out their other columns from the object themselves (decision 52).
 export const SCRYFALL_STAGING = {
-  cards: {
-    name: "scryfall_card_staging",
+  printings: {
+    name: "scryfall_printing_staging",
     columns: { key: "uuid", data: "jsonb" },
     primaryKey: "key",
   },
@@ -31,29 +32,16 @@ export const SCRYFALL_STAGING = {
 interface TableSpec {
   label: string;
   target: string;
+  // The target's key column, matched against the staging table's key.
   key: string;
   staging: string;
-  // Column name → expression over the staging row `s`.
-  columns: Record<string, string>;
 }
 
-const CARD_TABLE: TableSpec = {
+const PRINTING_TABLE: TableSpec = {
   label: "printings",
   target: "card_printing",
   key: "scryfall_id",
-  staging: SCRYFALL_STAGING.cards.name,
-  columns: {
-    scryfall_id: "(s.data->>'id')::uuid",
-    oracle_id: "(s.data->>'oracle_id')::uuid",
-    name: "s.data->>'name'",
-    set_code: "s.data->>'set'",
-    collector_number: "s.data->>'collector_number'",
-    lang: "s.data->>'lang'",
-    released_at: "(s.data->>'released_at')::date",
-    finishes: "ARRAY(SELECT jsonb_array_elements_text(s.data->'finishes'))",
-    tcgplayer_id: "(s.data->>'tcgplayer_id')::integer",
-    tcgplayer_etched_id: "(s.data->>'tcgplayer_etched_id')::integer",
-  },
+  staging: SCRYFALL_STAGING.printings.name,
 };
 
 const SET_TABLE: TableSpec = {
@@ -61,18 +49,6 @@ const SET_TABLE: TableSpec = {
   target: "card_set",
   key: "scryfall_id",
   staging: SCRYFALL_STAGING.sets.name,
-  columns: {
-    scryfall_id: "(s.data->>'id')::uuid",
-    code: "s.data->>'code'",
-    name: "s.data->>'name'",
-    set_type: "s.data->>'set_type'",
-    released_at: "(s.data->>'released_at')::date",
-    block_code: "s.data->>'block_code'",
-    block: "s.data->>'block'",
-    parent_set_code: "s.data->>'parent_set_code'",
-    tcgplayer_id: "(s.data->>'tcgplayer_id')::integer",
-    icon_svg_uri: "s.data->>'icon_svg_uri'",
-  },
 };
 
 const SYMBOL_TABLE: TableSpec = {
@@ -80,12 +56,6 @@ const SYMBOL_TABLE: TableSpec = {
   target: "card_symbol",
   key: "symbol",
   staging: SCRYFALL_STAGING.symbols.name,
-  columns: {
-    symbol: "s.data->>'symbol'",
-    english: "s.data->>'english'",
-    svg_uri: "s.data->>'svg_uri'",
-    represents_mana: "(s.data->>'represents_mana')::boolean",
-  },
 };
 
 export interface TableCounts {
@@ -102,16 +72,13 @@ export interface MissingOverride {
   present: number;
 }
 
-export interface ScryfallCounts {
+// What the run changed in each table, and what reading the card file found (left
+// out when the file was unchanged).
+export interface ScryfallCounts extends Partial<ReadingCounts> {
   // Null when the card file was unchanged and left alone.
-  cards: TableCounts | null;
+  printings: TableCounts | null;
   sets: TableCounts;
   symbols: TableCounts;
-  lines?: number;
-  kept?: number;
-  digitalSkipped?: number;
-  withoutTcgplayerId?: number;
-  oddRecords?: OddRecord[];
   // Tables where --allow-missing let a large removal through.
   brakeOverridden?: MissingOverride[];
 }
@@ -141,14 +108,14 @@ export async function stageSymbols(db: Db, symbols: ScryfallSymbol[]): Promise<v
   );
 }
 
-// A card skipped for failing the shape check is still in the file, so it isn't
+// A printing skipped for failing the shape check is still in the file, so it isn't
 // missing. Its stored row is staged as it is, and the merge leaves it alone. One
 // already marked missing stays missing.
-export async function keepSkippedCards(db: Db, oddRecords: OddRecord[]): Promise<void> {
+export async function keepSkippedPrintings(db: Db, oddRecords: OddRecord[]): Promise<void> {
   const ids = oddRecords.flatMap((odd) => (odd.id ? [odd.id] : []));
   if (ids.length === 0) return;
   await db.execute(sql`
-    INSERT INTO ${sql.identifier(SCRYFALL_STAGING.cards.name)} (key, data)
+    INSERT INTO ${sql.identifier(SCRYFALL_STAGING.printings.name)} (key, data)
     SELECT ${cardPrinting.scryfallId}, ${cardPrinting.data} FROM ${cardPrinting}
     WHERE ${and(isNull(cardPrinting.missingSince), inArray(cardPrinting.scryfallId, ids))}
     ON CONFLICT (key) DO NOTHING`);
@@ -156,13 +123,14 @@ export async function keepSkippedCards(db: Db, oddRecords: OddRecord[]): Promise
 
 export interface ApplyOptions {
   // False when the card file was unchanged: card_printing is left alone.
-  cards: boolean;
+  loadPrintings: boolean;
   allowMissing: boolean;
   run: {
     startedAt: Date;
     fileUri: string;
     fileUpdatedAt: Date;
-    extra: Omit<ScryfallCounts, "cards" | "sets" | "symbols" | "brakeOverridden">;
+    // Empty when the card file was unchanged.
+    reading: Partial<ReadingCounts>;
   };
 }
 
@@ -196,14 +164,14 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
     const counts: ScryfallCounts = {
       sets: await merge(SET_TABLE),
       symbols: await merge(SYMBOL_TABLE),
-      cards: options.cards ? await merge(CARD_TABLE) : null,
-      ...options.run.extra,
+      printings: options.loadPrintings ? await merge(PRINTING_TABLE) : null,
+      ...options.run.reading,
       ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
     };
 
     await tx.insert(importRun).values({
       source: SCRYFALL_SOURCE,
-      status: options.cards ? "succeeded" : "unchanged",
+      status: options.loadPrintings ? "succeeded" : "unchanged",
       startedAt: options.run.startedAt,
       finishedAt: new Date(),
       fileUri: options.run.fileUri,
@@ -216,8 +184,6 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
 
 async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { present: number }> {
   const { target, key, staging } = spec;
-  const columns = Object.keys(spec.columns);
-  const expressions = Object.values(spec.columns);
   const keyMatch = `t.${key} = s.key`;
 
   // Rows present before this run: the base the brake measures against.
@@ -232,19 +198,18 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
      WHERE ${keyMatch} AND t.missing_since IS NOT NULL RETURNING 1`,
   );
 
+  // Only the object is written: Postgres works out the key and the other columns.
   const changed = await countChanged(
     db,
-    `UPDATE ${target} t
-     SET ${columns.map((column, i) => `${column} = ${expressions[i]}`).join(", ")},
-         data = s.data, updated_at = now()
+    `UPDATE ${target} t SET data = s.data, updated_at = now()
      FROM ${staging} s
      WHERE ${keyMatch} AND t.data IS DISTINCT FROM s.data RETURNING 1`,
   );
 
   const added = await countChanged(
     db,
-    `INSERT INTO ${target} (${columns.join(", ")}, data)
-     SELECT ${expressions.join(", ")}, s.data FROM ${staging} s
+    `INSERT INTO ${target} (data)
+     SELECT s.data FROM ${staging} s
      WHERE NOT EXISTS (SELECT 1 FROM ${target} t WHERE ${keyMatch}) RETURNING 1`,
   );
 

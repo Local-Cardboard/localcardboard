@@ -29,9 +29,9 @@ const url = "https://api.scryfall.com/bulk-data/default_cards";
 
 describe("Scryfall client", () => {
   it("names the app, its version and a contact in the User-Agent", () => {
-    expect(appVersion).toBe("0.3.0");
+    expect(appVersion).toBe("0.3.1");
     expect(userAgent).toBe(
-      "LocalCardboard/0.3.0 (+https://localcardboard.com; contact@localcardboard.com)",
+      "LocalCardboard/0.3.1 (+https://localcardboard.com; contact@localcardboard.com)",
     );
   });
 
@@ -66,16 +66,61 @@ describe("Scryfall client", () => {
     expect(await fetchSymbols(client)).toHaveLength(SYMBOLS);
   });
 
-  it("retries a 429, waiting as long as Retry-After says", async () => {
+  it("waits out Scryfall's 30-second lockout before retrying a 429", async () => {
     const { fetch, calls } = scripted([
-      () => new Response("slow down", { status: 429, headers: { "Retry-After": "2" } }),
+      () => new Response("slow down", { status: 429 }),
       () => Response.json({ ok: true }),
     ]);
     const { waited, sleep } = sleeps();
     const client = createScryfallClient({ fetch, sleep, minApiIntervalMs: 0 });
     expect(await client.getJson(url)).toEqual({ ok: true });
     expect(calls).toHaveLength(2);
-    expect(waited).toEqual([2000]);
+    expect(waited).toEqual([30_000]);
+  });
+
+  it("waits as long as Retry-After asks when that's longer than the lockout", async () => {
+    const { fetch, calls } = scripted([
+      () => new Response("slow down", { status: 429, headers: { "Retry-After": "45" } }),
+      () => Response.json({ ok: true }),
+    ]);
+    const { waited, sleep } = sleeps();
+    const client = createScryfallClient({ fetch, sleep, minApiIntervalMs: 0 });
+    expect(await client.getJson(url)).toEqual({ ok: true });
+    expect(calls).toHaveLength(2);
+    expect(waited).toEqual([45_000]);
+  });
+
+  it("stops at a second 429 instead of retrying through the lockout", async () => {
+    const { fetch, calls } = scripted([
+      () => new Response("slow down", { status: 429 }),
+      () => new Response("slow down", { status: 429 }),
+      () => Response.json({ ok: true }),
+    ]);
+    const { waited, sleep } = sleeps();
+    const client = createScryfallClient({ fetch, sleep, minApiIntervalMs: 0 });
+    await expect(client.getJson(url)).rejects.toThrow(
+      `${url}: gave up after 2 tries (HTTP 429 again after waiting out the lockout)`,
+    );
+    expect(calls).toHaveLength(2);
+    expect(waited).toEqual([30_000]);
+  });
+
+  it("stops at a 429 on a later request in the same run", async () => {
+    const sets = "https://api.scryfall.com/sets";
+    const { fetch, calls } = scripted([
+      () => new Response("slow down", { status: 429 }),
+      () => Response.json({ ok: true }),
+      () => new Response("slow down", { status: 429 }),
+      () => Response.json({ ok: true }),
+    ]);
+    const { waited, sleep } = sleeps();
+    const client = createScryfallClient({ fetch, sleep, minApiIntervalMs: 0 });
+    expect(await client.getJson(url)).toEqual({ ok: true });
+    await expect(client.getJson(sets)).rejects.toThrow(
+      `${sets}: gave up after 1 try (HTTP 429 again after waiting out the lockout)`,
+    );
+    expect(calls).toHaveLength(3);
+    expect(waited).toEqual([30_000]);
   });
 
   it("stops instead of retrying early when Retry-After asks for more than a minute", async () => {

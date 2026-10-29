@@ -4,13 +4,14 @@ import { gzipSync } from "node:zlib";
 const dir = "test/fixtures/scryfall";
 
 // 18 real lines from Scryfall's Default Cards file (Oct 28, 2026), picked for awkward
-// cases: 16 paper printings, one digital-only card and one card on no platform's
-// paper list. Prices are still in them, as in the real file.
+// cases: 16 paper printings, one digital-only printing and one brand-new preview that
+// Scryfall hadn't listed for any game yet. Prices are still in them, as in the real
+// file.
 export const fixtureLines: string[] = readFileSync(`${dir}/default-cards.jsonl`, "utf8")
   .trim()
   .split("\n");
 
-// The sets those cards belong to, one of them digital-only, and the full symbol list.
+// The sets those printings belong to, one of them digital-only, and the full symbol list.
 export const fixtureSetList = JSON.parse(readFileSync(`${dir}/sets.json`, "utf8")) as {
   data: Record<string, unknown>[];
 };
@@ -31,24 +32,36 @@ export const ids = {
   notInPaper: "445de44d-8af9-4ea3-b165-9e8eb8939820",
 } as const;
 
-export const PAPER_CARDS = 16;
+export const PAPER_PRINTINGS = 16;
 export const PAPER_SETS = 16;
 export const SYMBOLS = 84;
 
 export function line(id: string): string {
   const found = fixtureLines.find((candidate) => candidate.includes(`"id":"${id}"`));
-  if (!found) throw new Error(`no fixture card ${id}`);
+  if (!found) throw new Error(`no fixture printing ${id}`);
   return found;
 }
 
-// `count` made-up paper cards, cloned from Lightning Bolt with new IDs and numbers.
-export function syntheticLines(count: number, seed = 0): string[] {
+export function syntheticId(n: number): string {
+  return `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+}
+
+// A made-up paper printing, cloned from Lightning Bolt with a new ID and number,
+// and `changes` on top.
+export function syntheticPrinting(n: number, changes: Record<string, unknown> = {}): string {
   const bolt = JSON.parse(line(ids.bolt)) as Record<string, unknown>;
-  return Array.from({ length: count }, (_, i) => {
-    const n = seed + i;
-    const id = `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
-    return JSON.stringify({ ...bolt, id, set: "m11", collector_number: `s${n}` });
+  return JSON.stringify({
+    ...bolt,
+    id: syntheticId(n),
+    set: "m11",
+    collector_number: `s${n}`,
+    ...changes,
   });
+}
+
+// `count` made-up paper printings, cloned from Lightning Bolt with new IDs and numbers.
+export function syntheticLines(count: number, seed = 0): string[] {
+  return Array.from({ length: count }, (_, i) => syntheticPrinting(seed + i));
 }
 
 export interface FakeScryfallState {

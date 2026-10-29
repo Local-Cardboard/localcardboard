@@ -1,0 +1,23 @@
+# Coding standards
+
+For the Standards reviewer in `/code-review`, at review time. Each rule is a judgement call; a rule a tool can check belongs in ESLint or a test instead. Each rule says where it was agreed.
+
+## Imports
+
+- **Reuse the shared import code.** A new import builds on what the Scryfall and MTGJSON imports share (agreed Oct 28, 2026; PR #19):
+  - `runImportCommand` in `src/imports/command.ts`: the command line (`--check`, `--force`, `--allow-missing`) and one database connection
+  - `src/db/staging.ts`: temporary staging tables, filled by `COPY` on real Postgres and by inserts on PGlite
+  - `checkOddLimit` and `describeOdd` in `src/lib/odd-records.ts`: one limit of 10 odd records, one message
+  - `parseOrThrow` in `src/lib/parse.ts`: shape checks
+  - `src/db/import-run.ts`: the run log (`logRun`), the last load (`newestLoadedFileDate`, `lastSucceededCount`) and `BrakeError`
+  - `createHttpClient` in `src/lib/http-client.ts`: our User-Agent, retries and checked downloads
+
+  Flag an import that writes its own version of any of these.
+
+- **Follow the import decisions** in `docs/architecture.md` §8, and cite the number when code departs from one: 33 (never delete; the safety brake), 34 (log every run, failures too), 35 (stream from disk into `COPY`, one transaction, capped memory), 36 (our User-Agent), 39 (shape checks; odd records), 46 (HTTP 429).
+
+- **The usage comment keeps up with its script.** Each `src/imports/<name>.ts` opens with a comment saying what it loads, when it runs, and each flag with when a person uses it; CLAUDE.md sends agents there instead of listing flags. Flag a diff that changes a script's flags, schedule or behaviour without its comment. A test checks that the comment exists and names the shared flags; whether it is accurate is the reviewer's call. (Agreed Oct 29, 2026; PR #28.)
+
+## Names
+
+- **Code speaks the glossary.** `docs/agents/domain.md` asks every output to use `GLOSSARY.md`'s terms, and that includes names in code, tests and comments. Flag a new name that uses a word the glossary lists under _Avoid_, such as "card" for one printing (issues #21 and #30 renamed the old ones). Scryfall's and MTGJSON's own field names stay as they are, and so does the `card_` at the front of the catalogue tables (`card_printing`, `card_set`, `card_symbol`, `card_price`), which reads as "a card's" (agreed Oct 29, 2026; PR #34).

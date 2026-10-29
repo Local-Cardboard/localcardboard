@@ -49,7 +49,7 @@ export interface ApplyPricesOptions {
   // MTGJSON's date for the file, from Meta.json.
   date: string;
   run: { startedAt: Date; fileUri: string; reading: ReadingCounts };
-  // Odd TCGplayer rows that still name their card and finish.
+  // Odd TCGplayer rows that still name their printing and finish.
   skippedPrices: readonly SkippedPrice[];
 }
 
@@ -61,11 +61,12 @@ export interface ApplyPricesOptions {
 export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<PriceCounts> {
   const date = sql`${options.date}::date`;
   return db.transaction(async (tx) => {
-    // One row per printing and finish. A multi-face card has one MTGJSON ID per
-    // face, each with the same TCGplayer price, so faces are grouped together.
+    // One row per printing and finish. A multi-face printing has one MTGJSON ID
+    // per face, each with the same TCGplayer price, so faces are grouped together.
+    // `?` asks whether the printing's finishes, Scryfall's JSON list, include it.
     await tx.execute(sql`
       CREATE TEMPORARY TABLE mtgjson_price_grouped ON COMMIT DROP AS
-      SELECT c.scryfall_id, p.finish, p.finish = ANY(c.finishes) AS on_printing,
+      SELECT c.scryfall_id, p.finish, c.finishes ? p.finish AS on_printing,
              min(p.price) AS price, count(DISTINCT p.price) AS variants,
              string_agg(DISTINCT p.price::text, ', ' ORDER BY p.price::text) AS prices,
              min(p.line) AS line
@@ -132,7 +133,7 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
     );
     // Prices the file had but skipped (odd, or faces disagreeing) aren't "kept":
     // they're listed in oddRecords instead. An odd row too broken to name its
-    // card can't be told apart from a missing one.
+    // printing can't be told apart from a missing one.
     const skipped = options.skippedPrices.map(
       ({ uuid, finish }) => sql`(${uuid}::uuid, ${finish}::text)`,
     );

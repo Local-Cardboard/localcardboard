@@ -4,39 +4,18 @@ How the engineering skills should consume this repo's domain documentation when 
 
 ## Before exploring, read these
 
-- **`GLOSSARY.md`** at the repo root, or
-- **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+- **`GLOSSARY.md`** at the repo root: the domain vocabulary. This is a single-context repo, with one glossary.
+- **The decision log**, `docs/architecture.md` §8: read the decisions that touch the area you're about to work in. It serves as this project's ADRs, in place of `docs/adr/`.
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+## Recording terms and decisions
 
-## File structure
+The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) records as it goes:
 
-Single-context repo (most repos):
-
-```
-/
-├── GLOSSARY.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
-
-```
-/
-├── GLOSSARY-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
-    │   ├── GLOSSARY.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── GLOSSARY.md
-        └── docs/adr/
-```
+- A resolved term goes into `GLOSSARY.md` straight away.
+- A decision goes into the decision log as a new numbered row: date, decision, status. Where a skill says to write an ADR, this row is the ADR.
+- A changed decision is edited in its own row with a dated note, e.g. "(widened Oct 29, 2026, …)"; a withdrawn one is struck through and marked Withdrawn.
+- A Hard rule in `CLAUDE.md` that restates a changed decision changes with it, in the same PR.
+- The "Last updated" line at the top of `docs/architecture.md` changes in the same PR.
 
 ## Use the glossary's vocabulary
 
@@ -44,8 +23,8 @@ When your output names a domain concept (in an issue title, a refactor proposal,
 
 If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
 
-## Flag ADR conflicts
+## Flag decision conflicts
 
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
+If your output contradicts a decision in the log, surface it explicitly, and ask Ronny before re-deciding it (CLAUDE.md):
 
-> _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_
+> _Contradicts decision 33 (printings are never deleted), but worth reopening because…_
