@@ -11,8 +11,8 @@ export const SCRYFALL_SOURCE = "scryfall";
 // Each staging table holds a key and the object as Scryfall sent it. The real
 // tables work out their other columns from the object themselves (decision 52).
 export const SCRYFALL_STAGING = {
-  cards: {
-    name: "scryfall_card_staging",
+  printings: {
+    name: "scryfall_printing_staging",
     columns: { key: "uuid", data: "jsonb" },
     primaryKey: "key",
   },
@@ -36,11 +36,11 @@ interface TableSpec {
   staging: string;
 }
 
-const CARD_TABLE: TableSpec = {
+const PRINTING_TABLE: TableSpec = {
   label: "printings",
   target: "card_printing",
   key: "scryfall_id",
-  staging: SCRYFALL_STAGING.cards.name,
+  staging: SCRYFALL_STAGING.printings.name,
 };
 
 const SET_TABLE: TableSpec = {
@@ -73,13 +73,13 @@ export interface MissingOverride {
 
 export interface ScryfallCounts {
   // Null when the card file was unchanged and left alone.
-  cards: TableCounts | null;
+  printings: TableCounts | null;
   sets: TableCounts;
   symbols: TableCounts;
   lines?: number;
   kept?: number;
   digitalSkipped?: number;
-  withoutTcgplayerId?: number;
+  withoutTcgplayerProductId?: number;
   oddRecords?: OddRecord[];
   // Tables where --allow-missing let a large removal through.
   brakeOverridden?: MissingOverride[];
@@ -110,14 +110,14 @@ export async function stageSymbols(db: Db, symbols: ScryfallSymbol[]): Promise<v
   );
 }
 
-// A card skipped for failing the shape check is still in the file, so it isn't
+// A printing skipped for failing the shape check is still in the file, so it isn't
 // missing. Its stored row is staged as it is, and the merge leaves it alone. One
 // already marked missing stays missing.
-export async function keepSkippedCards(db: Db, oddRecords: OddRecord[]): Promise<void> {
+export async function keepSkippedPrintings(db: Db, oddRecords: OddRecord[]): Promise<void> {
   const ids = oddRecords.flatMap((odd) => (odd.id ? [odd.id] : []));
   if (ids.length === 0) return;
   await db.execute(sql`
-    INSERT INTO ${sql.identifier(SCRYFALL_STAGING.cards.name)} (key, data)
+    INSERT INTO ${sql.identifier(SCRYFALL_STAGING.printings.name)} (key, data)
     SELECT ${cardPrinting.scryfallId}, ${cardPrinting.data} FROM ${cardPrinting}
     WHERE ${and(isNull(cardPrinting.missingSince), inArray(cardPrinting.scryfallId, ids))}
     ON CONFLICT (key) DO NOTHING`);
@@ -125,13 +125,13 @@ export async function keepSkippedCards(db: Db, oddRecords: OddRecord[]): Promise
 
 export interface ApplyOptions {
   // False when the card file was unchanged: card_printing is left alone.
-  cards: boolean;
+  printings: boolean;
   allowMissing: boolean;
   run: {
     startedAt: Date;
     fileUri: string;
     fileUpdatedAt: Date;
-    extra: Omit<ScryfallCounts, "cards" | "sets" | "symbols" | "brakeOverridden">;
+    extra: Omit<ScryfallCounts, "printings" | "sets" | "symbols" | "brakeOverridden">;
   };
 }
 
@@ -165,14 +165,14 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
     const counts: ScryfallCounts = {
       sets: await merge(SET_TABLE),
       symbols: await merge(SYMBOL_TABLE),
-      cards: options.cards ? await merge(CARD_TABLE) : null,
+      printings: options.printings ? await merge(PRINTING_TABLE) : null,
       ...options.run.extra,
       ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
     };
 
     await tx.insert(importRun).values({
       source: SCRYFALL_SOURCE,
-      status: options.cards ? "succeeded" : "unchanged",
+      status: options.printings ? "succeeded" : "unchanged",
       startedAt: options.run.startedAt,
       finishedAt: new Date(),
       fileUri: options.run.fileUri,

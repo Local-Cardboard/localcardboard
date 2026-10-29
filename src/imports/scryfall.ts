@@ -1,4 +1,4 @@
-// Loads Scryfall's cards, sets and symbols into the database. Run nightly (M6).
+// Loads Scryfall's printings, sets and symbols into the database. Run nightly (M6).
 //   npm run import:scryfall                    normal run; skips a card file no newer than the last
 //   npm run import:scryfall -- --force         load the card file anyway
 //   npm run import:scryfall -- --allow-missing let one run past the safety brake,
@@ -21,7 +21,7 @@ await runImportCommand("import:scryfall", {
     console.log(`  lines read     ${report.lines}`);
     console.log(`  kept           ${report.kept}`);
     console.log(`  digital-only   ${report.digitalSkipped} skipped`);
-    console.log(`  no TCGplayer   ${report.withoutTcgplayerId}`);
+    console.log(`  no TCGplayer   ${report.withoutTcgplayerProductId}`);
     console.log(`  odd records    ${report.oddRecords.length}`);
     for (const odd of report.oddRecords) console.log(`    ${describeOdd(odd)}`);
     console.log(`  sets           ${report.sets} (digital-only left out)`);
@@ -36,11 +36,11 @@ await runImportCommand("import:scryfall", {
     const { counts } = result;
     console.log(`import:scryfall: ${result.status}, ${result.fileUri}`);
     console.log(
-      `  printings  ${counts.cards ? describe(counts.cards) : "card file unchanged; left alone"}`,
+      `  printings  ${counts.printings ? describe(counts.printings) : "card file unchanged; left alone"}`,
     );
     console.log(`  sets       ${describe(counts.sets)}`);
     console.log(`  symbols    ${describe(counts.symbols)}`);
-    if (counts.cards) {
+    if (counts.printings) {
       console.log(
         `  ${counts.lines} lines, ${counts.digitalSkipped} digital-only skipped, ` +
           `${counts.oddRecords?.length ?? 0} odd records skipped`,

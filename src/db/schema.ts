@@ -76,8 +76,8 @@ export const shopWeeklyEvent = pgTable(
   ],
 );
 
-// Scryfall objects as stored: the card, set or symbol exactly as Scryfall sent it,
-// except that cards lose `prices` and `purchase_uris` on import.
+// Scryfall objects as stored: the printing, set or symbol exactly as Scryfall sent
+// it, except that printings lose `prices` and `purchase_uris` on import.
 type ScryfallObject = Record<string, unknown>;
 
 // The Scryfall tables' lookup columns are generated: Postgres works each one out
