@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) are merged; GitHub Issues track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Oct 29, 2026 (generated lookup columns: decision 52) |
+| **Last updated** | Oct 29, 2026 (price import safety checks from M3: decisions 53–54) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -230,6 +230,8 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 50 | Oct 29, 2026 | Scryfall isn't asked about the line in its Terms of Service "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards": the site sells nothing to players, who pay nothing and buy at the shop; any fee is charged to shops | Accepted |
 | 51 | Oct 29, 2026 | Every page shows Wizards' Fan Content notice in its footer, from the first public screens (M5): "Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC." | Accepted |
 | 52 | Oct 29, 2026 | Lookup columns on printings, sets and card symbols are generated columns: Postgres works each one out from the stored Scryfall object with its built-in functions, so the import saves only the object and a changed formula reaches every stored row. Finishes are kept as Scryfall's JSON list. The import's shape check stays the gatekeeper and is at least as strict as the formulas (decision 39). drizzle-kit drops NOT NULL from a generated column it adds or changes, so a hand-written migration restores it, and a test fails whenever the database and the schema disagree | Accepted |
+| 53 | Oct 29, 2026 | A price file with no TCGplayer prices at all changes nothing and fails, even on the first run, when decision 45's brake has no earlier load to compare against (built in M3, PR #18; confirmed Oct 29) | Accepted |
+| 54 | Oct 29, 2026 | Every file downloaded from MTGJSON is checked against the `.sha256` checksum MTGJSON publishes beside it; a file that doesn't match is downloaded again, and if it still doesn't match the run fails, so a broken or partial download changes nothing (built in M3, PR #18; confirmed Oct 29) | Accepted |
 
 ## 9. Open questions
 
