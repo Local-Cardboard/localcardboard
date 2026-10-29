@@ -50,6 +50,7 @@ const printings = () =>
   database.db.select().from(cardPrinting).orderBy(asc(cardPrinting.scryfallId));
 const printing = async (id: string) =>
   (await database.db.select().from(cardPrinting).where(eq(cardPrinting.scryfallId, id)))[0];
+const sets = () => database.db.select().from(cardSet).orderBy(asc(cardSet.scryfallId));
 const runs = () => database.db.select().from(importRun).orderBy(asc(importRun.id));
 const missingCount = async (table: typeof cardPrinting | typeof cardSymbol) =>
   (await database.db.select().from(table).where(isNotNull(table.missingSince))).length;
@@ -155,7 +156,7 @@ describe("importScryfall", () => {
 
   it("stores edge-case printings' lookup columns exactly", async () => {
     const [front, back] = reversible.card_faces;
-    const bolt = "4457ed35-7c10-48c8-9776-456485fdf070";
+    const boltOracleId = "4457ed35-7c10-48c8-9776-456485fdf070";
     const result = await run(
       fakeScryfall({
         lines: [
@@ -163,7 +164,7 @@ describe("importScryfall", () => {
           syntheticPrinting(1, { tcgplayer_id: 2_147_483_647, tcgplayer_etched_id: 2_147_483_647 }),
           syntheticPrinting(2, { released_at: "2024-02-29" }),
           syntheticPrinting(3, { finishes: [] }),
-          reversibleWith(4, [front, { ...back, oracle_id: bolt }]),
+          reversibleWith(4, [front, { ...back, oracle_id: boltOracleId }]),
           reversibleWith(5, [front, { ...back, oracle_id: undefined }]),
           syntheticPrinting(6, { released_at: "2023-02-29" }),
         ],
@@ -543,10 +544,11 @@ describe("failures", () => {
     expect((failed?.counts as { oddRecords: unknown[] }).oddRecords).toHaveLength(11);
   });
 
-  it("fails at the set list, naming the set, when a set's TCGplayer ID doesn't fit", async () => {
+  it("fails at the set list, naming the set, when a set's TCGplayer group ID doesn't fit", async () => {
     const fake = fakeScryfall();
     await run(fake);
     const before = await printings();
+    const setsBefore = await sets();
     fake.state.sets = fixtureSetList.data.map((set) =>
       set.code === "m11" ? { ...set, tcgplayer_id: 2_147_483_648 } : set,
     );
@@ -559,6 +561,7 @@ describe("failures", () => {
       fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
     ).toBe(false);
     expect(await printings()).toEqual(before);
+    expect(await sets()).toEqual(setsBefore);
     expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "failed"]);
   });
 

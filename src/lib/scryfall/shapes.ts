@@ -52,10 +52,13 @@ export const cardShape = z
     path: ["oracle_id"],
   })
   // The oracle ID formula compares the two sides, so it can't drop one quietly.
-  .refine((card) => card.layout !== "reversible_card" || card.card_faces?.length === 2, {
-    message: "reversible_card must have exactly two sides",
-    path: ["card_faces"],
-  });
+  .refine(
+    (printing) => printing.layout !== "reversible_card" || printing.card_faces?.length === 2,
+    {
+      message: "reversible_card must have exactly two sides",
+      path: ["card_faces"],
+    },
+  );
 
 export const setShape = z.looseObject({
   id,

@@ -77,8 +77,9 @@ describe("the migrated database", () => {
         problems.push(`${key}: generated in the database only; add ${alter} DROP EXPRESSION;`);
       }
     }
+    for (const key of found.keys()) {
+      if (!expected.has(key)) problems.push(`${key}: not in the schema; run npm run db:generate`);
+    }
     expect(problems).toEqual([]);
-    // A check that found nothing to compare would pass whatever the database held.
-    expect(found.size).toBe(expected.size);
   });
 });
