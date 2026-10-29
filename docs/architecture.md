@@ -5,7 +5,7 @@
 | **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) are merged; GitHub Issues track what comes next. |
 | **Owner** | Ronny Huddleston |
 | **Last updated** | Oct 29, 2026 (generated lookup columns: decision 52) |
-| **Next review** | After shop replies to the Oct 28 outreach, before any code starts |
+| **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
 This document records the architecture of Local Cardboard, the trade-offs behind it, and what is still undecided. It is a design document, not an implementation manual: it says *what* and *why*, and leaves *how* to the code. Update it whenever a decision changes, especially before launch.
