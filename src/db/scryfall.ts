@@ -8,8 +8,8 @@ import { insertRows, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
 
-// Each staging table holds a key and the object as Scryfall sent it; the columns
-// of the real tables are worked out from `data` in SQL, in one place.
+// Each staging table holds a key and the object as Scryfall sent it. The real
+// tables work out their other columns from the object themselves (decision 52).
 export const SCRYFALL_STAGING = {
   cards: {
     name: "scryfall_card_staging",
@@ -31,39 +31,16 @@ export const SCRYFALL_STAGING = {
 interface TableSpec {
   label: string;
   target: string;
+  // The target's key column, matched against the staging table's key.
   key: string;
   staging: string;
-  // Column name → expression over the staging row `s`. A changed expression reaches
-  // only rows whose data changes, so stored rows need a one-off update to match.
-  columns: Record<string, string>;
 }
-
-// A reversible card has no oracle ID of its own, only one on each side. When every
-// side has the same one, the printing takes it (decision 47).
-const ORACLE_ID_EXPRESSION = `COALESCE((s.data->>'oracle_id')::uuid, (
-  SELECT min(f->>'oracle_id')::uuid
-  FROM jsonb_array_elements(
-    CASE jsonb_typeof(s.data->'card_faces') WHEN 'array' THEN s.data->'card_faces' ELSE '[]' END
-  ) f
-  HAVING count(DISTINCT f->>'oracle_id') = 1 AND count(f->>'oracle_id') = count(*)))`;
 
 const CARD_TABLE: TableSpec = {
   label: "printings",
   target: "card_printing",
   key: "scryfall_id",
   staging: SCRYFALL_STAGING.cards.name,
-  columns: {
-    scryfall_id: "(s.data->>'id')::uuid",
-    oracle_id: ORACLE_ID_EXPRESSION,
-    name: "s.data->>'name'",
-    set_code: "s.data->>'set'",
-    collector_number: "s.data->>'collector_number'",
-    lang: "s.data->>'lang'",
-    released_at: "(s.data->>'released_at')::date",
-    finishes: "ARRAY(SELECT jsonb_array_elements_text(s.data->'finishes'))",
-    tcgplayer_id: "(s.data->>'tcgplayer_id')::integer",
-    tcgplayer_etched_id: "(s.data->>'tcgplayer_etched_id')::integer",
-  },
 };
 
 const SET_TABLE: TableSpec = {
@@ -71,18 +48,6 @@ const SET_TABLE: TableSpec = {
   target: "card_set",
   key: "scryfall_id",
   staging: SCRYFALL_STAGING.sets.name,
-  columns: {
-    scryfall_id: "(s.data->>'id')::uuid",
-    code: "s.data->>'code'",
-    name: "s.data->>'name'",
-    set_type: "s.data->>'set_type'",
-    released_at: "(s.data->>'released_at')::date",
-    block_code: "s.data->>'block_code'",
-    block: "s.data->>'block'",
-    parent_set_code: "s.data->>'parent_set_code'",
-    tcgplayer_id: "(s.data->>'tcgplayer_id')::integer",
-    icon_svg_uri: "s.data->>'icon_svg_uri'",
-  },
 };
 
 const SYMBOL_TABLE: TableSpec = {
@@ -90,12 +55,6 @@ const SYMBOL_TABLE: TableSpec = {
   target: "card_symbol",
   key: "symbol",
   staging: SCRYFALL_STAGING.symbols.name,
-  columns: {
-    symbol: "s.data->>'symbol'",
-    english: "s.data->>'english'",
-    svg_uri: "s.data->>'svg_uri'",
-    represents_mana: "(s.data->>'represents_mana')::boolean",
-  },
 };
 
 export interface TableCounts {
@@ -226,8 +185,6 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
 
 async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { present: number }> {
   const { target, key, staging } = spec;
-  const columns = Object.keys(spec.columns);
-  const expressions = Object.values(spec.columns);
   const keyMatch = `t.${key} = s.key`;
 
   // Rows present before this run: the base the brake measures against.
@@ -242,19 +199,18 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
      WHERE ${keyMatch} AND t.missing_since IS NOT NULL RETURNING 1`,
   );
 
+  // Only the object is written: Postgres works out the key and the other columns.
   const changed = await countChanged(
     db,
-    `UPDATE ${target} t
-     SET ${columns.map((column, i) => `${column} = ${expressions[i]}`).join(", ")},
-         data = s.data, updated_at = now()
+    `UPDATE ${target} t SET data = s.data, updated_at = now()
      FROM ${staging} s
      WHERE ${keyMatch} AND t.data IS DISTINCT FROM s.data RETURNING 1`,
   );
 
   const added = await countChanged(
     db,
-    `INSERT INTO ${target} (${columns.join(", ")}, data)
-     SELECT ${expressions.join(", ")}, s.data FROM ${staging} s
+    `INSERT INTO ${target} (data)
+     SELECT s.data FROM ${staging} s
      WHERE NOT EXISTS (SELECT 1 FROM ${target} t WHERE ${keyMatch}) RETURNING 1`,
   );
 

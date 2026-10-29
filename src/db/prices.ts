@@ -63,9 +63,10 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
   return db.transaction(async (tx) => {
     // One row per printing and finish. A multi-face card has one MTGJSON ID per
     // face, each with the same TCGplayer price, so faces are grouped together.
+    // `?` asks whether the printing's finishes, Scryfall's JSON list, include it.
     await tx.execute(sql`
       CREATE TEMPORARY TABLE mtgjson_price_grouped ON COMMIT DROP AS
-      SELECT c.scryfall_id, p.finish, p.finish = ANY(c.finishes) AS on_printing,
+      SELECT c.scryfall_id, p.finish, c.finishes ? p.finish AS on_printing,
              min(p.price) AS price, count(DISTINCT p.price) AS variants,
              string_agg(DISTINCT p.price::text, ', ' ORDER BY p.price::text) AS prices,
              min(p.line) AS line

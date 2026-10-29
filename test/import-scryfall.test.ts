@@ -190,6 +190,68 @@ describe("importScryfall", () => {
     expect(await printing(syntheticId(6))).toBeUndefined();
   });
 
+  it("works out every lookup column from the stored object (decision 52)", async () => {
+    await run(fakeScryfall());
+    // Changed by hand, not by an import, as a migration changing a formula would.
+    const change = (table: string, key: string, value: string, changes: object) =>
+      database.rows(sql`
+        UPDATE ${sql.identifier(table)} SET data = data || ${JSON.stringify(changes)}::text::jsonb
+        WHERE ${sql.identifier(key)}::text = ${value}`);
+    await change("card_printing", "scryfall_id", ids.bolt, {
+      oracle_id: "61fbaaf2-4286-4e9a-b9cb-aa31262b596a",
+      name: "Lightning Blot",
+      set: "m10",
+      collector_number: "146",
+      lang: "de",
+      released_at: "2009-07-17",
+      finishes: ["foil"],
+      tcgplayer_id: 1,
+      tcgplayer_etched_id: 2,
+    });
+    await change("card_set", "code", "tm21", {
+      code: "tm21x",
+      name: "Changed Tokens",
+      set_type: "memorabilia",
+      released_at: "2024-02-29",
+      block_code: "m21",
+      block: "Core Set 2021",
+      parent_set_code: null,
+      tcgplayer_id: 3,
+      icon_svg_uri: "https://svgs.scryfall.io/sets/changed.svg",
+    });
+    await change("card_symbol", "symbol", "{T}", {
+      english: "tap it",
+      svg_uri: null,
+      represents_mana: true,
+    });
+
+    expect(await printing(ids.bolt)).toMatchObject({
+      scryfallId: ids.bolt,
+      oracleId: "61fbaaf2-4286-4e9a-b9cb-aa31262b596a",
+      name: "Lightning Blot",
+      setCode: "m10",
+      collectorNumber: "146",
+      lang: "de",
+      releasedAt: "2009-07-17",
+      finishes: ["foil"],
+      tcgplayerId: 1,
+      tcgplayerEtchedId: 2,
+    });
+    const [set] = await database.db.select().from(cardSet).where(eq(cardSet.code, "tm21x"));
+    expect(set).toMatchObject({
+      name: "Changed Tokens",
+      setType: "memorabilia",
+      releasedAt: "2024-02-29",
+      blockCode: "m21",
+      block: "Core Set 2021",
+      parentSetCode: null,
+      tcgplayerId: 3,
+      iconSvgUri: "https://svgs.scryfall.io/sets/changed.svg",
+    });
+    const [tap] = await database.db.select().from(cardSymbol).where(eq(cardSymbol.symbol, "{T}"));
+    expect(tap).toMatchObject({ english: "tap it", svgUri: null, representsMana: true });
+  });
+
   it("finds the set of every printing", async () => {
     await run(fakeScryfall());
     const orphans = await database.rows<{ set_code: string }>(sql`
