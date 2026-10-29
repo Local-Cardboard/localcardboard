@@ -48,7 +48,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 - No player accounts and no paywall on card data.
 - Wherever prices appear, credit MTGJSON and TCGplayer (MTGJSON's condition for use; assets at https://mtgjson.com/brand-assets/).
 - Secrets (shop API keys, database URL) live in environment variables on the server, never in the repo.
-- All stock routes write to the single stock table and match to an exact Scryfall printing.
+- All inventory routes write to the single stock table and match to an exact Scryfall printing.
 
 ## Conventions
 
