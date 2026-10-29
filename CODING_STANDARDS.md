@@ -20,4 +20,4 @@ For the Standards reviewer in `/code-review`, at review time. Each rule is a jud
 
 ## Names
 
-- **Code speaks the glossary.** `docs/agents/domain.md` asks every output to use `GLOSSARY.md`'s terms, and that includes names in code, tests and comments. Flag a new name that uses a word the glossary lists under _Avoid_, such as "card" for one printing (issue #21 renames the old ones). Scryfall's and MTGJSON's own field names stay as they are.
+- **Code speaks the glossary.** `docs/agents/domain.md` asks every output to use `GLOSSARY.md`'s terms, and that includes names in code, tests and comments. Flag a new name that uses a word the glossary lists under _Avoid_, such as "card" for one printing (issues #21 and #30 renamed the old ones). Scryfall's and MTGJSON's own field names stay as they are, and so does the `card_` at the front of the catalogue tables (`card_printing`, `card_set`, `card_symbol`, `card_price`), which reads as "a card's" (agreed Oct 29, 2026; PR #34).

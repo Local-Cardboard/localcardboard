@@ -1,5 +1,6 @@
 import { and, inArray, isNull, sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
+import type { ReadingCounts } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BrakeError } from "./import-run";
 import { count, countChanged, type Db } from "./query";
@@ -71,16 +72,13 @@ export interface MissingOverride {
   present: number;
 }
 
-export interface ScryfallCounts {
+// What the run changed in each table, and what reading the card file found (left
+// out when the file was unchanged).
+export interface ScryfallCounts extends Partial<ReadingCounts> {
   // Null when the card file was unchanged and left alone.
   printings: TableCounts | null;
   sets: TableCounts;
   symbols: TableCounts;
-  lines?: number;
-  kept?: number;
-  digitalSkipped?: number;
-  withoutTcgplayerProductId?: number;
-  oddRecords?: OddRecord[];
   // Tables where --allow-missing let a large removal through.
   brakeOverridden?: MissingOverride[];
 }
@@ -131,7 +129,8 @@ export interface ApplyOptions {
     startedAt: Date;
     fileUri: string;
     fileUpdatedAt: Date;
-    extra: Omit<ScryfallCounts, "printings" | "sets" | "symbols" | "brakeOverridden">;
+    // Empty when the card file was unchanged.
+    reading: Partial<ReadingCounts>;
   };
 }
 
@@ -166,7 +165,7 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
       sets: await merge(SET_TABLE),
       symbols: await merge(SYMBOL_TABLE),
       printings: options.loadPrintings ? await merge(PRINTING_TABLE) : null,
-      ...options.run.extra,
+      ...options.run.reading,
       ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
     };
 

@@ -77,6 +77,9 @@ export class PrintingTally {
   }
 }
 
+// What reading the card file found. The run log and the --check report both carry it.
+export type ReadingCounts = ReturnType<PrintingTally["summary"]>;
+
 // Streams a .jsonl.gz file one printing at a time, so memory stays flat however
 // big the file is. Throws once there are too many odd records.
 export async function* readPrintings(

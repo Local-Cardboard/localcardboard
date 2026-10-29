@@ -22,7 +22,7 @@ import { fakeScryfall } from "./scryfall-fixtures";
 
 let database: TestDatabase;
 
-// The Scryfall fixture cards are the catalogue every price test runs against.
+// The Scryfall fixture printings are the catalogue every price test runs against.
 beforeAll(async () => {
   database = await openTestDatabase();
   await resetScryfall(database);
@@ -116,12 +116,12 @@ describe("importPrices", () => {
     expect(logged?.counts).toEqual(JSON.parse(JSON.stringify(result.counts)));
   });
 
-  it("drops a finish the printing doesn't come in, and ignores cards not in the catalogue", async () => {
+  it("drops a finish the printing doesn't come in, and ignores printings not in the catalogue", async () => {
     const result = await run(
       fakeMtgjson({
         prices: [
           ...priceLines,
-          // Lightning Bolt (M11) has no etched printing.
+          // Lightning Bolt's M11 printing doesn't come in etched.
           priceRow({ uuid: uuids.bolt, finish: "etched", price: "9.99" }),
           // Digital-only, so never loaded; and an ID in no list.
           priceRow({ uuid: uuids.digital, price: "0.50" }),

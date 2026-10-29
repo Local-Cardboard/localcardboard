@@ -29,7 +29,7 @@ export interface StagedIdentifier {
   scryfallId: string;
 }
 
-// An odd TCGplayer row whose card and finish can still be read, so its stored
+// An odd TCGplayer row whose printing and finish can still be read, so its stored
 // price isn't counted as missing from the file.
 export interface SkippedPrice {
   uuid: string;
@@ -74,7 +74,7 @@ const PRICE_COLUMNS = [
 ] as const;
 
 // Streams MTGJSON's cardPrices.csv.gz a line at a time and yields TCGplayer's
-// retail prices for paper cards. Every other provider's rows are ignored. Every
+// retail prices for paper printings. Every other provider's rows are ignored. Every
 // row must carry `date`, Meta.json's date: a file from another day means MTGJSON
 // is partway through publishing.
 export async function* readPrices(
@@ -113,7 +113,7 @@ export async function* readPrices(
 }
 
 // Streams one of MTGJSON's ID lists (cardIdentifiers.csv.gz, tokenIdentifiers.csv.gz)
-// and yields each MTGJSON ID with its Scryfall ID. A few cards have none; they
+// and yields each MTGJSON ID with its Scryfall ID. A few printings have none; they
 // can't be on our site, so they're counted and skipped.
 export async function* readIdentifiers(
   path: string,
