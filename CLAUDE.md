@@ -23,7 +23,8 @@ Run with `npm run <name>`. Node 24 (`.nvmrc`); install with `npm ci`.
 - `db:generate`: Drizzle migration from `src/db/schema.ts` into `drizzle/`. Extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
 - `db:migrate`: apply migrations. Needs `DATABASE_URL`.
 - `import:scryfall`: loads Scryfall's cards, sets and symbols. Needs `DATABASE_URL`. `-- --check` runs everything except the database (no `DATABASE_URL` needed); `-- --force` loads an unchanged file; `-- --allow-missing` lets one run past the safety brake after a person has checked the removals.
-- `import:prices`, `import:stock`: nightly import jobs (stubs until their milestones; they exit 1).
+- `import:prices`: loads TCGplayer's prices from MTGJSON onto printings. Needs `DATABASE_URL`. `-- --check` runs everything except the database; `-- --force` loads when MTGJSON's date isn't newer; `-- --allow-missing` lets one run past the safety brake after a person has checked the drop.
+- `import:stock`: nightly stock import (a stub until M4; it exits 1).
 - `import:shops`: validates `data/shops.json` and loads it into the database. Run by hand after the file changes. Needs `DATABASE_URL`.
 
 Settings come from environment variables; `.env.example` lists them. Dependency versions are pinned exactly.

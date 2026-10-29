@@ -58,9 +58,9 @@ export async function resetShops(database: TestDatabase): Promise<void> {
   await database.rows(sql`TRUNCATE shop_weekly_event, shop RESTART IDENTITY`);
 }
 
-// Empties the Scryfall tables and the run log.
+// Empties the Scryfall tables, the prices that point at them, and the run log.
 export async function resetScryfall(database: TestDatabase): Promise<void> {
   await database.rows(
-    sql`TRUNCATE card_printing, card_set, card_symbol, import_run RESTART IDENTITY`,
+    sql`TRUNCATE card_price, card_printing, card_set, card_symbol, import_run RESTART IDENTITY`,
   );
 }

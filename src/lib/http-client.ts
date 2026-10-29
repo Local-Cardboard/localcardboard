@@ -1,0 +1,144 @@
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { setTimeout as delay } from "node:timers/promises";
+import { appVersion } from "@/lib/version";
+
+// Every request to Scryfall and MTGJSON, API and file download alike, names the
+// app, its version and a way to reach us (decision 36).
+export const userAgent = `LocalCardboard/${appVersion} (+https://localcardboard.com; contact@localcardboard.com)`;
+
+// Retry-After is honoured in full. Asked to wait longer than this, the run stops
+// instead, and the next night's run tries again.
+const MAX_RETRY_AFTER_MS = 60_000;
+
+export interface HttpClientOptions {
+  fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  // Retries after the first try, for 429, 5xx, network errors and bad downloads.
+  maxRetries?: number;
+  // Requests to this host are kept at least `minIntervalMs` apart (an API's rate limit).
+  spacedHost?: string;
+  minIntervalMs?: number;
+}
+
+// How a download is checked: by its exact size, or by a published SHA-256.
+export type ExpectedFile = { bytes: number } | { sha256: string };
+
+export interface HttpClient {
+  getJson(url: string): Promise<unknown>;
+  getText(url: string): Promise<string>;
+  // Saves the file at `url` to `path`, retrying until it matches `expected`.
+  download(url: string, path: string, expected: ExpectedFile): Promise<void>;
+}
+
+export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
+  const fetchImpl = options.fetch ?? fetch;
+  const sleep = options.sleep ?? ((ms: number) => delay(ms));
+  const maxRetries = options.maxRetries ?? 3;
+  const minIntervalMs = options.minIntervalMs ?? 0;
+  let lastSpacedRequestAt = 0;
+
+  const backoff = (attempt: number) => 1000 * 2 ** attempt;
+
+  async function request(url: string, accept: string): Promise<Response> {
+    for (let attempt = 0; ; attempt++) {
+      if (new URL(url).host === options.spacedHost && minIntervalMs > 0) {
+        const wait = lastSpacedRequestAt + minIntervalMs - Date.now();
+        if (wait > 0) await sleep(wait);
+        lastSpacedRequestAt = Date.now();
+      }
+
+      let response: Response;
+      try {
+        response = await fetchImpl(url, { headers: { "User-Agent": userAgent, Accept: accept } });
+      } catch (error) {
+        if (attempt >= maxRetries) throw failure(url, attempt, describe(error));
+        await sleep(backoff(attempt));
+        continue;
+      }
+
+      if (response.ok) return response;
+      const retryable = response.status === 429 || response.status >= 500;
+      await response.body?.cancel();
+      if (!retryable) throw new Error(`${url}: HTTP ${response.status}`);
+      if (attempt >= maxRetries) throw failure(url, attempt, `HTTP ${response.status}`);
+      const asked = retryAfterMs(response);
+      if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
+        throw failure(
+          url,
+          attempt,
+          `HTTP ${response.status}, asked to wait ${Math.ceil(asked / 1000)} seconds, ` +
+            `more than the ${MAX_RETRY_AFTER_MS / 1000} we allow`,
+        );
+      }
+      await sleep(asked ?? backoff(attempt));
+    }
+  }
+
+  return {
+    async getJson(url) {
+      const response = await request(url, "application/json");
+      return response.json();
+    },
+
+    async getText(url) {
+      const response = await request(url, "*/*");
+      return response.text();
+    },
+
+    async download(url, path, expected) {
+      for (let attempt = 0; ; attempt++) {
+        const response = await request(url, "*/*");
+        let problem: string | undefined;
+        try {
+          if (!response.body) throw new Error("empty response");
+          const body = Readable.fromWeb(response.body as WebReadableStream<Uint8Array>);
+          await pipeline(body, createWriteStream(path));
+          problem = await mismatch(path, expected);
+          if (!problem) return;
+        } catch (error) {
+          problem = describe(error);
+        }
+        if (attempt >= maxRetries) throw failure(url, attempt, problem);
+        await sleep(backoff(attempt));
+      }
+    },
+  };
+}
+
+// Why the file at `path` isn't the one expected, or undefined if it is.
+async function mismatch(path: string, expected: ExpectedFile): Promise<string | undefined> {
+  if ("bytes" in expected) {
+    const { size } = await stat(path);
+    return size === expected.bytes ? undefined : `got ${size} bytes, expected ${expected.bytes}`;
+  }
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  const actual = hash.digest("hex");
+  return actual === expected.sha256.toLowerCase()
+    ? undefined
+    : `SHA-256 ${actual} doesn't match the published ${expected.sha256}`;
+}
+
+// Retry-After is either whole seconds or an HTTP date.
+function retryAfterMs(response: Response): number | undefined {
+  const header = response.headers.get("retry-after");
+  if (!header) return undefined;
+  const seconds = Number(header);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
+  if (!Number.isFinite(ms)) return undefined;
+  return Math.max(ms, 0);
+}
+
+function failure(url: string, attempt: number, problem: string): Error {
+  const tries = attempt + 1;
+  return new Error(`${url}: gave up after ${tries} ${tries === 1 ? "try" : "tries"} (${problem})`);
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestone 0 (scaffold) under way. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Oct 28, 2026 |
+| **Last updated** | Oct 28, 2026 (M3 prices) |
 | **Next review** | After shop replies to the Oct 28 outreach, before any code starts |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -23,7 +23,7 @@ Local Cardboard shows Magic: The Gathering players which local game shops have a
 **What it depends on**
 
 - [Scryfall](https://scryfall.com/docs/api) — card data, search syntax, card images.
-- MTGJSON — market prices.
+- MTGJSON — TCGplayer's Market Price for each printing.
 - Shop inventory systems (Shopify, Square, Lightspeed, TCGplayer Pro, spreadsheets) — stock.
 
 **Business status:** Local Cardboard LLC is a single-member Oklahoma LLC. The domain localcardboard.com is owned and Cloudflare is already in front of it.
@@ -71,7 +71,7 @@ flowchart LR
 
 **How a search works:** the player's request hits Cloudflare, which serves a cached page when it can. Otherwise the Next.js app queries our own Postgres database and renders the result. Nothing waits on Scryfall, MTGJSON or a shop's system at search time; card images are the one thing fetched from Scryfall directly, per their rules.
 
-**How data gets in:** nightly jobs on the same server pull Scryfall's Default Cards bulk file (gzipped JSONL, one card per line, about 76 MB compressed) with its set list and card symbols, MTGJSON's price file, and each shop's stock through its agreed route, then write everything into Postgres.
+**How data gets in:** nightly jobs on the same server pull Scryfall's Default Cards bulk file (gzipped JSONL, one card per line, about 76 MB compressed) with its set list and card symbols, MTGJSON's daily TCGplayer prices with the lists linking MTGJSON's card IDs to Scryfall's (about 35 MB from its `csv/` folder), and each shop's stock through its agreed route, then write everything into Postgres.
 
 ### Containers
 
@@ -92,6 +92,7 @@ Three core entities. Full schema lives in the code, not here.
 - **Card printing** — one row per paper printing in Scryfall's Default Cards file, keyed by Scryfall ID. Columns for what we look things up by (oracle ID, name, set code and collector number, language, release date, finishes, TCGplayer product IDs), plus Scryfall's whole card object without its prices and purchase links. Never deleted: a printing that leaves Scryfall's file gets a "missing since" date. MTGJSON prices attach here.
 - **Card set** — Scryfall's set list without digital-only sets: code, name, type, release date, block, parent set, TCGplayer group ID and set symbol. Printings refer to sets by code.
 - **Card symbol** — Scryfall's card symbols ({T}, {W}, {2/G}, …), each with its SVG and English alt text.
+- **Card price** — the latest TCGplayer Market Price for each printing and finish, from MTGJSON, with its provider, currency and the date MTGJSON gives it. Never deleted: a price that drops out of MTGJSON's file keeps its old date, and screens decide when it's too old to show. No price history is kept.
 - **Import run** — one row per run of any import job, including skipped and failed runs, with its counts and any error.
 - **Shop** — slug, name, address (street, city, state, ZIP), phone, website, geographic point (PostGIS geography), time zone, inventory route, listed flag, weekly opening hours, and the date hours and events were last checked. Public details only; outreach notes and private contacts stay in the shop tracker. The list lives in `data/shops.json` and is loaded by `npm run import:shops`.
 - **Weekly event** — a shop's recurring Magic game night: day of week, start time, format (Commander, Modern, Draft, …), optional name, entry fee and note. Other games' nights (Pokémon, Lorcana, …) are not listed. Dated events are a later milestone.
@@ -120,7 +121,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 **Licensing and data rules** (these shape the product, not just the code)
 
 - Scryfall: card data can't be paywalled; the site must add value beyond repackaging; images can't be cropped, altered, blurred or watermarked, and the artist and copyright line must stay visible; every API request needs an accurate User-Agent and Accept header within rate limits.
-- MTGJSON: approved by its developer (reply received Oct 27, 2026) on one condition: the site must credit MTGJSON and TCGplayer in some visible way. Use the [MTGJSON brand assets](https://mtgjson.com/brand-assets/). The developer sees no restriction on charging fees but is not a lawyer and guarantees nothing beyond their own data agreements. They ask that we consider supporting the project on [Patreon](https://patreon.com/mtgjson); decide this when the business model is settled (§9).
+- MTGJSON: approved by its developer (reply received Oct 27, 2026) on one condition: the site must credit MTGJSON and TCGplayer in some visible way. Use the [MTGJSON brand assets](https://mtgjson.com/brand-assets/), unaltered and without implying MTGJSON endorses us. MTGJSON's public terms (MIT) make credit optional; ours is the developer's condition. The developer sees no restriction on charging fees but is not a lawyer and guarantees nothing beyond their own data agreements. They ask that we consider supporting the project on [Patreon](https://patreon.com/mtgjson); decide this when the business model is settled (§9).
 - Wizards of the Coast Fan Content Policy covers card names and images, and constrains any future shop fee.
 
 **Security** (set up before launch, in its own conversation)
@@ -161,6 +162,10 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | Shop map points | US Census geocoder, once, saved in the file | Geocoding at run time | Same answer every time; adds an outside dependency, rate limits and keys for nothing |
 | Scryfall bulk file | Default Cards (one row per printing) | All Cards (one row per printing per language) | Five times the size (383 MB); a stock line's language is stored on the stock line instead |
 | Scryfall sync | Bulk file, daily | `/cards/manifest` plus per-card API calls | The manifest is limited to 10 requests a minute, and every changed card would then be fetched one by one |
+| Price providers | TCGplayer only | Cardmarket, Card Kingdom, Mana Pool, Cardhoarder | Euro and online-game prices add little for Tulsa players, Card Kingdom and Mana Pool add a second US price nobody asked for, and the agreed credit names only MTGJSON and TCGplayer |
+| Price history | Latest price only | A dated history | The price is a reference for players, not a price tracker; a history would set local shops against TCGplayer |
+| MTGJSON price file | `csv/cardPrices.csv.gz`, a line at a time | `AllPricesToday.json.gz` (the listed file) | One 51 MB line that must be read whole; the CSV streams in flat memory, and the ID list comes from the same folder anyway |
+| MTGJSON ID list | `csv/cardIdentifiers.csv.gz` + `csv/tokenIdentifiers.csv.gz` | `AllIdentifiers.json.gz` (the listed file) | 622 MB unpacked on one line, longer than Node can hold as a string |
 
 ## 8. Decision log
 
@@ -201,10 +206,16 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 33 | Oct 28, 2026 | Printings, sets and symbols are never deleted; missing ones get `missing_since`; a run that would mark more than 1% (and at least 5 rows) of a table missing changes nothing and fails, unless a person reruns it with `--allow-missing` | Accepted |
 | 34 | Oct 28, 2026 | The Scryfall import runs daily (new printings and TCGplayer IDs arrive often), skips an unchanged bulk file, and is all or nothing; every import run, including failures, is logged in `import_run` | Accepted |
 | 35 | Oct 28, 2026 | Imports stream large files from disk into `COPY`, apply changes in one transaction, and run with capped memory (for Scryfall: a 256 MB heap, and Node's young generation held to two 4 MB halves) | Accepted |
-| 36 | Oct 28, 2026 | Every Scryfall request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone | Accepted |
+| 36 | Oct 28, 2026 | Every Scryfall and MTGJSON request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone (MTGJSON added in M3) | Accepted |
 | 37 | Oct 28, 2026 | Scryfall's set list and card symbols are loaded alongside the cards | Accepted |
 | 38 | Oct 28, 2026 | ~~Every outside data source gets a daily changelog watcher~~. Withdrawn the same day: not worth the setup for the risk. Format changes fail loudly through shape checks (decision 39), and M7's import alert reports failed runs | Withdrawn |
 | 39 | Oct 28, 2026 | Imports check the shape of what they receive and fail loudly on a format change; a handful of odd records (up to 10) are skipped and listed instead of blocking the run, and a skipped record's stored row is left as it was | Accepted |
+| 40 | Oct 28, 2026 | Prices are TCGplayer's Market Price only, for nonfoil, foil and etched; other providers are not loaded | Accepted |
+| 41 | Oct 28, 2026 | Only the latest price is kept, with its MTGJSON date; no history, because the price is a reference for players and must not set local shops against TCGplayer | Accepted |
+| 42 | Oct 28, 2026 | A price missing from MTGJSON's file is kept with its old date, never deleted; M5 decides when a price is too old to show | Accepted |
+| 43 | Oct 28, 2026 | The price import reads MTGJSON's `csv/` folder (prices and ID lists) a line at a time, skips a night when `Meta.json`'s date isn't newer, and runs overnight with the other imports | Accepted |
+| 44 | Oct 28, 2026 | Prices for a finish the printing doesn't have are dropped; prices over $100,000, malformed rows and faces that disagree are odd records (decision 39) | Accepted |
+| 45 | Oct 28, 2026 | A price file with more than 5% fewer TCGplayer prices than the last successful load changes nothing and fails, unless a person reruns it with `--allow-missing` | Accepted |
 
 ## 9. Open questions
 
@@ -231,7 +242,8 @@ Ordered by likely impact.
 4. **4 GB may be tight** with Postgres, Next.js and imports resident. Mitigation: builds run on GitHub Actions; server resizes without a rebuild.
 5. **Dependence on Scryfall's rules.** A rule change could affect images or data use. Mitigation: all data lives in our database; only images are loaded live; imports check the shape of what they receive and fail loudly on a format change (decision 39).
 6. **Scryfall's Jan 1, 2027 image change.** The `small`, `large`, `border_crop` and `art_crop` JPEGs go away, `normal` becomes `jpeg`, and PNGs can no longer be hotlinked. Screens must use the WebP `thumb`, `grid` and `display` images.
-7. **Hosting and pricing figures** in this doc were checked Oct 27, 2026 and will drift.
+7. **MTGJSON's `csv/` folder isn't on its downloads page.** The price import depends on it (decision 43). If it moves, the job fails loudly and prices go stale until it's fixed; M7's "prices more than 3 days old" alert reports it.
+8. **Hosting and pricing figures** in this doc were checked Oct 27, 2026 and will drift.
 
 ## 11. Cost and scale-up path
 
@@ -257,13 +269,15 @@ Nationwide coverage doesn't change the design: Dallas with Cloudflare serves the
 ## 12. Glossary
 
 - **Printing** — one specific version of a card (set, collector number, art). The unit stock is matched to.
-- **Finish / condition** — foil vs. non-foil; Near Mint, Lightly Played, etc. Both are per stock line.
+- **Finish** — how a card's surface is made: nonfoil, foil or etched (Scryfall's words; MTGJSON says "normal" for nonfoil). A printing comes in one or more finishes; prices and stock lines are each for one finish.
+- **Condition** — wear on a physical copy: Near Mint, Lightly Played, etc. Belongs only to a stock line.
 - **Bulk file** — Scryfall's daily downloadable dump of all card data (gzipped JSONL, one card per line), used instead of per-card API calls.
 - **Oracle ID** — Scryfall's ID for a card as a game piece. Every printing of Lightning Bolt shares one oracle ID; each printing has its own Scryfall ID.
 - **Block** — Wizards' old storyline grouping of consecutive sets (1997–2019), e.g. Zendikar, Worldwake and Rise of the Eldrazi. Searched with `b:`.
 - **Set group** — a set plus the products released with it (Commander decks, tokens, promos, art series), e.g. everything that came out with Bloomburrow. Searched with `g:`.
 - **PostGIS** — Postgres extension for geographic queries ("shops within 25 miles").
 - **TCGplayer product ID** — identifier many shop systems carry; the most reliable key for matching stock to a printing.
+- **Market price** — TCGplayer's price for a printing in one finish, worked out from recent sales on TCGplayer and published daily through MTGJSON. The only reference price we keep; prices from other sellers (Cardmarket, Card Kingdom, …) are not loaded.
 - **Slug** — a shop's permanent short name: its common name plus city, e.g. `board-wipe-owasso`. Never changes, even if the shop renames itself or moves.
 - **Inventory route** — how a shop's stock reaches us (§5); `none` until the shop agrees to one.
 - **Listed** — whether a shop is shown on the site. Shops are hidden, never deleted.
@@ -274,3 +288,4 @@ Nationwide coverage doesn't change the design: Dallas with Cloudflare serves the
 - [Vultr pricing](https://www.vultr.com/pricing/)
 - [Vercel pricing](https://vercel.com/pricing) · [Vercel fair use](https://vercel.com/docs/limits/fair-use-guidelines)
 - [Scryfall API rules](https://scryfall.com/docs/api) · [Scryfall bulk data](https://api.scryfall.com/bulk-data)
+- [MTGJSON](https://mtgjson.com) · [MTGJSON brand assets](https://mtgjson.com/brand-assets/) · research notes in [`research/mtgjson-prices.md`](research/mtgjson-prices.md)
