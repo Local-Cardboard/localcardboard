@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestone 0 (scaffold) under way. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Oct 29, 2026 (M2 checked against Scryfall research: decisions 46–51, decision 36 widened) |
+| **Last updated** | Oct 29, 2026 (generated lookup columns: decision 52) |
 | **Next review** | After shop replies to the Oct 28 outreach, before any code starts |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -96,9 +96,9 @@ flowchart LR
 
 Three core entities. Full schema lives in the code, not here.
 
-- **Card printing** — one row per paper printing in Scryfall's Default Cards file, keyed by Scryfall ID. Columns for what we look things up by (oracle ID, name, set code and collector number, language, release date, finishes, TCGplayer product IDs), plus Scryfall's whole card object without its prices and purchase links. Never deleted: a printing that leaves Scryfall's file gets a "missing since" date. MTGJSON prices attach here.
-- **Card set** — Scryfall's set list without digital-only sets: code, name, type, release date, block, parent set, TCGplayer group ID and set symbol. Printings refer to sets by code.
-- **Card symbol** — Scryfall's card symbols ({T}, {W}, {2/G}, …), each with its SVG and English alt text.
+- **Card printing** — one row per paper printing in Scryfall's Default Cards file, keyed by Scryfall ID. Scryfall's whole card object without its prices and purchase links, plus columns for what we look things up by (oracle ID, name, set code and collector number, language, release date, finishes, TCGplayer product IDs), which Postgres works out from the stored object (decision 52). Never deleted: a printing that leaves Scryfall's file gets a "missing since" date. MTGJSON prices attach here.
+- **Card set** — Scryfall's set list without digital-only sets: code, name, type, release date, block, parent set, TCGplayer group ID and set symbol, which Postgres works out from the stored set object (decision 52). Printings refer to sets by code.
+- **Card symbol** — Scryfall's card symbols ({T}, {W}, {2/G}, …), each with its SVG and English alt text, which Postgres works out from the stored symbol object (decision 52).
 - **Card price** — the latest TCGplayer Market Price for each printing and finish, from MTGJSON, with its provider, currency and the date MTGJSON gives it. Never deleted: a price that drops out of MTGJSON's file keeps its old date, and screens decide when it's too old to show. No price history is kept.
 - **Import run** — one row per run of any import job, including skipped and failed runs, with its counts and any error.
 - **Shop** — slug, name, address (street, city, state, ZIP), phone, website, geographic point (PostGIS geography), time zone, inventory route, listed flag, weekly opening hours, and the date hours and events were last checked. Public details only; outreach notes and private contacts stay in the shop tracker. The list lives in `data/shops.json` and is loaded by `npm run import:shops`.
@@ -229,6 +229,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 49 | Oct 29, 2026 | Printings with a content warning are loaded, so a shop's copy still matches, but screens don't show them; M5 works out how | Accepted |
 | 50 | Oct 29, 2026 | Scryfall isn't asked about the line in its Terms of Service "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards": the site sells nothing to players, who pay nothing and buy at the shop; any fee is charged to shops | Accepted |
 | 51 | Oct 29, 2026 | Every page shows Wizards' Fan Content notice in its footer, from the first public screens (M5): "Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC." | Accepted |
+| 52 | Oct 29, 2026 | Lookup columns on printings, sets and card symbols are generated columns: Postgres works each one out from the stored Scryfall object with its built-in functions, so the import saves only the object and a changed formula reaches every stored row. Finishes are kept as Scryfall's JSON list. The import's shape check stays the gatekeeper and is at least as strict as the formulas (decision 39). drizzle-kit drops NOT NULL from a generated column it adds or changes, so a hand-written migration restores it, and a test fails whenever the database and the schema disagree | Accepted |
 
 ## 9. Open questions
 
@@ -240,7 +241,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | Uptime monitoring and import-failure alerts | Observability section | Before launch | Ronny + Claude |
 | Styling approach (e.g. Tailwind or plain CSS) | First UI milestone | Once Paper designs exist | Ronny + Claude |
 | Move to TypeScript 7 | Nothing; TS 6 works | Once typescript-eslint supports it (expected with TS 7.1) | Claude |
-| Move to Drizzle 1.0 final | Nothing; RC pinned | Once released, in its own small PR | Claude |
+| Move to Drizzle 1.0 final, and check whether drizzle-kit still drops NOT NULL from a generated column it adds or changes (decision 52). If that's fixed, the restoring migrations stop; the schema test stays | Nothing; RC pinned | Once released, in its own small PR | Claude |
 | How shop details stay current at scale (confirmation emails, hours from inventory systems, shop self-service) | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny + Claude |
 | Host our own copy of Scryfall's card images? For: Scryfall has announced it will ask large apps to (not yet in its docs on Oct 29, 2026); images keep working through Scryfall outages, renames or limits; one domain; players' browsers don't contact Scryfall. Against: about 10–11 GB for `grid` + `thumb` images, a first download of about 220,000 files, and one more nightly job. Decision 4 stands until then; set and card symbols will be copied in M5 (decision 48) | Nothing | Before a wider launch, or sooner if Scryfall makes it a rule | Ronny + Claude |
 | How to list a shop with several locations (for now Oinkers Island is one shop, and events at its second address carry a note) | Nothing yet | When a second multi-location shop appears, or before M4 if stock differs by location | Ronny + Claude |
