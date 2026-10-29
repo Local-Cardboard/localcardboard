@@ -70,6 +70,10 @@ _Avoid_: set icon (Scryfall's word), expansion symbol
 
 ### Stock
 
+**Copy**:
+One physical card a shop has. A shop's copies of one printing in one finish, condition and language make up one stock line.
+_Avoid_: card (the game piece, whatever its printing), item
+
 **Stock line**:
 One shop's copies of one printing in one finish, condition and language, with a quantity (or just "in stock") and a shop price. Two Near Mint copies and one Lightly Played copy of the same printing are two stock lines.
 _Avoid_: stock item, listing, inventory item
@@ -121,12 +125,23 @@ _Avoid_: keyword (in Magic, a keyword is an ability like flying)
 **Advanced search**:
 The popup form that writes search syntax into the search bar, and fills itself in from the bar.
 
+**Search area**:
+A place and a distance from it, chosen by the player. Only listed shops inside it count when search shows who has a card in stock.
+_Avoid_: range, radius, location (the place alone)
+
 **Representative printing**:
 The printing whose image stands for a card in search results.
 
 **Function tag**:
 A community-written Scryfall tag for what a card does in the game, e.g. sacrifice outlet.
 _Avoid_: oracle tag (Scryfall's name), art tag (describes the picture instead)
+
+**Art tag**:
+A community-written Scryfall tag for what a card's picture shows, e.g. squirrel.
+_Avoid_: illustration tag, function tag (describes what the card does instead)
+
+**Child tag**:
+A narrower tag filed under a broader one, e.g. blood-artist-ability under death-trigger. Searching for a tag also finds the cards of its child tags.
 
 **Nickname**:
 A search word for a named group of cards that Scryfall doesn't define publicly, e.g. `is:fetchland` or `is:commander`.

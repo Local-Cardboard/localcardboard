@@ -2,9 +2,9 @@
 
 | | |
 | --- | --- |
-| **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) are merged; GitHub Issues track what comes next. |
+| **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) are merged. M8 (search) is planned: spec #35, tickets #36–#50. GitHub Issues and milestones track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Oct 29, 2026 (price import safety checks from M3: decisions 53–54) |
+| **Last updated** | Oct 29, 2026 (M8 search plan, #23: decisions 55–76, 19 widened, 49 narrowed; milestone names: decision 75) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -54,9 +54,9 @@ Local Cardboard shows Magic: The Gathering players which local game shops have a
 flowchart LR
     Player([Player]) -->|search, browse| CF[Cloudflare free plan<br/>CDN, SSL, DDoS]
     CF --> Web[Next.js app<br/>TypeScript, React<br/>search, card pages]
-    Web --> DB[(PostgreSQL + PostGIS<br/>cards, shops, stock, prices)]
+    Web --> DB[(PostgreSQL + PostGIS<br/>cards, tags, shops, stock, prices)]
     Import[Import jobs<br/>nightly, TypeScript] --> DB
-    Scryfall[(Scryfall bulk data)] --> Import
+    Scryfall[(Scryfall bulk data<br/>cards, tags)] --> Import
     MTGJSON[(MTGJSON prices)] --> Import
     Shops[(Shop inventory<br/>Shopify / export / spreadsheet)] --> Import
     Player -.->|card images load directly| Scryfall
@@ -71,22 +71,28 @@ flowchart LR
 
 **How a search works:** the player's request hits Cloudflare, which serves a cached page when it can. Otherwise the Next.js app queries our own Postgres database and renders the result. Nothing waits on Scryfall, MTGJSON or a shop's inventory system at search time; card images are the one thing fetched from Scryfall directly, per their rules.
 
-**Search notes** (draft until the search plan replaces them; terms as in [`GLOSSARY.md`](../GLOSSARY.md)):
+**How search works** (M8 builds the engine, M5 the first page; decision 61; terms as in [`GLOSSARY.md`](../GLOSSARY.md)):
 
-- Search syntax is typed in the search bar, or written there by advanced search.
-- A card's representative printing is one a shop has in stock, chosen by `prefer:`, or else the newest with an ordinary frame.
-- We keep the nickname definitions (`is:fetchland`, `is:commander`, …) ourselves, because Scryfall doesn't publish them.
+- The player types search syntax in the search bar, or advanced search writes it there. The search area (a place and a distance) is set beside the bar, never inside the text, so a shared search carries no location (decisions 73, 74).
+- Search reads the text into parts and can write parts back as text. Advanced search, the sort selector and the in-stock switch stand on this (decisions 61, 73).
+- Every search word our data can answer works. The rest (`cube:`, `eur`, `tix`, …) are ignored with a warning, and the search still runs (decision 56). Search never calls Scryfall (decision 58).
+- Results are one per card, each shown by its representative printing (decision 69), in Scryfall's name order unless `order:` says otherwise (decision 70). Extras are hidden unless the search names them (decision 59), and so are printings with a content warning (decision 49).
+- By default, only cards a listed shop inside the search area has in stock are shown. The rest are counted, and `include:unstocked` shows them (decisions 60, 74). When a search names a finish, a language, a price or a shop, one copy must fit them all (decisions 65, 68).
+- Our own search words: `shop:` (a shop's slug or part of its name), `shopprice` and `order:shopprice`, and `include:unstocked` (decisions 68, 73).
+- Function tags and art tags come from Scryfall's tag files, and a tag search includes its child tags (decision 57). Nicknames (`is:fetchland`, `is:commander`, …) are ours, because Scryfall doesn't publish them (decision 64).
 - Search words for glossary terms: `b:` block, `g:` set group, `otag:` function tag, `art:` art tag (the picture), `kw:` keyword ability.
+- A search may be up to 1,000 characters, and one still running after 5 seconds is stopped (decision 71).
+- The detail is in [`research/scryfall-search.md`](research/scryfall-search.md), the spec (#35) and its tickets.
 
-**How data gets in:** nightly jobs on the same server pull Scryfall's Default Cards bulk file (gzipped JSONL, one card per line, about 76 MB compressed) with its set list and card symbols, MTGJSON's daily TCGplayer prices with the lists linking MTGJSON's card IDs to Scryfall's (about 35 MB from its `csv/` folder), and each shop's stock through its agreed route, then write everything into Postgres.
+**How data gets in:** nightly jobs on the same server pull Scryfall's Default Cards bulk file (gzipped JSONL, one card per line, about 76 MB compressed) with its set list and card symbols, Scryfall's Oracle Tags and Art Tags files (function tags and art tags, gzipped JSONL, about 6 MB and 13 MB), MTGJSON's daily TCGplayer prices with the lists linking MTGJSON's card IDs to Scryfall's (about 35 MB from its `csv/` folder), and each shop's stock through its agreed route, then write everything into Postgres.
 
 ### Containers
 
 | Container | Technology | Responsibility |
 | --- | --- | --- |
-| Web app | Next.js (React), TypeScript | Pre-rendered, cached card and shop pages; instant search as you type; "near me" results |
-| Database | PostgreSQL with PostGIS | Cards, printings, shops, stock, prices; distance queries; fuzzy name search; Scryfall's nested JSON |
-| Import jobs | TypeScript, scheduled on the server | Load Scryfall, MTGJSON and shop stock; match each stock line to its exact Scryfall printing |
+| Web app | Next.js (React), TypeScript | Pre-rendered, cached card and shop pages; search with Scryfall's syntax and instant suggestions as you type; "near me" results |
+| Database | PostgreSQL with PostGIS | Cards, printings, tags, shops, stock, prices; distance queries; fuzzy name search; Scryfall's nested JSON |
+| Import jobs | TypeScript, scheduled on the server | Load Scryfall's cards and tags, MTGJSON's prices and shop stock; match each stock line to its exact Scryfall printing |
 | Package manager | npm | Installs dependencies and runs `package.json` scripts; ships with Node |
 | Database access | Drizzle | Thin typed layer over SQL, chosen because it stays close to raw SQL for PostGIS and the search parser |
 | Edge | Cloudflare free plan | CDN caching, SSL, DDoS protection |
@@ -102,8 +108,9 @@ Three core entities. Full schema lives in the code, not here.
 - **Card price** — the latest TCGplayer Market Price for each printing and finish, from MTGJSON, with its provider, currency and the date MTGJSON gives it. Never deleted: a price that drops out of MTGJSON's file keeps its old date, and screens decide when it's too old to show. No price history is kept.
 - **Import run** — one row per run of any import job, including skipped and failed runs, with its counts and any error.
 - **Shop** — slug, name, address (street, city, state, ZIP), phone, website, geographic point (PostGIS geography), time zone, inventory route, listed flag, weekly opening hours, and the date hours and events were last checked. Public details only; outreach notes and private contacts stay in the shop tracker. The list lives in `data/shops.json` and is loaded by `npm run import:shops`.
-- **Weekly event** — a shop's recurring Magic game night: day of week, start time, format (Commander, Modern, Draft, …), optional name, entry fee and note. Other games' nights (Pokémon, Lorcana, …) are not listed. Dated events are a later milestone.
-- **Stock line** — one row in the one table every inventory route writes to: shop, card printing, condition, finish, language, quantity or in-stock flag, shop price, last updated, source.
+- **Weekly event** — a shop's recurring Magic game night: day of week, start time, format (Commander, Modern, Draft, …), optional name, entry fee and note. Other games' nights (Pokémon, Lorcana, …) are not listed. Dated events are M9.
+- **Stock line** — one row in the one table every inventory route writes to: shop, card printing, condition, finish, language, quantity or in-stock flag, shop price, last updated, source. Built in M8 so search is written against the real table; M4 fills it (decision 62). Search reads it through one narrow summary per printing and shop. Made-up stock never reaches the live database (decision 66).
+- **Tag** — a function tag or art tag from Scryfall's tag files, keyed by Scryfall's tag ID because slugs change, with its slug, label, aliases, description, and parent and child tags. A **tagging** joins a function tag to a card (by oracle ID) or an art tag to an artwork (by illustration ID). Loaded nightly (decisions 57, 72). A tag listed in the repository's hidden-tag file adds nothing to search (decision 63).
 
 Matching rule: every stock line is resolved to an exact Scryfall printing, using TCGplayer product IDs when the shop's inventory system has them and name/set/collector-number matching otherwise. Because every route lands in the same stock table, adding a new import method never changes the rest of the site.
 
@@ -127,7 +134,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 
 **Licensing and data rules** (these shape the product, not just the code)
 
-- Scryfall: card data can't be paywalled; the site must add value beyond repackaging; images can't be cropped, altered, blurred or watermarked, and the artist and copyright line must stay visible; every request needs an accurate User-Agent (file and image downloads too, since Oct 14, 2026) and every API request an Accept header, within rate limits. After a 429, Scryfall locks a client out for 30 seconds and doesn't allow retrying through it (decision 46). Checked against Scryfall's docs and data in [`research/scryfall-card-data.md`](research/scryfall-card-data.md).
+- Scryfall: card data can't be paywalled; the site must add value beyond repackaging; images can't be cropped, altered, blurred or watermarked, and the artist and copyright line must stay visible; every request needs an accurate User-Agent (file and image downloads too, since Oct 14, 2026) and every API request an Accept header, within rate limits. After a 429, Scryfall locks a client out for 30 seconds and doesn't allow retrying through it (decision 46). Checked against Scryfall's docs and data in [`research/scryfall-card-data.md`](research/scryfall-card-data.md). Function tags and art tags are written by Scryfall supporters and moderated by Scryfall, which can't promise they are free of mistakes or abuse. Scryfall asks apps to track tags by ID and to be able to hide one quickly (decision 63; [`research/scryfall-search.md`](research/scryfall-search.md) §5).
 - MTGJSON: approved by its developer (reply received Oct 27, 2026) on one condition: the site must credit MTGJSON and TCGplayer in some visible way. Use the [MTGJSON brand assets](https://mtgjson.com/brand-assets/), unaltered and without implying MTGJSON endorses us. MTGJSON's public terms (MIT) make credit optional; ours is the developer's condition. The developer sees no restriction on charging fees but is not a lawyer and guarantees nothing beyond their own data agreements. They ask that we consider supporting the project on [Patreon](https://patreon.com/mtgjson); decide this when the business model is settled (§9).
 - Wizards of the Coast Fan Content Policy covers card names and images, and constrains any future shop fee. Every page shows its Fan Content notice (decision 51).
 
@@ -138,7 +145,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 
 **Privacy**
 
-- No player accounts, so no player data at rest. "Near me" uses location only for the query.
+- No player accounts, so no player data at rest. "Near me" uses location only for the query, and the search area is never written into the search text, so a shared search carries no location (decision 74).
 - Shop locations are public business addresses.
 - Analytics tooling, if any, is undecided (see §9).
 
@@ -173,6 +180,10 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | Price history | Latest price only | A dated history | The price is a reference for players, not a price tracker; a history would set local shops against TCGplayer |
 | MTGJSON price file | `csv/cardPrices.csv.gz`, a line at a time | `AllPricesToday.json.gz` (the listed file) | One 51 MB line that must be read whole; the CSV streams in flat memory, and the ID list comes from the same folder anyway |
 | MTGJSON ID list | `csv/cardIdentifiers.csv.gz` + `csv/tokenIdentifiers.csv.gz` | `AllIdentifiers.json.gz` (the listed file) | 622 MB unpacked on one line, longer than Node can hold as a string |
+| Where search runs | Our own database | Passing searches to Scryfall's search API | Scryfall doesn't know our stock, limits search to 2 requests a second, and an outage would take our search down (decision 58) |
+| Function tags | Scryfall's Oracle Tags file, nightly | Rules-text patterns only; writing our own tags | In the research test, a rules-text pattern found 249 of the 581 black-green "rewarded when creatures die" cards that tags and pattern found together; writing our own tags would repeat years of Scryfall's community work |
+| When the stock table is built | In M8 (search) | In M4 (stock) | Search would be written against a stand-in and rewritten once the real table arrived (decision 62) |
+| Development database | Postgres 18 + PostGIS installed on the development machine (Ronny's choice) | Postgres in the account's home folder; PGlite saved to disk; a CI run | PGlite is untested at the full card file's size, and a CI run costs Actions minutes (decision 76) |
 
 ## 8. Decision log
 
@@ -196,7 +207,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 16 | Oct 27, 2026 | TypeScript 6.0.x until typescript-eslint supports TS 7 | Accepted |
 | 17 | Oct 27, 2026 | Drizzle 1.0 RC, pinned exactly (`1.0.0-rc.5`); move to 1.0 final when released | Accepted |
 | 18 | Oct 27, 2026 | PostgreSQL 18 + PostGIS 3.6 everywhere; server on Ubuntu 26.04 LTS | Accepted |
-| 19 | Oct 27, 2026 | Database tests run locally on PGlite; CI runs them against real Postgres + PostGIS and is the source of truth | Accepted |
+| 19 | Oct 27, 2026 | Database tests run locally on PGlite; CI runs them against real Postgres + PostGIS and is the source of truth (widened Oct 29, 2026: on the development machine they may also run against its local Postgres, decision 76) | Accepted |
 | 20 | Oct 27, 2026 | Config only from environment variables, `.env.example` committed, validated when first used | Accepted |
 | 21 | Oct 27, 2026 | CI: one workflow and one job with cost guardrails, required on `main`, Actions budget $0 with stop usage | Accepted |
 | 22 | Oct 27, 2026 | Dependabot security alerts and security-update PRs only; no routine version-update PRs | Accepted |
@@ -226,12 +237,34 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 | 46 | Oct 29, 2026 | After an HTTP 429, imports wait at least 30 seconds (Scryfall's lockout), or longer if `Retry-After` asks, up to 60, then retry once; a second 429 in the same run stops it until the next night | Accepted |
 | 47 | Oct 29, 2026 | A reversible card's printing takes the oracle ID its sides share; it has none only if the sides are different cards | Accepted |
 | 48 | Oct 29, 2026 | Set symbols and card symbols are shown from our own copy, downloaded from Scryfall, which asks this for set symbols; card images stay linked directly (decision 4) until the §9 question is settled. Built in M5 | Accepted |
-| 49 | Oct 29, 2026 | Printings with a content warning are loaded, so a shop's copy still matches, but screens don't show them; M5 works out how | Accepted |
+| 49 | Oct 29, 2026 | Printings with a content warning are loaded, so a shop's copy still matches, but screens don't show them; M5 works out how (narrowed Oct 29, 2026: search leaves them out entirely, and `is:contentwarning` matches nothing) | Accepted |
 | 50 | Oct 29, 2026 | Scryfall isn't asked about the line in its Terms of Service "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards": the site sells nothing to players, who pay nothing and buy at the shop; any fee is charged to shops | Accepted |
 | 51 | Oct 29, 2026 | Every page shows Wizards' Fan Content notice in its footer, from the first public screens (M5): "Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC." | Accepted |
 | 52 | Oct 29, 2026 | Lookup columns on printings, sets and card symbols are generated columns: Postgres works each one out from the stored Scryfall object with its built-in functions, so the import saves only the object and a changed formula reaches every stored row. Finishes are kept as Scryfall's JSON list. The import's shape check stays the gatekeeper and is at least as strict as the formulas (decision 39). drizzle-kit drops NOT NULL from a generated column it adds or changes, so a hand-written migration restores it, and a test fails whenever the database and the schema disagree | Accepted |
 | 53 | Oct 29, 2026 | A price file with no TCGplayer prices at all changes nothing and fails, even on the first run, when decision 45's brake has no earlier load to compare against (built in M3, PR #18; confirmed Oct 29) | Accepted |
 | 54 | Oct 29, 2026 | Every file downloaded from MTGJSON is checked against the `.sha256` checksum MTGJSON publishes beside it; a file that doesn't match is downloaded again, and if it still doesn't match the run fails, so a broken or partial download changes nothing (built in M3, PR #18; confirmed Oct 29) | Accepted |
+| 55 | Oct 28, 2026 | Search with Scryfall's search syntax must work at launch, because the site exists to replace "search Scryfall, then check each shop's website". It is its own milestone, M8 (#23), built before M5 | Accepted |
+| 56 | Oct 29, 2026 | Every search word our data can answer works at launch. Words we have no data for (`cube:`, `eur`, `tix`, `order:review`, `display:`, and `is:` words with no card field behind them) are ignored with a warning naming them, and the rest of the search runs, as on Scryfall | Accepted |
+| 57 | Oct 29, 2026 | Function tags and art tags come from Scryfall's Oracle Tags and Art Tags bulk files, loaded nightly; searching for a tag includes its child tags, as Scryfall's search does | Accepted |
+| 58 | Oct 29, 2026 | Search never calls Scryfall: every search runs against our own database (§3) | Accepted |
+| 59 | Oct 29, 2026 | Results leave out extras by default, as Scryfall's do: tokens, emblems, art-series cards, planes, schemes, vanguards, memorabilia, and playtest and holiday cards. Un-set cards are shown. A search that names them (their type, their set, `is:funny`) shows them, and `include:extras` shows everything | Accepted |
+| 60 | Oct 29, 2026 | Results show only cards in stock at a listed shop by default; the page counts the matching cards it left out and shows them on one click, each marked as not in stock | Accepted |
+| 61 | Oct 29, 2026 | M8 (search, #23) builds the search engine, tested as "search text in, cards out": typo-forgiving name matching ("did you mean"), reading a search into its parts and writing parts back out as search text (what advanced search stands on), and a command for trying searches. It builds no page: M5 builds the first page, the advanced search popup's look and boxes, and the as-you-type suggestion list | Accepted |
+| 62 | Oct 29, 2026 | The stock table is built in search, with the columns in §4, so search is written against the real table; M4 keeps the first importer, the matching rule and the report of lines that didn't match. Search reads stock through one narrow summary per printing and shop, so a later change to the table touches only that summary | Accepted |
+| 63 | Oct 29, 2026 | A bad tag is switched off by listing its Scryfall tag ID in a file in the repository, changed through a PR, as Scryfall asks of apps that use its tags; searching for a hidden tag is ignored with a warning | Accepted |
+| 64 | Oct 29, 2026 | Nicknames are defined by us. Land nicknames (`is:fetchland`, …) are lists of card names kept in the repository, first filled from Scryfall's cycle tags; the others (`is:commander`, …) are rules written from card fields. Each is checked against Scryfall's count | Accepted |
+| 65 | Oct 29, 2026 | When a search names a finish, a language or a `usd` price, a shop counts as having the card only if one of its copies fits: that finish, that language, a market price in range for that copy's finish. Without `lang:`, copies in any language count. `in:` with a language and `new:language` are ignored with a warning (they need Scryfall's all-languages file) | Accepted |
+| 66 | Oct 29, 2026 | Test stock lives only in tests and on the development machine; the live database never holds made-up stock | Accepted |
+| 67 | Oct 29, 2026 | Search is checked two ways: tests on hand-made cards for every search word, in CI; and, before the build PR is marked ready, about 100 test searches run against the full card file and compared with Scryfall's counts from the same day, each difference explained in a note in `docs/research/` | Accepted |
+| 68 | Oct 29, 2026 | Two search words of our own: `shop:` (a shop's slug or part of its name) and `shopprice` (with comparisons, and `order:shopprice`). Like decision 65's words, they must fit the same copy. `usd` stays TCGplayer's market price, as on Scryfall. A condition word waits for M4 | Accepted |
+| 69 | Oct 29, 2026 | A card's representative printing comes from its printings that match the search, narrowed to those a shop has a fitting copy of when there are any. `prefer:` picks when the search has it; otherwise the newest released printing with an ordinary frame (Scryfall's `is:default`), else the newest released; English first, unreleased previews only if nothing else matches. We don't try to match Scryfall's own pick | Accepted |
+| 70 | Oct 29, 2026 | Results are in Scryfall's default order, by name A to Z, ignoring spaces, punctuation, accents and capitals; `order:` and `direction:` change it | Accepted |
+| 71 | Oct 29, 2026 | A search may be up to 1,000 characters (Scryfall's limit); one still running after 5 seconds is stopped and the player is asked to narrow it, so one search can't slow the shared server | Accepted |
+| 72 | Oct 29, 2026 | The tag import works like the other imports: it skips files no newer than the last loaded, checks shapes, allows up to 10 odd records (decision 39), and its safety brake stops a run that would drop more than 5% of taggings | Accepted |
+| 73 | Oct 29, 2026 | The search text holds the whole search except the player's location. The sort selector and the "show cards no shop has" switch (M5) write search words into the bar (`order:`, `direction:`, and our own `include:unstocked`) and read them back, as advanced search does. Every sort the selector can offer is an `order:` word | Accepted |
+| 74 | Oct 29, 2026 | Search takes a search area (a place and a straight-line distance) beside the search text, never inside it, so a shared search never carries the player's location. With one set, only listed shops inside it count as having a card (decision 60), for `shopprice` and for the representative printing; `shop:` naming a shop outside it matches nothing, with a warning giving the shop's distance; suggestions offer only shops inside it. With none set, every listed shop counts. M5 decides how a player sets it and the default distance | Accepted |
+| 75 | Oct 29, 2026 | Milestones are named `M<n>: <short name>`, and a number, once given, never changes: new milestones take the next free number, whatever order they are built in, so a number never means two things. Search is M8 and dated events M9, though Search is built before M4. Each milestone's plan issue carries the same title, and its issues and PRs sit in a GitHub milestone of that name. The app version still goes up one step per finished milestone (decision 36), so from M8 on it no longer matches the number: M8 ships as 0.4.0 | Accepted |
+| 76 | Oct 29, 2026 | The development machine runs its own Postgres 18 + PostGIS 3.6, installed system-wide and reachable only from that machine. One database holds the full card file, prices and shops, loaded by the normal imports, for the search command and decision 67's side-by-side check. A separate database is for tests, which reset what they touch. Nothing there is backed up: it is rebuilt from the imports, and holds only development data (decision 66). Ronny chose this over Postgres in the account's home folder, PGlite saved to disk, or a CI run | Accepted |
 
 ## 9. Open questions
 
@@ -257,9 +290,10 @@ Ordered by likely impact.
 3. **Fee legality rests on our own reading.** MTGJSON's developer sees no restriction on charging shops, but says so as a non-lawyer. Any shop fee still needs a check against Wizards' Fan Content Policy and TCGplayer's terms.
 4. **4 GB may be tight** with Postgres, Next.js and imports resident. Mitigation: builds run on GitHub Actions; server resizes without a rebuild.
 5. **Dependence on Scryfall's rules.** A rule change could affect images or data use. Scryfall's Terms of Service also say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards"; we didn't ask, because the site sells nothing to players (decision 50). Mitigation: all data lives in our database; only card images are loaded live; imports check the shape of what they receive and fail loudly on a format change (decision 39).
-6. **Scryfall's Jan 1, 2027 image change.** The `small`, `large`, `border_crop` and `art_crop` JPEGs go away, `normal` becomes `jpeg`, and PNGs can no longer be hotlinked. Screens must use the WebP `thumb`, `grid` and `display` images.
-7. **MTGJSON's `csv/` folder isn't on its downloads page.** The price import depends on it (decision 43). If it moves, the job fails loudly and prices go stale until it's fixed; M7's "prices more than 3 days old" alert reports it.
-8. **Hosting and pricing figures** in this doc were checked Oct 27, 2026 and will drift.
+6. **Community tags can be wrong or vandalised.** Function tags and art tags are written by Scryfall supporters; Scryfall moderates them but promises nothing. Mitigation: a bad tag is hidden by its ID through a PR (decision 63).
+7. **Scryfall's Jan 1, 2027 image change.** The `small`, `large`, `border_crop` and `art_crop` JPEGs go away, `normal` becomes `jpeg`, and PNGs can no longer be hotlinked. Screens must use the WebP `thumb`, `grid` and `display` images.
+8. **MTGJSON's `csv/` folder isn't on its downloads page.** The price import depends on it (decision 43). If it moves, the job fails loudly and prices go stale until it's fixed; M7's "prices more than 3 days old" alert reports it.
+9. **Hosting and pricing figures** in this doc were checked Oct 27, 2026 and will drift.
 
 ## 11. Cost and scale-up path
 
@@ -290,5 +324,5 @@ Terms are defined in [`GLOSSARY.md`](../GLOSSARY.md) at the repository root.
 
 - [Vultr pricing](https://www.vultr.com/pricing/)
 - [Vercel pricing](https://vercel.com/pricing) · [Vercel fair use](https://vercel.com/docs/limits/fair-use-guidelines)
-- [Scryfall API rules](https://scryfall.com/docs/api) · [Scryfall bulk data](https://api.scryfall.com/bulk-data) · research notes in [`research/scryfall-card-data.md`](research/scryfall-card-data.md)
+- [Scryfall API rules](https://scryfall.com/docs/api) · [Scryfall bulk data](https://api.scryfall.com/bulk-data) · research notes in [`research/scryfall-card-data.md`](research/scryfall-card-data.md) and [`research/scryfall-search.md`](research/scryfall-search.md)
 - [MTGJSON](https://mtgjson.com) · [MTGJSON brand assets](https://mtgjson.com/brand-assets/) · research notes in [`research/mtgjson-prices.md`](research/mtgjson-prices.md)

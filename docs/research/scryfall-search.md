@@ -1,0 +1,635 @@
+# Scryfall search syntax: research for search (issue #23)
+
+Checked on 2026-10-29 (about 05:25–06:00 UTC) against the live Scryfall pages (the [syntax guide][syn], [advanced search][adv], [regular expressions][rx], [Tagger tags][tt], the API docs for [cards][cards], [search][search], [tags][tags] and [bulk data][bulk], the [blog][b-api] and the FAQ), 42 requests to the [search API][api-q], and Scryfall's bulk files of 2026-10-28 from the [bulk-data list][bulk-api]: [Default Cards][f-dc] (`default-cards-20261028210600`), [Oracle Cards][f-oc] (`…20261028210203`), [Oracle Tags][f-ot] (`…20261028210039`) and [Art Tags][f-at] (`…20261028210121`). Older versions of Scryfall's pages come from the Wayback Machine. Context7's copy of the API docs (crawled about 2026-10-09) agreed with the live pages; the syntax guide did not come up in it, so it was read live. Figures marked "measured" come from those requests (all listed in §7) or from counting the files that day. Nothing here is a decision.
+
+Terms follow the [glossary][gloss]: a **search word** is one part of the syntax (`t:creature`); a **function tag** is what Scryfall calls an Oracle tag; a **nickname** is an `is:` word for a group Scryfall doesn't define publicly.
+
+## Summary for Ronny
+
+Scryfall's search language is a set of short search words, such as `t:creature` (card type), `o:dies` (rules text) or `id<=bg` (fits a black-green Commander deck). Players combine them with spaces, "or", brackets and minus signs. Almost every search word reads a detail that is already in the card file we load each night.
+
+The facts that matter most:
+
+1. **Nearly all of the search language works from data we already have.** Colours, types, rules text, costs, power, rarity, sets, formats, artists, frames, prices and dates are all in Scryfall's card file. A few search words need something else: Scryfall's set list (which we also load), its tag files, or lists only Scryfall keeps (cube lists, some nicknames).
+2. **Criterion C is answered with community tags, and Scryfall now publishes them.** Scryfall's tool for "rewarded when creatures die or are sacrificed" is its function tags, such as `otag:death-trigger` and `otag:sacrifice-matters`. Since about June 2026 Scryfall has offered them as two daily downloads (function tags 6 MB, art tags 13 MB). Using the download, I got the same answers as Scryfall's own search: 136 of 136 cards for "sacrifice matters", and 33 of 33 black-green "Blood Artist"-style cards.
+3. **The tags are written by paying Scryfall supporters, not by Scryfall staff.** Scryfall checks them but says it can't promise they are free of mistakes or abuse. It asks apps to track tags by their ID (names change) and to be able to hide a bad tag quickly. There is no separate licence: Scryfall's normal data rules apply (free to use, no paywall, and the app must add something of its own).
+4. **A and B are plain card facts.** "Fits black-green" is `id<=bg`: 13,375 cards. "Pest creatures" is `t:pest`: 8 cards today, all black, green or both. Scryfall's `t:pest` doesn't count Changelings (which are every creature type in the game), and Pest tokens show up only when asked for. One card is A, B and C at once: Gorma, the Gullet.
+5. **Scryfall's defaults hide some things.** It shows one result per card, sorted by name. It hides tokens, art cards, planes, schemes, and playtest and holiday joke cards unless asked. It shows Un-set joke cards and online-only cards. Which printing's picture stands for a card is Scryfall's own choice, and it isn't documented.
+
+Surprises: the tag downloads appeared quietly in mid-2026, with no blog post. Scryfall's tag search automatically includes "child" tags (narrower tags filed under a broader one), which the download leaves for us to do. The `~` sign ("this card's name") also matches "this creature", "this land" and short names such as "Boseiju". A plain word such as `bolt` finds it inside longer names (Boltwing Marauder) and ignores accents and hyphens. Scryfall says it is built on PostgreSQL, the database we use, and its pattern matching behaves like PostgreSQL's. `is:fetchland` means exactly 10 classic lands, while the community "fetchland" tag has 56 cards. And `!"Lightning Bolt"` (exact name) returns two cards, because a 2026 card has a half called Lightning Bolt.
+
+## 1. Search words and operators
+
+Scryfall documents its search words on the [syntax guide][syn] and in the [advanced search form][adv]. The tables give each word's aliases, accepted values, the comparisons it takes and what it matches. "Comparisons" means `=`, `!=`, `<`, `<=`, `>` and `>=`; `:` is the plain form. Where the guide shows only `:`, no other comparison is documented. `is:`, `not:` and `has:` words are listed in §4; the data each word reads is in §6.
+
+### 1.1 Colours and colour identity ([guide][syn-colors])
+
+| Search word (aliases) | Values | Operators | Matches |
+|---|---|---|---|
+| `c:` (`color:`; `colors` in Scryfall's own examples [b-colors]) | letters `w u b r g`; names (`blue`); `c`/`colorless`; `m`/`multicolor`; every guild, shard, college and wedge name (`azorius`, `bant`, `quandrix`, `abzan`); four-colour names `chaos aggression altruism growth artifice`; a number of colours (`c=2`) | `:` and all comparisons | The card's colours. `c:rg` means at least red and green: `:` acts as `>=` [b-2018] |
+| `id:` (`identity:`) | same as `c:` | `:` and all comparisons | Colour identity. `id:` acts as `<=` ("fits a deck of these colours") [b-2018]; measured: `id:bg` and `id<=bg` both 13,375 (q28, q29) |
+| `has:indicator` | — | — | Cards with a colour indicator |
+
+### 1.2 Mana ([guide][syn-mana])
+
+| Search word (aliases) | Values | Operators | Matches |
+|---|---|---|---|
+| `m:` (`mana:`) | card symbols as in the Comprehensive Rules (`{G}`); shorthand `2WW` for unsplit symbols; split symbols must be braced (`{2/G}`, `{R/P}`) | `:` and comparisons: "greater" means all the same symbols and more, "less" a subset | Symbols in the mana cost |
+| `mv` (`manavalue`; `cmc` in a Scryfall example [b-2018]) | number, `even`, `odd` | all comparisons; `:even`, `:odd` | Mana value |
+| `devotion:` | single-colour or hybrid symbols, e.g. `{u/b}{u/b}{u/b}` | `:` and comparisons | Permanents giving that much devotion |
+| `produces:` | colour letters, e.g. `wu` | `:`, `=` (example `produces=wu`) | Mana the card can produce |
+
+`is:hybrid` and `is:phyrexian` find hybrid and Phyrexian symbols (§4).
+
+### 1.3 Types, rules text and keyword abilities ([types][syn-types], [text][syn-oracle])
+
+| Search word (aliases) | Values | Operators | Matches |
+|---|---|---|---|
+| `t:` (`type:`) | any supertype, card type or subtype; partial words allowed (`t:legend`); a regex | `:` | The type line |
+| `o:` (`oracle:`) | words, `"quoted phrases"`, `~`, a regex | `:` | Current Oracle text, without reminder text |
+| `fo:` (`fulloracle:`) | as `o:` | `:` | Oracle text including reminder text |
+| `kw:` (`keyword:`) | a keyword ability, e.g. `flying` | `:` | Cards with that keyword ability |
+
+### 1.4 Power, toughness, loyalty and defense ([guide][syn-stats])
+
+| Search word (aliases) | Values | Operators | Matches |
+|---|---|---|---|
+| `pow` (`power`), `tou` (`toughness`), `pt` (`powtou`, total), `loy` (`loyalty`) | a number, or another of these stats (`pow>tou`) | all comparisons | Power, toughness, their total, starting loyalty |
+| `def` (defense) | — | — | Not on the guide or the form. Measured: `t:battle def>=5` matched nothing (q41, q42), so `def` was not simply dropped (that would have left every battle matching), although 17 battles have a defense of 5 or more on their front face (measured, Oracle Cards). See "Not verified" |
+
+### 1.5 Rarity ([guide][syn-rarity])
+
+| Search word (aliases) | Values | Operators | Matches |
+|---|---|---|---|
+| `r:` (`rarity:`) | `common uncommon rare special mythic bonus` (the guide's example `r>=r` uses the letter) | `:`, `<`, `>=` and the other comparisons | Print rarity |
+| `new:rarity` | — | — | Reprints at a new rarity for the first time |
+| `in:` + rarity | `in:rare` | — | Cards ever printed at that rarity |
+
+### 1.6 Sets, blocks, set groups, set types and collector numbers ([guide][syn-sets])
+
+| Search word (aliases) | Values | Operators | Matches |
+|---|---|---|---|
+| `s:` (`e:`, `set:`, `edition:`) | set code | `:` | Printings in that set |
+| `cn:` (`number:`) | collector number | `:` and ranges (`cn>50`) | Collector number |
+| `b:` (`block:`) | code of any set in the block (`b:wwk`) | `:` | Printings in that block |
+| `g:` (`group:`) | set code | `:` | The set, its parent, siblings and children: `g:ecc` gives `ecl`, `tecl`, `aecl`, `tecc` and `ecc` |
+| `in:` | set code, set type, game, language, rarity | `:`; `-in:` | Cards that ever had a printing there ("passed through") |
+| `st:` | `core expansion draftinnovation masters funny commander duel_deck from_the_vault spellbook premium_deck alchemy archenemy masterpiece memorabilia planechase promo starter token treasure_chest vanguard` | `:` | Set type of the printing. Scryfall's set-type list also has `eternal`, `arsenal`, `box` and `minigame` [sets] |
+
+Where a printing was sold (`is:booster`, `is:prerelease`, …) is in §4.
+
+### 1.7 Cubes, formats and Commander ([cubes][syn-cubes], [legality][syn-legal])
+
+| Search word (aliases) | Values | Operators | Matches |
+|---|---|---|---|
+| `cube:` | `arena grixis legacy chuck twisted april protour uncommon modern amaz tinkerer livethedream chromatic vintage apcube` | `:` | Cards on that cube list |
+| `f:` (`format:`) | `standard future historic timeless gladiator pioneer modern legacy pauper vintage penny commander oathbreaker standardbrawl brawl competitivebrawl alchemy paupercommander duel oldschool premodern predh tlr`; 2017 shortcuts such as `f:edh`, `f:c`, `f:dc`, `f:pd`, `f:s`, `f:m`, `f:l`, `f:v`, `f:1`, `f:t2` [b-formats] | `:` | Legal in the format |
+| `banned:`, `restricted:` | a format | `:` | Banned or restricted there |
+| `edhrec` (`edhrecrank`) | a rank | all comparisons | EDHREC rank: 1 is most popular; basic lands are not ranked |
+
+Commander roles (`is:commander`, `is:brawler`, …), `is:gamechanger` and `is:reserved` are in §4.
+
+### 1.8 Prices ([guide][syn-prices])
+
+| Search word | Values | Operators | Matches |
+|---|---|---|---|
+| `usd`, `eur`, `tix` | a decimal number | all comparisons | Printings within a price range. Search uses "the lowest price we know about for a card in that currency"; for USD that is TCGplayer's market price [faq-prices]. Measured: price words filter printings (q21, q22), and a foil-only printing with no nonfoil price matched `usd>0` (q36) |
+| `cheapest:` | `usd eur tix` | `:` | The cheapest printing of each card |
+
+### 1.9 Artist, flavour text and watermark ([guide][syn-flavor])
+
+| Search word (aliases) | Values | Operators | Matches |
+|---|---|---|---|
+| `a:` (`artist:`) | words, quotes | `:` | Illustrator. No regex (measured, q18) |
+| `artists` | a number | comparisons (`artists>1`) | Cards with several artists |
+| `ft:` (`flavor:`) | words, quotes, a regex | `:` | Flavour text |
+| `wm:` (`watermark:`) | a watermark name (`orzhov`) | `:` | Watermark; `has:watermark` matches any |
+| `new:art`, `new:artist`, `new:flavor` | — | — | Printings with new art, by a new artist, or with new flavour text |
+| `illustrations` | a number | comparisons (`illustrations>1`) | Number of different illustrations |
+
+### 1.10 Border, frame, stamp and finish ([guide][syn-frame])
+
+| Search word | Values | Operators | Matches |
+|---|---|---|---|
+| `border:` | `black white silver borderless` (the data also has `gold` and `yellow`) | `:` | Border colour |
+| `frame:` | `1993 1997 2003 2015 future` and frame effects (`legendary colorshifted tombstone enchantment` …; the full list is in [frames]) | `:` | Frame edition or frame effect |
+| `new:frame` | — | — | First printing in that frame |
+| `stamp:` | `oval acorn triangle arena` (the card docs add `circle` and `heart` [cards]) | `:` | Security stamp |
+
+`is:full`, `is:foil`, `is:nonfoil`, `is:etched`, `is:glossy`, `is:hires`, `is:universesbeyond`, `is:default`, `is:atypical`, `is:new` and `is:old` are in §4.
+
+### 1.11 Games, dates, reprints and languages ([games][syn-promos], [year][syn-year], [reprints][syn-reprints], [languages][syn-lang])
+
+| Search word (aliases) | Values | Operators | Matches |
+|---|---|---|---|
+| `game:` | `paper mtgo arena` | `:` | The printing exists in that game |
+| `in:` + game | `in:paper` | `:`; `-in:mtgo` | The card exists in that game in any printing |
+| `year` | a year | all comparisons | Release year |
+| `date` | `yyyy-mm-dd`, a set code (that set's release date), `now`, `today` | all comparisons | Release date |
+| `prints`, `sets`, `paperprints`, `papersets` | a number | comparisons | Number of printings, or of distinct sets, optionally paper only |
+| `lang:` (`language:`) | a code or name (`lang:japanese`); `any` | `:` | Printings in that language. The form lists 21 languages, Phyrexian, Quenya, Dwarvish and Klingon among them [adv] |
+| `new:language` | — | — | First printing in each language |
+| `in:` + language | `in:ru` | — | Ever printed in that language |
+
+`is:reprint`, `not:reprint`, `is:unique`, `is:digital`, `is:promo` and the like are in §4.
+
+### 1.12 Tags ([guide][syn-tagger])
+
+| Search word (aliases) | Values | Operators | Matches |
+|---|---|---|---|
+| `art:` (`atag:`, `arttag:`) | an art tag | `:` | Something in the illustration (`art:squirrel`) |
+| `function:` (`otag:`, `oracletag:`) | a function tag | `:` | What the card does (`function:removal`) |
+
+§5 covers tags in full.
+
+### 1.13 Display, sort and uniqueness ([guide][syn-display])
+
+| Search word (aliases) | Values | Matches |
+|---|---|---|
+| `unique:` | `cards` (default), `prints` (formerly `++`), `art` (also `@@`) | How duplicate printings fold into one result |
+| `display:` | `grid checklist full text` | Website layout only |
+| `order:` (`sort:` in the guide's example `sort:edhrec`) | `artist cmc power toughness set name usd tix eur rarity color released spoiled edhrec penny review imageupdated` | Sort. The API's `order` parameter lists the same values except `spoiled` and `imageupdated` [search] |
+| `direction:` | `asc desc` | Sort direction. `dir` is the API parameter (`auto` by default) [search]; `dir:` as a search word was not verified |
+| `prefer:` | `oldest newest usd-low usd-high` (and `eur`, `tix` versions) `promo default atypical universesbeyond`/`ub` `notuniversesbeyond`/`notub`; the blog adds `nondefault` and aliases [b-default]; the form's values are `best` (its default), `usdlow`, `usdhigh` and so on [adv] | Which printing stands for each card. Only one `prefer:` per search, and it can't be the only term [b-default] |
+| `include:extras` | — | Shows every card, extras included. The only search word that can't be negated [syn-neg] |
+
+### 1.14 Used by Scryfall but not on the guide
+
+- `oracleid:` with an oracle ID, in a 2025 blog link [b-omen].
+- `cmc:3` [b-2018] and `colors=4` [b-colors] as aliases of `mv` and `c`.
+- `is:` words from blog posts and FAQs: `nondefault`, `oddframe`, `playtest`, `surgefoil`, `galaxyfoil`, `fracturefoil`, `stamped`, `showcase`, `extendedart`, `fullart`, `futureshifted`, `timeshifted` [b-default]; `multiverseid` (also as `has:`) [b-dft]; `extra` [b-review]; `conjureonly`, `memorabilia` [faq-index].
+
+### 1.15 The advanced search form
+
+The form at [/advanced][adv] has: card name; rules text (with a card-symbol picker; "Word order doesn't matter"); type line (each type toggles between IS and NOT, plus "Allow partial type matches"); colours with "Exactly", "Including" (all the chosen colours, with or without others) or "At most" (some or all of them, plus colourless); commander colours ("only cards that fit in your deck"); mana cost ("this exact mana cost"); stats (mana value, power, toughness or loyalty with any of the six comparisons; "Cards without stats will not be returned"); games; formats as legal, restricted or banned; sets and "block or group" (43 entries); rarity (common, uncommon, rare, mythic); 110 "criteria" (the `is:` words in §4, plus "Allow partial criteria matches"); prices in USD, EUR or TIX with `<`, `>`, `<=` or `>=`; artist; flavour text; "Lore Finder" ("search each part of the card for that word"); language; and display, order and prefer menus with "Show all card prints" and "Include extra cards (tokens, planes, schemes, etc)". The form posts to Scryfall's server; the exact syntax each field writes was not checked.
+
+## 2. The grammar
+
+**Combining terms.**
+
+- Terms separated by spaces must all match; `or`/`OR` between terms gives alternatives; parentheses group terms [syn-or], [syn-nest].
+- Measured: "and" binds tighter than "or". `t:goblin or t:elf c:r` returned 600 cards, the same as `t:goblin or (t:elf c:r)` (600) and not `(t:goblin or t:elf) c:r` (534) (q09–q11).
+- A `-` in front negates any search word except `include:`; `not:x` is `-is:x` and `-not:x` is `is:x`; bare name words can be negated too (`-fire`) [syn-neg].
+- Unknown search words are dropped with a warning and the rest runs. Measured: `t:pest foo:bar` gave the 8 Pests plus the warning "Invalid expression “foo:bar” was ignored. Unknown keyword “foo”." (q17). When every term is dropped the API answers HTTP 400, "All of your terms were ignored" (q18). A search that matches nothing answers HTTP 404 with no warnings, so a dropped term can't be seen then (q14, q41).
+- The query may be up to 1,000 Unicode characters; results come 175 to a page [search].
+
+**Names and quotes.**
+
+- Bare words search card names [syn-neg]. Measured: they match inside names, not only whole words. `bolt` returned 41 cards, Boltwing Marauder, Firebolt and Thunderbolt among them (q06). Hyphens and accents are ignored: `limdul` and `lim-dul` each returned the 8 "Lim-Dûl" cards (q07, q08).
+- Quotes `" "` hold text with spaces or punctuation [syn-oracle], [syn-flavor].
+- `!` before a word or quoted phrase finds that exact name, still case-insensitive [syn-exact]. It matches a face's name too. Measured: `!"Lightning Bolt"` returned 2 cards, Lightning Bolt and *Emeritus of Conflict // Lightning Bolt*, a Secrets of Strixhaven card (2026) whose "prepared spell" half is called Lightning Bolt (q19).
+- Case: exact names and regexes are case-insensitive [syn-exact], [rx-flavor]. The guide says nothing about other words.
+
+**Regular expressions** ([guide][syn-regex], [regex page][rx]).
+
+- `/…/` works with `t:`/`type:`, `o:`/`oracle:`, `ft:`/`flavor:` and `name:`. Measured: other words reject it, e.g. `a:/^john avon$/` gave "Unknown regular expression keyword “a”" (q18). `fo:` is not listed and was not tested.
+- Flavour, as documented [rx-flavor]: "most POSIX regular expression constructs"; case-insensitive; "newline-sensitive" (`.` doesn't match a newline, and `^`/`$` match the start and end of each paragraph of Oracle text); whitespace counts ("tight mode"); `/` must be written `\/`; Unicode-aware; no back-references; no flags (`/tap/gi` fails); match only, no captures; `\n` is the only newline in the data. Supported: `.`, `[…]`, `[^…]`, ranges, groups, alternation, escaped literals; `*`, `+`, `?`, `{M}`, `{M,}`, `{M,N}` and their non-greedy forms; `^`, `$`, `\b`; lookahead and lookbehind, positive and negative; `\n`, `\s`, `\d`, `\w`, `\uHHHH`.
+- Scryfall's own shorthands [rx-ext]: `~` (the card's name, or "this spell"), `\sm` any mana symbol, `\sc` any coloured mana symbol, `\ss` any card symbol, `\smr` a repeated mana symbol (`{G}{G}`), `\smh` a hybrid symbol, `\smp` a Phyrexian symbol, `\spt` an X/X, `\spp` a +X/+X, `\smm` a −X/−X.
+- Which engine: Scryfall says it is built with Ruby on Rails and PostgreSQL [faq-built]. "Newline-sensitive" and "tight" are PostgreSQL's names for these regex modes [pg-meta], [pg-rules]. PostgreSQL's own word-boundary escape `\y` works on Scryfall. Measured: `o:/\ytrample\y/` returned 1,679 cards, the same as `o:/\btrample\b/` (q34, q35), and `o:/\yample\y/` returned 0 (q40), although "ample" occurs inside the text of 1,755 cards (trample, example) and never as a word (measured, Oracle Cards). In PostgreSQL, `\b` means backspace [pg-esc], so if Scryfall does use PostgreSQL's engine it must rewrite `\b` before running the pattern. All this points to PostgreSQL's regex engine, but Scryfall doesn't say so.
+
+**The `~` placeholder.**
+
+- Documented: it stands for the card's name in rules text [syn-oracle]; in regexes it is "an automatic alias for the current card name or 'this spell' if the card mentions itself" [rx-ext].
+- Measured: `o:"~ enters tapped"` returned 763 cards (q16). Of the first 175, 167 say "This land (creature, …) enters tapped", 4 use their full name (Barad-dûr, Bloodsprout Talisman, Captivating Crossroads, Diminished Returner) and 4 use the part of their name before the comma (Alirios, Arixmethes, Boseiju, Ebondeath). A short name without a comma is not matched: `!"Edgar Markov" o:"whenever ~ attacks"` returned 0, although the card says "Whenever Edgar attacks" (q39).
+- Why it matters: since February 2025 about 12,000 cards say "this creature" (or "this artifact", "this land", …) instead of their name, and hundreds of legends use short names [b-dft].
+
+**Escaping.** Inside a regex, `/` is written `\/` [syn-regex]. The guide doesn't say how to put a `"` inside a quoted phrase.
+
+**Multi-face cards** (all measured):
+
+| Search | Cards | What it shows |
+|---|---|---|
+| `!"Westvale Abbey" t:/land.*creature/` | 1 (q12) | `t:` matches the whole type line "Land // Legendary Creature — Demon", across both faces |
+| `!"Westvale Abbey" pow=9` | 1 (q13) | Power is read from the back face too |
+| `!"Westvale Abbey" -t:creature` | 0 (q14) | A negated word rejects the card if any face matches |
+| `!"Ulvenwald Captive" c:c` | 1 (q15) | Colour matches either face (green front, colourless back) |
+| `!"Westvale Abbey" o:/token(.\|\n)*indestructible/` | 0 (q38) | Rules text is searched one face at a time; a pattern can't run from one face into the other |
+| `!"Fire // Ice" mv=2` | 0 (q37) | Mana value is the whole card's (4 for this split card), not each half's |
+| `!"Lightning Bolt"` | 2 (q19) | An exact name matches one face's name |
+
+## 3. Defaults
+
+**Left out unless asked.**
+
+- Extras. The guide: vanguards, planes, schemes, phenomena and cards from "memorabilia" sets are hidden "by default"; naming their type (`t:`) or their set shows them, and `include:extras` shows "absolutely every card" [syn-extras]. The API: `include_extras` covers "extra cards (tokens, planes, etc)" and is off by default [search]. The FAQ: oversized and joke cards are "on the site, but hidden from search results by default" [faq-hidden]. Measured: `t:pest` gave 8 cards (q17, where an extra unknown word was dropped), `t:pest include:extras` gave 11, adding two Pest tokens and the playtest card Bin Chicken (q26), and `t:pest t:token` gave the 2 tokens (q27). Naming the type is enough to show tokens.
+- Joke ("funny") cards: only some are hidden. The guide says Un-cards, holiday cards and other funny cards "are findable with `is:funny` or mentioning their set" [syn-extras]; the FAQ says the same for holiday cards [faq-hidden]. Measured: `t:creature mv=3` gave 4,751 cards and `t:creature mv=3 -is:funny` gave 4,680, so 71 funny cards are in the default results (q23, q24). `t:creature mv=3 is:funny` gave 171 (q33), so 100 more are hidden. By set, the 171 are: Unknown Event playtest cards 74, Unstable 20, Unhinged 18, Unsanctioned 13, Mystery Booster 2 playtest cards 13, Unfinity 10, Mystery Booster playtest cards 2021 8, Unglued 7, Secret Lair 2, Ponies: The Galloping 1, Heroes of the Realm 3, a MagicFest 2026 playtest promo 1, Happy Holidays 1. The Un-sets plus Secret Lair and Ponies add up to exactly 71; two of them (Alexander Clamilton, Angelic Harold) are on the default first page; and Bin Chicken, a playtest card, is hidden (q01 against q26). So Un-set cards show by default, while playtest, holiday and Heroes of the Realm cards don't (inferred from these counts; see "Not verified").
+- Online-only cards are shown: `-is:digital` removed 117 cards from `t:creature mv=3` (q25).
+- Other languages: hidden unless `lang:` or the API's `include_multilingual` asks for them [search], [syn-lang].
+- Rare variants such as the "Hairy Runesword": hidden unless the API's `include_variations` is on [search].
+- The website does more than the API [search-lux]. When nothing matches it retries with `include:extras` and then `lang:any`; a search for only a set opens that set's page (with `unique:prints`); it suggests wider searches (with `o:changeling` or `unique:prints`, for example); with price words it may "swizzle" results to the cheapest printings; and it helps with spelling. The API does none of this.
+
+**One result per card or per printing.** One per card: `unique=cards` is the default and "removes duplicate gameplay objects (cards that share a name and have the same functionality)"; `prints` returns every printing and `art` one per artwork [search]. Measured: `!"Lightning Bolt"` gave 2 cards, and 71 printings with `unique:prints` (q19, q20).
+
+**Which printing stands for a card.**
+
+- Not documented. The form's "Prefer" menu defaults to `best`, labelled "Prefer No Preference" [adv]; `prefer:` changes it [syn-display].
+- Measured: across 930 results from 10 of the searches, 850 (91%) showed the same printing as the Oracle Cards file, whose printings are "an attempt to return the most up-to-date recognizable version of the card" [bulk]. Examples that differ: Abrupt Decay shown from RTR (Oracle Cards: MM3), Abzan Charm from KTK (Oracle Cards: DMC). Lightning Bolt was MSC 806 (2026) in both.
+- When a word filters printings, the printing shown is one that matched. Measured: `!"Lightning Bolt" usd>100` showed the Beta printing ($349.64), and `usd<1` showed MSC 806 ($0.82) (q21, q22). A 2017 post says price sorts on the website show the cheapest printings unless the search filters on printing details [b-cheapest].
+
+**Default sort.** By name, A to Z, with direction `auto` [search]. Measured: the name order ignores spaces, punctuation, accents and case, so "Agents of HYDRA" comes before "Agent Venom", which comes before "A Good Day to Die" (q02). All 34 result pages saved here (3,140 cards) are in that order.
+
+## 4. Nicknames: every `is:`, `not:` and `has:` word
+
+Scryfall has no single list of these words. The tables join the guide [syn], the advanced form's 110 "criteria", each with a one-line description [adv], and words Scryfall uses in blog posts and FAQs. `is:` and `has:` are interchangeable (measured: `is:watermark` and `has:watermark` both gave 4,701, q31, q32), and `not:x` is `-is:x` [syn-neg]. "Documented" below means a sentence on the guide or a one-line description in the form; none comes with an exact rule. The last column says whether the card object has what's needed ([cards]; value counts measured in Default Cards).
+
+**Card layout and faces**
+
+| Words (aliases) | What Scryfall says | From card fields? |
+|---|---|---|
+| `split`, `flip`, `transform` (`tdfc`), `meld`, `leveler`, `mdfc` (`modaldfc`), `dfc`, `doublesided`, `adventure`, `class`, `prepare`, `augmentation` (blog: `augment`), `reversible`, `token`, `artseries`, `planar` | Documented [syn-faces], [adv], [layouts], [reqfmt] | Yes: `layout` and `card_faces` |
+| `meldpart`, `meldresult` | Documented [syn-faces] | Yes: `all_parts[].component` |
+
+**Rules ideas**
+
+| Words (aliases) | What Scryfall says | From card fields? |
+|---|---|---|
+| `spell`, `permanent`, `historic`, `party` ("Clerics, Rogues, Warriors, or Wizards"), `outlaw` ("Assassins, Mercenaries, Pirates, Rogues, or Warlocks"), `bear` ("2/2/2"), `vanilla`, `frenchvanilla`, `modal`, `etb` ("an ETB effect"), `manland` (form: "Creature Land"), `companion` | One-liners [syn-spells], [adv] | Mostly: `type_line`, `oracle_text`, `keywords`, `power`, `toughness`, `cmc`. The exact tests (for `modal`, `etb`, `manland` or `frenchvanilla`, say) aren't published |
+| `hybrid` (form: `splitmana`), `phyrexian` (form: `phyrexia`) | Documented [syn-mana] | Yes: symbols in `mana_cost` |
+
+**Commander**
+
+| Words (aliases) | What Scryfall says | From card fields? |
+|---|---|---|
+| `commander`, `brawler` (form: `brawlcommander`), `duelcommander`, `oathbreaker`, `partner` (form: "Paired Commander", "multi-commander mechanics") | "can be your commander" and so on [syn-legal], [adv] | Partly: `type_line`, `oracle_text`, `keywords`, `legalities`; the rules aren't published |
+| `gamechanger` | "on the Commander Game Changer list" [adv] | Yes: `game_changer` (true on 512 printings) |
+| `reserved` | Reserved List [syn-legal] | Yes: `reserved` |
+
+**How a printing was sold, and what it is**
+
+| Words (aliases) | What Scryfall says | From card fields? |
+|---|---|---|
+| `booster` | "included in the standard contents of draft boosters" [adv] | Yes: `booster` |
+| `prerelease`, `release`, `buyabox`, `giftbox`, `gameday`, `fnm`, `judge_gift`, `league`, `arena_league`, `player_rewards`, `media_insert`, `instore`, `convention`, `set_promo`, `intro_pack` (`intropack`), `planeswalker_deck` (`planeswalkerdeck`, `pwdeck`), `starterdeck`, `startercollection`, `beginnerbox`, `datestamped`, `stamped`, `playtest` | Documented as kinds of promo [syn-sets], [adv], [b-default] | Yes: `promo_types` (measured values include `prerelease`, `release`, `buyabox`, `giftbox`, `gameday`, `fnm`, `judgegift`, `league`, `arenaleague`, `playerrewards`, `mediainsert`, `instore`, `convention`, `setpromo`, `intropack`, `planeswalkerdeck`, `starterdeck`, `startercollection`, `beginnerbox`, `datestamped`, `stamped`, `playtest`); the spellings differ from the search words |
+| `promo` | promotional prints | Yes: `promo` |
+| `spotlight` (form: `story`) | Story Spotlight | Yes: `story_spotlight` |
+| `scryfallpreview` | cards "Scryfall has had the honor of previewing" [syn-promos] | Partly: `preview.source`; rule not published |
+| `digital`, `alchemy`, `online` (old blog) | digital-only prints; made for Alchemy [syn-promos] | Yes: `digital`; Alchemy also from `set_type` `alchemy` |
+| `universesbeyond` (form also `notuniversesbeyond`) | Universes Beyond prints [syn-frame], [adv] | Yes: `promo_types` contains `universesbeyond` (12,320 printings) |
+| `ff` | "from Final Fantasy" [adv] | Partly: set codes and `promo_types` (`ffi` … `ffxvi`); rule not published |
+| `masterpiece` | Masterpiece Series [syn-short] | Yes: `set_type` `masterpiece` |
+| `funny` | Un-cards, holiday cards and other funny cards [syn-extras] | Partly: mostly `set_type` `funny`, but playtest cards from other set types match too (measured: Mystery Booster 2 and MagicFest 2026 cards in q33) |
+| `extra` | "Scryfall 'extras'" [adv], [b-review] | Partly: `layout`, `set_type`; rule not published |
+| `memorabilia`, `conjureonly` | used in an FAQ [faq-index] | `memorabilia`: `set_type`; `conjureonly`: no field |
+
+**Finish, frame and picture**
+
+| Words (aliases) | What Scryfall says | From card fields? |
+|---|---|---|
+| `foil`, `nonfoil`, `etched` (form: `etch`), `glossy` | finishes [syn-frame] | Yes: `finishes`; glossy only as `promo_types` `glossy` (7 printings) |
+| `full` (`fullart`), `hires` (`highres`), `textless`, `oversized`, `variation`, `contentwarning` | Documented [syn-frame], [adv] | Yes: `full_art`, `highres_image`, `textless`, `oversized`, `variation`, `content_warning` |
+| `new` (2015 frame), `old` (1993 and 1997), `modern` (2003), `future` | Documented [syn-frame], [adv] | Yes: `frame` |
+| `colorshifted`, `tombstone`, `showcase`, `extended` (`extendedart`), `inverted`, `futureshifted`, `timeshifted` | Documented [adv], [b-default] | Yes: `frame_effects` (values in [frames]) |
+| `borderless` | Documented [adv] | Yes: `border_color` |
+| `default` (`typical`, `normal`, `traditional`, `baseline`); `atypical` (`nondefault`, `abnormal`, `nontraditional`) | Criteria published: traditional frame, nonfoil or traditional foil, black, white or silver border, no special frame treatment, not borderless, extended, full art or textless, and "not a handful of other things we don't have a word for" [b-default] | Partly: `frame`, `finishes`, `border_color`, `frame_effects`, `full_art`, `textless`, `promo_types`; the leftover list (`is:oddframe`) isn't published |
+| `surgefoil`, `galaxyfoil`, `fracturefoil`, `oddframe` | used in [b-default] | The foils: `promo_types`; `oddframe`: not published |
+| `translucent` | "a translucent card frame" [adv] | Not published (no matching frame effect in the data) |
+| `fbb`, `fwb` | foreign black or white border [adv] | Partly: `border_color`, `lang`, set; rule not published |
+
+**History of a card's printings**
+
+| Words (aliases) | What Scryfall says | From card fields? |
+|---|---|---|
+| `reprint` | reprints; `not:reprint` = new in its set [syn-reprints] | Yes: `reprint` |
+| `unique` (form: `onlyprint`), `firstprint` | printed exactly once; the first printing [adv] | Computed across all printings |
+| `englishart`, `paperart` | art that has been printed in English, or in paper [adv] | Computed across printings; English needs the All Cards file |
+| `spikey` | "cards that have ever been banned or restricted" [adv] | No: the card object has only today's `legalities` |
+
+**Fields that are present ("has" words)**
+
+| Words | What Scryfall says | From card fields? |
+|---|---|---|
+| `indicator` (form: `ci`), `watermark`, `multiverseid` (form: `multiverse`), `arenaid`, `mtgoid`, `tcgplayer`, `cardmarket`, `resource`, `illustration`, `artist`, `flavor` (flavour text), `flavorname`, `localizedname`, `printedtext`, `related`, `back` ("non-standard backs"), `lights` (attraction lights), `stamp` | "the cards have …" [adv], [syn-colors], [syn-flavor] | Yes: `color_indicator`, `watermark`, `multiverse_ids`, `arena_id`, `mtgo_id`, `tcgplayer_id`, `cardmarket_id`, `resource_id`, `illustration_id`, `artist`, `flavor_text`, `flavor_name`, `printed_name`, `printed_text`, `all_parts`, `card_back_id`, `attraction_lights`, `security_stamp` |
+
+**No data in the card object**
+
+| Words | What Scryfall says | From card fields? |
+|---|---|---|
+| `artistmisprint`, `invitational`, `covered`, `worthy`, `spellbook` | "a misprinted artist", "Invitational cards", "the cards are covered", "the creatures are considered worthy", "the cards have spellbooks" [adv] | No field found |
+| `newinpauper`, `rebalanced` | On the guide in January 2026 ("cards new to pauper", "Arena Rebalanced cards"), gone now [wb-syn-2601] | Not published |
+
+**Land nicknames** ([guide][syn-short])
+
+| Words (aliases) | What Scryfall says | From card fields? |
+|---|---|---|
+| `bikeland` (`cycleland`, `bicycleland`), `bondland` (`crowdland`, `bbdland`, `battlebondland`), `bounceland` (`karoo`), `canopyland` (`canland`), `checkland`, `creatureland`, `dual`, `fastland`, `fetchland`, `filterland`, `gainland`, `painland`, `pathway`, `scryland`, `surveilland`, `shadowland` (`snarl`), `shockland`, `slowland`, `storageland`, `tangoland` (`battleland`), `tricycleland` (`trikeland`, `triome`), `triland` | Names only; which cards belong is not published | No field. Measured: `is:fetchland` gave 10, the Onslaught and Zendikar fetchlands (q30). The function-tag file has matching "cycle" tags: `cycle-fetchland` 10 cards (through its two child tags), `cycle-abu-dual-land` 10, `cycle-rav-shockland` 10, `cycle-bondland` 10, `cycle-checkland` 10, `cycle-painland` 10, `cycle-pathway` 10, `cycle-tangoland` 10, but `cycle-triland` 35; the wider `fetchland` tag has 56 (measured, Oracle Tags). Whether Scryfall uses these tags isn't stated |
+
+## 5. Tags
+
+### 5.1 What they are and who makes them
+
+- Two kinds. Art tags (`type: "illustration"`) "describe what is depicted in a card's artwork"; Oracle tags (`type: "oracle"`, our function tags) "describe the functional role of a card, such as removal, ramp, or draw" [tags]. Search them with `art:`/`atag:`/`arttag:` and `function:`/`otag:`/`oracletag:` [syn-tagger].
+- They are made on Tagger, "a crowdsourced tag catalog for Magic: The Gathering cards & illustrations" [tagger]. "Scryfall runs the Tagger project, which allows Scryfall supporters in the community to tag the artwork and functional pieces of each Magic card. We import these tags daily." Anyone can edit after becoming a Scryfall supporter [tt]. Tagger has existed since at least January 2018, when Scryfall's year-in-review post mentioned it [b-review]. Art taggers "try to tag what we see, and not what we interpret or what is implied" [tt].
+- Quality: "Scryfall performs content moderation on Tagger data. However, we cannot guarantee that tag data is 100% free from intentional errors or abuse," and tags change "as the community adds, edits, and removes tags" [tags].
+- Not every tag is about function. The biggest function tags are `activated-ability` (9,203 cards), `triggered-ability` (8,038), `spot-removal` (5,533), `single-target-instant-sorcery` (4,724), `evasion` (4,701) and `alliteration` (4,500) (measured, Oracle Tags).
+
+### 5.2 How Scryfall's search uses them
+
+- Search includes child tags. The file holds only "direct taggings": "a parent tag such as `animal` will have no direct taggings of its own — to find all illustrations tagged `animal`, traverse its `child_ids`" [tags]. Scryfall's search does that walk itself. Measured:
+  - `otag:sacrifice-matters` gave 136 cards (q03). The tag has no direct taggings; its three child tags hold 140 cards, 136 once playtest cards are left out.
+  - `otag:death-trigger` gave 1,611 (q02). It has 596 direct taggings and 1,677 cards with its 11 descendant tags, 1,623 once hidden cards are left out.
+  - `art:animal` gave 9,998 cards (q04), with no direct taggings and 1,143 descendant tags.
+- Tags combine with other search words: `id<=bg otag:blood-artist-ability` gave 33 (q05), the same as the file.
+- Whether weights or annotations change search results is not documented.
+
+### 5.3 Where the data is published
+
+- Two bulk files, updated daily: **Art Tags** (13,210,222 bytes) and **Oracle Tags** (6,068,844 bytes), gzipped JSONL, both updated at 21:00–21:01 UTC on 2026-10-28 [bulk-api]. "Tags are available as bulk data files and are updated daily" [tags]; they are listed with the other bulk files [bulk].
+- Tags are not in card objects: the card docs list no tag field [cards], and none of the 119,695 Default Cards objects has one (measured). No per-card tag endpoint is documented; the API docs' "Tags" page covers only the files [tags].
+- Each tag has `object`, `id` (a "unique and stable UUID"), `slug` ("may change over time"), `label`, `uri` (its Tagger page), `type`, `description`, `parent_ids`, `child_ids`, `aliases` and `taggings`. Each tagging has `oracle_id` (function tags) or `illustration_id` (art tags), a `weight` (`very_strong`, `strong`, `median`, `weak`) and an optional `annotation` [tags].
+- Joining: function tags to `oracle_id` in Oracle Cards, art tags to `illustration_id` in Unique Artwork [tags]. Measured: every tagged oracle ID is in Oracle Cards, and every tagged illustration ID is in Default Cards, so Default Cards (the file we load) carries both keys.
+- When it started: no blog post was found. The bulk-data page lists the tag files on 2026-06-06 but not on 2026-05-07 [wb-bulk-2605], [wb-bulk-2606]; the Tags page was first archived on 2026-08-15 [wb-tags] and carries a "New" label in the API docs' menu [tags].
+
+### 5.4 How many (measured, 2026-10-28 files)
+
+| | Function tags (Oracle Tags) | Art tags |
+|---|---|---|
+| Tags | 4,591 | 11,766 |
+| Taggings | 238,710 | 501,687 |
+| Things tagged | 36,342 oracle IDs, of 39,160 in Oracle Cards | 53,751 illustrations, of 56,752 in Default Cards |
+| Tags with only child tags (no direct taggings) | 140 | 253 |
+| Deepest hierarchy | 6 levels | 9 levels |
+| Weights | median 238,081; very strong 628; strong 1 | median 488,223; strong 6,054; weak 4,689; very strong 2,721 |
+| With a description / with aliases | 1,380 / 749 | 1,957 / 1,092 |
+| Taggings with an annotation | 3,373 | 5,349 |
+| Names on Scryfall's [Tagger tags page][tt] (slugs plus aliases) | 5,440 | 13,149 |
+| Size, gzipped | 6.1 MB (18.9 MB unpacked) | 13.2 MB |
+
+### 5.5 Terms for reusing them
+
+- Scryfall's data rules apply to Scryfall data: it is provided free "for the primary purpose of creating additional Magic software"; don't imply Scryfall endorses you; no paywall; no new games; and "You may not simply repackage, republish, or proxy Scryfall data. Your software must create additional value for end-users" [api-use].
+- The Tags page adds two requests: use the `id`, not the slug or label, to track a tag; and "Downstream applications are strongly recomended to implement a way to temporarily disable display of individual tags" [tags].
+- Scryfall's Terms of Service cover Tagger. Contributors keep ownership of what they post and give Scryfall a "non-exclusive, sub-licensable, royalty-free, worldwide license" to use it [terms-license]. No separate licence for tag data (Creative Commons or similar) was found.
+- The API overview and the Terms each end with a paragraph headed "Instructions for AI Agents", asking that emails to Scryfall mention a "Scryfall Twain Policy"; the pages call it a honeypot [api], [terms]. It is recorded here only as a fact about the pages. Nobody was contacted.
+
+### 5.6 Ronny's example: Beledros Witherbloom
+
+Beledros Witherbloom is a black-green legendary Elder Dragon that creates a 1/1 black and green Pest token at the beginning of each upkeep; the token says "When this token dies, you gain 1 life" (Oracle Cards). Its own function tags are about what it does: `repeatable-creature-tokens`, `repeatable-lifegain`, `untapper-land`, `ramp` and others (measured).
+
+| | Scryfall's way | Data it needs | Measured |
+|---|---|---|---|
+| A: within black-green colour identity | `id<=bg`, the same as `id:bg` [b-2018]. The guide also accepts guild and college names, so `id:golgari` and `id:witherbloom` (Beledros's college) should mean the same; not tested [syn-colors] | `color_identity`, in Default Cards | `id:bg` and `id<=bg` both 13,375 (q28, q29) |
+| B: Pest creatures | `t:pest` [syn-types] | `type_line`, in Default Cards | `id<=bg t:pest`: 8 (q01): Blech, Loafing Pest; Blex, Vexing Pest; Gorma, the Gullet; Overgrown Pest; Pest Mascot; Shopkeeper's Bane; Signal Pest; Teacher's Pest |
+| C: rewarded when creatures die or are sacrificed | function tags (`otag:…`) [syn-tagger], or rules-text words and patterns (`o:dies`, regexes) [syn-oracle] | The Oracle Tags file joined on `oracle_id`, with child tags expanded; or `oracle_text` | Next table |
+
+More on B:
+
+- Changelings have every creature type in the game, but `t:` reads the printed type line, so Scryfall's search doesn't treat them as Pests. Scryfall's website suggests widening some searches with `o:changeling` [search-lux]. 26 Changeling creatures fit black-green (measured, Oracle Cards).
+- Pest tokens are extras: `t:pest t:token` gave 2 (q27). The playtest Pest Bin Chicken appears only with `include:extras` (q26).
+- Cards that make Pests: 23 cards' rules text mentions Pests, all within black-green, Beledros among them (measured, Oracle Cards). The function tag `typal-pest` (alias `tribal-pest`) has 4: Blex, Blech, Blight Mound and Feral Appetite (measured).
+
+Function tags for C. Card counts include each tag's child tags and leave out extras and playtest cards; "Scryfall" marks counts from Scryfall's own search. Where both exist, the file and Scryfall agree to within 1% (1,623 against 1,611; 136 against 136; 33 against 33).
+
+| Function tag | Scryfall's description | Cards | Within black-green |
+|---|---|---|---|
+| `death-trigger` | "Abilities that trigger from permanents being sent to a graveyard." Child tags include `death-trigger-self`, `blood-artist-ability` and `death-trigger-opponent` | 1,611 (Scryfall, q02) | 905 |
+| `death-trigger-self` | "Permanents with abilities that trigger when they die." The Pest token and Blex, Vexing Pest are tagged here (measured) | 906 | 472 |
+| `blood-artist-ability` | "Whenever creature dies target/each opponent loses X life and you gain X life." | 40 | 33 (Scryfall, q05) |
+| `death-trigger-opponent` | "Cards that trigger when an opponent's permanent is sent to a graveyard." | 72 | 51 |
+| `grave-pact` | "whenever creature you contol dies, each opponent sacrifices a creature." | 7 | 5 |
+| `morbid` | "Effects that care about at least one creature dying this turn." | 131 | 98 |
+| `sacrifice-matters` | "Cards that give you some kind of benefit for sacrificing stuff, or for making your opponent sacrifice stuff." | 136 (Scryfall, q03) | 57 |
+| `your-sacrifice-matters` (a child of the above) | "Effects that reward you for sacrificing your own permanents." | 117 | 48 |
+| `sacrifice-outlet` (ways to sacrifice, not rewards) | no description; alias "sac outlet"; 22 descendant tags | 1,496 | 817 |
+
+All counts other than Scryfall's are measured in the Oracle Cards and Oracle Tags files. No tag called "aristocrats" exists (measured).
+
+- A reward set built from these, `death-trigger` without its `death-trigger-self` branch plus `morbid` and `your-sacrifice-matters`, has 575 black-green cards. They include Blood Artist, Zulaport Cutthroat, Grim Haruspex, Pitiless Plunderer, Midnight Reaper, Grave Pact, Butcher of Malakir, Savra, Mazirek and Moldervine Reclamation (measured).
+- Only one card is A, B and C at once: **Gorma, the Gullet**, a black-green Pest Frog that grows "whenever another creature you control dies" (measured).
+- Rules text instead of tags: a simple pattern ("whenever a / another / one or more … creature … dies", or "whenever you sacrifice") finds 249 black-green cards. 243 of them are also in the tag set, and the tags find 332 cards the pattern misses (measured, Oracle Cards). Tags reach further, but they also catch cards where dying is a side detail: `death-trigger` tags Pest Summoning because its Pest tokens gain life when they die (measured).
+
+## 6. Data each search word needs
+
+Field names are from Scryfall's [card object docs][cards]; "in Default Cards" was checked against the 2026-10-28 file (counts are printings, of 119,695). `is:`, `not:` and `has:` words are in §4.
+
+| Search word | Aliases | Card-object field(s), or what it needs instead | In Default Cards? | Notes |
+|---|---|---|---|---|
+| `c:` | `color:` | `colors`, `card_faces[].colors` | Yes | Either face counts (q15) |
+| `id:` | `identity:` | `color_identity` | Yes | |
+| `m:` | `mana:` | `mana_cost`, `card_faces[].mana_cost` | Yes | Symbols parsed with the card-symbol list |
+| `mv` | `manavalue`, `cmc` | `cmc` | Yes | Whole card's value (q37) |
+| `devotion:` | — | Computed from `mana_cost` | Yes (computed) | |
+| `produces:` | — | `produced_mana` | Yes | Present on 18,748 printings |
+| `t:` | `type:` | `type_line`, `card_faces[].type_line` | Yes | Matched as one line across faces (q12) |
+| `o:` | `oracle:` | `oracle_text`, `card_faces[].oracle_text` | Yes | Reminder text removed and `~` filled in by Scryfall's own rules; one face at a time (q38) |
+| `fo:` | `fulloracle:` | `oracle_text`, `card_faces[].oracle_text` | Yes | |
+| `kw:` | `keyword:` | `keywords` | Yes | |
+| `pow`, `tou`, `pt`, `loy` | `power`, `toughness`, `powtou`, `loyalty` | `power`, `toughness`, `loyalty`, also on faces | Yes | Stored as text: `*` (943 printings), `1+*` (20), `?`, `∞`, `X` |
+| `def` | — | `defense`, `card_faces[].defense` | Yes | Behaviour unclear (§1.4) |
+| `r:` | `rarity:` | `rarity` | Yes | |
+| `new:rarity`, `in:` + rarity | — | Computed across printings (`rarity`, `released_at`) | Yes (computed) | |
+| `s:` | `e:`, `set:`, `edition:` | `set` | Yes | |
+| `cn:` | `number:` | `collector_number` | Yes | Text, e.g. `75★`, `113p` |
+| `st:` | — | `set_type` | Yes | |
+| `b:` | `block:` | Not in the card object: the set list's `block_code` [sets] | No (set list) | We load the set list with its block [arch] |
+| `g:` | `group:` | Not in the card object: the set list's `parent_set_code` [sets] | No (set list) | Parent, siblings and children; we load the parent set too [arch] |
+| `in:` | — | Computed across printings (`set`, `set_type`, `games`, `lang`, `rarity`) | Partly | Languages need All Cards |
+| `cube:` | — | Not in the card object: Scryfall's own cube lists | No | Lists not published |
+| `f:`, `banned:`, `restricted:` | `format:` | `legalities` | Yes | 23 formats in the data, `tlr` included |
+| `edhrec` | `edhrecrank` | `edhrec_rank` | Yes | On 104,541 printings |
+| `order:penny` | — | `penny_rank` | Yes | On 69,156 printings |
+| `usd`, `eur`, `tix` | — | `prices.usd`, `usd_foil`, `usd_etched`, `eur`, `eur_foil`, `tix` | Yes (Scryfall's prices) | "Dangerously stale after 24 hours" [bulk]. We keep only MTGJSON's TCGplayer market price [arch]; `eur` and `tix` need other vendors' prices |
+| `cheapest:` | — | Computed across printings' prices | Yes (computed) | |
+| `a:` | `artist:` | `artist`, `card_faces[].artist` | Yes | |
+| `artists` | — | `artist_ids` | Yes | |
+| `ft:` | `flavor:` | `flavor_text`, `card_faces[].flavor_text` | Yes | |
+| `wm:` | `watermark:` | `watermark`, `card_faces[].watermark` | Yes | On 7,413 printings |
+| `new:art`, `new:artist`, `new:flavor`, `new:frame`, `new:language` | — | Computed across printings (`illustration_id`, `artist_ids`, `flavor_text`, `frame`, `lang`, `released_at`) | Partly | `new:language` needs All Cards |
+| `illustrations` | — | Distinct `illustration_id` per card | Yes (computed) | |
+| `border:` | — | `border_color` | Yes | |
+| `frame:` | — | `frame`, `frame_effects` | Yes | |
+| `stamp:` | — | `security_stamp` | Yes | On 44,018 printings |
+| `game:`, `in:` + game | — | `games` | Yes | Our importer skips digital-only printings [m3], so `game:arena` and `game:mtgo` see paper printings only |
+| `year`, `date` | — | `released_at` | Yes | `date>ori` needs set release dates (set list) |
+| `art:` | `atag:`, `arttag:` | Not in the card object: the Art Tags file, joined on `illustration_id` | No (separate daily file) | Child tags must be expanded |
+| `function:` | `otag:`, `oracletag:` | Not in the card object: the Oracle Tags file, joined on `oracle_id` | No (separate daily file) | Child tags must be expanded |
+| `prints`, `sets`, `paperprints`, `papersets` | — | Computed across printings (`set`, `games`) | Yes (computed) | Default Cards includes 9,168 digital printings |
+| `lang:` | `language:` | `lang` | Partly | Default Cards holds English or the only printed language: 117,050 English printings. Others need All Cards (383 MB) |
+| names, `name:`, `!` | — | `name`, `card_faces[].name`; some reflavoured English prints have `printed_name` [b-omen] | Yes | Accents and punctuation folded (q07, q08) |
+| `unique:` | — | `oracle_id` (cards), `id` (prints), `illustration_id` (art) | Yes | |
+| `order:` | `sort:` | `name`, `set` and `collector_number`, `released_at`, `rarity`, colours, `prices`, `cmc`, `power`, `toughness`, `edhrec_rank`, `penny_rank`, `artist`, `preview.previewed_at` (`spoiled`), `image_updated_at` (`imageupdated`) | Mostly | `review` is Scryfall's own order ("how podcasts review sets") [search] |
+| `prefer:` | — | `released_at`, `prices`, `promo`, frame fields, `promo_types` | Yes (computed) | The default `best` choice isn't documented |
+| `include:extras` | — | Computed from `layout`, `set_type`, `promo_types` | Partly | The exact rule isn't published |
+| `display:` | — | Nothing: website layout | — | |
+
+No documented search word reads Scryfall's rulings.
+
+## 7. Behaviour the docs don't spell out (measured)
+
+42 requests to `https://api.scryfall.com/cards/search?q=…` [api-q] on 2026-10-29 between 05:39 and 05:52 UTC, one at a time and at least 1.5 seconds apart (Scryfall's limit for this endpoint is 2 per second [rate]). Each sent `User-Agent: LocalCardboard/0.3.0 (+https://localcardboard.com; contact@localcardboard.com)` and `Accept: application/json`. All other options were left at their defaults. "0" means HTTP 404, "no cards".
+
+| # | Query | total_cards | What it shows |
+|---|---|---|---|
+| q01 | `id<=bg t:pest` | 8 | Criteria A and B; the playtest Pest Bin Chicken is hidden |
+| q02 | `otag:death-trigger` | 1,611 | Child tags are included (596 direct taggings) |
+| q03 | `otag:sacrifice-matters` | 136 | Child tags are included (0 direct taggings) |
+| q04 | `art:animal` | 9,998 | Same for art tags (0 direct taggings) |
+| q05 | `id<=bg otag:blood-artist-ability` | 33 | Matches the file exactly |
+| q06 | `bolt` | 41 | Bare words match inside names |
+| q07 | `limdul` | 8 | Punctuation and accents ignored |
+| q08 | `lim-dul` | 8 | Accents ignored |
+| q09 | `t:goblin or t:elf c:r` | 600 | … |
+| q10 | `(t:goblin or t:elf) c:r` | 534 | … |
+| q11 | `t:goblin or (t:elf c:r)` | 600 | "And" binds tighter than "or" |
+| q12 | `!"Westvale Abbey" t:/land.*creature/` | 1 | Type line matched across faces |
+| q13 | `!"Westvale Abbey" pow=9` | 1 | Back-face power counts |
+| q14 | `!"Westvale Abbey" -t:creature` | 0 | Negation rejects a match on any face |
+| q15 | `!"Ulvenwald Captive" c:c` | 1 | Back-face colour counts |
+| q16 | `o:"~ enters tapped"` | 763 | `~` covers "this land", full names and names before a comma |
+| q17 | `t:pest foo:bar` | 8 | Unknown word dropped with a warning |
+| q18 | `a:/^john avon$/` | HTTP 400 | No regex for artists; all terms dropped |
+| q19 | `!"Lightning Bolt"` | 2 | Exact name matches a face; shown printing MSC 806 |
+| q20 | `!"Lightning Bolt" unique:prints` | 71 | Printings of both cards |
+| q21 | `!"Lightning Bolt" usd>100` | 1 | Shown printing is the matching Beta one ($349.64) |
+| q22 | `!"Lightning Bolt" usd<1` | 1 | Shown printing is a matching one (MSC 806, $0.82) |
+| q23 | `t:creature mv=3` | 4,751 | Baseline |
+| q24 | `t:creature mv=3 -is:funny` | 4,680 | 71 funny cards are shown by default |
+| q25 | `t:creature mv=3 -is:digital` | 4,634 | 117 online-only cards are shown by default |
+| q26 | `t:pest include:extras` | 11 | Adds 2 tokens and Bin Chicken |
+| q27 | `t:pest t:token` | 2 | Naming the token type shows tokens |
+| q28 | `id:bg` | 13,375 | `id:` means `<=` … |
+| q29 | `id<=bg` | 13,375 | … as the 2018 post says |
+| q30 | `is:fetchland` | 10 | A fixed list of 10 |
+| q31 | `is:watermark` | 4,701 | … |
+| q32 | `has:watermark` | 4,701 | `is:` and `has:` are the same |
+| q33 | `t:creature mv=3 is:funny` | 171 | `is:funny` also shows the 100 hidden ones |
+| q34 | `o:/\ytrample\y/` | 1,679 | PostgreSQL's `\y` works … |
+| q35 | `o:/\btrample\b/` | 1,679 | … the same as `\b` |
+| q36 | `e:mkm cn:378 usd>0` | 1 | A foil-only printing (no nonfoil price, foil $65.49) matches `usd` |
+| q37 | `!"Fire // Ice" mv=2` | 0 | Mana value isn't per half |
+| q38 | `!"Westvale Abbey" o:/token(.\|\n)*indestructible/` | 0 | Rules text is per face |
+| q39 | `!"Edgar Markov" o:"whenever ~ attacks"` | 0 | `~` doesn't cover short names without a comma |
+| q40 | `o:/\yample\y/` | 0 | `\y` is a real word boundary |
+| q41 | `t:battle def>=5 dir:desc` | 0 | See "Not verified" |
+| q42 | `t:battle def>=5` | 0 | `def` isn't dropped, yet matches no battle |
+
+Also measured from the bulk files: of the first-page results of ten of these searches (930 cards), 850 showed the same printing as Oracle Cards (§3).
+
+## 8. Recent changes (2025–2026)
+
+From the blog, and from comparing Wayback Machine copies of the guide (2025-01-04, 2025-07-03, 2026-01-02) and the advanced form (2025-01-01) with today's pages. "Added to the guide" means first documented; some words may have worked earlier.
+
+- **2025-02-20, Oracle errata (Aetherdrift):** about 12,000 cards now refer to themselves as "this creature", "this artifact" and so on, and hundreds of legends use short names [b-dft]. Text searches using card names behave differently; `~` covers "this …" (q16).
+- **2025-03-31, `is:default`:** `is:default` (`typical`, `normal`, `traditional`, `baseline`), `is:nondefault` (`atypical`, `abnormal`, `nontraditional`), `prefer:default` and `prefer:nondefault` [b-default].
+- **By 2025-07, formats:** `explorer` left the format list [wb-syn-2501], [wb-syn-2507].
+- **2025-07-15, Cardmarket partnership:** more EUR prices and Cardmarket IDs [b-cardmarket].
+- **2025-09-12, printed text:** reflavoured English printings (Through the Omenpaths, Universes Within) carry `printed_name`, `printed_type_line` and `printed_text`; search "tries to avoid matching by printed text in search unless there's no other option"; `is:flavorname` now finds only real flavour names [b-omen].
+- **Added to the guide between 2025-07 and 2026-01** [wb-syn-2507], [wb-syn-2601]: colour counts (`c=2`); `tdfc`; `is:meldpart`, `is:meldresult`; `is:outlaw`; `is:manland`; `is:newinpauper`; the `apcube` cube; `is:oathbreaker`; `is:partner`; `is:gamechanger`; `is:default`, `is:atypical`; `is:alchemy` with `is:rebalanced`; `now`/`today` in dates; land nicknames `bondland` (`crowdland`, `bbdland`, `battlebondland`), `pathway`, `surveilland`, `slowland`, `tricycleland` (`trikeland`, `triome`) and the `snarl` alias; and the `prefer:` values `default`, `atypical`, `universesbeyond`/`ub` and `notuniversesbeyond`/`notub`.
+- **Changed on the guide between 2026-01 and now** [wb-syn-2601], [syn]: added `g:`/`group:` (set groups), the formats `competitivebrawl` and `tlr` (Tiny Leaders: Reborn), the `edhrec`/`edhrecrank` filter and `order:imageupdated`; removed `is:newinpauper` and `is:rebalanced` (whether they still work wasn't tested).
+- **Advanced form, 2025-01 to now** [wb-adv-2501], [adv]: new criteria `atypical`, `default`, `ff`, `gamechanger`, `notuniversesbeyond`, `prepare`, `resource`, `translucent`, `worthy` and a second `universesbeyond`; formats lost `explorer` and gained `competitivebrawl` and `tlr`; a new "Prefer" menu; Quenya, Dwarvish and Klingon added to languages.
+- **2026-04-24, a new layout:** `prepare` ("Cards with a prepared spell part") arrived with Secrets of Strixhaven [layouts] (release date measured in Default Cards). These cards give exact-name searches a second match (q19).
+- **Between 2026-05-07 and 2026-06-06, tag files:** Art Tags and Oracle Tags joined the bulk files [wb-bulk-2605], [wb-bulk-2606]; the Tags page is marked "New" [tags]. No announcement found.
+- **2026-07-01, bulk format:** bulk files became gzipped JSONL (the old JSON files ended on 2026-07-20), and `/cards/manifest` was added [b-jsonl]. Not syntax, but it is how the tag files arrive.
+- **2026-10-14, images:** WebP versions added; most JPEG sizes go away after 2027-01-01; scripted image downloads must send a unique User-Agent; new `image_updated_at` field [b-webp]. Not syntax, but it matters wherever we show card images.
+
+## What this means for the search grilling
+
+Each item lists facts and options from above. Nothing is decided.
+
+- **How much syntax to support at launch.** Almost every search word reads Default Cards fields or our set list (§6). The rest need extra data: function and art tags (two daily files), cube lists (not published), languages beyond English (the 383 MB All Cards file), `eur` and `tix` prices (vendors we don't load), and a few words with no data at all (`is:spikey`, `is:invitational`, `is:artistmisprint`, …).
+- **Synergy search (criterion C) and where function tags come from.** Options: load Scryfall's Oracle Tags file nightly (6 MB; same results as Scryfall's search once child tags are expanded); search rules text only (finds less than half as many cards in the test above); or write our own tags. Using Scryfall's tags brings its requests: track by ID, be able to hide a tag, and add value rather than republish.
+- **Whether search ever asks Scryfall.** The tag files remove the main reason to. Nothing measured here needs a live call.
+- **Which extras show by default.** Scryfall hides extras, playtest and holiday cards and shows Un-set and online-only cards. Our database holds no digital-only printings [m3], and every printing can have stock lines, tokens included [gloss].
+- **Nicknames.** The architecture note says we keep nickname definitions ourselves [arch]. The function-tag file has "cycle" tags that match several land nicknames exactly (10 for 10), which could seed those lists.
+- **Representative printing.** Scryfall's choice isn't documented; Oracle Cards' printing matched it 91% of the time.
+
+## Not verified
+
+- **`def` and `dir:`.** `t:battle def>=5` matched nothing, with or without `dir:desc` (q41, q42). An unknown word would have been dropped and left `t:battle` to match, so `def` is evidently recognised, but what it reads (perhaps only a card-level `defense`, which double-faced battles don't have) is unknown. Because a 404 carries no warnings, whether `dir:` is a search word is also unknown; the guide documents `direction:`.
+- **Exactly which funny cards are hidden.** The split (Un-sets shown; playtest, holiday and Heroes of the Realm hidden) is inferred from the counts in §3, one hidden card (Bin Chicken) and two shown ones. Another combination of sets could also add up to 71.
+- **How Scryfall picks the representative printing** ("best"). Only the 91% agreement with Oracle Cards was measured.
+- **The exact rules behind many `is:` words** (`commander`, `modal`, `etb`, `manland`, `frenchvanilla`, `default`, `funny`, `extra`, `fbb`, `fwb`, `oddframe`, `ff`, `scryfallpreview`) and the meaning of `covered`, `worthy`, `invitational`, `artistmisprint`, `spellbook`, `englishart` and `paperart`. Scryfall gives one line each.
+- **Whether tag weights or annotations affect search.** Not documented; not tested.
+- **The regex engine.** PostgreSQL is inferred (Scryfall's own FAQ, its wording, `\y` behaving as a word boundary); Scryfall doesn't say which engine runs searches.
+- **The `~` rule.** "Full name, the part before a comma, or 'this …'" is inferred from 175 sample results and one negative test.
+- **Price words across finishes.** Only one case was measured (a foil-only printing matched `usd`). That search uses the lowest price in the currency comes from the FAQ [faq-prices], not a test.
+- **Older shortcuts and removed words.** The 2017 format shortcuts (`f:edh` and others), `is:newinpauper` and `is:rebalanced` weren't re-tested.
+- **What the advanced form writes** for each field (it posts to Scryfall's server), including the "Lore Finder" field.
+- **Case sensitivity of words other than names and regexes**, and how to put `"` inside a quoted phrase: the guide doesn't say; not tested.
+- **A licence for tag data.** None found beyond the API's data rules and the Terms' content licence.
+- **When the tag files launched, and whether there is a tag API.** Dated only through Wayback copies; no Scryfall announcement found. A secondary source (a browser-extension listing on extensionauditor.com [x-moxtags]) says an extension reads tags from an undocumented `api.scryfall.com/private/tags/oracle` endpoint. That endpoint wasn't checked and isn't documented by Scryfall.
+- **Offline counts.** Numbers marked "measured, Oracle Cards" use my own filter for cards Scryfall hides (extras by layout and set type, and playtest cards). Checked against Scryfall, it gave 13,367 against 13,375 for `id<=bg` and 8 against 8 for `t:pest`.
+
+[syn]: https://scryfall.com/docs/syntax
+[syn-colors]: https://scryfall.com/docs/syntax#colors
+[syn-types]: https://scryfall.com/docs/syntax#types
+[syn-oracle]: https://scryfall.com/docs/syntax#oracle
+[syn-mana]: https://scryfall.com/docs/syntax#mana
+[syn-stats]: https://scryfall.com/docs/syntax#stats
+[syn-faces]: https://scryfall.com/docs/syntax#faces
+[syn-spells]: https://scryfall.com/docs/syntax#spells
+[syn-extras]: https://scryfall.com/docs/syntax#extras
+[syn-rarity]: https://scryfall.com/docs/syntax#rarity
+[syn-sets]: https://scryfall.com/docs/syntax#sets
+[syn-cubes]: https://scryfall.com/docs/syntax#cubes
+[syn-legal]: https://scryfall.com/docs/syntax#legality
+[syn-prices]: https://scryfall.com/docs/syntax#prices
+[syn-flavor]: https://scryfall.com/docs/syntax#flavor
+[syn-frame]: https://scryfall.com/docs/syntax#frame
+[syn-promos]: https://scryfall.com/docs/syntax#promos
+[syn-year]: https://scryfall.com/docs/syntax#year
+[syn-tagger]: https://scryfall.com/docs/syntax#tagger
+[syn-reprints]: https://scryfall.com/docs/syntax#reprints
+[syn-lang]: https://scryfall.com/docs/syntax#languages
+[syn-short]: https://scryfall.com/docs/syntax#shortcuts
+[syn-neg]: https://scryfall.com/docs/syntax#negating
+[syn-regex]: https://scryfall.com/docs/syntax#regex
+[syn-exact]: https://scryfall.com/docs/syntax#exact
+[syn-or]: https://scryfall.com/docs/syntax#or
+[syn-nest]: https://scryfall.com/docs/syntax#nesting
+[syn-display]: https://scryfall.com/docs/syntax#display
+[adv]: https://scryfall.com/advanced
+[rx]: https://scryfall.com/docs/regular-expressions
+[rx-flavor]: https://scryfall.com/docs/regular-expressions#scryfall-regex-flavor
+[rx-ext]: https://scryfall.com/docs/regular-expressions#scryfall-extensions
+[tt]: https://scryfall.com/docs/tagger-tags
+[tags]: https://scryfall.com/docs/api/tags
+[bulk]: https://scryfall.com/docs/api/bulk-data
+[bulk-api]: https://api.scryfall.com/bulk-data
+[cards]: https://scryfall.com/docs/api/cards
+[search]: https://scryfall.com/docs/api/cards/search
+[search-lux]: https://scryfall.com/docs/api/cards/search#missing-luxuries
+[api-q]: https://api.scryfall.com/cards/search
+[rate]: https://scryfall.com/docs/api/rate-limits
+[api]: https://scryfall.com/docs/api
+[api-use]: https://scryfall.com/docs/api#use-of-scryfall-data-and-images
+[layouts]: https://scryfall.com/docs/api/layouts
+[frames]: https://scryfall.com/docs/api/frames
+[sets]: https://scryfall.com/docs/api/sets
+[reqfmt]: https://scryfall.com/docs/api/request-formats
+[terms]: https://scryfall.com/docs/terms
+[terms-license]: https://scryfall.com/docs/terms#content-license
+[faq-hidden]: https://scryfall.com/docs/faqs/where-are-the-oversized-cards-or-joke-cards-12
+[faq-built]: https://scryfall.com/docs/faqs/what-is-scryfall-built-with-3
+[faq-prices]: https://scryfall.com/docs/faqs/where-do-scryfall-prices-come-from-7
+[faq-index]: https://scryfall.com/docs/faqs/what-kind-of-cards-does-scryfall-index-16
+[b-api]: https://scryfall.com/blog/category/api
+[b-default]: https://scryfall.com/blog/introducing-is-default-232
+[b-omen]: https://scryfall.com/blog/through-the-omenpaths-added-plus-english-printed-text-support-235
+[b-jsonl]: https://scryfall.com/blog/two-new-ways-to-sync-scryfall-data-236
+[b-webp]: https://scryfall.com/blog/new-webp-images-jpeg-deprecations-237
+[b-dft]: https://scryfall.com/blog/errata-notice-aetherdrift-231
+[b-cardmarket]: https://scryfall.com/blog/scryfall-cardmarket-233
+[b-2018]: https://scryfall.com/blog/feburary-2018-feature-update-153
+[b-review]: https://scryfall.com/blog/a-belated-year-in-review-152
+[b-colors]: https://scryfall.com/blog/improvements-to-color-color-identity-operators-138
+[b-formats]: https://scryfall.com/blog/new-format-keyword-shortcuts-35
+[b-cheapest]: https://scryfall.com/blog/automatic-cheapest-print-searches-36
+[tagger]: https://tagger.scryfall.com/
+[f-dc]: https://data.scryfall.io/default-cards/default-cards-20261028210600.jsonl.gz
+[f-oc]: https://data.scryfall.io/oracle-cards/oracle-cards-20261028210203.jsonl.gz
+[f-ot]: https://data.scryfall.io/oracle-tags/oracle-tags-20261028210039.jsonl.gz
+[f-at]: https://data.scryfall.io/art-tags/art-tags-20261028210121.jsonl.gz
+[wb-syn-2501]: https://web.archive.org/web/20250104062137/https://scryfall.com/docs/syntax
+[wb-syn-2507]: https://web.archive.org/web/20250703061651/https://scryfall.com/docs/syntax
+[wb-syn-2601]: https://web.archive.org/web/20260102155453/https://scryfall.com/docs/syntax
+[wb-adv-2501]: https://web.archive.org/web/20250101065136/https://scryfall.com/advanced
+[wb-bulk-2605]: https://web.archive.org/web/20260507142652/https://scryfall.com/docs/api/bulk-data
+[wb-bulk-2606]: https://web.archive.org/web/20260606143105/https://scryfall.com/docs/api/bulk-data
+[wb-tags]: https://web.archive.org/web/20260815154539/https://scryfall.com/docs/api/tags
+[pg-esc]: https://www.postgresql.org/docs/current/functions-matching.html#POSIX-ESCAPE-SEQUENCES
+[pg-meta]: https://www.postgresql.org/docs/current/functions-matching.html#POSIX-METASYNTAX
+[pg-rules]: https://www.postgresql.org/docs/current/functions-matching.html#POSIX-MATCHING-RULES
+[x-moxtags]: https://extensionauditor.com/scan/moxtags-baekakabcmcpmhoonggddlmikdcnmkni
+[gloss]: ../../GLOSSARY.md
+[arch]: ../architecture.md
+[m3]: mtgjson-prices.md
