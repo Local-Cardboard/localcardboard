@@ -37,6 +37,15 @@ interface TableSpec {
   columns: Record<string, string>;
 }
 
+// A reversible card has no oracle ID of its own, only one on each side. When every
+// side has the same one, the printing takes it (decision 47).
+const ORACLE_ID = `COALESCE((s.data->>'oracle_id')::uuid, (
+  SELECT min(f->>'oracle_id')::uuid
+  FROM jsonb_array_elements(
+    CASE jsonb_typeof(s.data->'card_faces') WHEN 'array' THEN s.data->'card_faces' ELSE '[]' END
+  ) f
+  HAVING count(DISTINCT f->>'oracle_id') = 1 AND count(f->>'oracle_id') = count(*)))`;
+
 const CARD_TABLE: TableSpec = {
   label: "printings",
   target: "card_printing",
@@ -44,7 +53,7 @@ const CARD_TABLE: TableSpec = {
   staging: SCRYFALL_STAGING.cards.name,
   columns: {
     scryfall_id: "(s.data->>'id')::uuid",
-    oracle_id: "(s.data->>'oracle_id')::uuid",
+    oracle_id: ORACLE_ID,
     name: "s.data->>'name'",
     set_code: "s.data->>'set'",
     collector_number: "s.data->>'collector_number'",

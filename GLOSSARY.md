@@ -30,8 +30,15 @@ _Avoid_: card (Scryfall's word for one printing)
 **Oracle ID**:
 Scryfall's ID for a card as a game piece. Every printing of Lightning Bolt shares one oracle ID; each printing has its own Scryfall ID.
 
+**Reversible card**:
+A printing with a whole card on each side, usually the same card with different art, e.g. Secret Lair's Reckoner Bankbuster.
+_Avoid_: double-faced card (one card with two faces, a different thing)
+
 **Extras**:
 Cards outside a normal deck: tokens, emblems, art-series cards and the like (Scryfall's word). They have printings and stock lines like any other card.
+
+**Content warning**:
+Scryfall's flag on a printing it advises against using, e.g. the printings of the seven cards Wizards removed from play in 2020 over racist depictions.
 
 **Set**:
 Printings released together under one Scryfall code, e.g. BLB. Token, promo and Commander-deck products count as sets of their own.
@@ -51,11 +58,15 @@ _Avoid_: normal (MTGJSON's word for nonfoil)
 Wear on a physical copy: Near Mint, Lightly Played, etc. Belongs only to a stock line; a printing has no condition.
 
 **Language**:
-The language a copy is printed in, recorded on its stock line. An English and a Japanese copy of the same printing are one printing.
+The language a copy is printed in, recorded on its stock line. An English and a Japanese copy of the same printing are one printing. A Japanese alternate-art card is a printing of its own, because its art and collector number differ.
 
 **Card symbol**:
 A symbol used in mana costs and card text, e.g. {T}, {W} or {2/G}.
 _Avoid_: mana symbol ({T} isn't mana)
+
+**Set symbol**:
+The small icon beside a card's type line that shows which set it is from.
+_Avoid_: set icon (Scryfall's word), expansion symbol
 
 ### Stock
 
@@ -95,7 +106,7 @@ TCGplayer's price for a printing in one finish, worked out from recent sales on 
 _Avoid_: price on its own (say which)
 
 **TCGplayer product ID**:
-TCGplayer's number for one product it sells, carried by many inventory systems. Usually one per printing, though an etched version can have its own and a few old printings share one with their ★ foil twin.
+TCGplayer's number for one product it sells, carried by many inventory systems. Usually one per printing, though an etched version can have its own, and some old printings share one with a twin, usually their ★ foil version.
 _Avoid_: TCGplayer ID on its own (a set has a TCGplayer number too)
 
 ### Search
@@ -144,4 +155,4 @@ A record in a source file that doesn't look right. It is skipped and listed; a f
 An import's stop when a run would remove or drop too much at once: nothing changes until a person checks and reruns it.
 
 **Missing**:
-A printing, set or card symbol that has left Scryfall's file. It is kept, never deleted.
+A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted.

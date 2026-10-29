@@ -86,7 +86,8 @@ export const cardPrinting = pgTable(
   "card_printing",
   {
     scryfallId: uuid("scryfall_id").primaryKey(),
-    // Null only for the reversible_card layout, which has it on each face.
+    // A reversible card has it only on each side, and takes it when the sides agree
+    // (decision 47). Null only if they don't.
     oracleId: uuid("oracle_id"),
     name: text().notNull(),
     setCode: text("set_code").notNull(),

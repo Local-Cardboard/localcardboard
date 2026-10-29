@@ -37,6 +37,14 @@ describe("processCardLine", () => {
     expect(result).toMatchObject({ kind: "card", hasTcgplayerId: false });
   });
 
+  it("counts a printing with only an etched TCGplayer product ID as having one", () => {
+    const etchedOnly = { ...JSON.parse(line(ids.etched)), tcgplayer_id: undefined };
+    expect(processCardLine(JSON.stringify(etchedOnly), 1)).toMatchObject({
+      kind: "card",
+      hasTcgplayerId: true,
+    });
+  });
+
   it("skips digital-only cards and cards not available in paper", () => {
     expect(processCardLine(line(ids.digital), 1)).toEqual({ kind: "digital" });
     expect(processCardLine(line(ids.notInPaper), 1)).toEqual({ kind: "digital" });
@@ -73,6 +81,13 @@ describe("processCardLine", () => {
     expect(processCardLine(JSON.stringify(noOracle), 9)).toMatchObject({
       kind: "odd",
       odd: { problem: /^oracle_id: missing/ },
+    });
+
+    const reversible = JSON.parse(line(ids.reversible)) as { card_faces: { oracle_id: string }[] };
+    reversible.card_faces[0]!.oracle_id = "not an id";
+    expect(processCardLine(JSON.stringify(reversible), 11)).toMatchObject({
+      kind: "odd",
+      odd: { id: ids.reversible, problem: /^card_faces\.0\.oracle_id: / },
     });
 
     expect(processCardLine("{not json", 10)).toEqual({

@@ -53,7 +53,7 @@ The bulk page's own table shows the same sizes in MiB, labelled "MB" (Default Ca
 
 The Tags docs say "Each file contains a JSON array of tag objects" ([tags][tags]), which contradicts the bulk page; I did not download a tags file (see "Not verified").
 
-**How often files update.** "Bulk data is only collected once every 12-24 hours" ([bulk][bulk]). "We only update prices for cards once per day. Fetching card data more frequently than 24 hours will not yield new prices" and "Updates to gameplay data … are much less frequent. If you only need gameplay information, downloading card data once per week or right after set releases would most likely be sufficient" ([rate limits][rate]). Tags "are updated daily" ([tags][tags]). The 2020 post said "Bulk data files are now updated twice per day" ([b217][b217]). Observed: all seven files were built between 21:00:32 and 21:18:28 UTC on 2026-10-28. At 05:31 UTC the next morning that was still the newest build. Context7's copy shows the same 21:00–21:18 UTC pattern on 2026-10-09.
+**How often files update.** "Bulk data is only collected once every 12-24 hours" ([bulk][bulk]). "We only update prices for cards once per day. Fetching card data more frequently than 24 hours will not yield new prices" and "Updates to gameplay data … are much less frequent. If you only need gameplay information, downloading card data once per week or right after set releases would most likely be sufficient" ([rate limits][rate]). Tags "are updated daily" ([tags][tags]). The 2020 post said "Bulk data files are now updated twice per day" ([b217][b217]). Observed: all seven files were built between 21:00:32 and 21:18:28 UTC on 2026-10-28. At 05:31 UTC the next morning that was still the newest build. Context7's copy shows the same 21:00–21:18 UTC pattern on 2026-10-09. Earlier the same day, M2's own `--check` downloaded `default-cards-20261028090549.jsonl.gz`, a Default Cards build from 09:05:49 UTC ([PR #17][pr17]). So 2026-10-28 had two Default Cards builds, at about 09:05 and 21:06 UTC.
 
 **URLs and `updated_at` change with each build; the object's `id` does not.** The URL's timestamp is `updated_at` to the second (`…20261028210600…` for `21:06:00.463`) for all seven files (measured). Context7's copy of 2026-10-09 has the same Default Cards `id` (`e2ef41e3-5778-4bc2-af3f-78eca4dd9c23`) with `updated_at` `2026-10-09T21:05:47.389` and file `default-cards-20261009210547.jsonl.gz`. For a stable link: "use the /bulk-data/:type method and specify the `format=file` option. You will receive an HTTP redirect right to the latest bulk data file of that type" ([b224][b224], [bulk-data/:type][bulk-type]). Measured: `/bulk-data/default-cards?format=file` answered `302` to today's file.
 
@@ -571,7 +571,7 @@ Files: [`default-cards-20261028210600.jsonl.gz`][file] (downloaded once), [`/set
 ## Not verified
 
 - **`Retry-After` on 429.** Scryfall's pages don't mention it, and I did not provoke a 429 to see what comes back. The documented behaviour is "access being limited for 30 seconds".
-- **A second daily build.** The docs say "once every 12-24 hours" and the 2020 post said twice a day. I saw one build, about 21:00 UTC, and only from a single morning's check plus Context7's copy.
+- **The daily build times.** The docs say "once every 12-24 hours" and the 2020 post said twice a day. Two Default Cards builds are known for 2026-10-28, at about 09:05 UTC ([PR #17][pr17]) and 21:06 UTC (§1). Whether that holds every day, and for the other six files, was not checked.
 - **How long old bulk builds stay downloadable.** A 19-day-old build still answered 200, but no page promises any retention period.
 - **All Cards, Oracle Cards and Unique Artwork contents**, including whether (set, collector_number, lang) is unique in All Cards and whether All Cards has the 547,259 rows the Languages page implies. Not downloaded.
 - **Tags file format.** The bulk page says every bulk file is JSONL; the Tags page says "a JSON array". Not downloaded.
@@ -628,3 +628,4 @@ Files: [`default-cards-20261028210600.jsonl.gz`][file] (downloaded once), [`/set
 [api-sym]: https://api.scryfall.com/symbology
 [file]: https://data.scryfall.io/default-cards/default-cards-20261028210600.jsonl.gz
 [fcp]: https://company.wizards.com/en/legal/fancontentpolicy
+[pr17]: https://github.com/healingpro/localcardboard/pull/17

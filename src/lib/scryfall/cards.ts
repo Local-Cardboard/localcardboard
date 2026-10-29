@@ -52,7 +52,8 @@ export function processCardLine(line: string, lineNumber: number): CardLineResul
   return {
     kind: "card",
     card: { id: card.id, json: JSON.stringify(kept) },
-    hasTcgplayerId: card.tcgplayer_id != null,
+    // An etched-only printing has just the etched product ID, and that counts.
+    hasTcgplayerId: card.tcgplayer_id != null || card.tcgplayer_etched_id != null,
     set: card.set,
   };
 }
