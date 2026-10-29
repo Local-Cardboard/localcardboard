@@ -82,6 +82,13 @@ describe("readPrices", () => {
       { file: "cardPrices.csv", line: 7, problem: "currency 'EUR', expected USD" },
       { file: "cardPrices.csv", line: 8, problem: "uuid 'not-a-uuid' isn't an ID" },
     ]);
+    // The odd rows that still name a card and finish.
+    expect(tally.skippedPrices).toEqual([
+      { uuid: uuids.bolt, finish: "foil" },
+      { uuid: uuids.weatherTheStorm, finish: "nonfoil" },
+      { uuid: uuids.weatherTheStorm, finish: "foil" },
+      { uuid: uuids.weatherTheStorm, finish: "etched" },
+    ]);
   });
 
   it("lists a row with the wrong number of fields as odd", async () => {

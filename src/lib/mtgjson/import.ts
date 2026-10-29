@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastLoadedFileDate, lastSucceededCounts, logRun } from "@/db/import-run";
+import { lastSucceededCount, logRun, newestLoadedFileDate } from "@/db/import-run";
 import {
   applyPrices,
   createPriceStaging,
@@ -17,7 +17,7 @@ import {
 import type { Db } from "@/db/query";
 import type { HttpClient } from "@/lib/http-client";
 import { MtgjsonTally, readIdentifiers, readPrices } from "./csv";
-import { downloadChecked, fetchMeta, FILES } from "./files";
+import { downloadChecked, fetchMeta, FILES, type MtgjsonMeta } from "./files";
 
 export interface PriceImportOptions {
   // Must be a single connection: staging uses temporary tables.
@@ -40,8 +40,8 @@ const BRAKE_DROP = 0.05;
 
 export class BrakeError extends Error {}
 
-export function brakeTrips(tcgplayerRows: number, lastTime: number): boolean {
-  return tcgplayerRows < lastTime * (1 - BRAKE_DROP);
+export function brakeTrips(tcgplayerRows: number, before: number): boolean {
+  return tcgplayerRows < before * (1 - BRAKE_DROP);
 }
 
 // One run of `npm run import:prices`. Either everything is applied or nothing is;
@@ -50,13 +50,13 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
   const { db, client } = options;
   const startedAt = new Date();
   const tally = new MtgjsonTally();
-  let meta: { date: string; version: string } | undefined;
+  let meta: MtgjsonMeta | undefined;
   let workDir: string | undefined;
 
   try {
     meta = await fetchMeta(client);
-    const last = await lastLoadedFileDate(db, MTGJSON_SOURCE);
-    if (!options.force && last && last.getTime() >= mtgjsonDate(meta.date).getTime()) {
+    const newest = await newestLoadedFileDate(db, MTGJSON_SOURCE);
+    if (!options.force && newest && newest.getTime() >= mtgjsonDate(meta.date).getTime()) {
       const counts = { mtgjsonVersion: meta.version };
       await logRun(db, {
         source: MTGJSON_SOURCE,
@@ -111,6 +111,7 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
           ...(brakeOverridden ? { brakeOverridden } : {}),
         },
       },
+      skippedPrices: tally.skippedPrices,
     });
     return { status: "succeeded", date: meta.date, counts };
   } catch (error) {
@@ -140,9 +141,8 @@ async function applyBrake(
   tcgplayerRows: number,
   allowMissing: boolean,
 ): Promise<BrakeOverride | undefined> {
-  const last = await lastSucceededCounts(db, MTGJSON_SOURCE);
-  const before = typeof last?.tcgplayerRows === "number" ? last.tcgplayerRows : undefined;
-  if (before === undefined || !brakeTrips(tcgplayerRows, before)) return undefined;
+  const before = await lastSucceededCount(db, MTGJSON_SOURCE, "tcgplayerRows");
+  if (before === null || !brakeTrips(tcgplayerRows, before)) return undefined;
   const drop = (((before - tcgplayerRows) / before) * 100).toFixed(1);
   if (!allowMissing) {
     throw new BrakeError(

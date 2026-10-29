@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fetchBulkListing, fetchSets, fetchSymbols } from "@/lib/scryfall/api";
-import { createHttpClient } from "@/lib/http-client";
-import { createScryfallClient, userAgent } from "@/lib/scryfall/client";
+import { createHttpClient, userAgent } from "@/lib/http-client";
+import { createScryfallClient } from "@/lib/scryfall/client";
 import { appVersion } from "@/lib/version";
 import { fakeScryfall, PAPER_SETS, SYMBOLS } from "./scryfall-fixtures";
 

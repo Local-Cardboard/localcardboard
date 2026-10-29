@@ -161,6 +161,9 @@ export const importRun = pgTable(
   (table) => [index("import_run_source_finished_at_idx").on(table.source, table.finishedAt)],
 );
 
+// How a card's surface is made (glossary: Finish), in Scryfall's words.
+export type Finish = "nonfoil" | "foil" | "etched";
+
 // The latest price for each printing, provider and finish (M3: TCGplayer's Market
 // Price only, via MTGJSON). Never deleted: a price that drops out of MTGJSON's file
 // keeps its old `price_date`, and screens decide when it's too old to show.
@@ -172,7 +175,7 @@ export const cardPrice = pgTable(
       .references(() => cardPrinting.scryfallId),
     // The marketplace the price comes from, in MTGJSON's word: `tcgplayer`.
     provider: text().notNull(),
-    finish: text().notNull(),
+    finish: text().$type<Finish>().notNull(),
     price: numeric({ precision: 10, scale: 2 }).notNull(),
     currency: text().notNull(),
     // MTGJSON's date for the price.

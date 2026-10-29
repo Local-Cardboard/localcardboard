@@ -3,18 +3,19 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Sql } from "postgres";
 import {
-  MAX_ODD_RECORDS,
-  tooManyOddRecords,
+  checkOddLimit,
+  CURRENCY,
+  fileName,
+  PROVIDER,
   type MtgjsonTally,
   type OddRecord,
+  type SkippedPrice,
 } from "@/lib/mtgjson/csv";
 import { logRun } from "./import-run";
 import { count, countChanged, rows, type Db } from "./query";
+import type { Finish } from "./schema";
 
 export const MTGJSON_SOURCE = "mtgjson";
-// The only provider loaded (decision 40), in MTGJSON's word.
-export const PROVIDER = "tcgplayer";
-const CURRENCY = "USD";
 
 // Staging lives in temporary tables, so the import must run on one connection.
 export const STAGING = {
@@ -129,6 +130,8 @@ export interface ApplyPricesOptions {
   // MTGJSON's date for the file, from Meta.json.
   date: string;
   run: { startedAt: Date; fileUri: string; reading: ReadingCounts };
+  // Odd TCGplayer rows that still name their card and finish.
+  skippedPrices: readonly SkippedPrice[];
 }
 
 // Links the staged prices to printings and applies them in one transaction:
@@ -167,7 +170,7 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
 
     const conflicts = await rows<{
       scryfall_id: string;
-      finish: string;
+      finish: Finish;
       prices: string;
       line: number;
     }>(
@@ -178,12 +181,12 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
     const oddRecords: OddRecord[] = [
       ...options.run.reading.oddRecords,
       ...conflicts.map((conflict) => ({
-        file: "cardPrices.csv",
+        file: fileName(options.run.fileUri),
         line: Number(conflict.line),
         problem: `different ${conflict.finish} prices for one printing (${conflict.scryfall_id}): ${conflict.prices}`,
       })),
     ];
-    if (oddRecords.length > MAX_ODD_RECORDS) throw tooManyOddRecords(oddRecords);
+    checkOddLimit(oddRecords);
 
     const match = sql`t.scryfall_id = g.scryfall_id AND t.provider = ${PROVIDER} AND t.finish = g.finish
                       AND g.on_printing AND g.variants = 1`;
@@ -209,13 +212,25 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
           RETURNING 1`,
     );
     // Prices the file had but skipped (odd, or faces disagreeing) aren't "kept":
-    // they're listed in oddRecords instead.
+    // they're listed in oddRecords instead. An odd row too broken to name its
+    // card can't be told apart from a missing one.
+    const skipped = options.skippedPrices.map(
+      ({ uuid, finish }) => sql`(${uuid}::uuid, ${finish}::text)`,
+    );
+    const notSkipped =
+      skipped.length === 0
+        ? sql``
+        : sql`AND NOT EXISTS (
+            SELECT 1 FROM ${sql.identifier(STAGING.identifiers.name)} i
+            WHERE i.scryfall_id = t.scryfall_id
+              AND (i.uuid, t.finish) IN (${sql.join(skipped, sql`, `)}))`;
     const keptFromBefore = await count(
       tx,
       sql`SELECT count(*) AS n FROM card_price t
           WHERE t.provider = ${PROVIDER} AND NOT EXISTS (
             SELECT 1 FROM mtgjson_price_grouped g
-            WHERE g.scryfall_id = t.scryfall_id AND g.finish = t.finish)`,
+            WHERE g.scryfall_id = t.scryfall_id AND g.finish = t.finish)
+          ${notSkipped}`,
     );
 
     const counts: PriceCounts = {

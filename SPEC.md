@@ -108,7 +108,7 @@ Runs are logged in **`import_run`** with `source` `mtgjson`, `file_uri` the pric
 ### Job: `npm run import:prices`
 
 1. Fetch `https://mtgjson.com/api/v5/Meta.json` and check its shape (`data.date`, `data.version`).
-2. If its date isn't newer than the last successful or unchanged run's, and `--force` isn't set, log an `unchanged` run and stop.
+2. If its date isn't newer than the newest file a successful run has loaded, and `--force` isn't set, log an `unchanged` run and stop. (Not the last run's date: a stale `Meta.json` or a forced older load would move that backwards.)
 3. Download the three files to a temp folder. Check each against its `.sha256`, retrying on a mismatch.
 4. Fill the staging tables. These are temporary tables on the job's one connection:
    - Stream both ID files into `(uuid, scryfall_id)`. Rows without a Scryfall ID are skipped and counted.
@@ -204,7 +204,7 @@ Posted by Claude during the build:
 
 ## Done when
 
-- [x] `npm run lint`, `npm run typecheck` and `npm test` pass on this machine (PGlite): 87 tests.
+- [x] `npm run lint`, `npm run typecheck` and `npm test` pass on this machine (PGlite): 89 tests.
 - [ ] CI is green on the PR against real Postgres 18 + PostGIS 3.6.
 - [x] `npm run import:prices -- --check` has run against the real files (Oct 28 build): 124,856 ID rows, 758,815 price rows, 154,507 TCGplayer rows (89,550 nonfoil, 63,737 foil, 1,220 etched), 0 odd records, peak memory 133 MB, 3 seconds. The PR shows these numbers.
 - [x] `docs/architecture.md` and `CLAUDE.md` are updated as above.
@@ -212,6 +212,7 @@ Posted by Claude during the build:
 
 ## Follow-ups (not in M3)
 
+- Before M4, agreed with Ronny on Oct 28: a small PR with no change in behaviour, sharing what the Scryfall and MTGJSON imports repeat. That's the staging tables and `COPY`, one set of names for the safety brake and odd records (and one limit of 10), a shared home for `parseOrThrow`, and the command-line start-up.
 - M5: the price cut-off, credits, and no comparisons against shops.
 - M6: the first real load, then the overnight schedule.
 - M7: the "prices more than 3 days old" alert.

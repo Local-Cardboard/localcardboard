@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, max } from "drizzle-orm";
 import type { Db } from "./query";
 import { importRun, importStatus } from "./schema";
 
@@ -14,18 +14,30 @@ export async function lastLoadedFileDate(db: Db, source: string): Promise<Date |
   return last?.fileUpdatedAt ?? null;
 }
 
-// The counts of the last run of `source` that loaded a file.
-export async function lastSucceededCounts(
+// The date of the newest file any successful run of `source` loaded. Unlike the
+// last run's, it can't slip back when a stale or forced older file comes along.
+export async function newestLoadedFileDate(db: Db, source: string): Promise<Date | null> {
+  const [newest] = await db
+    .select({ fileUpdatedAt: max(importRun.fileUpdatedAt) })
+    .from(importRun)
+    .where(and(eq(importRun.source, source), eq(importRun.status, "succeeded")));
+  return newest?.fileUpdatedAt ?? null;
+}
+
+// One count from the last run of `source` that loaded a file, if it recorded it.
+export async function lastSucceededCount(
   db: Db,
   source: string,
-): Promise<Record<string, unknown> | null> {
+  key: string,
+): Promise<number | null> {
   const [last] = await db
     .select({ counts: importRun.counts })
     .from(importRun)
     .where(and(eq(importRun.source, source), eq(importRun.status, "succeeded")))
     .orderBy(desc(importRun.finishedAt), desc(importRun.id))
     .limit(1);
-  return last?.counts ?? null;
+  const value = last?.counts[key];
+  return typeof value === "number" ? value : null;
 }
 
 export interface RunRecord {

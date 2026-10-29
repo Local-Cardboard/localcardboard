@@ -180,6 +180,28 @@ describe("importPrices", () => {
     });
   });
 
+  it("lists a price skipped as odd once, not also as kept from before, and leaves it as it was", async () => {
+    const fake = fakeMtgjson();
+    await run(fake);
+    // Oct 29: Lightning Bolt's only non-foil TCGplayer row has a broken price.
+    fake.state.date = "2026-10-29";
+    fake.state.prices = pricesOn("2026-10-29").map((line) =>
+      line.includes(uuids.bolt) && line.startsWith("normal,") && line.includes("tcgplayer")
+        ? priceRow({ uuid: uuids.bolt, price: "lots", date: "2026-10-29" })
+        : line,
+    );
+
+    const result = await run(fake);
+    expect(result.counts).toMatchObject({ keptFromBefore: 0, redated: EXPECTED_PRICES - 1 });
+    expect(result.status === "succeeded" && result.counts.oddRecords).toMatchObject([
+      { file: "cardPrices.csv", problem: "price 'lots' isn't a number" },
+    ]);
+    const bolt = (await storedPrices()).find(
+      (p) => p.scryfallId === "e768c957-3a1f-42f5-853a-96942f645df5" && p.finish === "nonfoil",
+    );
+    expect(bolt).toMatchObject({ price: "1.02", priceDate: "2026-10-28" });
+  });
+
   it("skips the downloads when MTGJSON's date isn't newer, and logs the run as unchanged", async () => {
     const fake = fakeMtgjson();
     await run(fake);
@@ -218,6 +240,37 @@ describe("importPrices", () => {
       (p) => p.scryfallId === "e768c957-3a1f-42f5-853a-96942f645df5" && p.finish === "nonfoil",
     );
     expect(bolt).toMatchObject({ price: "1.02", priceDate: "2026-10-29" });
+  });
+
+  it("compares MTGJSON's date with the newest file loaded, so an older one can't bring on a reload", async () => {
+    const fake = fakeMtgjson({ date: "2026-10-29", prices: pricesOn("2026-10-29") });
+    await run(fake);
+    const skipsOct29 = async () => {
+      fake.state.date = "2026-10-29";
+      fake.state.prices = pricesOn("2026-10-29");
+      fake.requests.length = 0;
+      expect((await run(fake)).status).toBe("unchanged");
+      expect(fake.requests.map((r) => r.url)).toEqual(["https://mtgjson.com/api/v5/Meta.json"]);
+    };
+
+    // A stale Meta.json from the day before, as a cache might serve.
+    fake.state.date = "2026-10-28";
+    expect((await run(fake)).status).toBe("unchanged");
+    await skipsOct29();
+
+    // A forced load of the day before's file.
+    fake.state.date = "2026-10-28";
+    fake.state.prices = priceLines;
+    expect((await run(fake, { force: true })).status).toBe("succeeded");
+    await skipsOct29();
+
+    expect((await runs()).map((r) => r.status)).toEqual([
+      "succeeded",
+      "unchanged",
+      "unchanged",
+      "succeeded",
+      "unchanged",
+    ]);
   });
 
   it("on the next day, updates changed prices, re-dates the rest, and keeps ones that dropped out", async () => {

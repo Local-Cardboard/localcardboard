@@ -1,7 +1,5 @@
 import { createHttpClient, type HttpClient, type HttpClientOptions } from "@/lib/http-client";
 
-export { userAgent } from "@/lib/http-client";
-
 export type ScryfallClient = HttpClient;
 
 export interface ScryfallClientOptions extends Omit<

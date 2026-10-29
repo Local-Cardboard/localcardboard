@@ -2,12 +2,15 @@ import { createReadStream } from "node:fs";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
+import type { Finish } from "@/db/schema";
 
-export type Finish = "nonfoil" | "foil" | "etched";
+// The only provider loaded (decision 40), in MTGJSON's word, and its currency.
+export const PROVIDER = "tcgplayer";
+export const CURRENCY = "USD";
 
 // A handful of odd rows are skipped and listed (decision 39). More than this means
 // MTGJSON changed its format, so the run stops and changes nothing.
-export const MAX_ODD_RECORDS = 10;
+const MAX_ODD_RECORDS = 10;
 
 // The highest price we believe. Today's highest real price is $24,500; MTGJSON
 // has published a bogus $22 million before.
@@ -36,6 +39,13 @@ export interface OddRecord {
   problem: string;
 }
 
+// An odd TCGplayer row whose card and finish can still be read, so its stored
+// price isn't counted as missing from the file.
+export interface SkippedPrice {
+  uuid: string;
+  finish: Finish;
+}
+
 export class MtgjsonTally {
   identifierRows = 0;
   withoutScryfallId = 0;
@@ -43,11 +53,11 @@ export class MtgjsonTally {
   tcgplayerRows = 0;
   tcgplayerByFinish: Record<Finish, number> = { nonfoil: 0, foil: 0, etched: 0 };
   oddRecords: OddRecord[] = [];
+  skippedPrices: SkippedPrice[] = [];
 
-  // Throws once there are more odd records than we allow.
   addOdd(record: OddRecord): void {
     this.oddRecords.push(record);
-    if (this.oddRecords.length > MAX_ODD_RECORDS) throw tooManyOddRecords(this.oddRecords);
+    checkOddLimit(this.oddRecords);
   }
 
   summary() {
@@ -62,12 +72,14 @@ export class MtgjsonTally {
   }
 }
 
-export function tooManyOddRecords(records: OddRecord[]): Error {
+// Throws once there are more odd records than we allow.
+export function checkOddLimit(records: readonly OddRecord[]): void {
+  if (records.length <= MAX_ODD_RECORDS) return;
   const examples = records
     .slice(0, 3)
     .map((odd) => `${odd.file} line ${odd.line}: ${odd.problem}`)
     .join("; ");
-  return new Error(
+  throw new Error(
     `more than ${MAX_ODD_RECORDS} odd records in MTGJSON's files, so its format may have changed; ` +
       `nothing was changed. First problems: ${examples}`,
   );
@@ -108,12 +120,14 @@ export async function* readPrices(
           `partway through publishing, so nothing was changed; the next run tries again`,
       );
     }
-    if (row.priceProvider !== "tcgplayer") continue;
+    if (row.priceProvider !== PROVIDER) continue;
     if (row.providerListing !== "retail" || row.gameAvailability !== "paper") continue;
     tally.tcgplayerRows += 1;
     const checked = checkPrice(row);
     if (typeof checked === "string") {
       tally.addOdd({ file, line, problem: checked });
+      const finish = FINISHES[row.cardFinish];
+      if (UUID.test(row.uuid) && finish) tally.skippedPrices.push({ uuid: row.uuid, finish });
       continue;
     }
     tally.tcgplayerByFinish[checked.finish] += 1;
@@ -156,7 +170,7 @@ function checkPrice(
   if (!UUID.test(row.uuid)) return `uuid '${row.uuid}' isn't an ID`;
   const finish = FINISHES[row.cardFinish];
   if (!finish) return `unknown finish '${row.cardFinish}'`;
-  if (row.currency !== "USD") return `currency '${row.currency}', expected USD`;
+  if (row.currency !== CURRENCY) return `currency '${row.currency}', expected ${CURRENCY}`;
   const cents = toCents(row.price);
   if (cents === undefined) return `price '${row.price}' isn't a number`;
   if (cents < 1) return `price '${row.price}' is under a cent`;
@@ -179,8 +193,8 @@ function formatCents(cents: number): string {
   return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 }
 
-// "cardPrices.csv" for ".../cardPrices.csv.gz".
-function fileName(path: string): string {
+// "cardPrices.csv" for ".../cardPrices.csv.gz", a path or an address.
+export function fileName(path: string): string {
   return basename(path).replace(/\.gz$/, "");
 }
 
