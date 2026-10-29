@@ -14,7 +14,9 @@ import {
   PAPER_CARDS,
   PAPER_SETS,
   SYMBOLS,
+  syntheticId,
   syntheticLines,
+  syntheticPrinting,
 } from "./scryfall-fixtures";
 
 let database: TestDatabase;
@@ -142,6 +144,46 @@ describe("importScryfall", () => {
     );
     await run(fakeScryfall({ lines }));
     expect(await printing(ids.reversible)).toMatchObject({ oracleId: null });
+  });
+
+  it("stores edge-case printings' lookup columns exactly", async () => {
+    const reversible = JSON.parse(line(ids.reversible)) as { card_faces: [object, object] };
+    const [front, back] = reversible.card_faces;
+    const sides = (n: number, faces: object[]) =>
+      JSON.stringify({ ...reversible, id: syntheticId(n), card_faces: faces });
+    const bolt = "4457ed35-7c10-48c8-9776-456485fdf070";
+    const result = await run(
+      fakeScryfall({
+        lines: [
+          ...fixtureLines,
+          syntheticPrinting(1, { tcgplayer_id: 2_147_483_647, tcgplayer_etched_id: 2_147_483_647 }),
+          syntheticPrinting(2, { released_at: "2024-02-29" }),
+          syntheticPrinting(3, { finishes: [] }),
+          sides(4, [front, { ...back, oracle_id: bolt }]),
+          sides(5, [front, { ...back, oracle_id: undefined }]),
+          syntheticPrinting(6, { released_at: "2023-02-29" }),
+        ],
+      }),
+    );
+
+    expect(await printing(syntheticId(1))).toMatchObject({
+      tcgplayerId: 2_147_483_647,
+      tcgplayerEtchedId: 2_147_483_647,
+    });
+    expect(await printing(syntheticId(2))).toMatchObject({ releasedAt: "2024-02-29" });
+    expect(await printing(syntheticId(3))).toMatchObject({ finishes: [] });
+    // Sides that agree share their oracle ID; sides that differ, or where one has
+    // none, leave the printing without one.
+    expect(await printing(ids.reversible)).toMatchObject({
+      oracleId: "61fbaaf2-4286-4e9a-b9cb-aa31262b596a",
+    });
+    expect(await printing(syntheticId(4))).toMatchObject({ oracleId: null });
+    expect(await printing(syntheticId(5))).toMatchObject({ oracleId: null });
+
+    expect(result.counts.oddRecords).toMatchObject([
+      { id: syntheticId(6), problem: /^released_at: / },
+    ]);
+    expect(await printing(syntheticId(6))).toBeUndefined();
   });
 
   it("finds the set of every printing", async () => {
