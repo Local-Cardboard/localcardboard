@@ -13,7 +13,6 @@ import {
   type ScryfallCounts,
 } from "@/db/scryfall";
 import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
-import type { OddRecord } from "@/lib/odd-records";
 import { fetchBulkListing, fetchSets, fetchSymbols } from "./api";
 import type { ScryfallClient } from "./client";
 import { PrintingTally, readPrintings } from "./printings";
@@ -98,15 +97,10 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
   }
 }
 
-export interface CheckReport {
+export interface CheckReport extends ReturnType<PrintingTally["summary"]> {
   fileUri: string;
   fileUpdatedAt: string;
   compressedBytes: number;
-  lines: number;
-  kept: number;
-  digitalSkipped: number;
-  withoutTcgplayerProductId: number;
-  oddRecords: OddRecord[];
   sets: number;
   symbols: number;
   // Set codes used by printings but missing from the set list.

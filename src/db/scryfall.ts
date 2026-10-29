@@ -1,5 +1,6 @@
 import { and, inArray, isNull, sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
+import type { PrintingTally } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BrakeError } from "./import-run";
 import { count, countChanged, type Db } from "./query";
@@ -71,16 +72,13 @@ export interface MissingOverride {
   present: number;
 }
 
-export interface ScryfallCounts {
+// What reading the card file found (the tally's summary, absent when the file was
+// unchanged), and what applying it changed in each table.
+export interface ScryfallCounts extends Partial<ReturnType<PrintingTally["summary"]>> {
   // Null when the card file was unchanged and left alone.
   printings: TableCounts | null;
   sets: TableCounts;
   symbols: TableCounts;
-  lines?: number;
-  kept?: number;
-  digitalSkipped?: number;
-  withoutTcgplayerProductId?: number;
-  oddRecords?: OddRecord[];
   // Tables where --allow-missing let a large removal through.
   brakeOverridden?: MissingOverride[];
 }
