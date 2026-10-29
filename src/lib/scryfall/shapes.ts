@@ -10,6 +10,12 @@ export function isScryfallId(value: unknown): value is string {
   return id.safeParse(value).success;
 }
 
+// TCGplayer's product and group IDs, which must fit their integer columns.
+const tcgplayerId = z.int32().nullish();
+
+// A date Postgres can store: the ISO check alone lets year 0 through.
+const date = z.iso.date().refine((value) => !value.startsWith("0000-"), "year 0 doesn't exist");
+
 export const bulkListingShape = z.looseObject({
   type: z.literal("default_cards"),
   updated_at: z.iso.datetime({ offset: true }),
@@ -32,18 +38,23 @@ export const cardShape = z
     set: z.string().min(1),
     collector_number: z.string().min(1),
     lang: z.string().min(1),
-    released_at: z.iso.date(),
+    released_at: date,
     finishes: z.array(z.string()),
     games: z.array(z.string()),
     digital: z.boolean(),
-    tcgplayer_id: z.int().nullish(),
-    tcgplayer_etched_id: z.int().nullish(),
+    tcgplayer_id: tcgplayerId,
+    tcgplayer_etched_id: tcgplayerId,
     // A reversible card has its oracle ID on each side instead (decision 47).
     card_faces: z.array(z.looseObject({ oracle_id: id.nullish() })).nullish(),
   })
   .refine((card) => card.layout === "reversible_card" || card.oracle_id != null, {
     message: "missing (only reversible_card may leave it out)",
     path: ["oracle_id"],
+  })
+  // The oracle ID formula compares the two sides, so it can't drop one quietly.
+  .refine((card) => card.layout !== "reversible_card" || card.card_faces?.length === 2, {
+    message: "reversible_card must have exactly two sides",
+    path: ["card_faces"],
   });
 
 export const setShape = z.looseObject({
@@ -51,11 +62,11 @@ export const setShape = z.looseObject({
   code: z.string().min(1),
   name: z.string().min(1),
   set_type: z.string().min(1),
-  released_at: z.iso.date().nullish(),
+  released_at: date.nullish(),
   block_code: z.string().nullish(),
   block: z.string().nullish(),
   parent_set_code: z.string().nullish(),
-  tcgplayer_id: z.int().nullish(),
+  tcgplayer_id: tcgplayerId,
   icon_svg_uri: z.url(),
   digital: z.boolean(),
 });

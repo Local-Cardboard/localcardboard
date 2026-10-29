@@ -8,6 +8,7 @@ import { openTestDatabase, resetScryfall, testStager, type TestDatabase } from "
 import {
   fakeScryfall,
   fixtureLines,
+  fixtureSetList,
   fixtureSymbolList,
   ids,
   line,
@@ -54,6 +55,12 @@ const missingCount = async (table: typeof cardPrinting | typeof cardSymbol) =>
   (await database.db.select().from(table).where(isNotNull(table.missingSince))).length;
 
 const nothing = { added: 0, changed: 0, markedMissing: 0, returned: 0 };
+
+// The fixture's reversible printing (both sides Jinnie Fay), and made-up copies of it
+// with other sides.
+const reversible = JSON.parse(line(ids.reversible)) as { card_faces: [object, object] };
+const reversibleWith = (n: number, faces: object[]) =>
+  JSON.stringify({ ...reversible, id: syntheticId(n), card_faces: faces });
 
 describe("importScryfall", () => {
   it("loads every paper printing, set and symbol on the first run", async () => {
@@ -147,10 +154,7 @@ describe("importScryfall", () => {
   });
 
   it("stores edge-case printings' lookup columns exactly", async () => {
-    const reversible = JSON.parse(line(ids.reversible)) as { card_faces: [object, object] };
     const [front, back] = reversible.card_faces;
-    const sides = (n: number, faces: object[]) =>
-      JSON.stringify({ ...reversible, id: syntheticId(n), card_faces: faces });
     const bolt = "4457ed35-7c10-48c8-9776-456485fdf070";
     const result = await run(
       fakeScryfall({
@@ -159,8 +163,8 @@ describe("importScryfall", () => {
           syntheticPrinting(1, { tcgplayer_id: 2_147_483_647, tcgplayer_etched_id: 2_147_483_647 }),
           syntheticPrinting(2, { released_at: "2024-02-29" }),
           syntheticPrinting(3, { finishes: [] }),
-          sides(4, [front, { ...back, oracle_id: bolt }]),
-          sides(5, [front, { ...back, oracle_id: undefined }]),
+          reversibleWith(4, [front, { ...back, oracle_id: bolt }]),
+          reversibleWith(5, [front, { ...back, oracle_id: undefined }]),
           syntheticPrinting(6, { released_at: "2023-02-29" }),
         ],
       }),
@@ -379,6 +383,56 @@ describe("failures", () => {
     });
   });
 
+  it("skips a printing whose TCGplayer product ID doesn't fit, and loads the rest", async () => {
+    const tooBig = 2_147_483_648;
+    const result = await run(
+      fakeScryfall({
+        lines: [
+          ...fixtureLines,
+          syntheticPrinting(1, { tcgplayer_id: tooBig }),
+          syntheticPrinting(2, { tcgplayer_etched_id: tooBig }),
+        ],
+      }),
+    );
+    expect(result.counts.cards?.added).toBe(PAPER_CARDS);
+    expect(result.counts.oddRecords).toMatchObject([
+      { id: syntheticId(1), problem: /^tcgplayer_id: / },
+      { id: syntheticId(2), problem: /^tcgplayer_etched_id: / },
+    ]);
+  });
+
+  it("skips a reversible card without exactly two sides, and loads the rest", async () => {
+    const [front, back] = reversible.card_faces;
+    const result = await run(
+      fakeScryfall({
+        lines: [
+          ...fixtureLines,
+          reversibleWith(1, [front]),
+          reversibleWith(2, [front, back, back]),
+          JSON.stringify({ ...reversible, id: syntheticId(3), card_faces: undefined }),
+        ],
+      }),
+    );
+    expect(result.counts.cards?.added).toBe(PAPER_CARDS);
+    expect(result.counts.oddRecords).toMatchObject([
+      { id: syntheticId(1), problem: /^card_faces: / },
+      { id: syntheticId(2), problem: /^card_faces: / },
+      { id: syntheticId(3), problem: /^card_faces: / },
+    ]);
+  });
+
+  it("skips a printing dated in year 0, which Postgres has no date for", async () => {
+    const result = await run(
+      fakeScryfall({
+        lines: [...fixtureLines, syntheticPrinting(1, { released_at: "0000-01-01" })],
+      }),
+    );
+    expect(result.counts.cards?.added).toBe(PAPER_CARDS);
+    expect(result.counts.oddRecords).toMatchObject([
+      { id: syntheticId(1), problem: /^released_at: / },
+    ]);
+  });
+
   it("leaves a stored card that fails the shape check as it was, not marked missing", async () => {
     const fake = fakeScryfall();
     await run(fake);
@@ -425,6 +479,25 @@ describe("failures", () => {
       error: expect.stringMatching(/more than 10 odd records.*default-cards\.jsonl line 18/),
     });
     expect((failed?.counts as { oddRecords: unknown[] }).oddRecords).toHaveLength(11);
+  });
+
+  it("fails at the set list, naming the set, when a set's TCGplayer ID doesn't fit", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    const before = await printings();
+    fake.state.sets = fixtureSetList.data.map((set) =>
+      set.code === "m11" ? { ...set, tcgplayer_id: 2_147_483_648 } : set,
+    );
+    fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
+    fake.requests.length = 0;
+
+    await expect(run(fake)).rejects.toThrow(/^Scryfall set list: set 'm11': tcgplayer_id: /);
+    // Before any database work, so the card file was never downloaded.
+    expect(
+      fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
+    ).toBe(false);
+    expect(await printings()).toEqual(before);
+    expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "failed"]);
   });
 
   it("changes nothing and logs the failure when Scryfall can't be reached", async () => {
