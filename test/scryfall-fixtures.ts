@@ -4,8 +4,9 @@ import { gzipSync } from "node:zlib";
 const dir = "test/fixtures/scryfall";
 
 // 18 real lines from Scryfall's Default Cards file (Oct 28, 2026), picked for awkward
-// cases: 16 paper printings, one digital-only card and one card on no platform's
-// paper list. Prices are still in them, as in the real file.
+// cases: 16 paper printings, one digital-only card and one brand-new preview that
+// Scryfall hadn't listed for any game yet. Prices are still in them, as in the real
+// file.
 export const fixtureLines: string[] = readFileSync(`${dir}/default-cards.jsonl`, "utf8")
   .trim()
   .split("\n");

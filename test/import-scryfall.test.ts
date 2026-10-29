@@ -89,7 +89,10 @@ describe("importScryfall", () => {
     expect(bolt?.data.purchase_uris).toBeUndefined();
     expect(bolt?.data.image_uris).toBeDefined();
 
-    expect(await printing(ids.reversible)).toMatchObject({ oracleId: null });
+    // Both sides are Jinnie Fay, so the printing takes the oracle ID they share.
+    expect(await printing(ids.reversible)).toMatchObject({
+      oracleId: "61fbaaf2-4286-4e9a-b9cb-aa31262b596a",
+    });
     expect(await printing(ids.etched)).toMatchObject({
       finishes: ["nonfoil", "foil", "etched"],
       tcgplayerId: 235270,
@@ -129,6 +132,16 @@ describe("importScryfall", () => {
       error: null,
     });
     expect(logged?.counts).toEqual(JSON.parse(JSON.stringify(result.counts)));
+  });
+
+  it("leaves a reversible card's oracle ID empty when its sides are different cards", async () => {
+    const reversible = JSON.parse(line(ids.reversible)) as { card_faces: { oracle_id: string }[] };
+    reversible.card_faces[1]!.oracle_id = "4457ed35-7c10-48c8-9776-456485fdf070";
+    const lines = fixtureLines.map((text) =>
+      text === line(ids.reversible) ? JSON.stringify(reversible) : text,
+    );
+    await run(fakeScryfall({ lines }));
+    expect(await printing(ids.reversible)).toMatchObject({ oracleId: null });
   });
 
   it("finds the set of every printing", async () => {

@@ -1,7 +1,7 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardPrice, importRun } from "@/db/schema";
-import { createHttpClient } from "@/lib/http-client";
+import { createHttpClient, userAgent } from "@/lib/http-client";
 import { checkPrices, importPrices, type PriceImportOptions } from "@/lib/mtgjson/import";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
@@ -452,7 +452,7 @@ describe("checkPrices (--check)", () => {
       "csv/cardPrices.csv.gz.sha256",
       "csv/cardPrices.csv.gz",
     ]);
-    expect(fake.requests.every((r) => r.userAgent?.startsWith("LocalCardboard/0.3.0 "))).toBe(true);
+    expect(fake.requests.every((r) => r.userAgent === userAgent)).toBe(true);
     expect(fake.requests.map((r) => r.accept)).toEqual([
       "application/json",
       ...Array.from({ length: 6 }, () => "*/*"),

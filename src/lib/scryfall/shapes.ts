@@ -38,6 +38,8 @@ export const cardShape = z
     digital: z.boolean(),
     tcgplayer_id: z.int().nullish(),
     tcgplayer_etched_id: z.int().nullish(),
+    // A reversible card has its oracle ID on each side instead (decision 47).
+    card_faces: z.array(z.looseObject({ oracle_id: id.nullish() })).nullish(),
   })
   .refine((card) => card.layout === "reversible_card" || card.oracle_id != null, {
     message: "missing (only reversible_card may leave it out)",
