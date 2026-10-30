@@ -215,6 +215,14 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - `st:` takes each set type with or without its underscores: `t:pest or st:duel_deck` and `t:pest or st:dueldeck` both give 1,315 cards; so too `draft_innovation`, `from_the_vault`, `premium_deck` and `treasure_chest`. All 24 set types of Scryfall's set docs are known (`eternal`, `arsenal`, `box` and `minigame` too). An unknown one is ignored: `t:pest st:zzz` gives the 8 Pests and "Unknown set type “zzz”". `st:expansion` gives 25,017 cards (ours: 25,014) and `st:dueldeck` 1,307 (ours: 1,264). Leaving out our 26 duel-deck sets, Scryfall's `st:dueldeck` still gives 80 cards, Ancient Den among them, found by `s:td2`: a Magic Online duel deck, and we keep no digital-only printing (decision 31). `st!=expansion` finds nothing; `t:pest or st>expansion` gives 9 cards, which we don't follow.
 - `oracleid:` ignores capitals (`oracleid:4457ED35-…` finds Lightning Bolt) and ignores a value that isn't a UUID: `t:pest oracleid:abc` gives the 8 Pests and "You must provide a valid v4 UUID." `oracleid>` and `oracleid!=` find nothing.
 
+**Rarity and EDHREC rank** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints`):
+
+- `r:` compares rarities in this order: common, uncommon, rare, special, mythic, bonus. `r>rare r<mythic` gives 358, the same as `r:special`; `r>mythic` gives 9, the same as `r:bonus` (Ancestral Recall, Black Lotus, the Moxen); `r>=mythic` gives 10,499 (10,490 mythic and 9 bonus); `r>special r<bonus` gives the 10,490 mythics.
+- Each rarity also goes by its first letter: `r:s` as `r:special`, `r:b` as `r:bonus`, `r:m` and `r=m` as `r:mythic`, `r:c` and `r<=c` 30,156. `r:` and `r=` mean "is"; `r!=common` gives 78,551.
+- An unknown rarity is ignored: `r:zzz t:pest` gives the Pests and "Unknown rarity “zzz.”". `r:/rare/` is ignored: "Unknown regular expression keyword “r”". Our database has no bonus printing (`r:bonus -is:digital` finds nothing; decision 31), and 392 special ones.
+- `edhrec` (`edhrecrank`) takes every comparison: `edhrec<100` gives 94 cards, `edhrec:1` and `edhrec=1` Sol Ring, `edhrecrank<=2` Sol Ring and Command Tower, `edhrec>30000` 2,586 cards. It takes a decimal: `edhrec<1.5` gives Sol Ring. `edhrec:abc` is ignored with "Unknown keyword “edhrec”", and `edhrec:/1/` with "Unknown regular expression keyword “edhrec”".
+- A card with no rank matches no comparison: `t:basic t:land edhrec>0` and `!"Plains" edhrec>=0` find nothing. A minus sign still finds it: `!"Plains" -edhrec<1` finds Plains. **What we do (#72):** the same; `edhrec:abc` is ignored with the warning `"abc" isn't a number`.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
