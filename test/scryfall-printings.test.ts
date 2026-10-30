@@ -50,9 +50,12 @@ describe("processPrintingLine", () => {
     });
   });
 
-  it("skips digital-only printings and printings not available in paper", () => {
-    expect(processPrintingLine(line(ids.digital), 1)).toEqual({ kind: "digital" });
-    expect(processPrintingLine(line(ids.notInPaper), 1)).toEqual({ kind: "digital" });
+  it("skips digital-only printings and printings not available in paper, keeping their keywords", () => {
+    expect(processPrintingLine(line(ids.digital), 1)).toEqual({ kind: "digital", keywords: [] });
+    expect(processPrintingLine(line(ids.notInPaper), 1)).toEqual({
+      kind: "digital",
+      keywords: ["Flash"],
+    });
   });
 
   it("drops prices and purchase links, and keeps everything else", () => {

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
-import { loadPrintings, manaLines, searchLines, textLines } from "./search-fixtures";
+import { loadKeywords, loadPrintings, manaLines, searchLines, textLines } from "./search-fixtures";
 
 // The type line and text words (#39, built in parts: #63 onward), as Scryfall matches
 // them (research note §1.3, §2 and §6). Each expected list is worked out by hand from
@@ -431,19 +431,49 @@ describe("kw: (keyword abilities)", () => {
   it("matches the whole keyword, not part of it", async () => {
     expect(await names("kw:flash")).toEqual(["Agent Venom"]);
     expect(await names("kw:flashback")).toEqual(["Firebolt"]);
-    expect(await names('kw:"modular 1"')).toEqual([]);
-    expect(await names("kw:first")).toEqual([]);
+  });
+
+  it("finds nothing for a keyword some printing lists but no card here has", async () => {
+    // Specialize is listed only by Arena cards, which the import reads and skips.
+    await loadKeywords(database, ["Specialize"]);
+    const result = await find("kw:specialize");
+    expect(result.cards).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("ignores a keyword no printing lists, with a warning, and searches the rest, as Scryfall does", async () => {
+    // Scryfall: !"Llanowar Elves" kw:fly finds the card, warning "Unknown keyword
+    // “fly”" (Oct 30, 2026). A part of a keyword is no keyword.
+    for (const text of ["kw:fly", "kw:first", 'kw:"modular 1"', 'keyword:"!"']) {
+      const result = await find(`${text} t:lizard`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Sprouting Thrinax"]);
+      const value = text.slice(text.indexOf(":") + 1).replaceAll('"', "");
+      expect(result.warnings, text).toEqual([
+        { text, kind: "unknown", reason: `unknown keyword "${value}"` },
+      ]);
+    }
   });
 
   it("ignores spaces, hyphens and other marks in a keyword, as Scryfall does", async () => {
     // Scryfall gives kw:firststrike, kw:first_strike and kw:"first-strike" the same 398
     // cards as kw:"first strike" (Oct 30, 2026).
     const firstStrike = ["Edgar Markov", "Emeritus of Conflict // Lightning Bolt"];
-    expect(await names('kw:"first strike"')).toEqual(firstStrike);
-    for (const spelling of ["kw:firststrike", "kw:first_strike", 'kw:"First-Strike"']) {
-      expect(await names(spelling), spelling).toEqual(firstStrike);
+    for (const spelling of [
+      'kw:"first strike"',
+      "kw:firststrike",
+      "kw:first_strike",
+      'kw:"First-Strike"',
+    ]) {
+      const result = await find(spelling);
+      expect(result.warnings, spelling).toEqual([]);
+      expect(
+        result.cards.map((card) => card.name),
+        spelling,
+      ).toEqual(firstStrike);
     }
-    expect(await names('kw:"!"')).toEqual([]);
   });
 
   it("matches a keyword from either face, and rejects the card when negated", async () => {

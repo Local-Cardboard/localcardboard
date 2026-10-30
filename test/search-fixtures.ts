@@ -83,6 +83,23 @@ export async function loadPrintings(database: TestDatabase, lines: string[]): Pr
       sql`, `,
     )}`,
   );
+  // kw: knows the keywords the printings list, as after an import.
+  await database.rows(
+    sql`INSERT INTO card_keyword (keyword)
+      SELECT DISTINCT jsonb_array_elements_text(data->'keywords') FROM card_printing
+      ON CONFLICT DO NOTHING`,
+  );
+}
+
+// Keywords kw: knows though no loaded printing lists them, as the import keeps those of
+// the digital-only printings it skips.
+export async function loadKeywords(database: TestDatabase, keywords: string[]): Promise<void> {
+  await database.rows(
+    sql`INSERT INTO card_keyword (keyword) VALUES ${sql.join(
+      keywords.map((keyword) => sql`(${keyword})`),
+      sql`, `,
+    )}`,
+  );
 }
 
 // The Scryfall ID of the fixture printing of `name`, in `set` when it has several.

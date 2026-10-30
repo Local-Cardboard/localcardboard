@@ -1,6 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { foldName } from "@/db/fold";
-import { cardPrinting } from "@/db/schema";
+import { cardKeyword, cardPrinting } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
 
@@ -85,11 +85,19 @@ function textMatches(text: SQLWrapper, term: Term): SQL {
 
 // `kw:` matches a whole keyword ability, ignoring capitals, accents, spaces and
 // marks, as the folded keywords column holds them (Scryfall: kw:firststrike finds
-// First strike, kw:first nothing). Scryfall ignores a keyword it doesn't know, with
-// a warning (kw:fly); here it matches nothing, as only the database knows them.
+// First strike). The engine first drops, with a warning, a keyword no printing lists
+// (keywordKnown), so kw:first never gets here.
 export function keywordCondition(term: Term): SQL {
   const folded = foldName(sql`${term.value}::text`);
   return sql`(${folded} <> '' AND ${cardPrinting.foldedKeywords} LIKE '%|' || ${folded} || '|%')`;
+}
+
+// Whether the term's keyword is one Scryfall knows: one some printing in its card
+// file lists, digital-only printings included (research note §2). kw:specialize is
+// known though no paper card has it, so it finds nothing; kw:fly is unknown.
+export function keywordKnown(term: Term): SQL {
+  const folded = foldName(sql`${term.value}::text`);
+  return sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`;
 }
 
 // Text matched as written, with LIKE's own marks (% and _) taken literally, as

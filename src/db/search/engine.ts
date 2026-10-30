@@ -11,7 +11,13 @@ import { devotionCondition } from "./devotion";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
 import { manaValueCondition, statCondition } from "./stats";
-import { flavourTextCondition, keywordCondition, rulesTextCondition, typeCondition } from "./text";
+import {
+  flavourTextCondition,
+  keywordCondition,
+  keywordKnown,
+  rulesTextCondition,
+  typeCondition,
+} from "./text";
 import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
@@ -86,7 +92,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!unchecked.ok) {
     return { ok: false, refusal: "too-long", message: unchecked.message, warnings: [] };
   }
-  const reading = await withPatternsChecked(db, unchecked);
+  const reading = await withTermsChecked(db, unchecked);
   const warnings = warningsFor(reading);
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
@@ -116,21 +122,28 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   }
 }
 
-// The reading with every pattern PostgreSQL can't read ignored, with PostgreSQL's own
-// words for what's wrong, as on Scryfall: `t:/(/ t:pest` finds the 8 Pests, and says
-// "Invalid regular expression: parentheses () not balanced" (Oct 30, 2026).
-async function withPatternsChecked(db: Db, reading: SearchReading): Promise<SearchReading> {
-  const problems = new Map<Term, string>();
+// The reading with the terms only the database can check ignored, with a reason, as
+// on Scryfall:
+// - a pattern PostgreSQL can't read, in PostgreSQL's own words: `t:/(/ t:pest` finds
+//   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced";
+// - a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the card, and
+//   says "Unknown keyword “fly”" (both Oct 30, 2026).
+async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchReading> {
+  const problems = new Map<Term, Exclude<Treatment, { kind: "searched" }>>();
   for (const term of reading.terms) {
-    if (term.form !== "regex" || term.treatment.kind !== "searched") continue;
-    const problem = await patternProblem(db, postgresPattern(term.value));
-    if (problem) problems.set(term, `invalid pattern: ${problem}`);
+    if (term.treatment.kind !== "searched") continue;
+    if (term.form === "regex") {
+      const problem = await patternProblem(db, postgresPattern(term.value));
+      if (problem) problems.set(term, { kind: "invalid", reason: `invalid pattern: ${problem}` });
+    } else if (term.word === "kw" && !(await isKnown(db, term))) {
+      problems.set(term, { kind: "unknown", reason: `unknown keyword "${term.value}"` });
+    }
   }
   if (problems.size === 0) return reading;
 
   const checked = (term: Term): Term => {
-    const reason = problems.get(term);
-    return reason ? { ...term, treatment: { kind: "invalid", reason } } : term;
+    const treatment = problems.get(term);
+    return treatment ? { ...term, treatment } : term;
   };
   const rebuilt = (part: Part): Part =>
     part.type === "term" ? checked(part) : { ...part, parts: part.parts.map(rebuilt) };
@@ -139,6 +152,11 @@ async function withPatternsChecked(db: Db, reading: SearchReading): Promise<Sear
     root: reading.root && rebuilt(reading.root),
     terms: reading.terms.map(checked),
   };
+}
+
+async function isKnown(db: Db, term: Term): Promise<boolean> {
+  const [row] = await rows<{ known: boolean }>(db, sql`SELECT ${keywordKnown(term)} AS known`);
+  return row?.known === true;
 }
 
 // What PostgreSQL finds wrong with a pattern, if anything. In a transaction of its
