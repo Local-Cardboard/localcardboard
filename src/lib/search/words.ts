@@ -54,6 +54,22 @@ const statWords = Object.fromEntries(
   ]),
 );
 
+// The type line and text words, with their aliases. Scryfall gives t=pest the same 8
+// cards as t:pest, and nothing sensible for the other comparisons (Oct 30, 2026); so
+// too o=, fo=, kw= and ft=.
+const textWords = Object.fromEntries(
+  Object.entries({
+    t: "type",
+    o: "oracle",
+    fo: "fulloracle",
+    kw: "keyword",
+    ft: "flavor",
+  }).map(([word, alias]): [string, WordSpec] => [
+    word,
+    { aliases: [alias], built: true, comparisons: [":", "="] },
+  ]),
+);
+
 const NO_FIELD = "Scryfall's card data has no field for it";
 const ALL_LANGUAGES = "it needs Scryfall's card file in every language, which we don't load";
 const NO_EUROS = "we load no euro prices";
@@ -151,14 +167,8 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   produces: { built: true, valueProblem: valueProblemOf(readProducedMana) },
   // pow, tou, pt and loy
   ...statWords,
-  // Types and text. Scryfall gives t=pest the same 8
-  // cards as t:pest, and nothing sensible for the other comparisons (Oct 30, 2026); so
-  // too o=, fo=, kw= and ft=.
-  t: { aliases: ["type"], built: true, comparisons: [":", "="] },
-  o: { aliases: ["oracle"], built: true, comparisons: [":", "="] },
-  fo: { aliases: ["fulloracle"], built: true, comparisons: [":", "="] },
-  kw: { aliases: ["keyword"], built: true, comparisons: [":", "="] },
-  ft: { aliases: ["flavor"], built: true, comparisons: [":", "="] },
+  // Types and text (#39, built in six parts: #63 to #68): t, o, fo, kw and ft
+  ...textWords,
   // Sets, rarity, formats and dates
   s: { aliases: ["e", "set", "edition"], ticket: 40 },
   cn: { aliases: ["number"], ticket: 40 },
