@@ -24,6 +24,8 @@ const SET_WORD_CONDITIONS: Record<string, (term: Term) => SQL> = {
   // Blocks and set groups (#71)
 
   // Rarity and EDHREC rank (#72)
+  r: rarityCondition,
+  edhrec: edhrecRankCondition,
 
   // Formats and games (#73)
 
@@ -73,6 +75,50 @@ function oracleIdCondition(term: Term): SQL {
 // ---- Blocks and set groups (#71) ----
 
 // ---- Rarity and EDHREC rank (#72) ----
+
+// Scryfall's rarities in the order r> and r< compare them: special between rare and
+// mythic, and bonus above mythic (r>rare r<mythic finds the 358 special printings, r>mythic
+// the 9 bonus ones; Oct 30, 2026; research note §2). Each also goes by its first letter.
+const RARITIES = ["common", "uncommon", "rare", "special", "mythic", "bonus"];
+
+// `r>=r` finds the printings whose rarity compares so with the one named. The words
+// module has already turned away a rarity Scryfall doesn't have.
+function rarityCondition(term: Term): SQL {
+  const typed = term.value.toLowerCase();
+  const named = RARITIES.findIndex((rarity) => rarity === typed || rarity[0] === typed);
+  const wanted = RARITIES.filter((_, index) => compares(index, term.comparison, named));
+  if (wanted.length === 0) return sql`false`;
+  return sql`${cardPrinting.rarity} IN (${sql.join(
+    wanted.map((rarity) => sql`${rarity}`),
+    sql`, `,
+  )})`;
+}
+
+function compares(a: number, comparison: Term["comparison"], b: number): boolean {
+  switch (comparison) {
+    case ":":
+    case "=":
+      return a === b;
+    case "!=":
+      return a !== b;
+    case "<":
+      return a < b;
+    case "<=":
+      return a <= b;
+    case ">":
+      return a > b;
+    case ">=":
+      return a >= b;
+  }
+}
+
+// `edhrec<100` compares the printing's EDHREC rank (1 is the most played). A card
+// without one, a basic land among them, matches no comparison, though a minus sign
+// still rejects nothing: Scryfall's !"Plains" edhrec>=0 finds nothing, and
+// !"Plains" -edhrec<1 finds Plains (Oct 30, 2026).
+function edhrecRankCondition(term: Term): SQL {
+  return sql`coalesce(${cardPrinting.edhrecRank} ${operator(term.comparison)} ${term.value}::numeric, false)`;
+}
 
 // ---- Formats and games (#73) ----
 

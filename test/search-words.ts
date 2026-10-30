@@ -155,7 +155,7 @@ export const ticketWords: Record<number, string> = {
   // (#70) are built.
   71: "b g",
 
-  72: "r edhrec",
+  // Rarity and EDHREC rank (#72) are built.
 
   73: "f banned restricted game",
 
