@@ -90,6 +90,8 @@ export const printingShape = z
     ...stats,
     // The rules text columns read it from the card, or from each face (decision 52).
     oracle_text: z.string().nullish(),
+    // And the flavour text column, which not every card or face has.
+    flavor_text: z.string().nullish(),
     keywords: z.array(keyword),
     // A reversible card has its oracle ID on each side instead (decision 47).
     card_faces: z
@@ -101,6 +103,7 @@ export const printingShape = z
           mana_cost: faceManaCost.nullish(),
           type_line: z.string().nullish(),
           oracle_text: z.string().nullish(),
+          flavor_text: z.string().nullish(),
           ...stats,
         }),
       )
@@ -155,6 +158,16 @@ export const printingShape = z
       message: "missing (on the card, or on each face of a card with faces)",
       path: ["oracle_text"],
     },
+  )
+  // The flavour text column reads each face's text on a card with faces, so flavour
+  // text on such a card must be on a face too. An adventure card repeats its
+  // creature's there.
+  .refine(
+    (printing) =>
+      printing.flavor_text == null ||
+      !printing.card_faces ||
+      printing.card_faces.some((face) => face.flavor_text === printing.flavor_text),
+    { message: "on a card with faces, but on none of its faces", path: ["flavor_text"] },
   )
   .refine((printing) => printing.layout === "reversible_card" || printing.oracle_id != null, {
     message: "missing (only reversible_card may leave it out)",

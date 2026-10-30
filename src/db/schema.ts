@@ -332,6 +332,12 @@ export const cardPrinting = pgTable(
       .array()
       .notNull()
       .generatedAlwaysAs(faceTexts("oracle_text", withCardAsTilde)),
+    // Flavour text, one entry per face that has it, as ft: reads it: one face at a
+    // time, like rules text (spec #35, Matching rules).
+    faceFlavorText: text("face_flavor_text")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(sql`array_remove(${faceTexts("flavor_text")}, NULL)`),
     // The card's keyword abilities, from every face, folded as kw: matches them and
     // set between bars: |flying|firststrike|. Scryfall ignores spaces and marks in a
     // keyword (kw:firststrike finds First strike; Oct 30, 2026). Folded from the

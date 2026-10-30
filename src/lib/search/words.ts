@@ -153,12 +153,12 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   ...statWords,
   // Types and text (#39, built in parts: #63 to #68). Scryfall gives t=pest the same 8
   // cards as t:pest, and nothing sensible for the other comparisons (Oct 30, 2026); so
-  // too o=, fo= and kw=.
+  // too o=, fo=, kw= and ft=.
   t: { aliases: ["type"], built: true, comparisons: [":", "="] },
   o: { aliases: ["oracle"], built: true, comparisons: [":", "="] },
   fo: { aliases: ["fulloracle"], built: true, comparisons: [":", "="] },
   kw: { aliases: ["keyword"], built: true, comparisons: [":", "="] },
-  ft: { aliases: ["flavor"], ticket: 66 },
+  ft: { aliases: ["flavor"], built: true, comparisons: [":", "="] },
   // Sets, rarity, formats and dates
   s: { aliases: ["e", "set", "edition"], ticket: 40 },
   cn: { aliases: ["number"], ticket: 40 },

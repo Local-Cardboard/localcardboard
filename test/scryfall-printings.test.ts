@@ -233,6 +233,35 @@ describe("processPrintingLine", () => {
     }
   });
 
+  // The flavour text column reads the card's text, or each face's when it has faces
+  // (decision 52). Not every card or face has flavour text.
+  it("turns away a printing whose flavour text the lookup column can't read", () => {
+    const odd = (printing: Record<string, unknown>) => {
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    const bolt = () => JSON.parse(line(ids.bolt)) as Record<string, unknown>;
+    const split = () =>
+      JSON.parse(line(ids.split)) as { card_faces: Record<string, unknown>[] } & Record<
+        string,
+        unknown
+      >;
+    expect(odd({ ...bolt(), flavor_text: undefined })).toBe("printing");
+    expect(odd({ ...bolt(), flavor_text: "Bang." })).toBe("printing");
+    expect(odd({ ...bolt(), flavor_text: 5 })).toMatch(/^flavor_text: /);
+    const oneFace = split();
+    oneFace.card_faces[1]!.flavor_text = "Brr.";
+    expect(odd(oneFace)).toBe("printing");
+    oneFace.card_faces[0]!.flavor_text = ["Whoosh."];
+    expect(odd(oneFace)).toMatch(/^card_faces\.0\.flavor_text: /);
+    // An adventure card repeats its creature's flavour text on the card; the column
+    // reads the faces, so flavour text found on the card alone is turned away.
+    const repeated = split();
+    repeated.card_faces[1]!.flavor_text = "Brr.";
+    expect(odd({ ...repeated, flavor_text: "Brr." })).toBe("printing");
+    expect(odd({ ...repeated, flavor_text: "Whoosh." })).toMatch(/^flavor_text: /);
+  });
+
   it("lets new, unknown fields through", () => {
     const printing = { ...JSON.parse(line(ids.bolt)), brand_new_field: { anything: true } };
     const result = processPrintingLine(JSON.stringify(printing), 1);

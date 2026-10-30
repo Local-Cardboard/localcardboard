@@ -46,6 +46,16 @@ export function rulesTextFaces(term: Term) {
   return tilde ? cardPrinting.faceTildeOracleText : cardPrinting.faceOracleText;
 }
 
+// `ft:` matches a word or quoted phrase inside one face's flavour text, by the same
+// rules as `o:` (Scryfall: ft:"weddings? how quaint" finds Voldaren Bloodcaster,
+// whose back face has it, ft:"weddings how quaint" and ft:"lim-dul" nothing; Oct 30,
+// 2026). A card without flavour text has no entry to match, so -ft: keeps it.
+export function flavourTextCondition(term: Term): SQL {
+  const pattern = `%${likeEscaped(term.value.replace(/\s+/g, " "))}%`;
+  return sql`EXISTS (SELECT FROM unnest(${cardPrinting.faceFlavorText}) AS face (text)
+    WHERE face.text ILIKE ${pattern})`;
+}
+
 // `kw:` matches a whole keyword ability, ignoring capitals, accents, spaces and
 // marks, as the folded keywords column holds them (Scryfall: kw:firststrike finds
 // First strike, kw:first nothing). Scryfall ignores a keyword it doesn't know, with
