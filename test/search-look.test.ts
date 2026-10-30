@@ -1,46 +1,12 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { search } from "@/db/search/engine";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
-import { loadPrintings, lookLines } from "./search-fixtures";
+import { describe, expect, it } from "vitest";
+import { expectIgnored, find, names, searchData } from "./search-data";
+import { lookLines } from "./search-fixtures";
 
 // Who drew a printing and how it looks (#41, built in parts from #78), as Scryfall
 // matches them (research note §1.9 and §2). Each expected list is worked out by hand
 // from the fixture printings' Scryfall data (lookLines).
 
-let database: TestDatabase;
-
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
-  await resetShops(database);
-  await resetScryfall(database);
-  await loadPrintings(database, lookLines);
-});
-
-afterAll(async () => {
-  await database.close();
-});
-
-// These tests load no stock, so they search every card (decision 60).
-async function find(text: string) {
-  const result = await search(database.db, { text: `${text} include:unstocked` });
-  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
-  return result;
-}
-
-const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
-
-// Ignored with the warning, while the rest of the search (`!Island`) runs.
-async function expectIgnored(text: string, reason: string) {
-  const result = await find(`!Island ${text}`);
-  expect(
-    result.cards.map((card) => card.name),
-    text,
-  ).toEqual(["Island"]);
-  expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
-}
+searchData({ printings: lookLines, control: "Island" });
 
 const OJER = "Ojer Kaslem, Deepest Growth // Temple of Cultivation";
 const DELVER = "Delver of Secrets // Insectile Aberration";

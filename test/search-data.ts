@@ -1,0 +1,56 @@
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { search } from "@/db/search/engine";
+import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { loadPrintings, loadSets } from "./search-fixtures";
+
+// What the search word test files share: their fixture sets and printings, and the
+// ways to search them. A test file calls searchData() once, at its top.
+
+// The test file's database, from its beforeAll on.
+export let database: TestDatabase;
+
+// The fixture card expectIgnored finds alongside the word it ignores.
+let control: string;
+
+export function searchData(fixtures: {
+  // Scryfall's set lines, when the test file needs its sets.
+  sets?: string[];
+  printings: string[];
+  control: string;
+}): void {
+  control = fixtures.control;
+
+  beforeAll(async () => {
+    database = await openTestDatabase();
+  });
+
+  beforeEach(async () => {
+    await resetShops(database);
+    await resetScryfall(database);
+    if (fixtures.sets) await loadSets(database, fixtures.sets);
+    await loadPrintings(database, fixtures.printings);
+  });
+
+  afterAll(async () => {
+    await database.close();
+  });
+}
+
+// These tests load no stock, so they search every card (decision 60).
+export async function find(text: string) {
+  const result = await search(database.db, { text: `${text} include:unstocked` });
+  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+  return result;
+}
+
+export const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
+
+// Ignored with the warning, while the rest of the search (`!"<control card>"`) runs.
+export async function expectIgnored(text: string, reason: string) {
+  const result = await find(`!"${control}" ${text}`);
+  expect(
+    result.cards.map((card) => card.name),
+    text,
+  ).toEqual([control]);
+  expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+}
