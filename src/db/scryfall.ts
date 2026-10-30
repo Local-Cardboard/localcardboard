@@ -4,7 +4,7 @@ import type { ReadingCounts } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BrakeError } from "./import-run";
 import { count, countChanged, type Db } from "./query";
-import { cardPrinting, importRun } from "./schema";
+import { cardKeyword, cardPrinting, importRun } from "./schema";
 import { insertRows, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
@@ -81,6 +81,8 @@ export interface ScryfallCounts extends Partial<ReadingCounts> {
   symbols: TableCounts;
   // Tables where --allow-missing let a large removal through.
   brakeOverridden?: MissingOverride[];
+  // How many keywords kw: knows after the run; left out when the card file was unchanged.
+  keywords?: number;
 }
 
 // The brake trips when a run would mark more than 1% of a table's rows missing,
@@ -125,6 +127,9 @@ export interface ApplyOptions {
   // False when the card file was unchanged: card_printing is left alone.
   loadPrintings: boolean;
   allowMissing: boolean;
+  // The keywords of the digital-only printings the card file listed; the kept
+  // printings' keywords are read from the staging table.
+  digitalKeywords: string[];
   run: {
     startedAt: Date;
     fileUri: string;
@@ -165,6 +170,9 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
       sets: await merge(SET_TABLE),
       symbols: await merge(SYMBOL_TABLE),
       printings: options.loadPrintings ? await merge(PRINTING_TABLE) : null,
+      ...(options.loadPrintings
+        ? { keywords: await rebuildKeywords(tx, options.digitalKeywords) }
+        : {}),
       ...options.run.reading,
       ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
     };
@@ -221,4 +229,22 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
   );
 
   return { added, changed, markedMissing, returned, present };
+}
+
+// Replaces the keywords kw: knows with those of this run's card file: every staged
+// printing's (a skipped odd one's stored keywords included), and the digital-only
+// ones'. A keyword is no printing, and nothing points at one, so a keyword no printing
+// lists any more is deleted, not marked missing as decision 33 has printings.
+async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<number> {
+  const staging = sql.identifier(SCRYFALL_STAGING.printings.name);
+  const digital = JSON.stringify(digitalKeywords);
+  await db.delete(cardKeyword);
+  return countChanged(
+    db,
+    sql`INSERT INTO ${cardKeyword} (keyword)
+      SELECT jsonb_array_elements_text(data->'keywords') FROM ${staging}
+      UNION
+      SELECT jsonb_array_elements_text(${digital}::text::jsonb)
+      RETURNING 1`,
+  );
 }

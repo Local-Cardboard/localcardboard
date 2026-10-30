@@ -72,6 +72,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     const counts = await applyStaged(db, {
       loadPrintings,
       allowMissing: options.allowMissing ?? false,
+      digitalKeywords: [...tally.digitalKeywords],
       run: {
         startedAt,
         fileUri: file.uri,

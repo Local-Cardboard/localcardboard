@@ -1,4 +1,6 @@
 // Loads Scryfall's printings, sets and symbols into the database. Run nightly (M6).
+// Digital-only printings are read and skipped (decision 31), but every printing's
+// keywords, theirs too, are kept for kw: to tell a known keyword from an unknown one.
 //   npm run import:scryfall                    normal run; skips a card file no newer than the last
 //   npm run import:scryfall -- --force         load the card file anyway
 //   npm run import:scryfall -- --allow-missing let one run past the safety brake,
@@ -40,6 +42,7 @@ await runImportCommand("import:scryfall", {
     );
     console.log(`  sets       ${describe(counts.sets)}`);
     console.log(`  symbols    ${describe(counts.symbols)}`);
+    if (counts.keywords !== undefined) console.log(`  keywords   ${counts.keywords} known to kw:`);
     if (counts.printings) {
       console.log(
         `  ${counts.lines} lines, ${counts.digitalSkipped} digital-only skipped, ` +

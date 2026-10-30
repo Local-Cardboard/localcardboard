@@ -15,7 +15,8 @@ export interface StagedPrinting {
 // is an odd record (decision 39).
 export type PrintingLineResult =
   | { kind: "printing"; printing: StagedPrinting; hasTcgplayerProductId: boolean; set: string }
-  | { kind: "digital" }
+  // A digital-only printing's keywords are kept for kw: (research note §2).
+  | { kind: "digital"; keywords: string[] }
   | { kind: "odd"; odd: Omit<OddRecord, "file"> };
 
 // One line of the bulk file: check its shape, skip it if no shop could stock it,
@@ -42,7 +43,9 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
   }
 
   const printing = result.data;
-  if (printing.digital || !printing.games.includes("paper")) return { kind: "digital" };
+  if (printing.digital || !printing.games.includes("paper")) {
+    return { kind: "digital", keywords: printing.keywords };
+  }
 
   // Scryfall's prices go stale within a day and ours come from MTGJSON; the
   // purchase links point at online stores. Neither is kept.
@@ -65,6 +68,8 @@ export class PrintingTally {
   withoutTcgplayerProductId = 0;
   oddRecords: OddRecord[] = [];
   setCodes = new Set<string>();
+  // The keywords of the digital-only printings skipped; the kept ones carry their own.
+  digitalKeywords = new Set<string>();
 
   summary() {
     return {
@@ -97,6 +102,7 @@ export async function* readPrintings(
     const result = processPrintingLine(line, tally.lines);
     if (result.kind === "digital") {
       tally.digitalSkipped += 1;
+      for (const keyword of result.keywords) tally.digitalKeywords.add(keyword);
     } else if (result.kind === "odd") {
       tally.oddRecords.push({ file, ...result.odd });
       checkOddLimit(tally.oddRecords);

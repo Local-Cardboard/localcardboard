@@ -1,0 +1,133 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "47b2804a-15ca-4136-838b-f94d0b5fcd62",
+  "prevIds": [
+    "856d698e-3398-46c5-aafe-2b120c69f7de"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "card_keyword"
+      ],
+      "writes": [
+        "s|tbl|public.card_keyword",
+        "n|tbl|public.card_keyword",
+        "e|tbl|public.card_keyword",
+        "n|rel|public.card_keyword",
+        "n|type|public.card_keyword",
+        "n|rel|public.card_keyword_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_keyword",
+        "card_keyword_folded_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_keyword_folded_idx",
+        "n|idx|public.card_keyword_folded_idx",
+        "e|idx|public.card_keyword_folded_idx",
+        "n|rel|public.card_keyword_folded_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_keyword",
+        "n|sch|public",
+        "n|col|public.card_keyword.folded"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "card_keyword",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_keyword",
+        "name": "keyword",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_keyword",
+        "name": "folded",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "regexp_replace(lower(regexp_replace(normalize(regexp_replace(keyword, '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), '[^a-z0-9]', '', 'g')",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_keyword",
+        "name": "card_keyword_folded_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "folded",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_keyword",
+        "name": "card_keyword_pkey",
+        "columns": [
+          "keyword"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

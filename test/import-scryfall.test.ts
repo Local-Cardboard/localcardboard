@@ -1,6 +1,6 @@
 import { asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cardPrinting, cardSet, cardSymbol, importRun } from "@/db/schema";
+import { cardKeyword, cardPrinting, cardSet, cardSymbol, importRun } from "@/db/schema";
 import { tooManyMissing } from "@/db/scryfall";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall, type ImportOptions } from "@/lib/scryfall/import";
@@ -54,6 +54,9 @@ const sets = () => database.db.select().from(cardSet).orderBy(asc(cardSet.scryfa
 const runs = () => database.db.select().from(importRun).orderBy(asc(importRun.id));
 const missingCount = async (table: typeof cardPrinting | typeof cardSymbol) =>
   (await database.db.select().from(table).where(isNotNull(table.missingSince))).length;
+
+const keywords = async () =>
+  (await database.db.select().from(cardKeyword)).map((row) => row.keyword).sort();
 
 const nothing = { added: 0, changed: 0, markedMissing: 0, returned: 0 };
 
@@ -352,6 +355,42 @@ describe("importScryfall", () => {
     fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
     expect((await run(fake)).counts.printings).toEqual({ ...nothing, returned: 1 });
     expect((await printing(ids.bolt))?.missingSince).toBeNull();
+  });
+
+  it("keeps the keywords of every printing it reads, digital-only ones too, for kw:", async () => {
+    // Specialize is listed only by Arena cards; Saru's Flash by a preview no game lists yet.
+    const arenaOnly = JSON.stringify({
+      ...(JSON.parse(line(ids.digital)) as object),
+      keywords: ["Specialize", "Flying"],
+    });
+    const lines = fixtureLines.map((each) => (each.includes(ids.digital) ? arenaOnly : each));
+    await run(fakeScryfall({ lines }));
+    expect(await printing(ids.digital)).toBeUndefined();
+    expect(await keywords()).toEqual([
+      "Flash",
+      "Flying",
+      "Specialize",
+      "Storm",
+      "Transform",
+      "Vigilance",
+    ]);
+  });
+
+  it("rebuilds the keywords from each run's card file, dropping ones no printing lists any more", async () => {
+    await run(fakeScryfall());
+    const withoutVigilance = fixtureLines.map((each) =>
+      each.includes('"Vigilance"') ? each.replace('["Vigilance"]', "[]") : each,
+    );
+    await run(
+      fakeScryfall({ lines: withoutVigilance, updatedAt: "2026-10-29T09:05:49.381+00:00" }),
+    );
+    expect(await keywords()).toEqual(["Flash", "Flying", "Storm", "Transform"]);
+  });
+
+  it("leaves the keywords alone when the card file hasn't changed", async () => {
+    await run(fakeScryfall());
+    await run(fakeScryfall());
+    expect(await keywords()).toEqual(["Flash", "Flying", "Storm", "Transform", "Vigilance"]);
   });
 
   it("stores JSON with backslashes, quotes and tabs exactly", async () => {

@@ -455,6 +455,23 @@ export const cardSymbol = pgTable("card_symbol", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Every keyword some printing in Scryfall's card file lists, digital-only printings'
+// included, so kw: can tell a keyword no paper card has (kw:specialize finds nothing)
+// from one Scryfall doesn't know (kw:fly is ignored with a warning). Each run that
+// reads the card file rebuilds the list (research note §2).
+export const cardKeyword = pgTable(
+  "card_keyword",
+  {
+    // As Scryfall writes it: First strike.
+    keyword: text().primaryKey(),
+    // Folded as kw: and the printings' keyword column fold it: firststrike.
+    folded: text()
+      .notNull()
+      .generatedAlwaysAs(foldName(sql`keyword`)),
+  },
+  (table) => [index("card_keyword_folded_idx").on(table.folded)],
+);
+
 export const importStatus = pgEnum("import_status", ["succeeded", "unchanged", "failed"]);
 
 // One row per run of any import job, including skipped and failed runs.

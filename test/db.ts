@@ -76,6 +76,6 @@ export async function resetStock(database: TestDatabase): Promise<void> {
 // Empties the Scryfall tables, the prices and stock that point at them, and the run log.
 export async function resetScryfall(database: TestDatabase): Promise<void> {
   await database.rows(
-    sql`TRUNCATE stock_line, card_price, card_printing, card_set, card_symbol, import_run RESTART IDENTITY`,
+    sql`TRUNCATE stock_line, card_price, card_printing, card_set, card_symbol, card_keyword, import_run RESTART IDENTITY`,
   );
 }
