@@ -383,6 +383,16 @@ export const cardPrinting = pgTable(
       .$type<string[]>()
       .notNull()
       .generatedAlwaysAs(sql`data->'finishes'`),
+    // Scryfall's own object of each format's legality ({"modern": "legal", …}), and
+    // its list of the games the printing is in (paper, arena, mtgo).
+    legalities: jsonb()
+      .$type<Record<string, string>>()
+      .notNull()
+      .generatedAlwaysAs(sql`data->'legalities'`),
+    games: jsonb()
+      .$type<string[]>()
+      .notNull()
+      .generatedAlwaysAs(sql`data->'games'`),
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
     tcgplayerEtchedId: integer("tcgplayer_etched_id").generatedAlwaysAs(
       sql`(data->>'tcgplayer_etched_id')::integer`,

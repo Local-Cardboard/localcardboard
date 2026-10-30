@@ -299,6 +299,23 @@ describe("processPrintingLine", () => {
     expect(odd({ edhrec_rank: 2_147_483_648 })).toMatch(/^edhrec_rank: /);
   });
 
+  it("turns away legalities or games the lookup columns can't read", () => {
+    const odd = (changes: Record<string, unknown>) => {
+      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    // The legalities column is Scryfall's object of format and legality, never null.
+    expect(odd({ legalities: { modern: "legal", tlr: "banned" } })).toBe("printing");
+    expect(odd({ legalities: undefined })).toMatch(/^legalities: /);
+    expect(odd({ legalities: ["modern"] })).toMatch(/^legalities: /);
+    expect(odd({ legalities: { modern: true } })).toMatch(/^legalities\.modern: /);
+    // The games column is Scryfall's list of games, never null.
+    expect(odd({ games: ["paper", "arena"] })).toBe("printing");
+    expect(odd({ games: undefined })).toMatch(/^games: /);
+    expect(odd({ games: "paper" })).toMatch(/^games: /);
+  });
+
   it("lets new, unknown fields through", () => {
     const printing = { ...JSON.parse(line(ids.bolt)), brand_new_field: { anything: true } };
     const result = processPrintingLine(JSON.stringify(printing), 1);

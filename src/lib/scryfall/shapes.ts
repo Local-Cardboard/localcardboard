@@ -73,6 +73,9 @@ export const printingShape = z
     rarity: z.string().min(1),
     edhrec_rank: z.int32().nullish(),
     finishes: z.array(z.string()),
+    // The legalities and games lookup columns keep these as Scryfall's own JSON: each
+    // format's legality ("legal", "banned", …) and the games the printing is in.
+    legalities: z.record(z.string(), z.string()),
     games: z.array(z.string()),
     digital: z.boolean(),
     tcgplayer_id: tcgplayerId,
