@@ -19,6 +19,16 @@ const date = z.iso.date().refine((value) => !value.startsWith("0000-"), "year 0 
 // A list of Scryfall's colour letters.
 const colours = z.array(z.enum(["W", "U", "B", "R", "G"]));
 
+// The stat lookup columns read these as text (decision 52), on the card and on its
+// first two faces.
+const stats = {
+  power: z.string().nullish(),
+  toughness: z.string().nullish(),
+  loyalty: z.string().nullish(),
+  defense: z.string().nullish(),
+};
+const statFields = Object.keys(stats) as (keyof typeof stats)[];
+
 export const bulkListingShape = z.looseObject({
   type: z.literal("default_cards"),
   updated_at: z.iso.datetime({ offset: true }),
@@ -54,11 +64,39 @@ export const printingShape = z
     colors: colours.nullish(),
     color_identity: colours,
     produced_mana: z.array(z.string()).nullish(),
+    // The mana value column reads it as a number; a reversible card has one on each
+    // side instead.
+    cmc: z.number().nullish(),
+    ...stats,
     // A reversible card has its oracle ID on each side instead (decision 47).
     card_faces: z
-      .array(z.looseObject({ oracle_id: id.nullish(), colors: colours.nullish() }))
+      .array(
+        z.looseObject({
+          oracle_id: id.nullish(),
+          colors: colours.nullish(),
+          cmc: z.number().nullish(),
+          ...stats,
+        }),
+      )
       .nullish(),
   })
+  .refine(
+    (printing) =>
+      printing.cmc != null ||
+      (printing.card_faces?.length === 2 && printing.card_faces.every((face) => face.cmc != null)),
+    {
+      message: "missing (only a card with two faces, each with its mana value, may leave it out)",
+      path: ["cmc"],
+    },
+  )
+  // The stat columns read the first two faces only.
+  .refine(
+    (printing) =>
+      (printing.card_faces ?? [])
+        .slice(2)
+        .every((face) => statFields.every((field) => face[field] == null)),
+    { message: "only the first two faces may have stats", path: ["card_faces"] },
+  )
   .refine(
     (printing) =>
       printing.colors != null ||

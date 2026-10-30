@@ -152,7 +152,6 @@ export const researchNoteIsWords = [
 // itself. `word` is a search word, `word:value` one of its listed values; aliases go
 // with their owner.
 export const ticketWords: Record<number, string> = {
-  56: "mv pow tou pt loy def",
   57: "m devotion",
   39: "t o fo kw ft",
   40: "s cn b g st r f banned restricted edhrec game year date oracleid",

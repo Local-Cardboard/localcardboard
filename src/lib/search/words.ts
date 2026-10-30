@@ -6,6 +6,7 @@
 // a ticket finds its own words with one search. Building a word replaces its ticket
 // with `built`.
 import { readColours, readProducedMana } from "./colours";
+import { readManaValue, readStatValue } from "./stats";
 import type { Comparison, Term } from "./reader";
 
 // What a search word tests: the printing, a copy a shop has (the fitting copy rule,
@@ -33,7 +34,7 @@ interface WordSpec extends ValueSpec {
   // The comparisons it takes, when it doesn't take them all.
   comparisons?: Comparison[];
   // What's wrong with a value it can't take, when its values follow a rule.
-  valueProblem?: (value: string) => string | undefined;
+  valueProblem?: (value: string, comparison: Comparison) => string | undefined;
 }
 
 const colourProblem = (value: string) => {
@@ -42,6 +43,14 @@ const colourProblem = (value: string) => {
 };
 const producedManaProblem = (value: string) => {
   const read = readProducedMana(value);
+  return read.ok ? undefined : read.problem;
+};
+const manaValueProblem = (value: string, comparison: Comparison) => {
+  const read = readManaValue(value, comparison);
+  return read.ok ? undefined : read.problem;
+};
+const statProblem = (value: string) => {
+  const read = readStatValue(value);
   return read.ok ? undefined : read.problem;
 };
 
@@ -133,14 +142,15 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   c: { aliases: ["color", "colors"], built: true, valueProblem: colourProblem },
   id: { aliases: ["identity"], built: true, valueProblem: colourProblem },
   m: { aliases: ["mana"], ticket: 57 },
-  mv: { aliases: ["manavalue", "cmc"], ticket: 56 },
+  mv: { aliases: ["manavalue", "cmc"], built: true, valueProblem: manaValueProblem },
   devotion: { ticket: 57 },
   produces: { built: true, valueProblem: producedManaProblem },
-  pow: { aliases: ["power"], ticket: 56 },
-  tou: { aliases: ["toughness"], ticket: 56 },
-  pt: { aliases: ["powtou"], ticket: 56 },
-  loy: { aliases: ["loyalty"], ticket: 56 },
-  def: { ticket: 56 },
+  pow: { aliases: ["power"], built: true, valueProblem: statProblem },
+  tou: { aliases: ["toughness"], built: true, valueProblem: statProblem },
+  pt: { aliases: ["powtou"], built: true, valueProblem: statProblem },
+  loy: { aliases: ["loyalty"], built: true, valueProblem: statProblem },
+  // Not a Scryfall word (src/db/search/stats.ts).
+  def: { built: true, valueProblem: statProblem },
   // Types and text
   t: { aliases: ["type"], ticket: 39 },
   o: { aliases: ["oracle"], ticket: 39 },
@@ -291,7 +301,8 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   // Name patterns come with the other patterns, in t:, o: and ft: (ticket: 39).
   if (word === "name" && term.form === "regex") return NOT_BUILT;
   if (spec.valueProblem) {
-    const problem = term.form === "regex" ? "takes no pattern" : spec.valueProblem(value);
+    const problem =
+      term.form === "regex" ? "takes no pattern" : spec.valueProblem(value, comparison);
     if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };
   }
   if (!spec.values) return treatment(spec);

@@ -107,6 +107,31 @@ const faceColours = (face: number) =>
   colourBits(sql.raw(`data->'card_faces'->${face}->'colors'`), COLOUR_BITS);
 const producedManaBits = { ...COLOUR_BITS, C: COLOURLESS_MANA_BIT };
 
+// A stat as Scryfall prints it, as a number search can compare. Values that aren't
+// numbers follow one rule, worked out from Scryfall's own search (Oct 30, 2026: pow=0
+// finds Tarmogoyf, */1+*; tou=7 finds Shapeshifter, */7-*; pow>100 finds Infinity
+// Elemental, ∞; tou=1 finds Chimney Goyf, *+1; pow=0 finds Catch of the Day, ?; and
+// Dungeon Master, loyalty 1d4+1, matches no loyalty):
+// - the marks *, X, ? and ² count for nothing, and so does a sign they leave at the
+//   end: *, X, ? and *² are 0, 1+* is 1, 7-* is 7 and *+1 is 1;
+// - ∞ is infinity, above every number;
+// - signs and halves count as written: +1 is 1, -1 is -1, .5 is a half;
+// - anything else, such as 1d4+1, is no number: it matches no comparison, so a
+//   negated stat word keeps the card.
+// A face without the stat is null, and matches no comparison either.
+function statNumber(text: string): SQL {
+  const marksGone = `regexp_replace(translate(${text}, '*X?²', ''), '[+-]$', '')`;
+  return sql.raw(`CASE WHEN ${text} = '∞' THEN 'Infinity'::numeric
+    WHEN ${marksGone} = '' THEN 0
+    WHEN ${marksGone} ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (${marksGone})::numeric END`);
+}
+
+// A stat of the card itself, then of its first two faces, as numbers: entry n is the
+// same face in each stat column, so pow>tou and pt compare one face's stats.
+const faceStats = (field: string) =>
+  sql`ARRAY[${statNumber(`data->>'${field}'`)}, ${statNumber(`data->'card_faces'->0->>'${field}'`)},
+    ${statNumber(`data->'card_faces'->1->>'${field}'`)}]`;
+
 // One row per paper printing in Scryfall's Default Cards file. Never deleted:
 // a printing that disappears from the file gets `missing_since` instead.
 export const cardPrinting = pgTable(
@@ -162,6 +187,24 @@ export const cardPrinting = pgTable(
       .generatedAlwaysAs(
         sql`COALESCE(${colourBits(sql`data->'produced_mana'`, producedManaBits)}, 0)`,
       ),
+    // The mana value: one entry, the whole card's, as for a split card (research note
+    // §7, q37); one per face only for a reversible card, whose sides each have their own.
+    faceManaValue: numeric("face_mana_value")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(
+        sql`CASE WHEN data ? 'cmc' THEN ARRAY[(data->>'cmc')::numeric]
+          ELSE ARRAY[(data->'card_faces'->0->>'cmc')::numeric, (data->'card_faces'->1->>'cmc')::numeric] END`,
+      ),
+    // Power, toughness, loyalty and defense, so a stat word can match either face
+    // (research note §7, q13).
+    facePower: numeric("face_power").array().notNull().generatedAlwaysAs(faceStats("power")),
+    faceToughness: numeric("face_toughness")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(faceStats("toughness")),
+    faceLoyalty: numeric("face_loyalty").array().notNull().generatedAlwaysAs(faceStats("loyalty")),
+    faceDefense: numeric("face_defense").array().notNull().generatedAlwaysAs(faceStats("defense")),
     setCode: text("set_code")
       .notNull()
       .generatedAlwaysAs(sql`data->>'set'`),

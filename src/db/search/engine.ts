@@ -6,6 +6,7 @@ import { readSearch, type Part, type SearchReading, type Term } from "@/lib/sear
 import type { Treatment } from "@/lib/search/words";
 import { colourCondition } from "./colours";
 import { nameCondition } from "./names";
+import { statCondition } from "./stats";
 import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
@@ -164,6 +165,7 @@ function termCondition(term: Term): SQL {
   if (term.word === "c" || term.word === "id" || term.word === "produces") {
     return colourCondition(term);
   }
+  if (["mv", "pow", "tou", "pt", "loy", "def"].includes(term.word)) return statCondition(term);
   // Search leaves out every printing with a content warning, so nothing is left for
   // is:contentwarning to match (decision 49).
   if (term.word === "is" && term.value.toLowerCase() === "contentwarning") return sql`false`;

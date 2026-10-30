@@ -18,9 +18,17 @@ import { syntheticId } from "./scryfall-fixtures";
 // a black back), a battle (Invasion of Zendikar), colour groups (Abrupt Decay,
 // Sprouting Thrinax, Glint-Eye Nephilim) and mana makers (Azorius Signet, Adarkar
 // Wastes).
-export const searchLines: string[] = readFileSync("test/fixtures/search/printings.jsonl", "utf8")
-  .trim()
-  .split("\n");
+export const searchLines: string[] = jsonLines("test/fixtures/search/printings.jsonl");
+
+// 4 more real printings for the stats words (#56), kept apart so the colour and name
+// tests' lists stay as they are: values that aren't numbers (Tarmogoyf's * and 1+*,
+// the X loyalty of Nissa, Steward of Elements), a loyalty on a back face (Nissa,
+// Vastwood Seer), and halves (Little Girl, with a mana value of 0.5).
+export const statsLines: string[] = jsonLines("test/fixtures/search/stats.jsonl");
+
+function jsonLines(path: string): string[] {
+  return readFileSync(path, "utf8").trim().split("\n");
+}
 
 // The fixture printing of `name`, in `set` when the card has several.
 export function searchLine(name: string, set?: string): string {

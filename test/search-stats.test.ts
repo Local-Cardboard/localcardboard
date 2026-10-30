@@ -1,0 +1,227 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { search, type SearchRequest } from "@/db/search/engine";
+import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { syntheticId } from "./scryfall-fixtures";
+import { editedLine, loadPrintings, searchLines, statsLines } from "./search-fixtures";
+
+// Mana value and stats (#56), as Scryfall matches them (research note §1.2, §1.4 and
+// §7). Each expected list is worked out by hand from the fixture printings' Scryfall
+// data.
+
+let database: TestDatabase;
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+});
+
+beforeEach(async () => {
+  await resetShops(database);
+  await resetScryfall(database);
+  await loadPrintings(database, [...searchLines, ...statsLines]);
+});
+
+afterAll(async () => {
+  await database.close();
+});
+
+// These tests load no stock, so they search every card (decision 60).
+async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
+  const result = await search(database.db, { text: `${text} include:unstocked`, ...options });
+  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+  return result;
+}
+
+const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
+
+const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
+
+describe("mv (mana value)", () => {
+  it("takes every comparison", async () => {
+    expect(await names("mv=0")).toEqual(["Adarkar Wastes", "Wasteland", WESTVALE]);
+    expect(await names("mv:3")).toEqual([
+      "Agent Venom",
+      "Nissa, Vastwood Seer // Nissa, Sage Animist",
+      "Sprouting Thrinax",
+    ]);
+    expect(await names("mv>=5")).toEqual(["Boltwing Marauder", "Lim-Dûl the Necromancer"]);
+    expect(await names("manavalue>4")).toEqual(["Boltwing Marauder", "Lim-Dûl the Necromancer"]);
+    expect(await names("cmc<1")).toEqual(["Adarkar Wastes", "Little Girl", "Wasteland", WESTVALE]);
+    expect(await names("mv<=0.5")).toEqual(await names("cmc<1"));
+    expect(await names("bolt mv!=1")).toEqual([
+      "Boltwing Marauder",
+      "Emeritus of Conflict // Lightning Bolt",
+    ]);
+  });
+
+  it("takes halves", async () => {
+    expect(await names("mv=0.5")).toEqual(["Little Girl"]);
+    expect(await names("mv=.5")).toEqual(["Little Girl"]);
+  });
+
+  it("takes even and odd, and a half is neither", async () => {
+    expect(await names("bolt mv:odd")).toEqual(["Boltwing Marauder", "Firebolt", "Lightning Bolt"]);
+    expect(await names("bolt mv=even")).toEqual(["Emeritus of Conflict // Lightning Bolt"]);
+    expect(await names("bolt mv!=even")).toEqual(await names("bolt mv:odd"));
+    expect(await names('!"Little Girl" mv:even')).toEqual([]);
+    expect(await names('!"Little Girl" mv:odd')).toEqual([]);
+  });
+
+  it("uses a split card's whole mana value, not its halves'", async () => {
+    expect(await names('!"Fire // Ice" mv=2')).toEqual([]);
+    expect(await names('!"Fire // Ice" mv=4')).toEqual(["Fire // Ice"]);
+  });
+
+  it("ignores a value it can't take, with a warning, and searches the rest", async () => {
+    for (const [text, reason] of [
+      ["mv=two", 'mv: "two" isn\'t a number, even or odd'],
+      ["cmc>even", "mv: even and odd take only :, = and !="],
+      ["mv=pow", 'mv: "pow" isn\'t a number, even or odd'],
+      ["mv:/1/", "mv: takes no pattern"],
+    ]) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+    }
+  });
+});
+
+const ULVENWALD = "Ulvenwald Captive // Ulvenwald Abomination";
+const INVASION = "Invasion of Zendikar // Awakened Skyclave";
+const NISSA_SEER = "Nissa, Vastwood Seer // Nissa, Sage Animist";
+
+describe("pow, tou and pt (power, toughness and their total)", () => {
+  it("take every comparison", async () => {
+    expect(await names("pow>=5")).toEqual(["Boltwing Marauder", WESTVALE]);
+    expect(await names("power>4")).toEqual(["Boltwing Marauder", WESTVALE]);
+    expect(await names("tou>=6")).toEqual([ULVENWALD, WESTVALE]);
+    expect(await names("toughness=4")).toEqual([
+      "Boltwing Marauder",
+      INVASION,
+      "Lim-Dûl the Necromancer",
+    ]);
+    expect(await names("pt>=10")).toEqual([ULVENWALD, WESTVALE]);
+    expect(await names("powtou:9")).toEqual(["Boltwing Marauder"]);
+    expect(await names("pow<1")).toEqual(["Little Girl", "Tarmogoyf"]);
+    expect(await names("pow<=1 tou!=1")).toEqual(["Little Girl", ULVENWALD]);
+  });
+
+  it("compare with each other, on the same face", async () => {
+    expect(await names("pow>tou")).toEqual(["Boltwing Marauder", WESTVALE]);
+    expect(await names("pow<toughness")).toEqual(["Agent Venom", "Tarmogoyf", ULVENWALD]);
+    expect(await names("pow=tou")).toEqual([
+      "Agents of HYDRA",
+      "Emeritus of Conflict // Lightning Bolt",
+      "Glint-Eye Nephilim",
+      INVASION,
+      "Lim-Dûl the Necromancer",
+      "Little Girl",
+      NISSA_SEER,
+      "Sprouting Thrinax",
+    ]);
+    // Ulvenwald Captive is 1/2 with a 4/6 back: no face has a total of 6 and a
+    // toughness of 2.
+    expect(await names('!"Ulvenwald Captive" pt=tou')).toEqual([]);
+    expect(await names("pt>=pow")).toEqual(await names("pow>=0"));
+  });
+});
+
+describe("loy and def (loyalty and defense)", () => {
+  it("take every comparison", async () => {
+    expect(await names("loy=3")).toEqual([NISSA_SEER]);
+    expect(await names("loyalty>=0")).toEqual(["Nissa, Steward of Elements", NISSA_SEER]);
+    expect(await names("loy<3")).toEqual(["Nissa, Steward of Elements"]);
+    expect(await names("def=3")).toEqual([INVASION]);
+    expect(await names("def>3")).toEqual([]);
+    expect(await names("def<loy")).toEqual([]);
+  });
+});
+
+describe("cards with two faces", () => {
+  it("match a stat on either face", async () => {
+    expect(await names('!"Westvale Abbey" pow=9')).toEqual([WESTVALE]);
+    expect(await names('!"Westvale Abbey" pow=8')).toEqual([]);
+    expect(await names('!"Ulvenwald Captive" pow=1')).toEqual([ULVENWALD]);
+    expect(await names('!"Ulvenwald Captive" pow=4')).toEqual([ULVENWALD]);
+    expect(await names('!"Invasion of Zendikar" def=3 pow=4')).toEqual([INVASION]);
+  });
+
+  it("are rejected by a negated stat word when any face matches", async () => {
+    expect(await names('!"Westvale Abbey" -pow=9')).toEqual([]);
+    expect(await names('!"Ulvenwald Captive" -tou>5')).toEqual([]);
+    expect(await names('!"Invasion of Zendikar" -def=3')).toEqual([]);
+    expect(await names('!"Ulvenwald Captive" -pow>4')).toEqual([ULVENWALD]);
+  });
+});
+
+describe("values that aren't numbers", () => {
+  // Made-up creatures, each with a power and toughness from Scryfall's odd ones.
+  const tarmogoyf = statsLines.find((line) => line.includes('"name": "Tarmogoyf"'))!;
+  const oddStats = [
+    ["*+1", "7-*"],
+    ["*²", "?"],
+    ["+1", "-1"],
+    ["2.5", "∞"],
+    ["1d4+1", "1d4+1"],
+  ];
+  const creature = (n: number) => `Test Creature ${n}`;
+
+  beforeEach(async () => {
+    await loadPrintings(
+      database,
+      oddStats.map(([power, toughness], i) =>
+        editedLine(tarmogoyf, i + 1, {
+          name: creature(i + 1),
+          oracle_id: syntheticId(100 + i),
+          power,
+          toughness,
+        }),
+      ),
+    );
+  });
+
+  it("count *, X and ? as 0, and the number beside a *", async () => {
+    expect(await names("!Tarmogoyf pow=0")).toEqual(["Tarmogoyf"]);
+    expect(await names("!Tarmogoyf tou=1")).toEqual(["Tarmogoyf"]);
+    expect(await names("!Tarmogoyf pt=1")).toEqual(["Tarmogoyf"]);
+    expect(await names('!"Nissa, Steward of Elements" loy=0')).toEqual([
+      "Nissa, Steward of Elements",
+    ]);
+    expect(await names('"test creature" pow=1')).toEqual([creature(1), creature(3)]);
+    expect(await names('"test creature" tou=7')).toEqual([creature(1)]);
+    expect(await names('"test creature" pow=0')).toEqual([creature(2)]);
+    expect(await names('"test creature" tou=0')).toEqual([creature(2)]);
+  });
+
+  it("take signs and halves as written, and ∞ as above every number", async () => {
+    expect(await names('"test creature" tou<0')).toEqual([creature(3)]);
+    expect(await names('"test creature" pow=2.5')).toEqual([creature(4)]);
+    expect(await names('"test creature" tou>1000')).toEqual([creature(4)]);
+    expect(await names('"test creature" pt>1000')).toEqual([creature(4)]);
+    expect(await names('!"Little Girl" pow=.5')).toEqual(["Little Girl"]);
+  });
+
+  it("match no comparison when they hold no number, so a negated word keeps them", async () => {
+    expect(await names('"test creature" pow>=-1000')).toEqual([1, 2, 3, 4].map(creature));
+    expect(await names('"test creature" -tou>=0')).toEqual([creature(3), creature(5)]);
+  });
+});
+
+describe("stat values", () => {
+  it("ignores a value that isn't a number or a stat, with a warning", async () => {
+    for (const [text, reason] of [
+      ["pow>x", 'pow: "x" isn\'t a number or a stat'],
+      ["tou=mv", 'tou: "mv" isn\'t a number or a stat'],
+      ["loy:/3/", "loy: takes no pattern"],
+    ]) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+    }
+  });
+});

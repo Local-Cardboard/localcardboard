@@ -125,6 +125,32 @@ describe("processPrintingLine", () => {
     ).toMatch(/^colors: missing/);
   });
 
+  // The mana value and stat lookup columns read cmc as a number and the stats as
+  // text, on the card and its first two faces (decision 52).
+  it("turns away mana values and stats the lookup columns can't read", () => {
+    const odd = (changes: Record<string, unknown>, id: string = ids.bolt) => {
+      const printing = { ...JSON.parse(line(id)), ...changes };
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    expect(odd({ cmc: "1" })).toMatch(/^cmc: /);
+    expect(odd({ power: 3 })).toMatch(/^power: /);
+    expect(odd({ loyalty: 3 })).toMatch(/^loyalty: /);
+    // Only a card with two faces, each with its mana value, may leave out its own.
+    expect(odd({ cmc: undefined })).toMatch(/^cmc: missing/);
+    expect(odd({}, ids.reversible)).toBe("printing");
+    const reversible = JSON.parse(line(ids.reversible)) as { card_faces: { cmc?: number }[] };
+    delete reversible.card_faces[1]!.cmc;
+    expect(odd(reversible, ids.reversible)).toMatch(/^cmc: missing/);
+    const transform = JSON.parse(line(ids.transform)) as { card_faces: object[] };
+    expect(odd({ card_faces: [...transform.card_faces, { defense: "3" }] }, ids.transform)).toMatch(
+      /^card_faces: only the first two faces may have stats/,
+    );
+    expect(odd({ card_faces: [{ toughness: 4 }, {}] }, ids.transform)).toMatch(
+      /^card_faces\.0\.toughness: /,
+    );
+  });
+
   it("lets new, unknown fields through", () => {
     const printing = { ...JSON.parse(line(ids.bolt)), brand_new_field: { anything: true } };
     const result = processPrintingLine(JSON.stringify(printing), 1);
