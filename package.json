@@ -12,6 +12,7 @@
     "start": "next start",
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "format": "prettier --write .",
+    "prepare": "simple-git-hooks",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
@@ -42,7 +43,9 @@
     "eslint": "10.13.0",
     "eslint-config-next": "16.4.3",
     "eslint-config-prettier": "10.1.8",
+    "lint-staged": "17.6.0",
     "prettier": "3.9.10",
+    "simple-git-hooks": "2.14.0",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.0.5"
@@ -50,5 +53,12 @@
   "allowScripts": {
     "esbuild": false,
     "unrs-resolver": false
+  },
+  "simple-git-hooks": {
+    "pre-commit": "npx lint-staged"
+  },
+  "lint-staged": {
+    "*": "prettier --check --ignore-unknown",
+    "*.{ts,tsx,js,mjs}": "eslint --max-warnings 0 --no-warn-ignored"
   }
 }
