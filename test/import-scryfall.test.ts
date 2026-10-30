@@ -99,9 +99,11 @@ describe("importScryfall", () => {
     expect(bolt?.data.purchase_uris).toBeUndefined();
     expect(bolt?.data.image_uris).toBeDefined();
 
-    // Both sides are Jinnie Fay, so the printing takes the oracle ID they share.
+    // Both sides are Jinnie Fay, so the printing takes the oracle ID they share. It
+    // has no type line of its own, so it takes its sides', joined.
     expect(await printing(ids.reversible)).toMatchObject({
       oracleId: "61fbaaf2-4286-4e9a-b9cb-aa31262b596a",
+      typeLine: "Legendary Creature — Elf Druid // Legendary Creature — Elf Druid",
     });
     expect(await printing(ids.etched)).toMatchObject({
       finishes: ["nonfoil", "foil", "etched"],

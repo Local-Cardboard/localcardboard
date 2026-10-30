@@ -179,6 +179,21 @@ describe("processPrintingLine", () => {
     );
   });
 
+  // The type line column takes the card's own, else joins its two sides' (decision 52).
+  it("turns away a printing with no type line the lookup column can read", () => {
+    const odd = (changes: Record<string, unknown>, id: string = ids.bolt) => {
+      const printing = { ...JSON.parse(line(id)), ...changes };
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    expect(odd({ type_line: undefined })).toMatch(/^type_line: missing/);
+    expect(odd({ type_line: null })).toMatch(/^type_line: missing/);
+    expect(odd({}, ids.reversible)).toBe("printing");
+    const reversible = JSON.parse(line(ids.reversible)) as { card_faces: { type_line?: string }[] };
+    delete reversible.card_faces[1]!.type_line;
+    expect(odd(reversible, ids.reversible)).toMatch(/^type_line: missing/);
+  });
+
   it("lets new, unknown fields through", () => {
     const printing = { ...JSON.parse(line(ids.bolt)), brand_new_field: { anything: true } };
     const result = processPrintingLine(JSON.stringify(printing), 1);

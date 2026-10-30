@@ -120,6 +120,17 @@ export const printingShape = z
       path: ["colors"],
     },
   )
+  // The type line column takes the card's own, else joins its two sides'.
+  .refine(
+    (printing) =>
+      printing.type_line != null ||
+      (printing.card_faces?.length === 2 &&
+        printing.card_faces.every((face) => face.type_line != null)),
+    {
+      message: "missing (only a card with two faces, each with its type line, may leave it out)",
+      path: ["type_line"],
+    },
+  )
   .refine((printing) => printing.layout === "reversible_card" || printing.oracle_id != null, {
     message: "missing (only reversible_card may leave it out)",
     path: ["oracle_id"],

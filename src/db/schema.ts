@@ -242,6 +242,15 @@ export const cardPrinting = pgTable(
       .$type<string[]>()
       .notNull()
       .generatedAlwaysAs(costsOf(permanentWithCost)),
+    // The type line across faces, as t: matches it (research note §2, q12): the card's
+    // own, which joins its faces' with " // " (Land // Legendary Creature — Demon). A
+    // reversible card has one only on each side, so its sides' are joined the same way.
+    typeLine: text("type_line")
+      .notNull()
+      .generatedAlwaysAs(
+        sql`COALESCE(data->>'type_line',
+          (data->'card_faces'->0->>'type_line') || ' // ' || (data->'card_faces'->1->>'type_line'))`,
+      ),
     // Power, toughness and loyalty, so a stat word can match either face (research
     // note §7, q13). Scryfall has no defense word, so there is no defense column.
     facePower: numeric("face_power").array().notNull().generatedAlwaysAs(faceStats("power")),
@@ -283,6 +292,8 @@ export const cardPrinting = pgTable(
     // Trigrams let a word match inside names without reading every row.
     index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
     index("card_printing_exact_names_idx").using("gin", table.exactNames),
+    // Trigrams let a t: word match inside type lines without reading every row.
+    index("card_printing_type_line_idx").using("gin", table.typeLine.op("gin_trgm_ops")),
   ],
 );
 
