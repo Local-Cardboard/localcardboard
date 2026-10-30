@@ -11,9 +11,10 @@ import {
   type Term,
 } from "@/lib/search/reader";
 import { isStat } from "@/lib/search/stats";
-import { isPlusSignedNumber, type Treatment } from "@/lib/search/words";
+import { canonicalValue, isPlusSignedNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
 import { colourCondition } from "./colours";
+import { contentWarningWords } from "./content-warnings";
 import { dateWords } from "./dates";
 import { devotionCondition } from "./devotion";
 import { formatWords } from "./formats";
@@ -248,22 +249,27 @@ function groupCondition(group: Group): SQL {
 
 // The word groups, each in a file of its own (docs/agents/search-words.md). A new
 // group adds its file and one line here.
-const WORD_GROUPS: WordGroup[] = [
+export const WORD_GROUPS: WordGroup[] = [
   setWords, // Sets, collector numbers, set types and oracle IDs (#70)
   blockWords, // Blocks and set groups (#71)
   rarityWords, // Rarity and EDHREC rank (#72)
   formatWords, // Formats and games (#73)
   dateWords, // Dates (#74)
   lookWords, // How a printing looks: artists (#78), wm, border and stamp (#79), frame (#80)
+  contentWarningWords, // is:contentwarning (#81)
 ];
 
-const groupConditions: WordGroup["conditions"] = Object.assign(
+const groupConditions: NonNullable<WordGroup["conditions"]> = Object.assign(
   {},
   ...WORD_GROUPS.map((group) => group.conditions),
 );
 const groupChecks: NonNullable<WordGroup["checks"]> = Object.assign(
   {},
   ...WORD_GROUPS.map((group) => group.checks),
+);
+const groupIsWords: NonNullable<WordGroup["isWords"]> = Object.assign(
+  {},
+  ...WORD_GROUPS.map((group) => group.isWords),
 );
 
 function termCondition(term: Term): SQL {
@@ -282,12 +288,16 @@ function termCondition(term: Term): SQL {
   if (term.word === "o" || term.word === "fo") return rulesTextCondition(term);
   if (term.word === "kw") return keywordCondition(term);
   if (term.word === "ft") return flavourTextCondition(term);
-  const groupCondition = groupConditions[term.word];
+  const groupCondition = term.word === "is" ? isWordCondition(term) : groupConditions[term.word];
   if (groupCondition) return groupCondition(term);
-  // Search leaves out every printing with a content warning, so nothing is left for
-  // is:contentwarning to match (decision 49).
-  if (term.word === "is" && term.value.toLowerCase() === "contentwarning") return sql`false`;
   throw new Error(`search has no condition for ${term.typed}:${term.value}`);
+}
+
+// The condition of the group that answers the is: word, found by its listed value: has:
+// is the same word, and not: the same word negated.
+function isWordCondition(term: Term): ((term: Term) => SQL) | undefined {
+  const value = canonicalValue("is", term.value);
+  return value === undefined ? undefined : groupIsWords[value];
 }
 
 interface PageRow {

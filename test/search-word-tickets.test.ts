@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WORD_GROUPS } from "@/db/search/engine";
 import { readSearch } from "@/lib/search/reader";
 import { searchWords, type ValueSpec } from "@/lib/search/words";
 import { ticketWords } from "./search-words";
@@ -45,6 +46,16 @@ describe("each unbuilt search word names its ticket", () => {
       .filter(([, spec]) => spec.ticket !== undefined)
       .map(([entry, spec]): [string, number] => [entry, spec.ticket!]);
     expect(Object.fromEntries(tagged)).toEqual(Object.fromEntries(expected));
+  });
+
+  // Many groups add is: words, so two could claim one value, and one group's condition
+  // would quietly replace the other's.
+  it("routes each built is: word to the one word group that answers it", () => {
+    const built = Object.entries(searchWords.is?.values ?? {})
+      .filter(([, spec]) => spec.built)
+      .map(([value]) => value);
+    const answering = WORD_GROUPS.flatMap((group) => Object.keys(group.isWords ?? {}));
+    expect(answering.toSorted()).toEqual(built.toSorted());
   });
 
   it("ignores is:englishart for lack of every-language data, like the languages", () => {

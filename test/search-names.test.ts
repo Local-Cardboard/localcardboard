@@ -182,6 +182,19 @@ describe("search results", () => {
     expect(await names("shock not:contentwarning")).toEqual(["Shock"]);
   });
 
+  it("read has: as is:, and not: as -is:", async () => {
+    // Scryfall: is:watermark and has:watermark both give 4,701 printings, not:x is
+    // -is:x, and -not:x is is:x (research note §4 and §2).
+    expect(await names("has:contentwarning")).toEqual(await names("is:contentwarning"));
+    expect(await names("has:contentwarning or shock")).toEqual(["Shock"]);
+    const everyCard = await names("-is:contentwarning");
+    expect(everyCard).toContain("Shock");
+    expect(everyCard).not.toContain("Invoke Prejudice");
+    expect(await names("not:contentwarning")).toEqual(everyCard);
+    expect(await names("NOT:ContentWarning")).toEqual(everyCard);
+    expect(await names("-not:contentwarning")).toEqual(await names("is:contentwarning"));
+  });
+
   it("ignore a pattern after is:, not: or has:, with a warning", async () => {
     // Scryfall: `t:pest is:/spell/` gives the 8 Pests, and says "Unknown regular
     // expression keyword “is”"; so too not: and has: (Oct 30, 2026).

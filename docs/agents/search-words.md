@@ -26,7 +26,8 @@ For an M8 ticket that builds Scryfall search words. The ticket says which words;
 Each group of words a ticket builds gets its own files, named for what the words search:
 
 - **Conditions:** `src/db/search/<group>.ts` exports a `WordGroup` (`src/db/search/word-group.ts`): each word's condition, and any `checks` only the database can make of a value, such as `date:`'s set code. `src/db/search/dates.ts` is a small example.
-- **Routing:** one line in `WORD_GROUPS` in `engine.ts`.
+- **`is:` words:** a group answers its `is:` words in `isWords`, keyed by the value as `isValues` in `words.ts` lists it (`spotlight`, not its alias `story`). `has:x` is `is:x` and `not:x` is a negated `is:x`, so the one condition answers all three. Mark the value `built` in `isValues`; `test/search-word-tickets.test.ts` checks that exactly one group answers each built `is:` word. `src/db/search/content-warnings.ts` is the smallest example.
+- **Routing:** one line in `WORD_GROUPS` in `engine.ts`, which routes each word to its group's `conditions` and each `is:` word to its group's `isWords`.
 - **Tests:** `test/search-<group>.test.ts`. A group searching the set fixtures calls `searchSetData()` from `test/search-set-data.ts` for its database and helpers.
 
 A piece two groups need goes in a file both import, as `setsOf` does in `set-lookup.ts`, not in either group's file. The words built before #77 (names, colours, mana, stats, text) are still routed by their own lines in `termCondition`.
