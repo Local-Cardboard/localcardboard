@@ -3,7 +3,8 @@ import { foldName } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { canonicalValue, frameEditionsOf } from "@/lib/search/words";
-import { inList, operator } from "./compare";
+import { operator } from "./compare";
+import { borderless, hasFrameEffect, inFrames } from "./printing-look";
 import type { WordGroup } from "./word-group";
 
 // Who drew a printing and how it looks (#41, built in parts from #78), as Scryfall
@@ -34,21 +35,6 @@ export const lookWords: WordGroup = {
     borderless: () => borderless,
   },
 };
-
-// The printings in one of these frame editions. Exported for is:default (#95).
-export function inFrames(editions: string[]): SQL {
-  const editionList = inList(editions);
-  return sql`${cardPrinting.frame} IN (${editionList})`;
-}
-
-// The printings with this frame effect, as Scryfall's card data names it. Exported
-// for is:default (#95).
-export function hasFrameEffect(effect: string): SQL {
-  return sql`${cardPrinting.frameEffects} ? ${effect}`;
-}
-
-// Borderless printings. Exported for is:default (#95).
-export const borderless: SQL = sql`${cardPrinting.borderColor} = 'borderless'`;
 
 // Scryfall's card data has no timeshifted flag, but its is:timeshifted gives exactly
 // the 1997-frame printings of special rarity (Time Spiral's timeshifted sheet, tsb,

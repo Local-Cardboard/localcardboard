@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { cardPrinting } from "../schema";
+import { cardPrinting } from "@/db/schema";
+import { CREATURE, LAND, typeLineHas } from "./type-line";
 import type { WordGroup } from "./word-group";
 
 // The is: words that read a card's stats and mana symbols, as Scryfall was measured to
@@ -17,9 +18,9 @@ const frontCost = sql`(${cardPrinting.faceManaCost}->>0)`;
 const HYBRID_SYMBOL = String.raw`\{[WUBRGC2]/[WUBRG]`;
 const PHYREXIAN_SYMBOL = String.raw`/P\}`;
 
-// A creature, on any face, and no land; whole words, whatever their capitals.
-const CREATURE = String.raw`\mCreature\M`;
-const LAND = String.raw`\mLand\M`;
+// A creature, on any face, and no land.
+const creature = typeLineHas(CREATURE);
+const land = typeLineHas(LAND);
 // The front face's rules text, reminder text left out.
 const frontRules = sql`btrim(COALESCE(${cardPrinting.faceOracleText}[1], ''), E' \\n')`;
 
@@ -34,9 +35,7 @@ export const statManaRuleWords: WordGroup = {
     // say anything (Copy // Horror, a token whose back flies, and Beluna's Gatekeeper,
     // an Adventure creature), but a card whose back alone is a vanilla creature isn't
     // one. No land is, though Dryad Arbor's text is reminder text alone.
-    vanilla: () =>
-      sql`(${cardPrinting.typeLine} ~* ${CREATURE} AND ${cardPrinting.typeLine} !~* ${LAND}
-        AND ${frontRules} = '')`,
+    vanilla: () => sql`(${creature} AND NOT (${land}) AND ${frontRules} = '')`,
     // The front face's cost alone: Scryfall finds no prepare card hybrid only in its
     // second face, nor a card hybrid only in its rules text.
     hybrid: () => sql`${frontCost} ~* ${HYBRID_SYMBOL}`,

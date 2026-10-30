@@ -22,7 +22,7 @@ export const setWords: WordGroup = {
 // whole name too, as `b:` and `g:` do (Scryfall's s:zendikar finds zen's printings, and
 // s:zendi nothing). A set code no printing has finds nothing, with no warning, as on
 // Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026).
-function setCodeCondition(term: Term): SQL {
+export function setCodeCondition(term: Term): SQL {
   const byName = setsOf(term, sql`${member.code} = ${named.code}`);
   return sql`(${cardPrinting.setCode} = lower(${term.value}) OR ${byName})`;
 }

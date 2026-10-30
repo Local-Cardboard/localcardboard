@@ -1,5 +1,4 @@
-import { sql, type SQL } from "drizzle-orm";
-import { cardPrinting } from "@/db/schema";
+import { hasPromoType } from "./promo-types";
 import type { WordGroup } from "./word-group";
 
 // The kinds of promo (#91), as Scryfall matches them (research note §2, "Kinds of
@@ -35,9 +34,3 @@ export const promoKindWords: WordGroup = {
     Object.entries(PROMO_TYPES).map(([word, promoType]) => [word, () => hasPromoType(promoType)]),
   ),
 };
-
-// The printings whose promo types hold this one, as Scryfall's card data spells it.
-// Exported for is:default (#95).
-export function hasPromoType(promoType: string): SQL {
-  return sql`${cardPrinting.promoTypes} ? ${promoType}`;
-}

@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
-import { inList } from "./compare";
+import { DOUBLE_FACED_TOKEN, layoutIn, token } from "./layout-lookup";
 import type { WordGroup } from "./word-group";
 
 // The layout words (#85), as Scryfall matches them (research note §2, "Layouts"): each
@@ -16,7 +16,7 @@ const doubleFaced = layoutIs(
   "modal_dfc",
   "reversible_card",
   "art_series",
-  "double_faced_token",
+  DOUBLE_FACED_TOKEN,
 );
 
 export const layoutWords: WordGroup = {
@@ -33,7 +33,8 @@ export const layoutWords: WordGroup = {
     // The Un-set augments and the hosts they join.
     augmentation: layoutIs("augment", "host"),
     reversible: layoutIs("reversible_card"),
-    token: tokenCondition,
+    // Its layout or its type line (layout-lookup.ts).
+    token: () => token,
     artseries: layoutIs("art_series"),
     // Planes and phenomena.
     planar: layoutIs("planar"),
@@ -52,16 +53,6 @@ function meldRoleIs(role: "meld_part" | "meld_result"): () => SQL {
 }
 
 function layoutIs(...layouts: string[]): () => SQL {
-  const layoutList = inList(layouts);
-  return () => sql`${cardPrinting.layout} IN (${layoutList})`;
-}
-
-// A token or double-faced token layout (an emblem's own layout isn't one, though The
-// Ring // The Ring Tempts You is), or a type line holding Token whatever the layout, as
-// t:token matches it: Scryfall's is:token finds the flip Roles, the reversible Mechtitan
-// and the normal Spirit Sorcerer Token, and t:token -is:token nothing (Oct 30, 2026).
-// Exported for the extras hidden by default (extras.ts), which are these tokens too.
-export function tokenCondition(): SQL {
-  const layoutList = inList(["token", "double_faced_token"]);
-  return sql`(${cardPrinting.layout} IN (${layoutList}) OR ${cardPrinting.typeLine} ILIKE '%token%')`;
+  const condition = layoutIn(layouts);
+  return () => condition;
 }

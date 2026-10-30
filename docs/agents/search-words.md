@@ -17,7 +17,8 @@ For an M8 ticket that builds Scryfall search words. The ticket says which words;
 - **Numbers:** `NUMBER`, `LEADING_NUMBER` and `PLUS_SIGNED` (`src/lib/search/stats.ts`) are the one number pattern. A number word carries `comparesNumbers` in `words.ts`.
 - **Dates:** `readDate` (`src/lib/search/dates.ts`) reads a day, month or year as a period.
 - **Comparisons in SQL:** `operator(comparison)` (`src/db/search/compare.ts`).
-- **Sets:** `setsOf` in `src/db/search/set-lookup.ts` finds the printings of the sets tied to the set a term names, by its code or its name; set fields come from `card_set` (decision 52).
+- **Sets:** `setsOf` in `src/db/search/set-lookup.ts` finds the printings of the sets tied to the set a term names, by its code or its name, and `setTypeIs` those whose set has one of some set types; set fields come from `card_set` (decision 52).
+- **Printing fields several groups read:** `printing-look.ts` (frames, frame effects, borderless, the picture's flags), `promo-types.ts` (`hasPromoType`, the special foils), `layout-lookup.ts` (`layoutIn`, tokens), `type-line.ts` (whole-word type patterns, the front face's type line) and `joke-printings.ts` (is:funny's joke cards), all in `src/db/search/`.
 - **Patterns:** `postgresPattern` (`src/lib/search/patterns.ts`) turns a Scryfall `/…/` into a Postgres one.
 - **Value lists in SQL:** build the list as a named `const`, then put the name in the query (`CODING_STANDARDS.md`, Layout; lint checks it).
 

@@ -1,11 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { inList } from "./compare";
-import { hasFrameEffect, inFrames } from "./look";
-import { fullArt, oversized, textless } from "./picture";
-import { hasPromoType } from "./promo-kinds";
-import { setTypeIs } from "./set-kinds";
-import { fractureFoil, galaxyFoil, glossy, surgeFoil } from "./special-foils";
+import { fullArt, hasFrameEffect, inFrames, oversized, textless } from "./printing-look";
+import { fractureFoil, galaxyFoil, glossy, hasPromoType, surgeFoil } from "./promo-types";
+import { setTypeIs } from "./set-lookup";
 import type { WordGroup } from "./word-group";
 
 // Default and atypical printings (#95), as Scryfall matches them (research note §2,
@@ -23,6 +21,7 @@ export const defaultWords: WordGroup = {
 // borderless printings; no special frame treatment (showcase, colorshifted; the
 // futureshifted frame is the future frame); not extended art, full art or textless.
 const TRADITIONAL_FRAMES = ["1993", "1997", "2003", "2015"];
+// Listed, not "not borderless": gold and yellow borders aren't traditional either.
 const TRADITIONAL_BORDERS = ["black", "white", "silver"];
 const borderList = inList(TRADITIONAL_BORDERS);
 const traditionalBorder = sql`${cardPrinting.borderColor} IN (${borderList})`;
@@ -36,13 +35,21 @@ const traditionalFinish = sql`${cardPrinting.finishes} ? 'nonfoil'
 // printings with an inverted frame, stamped, date-stamped, playtest, serialized or
 // booster fun, in a masterpiece set, or oversized (Oct 30, 2026). The blog's own
 // search for "normal" frames leaves out the first four and masterpieces.
-const MEASURED_PROMO_TYPES = ["stamped", "datestamped", "playtest", "serialized", "boosterfun"];
-const measuredPromo = sql.join(MEASURED_PROMO_TYPES.map(hasPromoType), sql` OR `);
-const MASTERPIECE = "masterpiece";
-const measured = sql`${hasFrameEffect("inverted")} OR ${measuredPromo}
-  OR ${setTypeIs(MASTERPIECE)} OR ${oversized}`;
+const SPECIAL_EDITION_PROMO_TYPES = [
+  "stamped",
+  "datestamped",
+  "playtest",
+  "serialized",
+  "boosterfun",
+];
+const specialEditionPromos = SPECIAL_EDITION_PROMO_TYPES.map((promoType) =>
+  hasPromoType(promoType),
+);
+const specialEditionPromo = sql.join(specialEditionPromos, sql` OR `);
+const specialEdition = sql`${hasFrameEffect("inverted")} OR ${specialEditionPromo}
+  OR ${setTypeIs("masterpiece")} OR ${oversized}`;
 
 const frames = inFrames(TRADITIONAL_FRAMES);
 const defaultPrinting: SQL = sql`${frames} AND ${traditionalBorder}
   AND NOT (${frameTreatment}) AND NOT ${fullArt} AND NOT ${textless}
-  AND (${traditionalFinish}) AND NOT (${measured})`;
+  AND (${traditionalFinish}) AND NOT (${specialEdition})`;

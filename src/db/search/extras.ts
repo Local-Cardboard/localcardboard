@@ -2,25 +2,21 @@ import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet } from "@/db/schema";
 import type { Part, Term } from "@/lib/search/reader";
 import { canonicalValue } from "@/lib/search/words";
-import { blockWords } from "./blocks";
+import { blockCondition, setGroupCondition } from "./blocks";
 import { inList } from "./compare";
-import { tokenCondition } from "./layouts";
-import { funnyPrinting } from "./set-kinds";
-import { setWords } from "./sets";
+import { funnyPrinting } from "./joke-printings";
+import { layoutIn, token } from "./layout-lookup";
+import { setTypeIs } from "./set-lookup";
+import { setCodeCondition } from "./sets";
 
 // Extras are left out of results unless the search names them, as on Scryfall (decision
 // 59; research note §2, "Extras", measured Oct 30, 2026), or says include:extras, which
 // the engine reads (#99).
 
 // The layouts of emblems, art-series cards, planes and phenomena, schemes and
-// vanguards. Tokens are is:token's (layouts.ts): Mechtitan's reversible Secret Lair
-// printing (sld 1969) is hidden.
-const EXTRA_LAYOUTS = inList(["emblem", "art_series", "planar", "scheme", "vanguard"]);
-
-const token = tokenCondition();
-
-// Set types whose every printing is an extra.
-const EXTRA_SET_TYPES = inList(["memorabilia", "token", "minigame"]);
+// vanguards. Tokens are is:token's (layout-lookup.ts): Mechtitan's reversible Secret
+// Lair printing (sld 1969) is hidden.
+const extraLayout = layoutIn(["emblem", "art_series", "planar", "scheme", "vanguard"]);
 
 // The Un-sets, whose joke cards Scryfall shows: Unglued, Unhinged, Unstable,
 // Unsanctioned, Unfinity, Unfinity's sticker sheets and Ponies: The Galloping. Its
@@ -28,15 +24,9 @@ const EXTRA_SET_TYPES = inList(["memorabilia", "token", "minigame"]);
 // List's Unfinity cards) are hidden; no field we hold sets the two apart.
 const UN_SETS = inList(["ugl", "unh", "ust", "und", "unf", "sunf", "ptg"]);
 
-// A printing in a set of these set types; none when the set table doesn't list its set.
-function inSetOf(setTypes: SQL): SQL {
-  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${cardPrinting.setCode}
-    AND ${cardSet.setType} IN (${setTypes}))`;
-}
-
-const FUNNY = inList(["funny"]);
-const inExtraSet = inSetOf(EXTRA_SET_TYPES);
-const inFunnySet = inSetOf(FUNNY);
+// A set whose every printing is an extra.
+const inExtraSet = setTypeIs("memorabilia", "token", "minigame");
+const inFunnySet = setTypeIs("funny");
 
 // A Dungeon (its own type, not a Dungeon Master) is shown, though its set is a token
 // or memorabilia one (tafr, oafr) and Undercity's layout is a double-faced token's.
@@ -55,7 +45,7 @@ const jokeElsewhere = sql`${funnyPrinting}
 // a reversible card has no oracle ID for funnyPrinting to read.
 export const extraPrinting: SQL = sql`COALESCE(NOT (${dungeon}) AND (
   ${token}
-  OR ${cardPrinting.layout} IN (${EXTRA_LAYOUTS})
+  OR ${extraLayout}
   OR ${helperCard}
   OR ${inExtraSet}
   OR (${cardPrinting.setCode} NOT IN (${UN_SETS}) AND (${inFunnySet} OR ${jokeElsewhere}))),
@@ -89,9 +79,9 @@ const EXTRA_IS_WORDS = new Set([
 // The set words that show extras when the set they name by code has an extra printing
 // (s:hho, b:dmu, -s:tdmu), negated too; by name they don't (s:"Happy Holidays").
 const SET_WORDS: Record<string, (term: Term) => SQL> = {
-  s: setWords.conditions!.s!,
-  b: blockWords.conditions!.b!,
-  g: blockWords.conditions!.g!,
+  s: setCodeCondition,
+  b: blockCondition,
+  g: setGroupCondition,
 };
 
 // The condition that leaves extras out of the part's results, unless the part names

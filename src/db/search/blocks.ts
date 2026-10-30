@@ -19,7 +19,7 @@ export const blockWords: WordGroup = {
 // `b:wwk` finds the printings of every set in Worldwake's block. A set in no block
 // stands for itself and its parent, but not its children, as on Scryfall (b:pecl finds
 // pecl and ecl, b:ecl ecl alone; Oct 30, 2026).
-function blockCondition(term: Term): SQL {
+export function blockCondition(term: Term): SQL {
   return setsOf(
     term,
     sql`${member.blockCode} = ${named.blockCode}
@@ -30,7 +30,7 @@ function blockCondition(term: Term): SQL {
 // `g:ecc` finds the set, its parent, its siblings and its children: ecl, pecl, aecl,
 // tecl, tecc and ecc on Scryfall (Oct 30, 2026), but neither a grandchild (g:ecl leaves
 // out tecc) nor a grandparent (g:tecc leaves out ecl).
-function setGroupCondition(term: Term): SQL {
+export function setGroupCondition(term: Term): SQL {
   return setsOf(
     term,
     sql`${member.code} IN (${named.code}, ${named.parentSetCode})
