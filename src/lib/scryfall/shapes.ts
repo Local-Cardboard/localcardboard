@@ -97,6 +97,8 @@ export const printingShape = z
     card_faces: z
       .array(
         z.looseObject({
+          // The rules text columns with ~ write each face's name as ~.
+          name: z.string().min(1),
           oracle_id: id.nullish(),
           colors: colours.nullish(),
           cmc: z.number().nullish(),

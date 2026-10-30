@@ -12,6 +12,11 @@ function kept(id: string) {
   return JSON.parse(result.printing.json) as Record<string, unknown>;
 }
 
+// Faces for a hand-made card, each with the name every face has.
+function faces(...changes: Record<string, unknown>[]) {
+  return changes.map((face, index) => ({ name: `Face ${index + 1}`, ...face }));
+}
+
 describe("processPrintingLine", () => {
   it("keeps every awkward paper layout as it is", () => {
     expect(kept(ids.split)).toMatchObject({ name: "Fire // Ice", layout: "split" });
@@ -125,7 +130,10 @@ describe("processPrintingLine", () => {
     delete transform.card_faces[1]!.colors;
     expect(odd(transform, ids.transform)).toMatch(/^colors: missing/);
     expect(
-      odd({ card_faces: [{ colors: ["G"] }, { colors: ["B"] }, { colors: [] }] }, ids.transform),
+      odd(
+        { card_faces: faces({ colors: ["G"] }, { colors: ["B"] }, { colors: [] }) },
+        ids.transform,
+      ),
     ).toMatch(/^colors: missing/);
   });
 
@@ -149,10 +157,10 @@ describe("processPrintingLine", () => {
     delete reversible.card_faces[1]!.cmc;
     expect(odd(reversible, ids.reversible)).toMatch(/^cmc: missing/);
     const transform = JSON.parse(line(ids.transform)) as { card_faces: object[] };
-    expect(odd({ card_faces: [...transform.card_faces, { power: "3" }] }, ids.transform)).toMatch(
-      /^card_faces: only the first two faces may have stats/,
-    );
-    expect(odd({ card_faces: [{ toughness: 4 }, {}] }, ids.transform)).toMatch(
+    expect(
+      odd({ card_faces: [...transform.card_faces, ...faces({ power: "3" })] }, ids.transform),
+    ).toMatch(/^card_faces: only the first two faces may have stats/);
+    expect(odd({ card_faces: faces({ toughness: 4 }, {}) }, ids.transform)).toMatch(
       /^card_faces\.0\.toughness: /,
     );
   });
@@ -171,10 +179,10 @@ describe("processPrintingLine", () => {
     expect(odd({ mana_cost: "{R} //" })).toMatch(/^mana_cost: /);
     expect(odd({ mana_cost: 1 })).toMatch(/^mana_cost: /);
     expect(odd({ type_line: ["Instant"] })).toMatch(/^type_line: /);
-    expect(odd({ card_faces: [{ mana_cost: "{1}{R} // {R}" }, {}] }, ids.transform)).toMatch(
+    expect(odd({ card_faces: faces({ mana_cost: "{1}{R} // {R}" }, {}) }, ids.transform)).toMatch(
       /^card_faces\.0\.mana_cost: /,
     );
-    expect(odd({ card_faces: [{ type_line: 3 }, {}] }, ids.transform)).toMatch(
+    expect(odd({ card_faces: faces({ type_line: 3 }, {}) }, ids.transform)).toMatch(
       /^card_faces\.0\.type_line: /,
     );
   });
@@ -223,6 +231,13 @@ describe("processPrintingLine", () => {
     const sixFaces = split();
     sixFaces.card_faces = [...sixFaces.card_faces, ...sixFaces.card_faces, ...sixFaces.card_faces];
     expect(odd(sixFaces)).toMatch(/^card_faces: /);
+    // With ~ the columns write each face's name as ~ (the schema's withCardAsTilde).
+    const nameless = split();
+    delete nameless.card_faces[1]!.name;
+    expect(odd(nameless)).toMatch(/^card_faces\.1\.name: /);
+    const blankName = split();
+    blankName.card_faces[0]!.name = "";
+    expect(odd(blankName)).toMatch(/^card_faces\.0\.name: /);
 
     expect(odd({ ...bolt(), keywords: undefined })).toMatch(/^keywords: /);
     expect(odd({ ...bolt(), keywords: ["Flying", "Plain, Simple Garak", "Allons-y!"] })).toBe(
