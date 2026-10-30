@@ -1,0 +1,198 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "af1dd09e-87d3-4a96-8c5b-bc3aaf39ef0b",
+  "prevIds": [
+    "32938804-6315-4000-bc99-c819ecbe2b9a"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "full_art"
+      ],
+      "writes": [
+        "s|col|public.card_printing.full_art",
+        "n|col|public.card_printing.full_art",
+        "e|col|public.card_printing.full_art"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "highres_image"
+      ],
+      "writes": [
+        "s|col|public.card_printing.highres_image",
+        "n|col|public.card_printing.highres_image",
+        "e|col|public.card_printing.highres_image"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "textless"
+      ],
+      "writes": [
+        "s|col|public.card_printing.textless",
+        "n|col|public.card_printing.textless",
+        "e|col|public.card_printing.textless"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "oversized"
+      ],
+      "writes": [
+        "s|col|public.card_printing.oversized",
+        "n|col|public.card_printing.oversized",
+        "e|col|public.card_printing.oversized"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "variation"
+      ],
+      "writes": [
+        "s|col|public.card_printing.variation",
+        "n|col|public.card_printing.variation",
+        "e|col|public.card_printing.variation"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "full_art",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "COALESCE((data->>'full_art')::boolean, false)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "highres_image",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "COALESCE((data->>'highres_image')::boolean, false)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "textless",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "COALESCE((data->>'textless')::boolean, false)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "oversized",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "COALESCE((data->>'oversized')::boolean, false)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "variation",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "COALESCE((data->>'variation')::boolean, false)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

@@ -94,7 +94,7 @@ export const setListLines: string[] = jsonLines("test/fixtures/search/set-list.j
 // extendedart with enchantment (Dryad of the Ilysian Grove, thb 326, oval stamp).
 export const lookLines: string[] = jsonLines("test/fixtures/search/look.jsonl");
 
-// 11 more real printings for the is: words (#43, built in parts from #81), taken from
+// 13 more real printings for the is: words (#43, built in parts from #81), taken from
 // the Default Cards file as our import stored it (Oct 30, 2026): one of each extra
 // layout (Soldier token, tfrc 3; Emrakul, the Exigent Doom art card, afra 1; Tazeem,
 // a plane, opca 78; Ajani Resolute Emblem, tfra 16); a meld pair (Bruna, the Fading
@@ -103,8 +103,10 @@ export const lookLines: string[] = jsonLines("test/fixtures/search/look.jsonl");
 // Game Changer on the Reserved List (Gaea's Cradle, usg 321); a Story Spotlight
 // (Settle the Score, dom 103); and promo types (The Convincing General, unk MZ05a:
 // playtest, though not a promo; Éomer, Marshal of Rohan, pltr 120s, a promo:
-// prerelease, datestamped and universesbeyond). Only Bruna, Brisela, Gaea's Cradle
-// and Settle the Score come in boosters.
+// prerelease, datestamped and universesbeyond). Only Bruna, Brisela, Gaea's Cradle,
+// Settle the Score and Reality Ripple come in boosters. For the picture flags (#83):
+// a full-art, textless promo (Disenchant, p07 6: playerrewards); a variation without
+// a high-resolution image (Reality Ripple, mir 87†); and Tazeem is oversized.
 export const criteriaLines: string[] = jsonLines("test/fixtures/search/criteria.jsonl");
 
 function jsonLines(path: string): string[] {

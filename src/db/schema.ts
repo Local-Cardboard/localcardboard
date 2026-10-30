@@ -464,6 +464,13 @@ export const cardPrinting = pgTable(
       .$type<string[]>()
       .notNull()
       .generatedAlwaysAs(sql`COALESCE(data->'promo_types', '[]'::jsonb)`),
+    // Its picture: whether it is full art, has a high-resolution image scan, is
+    // textless, is oversized, and is a variation of another printing in its set (#83).
+    fullArt: boolean("full_art").notNull().generatedAlwaysAs(flag("full_art")),
+    highresImage: boolean("highres_image").notNull().generatedAlwaysAs(flag("highres_image")),
+    textless: boolean("textless").notNull().generatedAlwaysAs(flag("textless")),
+    oversized: boolean("oversized").notNull().generatedAlwaysAs(flag("oversized")),
+    variation: boolean("variation").notNull().generatedAlwaysAs(flag("variation")),
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
     tcgplayerEtchedId: integer("tcgplayer_etched_id").generatedAlwaysAs(
       sql`(data->>'tcgplayer_etched_id')::integer`,

@@ -99,6 +99,12 @@ export const printingShape = z
     promo: z.boolean().nullish(),
     story_spotlight: z.boolean().nullish(),
     promo_types: z.array(z.string()).nullish(),
+    // The picture flag columns read these as true or false.
+    full_art: z.boolean().nullish(),
+    highres_image: z.boolean().nullish(),
+    textless: z.boolean().nullish(),
+    oversized: z.boolean().nullish(),
+    variation: z.boolean().nullish(),
     digital: z.boolean(),
     tcgplayer_id: tcgplayerId,
     tcgplayer_etched_id: tcgplayerId,

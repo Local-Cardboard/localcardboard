@@ -340,6 +340,17 @@ describe("processPrintingLine", () => {
     expect(odd({ promo_types: [7] })).toMatch(/^promo_types\.0: /);
   });
 
+  it("turns away picture flags the lookup columns can't read", () => {
+    // Full art, high-resolution image, textless, oversized and variation are read as
+    // true or false.
+    for (const flag of ["full_art", "highres_image", "textless", "oversized", "variation"]) {
+      expect(odd({ [flag]: true }), flag).toBe("printing");
+      expect(odd({ [flag]: undefined }), flag).toBe("printing");
+      expect(odd({ [flag]: "yes" }), flag).toMatch(new RegExp(`^${flag}: `));
+      expect(odd({ [flag]: 1 }), flag).toMatch(new RegExp(`^${flag}: `));
+    }
+  });
+
   it("turns away legalities or games the lookup columns can't read", () => {
     // The legalities column is Scryfall's object of format and legality, never null.
     expect(odd({ legalities: { modern: "legal", tlr: "banned" } })).toBe("printing");

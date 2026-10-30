@@ -102,7 +102,7 @@ describe("the printing lookup columns", () => {
   });
 
   // Each worked out by hand from the fixture printings' Scryfall data (criteriaLines).
-  it("hold each printing's layout, meld role, flags and promo types (decision 52)", async () => {
+  it("hold each printing's layout, meld role, flags, promo types and picture flags (decision 52)", async () => {
     const printings = await database.db
       .select({
         printing: sql<string>`${schema.cardPrinting.setCode} || ' ' || ${schema.cardPrinting.collectorNumber}`,
@@ -114,6 +114,11 @@ describe("the printing lookup columns", () => {
         promo: schema.cardPrinting.promo,
         storySpotlight: schema.cardPrinting.storySpotlight,
         promoTypes: schema.cardPrinting.promoTypes,
+        fullArt: schema.cardPrinting.fullArt,
+        highresImage: schema.cardPrinting.highresImage,
+        textless: schema.cardPrinting.textless,
+        oversized: schema.cardPrinting.oversized,
+        variation: schema.cardPrinting.variation,
       })
       .from(schema.cardPrinting)
       .orderBy(schema.cardPrinting.setCode, schema.cardPrinting.collectorNumber);
@@ -125,13 +130,35 @@ describe("the printing lookup columns", () => {
       promo: false,
       storySpotlight: false,
       promoTypes: [],
+      fullArt: false,
+      highresImage: true,
+      textless: false,
+      oversized: false,
+      variation: false,
     };
     expect(printings).toEqual([
       { ...none, printing: "afra 1", layout: "art_series" },
       { ...none, printing: "dom 103", layout: "normal", booster: true, storySpotlight: true },
       { ...none, printing: "emn 15", layout: "meld", booster: true, meldRole: "meld_part" },
       { ...none, printing: "emn 15b", layout: "meld", booster: true, meldRole: "meld_result" },
-      { ...none, printing: "opca 78", layout: "planar" },
+      {
+        ...none,
+        printing: "mir 87†",
+        layout: "normal",
+        booster: true,
+        highresImage: false,
+        variation: true,
+      },
+      { ...none, printing: "opca 78", layout: "planar", oversized: true },
+      {
+        ...none,
+        printing: "p07 6",
+        layout: "normal",
+        promo: true,
+        promoTypes: ["playerrewards"],
+        fullArt: true,
+        textless: true,
+      },
       {
         ...none,
         printing: "pltr 120s",
@@ -156,11 +183,16 @@ describe("the printing lookup columns", () => {
     ]);
   });
 
-  // Gaea's Cradle has three of the flags set; without all five, each reads false.
+  // Gaea's Cradle has three of the flags and a high-resolution image; without all ten
+  // flags, each reads false.
   it("reads a flag Scryfall leaves out as false", async () => {
     const cradle = criteriaLines.find((line) => line.includes('"name": "Gaea\'s Cradle"'));
     const withoutFlags = JSON.parse(cradle!) as Record<string, unknown>;
-    for (const flag of ["game_changer", "reserved", "booster", "promo", "story_spotlight"]) {
+    const flagFields = [
+      ...["game_changer", "reserved", "booster", "promo", "story_spotlight"],
+      ...["full_art", "highres_image", "textless", "oversized", "variation"],
+    ];
+    for (const flag of flagFields) {
       delete withoutFlags[flag];
     }
     await resetScryfall(database);
@@ -172,6 +204,11 @@ describe("the printing lookup columns", () => {
         booster: schema.cardPrinting.booster,
         promo: schema.cardPrinting.promo,
         storySpotlight: schema.cardPrinting.storySpotlight,
+        fullArt: schema.cardPrinting.fullArt,
+        highresImage: schema.cardPrinting.highresImage,
+        textless: schema.cardPrinting.textless,
+        oversized: schema.cardPrinting.oversized,
+        variation: schema.cardPrinting.variation,
       })
       .from(schema.cardPrinting);
     const allFalse = {
@@ -180,6 +217,11 @@ describe("the printing lookup columns", () => {
       booster: false,
       promo: false,
       storySpotlight: false,
+      fullArt: false,
+      highresImage: false,
+      textless: false,
+      oversized: false,
+      variation: false,
     };
     expect(flags).toEqual([allFalse]);
   });
