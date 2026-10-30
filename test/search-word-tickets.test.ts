@@ -58,6 +58,14 @@ describe("each unbuilt search word names its ticket", () => {
     expect(answering.toSorted()).toEqual(built.toSorted());
   });
 
+  it("routes each word, and each word's value check, to one word group", () => {
+    for (const kind of ["conditions", "checks", "isWords"] as const) {
+      const listed = WORD_GROUPS.flatMap((group) => Object.keys(group[kind] ?? {}));
+      const twice = listed.filter((key, index) => listed.indexOf(key) !== index);
+      expect(twice, kind).toEqual([]);
+    }
+  });
+
   it("ignores is:englishart for lack of every-language data, like the languages", () => {
     const reading = readSearch("is:englishart in:ru");
     if (!reading.ok || reading.root?.type !== "group") throw new Error("didn't read two terms");

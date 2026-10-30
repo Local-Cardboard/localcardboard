@@ -259,18 +259,16 @@ export const WORD_GROUPS: WordGroup[] = [
   contentWarningWords, // is:contentwarning (#81)
 ];
 
-const groupConditions: NonNullable<WordGroup["conditions"]> = Object.assign(
-  {},
-  ...WORD_GROUPS.map((group) => group.conditions),
-);
-const groupChecks: NonNullable<WordGroup["checks"]> = Object.assign(
-  {},
-  ...WORD_GROUPS.map((group) => group.checks),
-);
-const groupIsWords: NonNullable<WordGroup["isWords"]> = Object.assign(
-  {},
-  ...WORD_GROUPS.map((group) => group.isWords),
-);
+// Every group's entries of one kind in one list. A test checks that no two groups list
+// the same entry, which would quietly replace one group's with the other's.
+function fromEveryGroup<K extends keyof WordGroup>(kind: K): NonNullable<WordGroup[K]> {
+  const lists = WORD_GROUPS.map((group) => group[kind]);
+  return Object.assign({}, ...lists);
+}
+
+const groupConditions = fromEveryGroup("conditions");
+const groupChecks = fromEveryGroup("checks");
+const groupIsWords = fromEveryGroup("isWords");
 
 function termCondition(term: Term): SQL {
   // A number word's value with a plus sign: the words module ignored it with : or =,
