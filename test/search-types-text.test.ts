@@ -269,7 +269,60 @@ describe("kw: (keyword abilities)", () => {
   });
 });
 
-describe("rules text and keyword words", () => {
+describe("ft: (flavour text)", () => {
+  it("matches a word in the flavour text, whatever its capitals, inside longer words too", async () => {
+    expect(await names("ft:dove")).toEqual(["Ethereal Haze", BLOODCASTER]);
+    expect(await names("flavor:DOVE")).toEqual(await names("ft:dove"));
+    expect(await names("ft=dove")).toEqual(await names("ft:dove"));
+    expect(await names("ft:proverb")).toEqual(["A Good Day to Die"]);
+  });
+
+  it("takes a quoted phrase, punctuation and accents as written", async () => {
+    // Scryfall (Oct 30, 2026): Voldaren Bloodcaster matches ft:"weddings? how quaint"
+    // and ft:"weddings?  how quaint", not ft:"weddings how quaint"; Lim-Dûl's Hex
+    // matches ft:"lim-dûl", not ft:"lim-dul"; A Good Day to Die, whose attribution is
+    // on a line of its own, doesn't match ft:"warriors. —klingon".
+    expect(await names('ft:"weddings? how quaint"')).toEqual([BLOODCASTER]);
+    expect(await names('ft:"weddings?  how quaint"')).toEqual([BLOODCASTER]);
+    expect(await names('ft:"weddings how quaint"')).toEqual([]);
+    expect(await names('ft:"lim-dûl"')).toEqual(["Lim-Dûl's Hex"]);
+    expect(await names('ft:"lim-dul"')).toEqual([]);
+    expect(await names('ft:"warriors. —klingon"')).toEqual([]);
+  });
+
+  it("takes %, _ and * as written", async () => {
+    // Wasteland: "—Oracle *en*-Vec"
+    expect(await names('ft:"*en*"')).toEqual(["Wasteland"]);
+    expect(await names("ft:%")).toEqual([]);
+    expect(await names("ft:_ice")).toEqual([]);
+  });
+
+  it("matches flavour text on either face, one face at a time", async () => {
+    // Voldaren Bloodcaster and Westvale Abbey have flavour text on their backs only.
+    expect(await names("ft:rice")).toEqual([BLOODCASTER]);
+    expect(await names("ft:griselbrand")).toEqual([WESTVALE]);
+    // Ulvenwald Captive's front ends "—Nissa Revane" and its back says "twisting".
+    expect(await names("ft:twisting")).toEqual(["Ulvenwald Captive // Ulvenwald Abomination"]);
+    expect(await names('ft:"nissa revane"')).toEqual([
+      "Ulvenwald Captive // Ulvenwald Abomination",
+    ]);
+    expect(await names('ft:"revane //"')).toEqual([]);
+    expect(await names('ft:"revane \n"')).toEqual([]);
+  });
+
+  it("rejects a card when negated if any face matches, and keeps cards without flavour text", async () => {
+    expect(await names('!"Voldaren Bloodcaster" -ft:rice')).toEqual([]);
+    expect(await names('!"Voldaren Bloodcaster" -ft:dragon')).toEqual([BLOODCASTER]);
+    // Boltwing Marauder's flavour text says "lightning"; the rest have none.
+    expect(await names("bolt -ft:lightning")).toEqual([
+      "Emeritus of Conflict // Lightning Bolt",
+      "Firebolt",
+      "Lightning Bolt",
+    ]);
+  });
+});
+
+describe("rules text, keyword and flavour text words", () => {
   it("ignores what they can't search, with a warning, and search the rest", async () => {
     for (const [text, kind, reason] of [
       ["o>flying", "unknown", 'o: takes only ":", "="'],
@@ -277,6 +330,9 @@ describe("rules text and keyword words", () => {
       ["kw<flying", "unknown", 'kw: takes only ":", "="'],
       ["o:/flying/", "not-built", "not built yet"],
       ["fulloracle:/flying/", "not-built", "not built yet"],
+      // Scryfall: ft>rice finds nothing (Oct 30, 2026). Flavour text patterns are #68.
+      ["ft>rice", "unknown", 'ft: takes only ":", "="'],
+      ["flavor:/rice/", "not-built", "not built yet"],
       // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
       ["kw:/fly/", "unknown", "kw: takes no pattern"],
     ]) {
