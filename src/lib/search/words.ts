@@ -212,9 +212,8 @@ const isValues: Record<string, ValueSpec> = {
   ...listed(
     `
     universesbeyond notuniversesbeyond
-    glossy new old modern future
-    colorshifted tombstone showcase extended/extendedart inverted futureshifted timeshifted
-    borderless default/typical/normal/traditional/baseline
+    glossy
+    default/typical/normal/traditional/baseline
     atypical/nondefault/abnormal/nontraditional surgefoil galaxyfoil fracturefoil
     indicator/ci watermark multiverseid/multiverse arenaid mtgoid tcgplayer cardmarket
     resource illustration artist flavor flavorname localizedname printedtext related back
@@ -254,6 +253,14 @@ const isValues: Record<string, ValueSpec> = {
   ),
   // The picture (#93): each reads the printing's flag in Scryfall's card data.
   ...listed(`full/fullart hires/highres textless oversized variation`, { built: true }),
+  // Frame and border (#94): the frame edition, a frame effect, or the border colour
+  // (research note §2, "Frame and border is: words"). Scryfall ignores is:inverted:
+  // "Checking if cards are “inverted” is not supported" (Oct 30, 2026).
+  ...listed(
+    `new old modern future colorshifted tombstone showcase extended/extendedart
+     futureshifted timeshifted borderless`,
+    { built: true },
+  ),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `

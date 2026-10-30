@@ -125,7 +125,7 @@ export const researchNoteIsWords = [
   ...["foil", "nonfoil", "etched", "etch", "glossy", "full", "fullart", "hires", "highres"],
   ...["textless", "oversized", "variation", "contentwarning", "new", "old", "modern"],
   ...["future", "colorshifted", "tombstone", "showcase", "extended", "extendedart"],
-  ...["inverted", "futureshifted", "timeshifted", "borderless", "default", "typical"],
+  ...["futureshifted", "timeshifted", "borderless", "default", "typical"],
   ...["normal", "traditional", "baseline", "atypical", "nondefault", "abnormal"],
   ...["nontraditional", "surgefoil", "galaxyfoil", "fracturefoil", "oddframe", "translucent"],
   ...["fbb", "fwb"],
@@ -163,9 +163,7 @@ export const ticketWords: Record<number, string> = {
   43: `include:extras
        is:universesbeyond is:notuniversesbeyond
        is:glossy
-       is:new is:old is:modern is:future
-       is:colorshifted is:tombstone is:showcase is:extended is:inverted is:futureshifted
-       is:timeshifted is:borderless is:surgefoil is:galaxyfoil is:fracturefoil
+       is:surgefoil is:galaxyfoil is:fracturefoil
        is:default is:atypical
        is:indicator is:watermark is:multiverseid is:arenaid is:mtgoid is:tcgplayer
        is:cardmarket is:resource is:illustration is:artist is:flavor is:flavorname

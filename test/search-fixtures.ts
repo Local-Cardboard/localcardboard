@@ -165,6 +165,14 @@ export const setKindSetLines: string[] = jsonLines("test/fixtures/search/set-kin
 // full-art printing (Disenchant, p07 6) is textless too.
 export const pictureLines: string[] = jsonLines("test/fixtures/search/picture.jsonl");
 
+// 4 more real printings for the frame and border is: words (#94), searched with
+// lookLines and taken from the local full-card database as our import stored it (Oct
+// 30, 2026): is:timeshifted's two kinds, a special-rarity 1997-frame printing (Coalition
+// Victory, tsb 91) and Time Spiral Remastered's 1997-frame buy-a-box Lotus Bloom (tsr
+// 411); and two that aren't, a 1997-frame printing of rare rarity on The List (Gemstone
+// Mine, plst TSB-119) and a 2015-frame one in Time Spiral Remastered (Amrou Scout, tsr 1).
+export const frameLines: string[] = jsonLines("test/fixtures/search/frames.jsonl");
+
 // 23 more real printings for the stat and mana is: words (#88), taken from the local
 // full-card database as our import stored it (Oct 30, 2026). Bears: a 2/2 for two
 // (Grizzly Bears), a Vehicle 2/2 for two (High-Speed Hoverbike), a modal two-faced card

@@ -262,7 +262,8 @@ export const WORD_GROUPS: WordGroup[] = [
   rarityWords, // Rarity and EDHREC rank (#72)
   formatWords, // Formats and games (#73)
   dateWords, // Dates (#74)
-  lookWords, // How a printing looks: artists (#78), wm, border and stamp (#79), frame (#80)
+  lookWords, // How a printing looks: artists (#78), wm, border and stamp (#79), frame (#80),
+  // and the frame and border is: words (#94)
   contentWarningWords, // is:contentwarning (#81)
   layoutWords, // Layouts: is:split, is:token, … (#85); faces: is:dfc, is:meldpart, … (#86)
   typeRuleWords, // is:spell, permanent, historic, party and outlaw (#87)
