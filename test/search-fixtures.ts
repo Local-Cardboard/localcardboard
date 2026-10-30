@@ -351,3 +351,14 @@ export async function markMissing(database: TestDatabase, scryfallIds: string[])
     sql`UPDATE card_printing SET missing_since = '2026-10-30' WHERE scryfall_id IN (${ids})`,
   );
 }
+
+// 21 real printings for the kinds of promo (#91), taken from the local full-card
+// database as our import stored it (Oct 30, 2026), so that each of the 22 promo types
+// the is: words read is on at least one: a prerelease promo that is also a set promo
+// and date-stamped (Font of Agonies prna 74s), a stamped promo-pack set promo (Sacred
+// Foundry pgrn 254p), set promos from an intro pack (Oran-Rief Hydra pbfz 181) and a
+// league (Reliquary Tower pm19 254), a gift box Swamp that is also an in-store promo
+// (g17 3), an FNM promo that is also a tournament prize (Disenchant f03 13), one
+// printing for each of the other kinds, and a card that is no kind of promo (Grizzly
+// Bears 10e 268).
+export const promoKindLines: string[] = jsonLines("test/fixtures/search/promo-kinds.jsonl");

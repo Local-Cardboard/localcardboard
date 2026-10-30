@@ -25,6 +25,7 @@ import { nameCondition } from "./names";
 import { rarityWords } from "./rarity";
 import { setKindWords } from "./set-kinds";
 import { flagWords } from "./flags";
+import { promoKindWords } from "./promo-kinds";
 import { pictureWords } from "./picture";
 import { fieldWords } from "./fields";
 import { setWords } from "./sets";
@@ -270,6 +271,7 @@ export const WORD_GROUPS: WordGroup[] = [
   statManaRuleWords, // is:bear, vanilla, hybrid and phyrexian (#88)
   setKindWords, // Kinds of set: is:alchemy, masterpiece, memorabilia and funny (#90)
   flagWords, // Lists and flags: is:gamechanger, reserved, booster, promo, … (#89)
+  promoKindWords, // Kinds of promo: is:prerelease, fnm, judge_gift, … (#91)
   pictureWords, // The picture: is:full, hires, textless, oversized and variation (#93)
   fieldWords, // has: words for ID numbers and pictures: has:indicator, watermark, … (#96)
 ];

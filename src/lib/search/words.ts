@@ -211,10 +211,6 @@ const isValues: Record<string, ValueSpec> = {
   // Words that read a card field, or follow a rule Scryfall publishes.
   ...listed(
     `
-    prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
-    player_rewards media_insert instore convention set_promo intro_pack/intropack
-    planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
-    datestamped stamped playtest
     universesbeyond notuniversesbeyond
     glossy
     default/typical/normal/traditional/baseline
@@ -251,6 +247,16 @@ const isValues: Record<string, ValueSpec> = {
   // Lists and flags (#89, part of #43): research note §2, "Lists and flags". Scryfall
   // ignores is:online: "Checking if cards are “online” is not supported" (Oct 30, 2026).
   ...listed("gamechanger reserved booster promo spotlight/story digital", { built: true }),
+  // Kinds of promo (#91, part of #43): research note §2, "Kinds of promo". Scryfall
+  // also takes each without its underscore (is:judgegift, Oct 30, 2026).
+  ...listed(
+    `prerelease release buyabox giftbox gameday fnm judge_gift/judgegift league
+     arena_league/arenaleague player_rewards/playerrewards media_insert/mediainsert instore
+     convention set_promo/setpromo intro_pack/intropack
+     planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
+     datestamped stamped playtest`,
+    { built: true },
+  ),
   // The picture (#93): each reads the printing's flag in Scryfall's card data.
   ...listed(`full/fullart hires/highres textless oversized variation`, { built: true }),
   // Frame and border (#94): the frame edition, a frame effect, or the border colour

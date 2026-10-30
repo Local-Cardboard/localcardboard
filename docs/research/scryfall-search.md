@@ -382,6 +382,37 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Cards, as `npm run search` counts them: `is:gamechanger` 53 (Scryfall 53), `is:reserved` 567 (571), `is:booster` 28,521 (28,528), `is:promo` 5,631 (5,632), `is:spotlight` 385 (385). Our full card database holds Scryfall's 571, 28,528 and 5,632 cards; search leaves out the cards with a content warning (decision 49): 4 on the Reserved List (Invoke Prejudice, Cleanse, Jihad, Imprison), 7 in boosters and 1 promo.
 - **What we do (#89):** each word reads the printing's flag (8a's lookup columns); `is:digital` matches nothing, with no warning, so `-is:digital` matches everything. **Not followed:** none. `is:online` is ignored as an unknown value, as Scryfall ignores it.
 
+**Kinds of promo** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `-is:digital`; ours from the full card database, Oct 30, 2026):
+
+| Word (aliases) | Promo type it reads | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:prerelease` | `prerelease` | 4,002 | 4,005 | Scryfall hides the 3 variations (`is:prerelease is:variation -is:digital` gives 3: Laquatus's Champion twice and Beast of Burden; ours 3) |
+| `is:release` | `release` | 70 | 70 | |
+| `is:buyabox` | `buyabox` | 97 | 97 | |
+| `is:giftbox` | `giftbox` | 16 | 16 | |
+| `is:gameday` | `gameday` | 84 | 84 | |
+| `is:fnm` | `fnm` | 234 | 234 | |
+| `is:judge_gift` (`judgegift`) | `judgegift` | 176 | 176 | |
+| `is:league` | `league` | 18 | 18 | |
+| `is:arena_league` (`arenaleague`) | `arenaleague` | 83 | 84 | The same: 1 variation (Island pal99 3†) |
+| `is:player_rewards` (`playerrewards`) | `playerrewards` | 87 | 87 | |
+| `is:media_insert` (`mediainsert`) | `mediainsert` | 1,143 | 1,143 | |
+| `is:instore` | `instore` | 325 | 325 | |
+| `is:convention` | `convention` | 67 | 67 | |
+| `is:set_promo` (`setpromo`) | `setpromo` | 2,415 | 2,416 | The same: 1 variation (Tamiyo's Journal psoi 265s†) |
+| `is:intro_pack` (`intropack`) | `intropack` | 40 | 40 | |
+| `is:planeswalker_deck` (`planeswalkerdeck`, `pwdeck`) | `planeswalkerdeck` | 224 | 224 | |
+| `is:starterdeck` | `starterdeck` | 186 | 193 | The same: 7 variations (`is:starterdeck is:variation -is:digital` gives 7: Alley Strangler, Arborback Stomper, Brazen Scourge and others; ours 7) |
+| `is:startercollection` | `startercollection` | 299 | 299 | |
+| `is:beginnerbox` | `beginnerbox` | 142 | 142 | |
+| `is:datestamped` | `datestamped` | 4,057 | 4,057 | |
+| `is:stamped` | `stamped` | 3,301 | 3,301 | |
+| `is:playtest` | `playtest` | 952 | 952 | |
+
+- Scryfall takes each underscored word without its underscore too: `is:judgegift` gives 176, `is:arenaleague` 83, `is:setpromo` 2,415, `is:playerrewards` 87 and `is:mediainsert` 1,143, as their words do; `is:intropack` gives 40 and `is:planeswalkerdeck` and `is:pwdeck` 224, and `is:pwdeck -is:planeswalker_deck` finds nothing. `has:fnm` gives 234, as `is:fnm` does; `not:fnm is:fnm` and `is:fnm is:judge_gift` find nothing.
+- Cards, as `npm run search` counts them (Scryfall with `--extras -is:digital`): `is:prerelease` 3,915 (3,915), `is:release` 70 (70), `is:buyabox` 96 (96), `is:giftbox` 16 (16), `is:gameday` 81 (81), `is:fnm` 233 (233), `is:judge_gift` 167 (167), `is:league` 18 (18), `is:arena_league` 46 (46), `is:player_rewards` 84 (84), `is:media_insert` 595 (595), `is:instore` 240 (240), `is:convention` 62 (62), `is:set_promo` 1,683 (1,683), `is:intro_pack` 40 (40), `is:planeswalker_deck` 180 (180), `is:starterdeck` 151 (144: the 7 variations are 7 cards), `is:startercollection` 277 (277), `is:beginnerbox` 130 (130), `is:datestamped` 3,964 (3,964), `is:stamped` 3,208 (3,208), `is:playtest` 812 (812).
+- **What we do (#91):** each word reads whether the printing's promo types (8a's lookup column) hold its promo type; the spellings are one list, `PROMO_TYPES` in `src/db/search/promo-kinds.ts`. `has:` and `not:` follow `is:`, and the spellings without underscores are aliases, as on Scryfall. **Not followed:** none; variations are searched like any printing, as our card file keeps them.
+
 **The picture** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `game:paper`, which leaves out the digital printings and, as our card file does not, the variations unless the search asks for them; ours from the full card database, Oct 30, 2026):
 
 | Word | What it takes | Scryfall | Ours | Why they differ |
@@ -503,7 +534,7 @@ Scryfall has no single list of these words. The tables join the guide [syn], the
 | Words (aliases) | What Scryfall says | From card fields? |
 |---|---|---|
 | `booster` | "included in the standard contents of draft boosters" [adv] | Yes: `booster` |
-| `prerelease`, `release`, `buyabox`, `giftbox`, `gameday`, `fnm`, `judge_gift`, `league`, `arena_league`, `player_rewards`, `media_insert`, `instore`, `convention`, `set_promo`, `intro_pack` (`intropack`), `planeswalker_deck` (`planeswalkerdeck`, `pwdeck`), `starterdeck`, `startercollection`, `beginnerbox`, `datestamped`, `stamped`, `playtest` | Documented as kinds of promo [syn-sets], [adv], [b-default] | Yes: `promo_types` (measured values include `prerelease`, `release`, `buyabox`, `giftbox`, `gameday`, `fnm`, `judgegift`, `league`, `arenaleague`, `playerrewards`, `mediainsert`, `instore`, `convention`, `setpromo`, `intropack`, `planeswalkerdeck`, `starterdeck`, `startercollection`, `beginnerbox`, `datestamped`, `stamped`, `playtest`); the spellings differ from the search words |
+| `prerelease`, `release`, `buyabox`, `giftbox`, `gameday`, `fnm`, `judge_gift` (`judgegift`), `league`, `arena_league` (`arenaleague`), `player_rewards` (`playerrewards`), `media_insert` (`mediainsert`), `instore`, `convention`, `set_promo` (`setpromo`), `intro_pack` (`intropack`), `planeswalker_deck` (`planeswalkerdeck`, `pwdeck`), `starterdeck`, `startercollection`, `beginnerbox`, `datestamped`, `stamped`, `playtest` | Documented as kinds of promo [syn-sets], [adv], [b-default] | Yes: `promo_types` (measured values include `prerelease`, `release`, `buyabox`, `giftbox`, `gameday`, `fnm`, `judgegift`, `league`, `arenaleague`, `playerrewards`, `mediainsert`, `instore`, `convention`, `setpromo`, `intropack`, `planeswalkerdeck`, `starterdeck`, `startercollection`, `beginnerbox`, `datestamped`, `stamped`, `playtest`); the spellings differ from the search words, and Scryfall takes them as words too (§2, "Kinds of promo") |
 | `promo` | promotional prints | Yes: `promo` |
 | `spotlight` (form: `story`) | Story Spotlight | Yes: `story_spotlight` |
 | `scryfallpreview` | cards "Scryfall has had the honor of previewing" [syn-promos] | Partly: `preview.source`; rule not published |
