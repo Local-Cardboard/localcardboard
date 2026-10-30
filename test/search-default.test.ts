@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { names, searchData } from "./search-data";
+import { namesWithExtras as names, searchData } from "./search-data";
 import { defaultLines, defaultSetLines } from "./search-fixtures";
 
 // is:default and is:atypical (#95, part of #43), as Scryfall matches them (research note
@@ -8,6 +8,7 @@ import { defaultLines, defaultSetLines } from "./search-fixtures";
 // 2026; defaultLines).
 
 searchData({ sets: defaultSetLines, printings: defaultLines, control: "Grizzly Bears" });
+// Each search here shows the extras too (#98): the expected lists count tokens and the like.
 
 const DEFAULT = ["Applejack", "Grizzly Bears", "Pearl Collector", "Spot, Felis catus", "Swamp"];
 
