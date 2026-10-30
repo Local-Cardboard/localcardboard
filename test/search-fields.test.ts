@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { names, searchData } from "./search-data";
-import { criteriaLines } from "./search-fixtures";
+import { database, names, searchData } from "./search-data";
+import { criteriaLines, loadPrintings, relatedLines } from "./search-fixtures";
 
 // The has: words for ID numbers and pictures (#96, part of #43), as Scryfall matches
 // them (research note §2, "ID numbers and pictures"). Each expected list is worked out
@@ -80,6 +80,73 @@ describe("the has: words for ID numbers and pictures", () => {
       const others = all.filter(
         (card) => !cards.includes(card) || (word === "multiverseid" && card === BRISELA),
       );
+      expect(await names(`-is:${word}`), `-is:${word}`).toEqual(others);
+      expect(await names(`not:${word}`), `not:${word}`).toEqual(others);
+      expect(await names(`has:${word}`), `has:${word}`).toEqual(await names(`is:${word}`));
+    }
+  });
+});
+
+// The has: words for text and parts (#97, part of #43), as Scryfall matches them
+// (research note §2, "Text and parts"). Each expected list is worked out by hand from
+// the fixture printings' Scryfall data, as for the ID numbers above.
+
+const AJANI_EMBLEM = "Ajani Resolute Emblem";
+const SOLDIER = "Soldier";
+// Both Japanese: Crystalline Giant's printed name and text are on the card, Tangled
+// Florahedron's on its faces.
+const PRINTED_IN_JAPANESE = [CRYSTALLINE_GIANT, FLORAHEDRON];
+
+// What each is: word finds among the fixture cards, by its listed value.
+const TEXT_FOUND: [string, string[]][] = [
+  // Delver of Secrets' flavour text is on its faces.
+  ["flavor", [CONVINCING_GENERAL, SETTLE, BRISELA, BRUNA, DELVER, EOMER, CRADLE, FLORAHEDRON]],
+  // Crystalline Giant's Godzilla name.
+  ["flavorname", [CRYSTALLINE_GIANT]],
+  ["localizedname", PRINTED_IN_JAPANESE],
+  ["printedtext", PRINTED_IN_JAPANESE],
+  ["related", [AJANI_EMBLEM, BRISELA, BRUNA, DELVER, SOLDIER, SUPERLATORIUM]],
+  // Non-standard backs: Bruna's meld back, Tazeem's planar one and The Superlatorium's
+  // Attraction one. Delver of Secrets and Tangled Florahedron are two-faced, with no
+  // card back of their own.
+  ["back", [BRUNA, TAZEEM, SUPERLATORIUM]],
+  ["lights", [SUPERLATORIUM]],
+  ["stamp", [BRUNA, CRYSTALLINE_GIANT, EOMER, FLORAHEDRON, SUPERLATORIUM]],
+];
+
+describe("the has: words for text and parts", () => {
+  it("match a printing that has the field, on the card or on a face", async () => {
+    // Scryfall, with game:paper, --unique prints --extras: is:flavor 55,331 printings,
+    // is:flavorname 709, is:back 3,330, is:lights 135, is:stamp 40,855; English
+    // printings only, is:localizedname 122 and is:printedtext 461 (Oct 30, 2026).
+    const all = await everyCard();
+    for (const [word, cards] of TEXT_FOUND) {
+      expect(await names(`is:${word}`), word).toEqual(all.filter((card) => cards.includes(card)));
+    }
+  });
+
+  it("match an artist, which every fixture card but The Convincing General has", async () => {
+    // Scryfall: is:artist game:paper gives 109,814 printings, not:artist game:paper 765
+    // (Oct 30, 2026).
+    const all = await everyCard();
+    expect(await names("is:artist")).toEqual(all.filter((card) => card !== CONVINCING_GENERAL));
+  });
+
+  it("find every printing of a card with related cards, for has:related", async () => {
+    // Scryfall: is:related finds Dragon Fodder's ps11 98, whose card data lists no
+    // related cards, and not:related doesn't (Oct 30, 2026).
+    await loadPrintings(database, relatedLines);
+    expect(await names('!"Dragon Fodder" cn:98 is:related')).toEqual(["Dragon Fodder"]);
+    expect(await names('!"Dragon Fodder" cn:98 not:related')).toEqual([]);
+  });
+
+  it("leave out each field's printings when negated, and read has: as is:", async () => {
+    // Scryfall: not:back game:paper gives 107,249 printings, two-faced ones among them;
+    // has:back and is:back 3,330 (Oct 30, 2026).
+    const all = await everyCard();
+    const withArtist = all.filter((card) => card !== CONVINCING_GENERAL);
+    for (const [word, cards] of [...TEXT_FOUND, ["artist", withArtist] as [string, string[]]]) {
+      const others = all.filter((card) => !cards.includes(card));
       expect(await names(`-is:${word}`), `-is:${word}`).toEqual(others);
       expect(await names(`not:${word}`), `not:${word}`).toEqual(others);
       expect(await names(`has:${word}`), `has:${word}`).toEqual(await names(`is:${word}`));

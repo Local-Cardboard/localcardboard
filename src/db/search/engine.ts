@@ -273,7 +273,8 @@ export const WORD_GROUPS: WordGroup[] = [
   flagWords, // Lists and flags: is:gamechanger, reserved, booster, promo, … (#89)
   promoKindWords, // Kinds of promo: is:prerelease, fnm, judge_gift, … (#91)
   pictureWords, // The picture: is:full, hires, textless, oversized and variation (#93)
-  fieldWords, // has: words for ID numbers and pictures: has:indicator, watermark, … (#96)
+  fieldWords, // has: words for ID numbers and pictures: has:indicator, … (#96); text and
+  // parts: has:artist, flavor, related, back, … (#97)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

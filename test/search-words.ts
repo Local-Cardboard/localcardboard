@@ -164,9 +164,7 @@ export const ticketWords: Record<number, string> = {
        is:universesbeyond is:notuniversesbeyond
        is:glossy
        is:surgefoil is:galaxyfoil is:fracturefoil
-       is:default is:atypical
-       is:artist is:flavor is:flavorname
-       is:localizedname is:printedtext is:related is:back is:lights is:stamp`,
+       is:default is:atypical`,
   44: `is:bikeland is:bondland is:bounceland is:canopyland is:checkland is:creatureland
        is:dual is:fastland is:fetchland is:filterland is:gainland is:painland is:pathway
        is:scryland is:surveilland is:shadowland is:shockland is:slowland is:storageland
