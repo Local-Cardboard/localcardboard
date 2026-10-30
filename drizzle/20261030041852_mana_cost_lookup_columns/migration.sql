@@ -1,0 +1,6 @@
+ALTER TABLE "card_printing" ADD COLUMN "face_mana_cost" jsonb GENERATED ALWAYS AS (CASE WHEN jsonb_path_exists(data, '$.card_faces[*] ? (@.mana_cost != "").mana_cost') THEN jsonb_path_query_array(data, '$.card_faces[*] ? (@.mana_cost != "").mana_cost')
+    WHEN jsonb_path_exists(data, '$ ? (!exists(@.card_faces) && @.mana_cost != "").mana_cost') THEN jsonb_path_query_array(data, '$ ? (!exists(@.card_faces) && @.mana_cost != "").mana_cost')
+    ELSE '[""]'::jsonb END) STORED;--> statement-breakpoint
+ALTER TABLE "card_printing" ADD COLUMN "permanent_mana_cost" jsonb GENERATED ALWAYS AS (CASE WHEN jsonb_path_exists(data, '$.card_faces[*] ? (@.mana_cost != "" && @.type_line like_regex "^[^—]*(Artifact|Battle|Creature|Enchantment|Land|Planeswalker)").mana_cost') THEN jsonb_path_query_array(data, '$.card_faces[*] ? (@.mana_cost != "" && @.type_line like_regex "^[^—]*(Artifact|Battle|Creature|Enchantment|Land|Planeswalker)").mana_cost')
+    WHEN jsonb_path_exists(data, '$ ? (!exists(@.card_faces) && @.mana_cost != "" && @.type_line like_regex "^[^—]*(Artifact|Battle|Creature|Enchantment|Land|Planeswalker)").mana_cost') THEN jsonb_path_query_array(data, '$ ? (!exists(@.card_faces) && @.mana_cost != "" && @.type_line like_regex "^[^—]*(Artifact|Battle|Creature|Enchantment|Land|Planeswalker)").mana_cost')
+    ELSE '[""]'::jsonb END) STORED;

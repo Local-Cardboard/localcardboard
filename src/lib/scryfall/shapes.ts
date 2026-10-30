@@ -29,6 +29,14 @@ const stats = {
 };
 const statFields = Object.keys(stats) as (keyof typeof stats)[];
 
+// The mana cost lookup columns read a face's cost as braced symbols ({2}{R}), and a
+// card's as the same, its faces' costs joined by " // " (decision 52). Devotion reads
+// type lines as text.
+const faceManaCost = z.string().regex(/^(\{[^{}]+\})*$/, "not braced mana symbols");
+const cardManaCost = z
+  .string()
+  .regex(/^(\{[^{}]+\})*( \/\/ (\{[^{}]+\})*)*$/, "not braced mana symbols");
+
 export const bulkListingShape = z.looseObject({
   type: z.literal("default_cards"),
   updated_at: z.iso.datetime({ offset: true }),
@@ -67,6 +75,8 @@ export const printingShape = z
     // The mana value column reads it as a number; a reversible card has one on each
     // side instead.
     cmc: z.number().nullish(),
+    mana_cost: cardManaCost.nullish(),
+    type_line: z.string().nullish(),
     ...stats,
     // A reversible card has its oracle ID on each side instead (decision 47).
     card_faces: z
@@ -75,6 +85,8 @@ export const printingShape = z
           oracle_id: id.nullish(),
           colors: colours.nullish(),
           cmc: z.number().nullish(),
+          mana_cost: faceManaCost.nullish(),
+          type_line: z.string().nullish(),
           ...stats,
         }),
       )

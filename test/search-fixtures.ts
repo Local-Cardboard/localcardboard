@@ -26,6 +26,14 @@ export const searchLines: string[] = jsonLines("test/fixtures/search/printings.j
 // Vastwood Seer), and halves (Little Girl, with a mana value of 0.5).
 export const statsLines: string[] = jsonLines("test/fixtures/search/stats.jsonl");
 
+// 8 more real printings for the mana cost and devotion words (#57), taken from the
+// Default Cards file as our import stored it (Oct 29, 2026): split symbols (Kitchen
+// Finks' {G/W}, Crackleburr's {U/R}, Reaper King's {2/W} to {2/G}, Birthing Pod's
+// {G/P}), a cost of {0} (Ornithopter), two red symbols (Shivan Dragon), three blue or
+// black ones (Mindleech Mass), and a creature with an instant on its other face
+// (Bonecrusher Giant // Stomp).
+export const manaLines: string[] = jsonLines("test/fixtures/search/mana.jsonl");
+
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
 }

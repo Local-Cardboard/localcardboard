@@ -151,6 +151,28 @@ describe("processPrintingLine", () => {
     );
   });
 
+  // The mana cost lookup columns read mana costs as braced symbols, and type lines as
+  // text, on the card and each face (decision 52).
+  it("turns away mana costs and type lines the lookup columns can't read", () => {
+    const odd = (changes: Record<string, unknown>, id: string = ids.bolt) => {
+      const printing = { ...JSON.parse(line(id)), ...changes };
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    expect(odd({ mana_cost: "" })).toBe("printing");
+    expect(odd({ mana_cost: "{1}{R} // {1}{U}" })).toBe("printing");
+    expect(odd({ mana_cost: "R" })).toMatch(/^mana_cost: /);
+    expect(odd({ mana_cost: "{R} //" })).toMatch(/^mana_cost: /);
+    expect(odd({ mana_cost: 1 })).toMatch(/^mana_cost: /);
+    expect(odd({ type_line: ["Instant"] })).toMatch(/^type_line: /);
+    expect(odd({ card_faces: [{ mana_cost: "{1}{R} // {R}" }, {}] }, ids.transform)).toMatch(
+      /^card_faces\.0\.mana_cost: /,
+    );
+    expect(odd({ card_faces: [{ type_line: 3 }, {}] }, ids.transform)).toMatch(
+      /^card_faces\.0\.type_line: /,
+    );
+  });
+
   it("lets new, unknown fields through", () => {
     const printing = { ...JSON.parse(line(ids.bolt)), brand_new_field: { anything: true } };
     const result = processPrintingLine(JSON.stringify(printing), 1);

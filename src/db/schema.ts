@@ -132,6 +132,20 @@ const faceStats = (field: string) =>
   sql`ARRAY[${statNumber(`data->>'${field}'`)}, ${statNumber(`data->'card_faces'->0->>'${field}'`)},
     ${statNumber(`data->'card_faces'->1->>'${field}'`)}]`;
 
+// The mana costs of the faces that pass `filter` (a JSON path filter on one face, or
+// on a card without faces), or one empty cost when none does. JSON path functions are
+// the built-in ones that pick list entries without a subquery.
+function costsOf(filter: string): SQL {
+  const faces = `'$.card_faces[*] ? (${filter}).mana_cost'`;
+  const card = `'$ ? (!exists(@.card_faces) && ${filter}).mana_cost'`;
+  return sql.raw(`CASE WHEN jsonb_path_exists(data, ${faces}) THEN jsonb_path_query_array(data, ${faces})
+    WHEN jsonb_path_exists(data, ${card}) THEN jsonb_path_query_array(data, ${card})
+    ELSE '[""]'::jsonb END`);
+}
+
+// The card types that make a permanent, as they appear before a type line's "—".
+const permanentTypes = ["Artifact", "Battle", "Creature", "Enchantment", "Land", "Planeswalker"];
+
 // One row per paper printing in Scryfall's Default Cards file. Never deleted:
 // a printing that disappears from the file gets `missing_since` instead.
 export const cardPrinting = pgTable(
@@ -195,6 +209,26 @@ export const cardPrinting = pgTable(
       .generatedAlwaysAs(
         sql`CASE WHEN data ? 'cmc' THEN ARRAY[(data->>'cmc')::numeric]
           ELSE ARRAY[(data->'card_faces'->0->>'cmc')::numeric, (data->'card_faces'->1->>'cmc')::numeric] END`,
+      ),
+    // The mana cost of each face that has one, as Scryfall prints it ({2}{R}), so a
+    // mana word can match either face (research note §7): a transform card's back has
+    // no cost of its own. A card with no cost on any face has one empty cost, which
+    // Scryfall counts as less than {0} (Wasteland is m<{0}, not m={0}; Oct 30, 2026).
+    // A JSON list, since no built-in function makes a text[] from a JSON one.
+    faceManaCost: jsonb("face_mana_cost")
+      .$type<string[]>()
+      .notNull()
+      .generatedAlwaysAs(costsOf('@.mana_cost != ""')),
+    // The mana cost of each face that is a permanent, for devotion; a face that isn't
+    // one gives none (Scryfall: Bonecrusher Giant is devotion={R} but not
+    // devotion<{R}, though Stomp costs {1}{R}; Oct 30, 2026).
+    permanentManaCost: jsonb("permanent_mana_cost")
+      .$type<string[]>()
+      .notNull()
+      .generatedAlwaysAs(
+        costsOf(
+          `@.mana_cost != "" && @.type_line like_regex "^[^—]*(${permanentTypes.join("|")})"`,
+        ),
       ),
     // Power, toughness, loyalty and defense, so a stat word can match either face
     // (research note §7, q13).

@@ -6,6 +6,7 @@
 // a ticket finds its own words with one search. Building a word replaces its ticket
 // with `built`.
 import { readColours, readProducedMana } from "./colours";
+import { readDevotion, readManaCost } from "./mana";
 import { readManaValue, readStatValue } from "./stats";
 import type { Comparison, Term } from "./reader";
 
@@ -43,6 +44,14 @@ const colourProblem = (value: string) => {
 };
 const producedManaProblem = (value: string) => {
   const read = readProducedMana(value);
+  return read.ok ? undefined : read.problem;
+};
+const manaCostProblem = (value: string) => {
+  const read = readManaCost(value);
+  return read.ok ? undefined : read.problem;
+};
+const devotionProblem = (value: string) => {
+  const read = readDevotion(value);
   return read.ok ? undefined : read.problem;
 };
 const manaValueProblem = (value: string, comparison: Comparison) => {
@@ -141,9 +150,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Colours, mana and stats (#38, built in three parts: #55, #56 and #57)
   c: { aliases: ["color", "colors"], built: true, valueProblem: colourProblem },
   id: { aliases: ["identity"], built: true, valueProblem: colourProblem },
-  m: { aliases: ["mana"], ticket: 57 },
+  m: { aliases: ["mana"], built: true, valueProblem: manaCostProblem },
   mv: { aliases: ["manavalue", "cmc"], built: true, valueProblem: manaValueProblem },
-  devotion: { ticket: 57 },
+  devotion: { built: true, valueProblem: devotionProblem },
   produces: { built: true, valueProblem: producedManaProblem },
   pow: { aliases: ["power"], built: true, valueProblem: statProblem },
   tou: { aliases: ["toughness"], built: true, valueProblem: statProblem },
