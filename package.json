@@ -21,7 +21,8 @@
     "import:stock": "tsx src/imports/stock.ts",
     "import:shops": "tsx src/imports/shops.ts",
     "search": "tsx src/db/search/command.ts",
-    "dev-stock": "tsx src/db/search/dev-stock.ts"
+    "dev-stock": "tsx src/db/search/dev-stock.ts",
+    "scryfall:search": "tsx src/tools/scryfall-search.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",
