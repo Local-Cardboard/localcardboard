@@ -119,7 +119,7 @@ export const researchNoteIsWords = [
   ...["convention", "set_promo", "intro_pack", "intropack", "planeswalker_deck"],
   ...["planeswalkerdeck", "pwdeck", "starterdeck", "startercollection", "beginnerbox"],
   ...["datestamped", "stamped", "playtest", "promo", "spotlight", "story", "scryfallpreview"],
-  ...["digital", "alchemy", "universesbeyond", "notuniversesbeyond", "ff"],
+  ...["digital", "alchemy", "universesbeyond", "ub", "notuniversesbeyond", "notub", "ff"],
   ...["masterpiece", "funny", "extra", "memorabilia", "conjureonly"],
   // Finish, frame and picture
   ...["foil", "nonfoil", "etched", "etch", "glossy", "full", "fullart", "hires", "highres"],
@@ -161,9 +161,6 @@ export const ticketWords: Record<number, string> = {
        new:rarity new:art new:artist new:flavor new:frame
        is:reprint is:unique is:firstprint is:paperart`,
   43: `include:extras
-       is:universesbeyond is:notuniversesbeyond
-       is:glossy
-       is:surgefoil is:galaxyfoil is:fracturefoil
        is:default is:atypical`,
   44: `is:bikeland is:bondland is:bounceland is:canopyland is:checkland is:creatureland
        is:dual is:fastland is:fetchland is:filterland is:gainland is:painland is:pathway

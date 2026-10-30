@@ -211,10 +211,8 @@ const isValues: Record<string, ValueSpec> = {
   // Words that read a card field, or follow a rule Scryfall publishes.
   ...listed(
     `
-    universesbeyond notuniversesbeyond
-    glossy
     default/typical/normal/traditional/baseline
-    atypical/nondefault/abnormal/nontraditional surgefoil galaxyfoil fracturefoil
+    atypical/nondefault/abnormal/nontraditional
   `,
     { ticket: 43 },
   ),
@@ -258,6 +256,13 @@ const isValues: Record<string, ValueSpec> = {
      convention set_promo/setpromo intro_pack/intropack
      planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
      datestamped stamped playtest`,
+    { built: true },
+  ),
+  // Universes Beyond and the special foils (#92, part of #43): research note §2,
+  // "Universes Beyond and special foils". Scryfall takes is:ub and is:notub too (Oct
+  // 30, 2026), as prefer: does.
+  ...listed(
+    `universesbeyond/ub notuniversesbeyond/notub glossy surgefoil galaxyfoil fracturefoil`,
     { built: true },
   ),
   // The picture (#93): each reads the printing's flag in Scryfall's card data.

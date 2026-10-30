@@ -368,3 +368,12 @@ export async function markMissing(database: TestDatabase, scryfallIds: string[])
 // printing for each of the other kinds, and a card that is no kind of promo (Grizzly
 // Bears 10e 268).
 export const promoKindLines: string[] = jsonLines("test/fixtures/search/promo-kinds.jsonl");
+
+// 6 real printings for Universes Beyond and the special foils (#92), taken from the
+// local full-card database as our import stored it (Oct 30, 2026), so that each promo
+// type the is: words read is on at least one: a Universes Beyond surge foil (Blood
+// Crypt trk 489) and the same card's plain printing (trk 278), a Universes Beyond
+// fracture foil (April O'Neil, Hacktivist tmt 292), a glossy promo (God-Eternal Bontu
+// ps19 92), a galaxy foil (Aerialephant unf 288), and a card that is none of them
+// (Grizzly Bears 10e 268).
+export const specialFoilLines: string[] = jsonLines("test/fixtures/search/special-foils.jsonl");

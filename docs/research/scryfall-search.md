@@ -450,6 +450,22 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Cards, as `npm run search` counts them (Scryfall with `--extras game:paper`): `is:new` 33,998 (33,998), `is:old` 7,395 (7,402), `is:modern` 9,444 (9,445), `is:future` and `is:futureshifted` 232 (232), `is:colorshifted` 45 (45), `is:tombstone` 113 (113), `is:showcase` 2,242 (2,242), `is:extended` 3,660 (3,660), `is:timeshifted` 243 (243), `is:borderless` 6,122 (6,122). The 7 old cards and 1 modern one (Crusade) are cards whose every printing in that frame carries a content warning, which search leaves out (decision 49).
 - **What we do (#94):** each word reads the printing's frame edition, frame effects or border colour from its lookup columns (#79, #80), with `frame:`'s list of editions and eras; `is:timeshifted` follows the rule above, from the frame, rarity and set. `has:` and `not:` follow `is:`. `is:inverted` is ignored as an unknown value, as Scryfall ignores it (and as #89 does `is:online`); `frame:inverted` finds the inverted frame effect. Variations are searched like any printing, as our card file keeps them. **Not followed:** the ticket (#94) and §4 said `is:new` is the 2015 frame; Scryfall's is `frame:new`, so we follow Scryfall.
 
+**Universes Beyond and special foils** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `game:paper`, which leaves out the digital printings and, as our card file does not, the variations unless the search asks for them; ours from the full card database, Oct 30, 2026):
+
+| Word (aliases) | Promo type it reads | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:universesbeyond` (`ub`) | `universesbeyond` | 12,459 | 12,464 | Scryfall hides the 5 variations (`is:universesbeyond is:variation` gives 5; ours 5) |
+| `is:notuniversesbeyond` (`notub`) | Not `universesbeyond` | 98,120 | 98,207 | Scryfall hides the 87 other variations; with them, both are every printing but the Universes Beyond ones (110,671 less 12,464) |
+| `is:glossy` | `glossy` | 7 | 7 | |
+| `is:surgefoil` | `surgefoil` | 2,513 | 2,510 | Scryfall hides the 1 variation (`is:surgefoil is:variation` gives 1; ours 1); of the rest, ours is 4 short, as Scryfall has added the surge foil printings of Commander Spock, Jean-Luc Picard, Luminary, The Borg Queen and Worf, Defiant Commander (trc) since our card file was downloaded |
+| `is:galaxyfoil` | `galaxyfoil` | 376 | 376 | |
+| `is:fracturefoil` | `fracturefoil` | 70 | 70 | |
+
+- `is:notuniversesbeyond` is exactly `-is:universesbeyond`: `is:notuniversesbeyond is:universesbeyond` and `-is:universesbeyond -is:notuniversesbeyond` (with `game:paper`) find nothing, and the two give every printing together, with `game:paper` (12,459 and 98,120 of 110,579) and with `-is:digital` (12,459 and 98,300 of 110,759).
+- `is:ub` gives 12,459 and `is:notub` 98,120, as the long words do (the guide lists `ub` and `notub` only for `prefer:`). `has:universesbeyond` gives 12,459, `not:universesbeyond` 98,120, and `has:glossy` 7, `has:surgefoil` 2,513, `has:galaxyfoil` 376 and `has:fracturefoil` 70, as their `is:` words do; `not:surgefoil is:surgefoil` finds nothing, and `is:notub t:pest` and `not:ub t:pest` give `t:pest`'s 25.
+- Cards, as `npm run search` counts them (Scryfall with `--extras game:paper`): `is:universesbeyond` 5,725 (5,725), `is:notuniversesbeyond` 34,075 (34,068: the 7 cards whose printings all carry a content warning, which search leaves out, decision 49), `is:glossy` 7 (7), `is:surgefoil` 1,588 (1,584: the 4 newer printings), `is:galaxyfoil` 283 (283), `is:fracturefoil` 70 (70).
+- **What we do (#92):** each word reads whether the printing's promo types (8a's lookup column) hold its promo type, and `is:notuniversesbeyond` is the negation of `is:universesbeyond`; the conditions are exported from `src/db/search/special-foils.ts` for `is:default` (#95). `has:` and `not:` follow `is:`, and `is:ub` and `is:notub` are aliases, as on Scryfall. Variations are searched like any printing, as our card file keeps them.
+
 **ID numbers and pictures** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `game:paper`, which leaves out the digital printings and, as our card file does not, the variations unless the search asks for them; ours from the full card database, Oct 30, 2026, without its 92 variations):
 
 | Word | What it takes | Scryfall | Ours | Why they differ |
@@ -559,7 +575,7 @@ Scryfall has no single list of these words. The tables join the guide [syn], the
 | `spotlight` (form: `story`) | Story Spotlight | Yes: `story_spotlight` |
 | `scryfallpreview` | cards "Scryfall has had the honor of previewing" [syn-promos] | Partly: `preview.source`; rule not published |
 | `digital`, `alchemy` | digital-only prints; made for Alchemy [syn-promos]. An old blog post's `online` is ignored today (§2, "Lists and flags") | Yes: `digital`; Alchemy also from `set_type` `alchemy` |
-| `universesbeyond` (form also `notuniversesbeyond`) | Universes Beyond prints [syn-frame], [adv] | Yes: `promo_types` contains `universesbeyond` (12,320 printings) |
+| `universesbeyond` (`ub`; form also `notuniversesbeyond`, `notub`) | Universes Beyond prints [syn-frame], [adv] | Yes: `promo_types` contains `universesbeyond` (12,320 printings) |
 | `ff` | "from Final Fantasy" [adv] | Partly: set codes and `promo_types` (`ffi` … `ffxvi`); rule not published |
 | `masterpiece` | Masterpiece Series [syn-short] | Yes: `set_type` `masterpiece` |
 | `funny` | Un-cards, holiday cards and other funny cards [syn-extras] | Partly: mostly `set_type` `funny`, but playtest cards from other set types match too (measured: Mystery Booster 2 and MagicFest 2026 cards in q33) |
