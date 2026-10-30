@@ -215,6 +215,17 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - `st:` takes each set type with or without its underscores: `t:pest or st:duel_deck` and `t:pest or st:dueldeck` both give 1,315 cards; so too `draft_innovation`, `from_the_vault`, `premium_deck` and `treasure_chest`. All 24 set types of Scryfall's set docs are known (`eternal`, `arsenal`, `box` and `minigame` too). An unknown one is ignored: `t:pest st:zzz` gives the 8 Pests and "Unknown set type “zzz”". `st:expansion` gives 25,017 cards (ours: 25,014) and `st:dueldeck` 1,307 (ours: 1,264). Leaving out our 26 duel-deck sets, Scryfall's `st:dueldeck` still gives 80 cards, Ancient Den among them, found by `s:td2`: a Magic Online duel deck, and we keep no digital-only printing (decision 31). `st!=expansion` finds nothing; `t:pest or st>expansion` gives 9 cards, which we don't follow.
 - `oracleid:` ignores capitals (`oracleid:4457ED35-…` finds Lightning Bolt) and ignores a value that isn't a UUID: `t:pest oracleid:abc` gives the 8 Pests and "You must provide a valid v4 UUID." `oracleid>` and `oracleid!=` find nothing.
 
+**Dates** (all measured Oct 30, 2026, with `npm run scryfall:search`; Blex, Vexing Pest was released Apr 23, 2021, and has one later printing; Signal Pest was released Feb 4 and Feb 28, 2011):
+
+- `year` takes every comparison: `t:pest year<=2021` gives 2 cards, `year=2021` 1 (Blex), `year!=2021` 7, `year>=2026` 5. A value that isn't a number finds nothing, with no warning: `t:pest or year>=abc` and `t:pest or year:21` give the 8 Pests.
+- `date` takes `yyyy-mm-dd`, quoted or not (`t:pest date:"2021-04-23"` gives Blex), and also a year or a year and month, for that whole stretch of time: `date=2021` and `date=2021-04` find Blex; `date<2021` and `date<2021-04` don't, `date<=2021` and `date<=2021-04` do; `date>2021` and `date!=2021` give the 7 Pests printed only in other years.
+- A day past the end of its month runs on into the next: of Signal Pest's printings, `date=2011-02-30` finds neither and `date<2011-02-30` both. A month past 12 isn't a date: `t:pest date>=2021-13` gives the 8 Pests and "Invalid date “2021-13”" (so too `2020-13-45`).
+- A set code is that set's release date, whatever its capitals: `t:pest date=stx` gives Blex, `date>=STX` 8, `date<=stx` 2 (Blex, Signal Pest). A set with no cards of its own works too (`date>=pstx`). `date!=stx` gives 8, as Blex has a later printing.
+- `now` and `today`, whatever their capitals, are today: `t:pest date>now` gives none, `date<=today` 8, and `t:pest or date=NOW` 9 (Leyline of Anticipation, released that day).
+- Anything else is ignored with a warning: `t:pest date>=zzz` gives the 8 Pests and "Invalid date or unknown set code “zzz”"; so too `date:abc`, `date<1` and `date>=2021-4-23` (one-digit month).
+- Neither takes a pattern: "Unknown regular expression keyword “date”" (and “year”).
+- **What we do (#74):** all of the above. `now` and `today` are today by the database's clock; Scryfall doesn't say which time zone it uses. A day past 31 (`2021-01-32`), or day 0, is "not a date" here; Scryfall's handling of those wasn't measured. The unknown-value warning reads `date: "zzz" isn't a date or a set code`; a set code must be in our set list.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
