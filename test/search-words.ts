@@ -167,7 +167,7 @@ export const ticketWords: Record<number, string> = {
        is:convention is:set_promo is:intro_pack is:planeswalker_deck is:starterdeck
        is:startercollection is:beginnerbox is:datestamped is:stamped is:playtest
        is:promo is:spotlight is:universesbeyond is:notuniversesbeyond is:digital
-       is:glossy is:full is:hires is:textless is:oversized is:variation
+       is:glossy
        is:new is:old is:modern is:future
        is:colorshifted is:tombstone is:showcase is:extended is:inverted is:futureshifted
        is:timeshifted is:borderless is:surgefoil is:galaxyfoil is:fracturefoil

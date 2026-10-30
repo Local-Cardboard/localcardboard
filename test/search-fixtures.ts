@@ -159,6 +159,12 @@ export const typeRuleLines: string[] = jsonLines("test/fixtures/search/type-rule
 export const setKindLines: string[] = jsonLines("test/fixtures/search/set-kinds.jsonl");
 export const setKindSetLines: string[] = jsonLines("test/fixtures/search/set-kinds-sets.jsonl");
 
+// One more real printing for the picture words (#93), searched with criteriaLines and
+// taken from the local full-card database as our import stored it (Oct 30, 2026): a
+// full-art printing that has its text (Forest, zen 246), where criteriaLines' one
+// full-art printing (Disenchant, p07 6) is textless too.
+export const pictureLines: string[] = jsonLines("test/fixtures/search/picture.jsonl");
+
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
 }

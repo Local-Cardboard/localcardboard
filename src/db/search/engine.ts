@@ -24,6 +24,7 @@ import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
 import { rarityWords } from "./rarity";
 import { setKindWords } from "./set-kinds";
+import { pictureWords } from "./picture";
 import { setWords } from "./sets";
 import { manaValueCondition, statCondition } from "./stats";
 import {
@@ -263,6 +264,7 @@ export const WORD_GROUPS: WordGroup[] = [
   layoutWords, // Layouts: is:split, is:token, … (#85); faces: is:dfc, is:meldpart, … (#86)
   typeRuleWords, // is:spell, permanent, historic, party and outlaw (#87)
   setKindWords, // Kinds of set: is:alchemy, masterpiece, memorabilia and funny (#90)
+  pictureWords, // The picture: is:full, hires, textless, oversized and variation (#93)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

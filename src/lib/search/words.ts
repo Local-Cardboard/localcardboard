@@ -218,7 +218,7 @@ const isValues: Record<string, ValueSpec> = {
     planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
     datestamped stamped playtest promo spotlight/story digital/online
     universesbeyond notuniversesbeyond
-    glossy full/fullart hires/highres textless oversized variation new old modern future
+    glossy new old modern future
     colorshifted tombstone showcase extended/extendedart inverted futureshifted timeshifted
     borderless default/typical/normal/traditional/baseline
     atypical/nondefault/abnormal/nontraditional surgefoil galaxyfoil fracturefoil
@@ -242,6 +242,8 @@ const isValues: Record<string, ValueSpec> = {
   ...listed("spell permanent historic party outlaw", { built: true }),
   // Kinds of set (#90): the printing's set type, and is:funny Scryfall's joke cards.
   ...listed(`alchemy masterpiece memorabilia funny`, { built: true }),
+  // The picture (#93): each reads the printing's flag in Scryfall's card data.
+  ...listed(`full/fullart hires/highres textless oversized variation`, { built: true }),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `
