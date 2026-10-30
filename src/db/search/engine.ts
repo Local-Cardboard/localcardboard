@@ -12,11 +12,15 @@ import {
 } from "@/lib/search/reader";
 import { isStat } from "@/lib/search/stats";
 import { isPlusSignedNumber, type Treatment } from "@/lib/search/words";
+import { blockWords } from "./blocks";
 import { colourCondition } from "./colours";
+import { dateWords } from "./dates";
 import { devotionCondition } from "./devotion";
+import { formatWords } from "./formats";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
-import { catalogueCheck, catalogueCondition } from "./sets";
+import { rarityWords } from "./rarity";
+import { setWords } from "./sets";
 import { manaValueCondition, statCondition } from "./stats";
 import {
   flavourTextCondition,
@@ -26,6 +30,7 @@ import {
   typeCondition,
 } from "./text";
 import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
+import type { WordGroup } from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
 // #35). It reads only our own database, never Scryfall (decision 58). By default it
@@ -135,8 +140,8 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
 //   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced";
 // - a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the card, and
 //   says "Unknown keyword “fly”" (both Oct 30, 2026);
-// - a catalogue word's value the database doesn't know, such as a date's set code
-//   (catalogueCheck).
+// - a value the database doesn't know, such as a date's set code (a word group's
+//   checks).
 async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchReading> {
   const problems = new Map<Term, Exclude<Treatment, { kind: "searched" }>>();
   for (const term of reading.terms) {
@@ -147,7 +152,7 @@ async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchR
     } else if (term.word === "kw" && !(await isKnown(db, keywordKnown(term)))) {
       problems.set(term, { kind: "unknown", reason: `unknown keyword "${term.value}"` });
     } else {
-      const check = catalogueCheck(term);
+      const check = groupChecks[term.word]?.(term);
       if (check && !(await isKnown(db, check.known))) {
         problems.set(term, { kind: "unknown", reason: check.reason });
       }
@@ -240,6 +245,25 @@ function groupCondition(group: Group): SQL {
   return sql`(${sql.join(tests, join)})`;
 }
 
+// The word groups, each in a file of its own (docs/agents/search-words.md). A new
+// group adds its file and one line here.
+const WORD_GROUPS: WordGroup[] = [
+  setWords, // Sets, collector numbers, set types and oracle IDs (#70)
+  blockWords, // Blocks and set groups (#71)
+  rarityWords, // Rarity and EDHREC rank (#72)
+  formatWords, // Formats and games (#73)
+  dateWords, // Dates (#74)
+];
+
+const groupConditions: WordGroup["conditions"] = Object.assign(
+  {},
+  ...WORD_GROUPS.map((group) => group.conditions),
+);
+const groupChecks: NonNullable<WordGroup["checks"]> = Object.assign(
+  {},
+  ...WORD_GROUPS.map((group) => group.checks),
+);
+
 function termCondition(term: Term): SQL {
   // A number word's value with a plus sign: the words module ignored it with : or =,
   // and with any other comparison it finds nothing, as on Scryfall.
@@ -256,9 +280,8 @@ function termCondition(term: Term): SQL {
   if (term.word === "o" || term.word === "fo") return rulesTextCondition(term);
   if (term.word === "kw") return keywordCondition(term);
   if (term.word === "ft") return flavourTextCondition(term);
-  // Sets, rarity, formats and dates (#70 to #74)
-  const catalogueTest = catalogueCondition(term);
-  if (catalogueTest) return catalogueTest;
+  const groupCondition = groupConditions[term.word];
+  if (groupCondition) return groupCondition(term);
   // Search leaves out every printing with a content warning, so nothing is left for
   // is:contentwarning to match (decision 49).
   if (term.word === "is" && term.value.toLowerCase() === "contentwarning") return sql`false`;
