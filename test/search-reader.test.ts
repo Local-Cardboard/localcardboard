@@ -129,6 +129,60 @@ describe("reading search text", () => {
     expect(group && text.slice(group.span.start, group.span.end)).toBe('(o:"draw a card" or ++)');
   });
 
+  it("splits a number word's value where its number ends, reading the rest as more text", () => {
+    // Scryfall (Oct 30, 2026): s:atq cn:84a finds 84a to 84d, all named Urza's Power
+    // Plant; !"Signal Pest" pow=0e finds it and pow=0q doesn't; pow=0-1 finds it, as
+    // pow=0 -1 would; s:atq -(cn:84a) gives 96 printings, leaving out all four.
+    expect(outline(read("cn:84a").root)).toBe("and(cn:84, name:a)");
+    expect(outline(read("pow=0-1").root)).toBe("and(pow=0, -name:1)");
+    expect(outline(read("cmc>=1.5e").root)).toBe("and(mv>=1.5, name:e)");
+    expect(outline(read("pow>-1★").root)).toBe("and(pow>-1, name:★)");
+    expect(outline(read("-(cn:84a)").root)).toBe("-and(cn:84, name:a)");
+    for (const word of ["mv", "pow", "tou", "pt", "loy", "year", "usd", "eur", "tix", "edhrec"]) {
+      expect(outline(read(`${word}=2q`).root), word).toBe(`and(${word}=2, name:q)`);
+    }
+    for (const word of ["prints", "sets", "paperprints", "papersets", "illustrations", "artists"]) {
+      expect(outline(read(`${word}>=1q`).root), word).toBe(`and(${word}>=1, name:q)`);
+    }
+    const [number, name] = read("cn:84a").terms;
+    expect(number!.span).toEqual({ start: 0, end: 5 });
+    expect(name!.span).toEqual({ start: 5, end: 6 });
+  });
+
+  it("keeps whole a value Scryfall doesn't split", () => {
+    // Scryfall (Oct 30, 2026): !"Shivan Dragon" s:10e, b:10e, g:10e and date=10e find
+    // it, as do !"Dark Confidant" s:2xm, oracleid:4457ed35-… (Lightning Bolt),
+    // date=2007-07-13, m:3ww (Serra Angel) and o:3rd (Rules of Acquisition); s:atq
+    // cn:"84a" finds 84a alone; edhrec<1.5 finds Sol Ring; s:prwk cn:a10 finds A10.
+    for (const text of [
+      "s:10e",
+      "e:2xm",
+      "b:10e",
+      "g:10e",
+      "date=10e",
+      "date=2011e",
+      "oracleid:4457ed35-7c10-48c8-9776-456485fdf070",
+      "date=2007-07-13",
+      "m:3ww",
+      "o:3rd",
+      "t:2e",
+      "100a",
+      'cn:"84a"',
+      "edhrec<1.5",
+      "cn:a10",
+      "mv=even",
+    ]) {
+      expect(read(text).terms, text).toHaveLength(1);
+    }
+  });
+
+  it("keeps whole a number word's value after its own minus sign", () => {
+    // Scryfall (Oct 30, 2026): s:atq -cn:84a gives 99 printings, leaving out 84a alone,
+    // and t:pest -mv=2e is ignored with "The value must be a number".
+    expect(outline(read("-cn:84a").root)).toBe("-cn:84a");
+    expect(outline(read("-mv=2e").root)).toBe("-mv=2e");
+  });
+
   it("reads not:x as a negated is:x, and has:x as is:x", () => {
     expect(only("not:foil")).toMatchObject({
       word: "is",

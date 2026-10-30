@@ -130,14 +130,25 @@ describe("cn (collector number)", () => {
     expect(await printings('cn:"75★"')).toEqual(["Cloud Sprite 10e 75★"]);
     expect(await printings('cn="166P"')).toEqual(["Bloom Tender pecl 166p"]);
     expect(await printings('cn:"166"')).toEqual(["Bloom Tender ecl 166"]);
+    expect(await printings('cn:"233A"')).toEqual(["Plains zen 233a"]);
+    expect(await names('cn:"233b"')).toEqual([]);
+  });
+
+  it("reads the letters after a plain number as a name word, unless it has its own minus sign", async () => {
+    // Scryfall: s:atq cn:84a finds 84a to 84d (all Urza's Power Plant), s:atq cn:84b
+    // and s:unh cn:104★ find nothing, and s:atq -cn:84a leaves out 84a alone (Oct 30,
+    // 2026).
     expect(await printings("cn:233A")).toEqual(["Plains zen 233a"]);
-    expect(await names("cn:233b")).toEqual([]);
+    expect(await names("cn:124e")).toEqual(["Pestilence Demon"]);
+    expect(await names("cn:166p")).toEqual([]);
+    expect(await names("cn:75★")).toEqual([]);
+    expect(await printings("s:10e -cn:75★")).toEqual(["Cloud Sprite 10e 75"]);
   });
 
   it("finds nothing for any other comparison with anything but a number", async () => {
     // Scryfall: s:unh cn>="104", s:unh cn!="104★" and s:unh cn>abc find nothing, with
     // no warning (Oct 30, 2026).
-    for (const text of ['cn>"124"', "cn>abc", 'cn!="75★"', "cn<=233a"]) {
+    for (const text of ['cn>"124"', "cn>abc", 'cn!="75★"', 'cn<="233a"']) {
       const result = await find(text);
       expect(result.cards, text).toEqual([]);
       expect(result.warnings, text).toEqual([]);
