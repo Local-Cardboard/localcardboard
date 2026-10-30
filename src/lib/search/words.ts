@@ -216,8 +216,8 @@ const isValues: Record<string, ValueSpec> = {
     booster prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
     player_rewards media_insert instore convention set_promo intro_pack/intropack
     planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
-    datestamped stamped playtest promo spotlight/story digital/online alchemy
-    universesbeyond notuniversesbeyond masterpiece funny memorabilia
+    datestamped stamped playtest promo spotlight/story digital/online
+    universesbeyond notuniversesbeyond
     glossy full/fullart hires/highres textless oversized variation new old modern future
     colorshifted tombstone showcase extended/extendedart inverted futureshifted timeshifted
     borderless default/typical/normal/traditional/baseline
@@ -237,6 +237,8 @@ const isValues: Record<string, ValueSpec> = {
   ),
   // Faces and meld pieces (#86): two-faced layouts, and a printing's own part in a meld.
   ...listed(`mdfc/modaldfc dfc doublesided meldpart meldresult`, { built: true }),
+  // Kinds of set (#90): the printing's set type, and is:funny Scryfall's joke cards.
+  ...listed(`alchemy masterpiece memorabilia funny`, { built: true }),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `
