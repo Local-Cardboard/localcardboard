@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
-import { loadPrintings, searchLines, textLines } from "./search-fixtures";
+import { loadPrintings, manaLines, searchLines, textLines } from "./search-fixtures";
 
 // The type line and text words (#39, built in parts: #63 onward), as Scryfall matches
 // them (research note §1.3, §2 and §6). Each expected list is worked out by hand from
@@ -33,6 +33,10 @@ async function find(text: string) {
 const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
 
 const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
+
+const bonecrusher = manaLines.find((line) =>
+  line.includes('"name": "Bonecrusher Giant // Stomp"'),
+)!;
 
 describe("t: patterns", () => {
   it("runs over the whole type line across faces", async () => {
@@ -515,21 +519,31 @@ describe("ft: patterns", () => {
   });
 
   it("reads \\b as a word boundary", async () => {
-    // Voldaren Bloodcaster's says "doves".
     expect(await names("ft:/\\bdove\\b/")).toEqual(["Ethereal Haze"]);
-    expect(await names("ft:/dove/")).toEqual(["Ethereal Haze", BLOODCASTER]);
+    expect(await names("ft:/dove/")).toEqual(["Ethereal Haze"]);
   });
 
-  it("can't run from one face into the other", async () => {
+  it("reads only the front face's flavour text, as Scryfall's do", async () => {
+    // Scryfall (Oct 30, 2026): !"Voldaren Bloodcaster" ft:/doves/, !"Westvale Abbey"
+    // ft:/griselbrand/ and !"Reckless Waif" ft:/purse/ find nothing, though ft:doves,
+    // ft:griselbrand and ft:purse find them by their backs, and !"Reckless Waif"
+    // ft:/alone/ finds it by its front.
+    expect(await names('!"Voldaren Bloodcaster" ft:/doves/')).toEqual([]);
+    expect(await names('!"Westvale Abbey" ft:/griselbrand/')).toEqual([]);
     // Ulvenwald Captive's front ends "—Nissa Revane", its back says "twisting".
-    expect(await names("ft:/revane(.|\\n)*twisting/")).toEqual([]);
-    expect(await names("ft:/twisting(.|\\n)*revane/")).toEqual([
-      "Ulvenwald Captive // Ulvenwald Abomination",
-    ]);
+    expect(await names("ft:/twisting/")).toEqual([]);
+    expect(await names("ft:/revane$/")).toEqual(["Ulvenwald Captive // Ulvenwald Abomination"]);
   });
 
-  it("rejects a card when negated if any face matches, and keeps cards without flavour text", async () => {
-    expect(await names('!"Voldaren Bloodcaster" -ft:/rice/')).toEqual([]);
+  it("reads an adventure card's flavour text, which is on its first face", async () => {
+    // Scryfall (Oct 30, 2026): !"Obyra's Attendants" ft:/shrieked/ finds it.
+    await loadPrintings(database, [bonecrusher]);
+    expect(await names("ft:/every tale/")).toEqual(["Bonecrusher Giant // Stomp"]);
+  });
+
+  it("rejects a card when negated if the front face matches, and keeps cards without flavour text", async () => {
+    expect(await names('!"Voldaren Bloodcaster" -ft:/rice/')).toEqual([BLOODCASTER]);
+    expect(await names('!"Ulvenwald Captive" -ft:/revane/')).toEqual([]);
     expect(await names("bolt -ft:/lightning/")).toEqual([
       "Emeritus of Conflict // Lightning Bolt",
       "Firebolt",

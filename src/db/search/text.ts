@@ -50,13 +50,19 @@ function rulesTextFaces(term: Term) {
 // `ft:` matches a word or quoted phrase inside one face's flavour text, by the same
 // rules as `o:` (Scryfall: ft:"weddings? how quaint" finds Voldaren Bloodcaster,
 // whose back face has it, ft:"weddings how quaint" and ft:"lim-dul" nothing; Oct 30,
-// 2026). A pattern runs over one face at a time too, back faces included, where
-// Scryfall's reads the front face only (Oct 30, 2026: !"Westvale Abbey"
-// ft:/griselbrand/ and !"Voldaren Bloodcaster" ft:/doves/ find nothing, though
-// ft:griselbrand and ft:doves find them). A card without flavour text has no entry
-// to match, so -ft: keeps it.
+// 2026). A pattern reads the front face's flavour text only, as Scryfall's does
+// (Oct 30, 2026: !"Westvale Abbey" ft:/griselbrand/, !"Voldaren Bloodcaster"
+// ft:/doves/ and !"Reckless Waif" ft:/purse/ find nothing, though ft:griselbrand,
+// ft:doves and ft:purse find them by their backs). An adventure card's flavour text
+// is on its first face. A card without flavour text has nothing to match, so -ft:
+// keeps it.
 export function flavourTextCondition(term: Term): SQL {
-  return someFaceMatches(cardPrinting.faceFlavorText, term);
+  if (term.form !== "regex") return someFaceMatches(cardPrinting.faceFlavorText, term);
+  const firstFace = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
+  const wholeCard = sql`${cardPrinting.data}->>'flavor_text'`;
+  const front = sql`coalesce(${firstFace}, ${wholeCard})`;
+  const match = textMatches(front, term);
+  return sql`(${front} IS NOT NULL AND ${match})`;
 }
 
 // True when one face's text, from a column holding each face's text, matches the

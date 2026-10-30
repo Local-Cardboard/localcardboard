@@ -336,8 +336,9 @@ export const cardPrinting = pgTable(
       .array()
       .notNull()
       .generatedAlwaysAs(faceTexts("oracle_text", withCardAsTilde)),
-    // Flavour text, one entry per face that has it, as ft: reads it: one face at a
-    // time, like rules text (spec #35, Matching rules).
+    // Flavour text, one entry per face that has it, as an ft: word reads it: one face
+    // at a time, like rules text (spec #35, Matching rules). An ft: pattern reads the
+    // front face only, from data.
     faceFlavorText: text("face_flavor_text")
       .array()
       .notNull()
