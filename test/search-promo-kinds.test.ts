@@ -69,7 +69,9 @@ describe("the kinds of promo", () => {
     }
   });
 
-  it("match the printings Scryfall lists as that kind of promo", async () => {
+  // Each word searches every fixture printing: on PGlite, beside the other test files,
+  // that can take longer than vitest's 5 seconds.
+  it("match the printings Scryfall lists as that kind of promo", { timeout: 15_000 }, async () => {
     for (const [word, found] of Object.entries(FOUND)) {
       expect(await everyPrinting(`is:${word}`), word).toEqual(found);
     }
@@ -83,7 +85,7 @@ describe("the kinds of promo", () => {
     }
   });
 
-  it("read has: as is:", async () => {
+  it("read has: as is:", { timeout: 15_000 }, async () => {
     for (const [word, found] of Object.entries(FOUND)) {
       expect(await everyPrinting(`has:${word}`), word).toEqual(found);
     }
