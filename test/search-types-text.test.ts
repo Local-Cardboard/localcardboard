@@ -497,6 +497,38 @@ describe("ft: (flavour text)", () => {
   });
 });
 
+describe("ft: patterns", () => {
+  it("anchors at each line of a face's flavour text, whatever its capitals", async () => {
+    expect(await names("ft:/^—nissa revane$/")).toEqual([
+      "Ulvenwald Captive // Ulvenwald Abomination",
+    ]);
+    expect(await names("flavor:/^—NISSA/")).toEqual(await names("ft:/^—nissa revane$/"));
+  });
+
+  it("reads \\b as a word boundary", async () => {
+    // Voldaren Bloodcaster's says "doves".
+    expect(await names("ft:/\\bdove\\b/")).toEqual(["Ethereal Haze"]);
+    expect(await names("ft:/dove/")).toEqual(["Ethereal Haze", BLOODCASTER]);
+  });
+
+  it("can't run from one face into the other", async () => {
+    // Ulvenwald Captive's front ends "—Nissa Revane", its back says "twisting".
+    expect(await names("ft:/revane(.|\\n)*twisting/")).toEqual([]);
+    expect(await names("ft:/twisting(.|\\n)*revane/")).toEqual([
+      "Ulvenwald Captive // Ulvenwald Abomination",
+    ]);
+  });
+
+  it("rejects a card when negated if any face matches, and keeps cards without flavour text", async () => {
+    expect(await names('!"Voldaren Bloodcaster" -ft:/rice/')).toEqual([]);
+    expect(await names("bolt -ft:/lightning/")).toEqual([
+      "Emeritus of Conflict // Lightning Bolt",
+      "Firebolt",
+      "Lightning Bolt",
+    ]);
+  });
+});
+
 describe("rules text, keyword and flavour text words", () => {
   it("ignores what they can't search, with a warning, and search the rest", async () => {
     for (const [text, kind, reason] of [
@@ -506,9 +538,9 @@ describe("rules text, keyword and flavour text words", () => {
       // PostgreSQL's own words for what's wrong, as on Scryfall (Oct 30, 2026).
       ["o:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
       ["fulloracle:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
-      // Scryfall: ft>rice finds nothing (Oct 30, 2026). Flavour text patterns are #68.
+      // Scryfall: ft>rice finds nothing (Oct 30, 2026).
       ["ft>rice", "unknown", 'ft: takes only ":", "="'],
-      ["flavor:/rice/", "not-built", "not built yet"],
+      ["flavor:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
       // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
       ["kw:/fly/", "unknown", "kw: takes no pattern"],
     ]) {

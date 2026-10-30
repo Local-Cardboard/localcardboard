@@ -49,7 +49,8 @@ export function rulesTextFaces(term: Term) {
 // `ft:` matches a word or quoted phrase inside one face's flavour text, by the same
 // rules as `o:` (Scryfall: ft:"weddings? how quaint" finds Voldaren Bloodcaster,
 // whose back face has it, ft:"weddings how quaint" and ft:"lim-dul" nothing; Oct 30,
-// 2026). A card without flavour text has no entry to match, so -ft: keeps it.
+// 2026). A pattern runs over one face at a time too. A card without flavour text has
+// no entry to match, so -ft: keeps it.
 export function flavourTextCondition(term: Term): SQL {
   return someFaceMatches(cardPrinting.faceFlavorText, term);
 }

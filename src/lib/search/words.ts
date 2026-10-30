@@ -151,7 +151,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   produces: { built: true, valueProblem: valueProblemOf(readProducedMana) },
   // pow, tou, pt and loy
   ...statWords,
-  // Types and text (#39, built in parts: #63 to #68). Scryfall gives t=pest the same 8
+  // Types and text. Scryfall gives t=pest the same 8
   // cards as t:pest, and nothing sensible for the other comparisons (Oct 30, 2026); so
   // too o=, fo=, kw= and ft=.
   t: { aliases: ["type"], built: true, comparisons: [":", "="] },
@@ -300,8 +300,6 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
       reason: `${word}: takes only ${spec.comparisons.map((c) => `"${c}"`).join(", ")}`,
     };
   }
-  // Flavour text patterns (ticket: 68).
-  if (word === "ft" && term.form === "regex") return NOT_BUILT;
   // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
   if (word === "kw" && term.form === "regex") {
     return { kind: "unknown", reason: "kw: takes no pattern" };

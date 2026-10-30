@@ -65,9 +65,7 @@ describe("each unbuilt search word names its ticket", () => {
         const comparison = searchWords[entry]?.comparisons?.[0] ?? ":";
         return `${entry}${comparison}x`;
       });
-    // Patterns in rules and flavour text (#68), even once their words are built.
-    const patterns = ["o:/x/", "oracle:/x/", "fo:/x/", "fulloracle:/x/", "ft:/x/", "flavor:/x/"];
-    for (const text of [...unbuilt, ...patterns]) {
+    for (const text of unbuilt) {
       const reading = readSearch(text);
       if (!reading.ok || reading.root?.type !== "term") throw new Error(text);
       expect(reading.root.treatment, text).toEqual({ kind: "not-built", reason: "not built yet" });
