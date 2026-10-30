@@ -216,7 +216,7 @@ const isValues: Record<string, ValueSpec> = {
     planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
     datestamped stamped playtest
     universesbeyond notuniversesbeyond
-    glossy full/fullart hires/highres textless oversized variation new old modern future
+    glossy new old modern future
     colorshifted tombstone showcase extended/extendedart inverted futureshifted timeshifted
     borderless default/typical/normal/traditional/baseline
     atypical/nondefault/abnormal/nontraditional surgefoil galaxyfoil fracturefoil
@@ -246,6 +246,8 @@ const isValues: Record<string, ValueSpec> = {
   // Lists and flags (#89, part of #43): research note §2, "Lists and flags". Scryfall
   // ignores is:online: "Checking if cards are “online” is not supported" (Oct 30, 2026).
   ...listed("gamechanger reserved booster promo spotlight/story digital", { built: true }),
+  // The picture (#93): each reads the printing's flag in Scryfall's card data.
+  ...listed(`full/fullart hires/highres textless oversized variation`, { built: true }),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `

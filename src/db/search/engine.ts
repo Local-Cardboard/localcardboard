@@ -25,6 +25,7 @@ import { nameCondition } from "./names";
 import { rarityWords } from "./rarity";
 import { setKindWords } from "./set-kinds";
 import { flagWords } from "./flags";
+import { pictureWords } from "./picture";
 import { setWords } from "./sets";
 import { manaValueCondition, statCondition } from "./stats";
 import {
@@ -267,6 +268,7 @@ export const WORD_GROUPS: WordGroup[] = [
   statManaRuleWords, // is:bear, vanilla, hybrid and phyrexian (#88)
   setKindWords, // Kinds of set: is:alchemy, masterpiece, memorabilia and funny (#90)
   flagWords, // Lists and flags: is:gamechanger, reserved, booster, promo, … (#89)
+  pictureWords, // The picture: is:full, hires, textless, oversized and variation (#93)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

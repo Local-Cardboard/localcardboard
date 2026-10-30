@@ -382,6 +382,21 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Cards, as `npm run search` counts them: `is:gamechanger` 53 (Scryfall 53), `is:reserved` 567 (571), `is:booster` 28,521 (28,528), `is:promo` 5,631 (5,632), `is:spotlight` 385 (385). Our full card database holds Scryfall's 571, 28,528 and 5,632 cards; search leaves out the cards with a content warning (decision 49): 4 on the Reserved List (Invoke Prejudice, Cleanse, Jihad, Imprison), 7 in boosters and 1 promo.
 - **What we do (#89):** each word reads the printing's flag (8a's lookup columns); `is:digital` matches nothing, with no warning, so `-is:digital` matches everything. **Not followed:** none. `is:online` is ignored as an unknown value, as Scryfall ignores it.
 
+**The picture** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `game:paper`, which leaves out the digital printings and, as our card file does not, the variations unless the search asks for them; ours from the full card database, Oct 30, 2026):
+
+| Word | What it takes | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:full` (`is:fullart`) | The printing's `full_art` flag | 2,360 | 2,361 | Scryfall hides the one full-art variation, Strixhaven Stadium (fca 63†); `is:full is:variation` finds it there |
+| `is:hires` (`is:highres`) | The printing's `highres_image` flag | 106,478 | 106,566 | Scryfall hides the 89 high-resolution variations; of the rest, ours is one short, as Scryfall has new scans since our card file was downloaded (Miles O'Brien, Transporter Ops, trk 24, is high-resolution there and not in ours) |
+| `is:textless` | The printing's `textless` flag | 242 | 242 | |
+| `is:oversized` | The printing's `oversized` flag | 720 | 720 | |
+| `is:variation` | The printing's `variation` flag | 92 | 92 | Asking for variations shows them |
+
+- With `-is:digital` instead of `game:paper`, Scryfall gives `is:full` 2,360, `is:hires` 106,658 (it then counts 110,759 printings to our 110,671), `is:textless` 242, `is:oversized` 720 and `is:variation` 92.
+- `is:full -is:fullart` finds nothing, and `is:highres` gives what `is:hires` does. `has:full` gives 2,360, `has:hires` 106,658, `has:textless` 242, `has:oversized` 720 and `has:variation` 92 (with `-is:digital`), as their `is:` words do; `not:hires is:hires` finds nothing, and `t:pest -is:full` and `not:full t:pest` give `t:pest`'s 25.
+- Cards, as `npm run search` counts them (Scryfall with `--extras game:paper`): `is:full` 964 (964), `is:hires` 37,711 (37,719: the newer printings), `is:textless` 134 (134), `is:oversized` 546 (546), `is:variation` 82 (83: Stone-Throwing Devils, whose printings all carry a content warning, which search leaves out, decision 49).
+- **What we do (#93):** each word reads its flag from the printing's lookup column (#83); `has:` and `not:` follow `is:`. Variations are searched like any printing, as our card file keeps them.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

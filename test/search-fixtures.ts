@@ -159,6 +159,12 @@ export const typeRuleLines: string[] = jsonLines("test/fixtures/search/type-rule
 export const setKindLines: string[] = jsonLines("test/fixtures/search/set-kinds.jsonl");
 export const setKindSetLines: string[] = jsonLines("test/fixtures/search/set-kinds-sets.jsonl");
 
+// One more real printing for the picture words (#93), searched with criteriaLines and
+// taken from the local full-card database as our import stored it (Oct 30, 2026): a
+// full-art printing that has its text (Forest, zen 246), where criteriaLines' one
+// full-art printing (Disenchant, p07 6) is textless too.
+export const pictureLines: string[] = jsonLines("test/fixtures/search/picture.jsonl");
+
 // 23 more real printings for the stat and mana is: words (#88), taken from the local
 // full-card database as our import stored it (Oct 30, 2026). Bears: a 2/2 for two
 // (Grizzly Bears), a Vehicle 2/2 for two (High-Speed Hoverbike), a modal two-faced card
