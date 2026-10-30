@@ -179,6 +179,14 @@ export const setKindSetLines: string[] = jsonLines("test/fixtures/search/set-kin
 // and not: Bloomburrow's paw print {P} (Season of Gathering).
 export const statManaRuleLines: string[] = jsonLines("test/fixtures/search/stat-mana-rules.jsonl");
 
+// 6 real printings for the lists and flags (#89), taken from the local full-card
+// database as our import stored it (Oct 30, 2026): a Game Changer (Ad Nauseam ala 63),
+// a Reserved List card (Abeyance wth 1), both in boosters; a Story Spotlight in
+// boosters (Awakening of Vitu-Ghazi war 152) and its promo, not in boosters (pwar
+// 152s); a plain booster card (Grizzly Bears 10e 268); and a precon card, neither in
+// boosters nor a promo (Command Tower c13 281).
+export const flagLines: string[] = jsonLines("test/fixtures/search/flags.jsonl");
+
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
 }

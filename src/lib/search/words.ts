@@ -211,11 +211,10 @@ const isValues: Record<string, ValueSpec> = {
   // Words that read a card field, or follow a rule Scryfall publishes.
   ...listed(
     `
-    gamechanger reserved
-    booster prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
+    prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
     player_rewards media_insert instore convention set_promo intro_pack/intropack
     planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
-    datestamped stamped playtest promo spotlight/story digital/online
+    datestamped stamped playtest
     universesbeyond notuniversesbeyond
     glossy full/fullart hires/highres textless oversized variation new old modern future
     colorshifted tombstone showcase extended/extendedart inverted futureshifted timeshifted
@@ -244,6 +243,9 @@ const isValues: Record<string, ValueSpec> = {
   ...listed("bear vanilla hybrid/splitmana phyrexian/phyrexia", { built: true }),
   // Kinds of set (#90): the printing's set type, and is:funny Scryfall's joke cards.
   ...listed(`alchemy masterpiece memorabilia funny`, { built: true }),
+  // Lists and flags (#89, part of #43): research note §2, "Lists and flags". Scryfall
+  // ignores is:online: "Checking if cards are “online” is not supported" (Oct 30, 2026).
+  ...listed("gamechanger reserved booster promo spotlight/story digital", { built: true }),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `

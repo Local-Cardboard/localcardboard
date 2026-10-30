@@ -366,6 +366,22 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Cards, as `npm run search` counts them: `is:funny` 1,474 (Scryfall 1,476: the sticker sheet and Baldur's Gate Wilderness), `is:masterpiece` 900 (900), `is:memorabilia` 3,725 (3,785: the Star Trek art cards).
 - **What we do (#90):** `is:alchemy`, `is:masterpiece` and `is:memorabilia` read the set type from the set table (decision 52). `is:funny` matches every printing of a card that has a joke printing: one not legal in Vintage that is in a funny set (but not an Attraction without an acorn stamp, a sticker sheet, or a token that isn't silver-bordered), is a playtest card, or is silver-bordered and not a token. Checked against Scryfall's 158 printings outside funny sets name by name, and its 434 funny-set printings that aren't funny by kind. **Not followed:** Secret Lair's 5 "Sticker sheet" printings and Baldur's Gate Wilderness, which Scryfall counts as funny though no field we hold sets them apart (Unfinity's sticker sheets aren't funny; tclb's other cards aren't).
 
+**Lists and flags** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `-is:digital`; ours from the full card database, Oct 30, 2026):
+
+| Word (alias) | What it takes | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:gamechanger` | `game_changer` | 439 (512 with digital) | 439 | |
+| `is:reserved` | `reserved` | 1,095 (1,477 with digital) | 1,095 | |
+| `is:booster` | `booster` | 50,805 (53,660 with digital) | 50,826 | Scryfall hides 21 variations without `include_variations` (`is:booster is:variation -is:digital` gives exactly 21: Army of Allah, Kuja, Genome Sorcerer and others; ours 21) |
+| `is:promo` | `promo` | 8,994 (12,174 with digital) | 9,002 | The same: 8 variations (`is:promo is:variation -is:digital` 8, ours 8: Stocking Tiger, Laquatus's Champion and others) |
+| `is:spotlight` (`story`) | `story_spotlight` | 451 (451 with digital) | 452 | The same: 1 variation (Fanatical Strength) |
+| `is:digital` | `digital` | 0 with `game:paper` (9,161 in all) | 0 | Our card file has no digital printing (decision 31) |
+
+- `is:story` gives the same 451 as `is:spotlight`; `has:gamechanger` gives 439, as `is:gamechanger` does; `not:reserved is:reserved` finds nothing.
+- `is:online` isn't a word on Scryfall today: it is ignored with "Invalid expression “is:online” was ignored. Checking if cards are “online” is not supported", and `is:digital -is:online` gives `is:digital`'s 9,161. §4 listed it as `digital`'s alias from an old blog post.
+- Cards, as `npm run search` counts them: `is:gamechanger` 53 (Scryfall 53), `is:reserved` 567 (571), `is:booster` 28,521 (28,528), `is:promo` 5,631 (5,632), `is:spotlight` 385 (385). Our full card database holds Scryfall's 571, 28,528 and 5,632 cards; search leaves out the cards with a content warning (decision 49): 4 on the Reserved List (Invoke Prejudice, Cleanse, Jihad, Imprison), 7 in boosters and 1 promo.
+- **What we do (#89):** each word reads the printing's flag (8a's lookup columns); `is:digital` matches nothing, with no warning, so `-is:digital` matches everything. **Not followed:** none. `is:online` is ignored as an unknown value, as Scryfall ignores it.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
@@ -434,7 +450,7 @@ Scryfall has no single list of these words. The tables join the guide [syn], the
 | `promo` | promotional prints | Yes: `promo` |
 | `spotlight` (form: `story`) | Story Spotlight | Yes: `story_spotlight` |
 | `scryfallpreview` | cards "Scryfall has had the honor of previewing" [syn-promos] | Partly: `preview.source`; rule not published |
-| `digital`, `alchemy`, `online` (old blog) | digital-only prints; made for Alchemy [syn-promos] | Yes: `digital`; Alchemy also from `set_type` `alchemy` |
+| `digital`, `alchemy` | digital-only prints; made for Alchemy [syn-promos]. An old blog post's `online` is ignored today (§2, "Lists and flags") | Yes: `digital`; Alchemy also from `set_type` `alchemy` |
 | `universesbeyond` (form also `notuniversesbeyond`) | Universes Beyond prints [syn-frame], [adv] | Yes: `promo_types` contains `universesbeyond` (12,320 printings) |
 | `ff` | "from Final Fantasy" [adv] | Partly: set codes and `promo_types` (`ffi` … `ffxvi`); rule not published |
 | `masterpiece` | Masterpiece Series [syn-short] | Yes: `set_type` `masterpiece` |
