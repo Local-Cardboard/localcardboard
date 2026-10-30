@@ -132,6 +132,21 @@ describe("cn (collector number)", () => {
     expect(await printings("s:zen cn<1")).toEqual(["Plains zen VS"]);
   });
 
+  it("compares a number with a minus sign or decimals, but not a plus sign", async () => {
+    // Scryfall: s:unh cn>1.5 cn<4 finds 2, 2★ and 3, s:unh cn=5.0 finds 5, s:unh cn>-1
+    // and cn>.5 the whole set, and s:unh cn=+5 and cn>+5 nothing (Oct 30, 2026).
+    expect(await printings("s:proe cn>123.5 cn<124.5")).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await names("s:10e cn=75.0")).toEqual(["Cloud Sprite"]);
+    expect(await names("s:10e cn>-1")).toEqual(["Cloud Sprite"]);
+    expect(await names("s:10e cn>.5")).toEqual(["Cloud Sprite"]);
+    expect(await names("s:10e cn=-75")).toEqual([]);
+    for (const text of ["s:10e cn=+75", "s:10e cn>+5"]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
   it("matches anything but a number as the whole collector number, ignoring capitals", async () => {
     // Scryfall: s:unh cn:"104★" finds 104★ alone, s:pbro cn:"105S" finds 105s, and
     // s:prwk cn:a10 finds A10 (Oct 30, 2026).

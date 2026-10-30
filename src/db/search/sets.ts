@@ -3,6 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { cardPrinting, cardSet } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { readDate } from "@/lib/search/dates";
+import { NUMBER } from "@/lib/search/stats";
 import { canonicalValue } from "@/lib/search/words";
 import { operator } from "./compare";
 
@@ -76,9 +77,11 @@ function setCodeCondition(term: Term): SQL {
 // none (!"Viscera Seer" s:sld cn>=0 finds VS). Any other value, or one in quotes,
 // matches the whole collector number, whatever its capitals (s:unh cn:"104★" finds
 // 104★ alone, s:pbro cn:"105S" finds 105s), and finds nothing with any other
-// comparison (s:unh cn>="104" and s:unh cn>abc find nothing, with no warning).
+// comparison (s:unh cn>="104" and s:unh cn>abc find nothing, with no warning). A
+// plain number may have a minus sign or decimals, but not a plus sign: s:unh cn>-1
+// finds the whole set, s:unh cn=5.0 finds 5, and s:unh cn=+5 nothing.
 function collectorNumberCondition(term: Term): SQL {
-  if (term.form === "plain" && /^\d+$/.test(term.value)) {
+  if (term.form === "plain" && NUMBER.test(term.value) && !term.value.startsWith("+")) {
     return sql`${collectorNumberValue} ${operator(term.comparison)} ${term.value}::numeric`;
   }
   if (term.comparison !== ":" && term.comparison !== "=") return sql`false`;
