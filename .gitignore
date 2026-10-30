@@ -5,6 +5,9 @@ coverage/
 *.tsbuildinfo
 next-env.d.ts
 
+# Agent worktrees: whole copies of the repo, one per agent.
+.claude/worktrees/
+
 # Real settings never get committed; .env.example is the template.
 .env
 .env.*
