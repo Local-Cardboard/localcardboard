@@ -1,0 +1,42 @@
+// Shows what Scryfall's own search answers, to check our search against it. Use this
+// instead of curl: it sends our User-Agent and Accept header and keeps Scryfall's
+// rate limit, even across runs and side-by-side sessions.
+//   npm run scryfall:search -- 't:pest'                 total, warnings, first 5 names
+//   npm run scryfall:search -- 't:pest' 'o:"~ dies"'    several queries, spaced out
+//   npm run scryfall:search -- --names 20 't:pest'      show more names (0 for none)
+//   npm run scryfall:search -- --unique prints 't:pest' count printings (or art)
+//   npm run scryfall:search -- --extras 't:pest'        include extras, as include:extras does
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { searchScryfall, waitForTurn } from "@/lib/scryfall/search";
+
+// Between runs, a wider gap than the 2 searches a second Scryfall allows, so two
+// sessions probing at once stay inside it.
+const GAP_BETWEEN_RUNS_MS = 1000;
+const stamp = join(homedir(), ".cache", "localcardboard", "scryfall-last-search");
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    names: { type: "string", default: "5" },
+    unique: { type: "string" },
+    extras: { type: "boolean", default: false },
+  },
+});
+
+const unique = values.unique;
+if (unique !== undefined && unique !== "cards" && unique !== "art" && unique !== "prints") {
+  throw new Error(`--unique takes cards, art or prints, not ${unique}`);
+}
+const shown = Number(values.names);
+if (positionals.length === 0) throw new Error("give at least one query");
+
+for (const query of positionals) {
+  await waitForTurn(stamp, GAP_BETWEEN_RUNS_MS);
+  const answer = await searchScryfall(query, { unique, includeExtras: values.extras });
+  console.log(`${query}\n  ${answer.total} ${answer.total === 1 ? "card" : "cards"}`);
+  for (const warning of answer.warnings) console.log(`  warning: ${warning}`);
+  if (answer.details) console.log(`  ${answer.details}`);
+  for (const name of answer.names.slice(0, shown)) console.log(`  ${name}`);
+}
