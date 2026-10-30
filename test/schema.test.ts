@@ -1,8 +1,17 @@
 import { is, sql } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { loadShops } from "@/db/shops";
 import * as schema from "@/db/schema";
-import { openTestDatabase, type TestDatabase } from "./db";
+import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  loadPrintings,
+  loadStock,
+  printingId,
+  searchLine,
+  testShops,
+  type TestStockLine,
+} from "./search-fixtures";
 
 let database: TestDatabase;
 
@@ -81,5 +90,77 @@ describe("the migrated database", () => {
       if (!expected.has(key)) problems.push(`${key}: not in the schema; run npm run db:generate`);
     }
     expect(problems).toEqual([]);
+  });
+});
+
+describe("the stock table", () => {
+  const shock = (changes: Partial<TestStockLine> = {}): TestStockLine => ({
+    shop: "test-downtown",
+    scryfallId: printingId("Shock"),
+    ...changes,
+  });
+
+  beforeEach(async () => {
+    await resetShops(database);
+    await resetScryfall(database);
+    await loadShops(database.db, testShops);
+    await loadPrintings(database, [searchLine("Shock")]);
+  });
+
+  it("keeps one row per shop, printing, finish, condition and language", async () => {
+    await loadStock(database, [
+      shock(),
+      shock({ shop: "test-midtown" }),
+      shock({ finish: "foil" }),
+      shock({ condition: "lightly_played" }),
+      shock({ lang: "ja" }),
+    ]);
+    await expect(loadStock(database, [shock({ quantity: 3 })])).rejects.toThrow();
+  });
+
+  it("takes a quantity, or only an in-stock flag", async () => {
+    await loadStock(database, [
+      shock({ quantity: 4 }),
+      shock({ shop: "test-midtown", quantity: null, inStock: true }),
+      shock({ finish: "foil", quantity: 0 }),
+    ]);
+    const rows = await database.rows<{ quantity: number | null; in_stock: boolean }>(
+      sql`SELECT quantity, in_stock FROM stock_line ORDER BY quantity NULLS LAST`,
+    );
+    expect(rows).toEqual([
+      { quantity: 0, in_stock: false },
+      { quantity: 4, in_stock: true },
+      { quantity: null, in_stock: true },
+    ]);
+  });
+
+  it.each([
+    ["a finish that isn't nonfoil, foil or etched", shock({ finish: "gilded" as "foil" })],
+    ["a negative quantity", shock({ quantity: -1, inStock: false })],
+    ["a quantity that disagrees with the in-stock flag", shock({ quantity: 0, inStock: true })],
+    ["a shop price of zero", shock({ shopPrice: "0.00" })],
+    ["a negative shop price", shock({ shopPrice: "-1.00" })],
+    ["a condition outside the five", shock({ condition: "mint" })],
+    ["a language that isn't a Scryfall code", shock({ lang: "xx" })],
+    [
+      "a printing that isn't in Scryfall's file",
+      shock({ scryfallId: "00000000-0000-4000-8000-000000000000" }),
+    ],
+  ])("rejects %s", async (_, line) => {
+    await expect(loadStock(database, [line])).rejects.toThrow();
+  });
+
+  it("takes each of the five conditions", async () => {
+    const conditions = [
+      "near_mint",
+      "lightly_played",
+      "moderately_played",
+      "heavily_played",
+      "damaged",
+    ];
+    await loadStock(
+      database,
+      conditions.map((condition) => shock({ condition })),
+    );
   });
 });

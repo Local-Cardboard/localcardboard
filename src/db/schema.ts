@@ -18,6 +18,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 // Relative imports: drizzle-kit loads this file without the @/ path alias.
+import { scryfallLanguages } from "../lib/scryfall/languages";
 import { eventFormats, inventoryRoutes, type Hours } from "../lib/shop-file";
 import { foldName, unaccentedLower } from "./fold";
 import { geographyPoint } from "./geography";
@@ -259,5 +260,61 @@ export const cardPrice = pgTable(
     primaryKey({ columns: [table.scryfallId, table.provider, table.finish] }),
     check("card_price_finish", sql`${table.finish} IN ('nonfoil', 'foil', 'etched')`),
     check("card_price_price", sql`${table.price} > 0`),
+  ],
+);
+
+// A copy's condition, from best to worst. M4 may change the list when it meets real
+// shop files; no search word reads it yet (decision 68).
+export const conditions = [
+  "near_mint",
+  "lightly_played",
+  "moderately_played",
+  "heavily_played",
+  "damaged",
+] as const;
+
+const quoted = (values: readonly string[]) =>
+  sql.raw(values.map((value) => `'${value}'`).join(", "));
+
+// One row per stock line: what one shop has of one printing, in one finish,
+// condition and language. Every inventory route writes here (decision 7). Search
+// reads it only through the stock summary in stock.ts (decision 62). Made-up stock
+// never reaches the live database (decision 66).
+export const stockLine = pgTable(
+  "stock_line",
+  {
+    shopId: integer("shop_id")
+      .notNull()
+      .references(() => shop.id),
+    scryfallId: uuid("scryfall_id")
+      .notNull()
+      .references(() => cardPrinting.scryfallId),
+    finish: text().$type<Finish>().notNull(),
+    condition: text().$type<(typeof conditions)[number]>().notNull(),
+    // A Scryfall language code.
+    lang: text().notNull(),
+    // Null when the shop's route says only whether it has the card.
+    quantity: integer(),
+    inStock: boolean("in_stock").notNull(),
+    // Null when the shop gives no price.
+    shopPrice: numeric("shop_price", { precision: 10, scale: 2 }),
+    // Which route or file the line came from.
+    source: text().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.shopId, table.scryfallId, table.finish, table.condition, table.lang],
+    }),
+    index("stock_line_scryfall_id_idx").on(table.scryfallId),
+    check("stock_line_finish", sql`${table.finish} IN ('nonfoil', 'foil', 'etched')`),
+    check("stock_line_condition", sql`${table.condition} IN (${quoted(conditions)})`),
+    check("stock_line_lang", sql`${table.lang} IN (${quoted(scryfallLanguages)})`),
+    // A count, when there is one, must agree with the flag.
+    check(
+      "stock_line_quantity",
+      sql`${table.quantity} IS NULL OR (${table.quantity} >= 0 AND ${table.inStock} = (${table.quantity} > 0))`,
+    ),
+    check("stock_line_shop_price", sql`${table.shopPrice} > 0`),
   ],
 );

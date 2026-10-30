@@ -1,32 +1,37 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { isDeepStrictEqual } from "node:util";
 import { weekdays, type ShopEntry } from "@/lib/shop-file";
-import { pointSql, type LatLng } from "./geography";
+import { inArea, milesBetween, type Area, type LatLng } from "./geography";
 import { shop, shopWeeklyEvent } from "./schema";
 
 type Db = PgAsyncDatabase<PgQueryResultHKT>;
 type ShopRow = typeof shop.$inferSelect;
 
-const METRES_PER_MILE = 1609.344;
-
 export type NearbyShop = ShopRow & { distanceMiles: number };
 
 // Listed shops within `miles` of `point`, nearest first.
 export async function shopsNear(db: Db, point: LatLng, miles: number): Promise<NearbyShop[]> {
-  const origin = pointSql(point);
-  const distance = sql<number>`ST_Distance(${shop.location}, ${origin})`.mapWith(Number);
-  const rows = await db
-    .select({ shop, distanceMetres: distance })
-    .from(shop)
-    .where(
-      and(
-        eq(shop.listed, true),
-        sql`ST_DWithin(${shop.location}, ${origin}, ${miles * METRES_PER_MILE}::double precision)`,
-      ),
-    )
-    .orderBy(distance, asc(shop.slug));
-  return rows.map((row) => ({ ...row.shop, distanceMiles: row.distanceMetres / METRES_PER_MILE }));
+  const distance = milesBetween(shop.location, point).mapWith(Number);
+  return (
+    await db
+      .select({ shop, distanceMiles: distance })
+      .from(shop)
+      .where(and(eq(shop.listed, true), inArea(shop.location, { place: point, miles })))
+      .orderBy(distance, asc(shop.slug))
+  ).map((row) => ({ ...row.shop, distanceMiles: row.distanceMiles }));
+}
+
+// The shops that count for a search, as a subquery: every listed shop, or only those
+// inside the area when there is one (decision 74). Columns: id, slug, name, and
+// distance_miles, null without an area.
+export function countedShops(area: Area | undefined): SQL {
+  const distance = area ? milesBetween(shop.location, area.place) : sql`NULL::double precision`;
+  return sql`(
+    SELECT ${shop.id} AS id, ${shop.slug} AS slug, ${shop.name} AS name, ${distance} AS distance_miles
+    FROM ${shop}
+    WHERE ${shop.listed}${area ? sql` AND ${inArea(shop.location, area)}` : sql``}
+  )`;
 }
 
 export interface LoadSummary {

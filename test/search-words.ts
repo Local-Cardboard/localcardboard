@@ -151,7 +151,6 @@ export const researchNoteIsWords = [
 // so the test checks words.ts against the tickets, not itself. `word` is a search
 // word, `word:value` one of its listed values; aliases go with their owner.
 export const ticketWords: Record<number, string> = {
-  37: "include:unstocked",
   38: "c id m mv devotion produces pow tou pt loy def",
   39: "t o fo kw ft",
   40: "s cn b g st r f banned restricted edhrec game year date oracleid",

@@ -20,8 +20,9 @@ afterAll(async () => {
   await database.close();
 });
 
+// These tests load no stock, so they search every card (decision 60).
 async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
-  const result = await search(database.db, { text, ...options });
+  const result = await search(database.db, { text: `${text} include:unstocked`, ...options });
   if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
   return result;
 }

@@ -1,17 +1,24 @@
 import { sql, type SQL } from "drizzle-orm";
+import type { Area } from "@/db/geography";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Treatment } from "@/lib/search/words";
 import { nameCondition } from "./names";
+import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
-// #35). It reads only our own database, never Scryfall (decision 58). Still to come:
-// hiding extras (decision 59, #43), stock and the search area (decisions 60 and 74,
-// #37), and decision 69's representative printing (#48).
+// #35). It reads only our own database, never Scryfall (decision 58). By default it
+// shows only cards a counted shop has in stock (decision 60): a listed shop, inside
+// the search area when there is one (decision 74). Still to come: hiding extras
+// (decision 59, #43), the copy words (#38 onward), and decision 69's representative
+// printing (#48).
 
 export interface SearchRequest {
   text: string;
+  // Beside the text, never in it, so a shared search never carries the player's
+  // location (decision 74).
+  area?: Area;
   // From 1.
   page?: number;
   pageSize?: number;
@@ -23,6 +30,10 @@ export interface SearchCard {
   name: string;
   // The representative printing: the newest released one, until #48 brings decision 69's.
   printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
+  // False only for a card shown by include:unstocked.
+  inStock: boolean;
+  // The counted shops with a copy of one of the card's matching printings.
+  shops: SearchShop[];
 }
 
 // A stretch of the search text that search left out, and why.
@@ -38,8 +49,10 @@ export type SearchResult =
   | {
       ok: true;
       cards: SearchCard[];
-      // Every matching card, on every page.
+      // Every card shown, on every page.
       total: number;
+      // Matching cards left out because no counted shop has them; 0 with include:unstocked.
+      leftOut: number;
       page: number;
       pageSize: number;
       warnings: SearchWarning[];
@@ -54,9 +67,12 @@ export const DEFAULT_PAGE_SIZE = 175;
 const TIME_LIMIT_MS = 5_000;
 
 export async function search(db: Db, request: SearchRequest): Promise<SearchResult> {
-  const { text, page = 1, pageSize = DEFAULT_PAGE_SIZE } = request;
+  const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE } = request;
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
+  }
+  if (area && !(Number.isFinite(area.miles) && area.miles > 0)) {
+    throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
 
   const reading = readSearch(text);
@@ -71,20 +87,20 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     warnings,
   });
 
-  if (!reading.root && warnings.length === 0) {
-    return refuse("empty", "Type something to search for.");
-  }
-  const filter = withoutIgnored(reading.root);
-  if (!filter) {
+  const includeUnstocked = hasTerm(reading.root, "include", "unstocked");
+  const filter = withoutIgnored(withoutIncludes(reading.root));
+  if (!filter && warnings.length > 0) {
     return refuse(
       "all-ignored",
       "Every search word was ignored, so there's nothing to search for.",
     );
   }
+  if (!filter && !includeUnstocked) return refuse("empty", "Type something to search for.");
 
   try {
-    const { cards, total } = await findCards(db, condition(filter), page, pageSize);
-    return { ok: true, cards, total, page, pageSize, warnings };
+    const where = filter ? condition(filter) : sql`true`;
+    const found = await findCards(db, { where, area, includeUnstocked, page, pageSize });
+    return { ok: true, ...found, page, pageSize, warnings };
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
     return refuse("timed-out", "This search took too long. Narrow your search and try again.");
@@ -103,6 +119,23 @@ function warningsFor(reading: SearchReading): SearchWarning[] {
     found.push({ start: span.start, warning: { text, kind: "skipped", reason } });
   }
   return found.sort((a, b) => a.start - b.start).map(({ warning }) => warning);
+}
+
+// Whether the search has the word with the value anywhere. include: changes what the
+// whole search shows, wherever it sits, as on Scryfall.
+function hasTerm(part: Part | null, word: string, value: string): boolean {
+  if (!part) return false;
+  if (part.type === "group") return part.parts.some((inner) => hasTerm(inner, word, value));
+  return part.word === word && part.value.toLowerCase() === value;
+}
+
+// The part without its include: terms, which match no printing themselves; null when
+// nothing is left.
+function withoutIncludes(part: Part | null): Part | null {
+  if (!part) return null;
+  if (part.type === "term") return part.word === "include" ? null : part;
+  const parts = part.parts.map(withoutIncludes).filter((kept) => kept !== null);
+  return parts.length > 0 ? { ...part, parts } : null;
 }
 
 // The part without its ignored terms; null when nothing is left. An ignored term
@@ -133,6 +166,7 @@ function termCondition(term: Term): SQL {
 
 interface PageRow {
   total: number | string;
+  left_out: number | string;
   // Null on the one row a page past the last returns, which carries only the total;
   // the other columns are null with it.
   scryfall_id: string | null;
@@ -141,9 +175,22 @@ interface PageRow {
   set_code: string;
   collector_number: string;
   released_at: string;
+  in_stock: boolean;
+  shops: string;
 }
 
-async function findCards(db: Db, where: SQL, page: number, pageSize: number) {
+interface FindOptions {
+  where: SQL;
+  area: Area | undefined;
+  includeUnstocked: boolean;
+  page: number;
+  pageSize: number;
+}
+
+async function findCards(
+  db: Db,
+  { where, area, includeUnstocked, page, pageSize }: FindOptions,
+): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   return db.transaction(async (tx) => {
     // For this transaction only, so imports keep their own limits. One statement finds
     // the page and the total, so the limit covers the whole search.
@@ -157,22 +204,30 @@ async function findCards(db: Db, where: SQL, page: number, pageSize: number) {
           FROM ${cardPrinting}
           WHERE NOT ${cardPrinting.contentWarning} AND (${where})
         ),
+        ${cardShops(area)},
         -- One printing per card: the newest released, else the newest preview.
         cards AS (
-          SELECT DISTINCT ON (card) *
+          SELECT DISTINCT ON (card) *, ${inStock(sql`matching.card`)} AS in_stock
           FROM matching
           ORDER BY card, released_at > current_date, released_at DESC, set_code, collector_number
         ),
+        kept AS (
+          SELECT * FROM cards WHERE in_stock OR ${includeUnstocked}
+        ),
         -- Scryfall's name order (decision 70); the rest only settles ties.
         shown AS (
-          SELECT * FROM cards
+          SELECT * FROM kept
           ORDER BY folded_name COLLATE "C", name COLLATE "C", card
           LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
         )
-        -- The total joined to the page, so a page past the last still has a row.
-        SELECT counted.total, shown.scryfall_id, shown.oracle_id, shown.name, shown.set_code,
-          shown.collector_number, shown.released_at::text AS released_at
-        FROM (SELECT count(*) AS total FROM cards) AS counted
+        -- The counts joined to the page, so a page past the last still has a row.
+        SELECT counted.total, counted.left_out, shown.scryfall_id, shown.oracle_id, shown.name,
+          shown.set_code, shown.collector_number, shown.released_at::text AS released_at,
+          shown.in_stock, ${shopsJson(sql`shown.card`)} AS shops
+        FROM (
+          SELECT (SELECT count(*) FROM kept) AS total,
+            (SELECT count(*) FROM cards) - (SELECT count(*) FROM kept) AS left_out
+        ) AS counted
         LEFT JOIN shown ON true
         ORDER BY shown.folded_name COLLATE "C", shown.name COLLATE "C", shown.card`,
     );
@@ -189,10 +244,13 @@ async function findCards(db: Db, where: SQL, page: number, pageSize: number) {
                 collectorNumber: row.collector_number,
                 releasedAt: row.released_at,
               },
+              inStock: row.in_stock,
+              shops: readShops(row.shops),
             },
           ],
     );
-    return { cards, total: Number(found[0]?.total ?? 0) };
+    const counts = found[0];
+    return { cards, total: Number(counts?.total ?? 0), leftOut: Number(counts?.left_out ?? 0) };
   });
 }
 

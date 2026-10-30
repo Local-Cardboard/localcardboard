@@ -285,7 +285,7 @@ describe("search words", () => {
   });
 
   it("says which words aren't built yet", () => {
-    for (const text of ["t:creature", "order:usd", "include:unstocked", "is:foil", "name:/bolt/"]) {
+    for (const text of ["t:creature", "order:usd", "include:extras", "is:foil", "name:/bolt/"]) {
       expect(only(text).treatment, text).toEqual({ kind: "not-built", reason: "not built yet" });
     }
   });

@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
+import type { Finish } from "@/db/schema";
 import { processPrintingLine } from "@/lib/scryfall/printings";
 import type { TestDatabase } from "./db";
+import { testShop } from "./fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 
 // 16 real printings from Scryfall's Default Cards file (Oct 28, 2026), as our import
@@ -50,5 +52,75 @@ export async function loadPrintings(database: TestDatabase, lines: string[]): Pr
       kept.map((json) => sql`(${json}::text::jsonb)`),
       sql`, `,
     )}`,
+  );
+}
+
+// The Scryfall ID of the fixture printing of `name`, in `set` when it has several.
+export function printingId(name: string, set?: string): string {
+  return (JSON.parse(searchLine(name, set)) as { id: string }).id;
+}
+
+// The middle of the test search area: near the BOK Center, downtown Tulsa.
+export const downtownTulsa = { lat: 36.154, lng: -95.9928 };
+
+// Test shops, by how far each is from downtown Tulsa in a straight line.
+export const testShops = [
+  // About 0.7 miles.
+  testShop("test-downtown", {
+    name: "Test Downtown Games",
+    location: { lat: 36.1539, lng: -95.9808, source: "manual" },
+  }),
+  // About 5.6 miles.
+  testShop("test-midtown", {
+    name: "Test Midtown Cards",
+    location: { lat: 36.0742, lng: -95.9839, source: "manual" },
+  }),
+  // About 98 miles.
+  testShop("test-oklahoma-city", {
+    name: "Test OKC Collectibles",
+    city: "Oklahoma City",
+    location: { lat: 35.4676, lng: -97.5164, source: "manual" },
+  }),
+  // Downtown, but not listed.
+  testShop("test-unlisted", {
+    name: "Test Unlisted Hobby",
+    listed: false,
+    location: { ...downtownTulsa, source: "manual" },
+  }),
+];
+
+export interface TestStockLine {
+  shop: string;
+  scryfallId: string;
+  finish?: Finish;
+  condition?: string;
+  lang?: string;
+  // Null when the shop says only whether it has the card.
+  quantity?: number | null;
+  inStock?: boolean;
+  shopPrice?: string | null;
+}
+
+// Writes made-up stock lines, the way only tests and the development stock loader
+// may (decision 66). Each shop is named by slug; by default a line is one Near Mint
+// English nonfoil copy at $1.00.
+export async function loadStock(database: TestDatabase, lines: TestStockLine[]): Promise<void> {
+  await database.rows(
+    sql`INSERT INTO stock_line (shop_id, scryfall_id, finish, condition, lang, quantity,
+      in_stock, shop_price, source)
+    SELECT shop.id, line.scryfall_id::uuid, line.finish, line.condition, line.lang,
+      line.quantity::integer, line.in_stock::boolean, line.shop_price::numeric, 'test'
+    FROM (VALUES ${sql.join(
+      lines.map((line) => {
+        const quantity = line.quantity === undefined ? 1 : line.quantity;
+        const inStock = line.inStock ?? (quantity === null || quantity > 0);
+        const price = line.shopPrice === undefined ? "1.00" : line.shopPrice;
+        return sql`(${line.shop}, ${line.scryfallId}, ${line.finish ?? "nonfoil"},
+          ${line.condition ?? "near_mint"}, ${line.lang ?? "en"}, ${quantity}, ${inStock},
+          ${price})`;
+      }),
+      sql`, `,
+    )}) AS line (slug, scryfall_id, finish, condition, lang, quantity, in_stock, shop_price)
+    JOIN shop ON shop.slug = line.slug`,
   );
 }
