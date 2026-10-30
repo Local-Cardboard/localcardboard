@@ -44,7 +44,7 @@ interface WordSpec extends ValueSpec {
   // Whether it compares numbers. Scryfall's number words take no plus sign: with : or =
   // they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other comparison
   // `pow>=+0` finds nothing, with no warning (Oct 30, 2026; research note §2).
-  numbers?: boolean;
+  comparesNumbers?: boolean;
   // What's wrong with a value it can't take, when its values follow a rule.
   valueProblem?: (value: string, comparison: Comparison) => string | undefined;
 }
@@ -62,7 +62,7 @@ const statWords = Object.fromEntries(
     {
       aliases: [...aliases],
       built: true,
-      numbers: true,
+      comparesNumbers: true,
       valueProblem: valueProblemOf(readStatValue),
     },
   ]),
@@ -225,7 +225,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   mv: {
     aliases: ["manavalue", "cmc"],
     built: true,
-    numbers: true,
+    comparesNumbers: true,
     valueProblem: valueProblemOf(readManaValue),
   },
   devotion: { built: true, valueProblem: valueProblemOf(readDevotion) },
@@ -249,7 +249,12 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
 
   // Rarity and EDHREC rank (#72)
   r: { aliases: ["rarity"], values: rarities, built: true },
-  edhrec: { aliases: ["edhrecrank"], built: true, numbers: true, valueProblem: edhrecRankProblem },
+  edhrec: {
+    aliases: ["edhrecrank"],
+    built: true,
+    comparesNumbers: true,
+    valueProblem: edhrecRankProblem,
+  },
 
   // Formats and games (#73): Scryfall finds nothing for these with any other
   // comparison (f!=modern, game>arena; Oct 30, 2026).
@@ -259,7 +264,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   game: { values: games, built: true, comparisons: [":", "="] },
 
   // Dates (#74)
-  year: { built: true, numbers: true },
+  year: { built: true, comparesNumbers: true },
   date: { built: true, valueProblem: dateProblem },
 
   // Artist and the printing's look
@@ -381,14 +386,14 @@ function treatment(spec: ValueSpec): Treatment {
   return spec.built ? SEARCHED : NOT_BUILT;
 }
 
-// How search treats a term, from its canonical search word (or the word as typed
-// when there is none), comparison, value and how the value was written.
 // A number word's value with a plus sign, as +1, which Scryfall takes as no number: the
 // search condition for it, with a comparison other than : or =, finds nothing.
 export function isPlusSignedNumber(word: string, value: string): boolean {
-  return wordSpec(word)?.numbers === true && PLUS_SIGNED.test(value);
+  return wordSpec(word)?.comparesNumbers === true && PLUS_SIGNED.test(value);
 }
 
+// How search treats a term, from its canonical search word (or the word as typed
+// when there is none), comparison, value and how the value was written.
 export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "form">): Treatment {
   const { word, comparison, value } = term;
   const spec = wordSpec(word);

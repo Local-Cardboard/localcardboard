@@ -27,12 +27,12 @@ for (const stat of Object.keys(STAT_WORDS).filter(isStat)) {
 
 // A number as typed, with an optional minus sign and decimals: 3, -1, 0.5 or .5. It
 // stays text, for Postgres to read exactly. LEADING_NUMBER finds one at the start of a
-// value. Scryfall's number words take no plus sign: PLUS_SIGNED finds a number with one,
-// as +1 (research note §2).
+// value. Scryfall's number words take no plus sign: PLUS_SIGNED finds a value that starts
+// with one and a number, as +1 or +0e, which Scryfall keeps whole (research note §2).
 const UNSIGNED = String.raw`(\d+(\.\d*)?|\.\d+)`;
 export const NUMBER = new RegExp(`^-?${UNSIGNED}$`);
 export const LEADING_NUMBER = new RegExp(`^-?${UNSIGNED}`);
-export const PLUS_SIGNED = new RegExp(`^\\+${UNSIGNED}$`);
+export const PLUS_SIGNED = new RegExp(`^\\+${UNSIGNED}`);
 
 export type StatValue = { kind: "number"; number: string } | { kind: "stat"; stat: Stat };
 

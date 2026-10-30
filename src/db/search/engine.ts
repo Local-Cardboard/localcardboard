@@ -231,6 +231,8 @@ function condition(part: Part): SQL {
 }
 
 function termCondition(term: Term): SQL {
+  // A number word's value with a plus sign: the words module ignored it with : or =,
+  // and with any other comparison it finds nothing, as on Scryfall.
   if (isPlusSignedNumber(term.word, term.value)) return sql`false`;
   if (term.word === "name") return nameCondition(term);
   if (term.word === "c" || term.word === "id" || term.word === "produces") {

@@ -264,6 +264,9 @@ describe("a number with a plus sign", () => {
       ["tou:+1", 'tou: "+1" has a plus sign'],
       ["pt=+1", 'pt: "+1" has a plus sign'],
       ["loyalty=+3", 'loy: "+3" has a plus sign'],
+      // Scryfall keeps the value whole, letters too: "Invalid expression “pow=+0e”".
+      ["pow=+0e", 'pow: "+0e" has a plus sign'],
+      ["-pow=+0", 'pow: "+0" has a plus sign'],
     ]) {
       const result = await find(`!shock ${text}`);
       expect(
@@ -275,7 +278,8 @@ describe("a number with a plus sign", () => {
   });
 
   it("finds nothing with any other comparison, with no warning", async () => {
-    for (const text of ["pow>=+0", "tou>+0", "pow!=+5", "pt<+9", "cmc<+5", "mv>=+0"]) {
+    // Scryfall: !"Signal Pest" pow>=+0e and pow>=+0q find nothing too.
+    for (const text of ["pow>=+0", "tou>+0", "pow!=+5", "pt<+9", "cmc<+5", "mv>=+0", "pow>=+0q"]) {
       const result = await find(`!tarmogoyf ${text}`);
       expect(
         result.cards.map((card) => card.name),
@@ -284,5 +288,7 @@ describe("a number with a plus sign", () => {
       expect(result.warnings, text).toEqual([]);
     }
     expect(await names('!"Nissa, Steward of Elements" loy<+5')).toEqual([]);
+    // A minus sign means "not", as Scryfall's syntax guide says (research note §2).
+    expect(await names("!tarmogoyf -pow>+0")).toEqual(["Tarmogoyf"]);
   });
 });
