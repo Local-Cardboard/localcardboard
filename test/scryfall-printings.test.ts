@@ -337,6 +337,24 @@ describe("processPrintingLine", () => {
     expect(odd({ security_stamp: true })).toMatch(/^security_stamp: /);
   });
 
+  it("turns away a frame or frame effects the lookup columns can't read", () => {
+    const odd = (changes: Record<string, unknown>) => {
+      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    // Every printing has a frame edition; its frame effects, when it has any, are a
+    // list of names.
+    expect(odd({ frame: undefined })).toMatch(/^frame: /);
+    expect(odd({ frame: "" })).toMatch(/^frame: /);
+    expect(odd({ frame: 2015 })).toMatch(/^frame: /);
+    expect(odd({ frame_effects: ["legendary", "showcase"] })).toBe("printing");
+    expect(odd({ frame_effects: undefined })).toBe("printing");
+    expect(odd({ frame_effects: "legendary" })).toMatch(/^frame_effects: /);
+    expect(odd({ frame_effects: { legendary: true } })).toMatch(/^frame_effects: /);
+    expect(odd({ frame_effects: [7] })).toMatch(/^frame_effects\.0: /);
+  });
+
   it("turns away legalities or games the lookup columns can't read", () => {
     const odd = (changes: Record<string, unknown>) => {
       const printing = { ...JSON.parse(line(ids.bolt)), ...changes };

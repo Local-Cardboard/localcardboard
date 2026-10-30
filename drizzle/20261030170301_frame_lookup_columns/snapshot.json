@@ -1,0 +1,87 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "346e5628-8f14-44eb-b029-c3a4209066a2",
+  "prevIds": [
+    "22e5087f-78ec-4b12-8f54-c8e2efe1adb8"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "frame"
+      ],
+      "writes": [
+        "s|col|public.card_printing.frame",
+        "n|col|public.card_printing.frame",
+        "e|col|public.card_printing.frame"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "frame_effects"
+      ],
+      "writes": [
+        "s|col|public.card_printing.frame_effects",
+        "n|col|public.card_printing.frame_effects",
+        "e|col|public.card_printing.frame_effects"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "frame",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "data->>'frame'",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "frame_effects",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "COALESCE(data->'frame_effects', '[]'::jsonb)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

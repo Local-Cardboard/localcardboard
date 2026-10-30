@@ -422,6 +422,15 @@ export const cardPrinting = pgTable(
       .notNull()
       .generatedAlwaysAs(sql`data->>'border_color'`),
     securityStamp: text("security_stamp").generatedAlwaysAs(sql`data->>'security_stamp'`),
+    // Its frame edition (1993, 1997, 2003, 2015 or future) and Scryfall's list of its
+    // frame effects (legendary, showcase, …; empty when it has none), for frame:. No
+    // face carries either (research note §2).
+    frame: text("frame")
+      .notNull()
+      .generatedAlwaysAs(sql`data->>'frame'`),
+    frameEffects: jsonb("frame_effects")
+      .notNull()
+      .generatedAlwaysAs(sql`COALESCE(data->'frame_effects', '[]'::jsonb)`),
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
     tcgplayerEtchedId: integer("tcgplayer_etched_id").generatedAlwaysAs(
       sql`(data->>'tcgplayer_etched_id')::integer`,

@@ -85,6 +85,10 @@ export const printingShape = z
     watermark: z.string().nullish(),
     border_color: z.string().min(1),
     security_stamp: z.string().nullish(),
+    // The frame lookup columns read the frame edition as text, which every printing
+    // has, and test the frame effects list for a name.
+    frame: z.string().min(1),
+    frame_effects: z.array(z.string()).nullish(),
     digital: z.boolean(),
     tcgplayer_id: tcgplayerId,
     tcgplayer_etched_id: tcgplayerId,
