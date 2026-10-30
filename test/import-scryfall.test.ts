@@ -413,39 +413,45 @@ describe("the safety brake", () => {
     expect(tooManyMissing(5, 84)).toBe(true);
   });
 
-  it("lets 1% of printings go, stops at more, and --allow-missing lets it through", async () => {
-    const many = [...fixtureLines, ...syntheticLines(1000)];
-    const fake = fakeScryfall({ lines: many });
-    await run(fake);
-    const present = PAPER_PRINTINGS + 1000;
+  // Imports 1,000 extra printings four times: about 3 s alone, past 5 s when the whole
+  // suite shares the machine.
+  it(
+    "lets 1% of printings go, stops at more, and --allow-missing lets it through",
+    { timeout: 15_000 },
+    async () => {
+      const many = [...fixtureLines, ...syntheticLines(1000)];
+      const fake = fakeScryfall({ lines: many });
+      await run(fake);
+      const present = PAPER_PRINTINGS + 1000;
 
-    fake.state.lines = many.slice(0, -10);
-    fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
-    expect((await run(fake)).counts.printings?.markedMissing).toBe(10);
+      fake.state.lines = many.slice(0, -10);
+      fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
+      expect((await run(fake)).counts.printings?.markedMissing).toBe(10);
 
-    fake.state.lines = many.slice(0, -21);
-    fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
-    await expect(run(fake)).rejects.toThrow(
-      `safety brake: 11 of ${present - 10} printings (1.1%) would be marked missing`,
-    );
-    expect(await missingCount(cardPrinting)).toBe(10);
-    const [failed] = await database.db
-      .select()
-      .from(importRun)
-      .orderBy(desc(importRun.id))
-      .limit(1);
-    expect(failed).toMatchObject({
-      status: "failed",
-      error: expect.stringMatching(/^safety brake/),
-    });
+      fake.state.lines = many.slice(0, -21);
+      fake.state.updatedAt = "2026-10-30T09:05:00.000+00:00";
+      await expect(run(fake)).rejects.toThrow(
+        `safety brake: 11 of ${present - 10} printings (1.1%) would be marked missing`,
+      );
+      expect(await missingCount(cardPrinting)).toBe(10);
+      const [failed] = await database.db
+        .select()
+        .from(importRun)
+        .orderBy(desc(importRun.id))
+        .limit(1);
+      expect(failed).toMatchObject({
+        status: "failed",
+        error: expect.stringMatching(/^safety brake/),
+      });
 
-    const allowed = await run(fake, { allowMissing: true });
-    expect(allowed.counts.printings?.markedMissing).toBe(11);
-    expect(allowed.counts.brakeOverridden).toEqual([
-      { table: "card_printing", missing: 11, present: present - 10 },
-    ]);
-    expect(await missingCount(cardPrinting)).toBe(21);
-  });
+      const allowed = await run(fake, { allowMissing: true });
+      expect(allowed.counts.printings?.markedMissing).toBe(11);
+      expect(allowed.counts.brakeOverridden).toEqual([
+        { table: "card_printing", missing: 11, present: present - 10 },
+      ]);
+      expect(await missingCount(cardPrinting)).toBe(21);
+    },
+  );
 
   it("doesn't trip on one vanished symbol, but does on five", async () => {
     const fake = fakeScryfall();
