@@ -155,6 +155,32 @@ const games = listed("paper arena mtgo astral sega", { built: true });
 // nothing.
 const securityStamps = listed("oval triangle acorn circle heart arena", { built: true });
 
+// Scryfall's frame editions, with the other names its frame: takes for them (research
+// note §2): frame:classic is frame:1997, frame:modern frame:2003, frame:m15 frame:2015.
+// Any other value is unknown: "Unknown frame “2020”" (Oct 30, 2026).
+export const frameEditions = listed("1993 1997/classic 2003/modern 2015/m15 future", {
+  built: true,
+});
+
+// The editions Scryfall's frame:old (or frame:retro) and frame:new stand for (Oct 30,
+// 2026).
+export const frameEras: Readonly<Record<string, string[]>> = {
+  old: ["1993", "1997"],
+  new: ["2003", "2015", "future"],
+};
+
+// The frame effects Scryfall's frame: takes: every one in its card data but fullart,
+// which it ignores with "Unknown frame “fullart”"; and frame:legend for legendary,
+// frame:extended for extendedart, frame:nyx and frame:nyxtouched for enchantment (Oct
+// 30, 2026).
+const frameEffects = listed(
+  `legendary/legend inverted extendedart/extended showcase enchantment/nyxtouched/nyx
+   etched sunmoondfc devoid tombstone snow lesson colorshifted compasslanddfc companion
+   fandfc miracle mooneldrazidfc spree convertdfc originpwdfc draft shatteredglass
+   upsidedowndfc waxingandwaningmoondfc`,
+  { built: true },
+);
+
 // Scryfall: "You must provide a valid v4 UUID." (Oct 30, 2026).
 const ORACLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -283,7 +309,13 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   wm: { aliases: ["watermark"], built: true, comparisons: [":", "="] },
   // Scryfall finds nothing for an unknown border, with no warning (border:pink).
   border: { built: true, comparisons: [":", "="] },
-  frame: { ticket: 41 },
+  // Frames (#80): Scryfall finds nothing for frame with any other comparison
+  // (frame!=2015, frame>2003; Oct 30, 2026).
+  frame: {
+    values: { ...frameEditions, ...listed("old/retro new", { built: true }), ...frameEffects },
+    built: true,
+    comparisons: [":", "="],
+  },
   stamp: { values: securityStamps, built: true, comparisons: [":", "="] },
   // A card's printing history
   prints: { ticket: 42 },

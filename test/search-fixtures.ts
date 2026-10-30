@@ -71,7 +71,7 @@ export const setsLines: string[] = jsonLines("test/fixtures/search/sets.jsonl");
 // to set; ecl and its children share one.
 export const setListLines: string[] = jsonLines("test/fixtures/search/set-list.jsonl");
 
-// 19 more real printings for the words on who drew a printing and how it looks (#41,
+// 24 more real printings for the words on who drew a printing and how it looks (#41,
 // built in parts from #78), taken from the Default Cards file as our import stored it
 // (Oct 30, 2026). For artists (#78): different artists on two faces (Ojer Kaslem, Deepest Growth //
 // Temple of Cultivation, lci 318: Clint Lockwood & Eddie Mendoza), one artist on both
@@ -88,7 +88,10 @@ export const setListLines: string[] = jsonLines("test/fixtures/search/set-list.j
 // silver-bordered, with a heart stamp), a white border (Abbey Gargoyles, 5ed 1), a
 // gold one (Lhurgoyf, wc97 sg309), a yellow one (Aatchik, Emerald Radian, dft 473),
 // a triangle stamp (Abaddon the Despoiler, 40k 171) and a circle one (Basri Ket, m21
-// 286).
+// 286). For frames (#80), one printing in each frame edition missing above (Birds of
+// Paradise, lea 186: 1993; Tarmogoyf, fut 153: future), and frame effects not yet
+// above: colorshifted (Damnation, plc 85), tombstone (Call of the Herd, ody 231), and
+// extendedart with enchantment (Dryad of the Ilysian Grove, thb 326, oval stamp).
 export const lookLines: string[] = jsonLines("test/fixtures/search/look.jsonl");
 
 function jsonLines(path: string): string[] {

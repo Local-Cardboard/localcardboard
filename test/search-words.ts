@@ -155,8 +155,7 @@ export const ticketWords: Record<number, string> = {
   // (#70), blocks and set groups (#71), rarity and EDHREC rank (#72), formats and
   // games (#73), and dates (#74) are built.
   // #41, built in three parts from #78: artists (#78), watermarks, borders and stamps
-  // (#79) are built.
-  41: "frame",
+  // (#79), and frames (#80) are built.
   42: `prints sets paperprints papersets illustrations in
        new:rarity new:art new:artist new:flavor new:frame
        is:reprint is:unique is:firstprint is:paperart`,

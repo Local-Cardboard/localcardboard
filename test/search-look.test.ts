@@ -48,6 +48,7 @@ const ILLUSION = "Illusion // Reality";
 const CRIME = "Crime // Punishment";
 const NIGHTMARE_MOON = "Nightmare Moon // Princess Luna";
 const SWORD = "Sword of Dungeons & Dragons";
+const DRYAD = "Dryad of the Ilysian Grove";
 const EVERY_CARD = [
   "Aatchik, Emerald Radian",
   "Abaddon the Despoiler",
@@ -57,9 +58,13 @@ const EVERY_CARD = [
   "Angelic Harold",
   "Anger",
   "Basri Ket",
+  "Birds of Paradise",
+  "Call of the Herd",
   "Craterhoof Behemoth",
   CRIME,
+  "Damnation",
   DELVER,
+  DRYAD,
   "Dungeon of the Mad Mage",
   ILLUSION,
   "Island",
@@ -68,6 +73,7 @@ const EVERY_CARD = [
   NIGHTMARE_MOON,
   OJER,
   SWORD,
+  "Tarmogoyf",
 ];
 const others = (...left: string[]) => EVERY_CARD.filter((name) => !left.includes(name));
 
@@ -249,7 +255,7 @@ describe("border", () => {
 });
 
 describe("stamp", () => {
-  const OVAL = ["Aatchik, Emerald Radian", "Anger", "Craterhoof Behemoth", OJER, SWORD];
+  const OVAL = ["Aatchik, Emerald Radian", "Anger", "Craterhoof Behemoth", DRYAD, OJER, SWORD];
 
   it("takes each security stamp, whatever its capitals", async () => {
     // Scryfall: stamp:oval, stamp:OVAL and stamp=oval give the same 36,046 printings;
@@ -288,5 +294,111 @@ describe("stamp", () => {
     await expectIgnored("stamp:/oval/", "stamp: takes no pattern");
     await expectIgnored("stamp!=oval", 'stamp: takes only ":", "="');
     await expectIgnored("stamp>oval", 'stamp: takes only ":", "="');
+  });
+});
+
+describe("frame", () => {
+  const FRAME_2003 = ["Abattoir Ghoul", "Absolver Thrull", CRIME, "Damnation", DELVER, "Island"];
+  const FRAME_1997 = ["Abbey Gargoyles", "Call of the Herd", ILLUSION, "Lhurgoyf"];
+
+  it("takes each frame edition, whatever its capitals", async () => {
+    // Scryfall: frame:2015, frame:"2015" and frame=2015 find the 2015-frame printings;
+    // frame:1993, 1997, 2003 and future find theirs (Oct 30, 2026).
+    for (const text of ["frame:2015", 'frame:"2015"', "frame=2015"]) {
+      expect(await names(text), text).toEqual(
+        others("Birds of Paradise", ...FRAME_1997, ...FRAME_2003, "Tarmogoyf"),
+      );
+    }
+    expect(await names("frame:1993")).toEqual(["Birds of Paradise"]);
+    expect(await names("frame:1997")).toEqual(FRAME_1997);
+    expect(await names("frame:2003")).toEqual(FRAME_2003);
+    expect(await names("frame:future")).toEqual(["Tarmogoyf"]);
+    expect(await names("frame:FUTURE")).toEqual(["Tarmogoyf"]);
+  });
+
+  it("takes each frame effect, whatever its capitals", async () => {
+    // Scryfall: frame:legendary, frame:LEGENDARY and frame=legendary give the same
+    // 11,589 printings; every frame effect in its card data but fullart finds its
+    // printings (Oct 30, 2026).
+    const LEGENDARY = [
+      "Aatchik, Emerald Radian",
+      "Abaddon the Despoiler",
+      "Angelic Harold",
+      NIGHTMARE_MOON,
+      OJER,
+    ];
+    for (const text of ["frame:legendary", "frame:LEGENDARY", "frame=legendary"]) {
+      expect(await names(text), text).toEqual(LEGENDARY);
+    }
+    expect(await names("frame:inverted")).toEqual(["Aatchik, Emerald Radian", OJER]);
+    expect(await names("frame:showcase")).toEqual(["Angelic Harold", "Basri Ket", OJER]);
+    expect(await names("frame:sunmoondfc")).toEqual([DELVER]);
+    expect(await names("frame:waxingandwaningmoondfc")).toEqual([NIGHTMARE_MOON]);
+    expect(await names("frame:extendedart")).toEqual([DRYAD]);
+    expect(await names("frame:enchantment")).toEqual([DRYAD]);
+    expect(await names("frame:colorshifted")).toEqual(["Damnation"]);
+    expect(await names("frame:tombstone")).toEqual(["Call of the Herd"]);
+    expect(await names("frame:showcase frame:2015 frame:inverted")).toEqual([OJER]);
+  });
+
+  it("takes Scryfall's other names for frames", async () => {
+    // Scryfall: frame:modern finds what frame:2003 does, frame:classic frame:1997,
+    // frame:m15 frame:2015, frame:old and frame:retro frame:1993 or 1997, frame:new
+    // frame:2003, 2015 or future, frame:legend frame:legendary, frame:extended
+    // frame:extendedart, and frame:nyx and frame:nyxtouched frame:enchantment (Oct 30,
+    // 2026).
+    const same = [
+      ["frame:modern", "frame:2003"],
+      ["frame:CLASSIC", "frame:1997"],
+      ["frame:m15", "frame:2015"],
+      ["frame:old", "frame:1993 or frame:1997"],
+      ["frame:retro", "frame:1993 or frame:1997"],
+      ["frame:new", "frame:2003 or frame:2015 or frame:future"],
+      ["frame:legend", "frame:legendary"],
+      ["frame:extended", "frame:extendedart"],
+      ["frame:nyx", "frame:enchantment"],
+      ["frame:nyxtouched", "frame:enchantment"],
+    ];
+    for (const [text, meaning] of same) {
+      expect(await names(text!), text).toEqual(await names(meaning!));
+    }
+    expect(await names("frame:old")).toEqual([
+      "Abbey Gargoyles",
+      "Birds of Paradise",
+      "Call of the Herd",
+      ILLUSION,
+      "Lhurgoyf",
+    ]);
+    expect(await names("-frame:new")).toEqual(await names("frame:old"));
+  });
+
+  it("leaves out the printings with that frame when negated", async () => {
+    // Scryfall: t:pest -frame:2015 gives the 4 Pest printings in another frame (Oct 30,
+    // 2026).
+    expect(await names("-frame:2015")).toEqual(
+      await names("frame:1993 or frame:1997 or frame:2003 or frame:future"),
+    );
+    expect(await names("-frame:legendary")).toEqual(
+      others(
+        "Aatchik, Emerald Radian",
+        "Abaddon the Despoiler",
+        "Angelic Harold",
+        NIGHTMARE_MOON,
+        OJER,
+      ),
+    );
+  });
+
+  it("ignores an unknown frame, part of one, a pattern, and any comparison but : and =", async () => {
+    // Scryfall: t:pest frame:2020, -frame:2020, frame:leg and frame:fullart give the
+    // Pests and "Unknown frame “2020”"; frame:/leg/ "Unknown regular expression keyword
+    // “frame”"; t:pest frame!=2015 and frame>2003 find nothing (Oct 30, 2026).
+    await expectIgnored("frame:2020", 'unknown value "2020" for frame:');
+    await expectIgnored("-frame:2020", 'unknown value "2020" for frame:');
+    await expectIgnored("frame:leg", 'unknown value "leg" for frame:');
+    await expectIgnored("frame:fullart", 'unknown value "fullart" for frame:');
+    await expectIgnored("frame:/leg/", "frame: takes no pattern");
+    await expectIgnored("frame!=2015", 'frame: takes only ":", "="');
+    await expectIgnored("frame>2003", 'frame: takes only ":", "="');
   });
 });

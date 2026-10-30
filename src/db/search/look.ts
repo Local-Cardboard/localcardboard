@@ -2,7 +2,8 @@ import { sql, type SQL } from "drizzle-orm";
 import { foldName } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
-import { operator } from "./compare";
+import { canonicalValue, frameEditions, frameEras } from "@/lib/search/words";
+import { inList, operator } from "./compare";
 import type { WordGroup } from "./word-group";
 
 // Who drew a printing and how it looks (#41, built in parts from #78), as Scryfall
@@ -14,6 +15,7 @@ export const lookWords: WordGroup = {
     wm: watermarkCondition,
     border: borderCondition,
     stamp: stampCondition,
+    frame: frameCondition,
   },
 };
 
@@ -53,4 +55,14 @@ function borderCondition(term: Term): SQL {
 // -stamp:oval finds it, as Scryfall's t:pest -stamp:oval does (Oct 30, 2026).
 function stampCondition(term: Term): SQL {
   return sql`coalesce(${cardPrinting.securityStamp} = lower(${term.value}), false)`;
+}
+
+// `frame:2015` matches the printing's frame edition, `frame:old` either old one, and
+// `frame:legendary` one of its frame effects, by any name Scryfall takes for it; the
+// words module has already checked the value is one Scryfall knows.
+function frameCondition(term: Term): SQL {
+  const frame = canonicalValue(term.word, term.value) ?? term.value;
+  const editions = Object.hasOwn(frameEditions, frame) ? [frame] : frameEras[frame];
+  if (editions) return sql`${cardPrinting.frame} IN (${inList(editions)})`;
+  return sql`${cardPrinting.frameEffects} ? ${frame}`;
 }
