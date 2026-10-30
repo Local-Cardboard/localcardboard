@@ -32,6 +32,7 @@ import {
   typeCondition,
 } from "./text";
 import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
+import { typeRuleWords } from "./type-rules";
 import type { WordGroup } from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
@@ -257,6 +258,7 @@ export const WORD_GROUPS: WordGroup[] = [
   dateWords, // Dates (#74)
   lookWords, // How a printing looks: artists (#78), wm, border and stamp (#79), frame (#80)
   contentWarningWords, // is:contentwarning (#81)
+  typeRuleWords, // is:spell, permanent, historic, party and outlaw (#87)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

@@ -163,7 +163,7 @@ export const ticketWords: Record<number, string> = {
        is:split is:flip is:transform is:meld is:leveler is:mdfc is:dfc is:doublesided
        is:adventure is:class is:prepare is:augmentation is:reversible is:token is:artseries
        is:planar is:meldpart is:meldresult
-       is:spell is:permanent is:historic is:party is:outlaw is:bear is:vanilla is:hybrid
+       is:bear is:vanilla is:hybrid
        is:phyrexian is:gamechanger is:reserved
        is:booster is:prerelease is:release is:buyabox is:giftbox is:gameday is:fnm
        is:judge_gift is:league is:arena_league is:player_rewards is:media_insert is:instore

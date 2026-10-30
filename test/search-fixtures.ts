@@ -115,6 +115,23 @@ export const lookLines: string[] = jsonLines("test/fixtures/search/look.jsonl");
 // of its own (The Superlatorium, unf 230a). The Convincing General's artist is "".
 export const criteriaLines: string[] = jsonLines("test/fixtures/search/criteria.jsonl");
 
+// 21 more real printings for the is: words that follow the type line (#87), taken from
+// the local full-card database as our import stored it (Oct 30, 2026): two-faced cards
+// with a land on one face (Valakut Awakening // Valakut Stoneforge, an instant in
+// front; Westvale Abbey // Ormendahl, Profane Prince, a land in front with a legendary
+// back; Dowsing Dagger // Lost Vale, an artifact in front; Ishgard, the Holy See //
+// Faith & Grief, a land with an Adventure sorcery); a land creature (Dryad
+// Arbor), a legendary land (Urborg, Tomb of Yawgmoth) and a basic one (Island); an
+// Attraction (Balloon Stand) and a Conspiracy (Backup Plan); a Saga that isn't
+// legendary (History of Benalia); an instant (Counterspell) and a creature in none of
+// the groups (Grizzly Bears); a Cleric (Abbey Matron), a Pirate (Fathom Fleet Captain)
+// and a Rogue (Robber of the Rich); a Kindred Rogue sorcery (Notorious Throng);
+// changelings, a creature (Amoeboid Changeling) and a Kindred instant (Nameless
+// Inversion); a type line naming no card type (Old Fogey, "Summon — Dinosaur"); and
+// tokens, one whose type line says so (Soldier, tdom 3) and one whose doesn't
+// (Manifest, tncc 3: "Creature").
+export const typeRuleLines: string[] = jsonLines("test/fixtures/search/type-rules.jsonl");
+
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
 }

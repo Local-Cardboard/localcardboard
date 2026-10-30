@@ -213,7 +213,7 @@ const isValues: Record<string, ValueSpec> = {
     `
     split flip transform/tdfc meld leveler mdfc/modaldfc dfc doublesided adventure class
     prepare augmentation/augment reversible token artseries planar meldpart meldresult
-    spell permanent historic party outlaw bear vanilla hybrid/splitmana phyrexian/phyrexia
+    bear vanilla hybrid/splitmana phyrexian/phyrexia
     gamechanger reserved
     booster prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
     player_rewards media_insert instore convention set_promo intro_pack/intropack
@@ -230,6 +230,9 @@ const isValues: Record<string, ValueSpec> = {
   `,
     { ticket: 43 },
   ),
+  // Words that follow the type line (#87, part of #43): research note §2, "Spells,
+  // permanents, historic, party and outlaw".
+  ...listed("spell permanent historic party outlaw", { built: true }),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `
