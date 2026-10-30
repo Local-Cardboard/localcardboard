@@ -153,8 +153,6 @@ export const researchNoteIsWords = [
 export const ticketWords: Record<number, string> = {
   // #40, split into #70 to #74: sets, collector numbers, set types and oracle IDs
   // (#70) are built.
-  71: "b g",
-
   72: "r edhrec",
 
   73: "f banned restricted game",

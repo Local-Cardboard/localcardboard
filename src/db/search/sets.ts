@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { cardPrinting, cardSet } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { operator } from "./compare";
@@ -22,6 +23,8 @@ const SET_WORD_CONDITIONS: Record<string, (term: Term) => SQL> = {
   oracleid: oracleIdCondition,
 
   // Blocks and set groups (#71)
+  b: blockCondition,
+  g: setGroupCondition,
 
   // Rarity and EDHREC rank (#72)
 
@@ -71,6 +74,42 @@ function oracleIdCondition(term: Term): SQL {
 }
 
 // ---- Blocks and set groups (#71) ----
+
+// `b:` and `g:` name a set by its code or its name, whatever its capitals, as on
+// Scryfall (b:"rise of the eldrazi" works as b:roe; Oct 30, 2026). A set the set list
+// doesn't have finds nothing, with no warning (b:zzz and g:zzz on Scryfall).
+
+// `b:wwk` finds the printings of every set in Worldwake's block. A set in no block
+// stands for itself and its parent, but not its children, as on Scryfall (b:pecl finds
+// pecl and ecl, b:ecl ecl alone; Oct 30, 2026).
+function blockCondition(term: Term): SQL {
+  return setsOf(
+    term,
+    sql`${member.blockCode} = ${named.blockCode}
+      OR (${named.blockCode} IS NULL AND ${member.code} IN (${named.code}, ${named.parentSetCode}))`,
+  );
+}
+
+// `g:ecc` finds the set, its parent, its siblings and its children: ecl, pecl, aecl,
+// tecl, tecc and ecc on Scryfall (Oct 30, 2026), but neither a grandchild (g:ecl leaves
+// out tecc) nor a grandparent (g:tecc leaves out ecl).
+function setGroupCondition(term: Term): SQL {
+  return setsOf(
+    term,
+    sql`${member.code} IN (${named.code}, ${named.parentSetCode})
+      OR ${member.parentSetCode} IN (${named.code}, ${named.parentSetCode})`,
+  );
+}
+
+const named = alias(cardSet, "named");
+const member = alias(cardSet, "member");
+
+// The printings whose set is a `member` that `related` ties to the set `term` names.
+function setsOf(term: Term, related: SQL): SQL {
+  return sql`${cardPrinting.setCode} IN (SELECT ${member.code} FROM ${cardSet} AS member JOIN ${cardSet} AS named
+    ON ${named.code} = lower(${term.value}) OR lower(${named.name}) = lower(${term.value})
+    WHERE ${related})`;
+}
 
 // ---- Rarity and EDHREC rank (#72) ----
 
