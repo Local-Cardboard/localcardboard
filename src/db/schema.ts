@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import {
   boolean,
   char,
@@ -91,6 +91,22 @@ const releasedAt = sql`make_date(split_part(data->>'released_at', '-', 1)::int,
   split_part(data->>'released_at', '-', 2)::int,
   split_part(data->>'released_at', '-', 3)::int)`;
 
+// Name folding, shared by the name lookup columns and name search, so a search folds
+// what it looks for exactly as the columns fold names. normalize takes each accented
+// letter apart, so the accent can be dropped (û becomes u).
+
+// Lower-cased, without accents: for exact names.
+export function unaccentedLower(text: SQL): SQL {
+  return sql`lower(regexp_replace(normalize(${text}, NFD), '[\\u0300-\\u036f]', '', 'g'))`;
+}
+
+// Letters and digits only, lower-cased, without accents: for plain name words and the
+// name order (decision 70). In Scryfall's names nothing else survives but a dash and a
+// colon from outside ASCII, and ®.
+export function foldName(text: SQL): SQL {
+  return sql`regexp_replace(lower(normalize(${text}, NFD)), '[^a-z0-9]', '', 'g')`;
+}
+
 // One row per paper printing in Scryfall's Default Cards file. Never deleted:
 // a printing that disappears from the file gets `missing_since` instead.
 export const cardPrinting = pgTable(
@@ -110,6 +126,23 @@ export const cardPrinting = pgTable(
     name: text()
       .notNull()
       .generatedAlwaysAs(sql`data->>'name'`),
+    // Plain name words match inside it, and results come in its order (decision 70).
+    foldedName: text("folded_name")
+      .notNull()
+      .generatedAlwaysAs(foldName(sql`data->>'name'`)),
+    // The whole name and each face's name, for exact names (`!`). A card with several
+    // faces is named after them, joined by " // " (Fire // Ice).
+    exactNames: text("exact_names")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(
+        sql`string_to_array(${unaccentedLower(sql`data->>'name'`)}, ' // ')
+          || ${unaccentedLower(sql`data->>'name'`)}`,
+      ),
+    // Search leaves these printings out entirely (decision 49).
+    contentWarning: boolean("content_warning")
+      .notNull()
+      .generatedAlwaysAs(sql`COALESCE((data->>'content_warning')::boolean, false)`),
     setCode: text("set_code")
       .notNull()
       .generatedAlwaysAs(sql`data->>'set'`),
@@ -140,6 +173,9 @@ export const cardPrinting = pgTable(
     index("card_printing_tcgplayer_etched_id_idx").on(table.tcgplayerEtchedId),
     index("card_printing_set_number_idx").on(table.setCode, table.collectorNumber),
     index("card_printing_oracle_id_idx").on(table.oracleId),
+    // Trigrams let a word match inside names without reading every row.
+    index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
+    index("card_printing_exact_names_idx").using("gin", table.exactNames),
   ],
 );
 

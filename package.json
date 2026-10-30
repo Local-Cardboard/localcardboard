@@ -19,7 +19,8 @@
     "import:scryfall": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/scryfall.ts",
     "import:prices": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/prices.ts",
     "import:stock": "tsx src/imports/stock.ts",
-    "import:shops": "tsx src/imports/shops.ts"
+    "import:shops": "tsx src/imports/shops.ts",
+    "search": "tsx src/db/search/command.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",

@@ -44,6 +44,8 @@ export const printingShape = z
     digital: z.boolean(),
     tcgplayer_id: tcgplayerId,
     tcgplayer_etched_id: tcgplayerId,
+    // The content-warning lookup column reads it as true or false.
+    content_warning: z.boolean().nullish(),
     // A reversible card has its oracle ID on each side instead (decision 47).
     card_faces: z.array(z.looseObject({ oracle_id: id.nullish() })).nullish(),
   })

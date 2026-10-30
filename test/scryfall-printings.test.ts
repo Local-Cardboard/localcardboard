@@ -77,6 +77,13 @@ describe("processPrintingLine", () => {
     const numbered = processPrintingLine(JSON.stringify({ ...printing, collector_number: 149 }), 8);
     expect(numbered).toMatchObject({ kind: "odd", odd: { problem: /^collector_number: / } });
 
+    // The content-warning lookup column reads it as true or false.
+    const warned = { ...JSON.parse(line(ids.bolt)), content_warning: "maybe" };
+    expect(processPrintingLine(JSON.stringify(warned), 12)).toMatchObject({
+      kind: "odd",
+      odd: { problem: /^content_warning: / },
+    });
+
     const noOracle = { ...JSON.parse(line(ids.bolt)), oracle_id: undefined };
     expect(processPrintingLine(JSON.stringify(noOracle), 9)).toMatchObject({
       kind: "odd",

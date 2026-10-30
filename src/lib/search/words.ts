@@ -1,0 +1,250 @@
+// Every search word in Scryfall's search syntax, with its aliases (research note
+// docs/research/scryfall-search.md, §1 and §4), plus our own (decisions 68 and 73),
+// and how search treats each today. A word our data can't answer is ignored with
+// its reason, and the rest of the search runs (decision 56). Every other word is
+// ignored as "not built yet" until the ticket that builds it marks it `built`.
+
+// What a search word tests: the printing, a copy a shop has (the fitting copy rule,
+// decisions 65 and 68), or neither: an option for how results are shown.
+export type WordKind = "printing" | "copy" | "option";
+
+export type Treatment =
+  { kind: "searched" } | { kind: "no-data" | "not-built" | "unknown"; reason: string };
+
+interface ValueSpec {
+  aliases?: string[];
+  kind?: WordKind;
+  // Why our data can't answer it.
+  noData?: string;
+  built?: boolean;
+}
+
+interface WordSpec extends ValueSpec {
+  // The values it takes, when they come from a list. Any other value is unknown,
+  // unless the word also takes values from outside the list.
+  values?: Record<string, ValueSpec>;
+  otherValues?: boolean;
+}
+
+const NO_FIELD = "Scryfall's card data has no field for it";
+const ALL_LANGUAGES = "it needs Scryfall's card file in every language, which we don't load";
+const NO_EUROS = "we load no euro prices";
+const NO_TIX = "we load no Magic Online ticket prices";
+
+// Values written as a list: "transform/tdfc meld" is `transform`, alias `tdfc`, and `meld`.
+function listed(list: string, spec: ValueSpec = {}): Record<string, ValueSpec> {
+  return Object.fromEntries(
+    list
+      .trim()
+      .split(/\s+/)
+      .map((entry) => {
+        const [value, ...aliases] = entry.split("/");
+        return [value!, aliases.length > 0 ? { ...spec, aliases } : spec];
+      }),
+  );
+}
+
+// Scryfall's card languages (https://scryfall.com/docs/api/languages, Oct 29, 2026):
+// the code, the code printed on cards where it differs, and the name.
+const languages = listed(
+  `en/english es/sp/spanish fr/french de/german it/italian pt/portuguese ja/jp/japanese
+   ko/kr/korean ru/russian zhs/cs/simplifiedchinese zht/ct/traditionalchinese he/hebrew
+   la/latin grc/ag/ancientgreek ar/arabic sa/sanskrit ph/phyrexian qya/quenya dw/dwarvish
+   tlh/kl/klingon`,
+  { noData: ALL_LANGUAGES },
+);
+
+// The is:, has: and not: words, in the order of the research note's §4 tables:
+// layouts and faces, rules ideas, Commander, how a printing was sold, finish and
+// frame, printing history, fields that are present, and land nicknames.
+const isValues: Record<string, ValueSpec> = {
+  ...listed(`
+    split flip transform/tdfc meld leveler mdfc/modaldfc dfc doublesided adventure class
+    prepare augmentation/augment reversible token artseries planar meldpart meldresult
+    spell permanent historic party outlaw bear vanilla frenchvanilla modal etb manland
+    companion hybrid/splitmana phyrexian/phyrexia
+    commander brawler/brawlcommander duelcommander oathbreaker partner gamechanger reserved
+    booster prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
+    player_rewards media_insert instore convention set_promo intro_pack/intropack
+    planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
+    datestamped stamped playtest promo spotlight/story scryfallpreview digital/online alchemy
+    universesbeyond notuniversesbeyond ff masterpiece funny extra memorabilia
+    glossy full/fullart hires/highres textless oversized variation new old modern future
+    colorshifted tombstone showcase extended/extendedart inverted futureshifted timeshifted
+    borderless default/typical/normal/traditional/baseline
+    atypical/nondefault/abnormal/nontraditional surgefoil galaxyfoil fracturefoil fbb fwb
+    reprint unique/onlyprint firstprint englishart paperart
+    indicator/ci watermark multiverseid/multiverse arenaid mtgoid tcgplayer cardmarket
+    resource illustration artist flavor flavorname localizedname printedtext related back
+    lights stamp
+    bikeland/cycleland/bicycleland bondland/crowdland/bbdland/battlebondland bounceland/karoo
+    canopyland/canland checkland creatureland dual fastland fetchland filterland gainland
+    painland pathway scryland surveilland shadowland/snarl shockland slowland storageland
+    tangoland/battleland tricycleland/trikeland/triome triland
+  `),
+  // A finish tests the copy a shop has (decision 65).
+  ...listed("foil nonfoil etched/etch", { kind: "copy" }),
+  ...listed(
+    `artistmisprint invitational covered worthy spellbook conjureonly oddframe translucent
+     newinpauper rebalanced`,
+    { noData: NO_FIELD },
+  ),
+  spikey: { noData: "Scryfall's card data has only today's bans and restrictions" },
+  // Search leaves out every printing with a content warning, so this matches nothing
+  // (decision 49).
+  contentwarning: { built: true },
+};
+
+const searchWords: Record<string, WordSpec> = {
+  // Plain words, quoted phrases and `!` exact names are name words too.
+  name: { built: true },
+  // Colours, mana and stats
+  c: { aliases: ["color", "colors"] },
+  id: { aliases: ["identity"] },
+  m: { aliases: ["mana"] },
+  mv: { aliases: ["manavalue", "cmc"] },
+  devotion: {},
+  produces: {},
+  pow: { aliases: ["power"] },
+  tou: { aliases: ["toughness"] },
+  pt: { aliases: ["powtou"] },
+  loy: { aliases: ["loyalty"] },
+  def: {},
+  // Types and text
+  t: { aliases: ["type"] },
+  o: { aliases: ["oracle"] },
+  fo: { aliases: ["fulloracle"] },
+  kw: { aliases: ["keyword"] },
+  ft: { aliases: ["flavor"] },
+  // Sets, rarity, formats and dates
+  s: { aliases: ["e", "set", "edition"] },
+  cn: { aliases: ["number"] },
+  b: { aliases: ["block"] },
+  g: { aliases: ["group"] },
+  st: {},
+  r: { aliases: ["rarity"] },
+  f: { aliases: ["format"] },
+  banned: {},
+  restricted: {},
+  edhrec: { aliases: ["edhrecrank"] },
+  game: {},
+  year: {},
+  date: {},
+  oracleid: {},
+  // Artist and the printing's look
+  a: { aliases: ["artist"] },
+  artists: {},
+  wm: { aliases: ["watermark"] },
+  border: {},
+  frame: {},
+  stamp: {},
+  // A card's printing history
+  prints: {},
+  sets: {},
+  paperprints: {},
+  papersets: {},
+  illustrations: {},
+  new: {
+    values: { ...listed("rarity art artist flavor frame"), language: { noData: ALL_LANGUAGES } },
+  },
+  // `in:` also takes a set code, set type, game or rarity.
+  in: { values: languages, otherValues: true },
+  // `not:x` is a negated `is:x`.
+  is: { aliases: ["has", "not"], values: isValues },
+  // Tags
+  art: { aliases: ["atag", "arttag"] },
+  function: { aliases: ["otag", "oracletag"] },
+  // Copy words: our own `shop:` and `shopprice` among them (decision 68)
+  lang: { aliases: ["language"], kind: "copy" },
+  usd: { kind: "copy" },
+  shop: { kind: "copy" },
+  shopprice: { kind: "copy" },
+  // No data for these
+  cube: { noData: "Scryfall doesn't publish its cube lists" },
+  eur: { noData: NO_EUROS },
+  tix: { noData: NO_TIX },
+  // Options
+  order: {
+    aliases: ["sort"],
+    kind: "option",
+    values: {
+      ...listed(`artist cmc power toughness set name usd rarity color released spoiled edhrec
+                 penny imageupdated shopprice`),
+      eur: { noData: NO_EUROS },
+      tix: { noData: NO_TIX },
+      review: { noData: "it's Scryfall's own order for reviewing sets, which it doesn't publish" },
+    },
+  },
+  direction: { kind: "option", values: listed("asc desc") },
+  prefer: {
+    kind: "option",
+    values: {
+      ...listed(`best oldest newest usd-low/usdlow usd-high/usdhigh promo default
+                 atypical/nondefault universesbeyond/ub notuniversesbeyond/notub`),
+      ...listed("eur-low/eurlow eur-high/eurhigh", { noData: NO_EUROS }),
+      ...listed("tix-low/tixlow tix-high/tixhigh", { noData: NO_TIX }),
+    },
+  },
+  unique: { kind: "option", values: listed("cards prints art") },
+  cheapest: {
+    kind: "option",
+    values: { usd: {}, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },
+  },
+  include: { kind: "option", values: listed("extras unstocked") },
+  display: { kind: "option", noData: "it only changes the layout of Scryfall's own pages" },
+};
+
+// Every spelling, lower-cased, mapped to its canonical word, or value within a word.
+function spellings(table: Record<string, ValueSpec>): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const [name, spec] of Object.entries(table)) {
+    for (const spelling of [name, ...(spec.aliases ?? [])]) map.set(spelling.toLowerCase(), name);
+  }
+  return map;
+}
+
+const wordSpellings = spellings(searchWords);
+const valueSpellings = new Map(
+  Object.entries(searchWords).map(([word, spec]) => [word, spellings(spec.values ?? {})]),
+);
+
+// The canonical search word for a word as typed (`type` gives `t`), if there is one.
+export function canonicalWord(typed: string): string | undefined {
+  return wordSpellings.get(typed.toLowerCase());
+}
+
+// The table's own entry only, so `constructor:` isn't taken for a search word.
+function wordSpec(word: string): WordSpec | undefined {
+  return Object.hasOwn(searchWords, word) ? searchWords[word] : undefined;
+}
+
+function listedValue(word: string, value: string): ValueSpec | undefined {
+  const canonical = valueSpellings.get(word)?.get(value.toLowerCase());
+  return canonical === undefined ? undefined : wordSpec(word)?.values?.[canonical];
+}
+
+export function wordKind(word: string, value: string): WordKind {
+  return listedValue(word, value)?.kind ?? wordSpec(word)?.kind ?? "printing";
+}
+
+const SEARCHED: Treatment = { kind: "searched" };
+const NOT_BUILT: Treatment = { kind: "not-built", reason: "not built yet" };
+
+function treatment(spec: ValueSpec): Treatment {
+  if (spec.noData) return { kind: "no-data", reason: spec.noData };
+  return spec.built ? SEARCHED : NOT_BUILT;
+}
+
+// How search treats a term: `word` is the canonical search word, or the word as
+// typed when there is none, and `regex` says the value was a pattern (/…/).
+export function treatTerm(word: string, value: string, regex: boolean): Treatment {
+  const spec = wordSpec(word);
+  if (!spec) return { kind: "unknown", reason: `unknown search word “${word}”` };
+  // Name patterns come with the other patterns, in t:, o: and ft:.
+  if (word === "name" && regex) return NOT_BUILT;
+  if (!spec.values || spec.noData) return treatment(spec);
+  const valueSpec = listedValue(word, value);
+  if (valueSpec) return treatment(valueSpec);
+  if (spec.otherValues) return treatment(spec);
+  return { kind: "unknown", reason: `unknown value “${value}” for ${word}:` };
+}
