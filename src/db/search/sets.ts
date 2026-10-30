@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { cardPrinting, cardSet } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
+import { canonicalValue } from "@/lib/search/words";
 import { operator } from "./compare";
 
 // The set, rarity, format and date words (#40, built in five parts: #70 to #74), as
@@ -31,6 +32,10 @@ const SET_WORD_CONDITIONS: Record<string, (term: Term) => SQL> = {
   edhrec: edhrecRankCondition,
 
   // Formats and games (#73)
+  f: (term) => legalityCondition(term, ["legal", "restricted"]),
+  banned: (term) => legalityCondition(term, ["banned"]),
+  restricted: (term) => legalityCondition(term, ["restricted"]),
+  game: gameCondition,
 
   // Dates (#74)
 };
@@ -160,5 +165,23 @@ function edhrecRankCondition(term: Term): SQL {
 }
 
 // ---- Formats and games (#73) ----
+
+// `f:modern` finds the printings legal in Modern, a card restricted there counting as
+// legal (Scryfall's !"Sol Ring" f:vintage finds it; Oct 30, 2026); `banned:` and
+// `restricted:` those banned or restricted there. The format may be one of Scryfall's
+// shortcuts (f:edh is f:commander), which the words module has already checked.
+function legalityCondition(term: Term, legalities: string[]): SQL {
+  const format = canonicalValue(term.word, term.value) ?? term.value;
+  return sql`${cardPrinting.legalities}->>${format} IN (${sql.join(
+    legalities.map((legality) => sql`${legality}`),
+    sql`, `,
+  )})`;
+}
+
+// `game:arena` finds the paper printings that are also on Arena: we keep no other
+// printings (decision 31).
+function gameCondition(term: Term): SQL {
+  return sql`${cardPrinting.games} ? ${term.value.toLowerCase()}`;
+}
 
 // ---- Dates (#74) ----

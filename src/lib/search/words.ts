@@ -120,6 +120,23 @@ function edhrecRankProblem(value: string): string | undefined {
   return /^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value) ? undefined : `"${value}" isn't a number`;
 }
 
+// The formats in Scryfall's card data (its legalities), each with the shortcuts
+// Scryfall's f:, banned: and restricted: still take (measured Oct 30, 2026; research
+// note §2): f:edh is f:commander, f:1 f:vintage. Any other is unknown: "Unknown game
+// format “extended”".
+const formats = listed(
+  `standard/s/t2/type2/2 future/f historic/h timeless/t/tl/time gladiator/gl
+   pioneer/pi/pio/e modern/m legacy/l pauper/p vintage/v/1/t1/type1 penny/pd
+   commander/edh/c oathbreaker/ob standardbrawl/sb brawl/b/hb/historicbrawl
+   competitivebrawl/cb/cbrawl alchemy/a paupercommander/pdh duel/dc/d/duelcommander
+   oldschool/os premodern/pre predh tlr`,
+  { built: true },
+);
+
+// Scryfall's games: our data holds only paper printings (decision 31), so game:astral
+// and game:sega, which Scryfall knows, find nothing.
+const games = listed("paper arena mtgo astral sega", { built: true });
+
 // Scryfall: "You must provide a valid v4 UUID." (Oct 30, 2026).
 const ORACLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -215,11 +232,12 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   r: { aliases: ["rarity"], values: rarities, built: true },
   edhrec: { aliases: ["edhrecrank"], built: true, valueProblem: edhrecRankProblem },
 
-  // Formats and games (#73)
-  f: { aliases: ["format"], ticket: 73 },
-  banned: { ticket: 73 },
-  restricted: { ticket: 73 },
-  game: { ticket: 73 },
+  // Formats and games (#73): Scryfall finds nothing for these with any other
+  // comparison (f!=modern, game>arena; Oct 30, 2026).
+  f: { aliases: ["format"], values: formats, built: true, comparisons: [":", "="] },
+  banned: { values: formats, built: true, comparisons: [":", "="] },
+  restricted: { values: formats, built: true, comparisons: [":", "="] },
+  game: { values: games, built: true, comparisons: [":", "="] },
 
   // Dates (#74)
   year: { ticket: 74 },
@@ -318,6 +336,12 @@ const valueSpellings = new Map(
 // The canonical search word for a word as typed (`type` gives `t`), if there is one.
 export function canonicalWord(typed: string): string | undefined {
   return wordSpellings.get(typed.toLowerCase());
+}
+
+// The listed value of `word` that `typed` spells (`edh` gives `commander` for f:),
+// if there is one.
+export function canonicalValue(word: string, typed: string): string | undefined {
+  return valueSpellings.get(word)?.get(typed.toLowerCase());
 }
 
 // The table's own entry only, so `constructor:` isn't taken for a search word.
