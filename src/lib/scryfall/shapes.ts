@@ -90,9 +90,9 @@ export const printingShape = z
     frame: z.string().min(1),
     frame_effects: z.array(z.string()).nullish(),
     // The meld role column reads the component of the printing's own entry in its
-    // related cards, found by its ID. The flag columns read true or false, and the
+    // related cards, found by its name. The flag columns read true or false, and the
     // promo types column keeps the list of names.
-    all_parts: z.array(z.looseObject({ id, component: z.string() })).nullish(),
+    all_parts: z.array(z.looseObject({ id, name: z.string(), component: z.string() })).nullish(),
     game_changer: z.boolean().nullish(),
     reserved: z.boolean().nullish(),
     booster: z.boolean().nullish(),

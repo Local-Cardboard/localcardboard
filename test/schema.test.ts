@@ -139,6 +139,9 @@ describe("the printing lookup columns", () => {
         promo: true,
         promoTypes: ["prerelease", "datestamped", "universesbeyond"],
       },
+      // A reprint: its related cards list the first printing's ID, so its name finds its
+      // entry.
+      { ...none, printing: "sld 1336b", layout: "meld", meldRole: "meld_result" },
       { ...none, printing: "tfra 16", layout: "emblem" },
       { ...none, printing: "tfrc 3", layout: "token" },
       { ...none, printing: "unk MZ05a", layout: "normal", promoTypes: ["playtest"] },
@@ -151,6 +154,34 @@ describe("the printing lookup columns", () => {
         reserved: true,
       },
     ]);
+  });
+
+  // Gaea's Cradle has three of the flags set; without all five, each reads false.
+  it("reads a flag Scryfall leaves out as false", async () => {
+    const cradle = criteriaLines.find((line) => line.includes('"name": "Gaea\'s Cradle"'));
+    const withoutFlags = JSON.parse(cradle!) as Record<string, unknown>;
+    for (const flag of ["game_changer", "reserved", "booster", "promo", "story_spotlight"]) {
+      delete withoutFlags[flag];
+    }
+    await resetScryfall(database);
+    await loadPrintings(database, [JSON.stringify(withoutFlags)]);
+    const flags = await database.db
+      .select({
+        gameChanger: schema.cardPrinting.gameChanger,
+        reserved: schema.cardPrinting.reserved,
+        booster: schema.cardPrinting.booster,
+        promo: schema.cardPrinting.promo,
+        storySpotlight: schema.cardPrinting.storySpotlight,
+      })
+      .from(schema.cardPrinting);
+    const allFalse = {
+      gameChanger: false,
+      reserved: false,
+      booster: false,
+      promo: false,
+      storySpotlight: false,
+    };
+    expect(flags).toEqual([allFalse]);
   });
 });
 

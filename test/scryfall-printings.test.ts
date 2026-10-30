@@ -18,6 +18,15 @@ function faces(...changes: Record<string, unknown>[]) {
 }
 
 describe("processPrintingLine", () => {
+  // The problem the shape check finds in a printing, or "printing" when it keeps it.
+  const oddPrinting = (printing: Record<string, unknown>) => {
+    const result = processPrintingLine(JSON.stringify(printing), 1);
+    return result.kind === "odd" ? result.odd.problem : result.kind;
+  };
+  // The same for a fixture printing (Lightning Bolt unless named) with fields changed.
+  const odd = (changes: Record<string, unknown>, id: string = ids.bolt) =>
+    oddPrinting({ ...JSON.parse(line(id)), ...changes });
+
   it("keeps every awkward paper layout as it is", () => {
     expect(kept(ids.split)).toMatchObject({ name: "Fire // Ice", layout: "split" });
     expect(kept(ids.transform)).toMatchObject({ layout: "transform" });
@@ -113,11 +122,6 @@ describe("processPrintingLine", () => {
 
   // The colour lookup columns read these as lists of colour letters (decision 52).
   it("turns away colours the colour lookup columns can't read", () => {
-    const odd = (changes: Record<string, unknown>, id: string = ids.bolt) => {
-      const printing = { ...JSON.parse(line(id)), ...changes };
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
     expect(odd({ colors: ["X"] })).toMatch(/^colors\.0: /);
     expect(odd({ colors: "R" })).toMatch(/^colors: /);
     expect(odd({ color_identity: undefined })).toMatch(/^color_identity: /);
@@ -143,11 +147,6 @@ describe("processPrintingLine", () => {
   // The mana value and stat lookup columns read cmc as a number and the stats as
   // text, on the card and its first two faces (decision 52).
   it("turns away mana values and stats the lookup columns can't read", () => {
-    const odd = (changes: Record<string, unknown>, id: string = ids.bolt) => {
-      const printing = { ...JSON.parse(line(id)), ...changes };
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
     expect(odd({ cmc: "1" })).toMatch(/^cmc: /);
     expect(odd({ power: 3 })).toMatch(/^power: /);
     expect(odd({ loyalty: 3 })).toMatch(/^loyalty: /);
@@ -171,11 +170,6 @@ describe("processPrintingLine", () => {
   // The mana cost lookup columns read mana costs as braced symbols, and type lines as
   // text, on the card and each face (decision 52).
   it("turns away mana costs and type lines the lookup columns can't read", () => {
-    const odd = (changes: Record<string, unknown>, id: string = ids.bolt) => {
-      const printing = { ...JSON.parse(line(id)), ...changes };
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
     expect(odd({ mana_cost: "" })).toBe("printing");
     expect(odd({ mana_cost: "{1}{R} // {1}{U}" })).toBe("printing");
     expect(odd({ mana_cost: "R" })).toMatch(/^mana_cost: /);
@@ -192,11 +186,6 @@ describe("processPrintingLine", () => {
 
   // The type line column takes the card's own, else joins its two sides' (decision 52).
   it("turns away a printing with no type line the lookup column can read", () => {
-    const odd = (changes: Record<string, unknown>, id: string = ids.bolt) => {
-      const printing = { ...JSON.parse(line(id)), ...changes };
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
     expect(odd({ type_line: undefined })).toMatch(/^type_line: missing/);
     expect(odd({ type_line: null })).toMatch(/^type_line: missing/);
     expect(odd({}, ids.reversible)).toBe("printing");
@@ -208,84 +197,67 @@ describe("processPrintingLine", () => {
   // The rules text columns read the card's text, or each of up to five faces'; the
   // keyword column folds the keywords list's JSON text (decision 52).
   it("turns away a printing whose rules text or keywords the lookup columns can't read", () => {
-    const odd = (printing: Record<string, unknown>) => {
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
-    const bolt = () => JSON.parse(line(ids.bolt)) as Record<string, unknown>;
     const split = () =>
       JSON.parse(line(ids.split)) as { card_faces: Record<string, unknown>[] } & Record<
         string,
         unknown
       >;
-    expect(odd({ ...bolt(), oracle_text: undefined })).toMatch(/^oracle_text: missing/);
-    expect(odd({ ...bolt(), oracle_text: null })).toMatch(/^oracle_text: missing/);
-    expect(odd({ ...bolt(), oracle_text: "" })).toBe("printing");
+    expect(odd({ oracle_text: undefined })).toMatch(/^oracle_text: missing/);
+    expect(odd({ oracle_text: null })).toMatch(/^oracle_text: missing/);
+    expect(odd({ oracle_text: "" })).toBe("printing");
     const faceless = split();
     delete faceless.card_faces[1]!.oracle_text;
-    expect(odd(faceless)).toMatch(/^oracle_text: missing/);
+    expect(oddPrinting(faceless)).toMatch(/^oracle_text: missing/);
     const fiveFaces = split();
     fiveFaces.card_faces = [
       ...fiveFaces.card_faces,
       ...fiveFaces.card_faces,
       fiveFaces.card_faces[0]!,
     ];
-    expect(odd(fiveFaces)).toBe("printing");
+    expect(oddPrinting(fiveFaces)).toBe("printing");
     const sixFaces = split();
     sixFaces.card_faces = [...sixFaces.card_faces, ...sixFaces.card_faces, ...sixFaces.card_faces];
-    expect(odd(sixFaces)).toMatch(/^card_faces: /);
+    expect(oddPrinting(sixFaces)).toMatch(/^card_faces: /);
     // With ~ the columns write each face's name as ~ (the schema's withCardAsTilde).
     const nameless = split();
     delete nameless.card_faces[1]!.name;
-    expect(odd(nameless)).toMatch(/^card_faces\.1\.name: /);
+    expect(oddPrinting(nameless)).toMatch(/^card_faces\.1\.name: /);
     const blankName = split();
     blankName.card_faces[0]!.name = "";
-    expect(odd(blankName)).toMatch(/^card_faces\.0\.name: /);
+    expect(oddPrinting(blankName)).toMatch(/^card_faces\.0\.name: /);
 
-    expect(odd({ ...bolt(), keywords: undefined })).toMatch(/^keywords: /);
-    expect(odd({ ...bolt(), keywords: ["Flying", "Plain, Simple Garak", "Allons-y!"] })).toBe(
-      "printing",
-    );
+    expect(odd({ keywords: undefined })).toMatch(/^keywords: /);
+    expect(odd({ keywords: ["Flying", "Plain, Simple Garak", "Allons-y!"] })).toBe("printing");
     for (const keyword of ["Fly|ing", 'Say "hi"', "Back\\slash"]) {
-      expect(odd({ ...bolt(), keywords: [keyword] }), keyword).toMatch(/^keywords\.0: /);
+      expect(odd({ keywords: [keyword] }), keyword).toMatch(/^keywords\.0: /);
     }
   });
 
   // The flavour text column reads the card's text, or each face's when it has faces
   // (decision 52). Not every card or face has flavour text.
   it("turns away a printing whose flavour text the lookup column can't read", () => {
-    const odd = (printing: Record<string, unknown>) => {
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
-    const bolt = () => JSON.parse(line(ids.bolt)) as Record<string, unknown>;
     const split = () =>
       JSON.parse(line(ids.split)) as { card_faces: Record<string, unknown>[] } & Record<
         string,
         unknown
       >;
-    expect(odd({ ...bolt(), flavor_text: undefined })).toBe("printing");
-    expect(odd({ ...bolt(), flavor_text: "Bang." })).toBe("printing");
-    expect(odd({ ...bolt(), flavor_text: 5 })).toMatch(/^flavor_text: /);
+    expect(odd({ flavor_text: undefined })).toBe("printing");
+    expect(odd({ flavor_text: "Bang." })).toBe("printing");
+    expect(odd({ flavor_text: 5 })).toMatch(/^flavor_text: /);
     const oneFace = split();
     oneFace.card_faces[1]!.flavor_text = "Brr.";
-    expect(odd(oneFace)).toBe("printing");
+    expect(oddPrinting(oneFace)).toBe("printing");
     oneFace.card_faces[0]!.flavor_text = ["Whoosh."];
-    expect(odd(oneFace)).toMatch(/^card_faces\.0\.flavor_text: /);
+    expect(oddPrinting(oneFace)).toMatch(/^card_faces\.0\.flavor_text: /);
     // An adventure card repeats its creature's flavour text on the card; the column
     // reads the faces, so flavour text found on the card alone is turned away.
     const repeated = split();
     repeated.card_faces[1]!.flavor_text = "Brr.";
-    expect(odd({ ...repeated, flavor_text: "Brr." })).toBe("printing");
-    expect(odd({ ...repeated, flavor_text: "Whoosh." })).toMatch(/^flavor_text: /);
+    expect(oddPrinting({ ...repeated, flavor_text: "Brr." })).toBe("printing");
+    expect(oddPrinting({ ...repeated, flavor_text: "Whoosh." })).toMatch(/^flavor_text: /);
   });
 
   it("turns away a rarity or EDHREC rank the lookup columns can't read", () => {
-    const odd = (changes: Record<string, unknown>) => {
-      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
     // The rarity column may not be null.
     expect(odd({ rarity: "bonus" })).toBe("printing");
     expect(odd({ rarity: undefined })).toMatch(/^rarity: /);
@@ -300,11 +272,6 @@ describe("processPrintingLine", () => {
   });
 
   it("turns away an artist or artist IDs the lookup columns can't read", () => {
-    const odd = (changes: Record<string, unknown>) => {
-      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
     // The artist column folds text; a printing may name no artist.
     expect(odd({ artist: "John Avon & David Martin" })).toBe("printing");
     expect(odd({ artist: undefined, artist_ids: undefined })).toBe("printing");
@@ -315,11 +282,6 @@ describe("processPrintingLine", () => {
   });
 
   it("turns away a watermark, border or stamp the lookup columns can't read", () => {
-    const odd = (changes: Record<string, unknown>) => {
-      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
     // The watermark column reads the card's and each face's as text; most have none.
     expect(odd({ watermark: "orzhov" })).toBe("printing");
     expect(odd({ watermark: ["orzhov"] })).toMatch(/^watermark: /);
@@ -338,11 +300,6 @@ describe("processPrintingLine", () => {
   });
 
   it("turns away a frame or frame effects the lookup columns can't read", () => {
-    const odd = (changes: Record<string, unknown>) => {
-      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
     // Every printing has a frame edition; its frame effects, when it has any, are a
     // list of names.
     expect(odd({ frame: undefined })).toMatch(/^frame: /);
@@ -356,17 +313,15 @@ describe("processPrintingLine", () => {
   });
 
   it("turns away related cards, flags or promo types the lookup columns can't read", () => {
-    const odd = (changes: Record<string, unknown>) => {
-      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
-    // The meld role is the component of the printing's own entry in its related cards.
+    // The meld role is the component of the printing's own entry in its related cards,
+    // the one with its name.
     const part = { object: "related_card", id: ids.bolt, component: "meld_part", name: "x" };
     expect(odd({ all_parts: [part] })).toBe("printing");
     expect(odd({ all_parts: undefined })).toBe("printing");
     expect(odd({ all_parts: part })).toMatch(/^all_parts: /);
     expect(odd({ all_parts: [{ ...part, id: "bolt" }] })).toMatch(/^all_parts\.0\.id: /);
+    expect(odd({ all_parts: [{ ...part, name: undefined }] })).toMatch(/^all_parts\.0\.name: /);
+    expect(odd({ all_parts: [{ ...part, name: 7 }] })).toMatch(/^all_parts\.0\.name: /);
     expect(odd({ all_parts: [{ ...part, component: undefined }] })).toMatch(
       /^all_parts\.0\.component: /,
     );
@@ -386,11 +341,6 @@ describe("processPrintingLine", () => {
   });
 
   it("turns away legalities or games the lookup columns can't read", () => {
-    const odd = (changes: Record<string, unknown>) => {
-      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
-      const result = processPrintingLine(JSON.stringify(printing), 1);
-      return result.kind === "odd" ? result.odd.problem : result.kind;
-    };
     // The legalities column is Scryfall's object of format and legality, never null.
     expect(odd({ legalities: { modern: "legal", tlr: "banned" } })).toBe("printing");
     expect(odd({ legalities: undefined })).toMatch(/^legalities: /);

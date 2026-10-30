@@ -95,6 +95,22 @@ const releasedAt = sql`make_date(split_part(data->>'released_at', '-', 1)::int,
   split_part(data->>'released_at', '-', 2)::int,
   split_part(data->>'released_at', '-', 3)::int)`;
 
+// A true-or-false field of the stored object; false when Scryfall leaves it out.
+function flag(field: string): SQL {
+  const value = sql.raw(`data->>'${field}'`);
+  return sql`COALESCE((${value})::boolean, false)`;
+}
+
+// Its own part in a meld: meld_part or meld_result, the component of the entry in its
+// related cards that has its name; null when it isn't one. A reprint's related cards
+// list the first printing's IDs (sld 1336b lists emn 15b's), so its name finds its
+// entry and its ID wouldn't (Ronny, Oct 30, 2026).
+const ownMeldEntry = sql.raw(
+  `'$.all_parts[*] ? (@.name == $name && (@.component == "meld_part" || @.component == "meld_result")).component'`,
+);
+const ownName = sql`jsonb_object(ARRAY['name', data->>'name'])`;
+const meldRole = sql`jsonb_path_query_first(data, ${ownMeldEntry}, ${ownName}) #>> '{}'`;
+
 // A list of colour letters as bits (src/lib/search/colours.ts), so search can compare
 // sets of colours with `&`. Null stays null.
 function colourBits(list: SQL, bits: Record<string, number>): SQL {
@@ -263,9 +279,7 @@ export const cardPrinting = pgTable(
           || ${unaccentedLower(sql`data->>'name'`)}`,
       ),
     // Search leaves these printings out entirely (decision 49).
-    contentWarning: boolean("content_warning")
-      .notNull()
-      .generatedAlwaysAs(sql`COALESCE((data->>'content_warning')::boolean, false)`),
+    contentWarning: boolean("content_warning").notNull().generatedAlwaysAs(flag("content_warning")),
     // The colours of each face, as bits, so a colour word can match either face
     // (research note §7): one entry when Scryfall gives the whole card's colours, as
     // it does for a split card, else one per face.
@@ -432,33 +446,18 @@ export const cardPrinting = pgTable(
       .notNull()
       .generatedAlwaysAs(sql`COALESCE(data->'frame_effects', '[]'::jsonb)`),
     // For the is: words (#43, built in parts from #81). Its layout (normal, token,
-    // art_series, meld, …), and its own part in a meld: meld_part or meld_result, from
-    // its own entry in its related cards; null when it isn't one.
+    // art_series, meld, …), and its own part in a meld (meldRole, above).
     layout: text("layout")
       .notNull()
       .generatedAlwaysAs(sql`data->>'layout'`),
-    meldRole: text("meld_role").generatedAlwaysAs(
-      sql`jsonb_path_query_first(data,
-        '$.all_parts[*] ? (@.id == $id && (@.component == "meld_part" || @.component == "meld_result")).component',
-        jsonb_object(ARRAY['id', data->>'id'])) #>> '{}'`,
-    ),
+    meldRole: text("meld_role").$type<"meld_part" | "meld_result">().generatedAlwaysAs(meldRole),
     // Whether it is a Game Changer, on the Reserved List, found in boosters, a promo,
     // and a Story Spotlight.
-    gameChanger: boolean("game_changer")
-      .notNull()
-      .generatedAlwaysAs(sql`COALESCE((data->>'game_changer')::boolean, false)`),
-    reserved: boolean("reserved")
-      .notNull()
-      .generatedAlwaysAs(sql`COALESCE((data->>'reserved')::boolean, false)`),
-    booster: boolean("booster")
-      .notNull()
-      .generatedAlwaysAs(sql`COALESCE((data->>'booster')::boolean, false)`),
-    promo: boolean("promo")
-      .notNull()
-      .generatedAlwaysAs(sql`COALESCE((data->>'promo')::boolean, false)`),
-    storySpotlight: boolean("story_spotlight")
-      .notNull()
-      .generatedAlwaysAs(sql`COALESCE((data->>'story_spotlight')::boolean, false)`),
+    gameChanger: boolean("game_changer").notNull().generatedAlwaysAs(flag("game_changer")),
+    reserved: boolean("reserved").notNull().generatedAlwaysAs(flag("reserved")),
+    booster: boolean("booster").notNull().generatedAlwaysAs(flag("booster")),
+    promo: boolean("promo").notNull().generatedAlwaysAs(flag("promo")),
+    storySpotlight: boolean("story_spotlight").notNull().generatedAlwaysAs(flag("story_spotlight")),
     // Scryfall's list of its kinds of promo (prerelease, playtest, universesbeyond, …);
     // empty when it has none.
     promoTypes: jsonb("promo_types")
