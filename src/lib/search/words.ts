@@ -2,7 +2,9 @@
 // docs/research/scryfall-search.md, §1 and §4), plus our own (decisions 68 and 73),
 // and how search treats each today. A word our data can't answer is ignored with
 // its reason, and the rest of the search runs (decision 56). Every other word is
-// ignored as "not built yet" until the ticket that builds it marks it `built`.
+// ignored as "not built yet", and names the M8 ticket that builds it (`ticket: 42`), so
+// a ticket finds its own words with one search. Building a word replaces its ticket
+// with `built`.
 import type { Comparison, Term } from "./reader";
 
 // What a search word tests: the printing, a copy a shop has (the fitting copy rule,
@@ -18,6 +20,8 @@ interface ValueSpec {
   // Why our data can't answer it.
   noData?: string;
   built?: boolean;
+  // The ticket that builds it, until it is built.
+  ticket?: number;
 }
 
 interface WordSpec extends ValueSpec {
@@ -57,36 +61,48 @@ const languages = listed(
   { noData: ALL_LANGUAGES },
 );
 
-// The is:, has: and not: words, in the order of the research note's §4 tables:
-// layouts and faces, rules ideas, Commander, how a printing was sold, finish and
-// frame, printing history, fields that are present, and land nicknames.
+// The is:, has: and not: words (the research note's §4 tables), grouped by the
+// ticket that builds them.
 const isValues: Record<string, ValueSpec> = {
-  ...listed(`
+  // Words that read a card field, or follow a rule Scryfall publishes.
+  ...listed(
+    `
     split flip transform/tdfc meld leveler mdfc/modaldfc dfc doublesided adventure class
     prepare augmentation/augment reversible token artseries planar meldpart meldresult
-    spell permanent historic party outlaw bear vanilla frenchvanilla modal etb manland
-    companion hybrid/splitmana phyrexian/phyrexia
-    commander brawler/brawlcommander duelcommander oathbreaker partner gamechanger reserved
+    spell permanent historic party outlaw bear vanilla hybrid/splitmana phyrexian/phyrexia
+    gamechanger reserved
     booster prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
     player_rewards media_insert instore convention set_promo intro_pack/intropack
     planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
-    datestamped stamped playtest promo spotlight/story scryfallpreview digital/online alchemy
-    universesbeyond notuniversesbeyond ff masterpiece funny extra memorabilia
+    datestamped stamped playtest promo spotlight/story digital/online alchemy
+    universesbeyond notuniversesbeyond masterpiece funny memorabilia
     glossy full/fullart hires/highres textless oversized variation new old modern future
     colorshifted tombstone showcase extended/extendedart inverted futureshifted timeshifted
     borderless default/typical/normal/traditional/baseline
-    atypical/nondefault/abnormal/nontraditional surgefoil galaxyfoil fracturefoil fbb fwb
-    reprint unique/onlyprint firstprint englishart paperart
+    atypical/nondefault/abnormal/nontraditional surgefoil galaxyfoil fracturefoil
     indicator/ci watermark multiverseid/multiverse arenaid mtgoid tcgplayer cardmarket
     resource illustration artist flavor flavorname localizedname printedtext related back
     lights stamp
+  `,
+    { ticket: 43 },
+  ),
+  // Nicknames: rules written from card fields, and lists of land names (decision 64).
+  ...listed(
+    `
+    commander brawler/brawlcommander duelcommander oathbreaker partner
+    frenchvanilla modal etb manland companion scryfallpreview ff fbb fwb extra
     bikeland/cycleland/bicycleland bondland/crowdland/bbdland/battlebondland bounceland/karoo
     canopyland/canland checkland creatureland dual fastland fetchland filterland gainland
     painland pathway scryland surveilland shadowland/snarl shockland slowland storageland
     tangoland/battleland tricycleland/trikeland/triome triland
-  `),
+  `,
+    { ticket: 44 },
+  ),
+  // A card's printing history.
+  ...listed("reprint unique/onlyprint firstprint paperart", { ticket: 42 }),
+  englishart: { noData: ALL_LANGUAGES },
   // A finish tests the copy a shop has (decision 65).
-  ...listed("foil nonfoil etched/etch", { kind: "copy" }),
+  ...listed("foil nonfoil etched/etch", { kind: "copy", ticket: 47 }),
   ...listed(
     `artistmisprint invitational covered worthy spellbook conjureonly oddframe translucent
      newinpauper rebalanced`,
@@ -98,70 +114,73 @@ const isValues: Record<string, ValueSpec> = {
   contentwarning: { built: true },
 };
 
-const searchWords: Record<string, WordSpec> = {
+export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Plain words, quoted phrases and `!` exact names are name words too.
   name: { built: true, comparisons: [":"] },
   // Colours, mana and stats
-  c: { aliases: ["color", "colors"] },
-  id: { aliases: ["identity"] },
-  m: { aliases: ["mana"] },
-  mv: { aliases: ["manavalue", "cmc"] },
-  devotion: {},
-  produces: {},
-  pow: { aliases: ["power"] },
-  tou: { aliases: ["toughness"] },
-  pt: { aliases: ["powtou"] },
-  loy: { aliases: ["loyalty"] },
-  def: {},
+  c: { aliases: ["color", "colors"], ticket: 38 },
+  id: { aliases: ["identity"], ticket: 38 },
+  m: { aliases: ["mana"], ticket: 38 },
+  mv: { aliases: ["manavalue", "cmc"], ticket: 38 },
+  devotion: { ticket: 38 },
+  produces: { ticket: 38 },
+  pow: { aliases: ["power"], ticket: 38 },
+  tou: { aliases: ["toughness"], ticket: 38 },
+  pt: { aliases: ["powtou"], ticket: 38 },
+  loy: { aliases: ["loyalty"], ticket: 38 },
+  def: { ticket: 38 },
   // Types and text
-  t: { aliases: ["type"] },
-  o: { aliases: ["oracle"] },
-  fo: { aliases: ["fulloracle"] },
-  kw: { aliases: ["keyword"] },
-  ft: { aliases: ["flavor"] },
+  t: { aliases: ["type"], ticket: 39 },
+  o: { aliases: ["oracle"], ticket: 39 },
+  fo: { aliases: ["fulloracle"], ticket: 39 },
+  kw: { aliases: ["keyword"], ticket: 39 },
+  ft: { aliases: ["flavor"], ticket: 39 },
   // Sets, rarity, formats and dates
-  s: { aliases: ["e", "set", "edition"] },
-  cn: { aliases: ["number"] },
-  b: { aliases: ["block"] },
-  g: { aliases: ["group"] },
-  st: {},
-  r: { aliases: ["rarity"] },
-  f: { aliases: ["format"] },
-  banned: {},
-  restricted: {},
-  edhrec: { aliases: ["edhrecrank"] },
-  game: {},
-  year: {},
-  date: {},
-  oracleid: {},
+  s: { aliases: ["e", "set", "edition"], ticket: 40 },
+  cn: { aliases: ["number"], ticket: 40 },
+  b: { aliases: ["block"], ticket: 40 },
+  g: { aliases: ["group"], ticket: 40 },
+  st: { ticket: 40 },
+  r: { aliases: ["rarity"], ticket: 40 },
+  f: { aliases: ["format"], ticket: 40 },
+  banned: { ticket: 40 },
+  restricted: { ticket: 40 },
+  edhrec: { aliases: ["edhrecrank"], ticket: 40 },
+  game: { ticket: 40 },
+  year: { ticket: 40 },
+  date: { ticket: 40 },
+  oracleid: { ticket: 40 },
   // Artist and the printing's look
-  a: { aliases: ["artist"] },
-  artists: {},
-  wm: { aliases: ["watermark"] },
-  border: {},
-  frame: {},
-  stamp: {},
+  a: { aliases: ["artist"], ticket: 41 },
+  artists: { ticket: 41 },
+  wm: { aliases: ["watermark"], ticket: 41 },
+  border: { ticket: 41 },
+  frame: { ticket: 41 },
+  stamp: { ticket: 41 },
   // A card's printing history
-  prints: {},
-  sets: {},
-  paperprints: {},
-  papersets: {},
-  illustrations: {},
+  prints: { ticket: 42 },
+  sets: { ticket: 42 },
+  paperprints: { ticket: 42 },
+  papersets: { ticket: 42 },
+  illustrations: { ticket: 42 },
   new: {
-    values: { ...listed("rarity art artist flavor frame"), language: { noData: ALL_LANGUAGES } },
+    values: {
+      ...listed("rarity art artist flavor frame", { ticket: 42 }),
+      language: { noData: ALL_LANGUAGES },
+    },
   },
   // `in:` also takes a set code, set type, game or rarity.
-  in: { values: languages, otherValues: true },
+  in: { values: languages, otherValues: true, ticket: 42 },
   // `not:x` is a negated `is:x`.
   is: { aliases: ["has", "not"], values: isValues, comparisons: [":"] },
   // Tags
-  art: { aliases: ["atag", "arttag"] },
-  function: { aliases: ["otag", "oracletag"] },
+  art: { aliases: ["atag", "arttag"], ticket: 46 },
+  function: { aliases: ["otag", "oracletag"], ticket: 46 },
   // Copy words: our own `shop:` and `shopprice` among them (decision 68)
-  lang: { aliases: ["language"], kind: "copy" },
-  usd: { kind: "copy" },
-  shop: { kind: "copy" },
-  shopprice: { kind: "copy" },
+  lang: { aliases: ["language"], kind: "copy", ticket: 47 },
+  usd: { kind: "copy", ticket: 47 },
+  shop: { kind: "copy", ticket: 47 },
+  shopprice: { kind: "copy", ticket: 47 },
   // No data for these
   cube: { noData: "Scryfall doesn't publish its cube lists" },
   eur: { noData: NO_EUROS },
@@ -171,29 +190,39 @@ const searchWords: Record<string, WordSpec> = {
     aliases: ["sort"],
     kind: "option",
     values: {
-      ...listed(`artist cmc power toughness set name usd rarity color released spoiled edhrec
-                 penny imageupdated shopprice`),
+      ...listed(
+        `artist cmc power toughness set name usd rarity color released spoiled edhrec
+         penny imageupdated shopprice`,
+        { ticket: 48 },
+      ),
       eur: { noData: NO_EUROS },
       tix: { noData: NO_TIX },
       review: { noData: "it's Scryfall's own order for reviewing sets, which it doesn't publish" },
     },
   },
-  direction: { kind: "option", values: listed("asc desc") },
+  direction: { kind: "option", values: listed("asc desc", { ticket: 48 }) },
   prefer: {
     kind: "option",
     values: {
-      ...listed(`best oldest newest usd-low/usdlow usd-high/usdhigh promo default
-                 atypical/nondefault universesbeyond/ub notuniversesbeyond/notub`),
+      // `best`, the form's default, is no preference: as if `prefer:` were left out.
+      ...listed(
+        `best oldest newest usd-low/usdlow usd-high/usdhigh promo default
+         atypical/nondefault universesbeyond/ub notuniversesbeyond/notub`,
+        { ticket: 48 },
+      ),
       ...listed("eur-low/eurlow eur-high/eurhigh", { noData: NO_EUROS }),
       ...listed("tix-low/tixlow tix-high/tixhigh", { noData: NO_TIX }),
     },
   },
-  unique: { kind: "option", values: listed("cards prints art") },
+  unique: { kind: "option", values: listed("cards prints art", { ticket: 48 }) },
   cheapest: {
     kind: "option",
-    values: { usd: {}, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },
+    values: { usd: { ticket: 48 }, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },
   },
-  include: { kind: "option", values: listed("extras unstocked") },
+  include: {
+    kind: "option",
+    values: { extras: { ticket: 43 }, unstocked: { ticket: 37 } },
+  },
   display: { kind: "option", noData: "it only changes the layout of Scryfall's own pages" },
 };
 
@@ -247,7 +276,7 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
       reason: `${word}: takes only ${spec.comparisons.map((c) => `"${c}"`).join(", ")}`,
     };
   }
-  // Name patterns come with the other patterns, in t:, o: and ft:.
+  // Name patterns come with the other patterns, in t:, o: and ft: (ticket: 39).
   if (word === "name" && term.form === "regex") return NOT_BUILT;
   if (!spec.values) return treatment(spec);
   const valueSpec = listedValue(word, value);
