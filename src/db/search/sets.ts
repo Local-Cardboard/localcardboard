@@ -93,6 +93,8 @@ function yearCondition(term: Term): SQL {
 // is that whole stretch of time, as on Scryfall: `date=2021` is any day in 2021,
 // `date<2021` before it began and `date>2021` after it ended (Oct 30, 2026).
 //
+// `now` and `today` are today's date, by the database's clock.
+//
 // A set code is that set's release date, from the set table (decision 52), not its
 // printings': `date=proe` finds Pestilence Demon's roe printing, released the day proe
 // was, and not its proe printing, released later.
@@ -100,11 +102,13 @@ function dateCondition(term: Term): SQL {
   const period = readDate(term.value);
   if (period === "invalid") return sql`false`;
   if (period === undefined) {
-    const released = setReleaseDate(term);
+    const released = TODAY.has(term.value.toLowerCase()) ? sql`current_date` : setReleaseDate(term);
     return periodCondition(released, released, term);
   }
   return periodCondition(sql`${period.first}::date`, sql`${period.last}::date`, term);
 }
+
+const TODAY = new Set(["now", "today"]);
 
 function setReleaseDate(term: Term): SQL {
   return sql`(SELECT ${cardSet.releasedAt} FROM ${cardSet} WHERE ${cardSet.code} = lower(${term.value}))`;

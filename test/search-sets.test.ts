@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
@@ -286,5 +287,22 @@ describe("date", () => {
     expect(await names("date!=ecl date>wwk")).toEqual([EMERITUS, "Pestilence Demon"]);
     // A set the set list has, though no printing here is in it.
     expect(await names("date:pzen")).toEqual(["Plains"]);
+  });
+
+  it("takes now or today for today's date, whatever their capitals", async () => {
+    // A printing released today, by the database's own clock, so the test holds on
+    // any day.
+    const [{ today }] = await database.rows<{ today: string }>(
+      sql`SELECT current_date::text AS today`,
+    );
+    const [plains] = setsLines.filter((line) => line.includes('"name": "Plains"'));
+    await loadPrintings(database, [editedLine(plains!, 1, { released_at: today })]);
+    expect(await printings("date=today")).toEqual(["Plains zen s1"]);
+    expect(await printings("date:NOW")).toEqual(["Plains zen s1"]);
+    expect(await printings("date>=now")).toEqual(["Plains zen s1"]);
+    expect(await names("date>Today")).toEqual([]);
+    expect(await printings("date<now s:zen")).toEqual(["Plains zen 233a"]);
+    expect(await printings("date<=today s:zen")).toEqual(["Plains zen s1"]);
+    expect(await names("date!=today s:zen")).toEqual(["Plains"]);
   });
 });
