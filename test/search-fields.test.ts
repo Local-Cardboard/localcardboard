@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { database, namesWithExtras as names, searchData } from "./search-data";
+import { database, everyCard, namesWithExtras as names, searchData } from "./search-data";
 import { criteriaLines, loadPrintings, relatedLines } from "./search-fixtures";
 
 // The has: words for ID numbers and pictures (#96, part of #43), as Scryfall matches
@@ -48,7 +48,7 @@ describe("the has: words for ID numbers and pictures", () => {
     // Scryfall, with game:paper, --unique prints --extras: is:indicator 934 printings,
     // is:watermark 7,324, is:multiverseid 66,092, is:arenaid 16,763, is:mtgoid 57,592,
     // is:tcgplayer 103,343, is:cardmarket 101,264, is:resource 15,283 (Oct 30, 2026).
-    const all = await everyCard();
+    const all = await everyCard(16, names);
     for (const [word, cards] of FOUND) {
       expect(await names(`is:${word}`), word).toEqual(all.filter((card) => cards.includes(card)));
     }
@@ -57,7 +57,7 @@ describe("the has: words for ID numbers and pictures", () => {
   it("match an illustration, which every fixture card but The Convincing General has", async () => {
     // Scryfall: is:illustration game:paper gives 109,815 printings, not:illustration
     // game:paper 764 (Oct 30, 2026).
-    const all = await everyCard();
+    const all = await everyCard(16, names);
     expect(await names("is:illustration")).toEqual(
       all.filter((card) => card !== CONVINCING_GENERAL),
     );
@@ -73,7 +73,7 @@ describe("the has: words for ID numbers and pictures", () => {
   it("leave out each field's printings when negated, and read has: as is:", async () => {
     // Scryfall: is:watermark and has:watermark both give 4,701 cards, is:cardmarket
     // and has:cardmarket 34,732 (Oct 30, 2026).
-    const all = await everyCard();
+    const all = await everyCard(16, names);
     const illustrated = all.filter((card) => card !== CONVINCING_GENERAL);
     for (const [word, cards] of [...FOUND, ["illustration", illustrated] as [string, string[]]]) {
       // A card matches when one of its printings does: Brisela has a printing without
@@ -120,7 +120,7 @@ describe("the has: words for text and parts", () => {
     // Scryfall, with game:paper, --unique prints --extras: is:flavor 55,331 printings,
     // is:flavorname 709, is:back 3,330, is:lights 135, is:stamp 40,855; English
     // printings only, is:localizedname 122 and is:printedtext 461 (Oct 30, 2026).
-    const all = await everyCard();
+    const all = await everyCard(16, names);
     for (const [word, cards] of TEXT_FOUND) {
       expect(await names(`is:${word}`), word).toEqual(all.filter((card) => cards.includes(card)));
     }
@@ -129,7 +129,7 @@ describe("the has: words for text and parts", () => {
   it("match an artist, which every fixture card but The Convincing General has", async () => {
     // Scryfall: is:artist game:paper gives 109,814 printings, not:artist game:paper 765
     // (Oct 30, 2026).
-    const all = await everyCard();
+    const all = await everyCard(16, names);
     expect(await names("is:artist")).toEqual(all.filter((card) => card !== CONVINCING_GENERAL));
   });
 
@@ -144,7 +144,7 @@ describe("the has: words for text and parts", () => {
   it("leave out each field's printings when negated, and read has: as is:", async () => {
     // Scryfall: not:back game:paper gives 107,249 printings, two-faced ones among them;
     // has:back and is:back 3,330 (Oct 30, 2026).
-    const all = await everyCard();
+    const all = await everyCard(16, names);
     const withArtist = all.filter((card) => card !== CONVINCING_GENERAL);
     for (const [word, cards] of [...TEXT_FOUND, ["artist", withArtist] as [string, string[]]]) {
       const others = all.filter((card) => !cards.includes(card));
@@ -154,10 +154,3 @@ describe("the has: words for text and parts", () => {
     }
   });
 });
-
-// Every fixture card, in search's order: none has a content warning.
-async function everyCard(): Promise<string[]> {
-  const all = await names("-is:contentwarning");
-  expect(all).toHaveLength(16);
-  return all;
-}

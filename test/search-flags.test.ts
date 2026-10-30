@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectIgnored, find, searchData } from "./search-data";
+import { everyPrinting, expectIgnored, find, others, searchData } from "./search-data";
 import { flagLines } from "./search-fixtures";
 
 // The lists and flags (#89, part of #43), as Scryfall matches them (research note §2,
@@ -7,21 +7,6 @@ import { flagLines } from "./search-fixtures";
 // printings' Scryfall flags (flagLines).
 
 searchData({ printings: flagLines, control: "Grizzly Bears" });
-
-const sets = [...new Set(flagLines.map((line) => (JSON.parse(line) as { set: string }).set))];
-
-// Every fixture printing `text` finds, as "name set number": a search shows one printing
-// a card, so this searches each fixture set in turn.
-async function everyPrinting(text: string): Promise<string[]> {
-  const found = await Promise.all(
-    sets.map(async (set) =>
-      (await find(`(${text}) s:${set}`)).cards.map(
-        (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
-      ),
-    ),
-  );
-  return found.flat().sort();
-}
 
 const AD_NAUSEAM = "Ad Nauseam ala 63";
 const ABEYANCE = "Abeyance wth 1";
@@ -71,9 +56,8 @@ describe("the lists and flags", () => {
 
   it("leave out each word's printings when negated, and read has: as is:", async () => {
     for (const [word, found] of Object.entries(FOUND)) {
-      const others = EVERY_PRINTING.filter((printing) => !found.includes(printing));
-      expect(await everyPrinting(`-is:${word}`), word).toEqual(others);
-      expect(await everyPrinting(`not:${word}`), word).toEqual(others);
+      expect(await everyPrinting(`-is:${word}`), word).toEqual(others(EVERY_PRINTING, ...found));
+      expect(await everyPrinting(`not:${word}`), word).toEqual(others(EVERY_PRINTING, ...found));
       expect(await everyPrinting(`has:${word}`), word).toEqual(found);
     }
   });

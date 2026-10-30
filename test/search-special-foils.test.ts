@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { find, searchData } from "./search-data";
+import { everyPrinting, others, searchData } from "./search-data";
 import { specialFoilLines } from "./search-fixtures";
 
 // Universes Beyond and the special foils (#92, part of #43), as Scryfall matches them
@@ -8,23 +8,6 @@ import { specialFoilLines } from "./search-fixtures";
 // (specialFoilLines).
 
 searchData({ printings: specialFoilLines, control: "Grizzly Bears" });
-
-const printings = specialFoilLines.map(
-  (line) => JSON.parse(line) as { name: string; set: string; collector_number: string },
-);
-
-// Every fixture printing `text` finds, as "name set number": a search shows one printing
-// a card, so this searches each fixture printing in turn.
-async function everyPrinting(text: string): Promise<string[]> {
-  const found = await Promise.all(
-    printings.map(async (printing) =>
-      (await find(`(${text}) s:${printing.set} cn:"${printing.collector_number}"`)).cards.map(
-        (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
-      ),
-    ),
-  );
-  return found.flat().sort();
-}
 
 const APRIL = "April O'Neil, Hacktivist tmt 292";
 const SURGE_CRYPT = "Blood Crypt trk 489";
@@ -67,9 +50,8 @@ describe("Universes Beyond and the special foils", () => {
   it("leave out a word's printings when negated", async () => {
     // Scryfall: not:surgefoil is:surgefoil finds nothing (Oct 30, 2026).
     for (const word of Object.keys(FOUND)) {
-      const others = EVERY.filter((printing) => !FOUND[word]!.includes(printing));
-      expect(await everyPrinting(`-is:${word}`), word).toEqual(others);
-      expect(await everyPrinting(`not:${word}`), word).toEqual(others);
+      expect(await everyPrinting(`-is:${word}`), word).toEqual(others(EVERY, ...FOUND[word]!));
+      expect(await everyPrinting(`not:${word}`), word).toEqual(others(EVERY, ...FOUND[word]!));
     }
     expect(await everyPrinting("not:surgefoil is:surgefoil")).toEqual([]);
   });

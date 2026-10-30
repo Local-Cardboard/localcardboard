@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { namesWithExtras as names, searchData } from "./search-data";
+import { namesWithExtras as names, others, searchData } from "./search-data";
 import { typeRuleLines } from "./search-fixtures";
 
 // The is: words that follow the type line (#87, part of #43), on the rules Scryfall
@@ -38,7 +38,6 @@ const EVERY_CARD = [
   VALAKUT,
   WESTVALE,
 ];
-const others = (...left: string[]) => EVERY_CARD.filter((name) => !left.includes(name));
 
 // Each word, with the cards it finds.
 const SPELLS = [
@@ -171,8 +170,8 @@ describe("negation and has:", () => {
     // Scryfall: -is:spell and not:spell give the same 1,348 cards, has:spell what
     // is:spell does (Oct 30, 2026).
     for (const [word, found] of words) {
-      expect(await names(`-is:${word}`), word).toEqual(others(...found));
-      expect(await names(`not:${word}`), word).toEqual(others(...found));
+      expect(await names(`-is:${word}`), word).toEqual(others(EVERY_CARD, ...found));
+      expect(await names(`not:${word}`), word).toEqual(others(EVERY_CARD, ...found));
       expect(await names(`has:${word}`), word).toEqual(found);
       expect(await names(`-not:${word}`), word).toEqual(found);
     }

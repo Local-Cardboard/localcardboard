@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { find, searchData } from "./search-data";
+import { everyPrinting, find, others, searchData } from "./search-data";
 import { setKindLines, setKindSetLines } from "./search-fixtures";
 
 // The kinds-of-set words (#90), as Scryfall matches them (research note §2, "Kinds of
@@ -7,21 +7,6 @@ import { setKindLines, setKindSetLines } from "./search-fixtures";
 // data (setKindLines).
 
 searchData({ sets: setKindSetLines, printings: setKindLines, control: "Lhurgoyf" });
-
-const sets = [...new Set(setKindLines.map((line) => (JSON.parse(line) as { set: string }).set))];
-
-// Every fixture printing `text` finds, as "name set number": a search shows one printing
-// a card, so this searches each fixture set in turn.
-async function everyPrinting(text: string): Promise<string[]> {
-  const found = await Promise.all(
-    sets.map(async (set) =>
-      (await find(`(${text}) s:${set}`)).cards.map(
-        (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
-      ),
-    ),
-  );
-  return found.flat().sort();
-}
 
 const FUNNY = [
   "Applejack sld 1537",
@@ -65,12 +50,13 @@ describe("the kinds-of-set words", () => {
   it("leave out each kind's printings when negated, and read has: as is:", async () => {
     const all = await everyPrinting("-is:alchemy");
     expect(all).toHaveLength(setKindLines.length);
-    const others = (...left: string[]) => all.filter((printing) => !left.includes(printing));
-    expect(await everyPrinting("-is:funny")).toEqual(others(...FUNNY));
-    expect(await everyPrinting("not:funny")).toEqual(others(...FUNNY));
-    expect(await everyPrinting("not:masterpiece")).toEqual(others("Cataclysmic Gearhulk mps 1"));
+    expect(await everyPrinting("-is:funny")).toEqual(others(all, ...FUNNY));
+    expect(await everyPrinting("not:funny")).toEqual(others(all, ...FUNNY));
+    expect(await everyPrinting("not:masterpiece")).toEqual(
+      others(all, "Cataclysmic Gearhulk mps 1"),
+    );
     expect(await everyPrinting("-is:memorabilia")).toEqual(
-      others("Blacker Lotus olep 47", "Lhurgoyf wc97 sg309"),
+      others(all, "Blacker Lotus olep 47", "Lhurgoyf wc97 sg309"),
     );
     for (const word of ["alchemy", "masterpiece", "memorabilia", "funny"]) {
       expect(await everyPrinting(`has:${word}`), word).toEqual(await everyPrinting(`is:${word}`));

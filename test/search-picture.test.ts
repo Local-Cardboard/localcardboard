@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { namesWithExtras as names, searchData } from "./search-data";
+import { everyCard, namesWithExtras as names, searchData } from "./search-data";
 import { criteriaLines, pictureLines } from "./search-fixtures";
 
 // The picture words (#93), as Scryfall matches them (research note §2, "The
@@ -28,7 +28,7 @@ describe("the picture words", () => {
   it("match a high-resolution image, which every printing here but Reality Ripple has", async () => {
     // Scryfall: is:hires game:paper gives 106,478 printings, not:hires game:paper 4,101,
     // and not:hires is:hires none (Oct 30, 2026).
-    const all = await everyCard();
+    const all = await everyCard(17, names);
     expect(await names("is:hires")).toEqual(all.filter((card) => card !== "Reality Ripple"));
   });
 
@@ -43,7 +43,7 @@ describe("the picture words", () => {
     // Scryfall: not:hires is:hires finds nothing, and has:full, has:hires,
     // has:textless, has:oversized and has:variation give what their is: words do
     // (Oct 30, 2026).
-    const all = await everyCard();
+    const all = await everyCard(17, names);
     const hires = all.filter((card) => card !== "Reality Ripple");
     for (const [word, cards] of [...PICTURE_WORDS, ["hires", hires] as [string, string[]]]) {
       const others = all.filter((card) => !cards.includes(card));
@@ -53,10 +53,3 @@ describe("the picture words", () => {
     }
   });
 });
-
-// Every fixture card, by name: none has a content warning.
-async function everyCard(): Promise<string[]> {
-  const all = await names("-is:contentwarning");
-  expect(all).toHaveLength(17);
-  return all;
-}

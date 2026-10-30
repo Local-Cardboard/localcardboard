@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { namesWithExtras as names, searchData } from "./search-data";
+import { namesWithExtras as names, others, searchData } from "./search-data";
 import { statManaRuleLines } from "./search-fixtures";
 
 // The is: words that read a card's stats and mana symbols (#88, part of #43), as
@@ -49,7 +49,6 @@ const EVERY_CARD = [
   "Spectral Procession",
   "Tamiyo, Compleated Sage",
 ];
-const others = (...left: string[]) => EVERY_CARD.filter((name) => !left.includes(name));
 
 // Each word, with the cards it finds.
 const BEARS = ["Grizzly Bears", "High-Speed Hoverbike", PLARGG];
@@ -144,8 +143,8 @@ describe("negation and has:", () => {
     // Scryfall: -is:bear and not:bear give the same 32,973 cards, has:bear what is:bear
     // does; not:hybrid and not:phyrexian likewise (Oct 30, 2026).
     for (const [word, found] of words) {
-      expect(await names(`-is:${word}`), word).toEqual(others(...found));
-      expect(await names(`not:${word}`), word).toEqual(others(...found));
+      expect(await names(`-is:${word}`), word).toEqual(others(EVERY_CARD, ...found));
+      expect(await names(`not:${word}`), word).toEqual(others(EVERY_CARD, ...found));
       expect(await names(`has:${word}`), word).toEqual(found);
       expect(await names(`-not:${word}`), word).toEqual(found);
     }

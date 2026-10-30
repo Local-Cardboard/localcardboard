@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectIgnored, names, searchData } from "./search-data";
+import { everyCard, expectIgnored, names, searchData } from "./search-data";
 import { frameLines, lookLines } from "./search-fixtures";
 
 // The frame and border is: words (#94), as Scryfall matches them (research note §2,
@@ -53,7 +53,7 @@ describe("the frame and border is: words", () => {
     // Scryfall, with --extras -is:digital: is:new gives 94,144 printings, is:new
     // -frame:new and frame:new -is:new none, and is:new -frame:2015 17,492: the 2003
     // and future frames, not the 2015 frame alone (Oct 30, 2026).
-    const all = await everyCard();
+    const all = await everyCard(28);
     expect(await names("is:new")).toEqual(all.filter((card) => !OLD.includes(card)));
     expect(await names("is:new -frame:2015")).toEqual([...MODERN, "Tarmogoyf"]);
   });
@@ -95,7 +95,7 @@ describe("the frame and border is: words", () => {
     // has:new 94,144, has:timeshifted 247, has:futureshifted 249 and has:colorshifted
     // 62, as their is: words do; not:borderless is:borderless finds nothing (Oct 30,
     // 2026).
-    const all = await everyCard();
+    const all = await everyCard(28);
     for (const [word, cards] of FRAME_WORDS) {
       const others = all.filter((card) => !cards.includes(card));
       expect(await names(`-is:${word}`), `-is:${word}`).toEqual(others);
@@ -106,10 +106,3 @@ describe("the frame and border is: words", () => {
     expect(await names("has:new")).toEqual(await names("is:new"));
   });
 });
-
-// Every fixture card, by name: none has a content warning.
-async function everyCard(): Promise<string[]> {
-  const all = await names("-is:contentwarning");
-  expect(all).toHaveLength(28);
-  return all;
-}

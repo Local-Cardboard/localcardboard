@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PROMO_TYPES } from "@/db/search/promo-kinds";
-import { find, searchData } from "./search-data";
+import { everyPrinting, others, searchData } from "./search-data";
 import { promoKindLines } from "./search-fixtures";
 
 // The kinds of promo (#91, part of #43), as Scryfall matches them (research note §2,
@@ -12,20 +12,6 @@ searchData({ printings: promoKindLines, control: "Grizzly Bears" });
 const printings = promoKindLines.map(
   (line) => JSON.parse(line) as { set: string; promo_types?: string[] },
 );
-const sets = [...new Set(printings.map((printing) => printing.set))];
-
-// Every fixture printing `text` finds, as "name set number": a search shows one printing
-// a card, so this searches each fixture set in turn.
-async function everyPrinting(text: string): Promise<string[]> {
-  const found = await Promise.all(
-    sets.map(async (set) =>
-      (await find(`(${text}) s:${set}`)).cards.map(
-        (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
-      ),
-    ),
-  );
-  return found.flat().sort();
-}
 
 const FONT = "Font of Agonies prna 74s";
 const FOUNDRY = "Sacred Foundry pgrn 254p";
@@ -111,9 +97,8 @@ describe("the kinds of promo", () => {
     expect(every).toHaveLength(promoKindLines.length);
     expect(every).toContain(BEARS);
     for (const word of ["fnm", "set_promo", "instore", "judge_gift"]) {
-      const others = every.filter((printing) => !FOUND[word]!.includes(printing));
-      expect(await everyPrinting(`-is:${word}`), word).toEqual(others);
-      expect(await everyPrinting(`not:${word}`), word).toEqual(others);
+      expect(await everyPrinting(`-is:${word}`), word).toEqual(others(every, ...FOUND[word]!));
+      expect(await everyPrinting(`not:${word}`), word).toEqual(others(every, ...FOUND[word]!));
     }
     expect(await everyPrinting("not:fnm is:fnm")).toEqual([]);
   });

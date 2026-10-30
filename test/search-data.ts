@@ -12,6 +12,9 @@ export let database: TestDatabase;
 // The fixture card expectIgnored finds alongside the word it ignores.
 let control: string;
 
+// The fixture printings, for everyPrinting.
+let fixturePrintings: { set: string; collector_number: string }[];
+
 export function searchData(fixtures: {
   // Scryfall's set lines, when the test file needs its sets.
   sets?: string[];
@@ -19,6 +22,9 @@ export function searchData(fixtures: {
   control: string;
 }): void {
   control = fixtures.control;
+  fixturePrintings = fixtures.printings.map(
+    (line) => JSON.parse(line) as { set: string; collector_number: string },
+  );
 
   beforeAll(async () => {
     database = await openTestDatabase();
@@ -44,6 +50,39 @@ export async function find(text: string) {
 }
 
 export const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
+
+// The card and the printing that represents it, as "name set number": the newest of its
+// matching printings.
+export const printings = async (text: string) =>
+  (await find(text)).cards.map(
+    (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
+  );
+
+// Every fixture printing `text` finds, as "name set number", sorted: a search shows one
+// printing a card, so this searches for each fixture printing in turn.
+export async function everyPrinting(text: string): Promise<string[]> {
+  const found = await Promise.all(
+    fixturePrintings.map((printing) =>
+      printings(`(${text}) s:${printing.set} cn:"${printing.collector_number}"`),
+    ),
+  );
+  return found.flat().sort();
+}
+
+// Every fixture card, by name, as `search` finds them (names, or namesWithExtras): the
+// test file's fixtures have `count` cards, none with a content warning.
+export async function everyCard(
+  count: number,
+  search: (text: string) => Promise<string[]> = names,
+): Promise<string[]> {
+  const all = await search("-is:contentwarning");
+  expect(all).toHaveLength(count);
+  return all;
+}
+
+// The cards or printings in `every` but those `left` out.
+export const others = (every: string[], ...left: string[]) =>
+  every.filter((item) => !left.includes(item));
 
 // The search with the extras shown that it would leave out (#98), for tests that search
 // tokens, art-series cards and the like along with other cards, as Scryfall's numbers
