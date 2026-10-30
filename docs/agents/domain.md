@@ -5,14 +5,14 @@ How the engineering skills should consume this repo's domain documentation when 
 ## Before exploring, read these
 
 - **`GLOSSARY.md`** at the repo root: the domain vocabulary. This is a single-context repo, with one glossary.
-- **The ADRs** in `docs/adr/`: read the ones that touch the area you're about to work in. Decision N is `docs/adr/00NN-<name>.md`, and code and docs cite it as "decision N".
+- **The ADRs** in `docs/adr/`: read the ones that touch the area you're about to work in. Decision 4 is `docs/adr/0004-<name>.md`, and code and docs cite it as "decision N".
 
 ## Recording terms and decisions
 
 The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) records as it goes:
 
 - A resolved term goes into `GLOSSARY.md` straight away.
-- A decision becomes a new ADR in `docs/adr/`, numbered one past the highest there, laid out like the existing ones: `status` and `date` frontmatter, a short title, the decision, then **Why:** with the reason and a link to where it was agreed. A branch that merges after another took its number renumbers its own ADR.
+- A decision becomes a new ADR in `docs/adr/`, numbered one past the highest there, laid out like the existing ones: `status` and `date` frontmatter, a short title, the decision, then **Why:** with the reason and a link to where it was agreed, and **Considered options** when alternatives were weighed.
 - A changed decision keeps its file: edit the decision and add a dated line under **Changes**, e.g. "Oct 29, 2026, widened: …". A withdrawn one gets `status: withdrawn`, a replaced one `status: superseded by 00NN`, each with a dated Changes line.
 - A Hard rule in `CLAUDE.md` that restates a changed decision changes with it, in the same PR.
 - When a PR changes `docs/architecture.md`, its "Last updated" line changes in the same PR.

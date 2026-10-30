@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) are merged. M8 (search) is planned: spec #35, tickets #36–#50. GitHub Issues and milestones track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Oct 29, 2026 (the decision log became one ADR file per decision, in [`adr/`](adr/), and §7's rejected options moved into those files) |
+| **Last updated** | Oct 30, 2026 (the decision log became one ADR file per decision, in [`adr/`](adr/), and §7's rejected options moved into those files) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -165,7 +165,7 @@ The options each decision turned down, and why they lost, are in that decision's
 
 ## 8. Decision log
 
-Each decision is an ADR in [`adr/`](adr/), one file per decision: decision N is `adr/00NN-<name>.md`, with its status, date, reason, sources and later changes. [`agents/domain.md`](agents/domain.md) says how to add or change one.
+Each decision is an ADR in [`adr/`](adr/), one file per decision: decision 4 is `adr/0004-<name>.md`, with its status, date, reason, sources and later changes. [`agents/domain.md`](agents/domain.md) says how to add or change one.
 
 ## 9. Open questions
 

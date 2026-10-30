@@ -9,7 +9,7 @@ Lookup columns on printings, sets and card symbols are generated columns: Postgr
 
 **Why:**
 
-- “are each written in three places that nothing keeps in step: the table definition, a SQL formula in the Scryfall merge, and the import's shape check.” ([issue #26](https://github.com/healingpro/localcardboard/issues/26))
+- “The lookup columns on printings, sets and card symbols (oracle ID, set code, collector number, finishes, TCGplayer product IDs and so on) are each written in three places that nothing keeps in step: the table definition, a SQL formula in the Scryfall merge, and the import's shape check.” ([issue #26](https://github.com/healingpro/localcardboard/issues/26))
 - “The merge works a column out only when a row's Scryfall object changes. So a changed formula reaches only the rows whose object happens to change later; the rest quietly keep the old value.” ([issue #26](https://github.com/healingpro/localcardboard/issues/26))
 - “A TCGplayer product ID above 2,147,483,647 passes the shape check but doesn't fit its column, so one such printing would fail the whole night instead of being skipped as an odd record (decision 39).” ([issue #26](https://github.com/healingpro/localcardboard/issues/26))
 - “No helper SQL functions of our own: a helper changed later does not refresh stored rows (checked in PGlite), and its body wouldn't be visible in the schema.” ([issue #26](https://github.com/healingpro/localcardboard/issues/26))
