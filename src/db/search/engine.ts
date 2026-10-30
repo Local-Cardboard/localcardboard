@@ -16,23 +16,25 @@ import { blockWords } from "./blocks";
 import { colourCondition } from "./colours";
 import { contentWarningWords } from "./content-warnings";
 import { dateWords } from "./dates";
+import { defaultWords } from "./default";
 import { devotionCondition } from "./devotion";
 import { extrasCondition } from "./extras";
+import { fieldWords } from "./fields";
+import { flagWords } from "./flags";
 import { formatWords } from "./formats";
 import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
+import { pictureWords } from "./picture";
+import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { setKindWords } from "./set-kinds";
-import { flagWords } from "./flags";
-import { promoKindWords } from "./promo-kinds";
-import { pictureWords } from "./picture";
-import { specialFoilWords } from "./special-foils";
-import { defaultWords } from "./default";
-import { fieldWords } from "./fields";
 import { setWords } from "./sets";
+import { specialFoilWords } from "./special-foils";
+import { statManaRuleWords } from "./stat-mana-rules";
 import { manaValueCondition, statCondition } from "./stats";
+import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
 import {
   flavourTextCondition,
   keywordCondition,
@@ -40,9 +42,7 @@ import {
   rulesTextCondition,
   typeCondition,
 } from "./text";
-import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
 import { typeRuleWords } from "./type-rules";
-import { statManaRuleWords } from "./stat-mana-rules";
 import type { WordGroup } from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
@@ -126,9 +126,9 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     warnings,
   });
 
-  const includeUnstocked = hasInclude(reading.root, "unstocked", false);
+  const includeUnstocked = includes(reading.root, "unstocked").some((term) => !term.negated);
   // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026).
-  const includeExtras = hasInclude(reading.root, "extras", true);
+  const includeExtras = includes(reading.root, "extras").length > 0;
   const filter = withoutIgnored(withoutIncludes(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
@@ -221,20 +221,17 @@ function warningsFor(reading: SearchReading): SearchWarning[] {
   return found.sort((a, b) => a.start - b.start).map(({ warning }) => warning);
 }
 
-// Whether the search has include: with the value, by any of its spellings, anywhere.
-// include: changes what the whole search shows, wherever it sits, as on Scryfall. A
-// minus sign counts only when `negatedToo`; otherwise it keeps the include: off.
-function hasInclude(part: Part | null, value: string, negatedToo: boolean): boolean {
-  if (!part) return false;
-  if (part.type === "group") {
-    return part.parts.some((inner) => hasInclude(inner, value, negatedToo));
-  }
-  return (
-    (negatedToo || !part.negated) &&
+// The search's include: terms with the value, by any of its spellings, anywhere, with
+// a minus sign or without. include: changes what the whole search shows, wherever it
+// sits, as on Scryfall.
+function includes(part: Part | null, value: string): Term[] {
+  if (!part) return [];
+  if (part.type === "group") return part.parts.flatMap((inner) => includes(inner, value));
+  const named =
     part.word === "include" &&
     part.treatment.kind === "searched" &&
-    canonicalValue("include", part.value) === value
-  );
+    canonicalValue("include", part.value) === value;
+  return named ? [part] : [];
 }
 
 // The part without its include: terms, which match no printing themselves; null when
