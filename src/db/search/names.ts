@@ -12,7 +12,10 @@ import type { Term } from "@/lib/search/reader";
 // written, faces joined by " // " and accents kept: on Scryfall
 // name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/ nothing.
 export function nameCondition(term: Term): SQL {
-  if (term.form === "regex") return sql`${cardPrinting.name} ~ ${postgresPattern(term.value)}`;
+  if (term.form === "regex") {
+    const pattern = postgresPattern(term.value);
+    return sql`${cardPrinting.name} ~ ${pattern}`;
+  }
   const value = sql`${term.value}::text`;
   if (term.exact) return sql`${cardPrinting.exactNames} @> ARRAY[${unaccentedLower(value)}]`;
   // A word with no letters or digits left would match every name; it matches none.

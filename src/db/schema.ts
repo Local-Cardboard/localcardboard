@@ -226,6 +226,10 @@ const anyPermanentType = permanentTypes.join("|");
 // A JSON path filter for a face with a mana cost that is a permanent.
 const permanentWithCost = `@.mana_cost != "" && @.type_line like_regex "^[^—]*(${anyPermanentType})"`;
 
+// The keywords list's JSON text, lower-cased and without accents, for the folded
+// keywords column.
+const keywordsLowered = unaccentedLower(sql`data->>'keywords'`);
+
 // One row per paper printing in Scryfall's Default Cards file. Never deleted:
 // a printing that disappears from the file gets `missing_since` instead.
 export const cardPrinting = pgTable(
@@ -347,7 +351,7 @@ export const cardPrinting = pgTable(
     foldedKeywords: text("folded_keywords")
       .notNull()
       .generatedAlwaysAs(
-        sql`'|' || regexp_replace(regexp_replace(${unaccentedLower(sql`data->>'keywords'`)},
+        sql`'|' || regexp_replace(regexp_replace(${keywordsLowered},
           '", "', '|', 'g'), '[^a-z0-9|]', '', 'g') || '|'`,
       ),
     // Power, toughness and loyalty, so a stat word can match either face (research
