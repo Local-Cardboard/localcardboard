@@ -15,6 +15,22 @@ export function setWordCondition(term: Term): SQL | undefined {
   return SET_WORD_CONDITIONS[term.word]?.(term);
 }
 
+// A check only the database can make of a term's value, before it is searched: the
+// SQL that is true when the value is known, and the reason to give when it isn't.
+export interface SetWordCheck {
+  known: SQL;
+  reason: string;
+}
+
+export function setWordCheck(term: Term): SetWordCheck | undefined {
+  return SET_WORD_CHECKS[term.word]?.(term);
+}
+
+const SET_WORD_CHECKS: Record<string, (term: Term) => SetWordCheck | undefined> = {
+  // Dates (#74)
+  date: dateCheck,
+};
+
 const SET_WORD_CONDITIONS: Record<string, (term: Term) => SQL> = {
   // Sets, collector numbers, set types and oracle IDs (#70)
   s: setCodeCondition,
@@ -106,6 +122,17 @@ function dateCondition(term: Term): SQL {
     return periodCondition(released, released, term);
   }
   return periodCondition(sql`${period.first}::date`, sql`${period.last}::date`, term);
+}
+
+// A value that is neither a date, nor now or today, must be a set code the set table
+// lists. Scryfall: `t:pest date>=zzz` finds the 8 Pests, and says "Invalid date or
+// unknown set code “zzz”" (Oct 30, 2026).
+function dateCheck(term: Term): SetWordCheck | undefined {
+  if (readDate(term.value) !== undefined || TODAY.has(term.value.toLowerCase())) return undefined;
+  return {
+    known: sql`EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = lower(${term.value}))`,
+    reason: `date: "${term.value}" isn't a date or a set code`,
+  };
 }
 
 const TODAY = new Set(["now", "today"]);

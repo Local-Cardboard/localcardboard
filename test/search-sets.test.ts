@@ -292,11 +292,9 @@ describe("date", () => {
   it("takes now or today for today's date, whatever their capitals", async () => {
     // A printing released today, by the database's own clock, so the test holds on
     // any day.
-    const [{ today }] = await database.rows<{ today: string }>(
-      sql`SELECT current_date::text AS today`,
-    );
+    const [row] = await database.rows<{ today: string }>(sql`SELECT current_date::text AS today`);
     const [plains] = setsLines.filter((line) => line.includes('"name": "Plains"'));
-    await loadPrintings(database, [editedLine(plains!, 1, { released_at: today })]);
+    await loadPrintings(database, [editedLine(plains!, 1, { released_at: row!.today })]);
     expect(await printings("date=today")).toEqual(["Plains zen s1"]);
     expect(await printings("date:NOW")).toEqual(["Plains zen s1"]);
     expect(await printings("date>=now")).toEqual(["Plains zen s1"]);
@@ -304,5 +302,30 @@ describe("date", () => {
     expect(await printings("date<now s:zen")).toEqual(["Plains zen 233a"]);
     expect(await printings("date<=today s:zen")).toEqual(["Plains zen s1"]);
     expect(await names("date!=today s:zen")).toEqual(["Plains"]);
+  });
+
+  it("runs a day past the end of its month into the next", async () => {
+    // Scryfall: of Signal Pest's printings (Feb 4 and Feb 28, 2011), date=2011-02-30
+    // finds neither, and date<2011-02-30 both (Oct 30, 2026).
+    const [plains] = setsLines.filter((line) => line.includes('"name": "Plains"'));
+    await loadPrintings(database, [editedLine(plains!, 1, { released_at: "2010-03-02" })]);
+    expect(await printings("date=2010-02-30")).toEqual(["Plains zen s1"]);
+    expect(await printings("date<2010-02-31 date>2010-02-28")).toEqual(["Plains zen s1"]);
+  });
+
+  it("ignores a value that is neither a date nor a set code, with a warning", async () => {
+    // Scryfall: `t:pest date>=zzz` finds the 8 Pests, and says "Invalid date or unknown
+    // set code “zzz”"; so too date<1 and date>=2021-4-23. `date>=2021-13` says
+    // "Invalid date “2021-13”" (Oct 30, 2026).
+    await expectIgnored("date:zzz", 'date: "zzz" isn\'t a date or a set code');
+    await expectIgnored("date<1", 'date: "1" isn\'t a date or a set code');
+    await expectIgnored("date>=2010-4-23", 'date: "2010-4-23" isn\'t a date or a set code');
+    await expectIgnored("date>=2021-13", 'date: "2021-13" isn\'t a date');
+    await expectIgnored("date=2021-01-00", 'date: "2021-01-00" isn\'t a date');
+  });
+
+  it("takes no pattern", async () => {
+    // Scryfall: "Unknown regular expression keyword “date”" (Oct 30, 2026).
+    await expectIgnored("date:/2010/", "date: takes no pattern");
   });
 });
