@@ -1,3 +1,4 @@
+import { LEADING_NUMBER } from "./stats";
 import { canonicalWord, treatTerm, type Treatment } from "./words";
 
 // Reads search text into parts: terms, joined into groups by "and" and "or", each
@@ -128,8 +129,6 @@ const SPLIT_WORDS = new Set([
   ...["mv", "pow", "tou", "pt", "loy", "cn", "year", "edhrec", "usd", "eur", "tix"],
   ...["prints", "sets", "paperprints", "papersets", "illustrations", "artists"],
 ]);
-// A number at the start of a value, as `readStatValue` takes one: 3, -1, 0.5 or .5.
-const LEADING_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)/;
 
 // `not:x` is `-is:x`, so the word itself negates the term.
 export function isNegatingWord(typed: string): boolean {

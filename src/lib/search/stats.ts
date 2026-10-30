@@ -26,8 +26,10 @@ for (const stat of Object.keys(STAT_WORDS).filter(isStat)) {
 }
 
 // A number as typed, with an optional sign and decimals: 3, -1, 0.5 or .5. It stays
-// text, for Postgres to read exactly.
-const NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+// text, for Postgres to read exactly. LEADING_NUMBER finds one at the start of a value.
+const NUMBER_PATTERN = String.raw`[+-]?(\d+(\.\d*)?|\.\d+)`;
+export const NUMBER = new RegExp(`^${NUMBER_PATTERN}$`);
+export const LEADING_NUMBER = new RegExp(`^${NUMBER_PATTERN}`);
 
 export type StatValue = { kind: "number"; number: string } | { kind: "stat"; stat: Stat };
 

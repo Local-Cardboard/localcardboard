@@ -9,7 +9,7 @@ import { readColours, readProducedMana } from "./colours";
 import { readDate } from "./dates";
 import { readDevotion, readManaCost } from "./mana";
 import { problemOf, type Read } from "./read";
-import { readManaValue, readStatValue, STAT_WORDS } from "./stats";
+import { NUMBER, readManaValue, readStatValue, STAT_WORDS } from "./stats";
 import type { Comparison, Term } from "./reader";
 
 // What a search word tests: the printing, a copy a shop has (the fitting copy rule,
@@ -119,7 +119,7 @@ const rarities = listed("common/c uncommon/u rare/r special/s mythic/m bonus/b",
 // Scryfall ignores `edhrec:abc`, and takes a decimal (`edhrec<1.5` finds Sol Ring; Oct
 // 30, 2026).
 function edhrecRankProblem(value: string): string | undefined {
-  return /^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value) ? undefined : `"${value}" isn't a number`;
+  return NUMBER.test(value) ? undefined : `"${value}" isn't a number`;
 }
 
 // The formats in Scryfall's card data (its legalities), each with the shortcuts
