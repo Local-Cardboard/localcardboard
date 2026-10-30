@@ -393,6 +393,18 @@ export const cardPrinting = pgTable(
       .$type<string[]>()
       .notNull()
       .generatedAlwaysAs(sql`data->'games'`),
+    // Who drew the printing, folded as a name is, so a: matches inside it ignoring
+    // capitals, accents, spaces and punctuation (research note §2). Scryfall names
+    // every face's artist in the printing's own, joined by " & " ("Clint Lockwood &
+    // Eddie Mendoza"), so a: matches either face; empty when it names no artist.
+    foldedArtist: text("folded_artist")
+      .notNull()
+      .generatedAlwaysAs(foldName(sql`COALESCE(data->>'artist', '')`)),
+    // How many artists drew it, across its faces, as artists counts them: its
+    // artist IDs (research note §2).
+    artistCount: smallint("artist_count")
+      .notNull()
+      .generatedAlwaysAs(sql`COALESCE(jsonb_array_length(data->'artist_ids'), 0)`),
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
     tcgplayerEtchedId: integer("tcgplayer_etched_id").generatedAlwaysAs(
       sql`(data->>'tcgplayer_etched_id')::integer`,
@@ -411,6 +423,8 @@ export const cardPrinting = pgTable(
     // Trigrams let a word match inside names without reading every row.
     index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
     index("card_printing_exact_names_idx").using("gin", table.exactNames),
+    // And an a: word match inside artists.
+    index("card_printing_folded_artist_idx").using("gin", table.foldedArtist.op("gin_trgm_ops")),
     // Trigrams let a t: word match inside type lines without reading every row.
     index("card_printing_type_line_idx").using("gin", table.typeLine.op("gin_trgm_ops")),
     // And a kw: word find its keyword.

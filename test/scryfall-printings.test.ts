@@ -299,6 +299,21 @@ describe("processPrintingLine", () => {
     expect(odd({ edhrec_rank: 2_147_483_648 })).toMatch(/^edhrec_rank: /);
   });
 
+  it("turns away an artist or artist IDs the lookup columns can't read", () => {
+    const odd = (changes: Record<string, unknown>) => {
+      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    // The artist column folds text; a printing may name no artist.
+    expect(odd({ artist: "John Avon & David Martin" })).toBe("printing");
+    expect(odd({ artist: undefined, artist_ids: undefined })).toBe("printing");
+    expect(odd({ artist: ["John Avon"] })).toMatch(/^artist: /);
+    // The artist count counts a list of artist IDs.
+    expect(odd({ artist_ids: "798f3932-30e0-4420-aa3f-db4d613f89ca" })).toMatch(/^artist_ids: /);
+    expect(odd({ artist_ids: [7] })).toMatch(/^artist_ids\.0: /);
+  });
+
   it("turns away legalities or games the lookup columns can't read", () => {
     const odd = (changes: Record<string, unknown>) => {
       const printing = { ...JSON.parse(line(ids.bolt)), ...changes };

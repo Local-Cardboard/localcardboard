@@ -77,6 +77,9 @@ export const printingShape = z
     // format's legality ("legal", "banned", …) and the games the printing is in.
     legalities: z.record(z.string(), z.string()),
     games: z.array(z.string()),
+    // The artist lookup columns fold the artist as text and count the artist IDs.
+    artist: z.string().nullish(),
+    artist_ids: z.array(id).nullish(),
     digital: z.boolean(),
     tcgplayer_id: tcgplayerId,
     tcgplayer_etched_id: tcgplayerId,

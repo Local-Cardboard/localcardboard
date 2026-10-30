@@ -1,0 +1,134 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "84856800-3ea0-48af-b663-68ea4e7df9f4",
+  "prevIds": [
+    "40bd0d9e-66d9-4301-8987-64d5b93951ef"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "folded_artist"
+      ],
+      "writes": [
+        "s|col|public.card_printing.folded_artist",
+        "n|col|public.card_printing.folded_artist",
+        "e|col|public.card_printing.folded_artist"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "artist_count"
+      ],
+      "writes": [
+        "s|col|public.card_printing.artist_count",
+        "n|col|public.card_printing.artist_count",
+        "e|col|public.card_printing.artist_count"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_folded_artist_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_folded_artist_idx",
+        "n|idx|public.card_printing_folded_artist_idx",
+        "e|idx|public.card_printing_folded_artist_idx",
+        "n|rel|public.card_printing_folded_artist_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.folded_artist"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "folded_artist",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "regexp_replace(lower(regexp_replace(normalize(regexp_replace(COALESCE(data->>'artist', ''), '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), '[^a-z0-9]', '', 'g')",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "artist_count",
+        "type": "smallint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "COALESCE(jsonb_array_length(data->'artist_ids'), 0)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_folded_artist_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "folded_artist",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": {
+              "name": "gin_trgm_ops",
+              "default": false
+            }
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}
