@@ -70,6 +70,36 @@ describe("searching names", () => {
     expect(await names("!bolt")).toEqual([]);
   });
 
+  // Each worked out on Scryfall, Oct 30, 2026: name:/^lightning bolt$/ gave Lightning
+  // Bolt alone, name:/fire \/\/ ice/ gave Fire // Ice, and name:/lim-dul/ nothing.
+  it("runs a name: pattern over the whole name, as written", async () => {
+    expect(await names("name:/^lightning bolt$/")).toEqual(["Lightning Bolt"]);
+    expect(await names("name:/fire \\/\\/ ice/")).toEqual(["Fire // Ice"]);
+    expect(await names("name:/LIM-DÛL/")).toEqual(["Lim-Dûl's Hex", "Lim-Dûl the Necromancer"]);
+    expect(await names("name:/lim-dul/")).toEqual([]);
+    expect(await names("name:/\\bbolt\\b/")).toEqual([
+      "Emeritus of Conflict // Lightning Bolt",
+      "Lightning Bolt",
+    ]);
+    expect(await names("bolt -name:/^fire/")).toEqual([
+      "Boltwing Marauder",
+      "Emeritus of Conflict // Lightning Bolt",
+      "Lightning Bolt",
+    ]);
+  });
+
+  it("ignores a name: pattern that isn't valid, with a warning, and searches the rest", async () => {
+    const result = await find("name:/bolt(/ shock");
+    expect(result.cards.map((card) => card.name)).toEqual(["Shock"]);
+    expect(result.warnings).toEqual([
+      {
+        text: "name:/bolt(/",
+        kind: "invalid",
+        reason: "invalid pattern: parentheses () not balanced",
+      },
+    ]);
+  });
+
   it("keeps spaces and punctuation in an exact name", async () => {
     const wasteLand = editedLine(searchLine("Wasteland"), 1, {
       name: "Waste Land",
