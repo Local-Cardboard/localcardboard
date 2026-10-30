@@ -38,7 +38,7 @@ try {
     const note =
       step < 150_000
         ? `Context is at ${k}k of the ~150k smart zone. Read by section, and plan to stop at a green commit.`
-        : `Context is at ${k}k, past the ~150k smart zone. Finish the current red-green step, commit, and stop: tell Ronny what's done and what's left.`;
+        : `Context is at ${k}k, past the ~150k smart zone. Finish the current red-green step, commit, and stop. Report the ticket's acceptance items as done or left, then remind Ronny to type /mattpocock-skills:ask-matt.`;
     console.log(
       JSON.stringify({
         hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: note },
