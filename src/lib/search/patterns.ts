@@ -42,14 +42,16 @@ export function postgresPattern(scryfall: string): string {
 
 // Scryfall's shorthands (its regex page, "Scryfall Extensions"). Which symbols count as
 // mana, coloured, hybrid or Phyrexian follows Scryfall's symbology list
-// (api.scryfall.com/symbology, Oct 30, 2026), plus {P}, which the regex page names as
-// Phyrexian. Each is a group, so a quantifier after it repeats all of it.
+// (api.scryfall.com/symbology, Oct 30, 2026). The regex page names {P} as Phyrexian,
+// but {P} is now Bloomburrow's paw print, and Scryfall's o:/\smp/ leaves it out (42
+// cards, none saying only {P}; Oct 30, 2026). Each is a group, so a quantifier after
+// it repeats all of it.
 const MANA_SYMBOL =
   "[0-9]+|[WUBRGCSXYZLH½∞]|H[WR]|[WUBRG]\\/[WUBRG](?:\\/P)?|[2C]\\/[WUBRG]|[WUBRGC]\\/P";
 const COLOURED_SYMBOL = "[WUBRG]|H[WR]|[WUBRG]\\/[WUBRG](?:\\/P)?|[2C]\\/[WUBRG]|[WUBRG]\\/P";
 // Monocoloured Phyrexian symbols aren't hybrid, Scryfall says.
 const HYBRID_SYMBOL = "[WUBRG]\\/[WUBRG](?:\\/P)?|[2C]\\/[WUBRG]";
-const PHYREXIAN_SYMBOL = "[PH]|[WUBRGC]\\/P|[WUBRG]\\/[WUBRG]\\/P";
+const PHYREXIAN_SYMBOL = "H|[WUBRGC]\\/P|[WUBRG]\\/[WUBRG]\\/P";
 // A power or toughness: 3, X or *; a boost, +3 or +X; rules text writes -1/-1 with a
 // hyphen, and one card with a minus sign.
 const AMOUNT = "(?:[0-9]+|X|\\*)";

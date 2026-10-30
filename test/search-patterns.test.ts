@@ -37,15 +37,16 @@ describe("postgresPattern", () => {
 
 // Scryfall's shorthands (its regex page, "Scryfall Extensions"). Which symbols count as
 // mana, coloured, hybrid or Phyrexian comes from Scryfall's symbology list
-// (api.scryfall.com/symbology, Oct 30, 2026), plus {P}, which the regex page names as
-// Phyrexian.
+// (api.scryfall.com/symbology, Oct 30, 2026). The regex page names {P} as Phyrexian,
+// but {P} is now Bloomburrow's paw print, and Scryfall's o:/\smp/ leaves out the cards
+// that say it (Season of Loss among them; 42 cards, Oct 30, 2026).
 const MANA =
   "(?:\\{(?:[0-9]+|[WUBRGCSXYZLH½∞]|H[WR]|[WUBRG]\\/[WUBRG](?:\\/P)?|[2C]\\/[WUBRG]|[WUBRGC]\\/P)\\})";
 const COLOURED =
   "(?:\\{(?:[WUBRG]|H[WR]|[WUBRG]\\/[WUBRG](?:\\/P)?|[2C]\\/[WUBRG]|[WUBRG]\\/P)\\})";
 const SYMBOL = "(?:\\{[^{}]+\\})";
 const HYBRID = "(?:\\{(?:[WUBRG]\\/[WUBRG](?:\\/P)?|[2C]\\/[WUBRG])\\})";
-const PHYREXIAN = "(?:\\{(?:[PH]|[WUBRGC]\\/P|[WUBRG]\\/[WUBRG]\\/P)\\})";
+const PHYREXIAN = "(?:\\{(?:H|[WUBRGC]\\/P|[WUBRG]\\/[WUBRG]\\/P)\\})";
 const AMOUNT = "(?:[0-9]+|X|\\*)";
 const BOOST = "(?:[0-9]+|X)";
 
