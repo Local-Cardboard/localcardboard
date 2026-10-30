@@ -30,9 +30,12 @@ export function cardShops(area: Area | undefined): SQL {
   )`;
 }
 
-// Whether `card` has a row in card_shop.
+// Whether `card` has a row in card_shop. IN, not EXISTS: Postgres always hashes card_shop
+// once for IN, while for EXISTS it picks by its row estimates, and a search such as
+// is:default, whose many conditions it guesses match 1 printing, then scanned card_shop
+// once per printing (97 s, not 1.6). Neither side is ever null, so it answers as EXISTS.
 export function inStock(card: SQL): SQL {
-  return sql`EXISTS (SELECT 1 FROM card_shop WHERE card_shop.card = ${card})`;
+  return sql`${card} IN (SELECT card_shop.card FROM card_shop)`;
 }
 
 // The card's shops as JSON text, nearest first when there's an area, else by slug.
