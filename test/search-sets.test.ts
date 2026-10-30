@@ -69,6 +69,14 @@ describe("s (set)", () => {
     expect(await names("s:ecl or s:ecc")).toEqual(["Bloom Tender", "Sol Ring"]);
   });
 
+  it("takes a set's whole name too, whatever its capitals", async () => {
+    // Scryfall: s:zendikar gives zen's 269 printings, e:"rise of the eldrazi" roe's
+    // 248, and s:zendi nothing (Oct 30, 2026).
+    expect(await printings('e:"rise of the eldrazi"')).toEqual(["Pestilence Demon roe 124"]);
+    expect(await printings('set="Tenth Edition"')).toEqual(["Cloud Sprite 10e 75"]);
+    expect(await names("s:zendi")).toEqual([]);
+  });
+
   it("finds nothing for a set code no printing has", async () => {
     // Scryfall: `t:pest or s:zzz` finds the 8 Pests, with no warning (Oct 30, 2026).
     expect(await names("s:zzz")).toEqual([]);

@@ -61,11 +61,13 @@ const SET_WORD_CONDITIONS: Record<string, (term: Term) => SQL> = {
 
 // ---- Sets, collector numbers, set types and oracle IDs (#70) ----
 
-// `s:m11` finds the printings in that set, whatever its capitals. A set code no
-// printing has finds nothing, with no warning, as on Scryfall (`t:pest or s:zzz`
-// finds the 8 Pests; Oct 30, 2026).
+// `s:m11` finds the printings in that set, whatever its capitals. It takes the set's
+// whole name too, as `b:` and `g:` do (Scryfall's s:zendikar finds zen's printings, and
+// s:zendi nothing). A set code no printing has finds nothing, with no warning, as on
+// Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026).
 function setCodeCondition(term: Term): SQL {
-  return sql`${cardPrinting.setCode} = lower(${term.value})`;
+  const byName = setsOf(term, sql`${member.code} = ${named.code}`);
+  return sql`(${cardPrinting.setCode} = lower(${term.value}) OR ${byName})`;
 }
 
 // `cn` compares numbers when its value is a plain number, as Scryfall does (Oct 30,
