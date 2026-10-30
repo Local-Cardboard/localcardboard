@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // CLAUDE.md sends agents to other files instead of repeating them, so a file
@@ -23,8 +24,18 @@ describe("what CLAUDE.md points to", () => {
     );
 
     expect(paths).toContain("docs/architecture.md");
-    expect(paths.filter((path) => !existsSync(path))).toEqual([]);
+    expect(paths.filter((path) => !found(path))).toEqual([]);
   });
+
+  // A worktree in .claude/worktrees may have no node_modules of its own and use the
+  // main folder's, as Node does, so a node_modules path is looked for upwards too.
+  function found(path: string): boolean {
+    if (!path.startsWith("node_modules/")) return existsSync(path);
+    for (let dir = resolve("."); ; dir = dirname(dir)) {
+      if (existsSync(join(dir, path))) return true;
+      if (dirname(dir) === dir) return false;
+    }
+  }
 
   it("gives every import script a usage comment that names the flags it takes", () => {
     const scripts: Record<string, string> = JSON.parse(
