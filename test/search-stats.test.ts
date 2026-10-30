@@ -77,6 +77,7 @@ describe("mv (mana value)", () => {
       ["cmc>even", "mv: even and odd take only :, = and !="],
       ["mv=pow", 'mv: "pow" isn\'t a number, even or odd'],
       ["mv:/1/", "mv: takes no pattern"],
+      ["-mv=1k", 'mv: "1k" isn\'t a number, even or odd'],
     ]) {
       const result = await find(`!shock ${text}`);
       expect(
@@ -85,6 +86,15 @@ describe("mv (mana value)", () => {
       ).toEqual(["Shock"]);
       expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
     }
+  });
+
+  it("reads letters after the number as a name word", async () => {
+    // Scryfall: !"Signal Pest" mv=1e and pow=0e find it, mv=1q and pow=0q don't, and
+    // -mv=2e is ignored with "The value must be a number" (Oct 30, 2026).
+    expect(await names("!shock mv=1k")).toEqual(["Shock"]);
+    expect(await names("!shock cmc=1q")).toEqual([]);
+    expect(await names("!tarmogoyf pow=0g tou=1y")).toEqual(["Tarmogoyf"]);
+    expect(await names("!tarmogoyf pow=0q")).toEqual([]);
   });
 });
 

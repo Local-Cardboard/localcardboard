@@ -10,7 +10,7 @@ import { colourCondition } from "./colours";
 import { devotionCondition } from "./devotion";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
-import { setWordCondition } from "./sets";
+import { setWordCheck, setWordCondition } from "./sets";
 import { manaValueCondition, statCondition } from "./stats";
 import {
   flavourTextCondition,
@@ -128,7 +128,9 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
 // - a pattern PostgreSQL can't read, in PostgreSQL's own words: `t:/(/ t:pest` finds
 //   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced";
 // - a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the card, and
-//   says "Unknown keyword “fly”" (both Oct 30, 2026).
+//   says "Unknown keyword “fly”" (both Oct 30, 2026);
+// - a set word's value the database doesn't know, such as a date's set code
+//   (setWordCheck).
 async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchReading> {
   const problems = new Map<Term, Exclude<Treatment, { kind: "searched" }>>();
   for (const term of reading.terms) {
@@ -136,8 +138,13 @@ async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchR
     if (term.form === "regex") {
       const problem = await patternProblem(db, postgresPattern(term.value));
       if (problem) problems.set(term, { kind: "invalid", reason: `invalid pattern: ${problem}` });
-    } else if (term.word === "kw" && !(await isKnown(db, term))) {
+    } else if (term.word === "kw" && !(await isKnown(db, keywordKnown(term)))) {
       problems.set(term, { kind: "unknown", reason: `unknown keyword "${term.value}"` });
+    } else {
+      const check = setWordCheck(term);
+      if (check && !(await isKnown(db, check.known))) {
+        problems.set(term, { kind: "unknown", reason: check.reason });
+      }
     }
   }
   if (problems.size === 0) return reading;
@@ -155,8 +162,8 @@ async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchR
   };
 }
 
-async function isKnown(db: Db, term: Term): Promise<boolean> {
-  const [row] = await rows<{ known: boolean }>(db, sql`SELECT ${keywordKnown(term)} AS known`);
+async function isKnown(db: Db, known: SQL): Promise<boolean> {
+  const [row] = await rows<{ known: boolean }>(db, sql`SELECT ${known} AS known`);
   return row?.known === true;
 }
 

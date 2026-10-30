@@ -6,6 +6,7 @@
 // a ticket finds its own words with one search. Building a word replaces its ticket
 // with `built`.
 import { readColours, readProducedMana } from "./colours";
+import { readDate } from "./dates";
 import { readDevotion, readManaCost } from "./mana";
 import { problemOf, type Read } from "./read";
 import { readManaValue, readStatValue, STAT_WORDS } from "./stats";
@@ -141,6 +142,12 @@ const games = listed("paper arena mtgo astral sega", { built: true });
 // Scryfall: "You must provide a valid v4 UUID." (Oct 30, 2026).
 const ORACLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Scryfall: "Invalid date “2021-13”" (Oct 30, 2026). A value not written like a date
+// may be a set code, which only the database can check.
+function dateProblem(value: string): string | undefined {
+  return readDate(value) === "invalid" ? `"${value}" isn't a date` : undefined;
+}
+
 function oracleIdProblem(value: string): string | undefined {
   return ORACLE_ID.test(value) ? undefined : `"${value}" isn't an oracle ID`;
 }
@@ -241,8 +248,8 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   game: { values: games, built: true, comparisons: [":", "="] },
 
   // Dates (#74)
-  year: { ticket: 74 },
-  date: { ticket: 74 },
+  year: { built: true },
+  date: { built: true, valueProblem: dateProblem },
 
   // Artist and the printing's look
   a: { aliases: ["artist"], ticket: 41 },

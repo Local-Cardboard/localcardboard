@@ -119,6 +119,18 @@ export const SHORTHANDS = new Map([
 ]);
 const SPACE = /\s/;
 
+// The words whose plain value Scryfall's reader cuts off where its number ends, reading
+// what follows as more search text: `cn:84a` is `cn:84 a`, and `pow=0-1` is `pow=0 -1`.
+// Scryfall keeps every other word's value whole (`s:10e`, `date=2011e`, `m:3ww`), and
+// a number word's after its own minus sign (`-cn:84a`). Measured Oct 30, 2026 (research
+// note §2, "Sets, collector numbers, set types and oracle IDs").
+const SPLIT_WORDS = new Set([
+  ...["mv", "pow", "tou", "pt", "loy", "cn", "year", "edhrec", "usd", "eur", "tix"],
+  ...["prints", "sets", "paperprints", "papersets", "illustrations", "artists"],
+]);
+// A number at the start of a value, as `readStatValue` takes one: 3, -1, 0.5 or .5.
+const LEADING_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)/;
+
 // `not:x` is `-is:x`, so the word itself negates the term.
 export function isNegatingWord(typed: string): boolean {
   return typed.toLowerCase() === "not";
@@ -255,9 +267,15 @@ class Reader {
     if (keyed) {
       const typed = keyed[1]!;
       this.pos += keyed[0].length;
-      const { value, form } = this.value(true);
-      if (value === "") return this.skip(start, this.pos, "has no value");
+      const read = this.value(true);
+      if (read.value === "") return this.skip(start, this.pos, "has no value");
       const word = canonicalWord(typed) ?? typed.toLowerCase();
+      const { form } = read;
+      const number = LEADING_NUMBER.exec(read.value)?.[0];
+      const splits = form === "plain" && !negated && SPLIT_WORDS.has(word) && number;
+      // Step back to where the number ends, so the rest is read as the next part.
+      if (splits) this.pos -= read.value.length - number.length;
+      const value = splits ? number : read.value;
       const flipped = isNegatingWord(typed) ? !negated : negated;
       const comparison = keyed[2] as Comparison;
       return make({ word, typed, comparison, value, form, exact: false, negated: flipped });

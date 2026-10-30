@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { cardPrinting, cardSet } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
+import { readDate } from "@/lib/search/dates";
 import { canonicalValue } from "@/lib/search/words";
 import { operator } from "./compare";
 
@@ -15,6 +16,22 @@ import { operator } from "./compare";
 export function setWordCondition(term: Term): SQL | undefined {
   return SET_WORD_CONDITIONS[term.word]?.(term);
 }
+
+// A check only the database can make of a term's value, before it is searched: the
+// SQL that is true when the value is known, and the reason to give when it isn't.
+export interface SetWordCheck {
+  known: SQL;
+  reason: string;
+}
+
+export function setWordCheck(term: Term): SetWordCheck | undefined {
+  return SET_WORD_CHECKS[term.word]?.(term);
+}
+
+const SET_WORD_CHECKS: Record<string, (term: Term) => SetWordCheck | undefined> = {
+  // Dates (#74)
+  date: dateCheck,
+};
 
 const SET_WORD_CONDITIONS: Record<string, (term: Term) => SQL> = {
   // Sets, collector numbers, set types and oracle IDs (#70)
@@ -38,6 +55,8 @@ const SET_WORD_CONDITIONS: Record<string, (term: Term) => SQL> = {
   game: gameCondition,
 
   // Dates (#74)
+  year: yearCondition,
+  date: dateCondition,
 };
 
 // ---- Sets, collector numbers, set types and oracle IDs (#70) ----
@@ -185,3 +204,66 @@ function gameCondition(term: Term): SQL {
 }
 
 // ---- Dates (#74) ----
+
+// `year<=1994` compares the printing's release year. A value that isn't a number finds
+// nothing, with no warning, as on Scryfall (`t:pest or year>=abc` finds the 8 Pests;
+// Oct 30, 2026).
+function yearCondition(term: Term): SQL {
+  if (!/^\d+$/.test(term.value)) return sql`false`;
+  return sql`extract(year from ${cardPrinting.releasedAt}) ${operator(term.comparison)} ${term.value}::numeric`;
+}
+
+// `date>=2021-04-23` compares the printing's release date. A year or a year and month
+// is that whole stretch of time, as on Scryfall: `date=2021` is any day in 2021,
+// `date<2021` before it began and `date>2021` after it ended (Oct 30, 2026).
+//
+// `now` and `today` are today's date, by the database's clock.
+//
+// A set code is that set's release date, from the set table (decision 52), not its
+// printings': `date=proe` finds Pestilence Demon's roe printing, released the day proe
+// was, and not its proe printing, released later.
+function dateCondition(term: Term): SQL {
+  const period = readDate(term.value);
+  if (period === "invalid") return sql`false`;
+  if (period === undefined) {
+    const released = TODAY.has(term.value.toLowerCase()) ? sql`current_date` : setReleaseDate(term);
+    return periodCondition(released, released, term);
+  }
+  return periodCondition(sql`${period.first}::date`, sql`${period.last}::date`, term);
+}
+
+// A value that is neither a date, nor now or today, must be a set code the set table
+// lists. Scryfall: `t:pest date>=zzz` finds the 8 Pests, and says "Invalid date or
+// unknown set code “zzz”" (Oct 30, 2026).
+function dateCheck(term: Term): SetWordCheck | undefined {
+  if (readDate(term.value) !== undefined || TODAY.has(term.value.toLowerCase())) return undefined;
+  return {
+    known: sql`EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = lower(${term.value}))`,
+    reason: `date: "${term.value}" isn't a date or a set code`,
+  };
+}
+
+const TODAY = new Set(["now", "today"]);
+
+function setReleaseDate(term: Term): SQL {
+  return sql`(SELECT ${cardSet.releasedAt} FROM ${cardSet} WHERE ${cardSet.code} = lower(${term.value}))`;
+}
+
+function periodCondition(first: SQL, last: SQL, term: Term): SQL {
+  const released = cardPrinting.releasedAt;
+  switch (term.comparison) {
+    case ":":
+    case "=":
+      return sql`${released} BETWEEN ${first} AND ${last}`;
+    case "!=":
+      return sql`NOT (${released} BETWEEN ${first} AND ${last})`;
+    case "<":
+      return sql`${released} < ${first}`;
+    case "<=":
+      return sql`${released} <= ${last}`;
+    case ">":
+      return sql`${released} > ${last}`;
+    case ">=":
+      return sql`${released} >= ${first}`;
+  }
+}

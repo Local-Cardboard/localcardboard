@@ -152,10 +152,9 @@ export const researchNoteIsWords = [
 // listed values; aliases go with their owner.
 export const ticketWords: Record<number, string> = {
   // #40, split into #70 to #74: sets, collector numbers, set types and oracle IDs
-  // (#70), blocks and set groups (#71), rarity and EDHREC rank (#72), and formats
-  // and games (#73) are built.
+  // (#70), blocks and set groups (#71), rarity and EDHREC rank (#72), formats and
+  // games (#73), and dates (#74) are built.
 
-  74: "year date",
   41: "a artists wm border frame stamp",
   42: `prints sets paperprints papersets illustrations in
        new:rarity new:art new:artist new:flavor new:frame
