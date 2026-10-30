@@ -34,6 +34,7 @@ import {
 } from "./text";
 import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
 import { typeRuleWords } from "./type-rules";
+import { statManaRuleWords } from "./stat-mana-rules";
 import type { WordGroup } from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
@@ -261,6 +262,7 @@ export const WORD_GROUPS: WordGroup[] = [
   contentWarningWords, // is:contentwarning (#81)
   layoutWords, // Layouts: is:split, is:token, … (#85); faces: is:dfc, is:meldpart, … (#86)
   typeRuleWords, // is:spell, permanent, historic, party and outlaw (#87)
+  statManaRuleWords, // is:bear, vanilla, hybrid and phyrexian (#88)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list
