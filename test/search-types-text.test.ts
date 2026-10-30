@@ -106,6 +106,15 @@ describe("t: (type line)", () => {
     expect(await names('t:"artifact creature"')).toEqual(["Arcbound Ravager"]);
   });
 
+  it("takes a run of spaces in a phrase as one, as Scryfall does", async () => {
+    // Scryfall: t:"legendary  creature" finds 3,617 cards, as t:"legendary creature" does.
+    expect(await names('t:"legendary   creature — human"')).toEqual([
+      "Alirios, Enraptured",
+      "Krydle of Baldur's Gate",
+      "Lim-Dûl the Necromancer",
+    ]);
+  });
+
   it("matches the whole type line across both faces", async () => {
     expect(await names('!"Westvale Abbey" t:legendary')).toEqual([WESTVALE]);
     expect(await names('!"Westvale Abbey" t:land')).toEqual([WESTVALE]);
