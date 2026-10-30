@@ -7,5 +7,13 @@ export default defineConfig([
   ...nextVitals,
   ...nextTs,
   prettier,
-  globalIgnores([".next/**", "out/**", "build/**", "coverage/**", "drizzle/**", "next-env.d.ts"]),
+  globalIgnores([
+    ".claude/worktrees/**",
+    ".next/**",
+    "out/**",
+    "build/**",
+    "coverage/**",
+    "drizzle/**",
+    "next-env.d.ts",
+  ]),
 ]);

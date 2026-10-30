@@ -21,27 +21,5 @@
       "Read(./.env.local)",
       "Read(./secrets/**)"
     ]
-  },
-  "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ -z \"$(git status --porcelain)\" ] && git switch -q main && git pull -q --ff-only || true"
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/context-gauge.mjs\"; [ -f \"$f\" ] || { echo \"context-gauge hook is missing on this branch: merge main into it\" >&2; exit 2; }; node \"$f\""
-          }
-        ]
-      }
-    ]
   }
 }
