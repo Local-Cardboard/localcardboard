@@ -182,6 +182,18 @@ describe("search results", () => {
     expect(await names("shock not:contentwarning")).toEqual(["Shock"]);
   });
 
+  it("ignore a pattern after is:, not: or has:, with a warning", async () => {
+    // Scryfall: `t:pest is:/spell/` gives the 8 Pests, and says "Unknown regular
+    // expression keyword “is”"; so too not: and has: (Oct 30, 2026).
+    for (const text of ["is:/contentwarning/", "not:/contentwarning/", "has:/watermark/"]) {
+      const result = await find(`shock ${text}`);
+      expect(result.cards.map((card) => card.name), text).toEqual(["Shock"]);
+      expect(result.warnings, text).toEqual([
+        { text, kind: "unknown", reason: "is: takes no pattern" },
+      ]);
+    }
+  });
+
   it("come a page at a time, with the total", async () => {
     const page = async (n: number) => {
       const result = await find("bolt or shock", { page: n, pageSize: 2 });

@@ -37,8 +37,9 @@ interface WordSpec extends ValueSpec {
   otherValues?: boolean;
   // The comparisons it takes, when it doesn't take them all.
   comparisons?: Comparison[];
-  // Whether it takes a pattern between slashes. A built word that doesn't ignores one,
-  // as Scryfall does: "Unknown regular expression keyword “cn”" (Oct 30, 2026).
+  // Whether it takes a pattern between slashes. A word that doesn't, built or not,
+  // ignores one, as Scryfall does: "Unknown regular expression keyword “cn”", and
+  // “is” for is:, not: and has: (Oct 30, 2026).
   patterns?: boolean;
   // What's wrong with a value it can't take, when its values follow a rule.
   valueProblem?: (value: string, comparison: Comparison) => string | undefined;
@@ -383,7 +384,7 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
       reason: `${word}: takes only ${spec.comparisons.map((c) => `"${c}"`).join(", ")}`,
     };
   }
-  if (term.form === "regex" && spec.built && !spec.patterns) {
+  if (term.form === "regex" && !spec.patterns) {
     return { kind: "unknown", reason: `${word}: takes no pattern` };
   }
   const problem = spec.valueProblem?.(value, comparison);
