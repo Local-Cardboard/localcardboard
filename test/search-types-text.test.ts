@@ -301,6 +301,85 @@ describe("~ in o: and fo: (the card's name)", () => {
   });
 });
 
+// Patterns in rules text run over one face at a time, with #67's rewriting (research
+// note §2, "Regular expressions", q34, q35 and q38; spec #35, Matching rules).
+describe("o: and fo: patterns", () => {
+  it("anchors at the start and end of each line of a face's rules text", async () => {
+    // Boltwing Marauder's first line is "Flying"; so are both of Voldaren
+    // Bloodcaster's faces'. Black Waltz No. 3 says "Flying, deathtouch".
+    expect(await names("o:/^flying$/")).toEqual(["Boltwing Marauder", BLOODCASTER]);
+    expect(await names("oracle:/^FLYING$/")).toEqual(await names("o:/^flying$/"));
+  });
+
+  it("can't run from one face into the other", async () => {
+    // q38. Westvale Abbey's front makes a token; its back says indestructible.
+    expect(await names('!"Westvale Abbey" o:/token(.|\\n)*indestructible/')).toEqual([]);
+    // Within one face a pattern runs across lines (Scryfall finds it, Oct 30, 2026).
+    expect(await names('!"Westvale Abbey" o:/token(.|\\n)*untap it/')).toEqual([WESTVALE]);
+    expect(await names("o:/targets\\.(.|\\n)*tap target/")).toEqual([]);
+  });
+
+  it("reads \\b as a word boundary, the same as \\y", async () => {
+    // Firebolt says "Flashback" (Scryfall: !"Firebolt" o:/\bflash\b/ finds nothing).
+    expect(await names("o:/\\bflash\\b/")).toEqual(["Agent Venom"]);
+    expect(await names("o:/\\yflash\\y/")).toEqual(["Agent Venom"]);
+    expect(await names("o:/flash/")).toEqual(["Agent Venom", "Firebolt"]);
+  });
+
+  it("takes \\/ and Scryfall's shorthands", async () => {
+    expect(await names("o:/\\+1\\/\\+1 counter/")).toEqual([RAVAGER, "Edgar Markov"]);
+    expect(await names("o:/\\spp counter/")).toEqual([RAVAGER, "Edgar Markov"]);
+    // Ulvenwald Abomination: "{T}: Add {C}{C}."; Azorius Signet: "Add {W}{U}."
+    expect(await names("o:/add \\sm\\sm/")).toEqual([
+      "Azorius Signet",
+      "Ulvenwald Captive // Ulvenwald Abomination",
+    ]);
+    expect(await names("o:/add \\smr/")).toEqual(["Ulvenwald Captive // Ulvenwald Abomination"]);
+  });
+
+  it("reads ~ as the card itself", async () => {
+    // Scryfall finds each (Oct 30, 2026): !"Shock" o:/^~ deals/, !"Krydle of Baldur's
+    // Gate" o:/whenever ~ deals/, !"Alirios, Enraptured" o:/^~ enters tapped\.$/.
+    expect(await names("o:/^~ deals/")).toEqual([
+      "Emeritus of Conflict // Lightning Bolt",
+      "Firebolt",
+      FIRE_ICE,
+      "Lightning Bolt",
+      "Shock",
+    ]);
+    expect(await names("o:/whenever ~ deals combat/")).toEqual([
+      "Glint-Eye Nephilim",
+      "Krydle of Baldur's Gate",
+      "Phage the Untouchable",
+    ]);
+    expect(await names("o:/^~ enters tapped\\.$/")).toEqual([ALIRIOS]);
+    // q39: Edgar Markov says "Whenever Edgar attacks".
+    expect(await names('!"Edgar Markov" o:/whenever ~ attacks/')).toEqual([]);
+    // In text read for ~, "this creature" is ~ too, so a pattern holding both ~ and
+    // "this creature" can't find it, as on Scryfall: Glint-Eye Nephilim says "Whenever
+    // this creature deals …" and later ": This creature gets +1/+1" (Oct 30, 2026).
+    const both = "whenever ~ deals(.|\\n)*";
+    expect(await names(`!"Glint-Eye Nephilim" o:/${both}: this creature gets/`)).toEqual([]);
+    expect(await names(`!"Glint-Eye Nephilim" o:/${both}: ~ gets/`)).toEqual([
+      "Glint-Eye Nephilim",
+    ]);
+  });
+
+  it("reads reminder text with fo: only", async () => {
+    expect(await names("fo:/enters with a \\spp counter/")).toEqual([RAVAGER]);
+    expect(await names("fulloracle:/^modular 1 \\(/")).toEqual([RAVAGER]);
+    expect(await names("o:/enters with a \\spp counter/")).toEqual([]);
+    expect(await names("fo:/sacrifice ~: draw/")).toEqual([BLOODCASTER]);
+  });
+
+  it("rejects a card when negated if any face matches", async () => {
+    expect(await names('!"Westvale Abbey" -o:/^flying/')).toEqual([]);
+    expect(await names('!"Fire // Ice" -o:/^draw/')).toEqual([]);
+    expect(await names('!"Fire // Ice" -o:/^flying/')).toEqual([FIRE_ICE]);
+    expect(await names('!"Voldaren Bloodcaster" -fo:/sacrifice ~/')).toEqual([]);
+  });
+});
+
 describe("fo: (rules text with reminder text)", () => {
   it("matches the rules text with its reminder text", async () => {
     expect(await names('fo:"enters with a"')).toEqual([RAVAGER]);
@@ -424,8 +503,9 @@ describe("rules text, keyword and flavour text words", () => {
       ["o>flying", "unknown", 'o: takes only ":", "="'],
       ["fo!=flying", "unknown", 'fo: takes only ":", "="'],
       ["kw<flying", "unknown", 'kw: takes only ":", "="'],
-      ["o:/flying/", "not-built", "not built yet"],
-      ["fulloracle:/flying/", "not-built", "not built yet"],
+      // PostgreSQL's own words for what's wrong, as on Scryfall (Oct 30, 2026).
+      ["o:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
+      ["fulloracle:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
       // Scryfall: ft>rice finds nothing (Oct 30, 2026). Flavour text patterns are #68.
       ["ft>rice", "unknown", 'ft: takes only ":", "="'],
       ["flavor:/rice/", "not-built", "not built yet"],

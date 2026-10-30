@@ -300,8 +300,8 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
       reason: `${word}: takes only ${spec.comparisons.map((c) => `"${c}"`).join(", ")}`,
     };
   }
-  // Patterns in rules and flavour text (ticket: 68).
-  if ((word === "o" || word === "fo" || word === "ft") && term.form === "regex") return NOT_BUILT;
+  // Flavour text patterns (ticket: 68).
+  if (word === "ft" && term.form === "regex") return NOT_BUILT;
   // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
   if (word === "kw" && term.form === "regex") {
     return { kind: "unknown", reason: "kw: takes no pattern" };

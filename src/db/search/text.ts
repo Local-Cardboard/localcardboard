@@ -1,4 +1,4 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { foldName } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
@@ -25,19 +25,19 @@ export function typeCondition(term: Term): SQL {
 // its capitals, punctuation and accents as written (Scryfall: o:"flying haste" finds
 // nothing, o:khârn finds Khârn the Betrayer and o:kharn nothing; Oct 30, 2026). A run
 // of spaces counts as one, as on Scryfall (o:"draw  a card" finds what o:"draw a card"
-// does). `o:` reads the text without reminder text, `fo:` with it.
+// does). `o:` reads the text without reminder text, `fo:` with it. A pattern runs
+// over one face at a time too, so it can't run from one face into the other (q38:
+// `!"Westvale Abbey" o:/token(.|\n)*indestructible/` matches nothing).
 export function rulesTextCondition(term: Term): SQL {
-  const faces = rulesTextFaces(term);
-  const pattern = `%${likeEscaped(term.value.replace(/\s+/g, " "))}%`;
-  return sql`EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE face.text ILIKE ${pattern})`;
+  return someFaceMatches(rulesTextFaces(term), term);
 }
 
 // The faces' rules text an `o:` or `fo:` word, phrase or pattern reads. One holding ~
 // reads the text with the card itself written ~ (its name, the part of its name
 // before a comma, "of" or "the", or "this creature" and the like; research note §2,
 // q16 and q39, and the schema's withCardAsTilde), so `o:"~ enters tapped"` finds
-// "Alirios enters tapped" and "This land enters tapped". A pattern (#68) can read
-// the same faces and match ~ as written.
+// "Alirios enters tapped" and "This land enters tapped", and `o:/^~ deals/` finds
+// "Shock deals 2 damage": in a pattern ~ is a plain character, matched as written.
 export function rulesTextFaces(term: Term) {
   const tilde = term.value.includes("~");
   if (term.word === "fo") {
@@ -51,9 +51,17 @@ export function rulesTextFaces(term: Term) {
 // whose back face has it, ft:"weddings how quaint" and ft:"lim-dul" nothing; Oct 30,
 // 2026). A card without flavour text has no entry to match, so -ft: keeps it.
 export function flavourTextCondition(term: Term): SQL {
-  const pattern = `%${likeEscaped(term.value.replace(/\s+/g, " "))}%`;
-  return sql`EXISTS (SELECT FROM unnest(${cardPrinting.faceFlavorText}) AS face (text)
-    WHERE face.text ILIKE ${pattern})`;
+  return someFaceMatches(cardPrinting.faceFlavorText, term);
+}
+
+// True when one face's text, from a column holding each face's text, matches the
+// term: a word or phrase inside it (a run of spaces counting as one), or a pattern.
+function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
+  const match =
+    term.form === "regex"
+      ? sql`face.text ~ ${postgresPattern(term.value)}`
+      : sql`face.text ILIKE ${`%${likeEscaped(term.value.replace(/\s+/g, " "))}%`}`;
+  return sql`EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE ${match})`;
 }
 
 // `kw:` matches a whole keyword ability, ignoring capitals, accents, spaces and
