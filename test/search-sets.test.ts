@@ -451,6 +451,11 @@ describe("f (format)", () => {
     expect(await names("f:1")).toEqual(NOT_TOKENS);
     expect(await names("f:p")).toEqual(["Cloud Sprite", "Plains"]);
     expect(await names("f:pdh")).toEqual(["Cloud Sprite", "Plains"]);
+    // Shortcuts no 2017 list names, found by trying every one- and two-letter value.
+    expect(await names("f:1.5")).toEqual(withoutSolRing);
+    expect(await names("f:ch")).toEqual(NOT_TOKENS);
+    expect(await names("f:ok")).toEqual(withoutSolRing);
+    expect(await names("f:ex")).toEqual(["Bloom Tender", EMERITUS, "Plains"]);
   });
 
   it("is rejected by a minus sign", async () => {

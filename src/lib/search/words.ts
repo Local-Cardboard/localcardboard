@@ -125,11 +125,12 @@ function edhrecRankProblem(value: string): string | undefined {
 // note §2): f:edh is f:commander, f:1 f:vintage. Any other is unknown: "Unknown game
 // format “extended”".
 const formats = listed(
-  `standard/s/t2/type2/2 future/f historic/h timeless/t/tl/time gladiator/gl
-   pioneer/pi/pio/e modern/m legacy/l pauper/p vintage/v/1/t1/type1 penny/pd
-   commander/edh/c oathbreaker/ob standardbrawl/sb brawl/b/hb/historicbrawl
-   competitivebrawl/cb/cbrawl alchemy/a paupercommander/pdh duel/dc/d/duelcommander
-   oldschool/os premodern/pre predh tlr`,
+  `standard/s/t2/type2/2 future/f/fut historic/h timeless/t/tl/time/timel
+   gladiator/gl/glad pioneer/pi/pio/pion/e/ex modern/m legacy/l/t1.5/type1.5/1.5
+   pauper/p/pau vintage/v/1/t1/type1/ch penny/pd commander/edh/c oathbreaker/ob/ok/oath
+   standardbrawl/sb brawl/b/br/hb/historicbrawl competitivebrawl/cb/cbr/cbrawl
+   alchemy/a/al paupercommander/pdh/pedh duel/dc/d/duelc/duelcommander
+   oldschool/os/9394/oldschool9394 premodern/pre/pm predh/prdh tlr`,
   { built: true },
 );
 
