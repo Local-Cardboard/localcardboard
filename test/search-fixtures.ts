@@ -6,13 +6,18 @@ import type { TestDatabase } from "./db";
 import { testShop } from "./fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 
-// 16 real printings from Scryfall's Default Cards file (Oct 28, 2026), as our import
-// stores them (without prices and purchase links), picked for name search: accents
-// and hyphens (Lim-Dûl), a word inside longer names (bolt), a face named like another
-// card (Emeritus of Conflict // Lightning Bolt), a split card (Fire // Ice), Scryfall's
-// name order (Agents of HYDRA, Agent Venom, A Good Day to Die), two printings of one
-// card (Lightning Bolt), a printing with a content warning (Invoke Prejudice), and Æ
-// (Aether Vial, and Ethereal Haze, which has "ther" without the "ae").
+// 24 real printings from Scryfall's Default Cards file (Oct 28, 2026), as our import
+// stores them (without prices and purchase links). First, 16 picked for name search:
+// accents and hyphens (Lim-Dûl), a word inside longer names (bolt), a face named like
+// another card (Emeritus of Conflict // Lightning Bolt), a split card (Fire // Ice),
+// Scryfall's name order (Agents of HYDRA, Agent Venom, A Good Day to Die), two
+// printings of one card (Lightning Bolt), a printing with a content warning (Invoke
+// Prejudice), and Æ (Aether Vial, and Ethereal Haze, which has "ther" without the
+// "ae"). Then 8 for colours, mana and stats (#55–#57): cards whose two faces differ
+// (Ulvenwald Captive, green with a colourless back; Westvale Abbey, colourless with
+// a black back), a battle (Invasion of Zendikar), colour groups (Abrupt Decay,
+// Sprouting Thrinax, Glint-Eye Nephilim) and mana makers (Azorius Signet, Adarkar
+// Wastes).
 export const searchLines: string[] = readFileSync("test/fixtures/search/printings.jsonl", "utf8")
   .trim()
   .split("\n");

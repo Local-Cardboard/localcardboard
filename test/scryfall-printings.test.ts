@@ -103,6 +103,28 @@ describe("processPrintingLine", () => {
     });
   });
 
+  // The colour lookup columns read these as lists of colour letters (decision 52).
+  it("turns away colours the colour lookup columns can't read", () => {
+    const odd = (changes: Record<string, unknown>, id: string = ids.bolt) => {
+      const printing = { ...JSON.parse(line(id)), ...changes };
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    expect(odd({ colors: ["X"] })).toMatch(/^colors\.0: /);
+    expect(odd({ colors: "R" })).toMatch(/^colors: /);
+    expect(odd({ color_identity: undefined })).toMatch(/^color_identity: /);
+    expect(odd({ produced_mana: "R" })).toMatch(/^produced_mana: /);
+    // Only a card with two faces, each with its colours, may leave out its own.
+    expect(odd({ colors: undefined })).toMatch(/^colors: missing/);
+    expect(odd({}, ids.transform)).toBe("printing");
+    const transform = JSON.parse(line(ids.transform)) as { card_faces: { colors?: string[] }[] };
+    delete transform.card_faces[1]!.colors;
+    expect(odd(transform, ids.transform)).toMatch(/^colors: missing/);
+    expect(
+      odd({ card_faces: [{ colors: ["G"] }, { colors: ["B"] }, { colors: [] }] }, ids.transform),
+    ).toMatch(/^colors: missing/);
+  });
+
   it("lets new, unknown fields through", () => {
     const printing = { ...JSON.parse(line(ids.bolt)), brand_new_field: { anything: true } };
     const result = processPrintingLine(JSON.stringify(printing), 1);

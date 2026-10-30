@@ -14,14 +14,16 @@ function entries(): [string, ValueSpec][] {
   ]);
 }
 
+// M8's tickets: #37–#50, and the three parts #38 was split into.
+const M8_TICKETS = [...Array.from({ length: 14 }, (_, i) => 37 + i), 55, 56, 57];
+
 describe("each unbuilt search word names its ticket", () => {
-  it("names a ticket from #37–#50 on every unbuilt word and value, and on no other", () => {
+  it("names an M8 ticket on every unbuilt word and value, and on no other", () => {
     for (const [entry, spec] of entries()) {
       if (spec.built || spec.noData) {
         expect(spec.ticket, entry).toBeUndefined();
       } else {
-        expect(spec.ticket, entry).toBeGreaterThanOrEqual(37);
-        expect(spec.ticket, entry).toBeLessThanOrEqual(50);
+        expect(M8_TICKETS, entry).toContain(spec.ticket);
       }
     }
   });

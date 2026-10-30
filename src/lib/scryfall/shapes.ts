@@ -16,6 +16,9 @@ const tcgplayerId = z.int32().nullish();
 // A date Postgres can store: the ISO check alone lets year 0 through.
 const date = z.iso.date().refine((value) => !value.startsWith("0000-"), "year 0 doesn't exist");
 
+// A list of Scryfall's colour letters.
+const colours = z.array(z.enum(["W", "U", "B", "R", "G"]));
+
 export const bulkListingShape = z.looseObject({
   type: z.literal("default_cards"),
   updated_at: z.iso.datetime({ offset: true }),
@@ -46,9 +49,25 @@ export const printingShape = z
     tcgplayer_etched_id: tcgplayerId,
     // The content-warning lookup column reads it as true or false.
     content_warning: z.boolean().nullish(),
+    // The colour lookup columns read these lists as colour letters (decision 52);
+    // a card without its own colours has them on each of its two faces instead.
+    colors: colours.nullish(),
+    color_identity: colours,
+    produced_mana: z.array(z.string()).nullish(),
     // A reversible card has its oracle ID on each side instead (decision 47).
-    card_faces: z.array(z.looseObject({ oracle_id: id.nullish() })).nullish(),
+    card_faces: z
+      .array(z.looseObject({ oracle_id: id.nullish(), colors: colours.nullish() }))
+      .nullish(),
   })
+  .refine(
+    (printing) =>
+      printing.colors != null ||
+      (printing.card_faces?.length === 2 && printing.card_faces.every((face) => face.colors)),
+    {
+      message: "missing (only a card with two faces, each with its colours, may leave it out)",
+      path: ["colors"],
+    },
+  )
   .refine((printing) => printing.layout === "reversible_card" || printing.oracle_id != null, {
     message: "missing (only reversible_card may leave it out)",
     path: ["oracle_id"],

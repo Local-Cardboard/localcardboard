@@ -1,0 +1,124 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "495010d6-b53a-4a81-8e66-7ab37776e98e",
+  "prevIds": [
+    "dda53e9b-38f2-47b7-8028-cac2b5c790cc"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_colors"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_colors",
+        "n|col|public.card_printing.face_colors",
+        "e|col|public.card_printing.face_colors"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "color_identity"
+      ],
+      "writes": [
+        "s|col|public.card_printing.color_identity",
+        "n|col|public.card_printing.color_identity",
+        "e|col|public.card_printing.color_identity"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "produced_mana"
+      ],
+      "writes": [
+        "s|col|public.card_printing.produced_mana",
+        "n|col|public.card_printing.produced_mana",
+        "e|col|public.card_printing.produced_mana"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_colors",
+        "type": "smallint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "CASE WHEN data ? 'colors' THEN ARRAY[((data->'colors' ? 'W')::int * 1 + (data->'colors' ? 'U')::int * 2 + (data->'colors' ? 'B')::int * 4 + (data->'colors' ? 'R')::int * 8 + (data->'colors' ? 'G')::int * 16)::smallint]\n          ELSE ARRAY[((data->'card_faces'->0->'colors' ? 'W')::int * 1 + (data->'card_faces'->0->'colors' ? 'U')::int * 2 + (data->'card_faces'->0->'colors' ? 'B')::int * 4 + (data->'card_faces'->0->'colors' ? 'R')::int * 8 + (data->'card_faces'->0->'colors' ? 'G')::int * 16)::smallint, ((data->'card_faces'->1->'colors' ? 'W')::int * 1 + (data->'card_faces'->1->'colors' ? 'U')::int * 2 + (data->'card_faces'->1->'colors' ? 'B')::int * 4 + (data->'card_faces'->1->'colors' ? 'R')::int * 8 + (data->'card_faces'->1->'colors' ? 'G')::int * 16)::smallint] END",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "color_identity",
+        "type": "smallint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "((data->'color_identity' ? 'W')::int * 1 + (data->'color_identity' ? 'U')::int * 2 + (data->'color_identity' ? 'B')::int * 4 + (data->'color_identity' ? 'R')::int * 8 + (data->'color_identity' ? 'G')::int * 16)::smallint",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "produced_mana",
+        "type": "smallint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "COALESCE(((data->'produced_mana' ? 'W')::int * 1 + (data->'produced_mana' ? 'U')::int * 2 + (data->'produced_mana' ? 'B')::int * 4 + (data->'produced_mana' ? 'R')::int * 8 + (data->'produced_mana' ? 'G')::int * 16 + (data->'produced_mana' ? 'C')::int * 32)::smallint, 0)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

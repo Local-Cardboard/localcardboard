@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import {
   boolean,
   char,
@@ -19,6 +19,7 @@ import {
 } from "drizzle-orm/pg-core";
 // Relative imports: drizzle-kit loads this file without the @/ path alias.
 import { scryfallLanguages } from "../lib/scryfall/languages";
+import { COLOUR_BITS, COLOURLESS_MANA_BIT } from "../lib/search/colours";
 import { eventFormats, inventoryRoutes, type Hours } from "../lib/shop-file";
 import { foldName, unaccentedLower } from "./fold";
 import { geographyPoint } from "./geography";
@@ -93,6 +94,19 @@ const releasedAt = sql`make_date(split_part(data->>'released_at', '-', 1)::int,
   split_part(data->>'released_at', '-', 2)::int,
   split_part(data->>'released_at', '-', 3)::int)`;
 
+// A list of colour letters as bits (src/lib/search/colours.ts), so search can compare
+// sets of colours with `&`. Null stays null.
+function colourBits(list: SQL, bits: Record<string, number>): SQL {
+  const terms = Object.entries(bits).map(
+    ([letter, bit]) => sql`(${list} ? ${sql.raw(`'${letter}'`)})::int * ${sql.raw(String(bit))}`,
+  );
+  return sql`(${sql.join(terms, sql` + `)})::smallint`;
+}
+
+const faceColours = (face: number) =>
+  colourBits(sql.raw(`data->'card_faces'->${face}->'colors'`), COLOUR_BITS);
+const producedManaBits = { ...COLOUR_BITS, C: COLOURLESS_MANA_BIT };
+
 // One row per paper printing in Scryfall's Default Cards file. Never deleted:
 // a printing that disappears from the file gets `missing_since` instead.
 export const cardPrinting = pgTable(
@@ -129,6 +143,25 @@ export const cardPrinting = pgTable(
     contentWarning: boolean("content_warning")
       .notNull()
       .generatedAlwaysAs(sql`COALESCE((data->>'content_warning')::boolean, false)`),
+    // The colours of each face, as bits, so a colour word can match either face
+    // (research note §7): one entry when Scryfall gives the whole card's colours, as
+    // it does for a split card, else one per face.
+    faceColors: smallint("face_colors")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(
+        sql`CASE WHEN data ? 'colors' THEN ARRAY[${colourBits(sql`data->'colors'`, COLOUR_BITS)}]
+          ELSE ARRAY[${faceColours(0)}, ${faceColours(1)}] END`,
+      ),
+    colorIdentity: smallint("color_identity")
+      .notNull()
+      .generatedAlwaysAs(colourBits(sql`data->'color_identity'`, COLOUR_BITS)),
+    // With colourless mana as a sixth bit; 0 for a card that makes no mana.
+    producedMana: smallint("produced_mana")
+      .notNull()
+      .generatedAlwaysAs(
+        sql`COALESCE(${colourBits(sql`data->'produced_mana'`, producedManaBits)}, 0)`,
+      ),
     setCode: text("set_code")
       .notNull()
       .generatedAlwaysAs(sql`data->>'set'`),

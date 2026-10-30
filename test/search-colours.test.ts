@@ -1,0 +1,230 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { search, type SearchRequest } from "@/db/search/engine";
+import { loadShops } from "@/db/shops";
+import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { syntheticId } from "./scryfall-fixtures";
+import {
+  editedLine,
+  loadPrintings,
+  loadStock,
+  printingId,
+  searchLine,
+  searchLines,
+  testShops,
+} from "./search-fixtures";
+
+// Colour, colour identity and produced mana (#55), as Scryfall matches them
+// (research note §1.1, §1.2 and §7). Each expected list is worked out by hand from
+// the fixture printings' Scryfall data.
+
+let database: TestDatabase;
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+});
+
+beforeEach(async () => {
+  await resetShops(database);
+  await resetScryfall(database);
+  await loadPrintings(database, searchLines);
+});
+
+afterAll(async () => {
+  await database.close();
+});
+
+// These tests load no stock, so they search every card (decision 60).
+async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
+  const result = await search(database.db, { text: `${text} include:unstocked`, ...options });
+  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+  return result;
+}
+
+const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
+
+const ULVENWALD = "Ulvenwald Captive // Ulvenwald Abomination";
+const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
+const INVASION = "Invasion of Zendikar // Awakened Skyclave";
+
+// Colourless on at least one face.
+const COLOURLESS = [
+  "Adarkar Wastes",
+  "Aether Vial",
+  "Azorius Signet",
+  ULVENWALD,
+  "Wasteland",
+  WESTVALE,
+];
+
+describe("c: (colour)", () => {
+  it("takes colour letters, and : means at least those colours", async () => {
+    const green = ["Abrupt Decay", "Glint-Eye Nephilim", INVASION, "Sprouting Thrinax", ULVENWALD];
+    expect(await names("c:g")).toEqual(green);
+    expect(await names("c:rg")).toEqual(["Glint-Eye Nephilim", "Sprouting Thrinax"]);
+    expect(await names("color:GR")).toEqual(["Glint-Eye Nephilim", "Sprouting Thrinax"]);
+    expect(await names("colors:rg")).toEqual(["Glint-Eye Nephilim", "Sprouting Thrinax"]);
+  });
+
+  it("takes colour names and the names of colour groups", async () => {
+    const golgari = ["Abrupt Decay", "Glint-Eye Nephilim", "Sprouting Thrinax"];
+    expect(await names("c:green")).toEqual(await names("c:g"));
+    expect(await names("c:golgari")).toEqual(golgari);
+    expect(await names("c:witherbloom")).toEqual(golgari);
+    expect(await names("c:jund")).toEqual(["Glint-Eye Nephilim", "Sprouting Thrinax"]);
+    expect(await names("c:izzet")).toEqual(["Fire // Ice", "Glint-Eye Nephilim"]);
+    expect(await names("c:chaos")).toEqual(["Glint-Eye Nephilim"]);
+    expect(await names("c:abzan")).toEqual([]);
+  });
+
+  it("takes every comparison", async () => {
+    expect(await names("c=br")).toEqual(["Boltwing Marauder"]);
+    expect(await names("c>=br")).toEqual([
+      "Boltwing Marauder",
+      "Glint-Eye Nephilim",
+      "Sprouting Thrinax",
+    ]);
+    expect(await names("c>br")).toEqual(["Glint-Eye Nephilim", "Sprouting Thrinax"]);
+    expect(await names("c<r")).toEqual(COLOURLESS);
+    expect(await names("c<=r")).toEqual([
+      "Adarkar Wastes",
+      "Aether Vial",
+      "Azorius Signet",
+      "Emeritus of Conflict // Lightning Bolt",
+      "Firebolt",
+      "Lightning Bolt",
+      "Shock",
+      ULVENWALD,
+      "Wasteland",
+      WESTVALE,
+    ]);
+    expect(await names("bolt c!=r")).toEqual(["Boltwing Marauder"]);
+  });
+
+  it("takes c or colorless, and m or multicolor", async () => {
+    const multicolour = [
+      "Abrupt Decay",
+      "Boltwing Marauder",
+      "Fire // Ice",
+      "Glint-Eye Nephilim",
+      "Sprouting Thrinax",
+    ];
+    expect(await names("c:c")).toEqual(COLOURLESS);
+    expect(await names("c:colorless")).toEqual(COLOURLESS);
+    expect(await names("c=c")).toEqual(COLOURLESS);
+    expect(await names("c:m")).toEqual(multicolour);
+    expect(await names("c:multicolor")).toEqual(multicolour);
+    expect(await names("c=m")).toEqual(multicolour);
+  });
+
+  it("takes a number of colours", async () => {
+    const two = ["Abrupt Decay", "Boltwing Marauder", "Fire // Ice"];
+    expect(await names("c=2")).toEqual(two);
+    expect(await names("c:2")).toEqual(two);
+    expect(await names("c>=3")).toEqual(["Glint-Eye Nephilim", "Sprouting Thrinax"]);
+    expect(await names("c=0")).toEqual(COLOURLESS);
+  });
+
+  it("ignores a value that isn't a colour, with a warning, and searches the rest", async () => {
+    for (const [text, reason] of [
+      ["c:xyz", 'c: unknown colour "x"'],
+      ["color:rc", "c: a card can't be both coloured and colourless"],
+      ["produces:green", 'produces: unknown mana colour "e"'],
+      ["id:/g/", "id: takes no pattern"],
+    ]) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+    }
+  });
+});
+
+describe("cards with two faces", () => {
+  it("match a colour on either face", async () => {
+    expect(await names('!"Ulvenwald Captive" c:c')).toEqual([ULVENWALD]);
+    expect(await names('!"Ulvenwald Captive" c:g')).toEqual([ULVENWALD]);
+    expect(await names('!"Westvale Abbey" c:b')).toEqual([WESTVALE]);
+    expect(await names('!"Westvale Abbey" c=c')).toEqual([WESTVALE]);
+  });
+
+  it("are rejected by a negated colour word when any face matches", async () => {
+    expect(await names('!"Ulvenwald Captive" -c:c')).toEqual([]);
+    expect(await names('!"Ulvenwald Captive" -c:g')).toEqual([]);
+    expect(await names('!"Westvale Abbey" -c:b')).toEqual([]);
+    expect(await names('!"Westvale Abbey" -c:r')).toEqual([WESTVALE]);
+  });
+});
+
+describe("id: (colour identity)", () => {
+  it("means fits a deck of these colours: id:bg, id<=bg and id:golgari give the same cards", async () => {
+    const golgariDeck = [
+      "Abrupt Decay",
+      "Aether Vial",
+      "Agents of HYDRA",
+      "Agent Venom",
+      "A Good Day to Die",
+      INVASION,
+      "Lim-Dûl's Hex",
+      "Lim-Dûl the Necromancer",
+      ULVENWALD,
+      "Wasteland",
+      WESTVALE,
+    ];
+    expect(await names("id:bg")).toEqual(golgariDeck);
+    expect(await names("id<=bg")).toEqual(golgariDeck);
+    expect(await names("id:golgari")).toEqual(golgariDeck);
+    expect(await names("identity:BG")).toEqual(golgariDeck);
+  });
+
+  it("takes the other comparisons, colourless, multicolour and numbers", async () => {
+    const two = [
+      "Abrupt Decay",
+      "Adarkar Wastes",
+      "Azorius Signet",
+      "Boltwing Marauder",
+      "Fire // Ice",
+    ];
+    expect(await names("id=wu")).toEqual(["Adarkar Wastes", "Azorius Signet"]);
+    expect(await names("id>bg")).toEqual(["Glint-Eye Nephilim", "Sprouting Thrinax"]);
+    expect(await names("id:c")).toEqual(["Aether Vial", "Wasteland"]);
+    expect(await names("id=2")).toEqual(two);
+    expect(await names("id:2")).toEqual(two);
+    expect(await names("id:m")).toEqual([...two, "Glint-Eye Nephilim", "Sprouting Thrinax"]);
+  });
+});
+
+describe("stock", () => {
+  it("comes only from printings that pass the search", async () => {
+    // A made-up colourless printing of Lightning Bolt, so its printings differ in colour.
+    const colourlessBolt = editedLine(searchLine("Lightning Bolt", "m11"), 1, { colors: [] });
+    await loadPrintings(database, [colourlessBolt]);
+    await loadShops(database.db, testShops);
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "lea") },
+      { shop: "test-midtown", scryfallId: syntheticId(1) },
+    ]);
+    const shopsFor = async (text: string) => {
+      const result = await search(database.db, { text });
+      if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+      return result.cards.map((card) => [card.name, card.shops.map((shop) => shop.slug)]);
+    };
+    expect(await shopsFor('!"Lightning Bolt" c:r')).toEqual([
+      ["Lightning Bolt", ["test-downtown"]],
+    ]);
+    expect(await shopsFor('!"Lightning Bolt" c:c')).toEqual([["Lightning Bolt", ["test-midtown"]]]);
+    expect(await shopsFor('!"Lightning Bolt" -c:c')).toEqual([
+      ["Lightning Bolt", ["test-downtown"]],
+    ]);
+  });
+});
+
+describe("produces:", () => {
+  it("takes colour letters: = means exactly these, : at least these", async () => {
+    expect(await names("produces=wu")).toEqual(["Azorius Signet"]);
+    expect(await names("produces:wu")).toEqual(["Adarkar Wastes", "Azorius Signet", INVASION]);
+    expect(await names("produces:c")).toEqual(["Adarkar Wastes", ULVENWALD, "Wasteland", WESTVALE]);
+    expect(await names("produces=c")).toEqual(["Wasteland", WESTVALE]);
+  });
+});

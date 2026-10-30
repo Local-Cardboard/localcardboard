@@ -4,6 +4,7 @@ import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Treatment } from "@/lib/search/words";
+import { colourCondition } from "./colours";
 import { nameCondition } from "./names";
 import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
 
@@ -160,6 +161,9 @@ function condition(part: Part): SQL {
 
 function termCondition(term: Term): SQL {
   if (term.word === "name") return nameCondition(term);
+  if (term.word === "c" || term.word === "id" || term.word === "produces") {
+    return colourCondition(term);
+  }
   // Search leaves out every printing with a content warning, so nothing is left for
   // is:contentwarning to match (decision 49).
   if (term.word === "is" && term.value.toLowerCase() === "contentwarning") return sql`false`;

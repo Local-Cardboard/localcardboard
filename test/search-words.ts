@@ -147,11 +147,13 @@ export const researchNoteIsWords = [
   "triland",
 ];
 
-// Each M8 ticket's unbuilt search words, copied by hand from the ticket (#37–#50),
-// so the test checks words.ts against the tickets, not itself. `word` is a search
-// word, `word:value` one of its listed values; aliases go with their owner.
+// Each M8 ticket's unbuilt search words, copied by hand from the ticket (#37–#50,
+// and #56–#57, split from #38), so the test checks words.ts against the tickets, not
+// itself. `word` is a search word, `word:value` one of its listed values; aliases go
+// with their owner.
 export const ticketWords: Record<number, string> = {
-  38: "c id m mv devotion produces pow tou pt loy def",
+  56: "mv pow tou pt loy def",
+  57: "m devotion",
   39: "t o fo kw ft",
   40: "s cn b g st r f banned restricted edhrec game year date oracleid",
   41: "a artists wm border frame stamp",

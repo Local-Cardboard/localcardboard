@@ -5,6 +5,7 @@
 // ignored as "not built yet", and names the M8 ticket that builds it (`ticket: 42`), so
 // a ticket finds its own words with one search. Building a word replaces its ticket
 // with `built`.
+import { readColours, readProducedMana } from "./colours";
 import type { Comparison, Term } from "./reader";
 
 // What a search word tests: the printing, a copy a shop has (the fitting copy rule,
@@ -31,7 +32,18 @@ interface WordSpec extends ValueSpec {
   otherValues?: boolean;
   // The comparisons it takes, when it doesn't take them all.
   comparisons?: Comparison[];
+  // What's wrong with a value it can't take, when its values follow a rule.
+  valueProblem?: (value: string) => string | undefined;
 }
+
+const colourProblem = (value: string) => {
+  const read = readColours(value);
+  return read.ok ? undefined : read.problem;
+};
+const producedManaProblem = (value: string) => {
+  const read = readProducedMana(value);
+  return read.ok ? undefined : read.problem;
+};
 
 const NO_FIELD = "Scryfall's card data has no field for it";
 const ALL_LANGUAGES = "it needs Scryfall's card file in every language, which we don't load";
@@ -117,18 +129,18 @@ const isValues: Record<string, ValueSpec> = {
 export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Plain words, quoted phrases and `!` exact names are name words too.
   name: { built: true, comparisons: [":"] },
-  // Colours, mana and stats
-  c: { aliases: ["color", "colors"], ticket: 38 },
-  id: { aliases: ["identity"], ticket: 38 },
-  m: { aliases: ["mana"], ticket: 38 },
-  mv: { aliases: ["manavalue", "cmc"], ticket: 38 },
-  devotion: { ticket: 38 },
-  produces: { ticket: 38 },
-  pow: { aliases: ["power"], ticket: 38 },
-  tou: { aliases: ["toughness"], ticket: 38 },
-  pt: { aliases: ["powtou"], ticket: 38 },
-  loy: { aliases: ["loyalty"], ticket: 38 },
-  def: { ticket: 38 },
+  // Colours, mana and stats (#38, built in three parts: #55, #56 and #57)
+  c: { aliases: ["color", "colors"], built: true, valueProblem: colourProblem },
+  id: { aliases: ["identity"], built: true, valueProblem: colourProblem },
+  m: { aliases: ["mana"], ticket: 57 },
+  mv: { aliases: ["manavalue", "cmc"], ticket: 56 },
+  devotion: { ticket: 57 },
+  produces: { built: true, valueProblem: producedManaProblem },
+  pow: { aliases: ["power"], ticket: 56 },
+  tou: { aliases: ["toughness"], ticket: 56 },
+  pt: { aliases: ["powtou"], ticket: 56 },
+  loy: { aliases: ["loyalty"], ticket: 56 },
+  def: { ticket: 56 },
   // Types and text
   t: { aliases: ["type"], ticket: 39 },
   o: { aliases: ["oracle"], ticket: 39 },
@@ -278,6 +290,10 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   }
   // Name patterns come with the other patterns, in t:, o: and ft: (ticket: 39).
   if (word === "name" && term.form === "regex") return NOT_BUILT;
+  if (spec.valueProblem) {
+    const problem = term.form === "regex" ? "takes no pattern" : spec.valueProblem(value);
+    if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };
+  }
   if (!spec.values) return treatment(spec);
   const valueSpec = listedValue(word, value);
   if (valueSpec) return treatment(valueSpec);
