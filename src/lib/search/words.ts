@@ -4,7 +4,7 @@
 // its reason, and the rest of the search runs (decision 56). Every other word is
 // ignored as "not built yet", and names the M8 ticket that builds it (`ticket: 42`), so
 // a ticket finds its own words with one search. Building a word replaces its ticket
-// with `built`.
+// with `built`; docs/agents/search-words.md has the steps and the pieces to reuse.
 import { readColours, readProducedMana } from "./colours";
 import { readDate } from "./dates";
 import { readDevotion, readManaCost } from "./mana";
