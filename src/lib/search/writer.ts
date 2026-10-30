@@ -1,14 +1,31 @@
-import { readAnyLength, type Part, type SearchReading, type Span, type Term } from "./reader";
+import {
+  isNegatingWord,
+  readAnyLength,
+  SHORTHANDS,
+  type Join,
+  type Part,
+  type SearchReading,
+  type Span,
+  type Term,
+} from "./reader";
 
 // Writes parts back as search text. writeSearch writes a whole search from parts;
 // setTerm, addTerm and removeTerm change one search word in the player's own text and
 // leave the rest of it as typed, for M5's sort selector and in-stock switch (decision 73).
+// The words those change (order:, direction:, include:) apply to the whole search
+// wherever they sit, so a term added after an unfinished "or" still does.
+
+// A stretch of text and what replaces it; "" deletes it.
+interface Edit {
+  span: Span;
+  text: string;
+}
 
 export function writeSearch(root: Part | null): string {
   return root ? writePart(root, undefined) : "";
 }
 
-function writePart(part: Part, parentJoin: "and" | "or" | undefined): string {
+function writePart(part: Part, parentJoin: Join | undefined): string {
   if (part.type === "term") return writeTerm(part);
   const inner = part.parts
     .map((child) => writePart(child, part.join))
@@ -22,8 +39,8 @@ function writePart(part: Part, parentJoin: "and" | "or" | undefined): string {
 
 function writeTerm(term: Term): string {
   // `not:x` is itself negated, so it takes a minus sign only when the term isn't.
-  const minus = term.negated !== (term.typed.toLowerCase() === "not") ? "-" : "";
-  if (term.typed === "++" || term.typed === "@@") return minus + term.typed;
+  const minus = term.negated !== isNegatingWord(term.typed) ? "-" : "";
+  if (SHORTHANDS.has(term.typed)) return minus + term.typed;
   const head = term.exact ? "!" : term.typed === "" ? "" : term.typed + term.comparison;
   return minus + head + writeValue(term.value, term.form);
 }
@@ -34,8 +51,8 @@ function writeValue(value: string, form: Term["form"]): string {
   return value;
 }
 
-// A new value: as it is when it reads back as one value, in quotes otherwise.
-function newValue(value: string): string {
+// A value as it is when it reads back as one plain value, in quotes otherwise.
+function quotedIfNeeded(value: string): string {
   if (/^[^\s()"/][^\s()"]*$/.test(value)) return value;
   if (value.includes('"')) throw new Error(`can't write a value with a quote in it: ${value}`);
   return `"${value}"`;
@@ -47,9 +64,12 @@ function newValue(value: string): string {
 export function setTerm(text: string, word: string, value: string): string {
   const reading = readAnyLength(text);
   const [first, ...others] = reading.terms.filter((term) => term.word === word);
-  if (!first) return append(reading, `${word}:${newValue(value)}`);
-  const typed = first.typed === "++" || first.typed === "@@" ? word : first.typed;
-  const replacement = { span: first.span, text: `${typed}${first.comparison}${newValue(value)}` };
+  if (!first) return append(reading, `${word}:${quotedIfNeeded(value)}`);
+  const typed = SHORTHANDS.has(first.typed) ? word : first.typed;
+  const replacement = {
+    span: first.span,
+    text: `${typed}${first.comparison}${quotedIfNeeded(value)}`,
+  };
   return edit(text, [replacement, ...deletions(reading, new Set(others))]);
 }
 
@@ -57,7 +77,7 @@ export function setTerm(text: string, word: string, value: string): string {
 export function addTerm(text: string, word: string, value: string): string {
   const reading = readAnyLength(text);
   const has = reading.terms.some((term) => matches(term, word, value));
-  return has ? text : append(reading, `${word}:${newValue(value)}`);
+  return has ? text : append(reading, `${word}:${quotedIfNeeded(value)}`);
 }
 
 // Removes every term for `word`, or only those with `value`, along with the "or" or
@@ -89,7 +109,7 @@ function goes(part: Part, doomed: Set<Term>): boolean {
 
 // The stretches to delete: each part that goes, with what joins it to the nearest
 // part that stays (before it if there is one, else after it).
-function deletions(reading: SearchReading, doomed: Set<Term>): { span: Span; text: string }[] {
+function deletions(reading: SearchReading, doomed: Set<Term>): Edit[] {
   const { root } = reading;
   if (!root || doomed.size === 0) return [];
   if (goes(root, doomed)) return [{ span: { start: 0, end: reading.text.length }, text: "" }];
@@ -117,8 +137,8 @@ function deletions(reading: SearchReading, doomed: Set<Term>): { span: Span; tex
 }
 
 // Applies replacements of stretches of `text`, merging deletions that overlap.
-function edit(text: string, edits: { span: Span; text: string }[]): string {
-  const merged: { span: Span; text: string }[] = [];
+function edit(text: string, edits: Edit[]): string {
+  const merged: Edit[] = [];
   for (const next of [...edits].sort((a, b) => a.span.start - b.span.start)) {
     const last = merged.at(-1);
     if (last && last.text === "" && next.text === "" && next.span.start <= last.span.end) {

@@ -5,8 +5,7 @@
 //   npm run search -- --page 2 bolt
 //
 // Quote the search so the shell passes it as it is; separate words are joined with
-// spaces. --page picks a page of results, from 1, of 175 cards each. A refused
-// search exits with 1.
+// spaces. --page picks a page of results, from 1. A refused search exits with 1.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import { search, type SearchResult } from "./engine";

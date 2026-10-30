@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { search, type SearchRequest } from "@/db/search/engine";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { editedLine, loadPrintings, searchLine, searchLines } from "./search-fixtures";
+import { researchNoteIsWords, researchNoteWords } from "./search-words";
 
 let database: TestDatabase;
 
@@ -42,6 +43,12 @@ describe("searching names", () => {
     expect(await names("LIM-DÛL")).toEqual(limDul);
     expect(await names("name:limdul")).toEqual(limDul);
     expect(await names("bolt")).toEqual(BOLTS);
+  });
+
+  // Old printings spell Aether with Æ, and players still type it.
+  it("reads Æ as ae", async () => {
+    expect(await names("æther")).toEqual(["Aether Vial"]);
+    expect(await names('!"Æther Vial"')).toEqual(["Aether Vial"]);
   });
 
   it("matches a quoted phrase as one piece", async () => {
@@ -166,6 +173,20 @@ describe("words search ignores", () => {
       { text: "t:instant", kind: "not-built", reason: "not built yet" },
       { text: ")", kind: "skipped", reason: expect.any(String) },
     ]);
+  });
+
+  // A word the reader marks as searched needs a condition in the engine too.
+  it("never make a search fail: every word in the research note runs or is ignored", async () => {
+    const texts = [
+      ...researchNoteWords.map(([typed, , value]) => `${typed}:${value}`),
+      ...researchNoteIsWords.flatMap((value) => [`is:${value}`, `not:${value}`]),
+    ];
+    for (const text of texts) {
+      const result = await search(database.db, { text });
+      expect(result.ok || result.refusal, text).toSatisfy(
+        (outcome) => outcome === true || outcome === "all-ignored",
+      );
+    }
   });
 
   it("refuse the search when every word is ignored", async () => {

@@ -3,6 +3,7 @@
 // and how search treats each today. A word our data can't answer is ignored with
 // its reason, and the rest of the search runs (decision 56). Every other word is
 // ignored as "not built yet" until the ticket that builds it marks it `built`.
+import type { Comparison, Term } from "./reader";
 
 // What a search word tests: the printing, a copy a shop has (the fitting copy rule,
 // decisions 65 and 68), or neither: an option for how results are shown.
@@ -24,6 +25,8 @@ interface WordSpec extends ValueSpec {
   // unless the word also takes values from outside the list.
   values?: Record<string, ValueSpec>;
   otherValues?: boolean;
+  // The comparisons it takes, when it doesn't take them all.
+  comparisons?: Comparison[];
 }
 
 const NO_FIELD = "Scryfall's card data has no field for it";
@@ -97,7 +100,7 @@ const isValues: Record<string, ValueSpec> = {
 
 const searchWords: Record<string, WordSpec> = {
   // Plain words, quoted phrases and `!` exact names are name words too.
-  name: { built: true },
+  name: { built: true, comparisons: [":"] },
   // Colours, mana and stats
   c: { aliases: ["color", "colors"] },
   id: { aliases: ["identity"] },
@@ -150,7 +153,7 @@ const searchWords: Record<string, WordSpec> = {
   // `in:` also takes a set code, set type, game or rarity.
   in: { values: languages, otherValues: true },
   // `not:x` is a negated `is:x`.
-  is: { aliases: ["has", "not"], values: isValues },
+  is: { aliases: ["has", "not"], values: isValues, comparisons: [":"] },
   // Tags
   art: { aliases: ["atag", "arttag"] },
   function: { aliases: ["otag", "oracletag"] },
@@ -223,10 +226,6 @@ function listedValue(word: string, value: string): ValueSpec | undefined {
   return canonical === undefined ? undefined : wordSpec(word)?.values?.[canonical];
 }
 
-export function wordKind(word: string, value: string): WordKind {
-  return listedValue(word, value)?.kind ?? wordSpec(word)?.kind ?? "printing";
-}
-
 const SEARCHED: Treatment = { kind: "searched" };
 const NOT_BUILT: Treatment = { kind: "not-built", reason: "not built yet" };
 
@@ -235,16 +234,24 @@ function treatment(spec: ValueSpec): Treatment {
   return spec.built ? SEARCHED : NOT_BUILT;
 }
 
-// How search treats a term: `word` is the canonical search word, or the word as
-// typed when there is none, and `regex` says the value was a pattern (/…/).
-export function treatTerm(word: string, value: string, regex: boolean): Treatment {
+// How search treats a term, from its canonical search word (or the word as typed
+// when there is none), comparison, value and how the value was written.
+export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "form">): Treatment {
+  const { word, comparison, value } = term;
   const spec = wordSpec(word);
-  if (!spec) return { kind: "unknown", reason: `unknown search word “${word}”` };
+  if (!spec) return { kind: "unknown", reason: `unknown search word "${word}"` };
+  if (spec.noData) return treatment(spec);
+  if (spec.comparisons && !spec.comparisons.includes(comparison)) {
+    return {
+      kind: "unknown",
+      reason: `${word}: takes only ${spec.comparisons.map((c) => `"${c}"`).join(", ")}`,
+    };
+  }
   // Name patterns come with the other patterns, in t:, o: and ft:.
-  if (word === "name" && regex) return NOT_BUILT;
-  if (!spec.values || spec.noData) return treatment(spec);
+  if (word === "name" && term.form === "regex") return NOT_BUILT;
+  if (!spec.values) return treatment(spec);
   const valueSpec = listedValue(word, value);
   if (valueSpec) return treatment(valueSpec);
   if (spec.otherValues) return treatment(spec);
-  return { kind: "unknown", reason: `unknown value “${value}” for ${word}:` };
+  return { kind: "unknown", reason: `unknown value "${value}" for ${word}:` };
 }

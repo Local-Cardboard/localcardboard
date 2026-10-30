@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
-import { cardPrinting, foldName, unaccentedLower } from "@/db/schema";
+import { foldName, unaccentedLower } from "@/db/fold";
+import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 
 // Name words, as Scryfall matches them (research note §2). A plain word or a quoted

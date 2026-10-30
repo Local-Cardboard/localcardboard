@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "74d668f4-385e-462c-adc8-97954d20da56",
+  "id": "7a39b838-b4e7-4247-8548-84832a25d36c",
   "prevIds": [
     "b91f02e1-5fb9-4408-a889-97ef2db9fcfc"
   ],
@@ -115,7 +115,7 @@
         "dimensions": 0,
         "default": null,
         "generated": {
-          "as": "regexp_replace(lower(normalize(data->>'name', NFD)), '[^a-z0-9]', '', 'g')",
+          "as": "regexp_replace(lower(regexp_replace(normalize(regexp_replace(data->>'name', '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), '[^a-z0-9]', '', 'g')",
           "type": "stored"
         },
         "identity": null,
@@ -134,7 +134,7 @@
         "dimensions": 1,
         "default": null,
         "generated": {
-          "as": "string_to_array(lower(regexp_replace(normalize(data->>'name', NFD), '[\\u0300-\\u036f]', '', 'g')), ' // ')\n          || lower(regexp_replace(normalize(data->>'name', NFD), '[\\u0300-\\u036f]', '', 'g'))",
+          "as": "string_to_array(lower(regexp_replace(normalize(regexp_replace(data->>'name', '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), ' // ')\n          || lower(regexp_replace(normalize(regexp_replace(data->>'name', '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g'))",
           "type": "stored"
         },
         "identity": null,

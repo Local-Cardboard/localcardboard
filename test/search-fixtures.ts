@@ -4,12 +4,13 @@ import { processPrintingLine } from "@/lib/scryfall/printings";
 import type { TestDatabase } from "./db";
 import { syntheticId } from "./scryfall-fixtures";
 
-// 14 real printings from Scryfall's Default Cards file (Oct 28, 2026), as our import
+// 16 real printings from Scryfall's Default Cards file (Oct 28, 2026), as our import
 // stores them (without prices and purchase links), picked for name search: accents
 // and hyphens (Lim-Dûl), a word inside longer names (bolt), a face named like another
 // card (Emeritus of Conflict // Lightning Bolt), a split card (Fire // Ice), Scryfall's
 // name order (Agents of HYDRA, Agent Venom, A Good Day to Die), two printings of one
-// card (Lightning Bolt) and a printing with a content warning (Invoke Prejudice).
+// card (Lightning Bolt), a printing with a content warning (Invoke Prejudice), and Æ
+// (Aether Vial, and Ethereal Haze, which has "ther" without the "ae").
 export const searchLines: string[] = readFileSync("test/fixtures/search/printings.jsonl", "utf8")
   .trim()
   .split("\n");

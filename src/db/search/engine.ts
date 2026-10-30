@@ -1,12 +1,14 @@
 import { sql, type SQL } from "drizzle-orm";
-import { count, rows, type Db } from "@/db/query";
+import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Treatment } from "@/lib/search/words";
 import { nameCondition } from "./names";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
-// #35). It reads only our own database, never Scryfall (decision 58).
+// #35). It reads only our own database, never Scryfall (decision 58). Still to come:
+// hiding extras (decision 59, #43), stock and the search area (decisions 60 and 74,
+// #37), and decision 69's representative printing (#48).
 
 export interface SearchRequest {
   text: string;
@@ -19,7 +21,7 @@ export interface SearchCard {
   // Null only for a reversible card whose sides are different cards (decision 47).
   oracleId: string | null;
   name: string;
-  // The representative printing: for now the newest released one.
+  // The representative printing: the newest released one, until #48 brings decision 69's.
   printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
 }
 
@@ -58,8 +60,9 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   }
 
   const reading = readSearch(text);
-  if (!reading.ok)
+  if (!reading.ok) {
     return { ok: false, refusal: "too-long", message: reading.message, warnings: [] };
+  }
   const warnings = warningsFor(reading);
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
@@ -68,17 +71,19 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     warnings,
   });
 
-  if (!reading.root && warnings.length === 0)
+  if (!reading.root && warnings.length === 0) {
     return refuse("empty", "Type something to search for.");
-  const searched = searchable(reading.root);
-  if (!searched)
+  }
+  const filter = withoutIgnored(reading.root);
+  if (!filter) {
     return refuse(
       "all-ignored",
       "Every search word was ignored, so there's nothing to search for.",
     );
+  }
 
   try {
-    const { cards, total } = await findCards(db, condition(searched), page, pageSize);
+    const { cards, total } = await findCards(db, condition(filter), page, pageSize);
     return { ok: true, cards, total, page, pageSize, warnings };
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
@@ -102,10 +107,10 @@ function warningsFor(reading: SearchReading): SearchWarning[] {
 
 // The part without its ignored terms; null when nothing is left. An ignored term
 // drops out of an "or" as well as an "and", as on Scryfall.
-function searchable(part: Part | null): Part | null {
+function withoutIgnored(part: Part | null): Part | null {
   if (!part) return null;
   if (part.type === "term") return part.treatment.kind === "searched" ? part : null;
-  const parts = part.parts.map(searchable).filter((kept) => kept !== null);
+  const parts = part.parts.map(withoutIgnored).filter((kept) => kept !== null);
   return parts.length > 0 ? { ...part, parts } : null;
 }
 
@@ -126,66 +131,68 @@ function termCondition(term: Term): SQL {
   throw new Error(`search has no condition for ${term.typed}:${term.value}`);
 }
 
-interface CardRow {
-  scryfall_id: string;
+interface PageRow {
+  total: number | string;
+  // Null on the one row a page past the last returns, which carries only the total;
+  // the other columns are null with it.
+  scryfall_id: string | null;
   oracle_id: string | null;
   name: string;
   set_code: string;
   collector_number: string;
   released_at: string;
-  total: number | string;
 }
 
 async function findCards(db: Db, where: SQL, page: number, pageSize: number) {
-  // Every printing that matches, without those search always leaves out.
-  const matching = sql`NOT ${cardPrinting.contentWarning} AND (${where})`;
   return db.transaction(async (tx) => {
-    // For this transaction only, so imports keep their own limits.
+    // For this transaction only, so imports keep their own limits. One statement finds
+    // the page and the total, so the limit covers the whole search.
     await tx.execute(sql`SELECT set_config('statement_timeout', ${String(TIME_LIMIT_MS)}, true)`);
-    const found = await rows<CardRow>(
+    const found = await rows<PageRow>(
       tx,
       sql`
         WITH matching AS (
           SELECT scryfall_id, oracle_id, name, folded_name, set_code, collector_number,
             released_at, COALESCE(oracle_id, scryfall_id) AS card
           FROM ${cardPrinting}
-          WHERE ${matching}
+          WHERE NOT ${cardPrinting.contentWarning} AND (${where})
         ),
         -- One printing per card: the newest released, else the newest preview.
         cards AS (
           SELECT DISTINCT ON (card) *
           FROM matching
           ORDER BY card, released_at > current_date, released_at DESC, set_code, collector_number
-        )
-        SELECT scryfall_id, oracle_id, name, set_code, collector_number,
-          released_at::text AS released_at, count(*) OVER () AS total
-        FROM cards
+        ),
         -- Scryfall's name order (decision 70); the rest only settles ties.
-        ORDER BY folded_name COLLATE "C", name COLLATE "C", card
-        LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+        shown AS (
+          SELECT * FROM cards
+          ORDER BY folded_name COLLATE "C", name COLLATE "C", card
+          LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
+        )
+        -- The total joined to the page, so a page past the last still has a row.
+        SELECT counted.total, shown.scryfall_id, shown.oracle_id, shown.name, shown.set_code,
+          shown.collector_number, shown.released_at::text AS released_at
+        FROM (SELECT count(*) AS total FROM cards) AS counted
+        LEFT JOIN shown ON true
+        ORDER BY shown.folded_name COLLATE "C", shown.name COLLATE "C", shown.card`,
     );
-    // A page past the last has no rows to carry the total.
-    const total =
-      found.length > 0
-        ? Number(found[0]!.total)
-        : page === 1
-          ? 0
-          : await count(
-              tx,
-              sql`SELECT count(DISTINCT COALESCE(oracle_id, scryfall_id)) AS n
-                  FROM ${cardPrinting} WHERE ${matching}`,
-            );
-    const cards: SearchCard[] = found.map((row) => ({
-      oracleId: row.oracle_id,
-      name: row.name,
-      printing: {
-        scryfallId: row.scryfall_id,
-        setCode: row.set_code,
-        collectorNumber: row.collector_number,
-        releasedAt: row.released_at,
-      },
-    }));
-    return { cards, total };
+    const cards = found.flatMap((row): SearchCard[] =>
+      row.scryfall_id === null
+        ? []
+        : [
+            {
+              oracleId: row.oracle_id,
+              name: row.name,
+              printing: {
+                scryfallId: row.scryfall_id,
+                setCode: row.set_code,
+                collectorNumber: row.collector_number,
+                releasedAt: row.released_at,
+              },
+            },
+          ],
+    );
+    return { cards, total: Number(found[0]?.total ?? 0) };
   });
 }
 

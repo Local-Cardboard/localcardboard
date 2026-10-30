@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import { addTerm, removeTerm, setTerm, writeSearch } from "@/lib/search/writer";
+import { researchNoteIsWords, researchNoteWords } from "./search-words";
 
 function read(text: string): SearchReading {
   const reading = readSearch(text);
@@ -220,111 +221,15 @@ describe("writing search text", () => {
     expect(remove("(bolt or include:unstocked) t:goblin")).toBe("(bolt) t:goblin");
     expect(remove("(include:unstocked or bolt) t:goblin")).toBe("(bolt) t:goblin");
   });
+
+  it("removes every term for a word, as when the sort selector goes back to name order", () => {
+    expect(removeTerm("bolt order:usd t:goblin sort:cmc", "order")).toBe("bolt t:goblin");
+  });
 });
 
 describe("search words", () => {
-  // Every search word and alias in the research note's §1, with our own words,
-  // as [typed, canonical word, a value it takes].
-  const words: [string, string, string][] = [
-    ["c", "c", "rg"],
-    ["color", "c", "rg"],
-    ["colors", "c", "2"],
-    ["id", "id", "bg"],
-    ["identity", "id", "bg"],
-    ["m", "m", "2WW"],
-    ["mana", "m", "{2/G}"],
-    ["mv", "mv", "3"],
-    ["manavalue", "mv", "even"],
-    ["cmc", "mv", "3"],
-    ["devotion", "devotion", "{u/b}{u/b}"],
-    ["produces", "produces", "wu"],
-    ["t", "t", "creature"],
-    ["type", "t", "legend"],
-    ["o", "o", "draw"],
-    ["oracle", "o", "draw"],
-    ["fo", "fo", "flying"],
-    ["fulloracle", "fo", "flying"],
-    ["kw", "kw", "flying"],
-    ["keyword", "kw", "flying"],
-    ["pow", "pow", "3"],
-    ["power", "pow", "3"],
-    ["tou", "tou", "3"],
-    ["toughness", "tou", "3"],
-    ["pt", "pt", "5"],
-    ["powtou", "pt", "5"],
-    ["loy", "loy", "4"],
-    ["loyalty", "loy", "4"],
-    ["def", "def", "5"],
-    ["r", "r", "rare"],
-    ["rarity", "r", "mythic"],
-    ["new", "new", "rarity"],
-    ["in", "in", "rare"],
-    ["s", "s", "m11"],
-    ["e", "s", "m11"],
-    ["set", "s", "m11"],
-    ["edition", "s", "m11"],
-    ["cn", "cn", "150"],
-    ["number", "cn", "150"],
-    ["b", "b", "wwk"],
-    ["block", "b", "wwk"],
-    ["g", "g", "ecc"],
-    ["group", "g", "ecc"],
-    ["st", "st", "core"],
-    ["cube", "cube", "vintage"],
-    ["f", "f", "modern"],
-    ["format", "f", "edh"],
-    ["banned", "banned", "modern"],
-    ["restricted", "restricted", "vintage"],
-    ["edhrec", "edhrec", "100"],
-    ["edhrecrank", "edhrec", "100"],
-    ["usd", "usd", "5"],
-    ["eur", "eur", "5"],
-    ["tix", "tix", "1"],
-    ["cheapest", "cheapest", "usd"],
-    ["a", "a", "avon"],
-    ["artist", "a", "avon"],
-    ["artists", "artists", "2"],
-    ["ft", "ft", "fire"],
-    ["flavor", "ft", "fire"],
-    ["wm", "wm", "orzhov"],
-    ["watermark", "wm", "orzhov"],
-    ["illustrations", "illustrations", "2"],
-    ["border", "border", "black"],
-    ["frame", "frame", "2015"],
-    ["stamp", "stamp", "oval"],
-    ["game", "game", "paper"],
-    ["year", "year", "2020"],
-    ["date", "date", "2020-01-01"],
-    ["prints", "prints", "2"],
-    ["sets", "sets", "2"],
-    ["paperprints", "paperprints", "2"],
-    ["papersets", "papersets", "2"],
-    ["lang", "lang", "ja"],
-    ["language", "lang", "japanese"],
-    ["art", "art", "squirrel"],
-    ["atag", "art", "squirrel"],
-    ["arttag", "art", "squirrel"],
-    ["function", "function", "removal"],
-    ["otag", "function", "removal"],
-    ["oracletag", "function", "removal"],
-    ["unique", "unique", "prints"],
-    ["display", "display", "grid"],
-    ["order", "order", "edhrec"],
-    ["sort", "order", "edhrec"],
-    ["direction", "direction", "desc"],
-    ["prefer", "prefer", "oldest"],
-    ["include", "include", "extras"],
-    ["oracleid", "oracleid", "060209fa-4b7d-4e08-bf8b-8759bba5641b"],
-    ["name", "name", "bolt"],
-    ["is", "is", "foil"],
-    ["has", "is", "watermark"],
-    ["not", "is", "reprint"],
-    ["shop", "shop", "board-wipe-owasso"],
-    ["shopprice", "shopprice", "5"],
-  ];
-
   it("recognises every search word and alias in the research note, and our own", () => {
-    for (const [typed, word, value] of words) {
+    for (const [typed, word, value] of researchNoteWords) {
       const term = only(`${typed}:${value}`);
       expect(term.word, typed).toBe(word);
       expect(term.treatment.kind, `${typed}:${value}`).not.toBe("unknown");
@@ -332,51 +237,7 @@ describe("search words", () => {
   });
 
   it("recognises every is:, has: and not: word in the research note (§4)", () => {
-    const isWords = [
-      // Card layout and faces
-      ...["split", "flip", "transform", "tdfc", "meld", "leveler", "mdfc", "modaldfc", "dfc"],
-      ...["doublesided", "adventure", "class", "prepare", "augmentation", "augment"],
-      ...["reversible", "token", "artseries", "planar", "meldpart", "meldresult"],
-      // Rules ideas
-      ...["spell", "permanent", "historic", "party", "outlaw", "bear", "vanilla", "frenchvanilla"],
-      ...["modal", "etb", "manland", "companion", "hybrid", "splitmana", "phyrexian", "phyrexia"],
-      // Commander
-      ...["commander", "brawler", "brawlcommander", "duelcommander", "oathbreaker", "partner"],
-      ...["gamechanger", "reserved"],
-      // How a printing was sold, and what it is
-      ...["booster", "prerelease", "release", "buyabox", "giftbox", "gameday", "fnm"],
-      ...["judge_gift", "league", "arena_league", "player_rewards", "media_insert", "instore"],
-      ...["convention", "set_promo", "intro_pack", "intropack", "planeswalker_deck"],
-      ...["planeswalkerdeck", "pwdeck", "starterdeck", "startercollection", "beginnerbox"],
-      ...["datestamped", "stamped", "playtest", "promo", "spotlight", "story", "scryfallpreview"],
-      ...["digital", "alchemy", "online", "universesbeyond", "notuniversesbeyond", "ff"],
-      ...["masterpiece", "funny", "extra", "memorabilia", "conjureonly"],
-      // Finish, frame and picture
-      ...["foil", "nonfoil", "etched", "etch", "glossy", "full", "fullart", "hires", "highres"],
-      ...["textless", "oversized", "variation", "contentwarning", "new", "old", "modern"],
-      ...["future", "colorshifted", "tombstone", "showcase", "extended", "extendedart"],
-      ...["inverted", "futureshifted", "timeshifted", "borderless", "default", "typical"],
-      ...["normal", "traditional", "baseline", "atypical", "nondefault", "abnormal"],
-      ...["nontraditional", "surgefoil", "galaxyfoil", "fracturefoil", "oddframe", "translucent"],
-      ...["fbb", "fwb"],
-      // History of a card's printings
-      ...["reprint", "unique", "onlyprint", "firstprint", "englishart", "paperart", "spikey"],
-      // Fields that are present
-      ...["indicator", "ci", "watermark", "multiverseid", "multiverse", "arenaid", "mtgoid"],
-      ...["tcgplayer", "cardmarket", "resource", "illustration", "artist", "flavor", "flavorname"],
-      ...["localizedname", "printedtext", "related", "back", "lights", "stamp"],
-      // No data in the card object
-      ...["artistmisprint", "invitational", "covered", "worthy", "spellbook", "newinpauper"],
-      "rebalanced",
-      // Land nicknames
-      ...["bikeland", "cycleland", "bicycleland", "bondland", "crowdland", "bbdland"],
-      ...["battlebondland", "bounceland", "karoo", "canopyland", "canland", "checkland"],
-      ...["creatureland", "dual", "fastland", "fetchland", "filterland", "gainland", "painland"],
-      ...["pathway", "scryland", "surveilland", "shadowland", "snarl", "shockland", "slowland"],
-      ...["storageland", "tangoland", "battleland", "tricycleland", "trikeland", "triome"],
-      "triland",
-    ];
-    for (const value of isWords) {
+    for (const value of researchNoteIsWords) {
       for (const typed of ["is", "has", "not"]) {
         expect(only(`${typed}:${value}`).treatment.kind, `${typed}:${value}`).not.toBe("unknown");
       }
@@ -434,6 +295,14 @@ describe("search words", () => {
       const { treatment } = only(text);
       expect(treatment.kind, text).toBe("unknown");
       expect(treatment.kind !== "searched" && treatment.reason, text).toMatch(/foo/);
+    }
+  });
+
+  it("ignores a comparison the word doesn't take", () => {
+    for (const text of ["name!=bolt", "name<bolt", "name=bolt", "is!=contentwarning"]) {
+      const { treatment } = only(text);
+      expect(treatment.kind, text).toBe("unknown");
+      expect(treatment.kind !== "searched" && treatment.reason, text).toMatch(/only ":"/);
     }
   });
 

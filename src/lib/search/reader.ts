@@ -34,9 +34,11 @@ export interface Term {
   treatment: Treatment;
 }
 
+export type Join = "and" | "or";
+
 export interface Group {
   type: "group";
-  join: "and" | "or";
+  join: Join;
   parts: Part[];
   negated: boolean;
   span: Span;
@@ -79,7 +81,7 @@ export function readSearch(text: string): SearchReading | TooLong {
     return {
       ok: false,
       reason: "too-long",
-      message: `A search can be up to 1,000 characters; this one has ${characters.toLocaleString("en-US")}.`,
+      message: `A search can be up to ${MAX_SEARCH_CHARACTERS.toLocaleString("en-US")} characters; this one has ${characters.toLocaleString("en-US")}.`,
     };
   }
   return readAnyLength(text);
@@ -109,11 +111,20 @@ export function readAnyLength(text: string): SearchReading {
 const SEARCH_WORD = /^([A-Za-z_]+)(!=|<=|>=|:|=|<|>)/;
 // "or" and "and" as words of their own, not the start of a longer word.
 const CONNECTOR = /^(or|and)(?=[\s()]|$)/i;
-// `++` and `@@`: Scryfall's old spellings of unique:prints and unique:art.
+// `++` and `@@`, Scryfall's old spellings of unique:prints and unique:art, typed alone.
 const SHORTHAND = /^(\+\+|@@)(?=[\s()]|$)/;
+export const SHORTHANDS = new Map([
+  ["++", "prints"],
+  ["@@", "art"],
+]);
 const SPACE = /\s/;
 
-type Item = Part | { connector: "or" | "and"; span: Span };
+// `not:x` is `-is:x`, so the word itself negates the term.
+export function isNegatingWord(typed: string): boolean {
+  return typed.toLowerCase() === "not";
+}
+
+type Item = Part | { connector: Join; span: Span };
 
 class Reader {
   pos = 0;
@@ -138,7 +149,7 @@ class Reader {
       const connector = CONNECTOR.exec(this.text.slice(this.pos));
       if (connector) {
         const span = { start: this.pos, end: this.pos + connector[0].length };
-        items.push({ connector: connector[1]!.toLowerCase() as "or" | "and", span });
+        items.push({ connector: connector[1]!.toLowerCase() as Join, span });
         this.pos = span.end;
         continue;
       }
@@ -220,7 +231,7 @@ class Reader {
       type: "term",
       ...fields,
       span: { start, end: this.pos },
-      treatment: treatTerm(fields.word, fields.value, fields.form === "regex"),
+      treatment: treatTerm(fields),
     });
 
     if (rest.startsWith("!")) {
@@ -233,9 +244,10 @@ class Reader {
 
     const shorthand = SHORTHAND.exec(rest);
     if (shorthand) {
-      this.pos += 2;
-      const value = shorthand[1] === "++" ? "prints" : "art";
-      const unique = { word: "unique", typed: shorthand[1]!, comparison: ":" as const, value };
+      const typed = shorthand[1]!;
+      this.pos += typed.length;
+      const value = SHORTHANDS.get(typed)!;
+      const unique = { word: "unique", typed, comparison: ":" as const, value };
       return make({ ...unique, form: "plain", exact: false, negated });
     }
 
@@ -246,8 +258,7 @@ class Reader {
       const { value, form } = this.value(true);
       if (value === "") return this.skip(start, this.pos, "has no value");
       const word = canonicalWord(typed) ?? typed.toLowerCase();
-      // `not:x` is `-is:x`, so `-not:x` is `is:x`.
-      const flipped = typed.toLowerCase() === "not" ? !negated : negated;
+      const flipped = isNegatingWord(typed) ? !negated : negated;
       const comparison = keyed[2] as Comparison;
       return make({ word, typed, comparison, value, form, exact: false, negated: flipped });
     }
@@ -294,7 +305,7 @@ class Reader {
 }
 
 // Parts joined into a group; a single part stands alone, and none makes nothing.
-function group(join: "and" | "or", parts: Part[]): Part | null {
+function group(join: Join, parts: Part[]): Part | null {
   if (parts.length <= 1) return parts[0] ?? null;
   const span = { start: parts[0]!.span.start, end: parts.at(-1)!.span.end };
   return { type: "group", join, parts, negated: false, span };

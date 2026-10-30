@@ -1,4 +1,4 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
   boolean,
   char,
@@ -19,6 +19,7 @@ import {
 } from "drizzle-orm/pg-core";
 // Relative imports: drizzle-kit loads this file without the @/ path alias.
 import { eventFormats, inventoryRoutes, type Hours } from "../lib/shop-file";
+import { foldName, unaccentedLower } from "./fold";
 import { geographyPoint } from "./geography";
 
 // The extensions migration (written by hand) enables postgis and pg_trgm.
@@ -90,22 +91,6 @@ type ScryfallObject = Record<string, unknown>;
 const releasedAt = sql`make_date(split_part(data->>'released_at', '-', 1)::int,
   split_part(data->>'released_at', '-', 2)::int,
   split_part(data->>'released_at', '-', 3)::int)`;
-
-// Name folding, shared by the name lookup columns and name search, so a search folds
-// what it looks for exactly as the columns fold names. normalize takes each accented
-// letter apart, so the accent can be dropped (û becomes u).
-
-// Lower-cased, without accents: for exact names.
-export function unaccentedLower(text: SQL): SQL {
-  return sql`lower(regexp_replace(normalize(${text}, NFD), '[\\u0300-\\u036f]', '', 'g'))`;
-}
-
-// Letters and digits only, lower-cased, without accents: for plain name words and the
-// name order (decision 70). In Scryfall's names nothing else survives but a dash and a
-// colon from outside ASCII, and ®.
-export function foldName(text: SQL): SQL {
-  return sql`regexp_replace(lower(normalize(${text}, NFD)), '[^a-z0-9]', '', 'g')`;
-}
 
 // One row per paper printing in Scryfall's Default Cards file. Never deleted:
 // a printing that disappears from the file gets `missing_since` instead.
