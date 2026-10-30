@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { editedLine, loadPrintings, loadSets, setListLines, setsLines } from "./search-fixtures";
+import {
+  editedLine,
+  loadPrintings,
+  loadSets,
+  markMissing,
+  setListLines,
+  setsLines,
+} from "./search-fixtures";
 import {
   EMERITUS,
   database,
@@ -199,5 +206,21 @@ describe("oracleid", () => {
     // Scryfall: `oracleid:abc` warns "You must provide a valid v4 UUID." (Oct 30, 2026).
     await expectIgnored("oracleid:abc", 'oracleid: "abc" isn\'t an oracle ID');
     await expectIgnored(`oracleid!=${PESTILENCE_DEMON}`, 'oracleid: takes only ":", "="');
+  });
+});
+
+describe("a missing printing (decision 77)", () => {
+  // The fixture printing in `set` at `number`.
+  const idAt = (set: string, number: string) =>
+    setsLines
+      .map((line) => JSON.parse(line) as { id: string; set: string; collector_number: string })
+      .find((printing) => printing.set === set && printing.collector_number === number)!.id;
+
+  it("matches no search, even one naming its set and collector number", async () => {
+    await markMissing(database, [idAt("roe", "124"), idAt("10e", "75")]);
+    expect(await printings("s:roe cn:124")).toEqual([]);
+    expect(await printings("s:roe")).toEqual([]);
+    // Cloud Sprite's other 10e printing, 75★, is still listed.
+    expect(await printings("s:10e cn:75")).toEqual(["Cloud Sprite 10e 75★"]);
   });
 });

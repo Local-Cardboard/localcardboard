@@ -338,7 +338,10 @@ async function findCards(
           SELECT scryfall_id, oracle_id, name, folded_name, set_code, collector_number,
             released_at, COALESCE(oracle_id, scryfall_id) AS card
           FROM ${cardPrinting}
-          WHERE NOT ${cardPrinting.contentWarning} AND (${where})
+          -- Never a printing with a content warning (decision 49), nor one Scryfall no
+          -- longer lists (decision 77), whatever the search says.
+          WHERE NOT ${cardPrinting.contentWarning} AND ${cardPrinting.missingSince} IS NULL
+            AND (${where})
         ),
         ${cardShops(area)},
         -- One printing per card: the newest released, else the newest preview.
