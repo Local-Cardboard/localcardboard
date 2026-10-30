@@ -147,14 +147,13 @@ export const researchNoteIsWords = [
 ];
 
 // Each M8 ticket's unbuilt search words, copied by hand from the ticket (#37–#50,
-// #55–#57, split from #38, #63–#68, split from #39, and #70–#74, split from #40), so the test checks words.ts
-// against the tickets, not itself. `word` is a search word, `word:value` one of its
-// listed values; aliases go with their owner.
+// #55–#57, split from #38, #63–#68, split from #39, and #70–#74, split from #40), so
+// the test checks words.ts against the tickets, not itself. `word` is a search word,
+// `word:value` one of its listed values; aliases go with their owner.
 export const ticketWords: Record<number, string> = {
   // #40, split into #70 to #74: sets, collector numbers, set types and oracle IDs
   // (#70), blocks and set groups (#71), rarity and EDHREC rank (#72), formats and
   // games (#73), and dates (#74) are built.
-
   41: "a artists wm border frame stamp",
   42: `prints sets paperprints papersets illustrations in
        new:rarity new:art new:artist new:flavor new:frame
