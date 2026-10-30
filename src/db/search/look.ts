@@ -17,7 +17,48 @@ export const lookWords: WordGroup = {
     stamp: stampCondition,
     frame: frameCondition,
   },
+  // The frame and border is: words (#94; research note §2, "Frame and border is:
+  // words"). is:new and is:old are frame:new and frame:old, is:futureshifted
+  // frame:future.
+  isWords: {
+    new: () => inFrames(frameEditionsOf("new")!),
+    old: () => inFrames(frameEditionsOf("old")!),
+    modern: () => inFrames(frameEditionsOf("modern")!),
+    future: () => inFrames(["future"]),
+    futureshifted: () => inFrames(["future"]),
+    colorshifted: () => hasFrameEffect("colorshifted"),
+    tombstone: () => hasFrameEffect("tombstone"),
+    showcase: () => hasFrameEffect("showcase"),
+    extended: () => hasFrameEffect("extendedart"),
+    timeshifted: () => timeshifted,
+    borderless: () => borderless,
+  },
 };
+
+// The printings in one of these frame editions. Exported for is:default (#95).
+export function inFrames(editions: string[]): SQL {
+  const editionList = inList(editions);
+  return sql`${cardPrinting.frame} IN (${editionList})`;
+}
+
+// The printings with this frame effect, as Scryfall's card data names it. Exported
+// for is:default (#95).
+export function hasFrameEffect(effect: string): SQL {
+  return sql`${cardPrinting.frameEffects} ? ${effect}`;
+}
+
+// Borderless printings. Exported for is:default (#95).
+export const borderless: SQL = sql`${cardPrinting.borderColor} = 'borderless'`;
+
+// Scryfall's card data has no timeshifted flag, but its is:timeshifted gives exactly
+// the 1997-frame printings of special rarity (Time Spiral's timeshifted sheet, tsb,
+// Time Spiral Remastered's, and 4 of those on The List) and Time Spiral Remastered's
+// other 1997-frame printing, its buy-a-box Lotus Bloom: r:special frame:1997
+// -is:timeshifted finds nothing, and is:timeshifted -r:special only that Lotus Bloom
+// (Oct 30, 2026).
+const TIME_SPIRAL_REMASTERED = "tsr";
+const timeshifted: SQL = sql`${cardPrinting.frame} = '1997'
+  AND (${cardPrinting.rarity} = 'special' OR ${cardPrinting.setCode} = ${TIME_SPIRAL_REMASTERED})`;
 
 // `a:"john avon"` matches inside the printing's artist, ignoring capitals, accents,
 // spaces and punctuation, as a plain name word does: Scryfall's a:johnavon finds what
@@ -62,10 +103,6 @@ function stampCondition(term: Term): SQL {
 // words module has already checked the value is one Scryfall knows.
 function frameCondition(term: Term): SQL {
   const editions = frameEditionsOf(term.value);
-  if (editions) {
-    const editionList = inList(editions);
-    return sql`${cardPrinting.frame} IN (${editionList})`;
-  }
-  const effect = canonicalValue(term.word, term.value) ?? term.value;
-  return sql`${cardPrinting.frameEffects} ? ${effect}`;
+  if (editions) return inFrames(editions);
+  return hasFrameEffect(canonicalValue(term.word, term.value) ?? term.value);
 }

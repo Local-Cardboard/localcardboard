@@ -381,6 +381,28 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Cards, as `npm run search` counts them (Scryfall with `--extras game:paper`): `is:full` 964 (964), `is:hires` 37,711 (37,719: the newer printings), `is:textless` 134 (134), `is:oversized` 546 (546), `is:variation` 82 (83: Stone-Throwing Devils, whose printings all carry a content warning, which search leaves out, decision 49).
 - **What we do (#93):** each word reads its flag from the printing's lookup column (#83); `has:` and `not:` follow `is:`. Variations are searched like any printing, as our card file keeps them.
 
+**Frame and border is: words** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `game:paper`, which leaves out the digital printings and, as our card file does not, the variations unless the search asks for them; ours from the full card database, Oct 30, 2026):
+
+| Word | What it takes | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:new` | `frame:new`: the 2003, 2015 and future frames, not the 2015 frame alone | 93,964 | 94,007 | Scryfall hides the 43 variations |
+| `is:old` | `frame:old`: the 1993 and 1997 frames | 16,615 | 16,664 | Scryfall hides the 49 variations |
+| `is:modern` | The 2003 frame | 17,243 | 17,248 | Scryfall hides the 5 variations |
+| `is:future`, `is:futureshifted` | The future frame | 249 | 249 | |
+| `is:colorshifted` | The `colorshifted` frame effect | 62 | 62 | |
+| `is:tombstone` | The `tombstone` frame effect | 192 | 192 | |
+| `is:showcase` | The `showcase` frame effect | 3,196 | 3,197 | Scryfall hides the 1 variation |
+| `is:extended` (`is:extendedart`) | The `extendedart` frame effect | 4,240 | 4,241 | Scryfall hides the 1 variation |
+| `is:timeshifted` | 1997-frame printings of special rarity, and Time Spiral Remastered's other 1997-frame printing | 247 | 247 | |
+| `is:borderless` | The `borderless` border colour | 9,313 | 9,316 | Scryfall hides the 3 variations |
+
+- Each finds exactly what its rule does, checked both ways with `-is:digital`: `is:new -frame:new` and `frame:new -is:new` find nothing, and `is:new -frame:2015` gives 17,492 (the 2003 and future frames); `is:old -frame:old`, `is:modern -frame:2003`, `is:future -frame:future`, `is:futureshifted -frame:future` and `frame:future -is:futureshifted`, `is:colorshifted -frame:colorshifted`, `is:tombstone -frame:tombstone`, `is:showcase -frame:showcase`, `is:extended -frame:extendedart` and `frame:extendedart -is:extended`, `is:extendedart -is:extended`, and `is:borderless -border:borderless` all find nothing. With `-is:digital`, `is:new` gives 94,144 and `is:old` 16,615, together every printing (110,759).
+- `is:timeshifted` gives 247: tsb's 121 printings, tsr's 122 in the 1997 frame, and 4 on The List (Baral, Chief of Compliance, plst TSR-306; Coalition Victory, TSB-91; Reclamation Sage, TSR-366; Silence, TSR-302). The card data has no timeshifted flag, but `r:special frame:1997 -is:timeshifted` finds nothing and `is:timeshifted -r:special` only Lotus Bloom (tsr 411, the 1997-frame buy-a-box printing). The List's other 1997-frame Time Spiral printings (Gemstone Mine, plst TSB-119, rare, and 7 more) aren't timeshifted there, and the special-rarity 1997-frame printings are exactly those 246.
+- `is:inverted`, `has:inverted` and `not:inverted` are ignored: "Invalid expression “is:inverted” was ignored. Checking if cards are “inverted” is not supported"; `not:inverted t:pest` gives `t:pest`'s 25.
+- `has:new` gives 94,144, `not:old` 94,144, `has:timeshifted` 247, `has:futureshifted` 249 and `has:colorshifted` 62 (with `-is:digital`), as their `is:` words do; `not:borderless is:borderless` and `t:pest -is:new` find nothing.
+- Cards, as `npm run search` counts them (Scryfall with `--extras game:paper`): `is:new` 33,998 (33,998), `is:old` 7,395 (7,402), `is:modern` 9,444 (9,445), `is:future` and `is:futureshifted` 232 (232), `is:colorshifted` 45 (45), `is:tombstone` 113 (113), `is:showcase` 2,242 (2,242), `is:extended` 3,660 (3,660), `is:timeshifted` 243 (243), `is:borderless` 6,122 (6,122). The 7 old cards and 1 modern one (Crusade) are cards whose every printing in that frame carries a content warning, which search leaves out (decision 49).
+- **What we do (#94):** each word reads the printing's frame edition, frame effects or border colour from its lookup columns (#79, #80), with `frame:`'s list of editions and eras; `is:timeshifted` follows the rule above, from the frame, rarity and set. `has:` and `not:` follow `is:`. `is:inverted` is ignored with its reason, as on Scryfall; `frame:inverted` finds the inverted frame effect. Variations are searched like any printing, as our card file keeps them. **Not followed:** the ticket (#94) and §4 said `is:new` is the 2015 frame; Scryfall's is `frame:new`, so we follow Scryfall.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
@@ -463,8 +485,8 @@ Scryfall has no single list of these words. The tables join the guide [syn], the
 |---|---|---|
 | `foil`, `nonfoil`, `etched` (form: `etch`), `glossy` | finishes [syn-frame] | Yes: `finishes`; glossy only as `promo_types` `glossy` (7 printings) |
 | `full` (`fullart`), `hires` (`highres`), `textless`, `oversized`, `variation`, `contentwarning` | Documented [syn-frame], [adv] | Yes: `full_art`, `highres_image`, `textless`, `oversized`, `variation`, `content_warning` |
-| `new` (2015 frame), `old` (1993 and 1997), `modern` (2003), `future` | Documented [syn-frame], [adv] | Yes: `frame` |
-| `colorshifted`, `tombstone`, `showcase`, `extended` (`extendedart`), `inverted`, `futureshifted`, `timeshifted` | Documented [adv], [b-default] | Yes: `frame_effects` (values in [frames]) |
+| `new` (2003, 2015 and future frames, measured: §2), `old` (1993 and 1997), `modern` (2003), `future` | Documented [syn-frame], [adv] | Yes: `frame` |
+| `colorshifted`, `tombstone`, `showcase`, `extended` (`extendedart`), `inverted`, `futureshifted`, `timeshifted` | Documented [adv], [b-default]; `inverted` is ignored as "not supported" (measured: §2) | Yes: `frame_effects` (values in [frames]); `futureshifted` is the future `frame`; `timeshifted` follows frame and rarity (§2) |
 | `borderless` | Documented [adv] | Yes: `border_color` |
 | `default` (`typical`, `normal`, `traditional`, `baseline`); `atypical` (`nondefault`, `abnormal`, `nontraditional`) | Criteria published: traditional frame, nonfoil or traditional foil, black, white or silver border, no special frame treatment, not borderless, extended, full art or textless, and "not a handful of other things we don't have a word for" [b-default] | Partly: `frame`, `finishes`, `border_color`, `frame_effects`, `full_art`, `textless`, `promo_types`; the leftover list (`is:oddframe`) isn't published |
 | `surgefoil`, `galaxyfoil`, `fracturefoil`, `oddframe` | used in [b-default] | The foils: `promo_types`; `oddframe`: not published |
