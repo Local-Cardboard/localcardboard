@@ -36,6 +36,9 @@ interface WordSpec extends ValueSpec {
   otherValues?: boolean;
   // The comparisons it takes, when it doesn't take them all.
   comparisons?: Comparison[];
+  // Whether it takes a pattern between slashes. A built word that doesn't ignores one,
+  // as Scryfall does: "Unknown regular expression keyword “cn”" (Oct 30, 2026).
+  patterns?: boolean;
   // What's wrong with a value it can't take, when its values follow a rule.
   valueProblem?: (value: string, comparison: Comparison) => string | undefined;
 }
@@ -66,7 +69,7 @@ const textWords = Object.fromEntries(
     ft: "flavor",
   }).map(([word, alias]): [string, WordSpec] => [
     word,
-    { aliases: [alias], built: true, comparisons: [":", "="] },
+    { aliases: [alias], built: true, comparisons: [":", "="], patterns: word !== "kw" },
   ]),
 );
 
@@ -97,6 +100,23 @@ const languages = listed(
    tlh/kl/klingon`,
   { noData: ALL_LANGUAGES },
 );
+
+// Scryfall's set types (https://scryfall.com/docs/api/sets, Oct 30, 2026), each also
+// without its underscores: Scryfall's st:dueldeck finds what st:duel_deck does.
+const setTypes = listed(
+  `core expansion masters eternal alchemy masterpiece arsenal from_the_vault/fromthevault
+   spellbook premium_deck/premiumdeck duel_deck/dueldeck draft_innovation/draftinnovation
+   treasure_chest/treasurechest commander planechase archenemy vanguard funny starter box
+   promo token memorabilia minigame`,
+  { built: true },
+);
+
+// Scryfall: "You must provide a valid v4 UUID." (Oct 30, 2026).
+const ORACLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function oracleIdProblem(value: string): string | undefined {
+  return ORACLE_ID.test(value) ? undefined : `"${value}" isn't an oracle ID`;
+}
 
 // The is:, has: and not: words (the research note's §4 tables), grouped by the
 // ticket that builds them.
@@ -153,7 +173,7 @@ const isValues: Record<string, ValueSpec> = {
 
 export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Plain words, quoted phrases and `!` exact names are name words too.
-  name: { built: true, comparisons: [":"] },
+  name: { built: true, comparisons: [":"], patterns: true },
   // Colours, mana and stats (#38, built in three parts: #55, #56 and #57)
   c: { aliases: ["color", "colors"], built: true, valueProblem: valueProblemOf(readColours) },
   id: { aliases: ["identity"], built: true, valueProblem: valueProblemOf(readColours) },
@@ -169,21 +189,32 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   ...statWords,
   // Types and text (#39, built in six parts: #63 to #68): t, o, fo, kw and ft
   ...textWords,
-  // Sets, rarity, formats and dates
-  s: { aliases: ["e", "set", "edition"], ticket: 40 },
-  cn: { aliases: ["number"], ticket: 40 },
-  b: { aliases: ["block"], ticket: 40 },
-  g: { aliases: ["group"], ticket: 40 },
-  st: { ticket: 40 },
-  r: { aliases: ["rarity"], ticket: 40 },
-  f: { aliases: ["format"], ticket: 40 },
-  banned: { ticket: 40 },
-  restricted: { ticket: 40 },
-  edhrec: { aliases: ["edhrecrank"], ticket: 40 },
-  game: { ticket: 40 },
-  year: { ticket: 40 },
-  date: { ticket: 40 },
-  oracleid: { ticket: 40 },
+  // Sets, rarity, formats and dates (#40, built in five parts: #70 to #74), one
+  // part at a time. Sets, collector numbers, set types and oracle IDs (#70): Scryfall
+  // finds nothing for s, st and oracleid with any other comparison (Oct 30, 2026).
+  s: { aliases: ["e", "set", "edition"], built: true, comparisons: [":", "="] },
+  cn: { aliases: ["number"], built: true },
+  st: { values: setTypes, built: true, comparisons: [":", "="] },
+  oracleid: { built: true, comparisons: [":", "="], valueProblem: oracleIdProblem },
+
+  // Blocks and set groups (#71)
+  b: { aliases: ["block"], ticket: 71 },
+  g: { aliases: ["group"], ticket: 71 },
+
+  // Rarity and EDHREC rank (#72)
+  r: { aliases: ["rarity"], ticket: 72 },
+  edhrec: { aliases: ["edhrecrank"], ticket: 72 },
+
+  // Formats and games (#73)
+  f: { aliases: ["format"], ticket: 73 },
+  banned: { ticket: 73 },
+  restricted: { ticket: 73 },
+  game: { ticket: 73 },
+
+  // Dates (#74)
+  year: { ticket: 74 },
+  date: { ticket: 74 },
+
   // Artist and the printing's look
   a: { aliases: ["artist"], ticket: 41 },
   artists: { ticket: 41 },
@@ -310,15 +341,11 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
       reason: `${word}: takes only ${spec.comparisons.map((c) => `"${c}"`).join(", ")}`,
     };
   }
-  // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
-  if (word === "kw" && term.form === "regex") {
-    return { kind: "unknown", reason: "kw: takes no pattern" };
+  if (term.form === "regex" && spec.built && !spec.patterns) {
+    return { kind: "unknown", reason: `${word}: takes no pattern` };
   }
-  if (spec.valueProblem) {
-    const problem =
-      term.form === "regex" ? "takes no pattern" : spec.valueProblem(value, comparison);
-    if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };
-  }
+  const problem = spec.valueProblem?.(value, comparison);
+  if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };
   if (!spec.values) return treatment(spec);
   const valueSpec = listedValue(word, value);
   if (valueSpec) return treatment(valueSpec);

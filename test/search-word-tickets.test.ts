@@ -14,11 +14,13 @@ function entries(): [string, ValueSpec][] {
   ]);
 }
 
-// M8's tickets: #37–#50, the three parts #38 was split into, and the six #39 was.
+// M8's tickets: #37–#50, the three parts #38 was split into, the six #39 was, and
+// the five #40 was.
 const M8_TICKETS = [
   ...Array.from({ length: 14 }, (_, i) => 37 + i),
   ...[55, 56, 57],
   ...[63, 64, 65, 66, 67, 68],
+  ...[70, 71, 72, 73, 74],
 ];
 
 describe("each unbuilt search word names its ticket", () => {
