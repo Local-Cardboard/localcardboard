@@ -124,7 +124,7 @@ export const researchNoteIsWords = [
   ...["foil", "nonfoil", "etched", "etch", "glossy", "full", "fullart", "hires", "highres"],
   ...["textless", "oversized", "variation", "contentwarning", "new", "old", "modern"],
   ...["future", "colorshifted", "tombstone", "showcase", "extended", "extendedart"],
-  ...["inverted", "futureshifted", "timeshifted", "borderless", "default", "typical"],
+  ...["futureshifted", "timeshifted", "borderless", "default", "typical"],
   ...["normal", "traditional", "baseline", "atypical", "nondefault", "abnormal"],
   ...["nontraditional", "surgefoil", "galaxyfoil", "fracturefoil", "oddframe", "translucent"],
   ...["fbb", "fwb"],

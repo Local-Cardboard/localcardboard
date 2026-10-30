@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { find, names, searchData } from "./search-data";
+import { expectIgnored, names, searchData } from "./search-data";
 import { frameLines, lookLines } from "./search-fixtures";
 
 // The frame and border is: words (#94), as Scryfall matches them (research note §2,
@@ -85,15 +85,8 @@ describe("the frame and border is: words", () => {
   it("ignore is:inverted, as Scryfall does", async () => {
     // Scryfall: is:inverted, has:inverted and not:inverted are each ignored with
     // "Checking if cards are “inverted” is not supported" (Oct 30, 2026).
-    for (const text of ["is:inverted", "has:inverted", "not:inverted"]) {
-      const result = await find(`!"Island" ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Island"]);
-      expect(result.warnings, text).toEqual([
-        { text, kind: "no-data", reason: expect.stringContaining("Scryfall") },
-      ]);
+    for (const word of ["is", "has", "not"]) {
+      await expectIgnored(`${word}:inverted`, `unknown value "inverted" for is:`);
     }
   });
 
