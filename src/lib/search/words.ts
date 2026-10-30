@@ -211,8 +211,7 @@ const isValues: Record<string, ValueSpec> = {
   // Words that read a card field, or follow a rule Scryfall publishes.
   ...listed(
     `
-    split flip transform/tdfc meld leveler mdfc/modaldfc dfc doublesided adventure class
-    prepare augmentation/augment reversible token artseries planar meldpart meldresult
+    mdfc/modaldfc dfc doublesided meldpart meldresult
     bear vanilla hybrid/splitmana phyrexian/phyrexia
     gamechanger reserved
     booster prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
@@ -229,6 +228,13 @@ const isValues: Record<string, ValueSpec> = {
     lights stamp
   `,
     { ticket: 43 },
+  ),
+  // Layouts (#85): each matches the printing's layout, and is:token a Token type line
+  // too.
+  ...listed(
+    `split flip transform/tdfc meld leveler adventure class prepare augmentation/augment
+     reversible token artseries planar`,
+    { built: true },
   ),
   // Words that follow the type line (#87, part of #43): research note §2, "Spells,
   // permanents, historic, party and outlaw".
