@@ -145,6 +145,19 @@ export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jso
 // tncc 3: "Creature"), and one typed Token without a token layout (Spirit Sorcerer
 // Token, tmdd 8: "Token Enchantment Creature", normal).
 export const typeRuleLines: string[] = jsonLines("test/fixtures/search/type-rules.jsonl");
+// 14 real printings for the kinds-of-set words (#90), taken from the Default Cards file
+// as our import stored it (Oct 30, 2026), with their 11 sets from Scryfall's set list.
+// In funny sets: Blacker Lotus (ugl 70), not legal anywhere; A Good Day to Pie (unf 12),
+// legal in Vintage; the Attractions Bumper Cars (unf 202a) and The Superlatorium (unf
+// 230a, acorn stamp); a sticker sheet (Ancestral Hot Dog Minotaur, sunf 23); and two
+// tokens, the silver-bordered Dragon (h17 4) and the gold-bordered Treasure (hho 21★,
+// its related cards cut to itself). Elsewhere: Blacker Lotus's memorabilia printing
+// (olep 47), another memorabilia one (Lhurgoyf, wc97 sg309), a masterpiece
+// (Cataclysmic Gearhulk, mps 1), silver-bordered Applejack (sld 1537, box) and the
+// silver-bordered Storm Crow token (tust 5), and two playtest cards, Boulder Jockey
+// (mb2 560, masters, not legal anywhere) and Counterspell (sld SCTLR, legal).
+export const setKindLines: string[] = jsonLines("test/fixtures/search/set-kinds.jsonl");
+export const setKindSetLines: string[] = jsonLines("test/fixtures/search/set-kinds-sets.jsonl");
 
 // 23 more real printings for the stat and mana is: words (#88), taken from the local
 // full-card database as our import stored it (Oct 30, 2026). Bears: a 2/2 for two

@@ -165,8 +165,7 @@ export const ticketWords: Record<number, string> = {
        is:judge_gift is:league is:arena_league is:player_rewards is:media_insert is:instore
        is:convention is:set_promo is:intro_pack is:planeswalker_deck is:starterdeck
        is:startercollection is:beginnerbox is:datestamped is:stamped is:playtest
-       is:promo is:spotlight is:alchemy is:universesbeyond is:notuniversesbeyond
-       is:masterpiece is:memorabilia is:funny is:digital
+       is:promo is:spotlight is:universesbeyond is:notuniversesbeyond is:digital
        is:glossy is:full is:hires is:textless is:oversized is:variation
        is:new is:old is:modern is:future
        is:colorshifted is:tombstone is:showcase is:extended is:inverted is:futureshifted

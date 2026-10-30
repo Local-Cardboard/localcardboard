@@ -351,6 +351,21 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Cards, as `npm run search` counts them: `is:mdfc` 99 (Scryfall 99), `is:dfc` 2,996 (3,055: the Star Trek art cards), `is:meldpart` 14 (14), `is:meldresult` 7 (7).
 - **What we do (#86):** all of the above, by the printing's layout lookup column (`is:mdfc`, `is:dfc`) and its meld role column (`is:meldpart`, `is:meldresult`).
 
+**Kinds of set** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `-is:digital`; ours from the full card database, Oct 30, 2026):
+
+| Word | What it takes | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:alchemy` | Set type `alchemy` (`is:alchemy -st:alchemy` and `st:alchemy -is:alchemy` none) | 0 (1,012 with digital) | 0 | Every Alchemy printing is digital (`is:alchemy -is:digital` none), and our card file has none (decision 31) |
+| `is:masterpiece` | Set type `masterpiece` (none either way, as above) | 1,768 | 1,769 | Scryfall hides the variation Strixhaven Stadium (fca 63†) without `include_variations` |
+| `is:memorabilia` | Set type `memorabilia` (none either way, as above) | 6,018 | 5,952 | The 66 Star Trek art cards, not yet in our card file (`is:artseries`, above) |
+| `is:funny` | Joke cards: see below | 1,972 | 1,969 | Scryfall hides 3 funny-set variations (Stocking Tiger hho 13†, Gifts Given hho 7†, The Legend of Arena ph18 4†); we miss 6 it finds (below) |
+
+- `is:funny` isn't the set type: `st:funny -is:funny` gives 434 printings and `is:funny -st:funny` 158. No funny printing is legal or banned in Vintage (`is:funny legal:vintage`, `is:funny banned:vintage` none). The 434 are 172 legal in Vintage and 126 banned there, the 87 Attractions without an acorn stamp (`st:funny is:funny t:attraction -stamp:acorn` none, `st:funny -is:funny t:attraction stamp:acorn` none), Unfinity's 48 sticker sheets (Ancestral Hot Dog Minotaur and others, sunf) and the gold-bordered Happy Holidays Treasure token (hho 21★); the silver-bordered HasCon Dragon token (h17 4) is funny.
+- The 158 are 128 playtest cards from other set types (Mystery Booster 2's, MagicFest 2026's; the one playtest card legal in Vintage, Counterspell sld SCTLR, isn't funny) and 30 others: other printings of joke cards (Blacker Lotus olep 47 and sld 869, Ashnod's Coupon pal04, Rules Lawyer j17, the Dragon tokens tust 16 and tund, all of whose cards have a funny-set printing; `!"Blacker Lotus" -is:funny` none), the silver-bordered Secret Lair Ponies (Applejack sld 1537 and 4 others), Secret Lair's 5 "Sticker sheet" printings and Baldur's Gate Wilderness (tclb, a Dungeon). Silver-bordered tokens outside funny sets aren't funny (`border:silver -is:funny` gives 15, all tokens, such as Storm Crow tust 5), nor are the 14 acorn-stamped printings outside funny sets (`stamp:acorn -is:funny`: Euru, Acorn Scrounger and others).
+- `has:funny` gives 1,972, `has:alchemy` 1,012 and `has:memorabilia` 6,018, as their `is:` words do; `not:funny is:funny` and `not:masterpiece st:masterpiece` find nothing.
+- Cards, as `npm run search` counts them: `is:funny` 1,474 (Scryfall 1,476: the sticker sheet and Baldur's Gate Wilderness), `is:masterpiece` 900 (900), `is:memorabilia` 3,725 (3,785: the Star Trek art cards).
+- **What we do (#90):** `is:alchemy`, `is:masterpiece` and `is:memorabilia` read the set type from the set table (decision 52). `is:funny` matches every printing of a card that has a joke printing: one not legal in Vintage that is in a funny set (but not an Attraction without an acorn stamp, a sticker sheet, or a token that isn't silver-bordered), is a playtest card, or is silver-bordered and not a token. Checked against Scryfall's 158 printings outside funny sets name by name, and its 434 funny-set printings that aren't funny by kind. **Not followed:** Secret Lair's 5 "Sticker sheet" printings and Baldur's Gate Wilderness, which Scryfall counts as funny though no field we hold sets them apart (Unfinity's sticker sheets aren't funny; tclb's other cards aren't).
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
