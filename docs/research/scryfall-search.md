@@ -308,6 +308,22 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - `has:token` gives what `is:token` does (3,218); `not:split is:split` and `not:token t:token` find nothing.
 - **What we do (#85):** all of the above, by the printing's layout lookup column and, for `is:token`, its type line as `t:token` reads it. **Not followed:** a reversible card's faces' layouts, which no lookup column holds yet, so the 3 reversible Omens aren't `is:adventure` (a faces' layout column would add them).
 
+**Faces and meld pieces** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `-is:digital`; ours from the full card database, Oct 30, 2026):
+
+| Word (alias) | What it takes | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:mdfc` (`modaldfc`) | `modal_dfc` (`is:mdfc is:transform` none; `s:znr` 52, ours 52) | 261 | 261 | |
+| `is:dfc`, `is:doublesided` | `transform` (986), `modal_dfc` (261), `reversible_card` (83), `art_series` (2,841) and `double_faced_token` (121); with `is:dfc`, `is:meld`, `is:flip`, `is:split`, `is:prepare` and `is:adventure -is:reversible` each find none | 4,292 | 4,231 | The 66 Star Trek art cards Scryfall has and our card file doesn't yet, less the 5 transform variations it hides (`is:transform`, above) |
+| `is:meldpart` | Its own entry in `all_parts` is a `meld_part` | 42 | 42 | |
+| `is:meldresult` | Its own entry in `all_parts` is a `meld_result` | 21 | 21 | |
+
+- `is:doublesided -is:dfc` and `is:dfc -is:doublesided` find nothing: the two are one word. `has:dfc` gives 4,292 and `has:meldpart` 42, as their `is:` words do.
+- `is:dfc` is a layout, not "has `card_faces`": flip, split, adventure and prepare cards have faces but aren't double-sided, and 162 of our 2,775 art-series printings have no picture per face but are.
+- `is:meldpart is:meldresult`, `is:meldpart -is:meld` and `is:meldresult -is:meld` find nothing; `not:meldpart is:meld` gives the 21 results, and `not:dfc is:transform` nothing.
+- Without `-is:digital`, `is:meldpart` gives 48 and `is:meldresult` 24: the other 6 and 3 are digital printings (`is:meldpart is:digital`: Bruna, Gisela, Graf Rats and others), which our card file leaves out. Our 42 and 21 find each printing's own entry in `all_parts` by its name, not its ID: a reprint's related cards list the first printing's IDs (sld 1336b Brisela lists emn 15b's), so matching by ID would miss the reprints (Ronny, Oct 30, 2026).
+- Cards, as `npm run search` counts them: `is:mdfc` 99 (Scryfall 99), `is:dfc` 2,996 (3,055: the Star Trek art cards), `is:meldpart` 14 (14), `is:meldresult` 7 (7).
+- **What we do (#86):** all of the above, by the printing's layout lookup column (`is:mdfc`, `is:dfc`) and its meld role column (`is:meldpart`, `is:meldresult`).
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

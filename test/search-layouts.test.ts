@@ -91,3 +91,61 @@ describe("the layout words", () => {
     }
   });
 });
+
+// The face words (#86), as Scryfall matches them (research note §2, "Faces and meld
+// pieces").
+describe("the face words", () => {
+  const DOUBLE_FACED = [
+    `${BLOOMVINE} // Bloomvine Regent`,
+    "Delver of Secrets // Insectile Aberration",
+    "Emrakul, the Exigent Doom // Emrakul, the Exigent Doom",
+    MECHTITAN,
+    "Tangled Florahedron // Tangled Vale",
+    "The Ring // The Ring Tempts You",
+  ];
+
+  it("match modal double-faced cards", async () => {
+    // Scryfall: is:mdfc and is:modaldfc give 261 printings, the modal_dfc layout; is:mdfc
+    // is:transform none (Oct 30, 2026).
+    expect(await names("is:mdfc")).toEqual(["Tangled Florahedron // Tangled Vale"]);
+    expect(await names("is:modaldfc")).toEqual(await names("is:mdfc"));
+  });
+
+  it("match every card with two faces of its own, as is:dfc and is:doublesided", async () => {
+    // Scryfall: is:dfc gives 4,292 printings: transform (986), modal (261), reversible
+    // (83), art series (2,841) and double-faced tokens; not meld, flip, split, adventure
+    // or prepare (each with is:dfc none). is:doublesided -is:dfc and is:dfc
+    // -is:doublesided find nothing (Oct 30, 2026).
+    expect(await names("is:dfc")).toEqual(DOUBLE_FACED);
+    expect(await names("is:doublesided")).toEqual(DOUBLE_FACED);
+  });
+
+  it("match meld parts and meld results by their own entry in the related cards", async () => {
+    // Scryfall: is:meldpart gives 42 printings and is:meldresult 21 (-is:digital), and
+    // is:meldpart is:meldresult none (Oct 30, 2026).
+    expect(await names("is:meldpart")).toEqual(["Bruna, the Fading Light"]);
+    expect(await names("is:meldresult")).toEqual(["Brisela, Voice of Nightmares"]);
+    // The Secret Lair Brisela (sld 1336b) lists Eldritch Moon's IDs: its name finds it.
+    expect(await names("is:meldresult s:sld")).toEqual(["Brisela, Voice of Nightmares"]);
+  });
+
+  it("leave out their printings when negated", async () => {
+    // Scryfall: not:dfc is:transform finds nothing, and not:meldpart is:meld gives the
+    // 21 meld results (Oct 30, 2026).
+    const all = await names("-is:contentwarning");
+    const others = all.filter((name) => !DOUBLE_FACED.includes(name));
+    expect(await names("-is:dfc")).toEqual(others);
+    expect(await names("not:doublesided")).toEqual(others);
+    expect(await names("not:dfc is:transform")).toEqual([]);
+    expect(await names("not:meldpart is:meld")).toEqual(["Brisela, Voice of Nightmares"]);
+    expect(await names("-is:meldresult is:meld")).toEqual(["Bruna, the Fading Light"]);
+  });
+
+  it("read has: as is:", async () => {
+    // Scryfall: has:dfc gives the 4,292 printings is:dfc does, and has:meldpart the 42
+    // is:meldpart does (Oct 30, 2026).
+    for (const word of ["mdfc", "modaldfc", "dfc", "doublesided", "meldpart", "meldresult"]) {
+      expect(await names(`has:${word}`), word).toEqual(await names(`is:${word}`));
+    }
+  });
+});

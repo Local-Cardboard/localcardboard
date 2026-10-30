@@ -258,7 +258,7 @@ export const WORD_GROUPS: WordGroup[] = [
   dateWords, // Dates (#74)
   lookWords, // How a printing looks: artists (#78), wm, border and stamp (#79), frame (#80)
   contentWarningWords, // is:contentwarning (#81)
-  layoutWords, // Layouts: is:split, is:token, … (#85)
+  layoutWords, // Layouts: is:split, is:token, … (#85); faces: is:dfc, is:meldpart, … (#86)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

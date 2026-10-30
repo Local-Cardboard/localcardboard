@@ -211,7 +211,6 @@ const isValues: Record<string, ValueSpec> = {
   // Words that read a card field, or follow a rule Scryfall publishes.
   ...listed(
     `
-    mdfc/modaldfc dfc doublesided meldpart meldresult
     spell permanent historic party outlaw bear vanilla hybrid/splitmana phyrexian/phyrexia
     gamechanger reserved
     booster prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
@@ -236,6 +235,8 @@ const isValues: Record<string, ValueSpec> = {
      reversible token artseries planar`,
     { built: true },
   ),
+  // Faces and meld pieces (#86): two-faced layouts, and a printing's own part in a meld.
+  ...listed(`mdfc/modaldfc dfc doublesided meldpart meldresult`, { built: true }),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `
