@@ -24,4 +24,4 @@ For the Standards reviewer in `/code-review`, at review time. Each rule is a jud
 
 ## Layout
 
-- **Name a piece before putting it inside a query.** Build a sub-expression, such as a list of values or a calculated column, as a named value first, then use that name inside the SQL or template literal. Prettier can only break a nested call in awkward places; if it splits a line badly, pull out a value rather than working around the formatter. (Agreed Oct 29, 2026; #37.)
+- **Name a piece before putting it inside a query.** Build a sub-expression, such as a list of values or a calculated column, as a named value first, then use that name inside the SQL or template literal. Prettier can only break a nested call in awkward places; if it splits a line badly, pull out a value rather than working around the formatter. `npm run lint` catches a call nested inside a call in a `sql` template; other nesting is the reviewer's call. (Agreed Oct 29, 2026; #37.)

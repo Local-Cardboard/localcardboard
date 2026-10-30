@@ -105,12 +105,11 @@ export async function loadPrintings(database: TestDatabase, lines: string[]): Pr
       throw new Error(`fixture line ${i + 1}: ${JSON.stringify(result)}`);
     return result.printing.json;
   });
-  await database.rows(
-    sql`INSERT INTO card_printing (data) VALUES ${sql.join(
-      kept.map((json) => sql`(${json}::text::jsonb)`),
-      sql`, `,
-    )}`,
+  const rows = sql.join(
+    kept.map((json) => sql`(${json}::text::jsonb)`),
+    sql`, `,
   );
+  await database.rows(sql`INSERT INTO card_printing (data) VALUES ${rows}`);
   // kw: knows the keywords the printings list, as after an import.
   await database.rows(
     sql`INSERT INTO card_keyword (keyword)
@@ -132,12 +131,11 @@ export async function loadSets(database: TestDatabase, lines: string[]): Promise
 // Keywords kw: knows though no loaded printing lists them, as the import keeps those of
 // the digital-only printings it skips.
 export async function loadKeywords(database: TestDatabase, keywords: string[]): Promise<void> {
-  await database.rows(
-    sql`INSERT INTO card_keyword (keyword) VALUES ${sql.join(
-      keywords.map((keyword) => sql`(${keyword})`),
-      sql`, `,
-    )}`,
+  const rows = sql.join(
+    keywords.map((keyword) => sql`(${keyword})`),
+    sql`, `,
   );
+  await database.rows(sql`INSERT INTO card_keyword (keyword) VALUES ${rows}`);
 }
 
 // The Scryfall ID of the fixture printing of `name`, in `set` when it has several.
@@ -190,22 +188,23 @@ export interface TestStockLine {
 // may (decision 66). Each shop is named by slug; by default a line is one Near Mint
 // English nonfoil copy at $1.00.
 export async function loadStock(database: TestDatabase, lines: TestStockLine[]): Promise<void> {
+  const values = sql.join(
+    lines.map((line) => {
+      const quantity = line.quantity === undefined ? 1 : line.quantity;
+      const inStock = line.inStock ?? (quantity === null || quantity > 0);
+      const price = line.shopPrice === undefined ? "1.00" : line.shopPrice;
+      return sql`(${line.shop}, ${line.scryfallId}, ${line.finish ?? "nonfoil"},
+        ${line.condition ?? "near_mint"}, ${line.lang ?? "en"}, ${quantity}, ${inStock},
+        ${price})`;
+    }),
+    sql`, `,
+  );
   await database.rows(
     sql`INSERT INTO stock_line (shop_id, scryfall_id, finish, condition, lang, quantity,
       in_stock, shop_price, source)
     SELECT shop.id, line.scryfall_id::uuid, line.finish, line.condition, line.lang,
       line.quantity::integer, line.in_stock::boolean, line.shop_price::numeric, 'test'
-    FROM (VALUES ${sql.join(
-      lines.map((line) => {
-        const quantity = line.quantity === undefined ? 1 : line.quantity;
-        const inStock = line.inStock ?? (quantity === null || quantity > 0);
-        const price = line.shopPrice === undefined ? "1.00" : line.shopPrice;
-        return sql`(${line.shop}, ${line.scryfallId}, ${line.finish ?? "nonfoil"},
-          ${line.condition ?? "near_mint"}, ${line.lang ?? "en"}, ${quantity}, ${inStock},
-          ${price})`;
-      }),
-      sql`, `,
-    )}) AS line (slug, scryfall_id, finish, condition, lang, quantity, in_stock, shop_price)
+    FROM (VALUES ${values}) AS line (slug, scryfall_id, finish, condition, lang, quantity, in_stock, shop_price)
     JOIN shop ON shop.slug = line.slug`,
   );
 }

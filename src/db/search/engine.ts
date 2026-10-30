@@ -3,7 +3,13 @@ import type { Area } from "@/db/geography";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
-import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
+import {
+  readSearch,
+  type Group,
+  type Part,
+  type SearchReading,
+  type Term,
+} from "@/lib/search/reader";
 import { isStat } from "@/lib/search/stats";
 import { isPlusSignedNumber, type Treatment } from "@/lib/search/words";
 import { colourCondition } from "./colours";
@@ -223,11 +229,15 @@ function withoutIgnored(part: Part | null): Part | null {
 
 // Whether a printing matches the part.
 function condition(part: Part): SQL {
-  const test =
-    part.type === "term"
-      ? termCondition(part)
-      : sql`(${sql.join(part.parts.map(condition), part.join === "or" ? sql` OR ` : sql` AND `)})`;
+  const test = part.type === "term" ? termCondition(part) : groupCondition(part);
   return part.negated ? sql`NOT (${test})` : test;
+}
+
+// Whether a printing matches every part of a group, or any one for `or`.
+function groupCondition(group: Group): SQL {
+  const tests = group.parts.map(condition);
+  const join = group.join === "or" ? sql` OR ` : sql` AND `;
+  return sql`(${sql.join(tests, join)})`;
 }
 
 function termCondition(term: Term): SQL {

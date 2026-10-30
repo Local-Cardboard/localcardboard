@@ -116,10 +116,14 @@ export async function stageSymbols(db: Db, symbols: ScryfallSymbol[]): Promise<v
 export async function keepSkippedPrintings(db: Db, oddRecords: OddRecord[]): Promise<void> {
   const ids = oddRecords.flatMap((odd) => (odd.id ? [odd.id] : []));
   if (ids.length === 0) return;
+  const skippedAndPresent = and(
+    isNull(cardPrinting.missingSince),
+    inArray(cardPrinting.scryfallId, ids),
+  );
   await db.execute(sql`
     INSERT INTO ${sql.identifier(SCRYFALL_STAGING.printings.name)} (key, data)
     SELECT ${cardPrinting.scryfallId}, ${cardPrinting.data} FROM ${cardPrinting}
-    WHERE ${and(isNull(cardPrinting.missingSince), inArray(cardPrinting.scryfallId, ids))}
+    WHERE ${skippedAndPresent}
     ON CONFLICT (key) DO NOTHING`);
 }
 

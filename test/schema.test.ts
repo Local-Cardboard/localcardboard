@@ -55,13 +55,14 @@ describe("the migrated database", () => {
   it("has the schema's NOT NULL and generated rules on every column", async () => {
     const expected = schemaColumns();
     const tables = [...new Set([...expected.keys()].map((key) => key.split(".")[0]!))];
+    const tableList = sql.join(
+      tables.map((table) => sql`${table}`),
+      sql`, `,
+    );
     const actual = await database.rows<DatabaseColumn>(sql`
       SELECT table_name, column_name, is_nullable, is_generated
       FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name IN (${sql.join(
-        tables.map((table) => sql`${table}`),
-        sql`, `,
-      )})`);
+      WHERE table_schema = 'public' AND table_name IN (${tableList})`);
     const found = new Map(actual.map((row) => [`${row.table_name}.${row.column_name}`, row]));
 
     const problems: string[] = [];
