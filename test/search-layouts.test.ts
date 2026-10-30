@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { find, names, searchData } from "./search-data";
+import { criteriaLines, layoutLines } from "./search-fixtures";
+
+// The layout words (#85), as Scryfall matches them (research note §2, "Layouts"). Each
+// expected list is worked out by hand from the fixture printings' Scryfall data
+// (criteriaLines and layoutLines).
+
+searchData({ printings: [...criteriaLines, ...layoutLines], control: "Gaea's Cradle" });
+
+const BLOOMVINE = "Bloomvine Regent // Claim Territory";
+const MECHTITAN = "Mechtitan // Mechtitan";
+const MONSTER = "Monster // Virtuous";
+
+describe("the layout words", () => {
+  it("match the printings of each layout", async () => {
+    // Scryfall, with -is:digital, --unique prints --extras: is:split 308 printings,
+    // is:flip 43, is:meld 63 (its parts and results), is:leveler 61, is:class 71,
+    // is:prepare 119, is:augmentation 46 (augments and hosts), is:reversible 83,
+    // is:artseries 2,841, is:planar 324 (planes and the 34 phenomena) (Oct 30, 2026).
+    const expected: [string, string[]][] = [
+      ["is:split", ["Cut // Ribbons", "Fire // Ice"]],
+      ["is:flip", ["Akki Lavarunner // Tok-Tok, Volcano Born", MONSTER]],
+      ["is:transform", ["Delver of Secrets // Insectile Aberration"]],
+      ["is:meld", ["Brisela, Voice of Nightmares", "Bruna, the Fading Light"]],
+      ["is:leveler", ["Student of Warfare"]],
+      ["is:adventure", [BLOOMVINE, "Bonecrusher Giant // Stomp"]],
+      ["is:class", ["Wizard Class"]],
+      ["is:prepare", ["Variable Chaser // Arc of Fortune"]],
+      ["is:augmentation", ["Gnome-Made Engine", "Half-Kitten, Half-"]],
+      // The reversible printing shows its own name.
+      ["is:reversible", [`${BLOOMVINE} // Bloomvine Regent`, MECHTITAN]],
+      ["is:artseries", ["Emrakul, the Exigent Doom // Emrakul, the Exigent Doom"]],
+      ["is:planar", ["Chaotic Aether", "Tazeem"]],
+    ];
+    for (const [text, cards] of expected) {
+      expect(await names(text), text).toEqual(cards);
+    }
+  });
+
+  it("take Scryfall's other names for them", async () => {
+    // Scryfall: is:tdfc gives what is:transform does (986 printings), and is:augment what
+    // is:augmentation does (46) (Oct 30, 2026).
+    expect(await names("is:tdfc")).toEqual(await names("is:transform"));
+    expect(await names("is:augment")).toEqual(await names("is:augmentation"));
+  });
+
+  it("match tokens by layout or by a Token type line, not emblems", async () => {
+    // Scryfall: is:token gives 3,218 printings: every token and double-faced token
+    // layout (is:token -t:token 282, which include The Ring // The Ring Tempts You, an
+    // emblem), and every printing typed Token whatever its layout (t:token -is:token
+    // none; is:flip is:token the 6 Roles; Mechtitan, a reversible card, and Spirit
+    // Sorcerer Token, a normal one). An emblem's own layout isn't a token's (Oct 30,
+    // 2026).
+    expect(await names("is:token")).toEqual([
+      MECHTITAN,
+      MONSTER,
+      "Soldier",
+      "Spirit Sorcerer Token",
+      "The Ring // The Ring Tempts You",
+    ]);
+    expect(await names("t:token -is:token")).toEqual([]);
+  });
+
+  it("don't see a reversible card's adventure faces, which Scryfall does", async () => {
+    // Scryfall: is:reversible is:adventure finds Bloomvine Regent's reversible printing
+    // (tdm 381), whose faces' layout is adventure (Oct 30, 2026). We read the printing's
+    // layout only (research note §2, "Not followed").
+    const { cards } = await find("is:reversible is:adventure");
+    expect(cards).toEqual([]);
+  });
+
+  it("leave out each layout's printings when negated", async () => {
+    // Scryfall: not:split is:split and not:token t:token find nothing (Oct 30, 2026).
+    // No fixture printing has a content warning, so -is:contentwarning finds them all.
+    const all = await names("-is:contentwarning");
+    const others = (...left: string[]) => all.filter((name) => !left.includes(name));
+    expect(await names("-is:planar")).toEqual(others("Chaotic Aether", "Tazeem"));
+    expect(await names("not:planar")).toEqual(others("Chaotic Aether", "Tazeem"));
+    expect(await names("-is:split")).toEqual(others("Cut // Ribbons", "Fire // Ice"));
+    expect(await names("not:split is:split")).toEqual([]);
+    expect(await names("not:token t:token")).toEqual([]);
+    // Bloomvine Regent's adventure printing is still left when its reversible one is.
+    expect(await names("-is:reversible")).toEqual(others(MECHTITAN));
+  });
+
+  it("read has: as is:", async () => {
+    // Scryfall: has:token gives the 3,218 printings is:token does (Oct 30, 2026).
+    for (const word of ["split", "token", "meld", "planar", "augment", "tdfc"]) {
+      expect(await names(`has:${word}`), word).toEqual(await names(`is:${word}`));
+    }
+  });
+});

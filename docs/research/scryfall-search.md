@@ -286,6 +286,28 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Faces: no face in our card data carries `frame` or `frame_effects` (0 of the printings' `card_faces`), so a face's frame can't matter.
 - **What we do (#80):** all of the above, by lookup columns for the printing's frame edition and its list of frame effects, with Scryfall's list of the values `frame:` takes; except that `frame` with a comparison other than `:` and `=` is ignored with a warning, as `s` is. A frame effect Scryfall adds later is ignored as unknown until it joins that list.
 
+**Layouts** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `-is:digital`; ours from the full card database, Oct 30, 2026):
+
+| Word (alias) | Layouts it takes | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:split` | `split` (aftermath too: Cut // Ribbons) | 308 | 308 | |
+| `is:flip` | `flip` | 43 | 43 | |
+| `is:transform` (`tdfc`) | `transform`, not `modal_dfc` (`is:transform is:mdfc` none) | 986 | 991 | Scryfall hides the 5 variations (Kuja, Genome Sorcerer, fin 232† and others) without `include_variations`; `s:fin is:transform` gives 78, ours 82 |
+| `is:meld` | `meld`: both parts and the result (`is:meld is:meldresult` 21) | 63 | 63 | |
+| `is:leveler` | `leveler` | 61 | 61 | |
+| `is:adventure` | `adventure` (Omens too: Bloomvine Regent // Claim Territory) | 404 | 401 | The 3 reversible Omens (tdm 378, 379, 381), whose faces' layout is `adventure`: `is:reversible is:adventure` finds them, and `is:adventure -is:reversible` gives 401 |
+| `is:class` | `class` | 71 | 71 | |
+| `is:prepare` | `prepare` | 119 | 119 | |
+| `is:augmentation` (`augment`) | `augment` and `host` (17 and 29) | 46 | 46 | |
+| `is:reversible` | `reversible_card` | 83 | 83 | |
+| `is:token` | `token` and `double_faced_token`, and any printing typed Token | 3,218 | 3,178 | Scryfall has Star Trek's and other coming sets' tokens our card file doesn't yet: 48 printings dated Nov 1, 2026 or later, ours 8 (`s:ttrk` 27, ours 1) |
+| `is:artseries` | `art_series` | 2,841 | 2,775 | The 66 Star Trek art cards (`s:atrk` 54), not yet in our card file |
+| `is:planar` | `planar`: planes and phenomena (`is:planar t:phenomenon` 34) | 324 | 324 | |
+
+- `is:token` is a layout or a type line: `is:token -t:token` gives 282 printings, all `token` or `double_faced_token` layouts (World Championship ads, bios, The Ring // The Ring Tempts You, an emblem); `t:token -is:token` gives none, so the 6 flip-layout Roles (`is:flip is:token`; Monster // Virtuous, twoc 1), the reversible Mechtitan (sld 1969) and Spirit Sorcerer Token (tmdd 8, normal) count. The `emblem` layout doesn't: `is:token t:emblem` gives only The Ring.
+- `has:token` gives what `is:token` does (3,218); `not:split is:split` and `not:token t:token` find nothing.
+- **What we do (#85):** all of the above, by the printing's layout lookup column and, for `is:token`, its type line as `t:token` reads it. **Not followed:** a reversible card's faces' layouts, which no lookup column holds yet, so the 3 reversible Omens aren't `is:adventure` (a faces' layout column would add them).
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

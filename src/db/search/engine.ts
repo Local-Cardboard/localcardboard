@@ -18,6 +18,7 @@ import { contentWarningWords } from "./content-warnings";
 import { dateWords } from "./dates";
 import { devotionCondition } from "./devotion";
 import { formatWords } from "./formats";
+import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
@@ -257,6 +258,7 @@ export const WORD_GROUPS: WordGroup[] = [
   dateWords, // Dates (#74)
   lookWords, // How a printing looks: artists (#78), wm, border and stamp (#79), frame (#80)
   contentWarningWords, // is:contentwarning (#81)
+  layoutWords, // Layouts: is:split, is:token, … (#85)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

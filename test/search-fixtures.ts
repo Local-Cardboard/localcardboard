@@ -115,6 +115,19 @@ export const lookLines: string[] = jsonLines("test/fixtures/search/look.jsonl");
 // of its own (The Superlatorium, unf 230a). The Convincing General's artist is "".
 export const criteriaLines: string[] = jsonLines("test/fixtures/search/criteria.jsonl");
 
+// 16 more real printings for the layout words (#85), searched with criteriaLines and
+// taken from the Default Cards file as our import stored it (Oct 30, 2026): one of each
+// layout criteriaLines lacks (Fire // Ice, apc 128, and the aftermath Cut // Ribbons,
+// akh 223: split; Akki Lavarunner, chk 153: flip; Student of Warfare, roe 47: leveler;
+// Bonecrusher Giant, eld 115: adventure; Wizard Class, afr 81: class; Variable Chaser,
+// fra 47: prepare; Half-Kitten, Half-, ust 9: augment; Gnome-Made Engine, ust 148:
+// host; The Ring // The Ring Tempts You, tltr H13: double-faced token; Chaotic Aether,
+// opca 1: a phenomenon, planar); tokens by their type line only (Monster // Virtuous,
+// twoc 1, a flip Role; Spirit Sorcerer Token, tmdd 8, normal; Mechtitan, sld 1969, a
+// reversible card); and Bloomvine Regent, tdm 136, an adventure (Omen), with its
+// reversible printing (tdm 381), whose faces' layout is adventure.
+export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jsonl");
+
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
 }
