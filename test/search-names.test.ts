@@ -194,11 +194,11 @@ describe("search results", () => {
     // -is:x, and -not:x is is:x (research note §4 and §2).
     expect(await names("has:contentwarning")).toEqual(await names("is:contentwarning"));
     expect(await names("has:contentwarning or shock")).toEqual(["Shock"]);
-    const everyCard = await names("-is:contentwarning");
-    expect(everyCard).toContain("Shock");
-    expect(everyCard).not.toContain("Invoke Prejudice");
-    expect(await names("not:contentwarning")).toEqual(everyCard);
-    expect(await names("NOT:ContentWarning")).toEqual(everyCard);
+    const withoutContentWarning = await names("-is:contentwarning");
+    expect(withoutContentWarning).toContain("Shock");
+    expect(withoutContentWarning).not.toContain("Invoke Prejudice");
+    expect(await names("not:contentwarning")).toEqual(withoutContentWarning);
+    expect(await names("NOT:ContentWarning")).toEqual(withoutContentWarning);
     expect(await names("-not:contentwarning")).toEqual(await names("is:contentwarning"));
   });
 
