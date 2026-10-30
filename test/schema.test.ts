@@ -5,6 +5,7 @@ import { loadShops } from "@/db/shops";
 import * as schema from "@/db/schema";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import {
+  criteriaLines,
   loadPrintings,
   loadStock,
   printingId,
@@ -91,6 +92,65 @@ describe("the migrated database", () => {
       if (!expected.has(key)) problems.push(`${key}: not in the schema; run npm run db:generate`);
     }
     expect(problems).toEqual([]);
+  });
+});
+
+describe("the printing lookup columns", () => {
+  beforeEach(async () => {
+    await resetScryfall(database);
+    await loadPrintings(database, criteriaLines);
+  });
+
+  // Each worked out by hand from the fixture printings' Scryfall data (criteriaLines).
+  it("hold each printing's layout, meld role, flags and promo types (decision 52)", async () => {
+    const printings = await database.db
+      .select({
+        printing: sql<string>`${schema.cardPrinting.setCode} || ' ' || ${schema.cardPrinting.collectorNumber}`,
+        layout: schema.cardPrinting.layout,
+        meldRole: schema.cardPrinting.meldRole,
+        gameChanger: schema.cardPrinting.gameChanger,
+        reserved: schema.cardPrinting.reserved,
+        booster: schema.cardPrinting.booster,
+        promo: schema.cardPrinting.promo,
+        storySpotlight: schema.cardPrinting.storySpotlight,
+        promoTypes: schema.cardPrinting.promoTypes,
+      })
+      .from(schema.cardPrinting)
+      .orderBy(schema.cardPrinting.setCode, schema.cardPrinting.collectorNumber);
+    const none = {
+      meldRole: null,
+      gameChanger: false,
+      reserved: false,
+      booster: false,
+      promo: false,
+      storySpotlight: false,
+      promoTypes: [],
+    };
+    expect(printings).toEqual([
+      { ...none, printing: "afra 1", layout: "art_series" },
+      { ...none, printing: "dom 103", layout: "normal", booster: true, storySpotlight: true },
+      { ...none, printing: "emn 15", layout: "meld", booster: true, meldRole: "meld_part" },
+      { ...none, printing: "emn 15b", layout: "meld", booster: true, meldRole: "meld_result" },
+      { ...none, printing: "opca 78", layout: "planar" },
+      {
+        ...none,
+        printing: "pltr 120s",
+        layout: "normal",
+        promo: true,
+        promoTypes: ["prerelease", "datestamped", "universesbeyond"],
+      },
+      { ...none, printing: "tfra 16", layout: "emblem" },
+      { ...none, printing: "tfrc 3", layout: "token" },
+      { ...none, printing: "unk MZ05a", layout: "normal", promoTypes: ["playtest"] },
+      {
+        ...none,
+        printing: "usg 321",
+        layout: "normal",
+        booster: true,
+        gameChanger: true,
+        reserved: true,
+      },
+    ]);
   });
 });
 

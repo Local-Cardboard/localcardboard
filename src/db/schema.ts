@@ -431,6 +431,40 @@ export const cardPrinting = pgTable(
     frameEffects: jsonb("frame_effects")
       .notNull()
       .generatedAlwaysAs(sql`COALESCE(data->'frame_effects', '[]'::jsonb)`),
+    // For the is: words (#43, built in parts from #81). Its layout (normal, token,
+    // art_series, meld, …), and its own part in a meld: meld_part or meld_result, from
+    // its own entry in its related cards; null when it isn't one.
+    layout: text("layout")
+      .notNull()
+      .generatedAlwaysAs(sql`data->>'layout'`),
+    meldRole: text("meld_role").generatedAlwaysAs(
+      sql`jsonb_path_query_first(data,
+        '$.all_parts[*] ? (@.id == $id && (@.component == "meld_part" || @.component == "meld_result")).component',
+        jsonb_object(ARRAY['id', data->>'id'])) #>> '{}'`,
+    ),
+    // Whether it is a Game Changer, on the Reserved List, found in boosters, a promo,
+    // and a Story Spotlight.
+    gameChanger: boolean("game_changer")
+      .notNull()
+      .generatedAlwaysAs(sql`COALESCE((data->>'game_changer')::boolean, false)`),
+    reserved: boolean("reserved")
+      .notNull()
+      .generatedAlwaysAs(sql`COALESCE((data->>'reserved')::boolean, false)`),
+    booster: boolean("booster")
+      .notNull()
+      .generatedAlwaysAs(sql`COALESCE((data->>'booster')::boolean, false)`),
+    promo: boolean("promo")
+      .notNull()
+      .generatedAlwaysAs(sql`COALESCE((data->>'promo')::boolean, false)`),
+    storySpotlight: boolean("story_spotlight")
+      .notNull()
+      .generatedAlwaysAs(sql`COALESCE((data->>'story_spotlight')::boolean, false)`),
+    // Scryfall's list of its kinds of promo (prerelease, playtest, universesbeyond, …);
+    // empty when it has none.
+    promoTypes: jsonb("promo_types")
+      .$type<string[]>()
+      .notNull()
+      .generatedAlwaysAs(sql`COALESCE(data->'promo_types', '[]'::jsonb)`),
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
     tcgplayerEtchedId: integer("tcgplayer_etched_id").generatedAlwaysAs(
       sql`(data->>'tcgplayer_etched_id')::integer`,

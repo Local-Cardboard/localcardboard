@@ -355,6 +355,36 @@ describe("processPrintingLine", () => {
     expect(odd({ frame_effects: [7] })).toMatch(/^frame_effects\.0: /);
   });
 
+  it("turns away related cards, flags or promo types the lookup columns can't read", () => {
+    const odd = (changes: Record<string, unknown>) => {
+      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    // The meld role is the component of the printing's own entry in its related cards.
+    const part = { object: "related_card", id: ids.bolt, component: "meld_part", name: "x" };
+    expect(odd({ all_parts: [part] })).toBe("printing");
+    expect(odd({ all_parts: undefined })).toBe("printing");
+    expect(odd({ all_parts: part })).toMatch(/^all_parts: /);
+    expect(odd({ all_parts: [{ ...part, id: "bolt" }] })).toMatch(/^all_parts\.0\.id: /);
+    expect(odd({ all_parts: [{ ...part, component: undefined }] })).toMatch(
+      /^all_parts\.0\.component: /,
+    );
+    expect(odd({ all_parts: [{ ...part, component: 7 }] })).toMatch(/^all_parts\.0\.component: /);
+    // The flags are read as true or false.
+    for (const flag of ["game_changer", "reserved", "booster", "promo", "story_spotlight"]) {
+      expect(odd({ [flag]: true }), flag).toBe("printing");
+      expect(odd({ [flag]: undefined }), flag).toBe("printing");
+      expect(odd({ [flag]: "yes" }), flag).toMatch(new RegExp(`^${flag}: `));
+      expect(odd({ [flag]: 1 }), flag).toMatch(new RegExp(`^${flag}: `));
+    }
+    // Promo types, when it has any, are a list of names.
+    expect(odd({ promo_types: ["prerelease", "universesbeyond"] })).toBe("printing");
+    expect(odd({ promo_types: undefined })).toBe("printing");
+    expect(odd({ promo_types: "prerelease" })).toMatch(/^promo_types: /);
+    expect(odd({ promo_types: [7] })).toMatch(/^promo_types\.0: /);
+  });
+
   it("turns away legalities or games the lookup columns can't read", () => {
     const odd = (changes: Record<string, unknown>) => {
       const printing = { ...JSON.parse(line(ids.bolt)), ...changes };

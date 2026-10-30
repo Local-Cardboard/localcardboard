@@ -89,6 +89,16 @@ export const printingShape = z
     // has, and test the frame effects list for a name.
     frame: z.string().min(1),
     frame_effects: z.array(z.string()).nullish(),
+    // The meld role column reads the component of the printing's own entry in its
+    // related cards, found by its ID. The flag columns read true or false, and the
+    // promo types column keeps the list of names.
+    all_parts: z.array(z.looseObject({ id, component: z.string() })).nullish(),
+    game_changer: z.boolean().nullish(),
+    reserved: z.boolean().nullish(),
+    booster: z.boolean().nullish(),
+    promo: z.boolean().nullish(),
+    story_spotlight: z.boolean().nullish(),
+    promo_types: z.array(z.string()).nullish(),
     digital: z.boolean(),
     tcgplayer_id: tcgplayerId,
     tcgplayer_etched_id: tcgplayerId,
