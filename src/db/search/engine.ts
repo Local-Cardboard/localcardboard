@@ -10,7 +10,7 @@ import { colourCondition } from "./colours";
 import { devotionCondition } from "./devotion";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
-import { setWordCheck, setWordCondition } from "./sets";
+import { catalogueCheck, catalogueCondition } from "./sets";
 import { manaValueCondition, statCondition } from "./stats";
 import {
   flavourTextCondition,
@@ -129,8 +129,8 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
 //   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced";
 // - a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the card, and
 //   says "Unknown keyword “fly”" (both Oct 30, 2026);
-// - a set word's value the database doesn't know, such as a date's set code
-//   (setWordCheck).
+// - a catalogue word's value the database doesn't know, such as a date's set code
+//   (catalogueCheck).
 async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchReading> {
   const problems = new Map<Term, Exclude<Treatment, { kind: "searched" }>>();
   for (const term of reading.terms) {
@@ -141,7 +141,7 @@ async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchR
     } else if (term.word === "kw" && !(await isKnown(db, keywordKnown(term)))) {
       problems.set(term, { kind: "unknown", reason: `unknown keyword "${term.value}"` });
     } else {
-      const check = setWordCheck(term);
+      const check = catalogueCheck(term);
       if (check && !(await isKnown(db, check.known))) {
         problems.set(term, { kind: "unknown", reason: check.reason });
       }
@@ -244,8 +244,8 @@ function termCondition(term: Term): SQL {
   if (term.word === "kw") return keywordCondition(term);
   if (term.word === "ft") return flavourTextCondition(term);
   // Sets, rarity, formats and dates (#70 to #74)
-  const setTest = setWordCondition(term);
-  if (setTest) return setTest;
+  const catalogueTest = catalogueCondition(term);
+  if (catalogueTest) return catalogueTest;
   // Search leaves out every printing with a content warning, so nothing is left for
   // is:contentwarning to match (decision 49).
   if (term.word === "is" && term.value.toLowerCase() === "contentwarning") return sql`false`;

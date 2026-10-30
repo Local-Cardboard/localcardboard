@@ -7,34 +7,36 @@ import { NUMBER } from "@/lib/search/stats";
 import { canonicalValue } from "@/lib/search/words";
 import { operator } from "./compare";
 
-// The set, rarity, format and date words (#40, built in five parts: #70 to #74), as
-// Scryfall matches them (research note §1.5–§1.7, §1.11, §1.14 and §2). A word that
+// The catalogue words: those that test where a printing sits in Scryfall's catalogue,
+// its set, collector number, rarity, EDHREC rank, formats, games and release date (#40,
+// built in five parts: #70 to #74), as Scryfall matches them (research note §1.5–§1.7,
+// §1.11, §1.14 and §2). A word that
 // reads the set (its type, block, parent or release date) reads it from the set table
 // (decision 52), by the printing's set code. The words module has already turned away
 // any value or comparison these can't take. Each part keeps to its own section below,
-// and adds its words to SET_WORD_CONDITIONS in its own place.
+// and adds its words to CATALOGUE_CONDITIONS in its own place.
 
-export function setWordCondition(term: Term): SQL | undefined {
-  return SET_WORD_CONDITIONS[term.word]?.(term);
+export function catalogueCondition(term: Term): SQL | undefined {
+  return CATALOGUE_CONDITIONS[term.word]?.(term);
 }
 
 // A check only the database can make of a term's value, before it is searched: the
 // SQL that is true when the value is known, and the reason to give when it isn't.
-export interface SetWordCheck {
+export interface CatalogueCheck {
   known: SQL;
   reason: string;
 }
 
-export function setWordCheck(term: Term): SetWordCheck | undefined {
-  return SET_WORD_CHECKS[term.word]?.(term);
+export function catalogueCheck(term: Term): CatalogueCheck | undefined {
+  return CATALOGUE_CHECKS[term.word]?.(term);
 }
 
-const SET_WORD_CHECKS: Record<string, (term: Term) => SetWordCheck | undefined> = {
+const CATALOGUE_CHECKS: Record<string, (term: Term) => CatalogueCheck | undefined> = {
   // Dates (#74)
   date: dateCheck,
 };
 
-const SET_WORD_CONDITIONS: Record<string, (term: Term) => SQL> = {
+const CATALOGUE_CONDITIONS: Record<string, (term: Term) => SQL> = {
   // Sets, collector numbers, set types and oracle IDs (#70)
   s: setCodeCondition,
   cn: collectorNumberCondition,
@@ -240,7 +242,7 @@ function dateCondition(term: Term): SQL {
 // A value that is neither a date, nor now or today, must be a set code the set table
 // lists. Scryfall: `t:pest date>=zzz` finds the 8 Pests, and says "Invalid date or
 // unknown set code “zzz”" (Oct 30, 2026).
-function dateCheck(term: Term): SetWordCheck | undefined {
+function dateCheck(term: Term): CatalogueCheck | undefined {
   if (readDate(term.value) !== undefined || TODAY.has(term.value.toLowerCase())) return undefined;
   return {
     known: sql`EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = lower(${term.value}))`,
