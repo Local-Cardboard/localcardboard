@@ -28,7 +28,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
 - If a change touches more than one container (web, database, imports), say so up front.
 - Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month.
-- When a milestone, PR or issue's work is done, or a session is nearing its end, remind Ronny to type `/mattpocock-skills:ask-matt` to decide what to do with the context (`/clear`, `/compact`, `/handoff`, continue, or subagent) and which skill comes next. Only remind him.
+- When a milestone, PR or issue's work is done, remind Ronny to type `/mattpocock-skills:ask-matt`. Only remind him.
 
 ## Hard rules
 
