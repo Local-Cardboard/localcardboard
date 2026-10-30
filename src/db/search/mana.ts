@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { readManaCost, type ManaCost } from "@/lib/search/mana";
+import { readValue } from "@/lib/search/read";
 import type { Comparison, Term } from "@/lib/search/reader";
 
 // The mana cost word, as Scryfall matches it (research note §1.2 and §7): `m:` tests
@@ -8,7 +9,7 @@ import type { Comparison, Term } from "@/lib/search/reader";
 // The words module has already turned away any value these can't read.
 
 export function manaCondition(term: Term): SQL {
-  const wanted = read(readManaCost(term.value));
+  const wanted = readValue(readManaCost(term.value), "mana");
   const test = compareCosts(sql.raw("face.cost"), term.comparison, wanted);
   return sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${cardPrinting.faceManaCost})
     AS face (cost) WHERE ${test})`;
@@ -38,13 +39,12 @@ function compareCosts(cost: SQL, comparison: Comparison, wanted: ManaCost): SQL 
 // Every symbol asked for, and at least as much generic mana. A face with no cost has
 // none of them, not even {0}.
 function hasAll(cost: SQL, wanted: ManaCost): SQL {
-  const tests = [
-    sql`${cost} <> ''`,
-    sql`${generic(cost)} >= ${number(wanted.generic)}`,
-    ...Object.entries(wanted.symbols).map(
-      ([symbol, count]) => sql`${times(cost, symbol)} >= ${number(count)}`,
-    ),
-  ];
+  const genericWanted = wholeNumber(wanted.generic);
+  const symbolTests = Object.entries(wanted.symbols).map(([symbol, count]) => {
+    const found = symbolCount(cost, symbol);
+    return sql`${found} >= ${wholeNumber(count)}`;
+  });
+  const tests = [sql`${cost} <> ''`, sql`${generic(cost)} >= ${genericWanted}`, ...symbolTests];
   return sql`(${sql.join(tests, sql` AND `)})`;
 }
 
@@ -56,31 +56,30 @@ function hasNoOthers(cost: SQL, wanted: ManaCost): SQL {
     (rest, symbol) => sql`replace(${rest}, ${symbol}, '')`,
     sql`regexp_replace(${cost}, '\\{\\d+\\}', '', 'g')`,
   );
-  const tests = [
-    sql`${others} = ''`,
-    sql`${generic(cost)} <= ${number(wanted.generic)}`,
-    ...symbols.map((symbol) => sql`${times(cost, symbol)} <= ${number(wanted.symbols[symbol]!)}`),
-  ];
+  const genericWanted = wholeNumber(wanted.generic);
+  const symbolTests = symbols.map((symbol) => {
+    const found = symbolCount(cost, symbol);
+    return sql`${found} <= ${wholeNumber(wanted.symbols[symbol]!)}`;
+  });
+  const tests = [sql`${others} = ''`, sql`${generic(cost)} <= ${genericWanted}`, ...symbolTests];
   return sql`(${sql.join(tests, sql` AND `)})`;
 }
 
-// The generic mana in a cost: the number in its first numbered symbol, else 0. Only
-// Colorless Ultimatum, a playtest card ({2}{C}{C}{C}{2}), has two.
+// The generic mana in a cost: its numbered symbols added up, else 0. Only Colorless
+// Ultimatum, a playtest card ({2}{C}{C}{C}{2}), has two, and Scryfall reads it as
+// {4}{C}{C}{C} (Oct 30, 2026).
 function generic(cost: SQL): SQL {
-  return sql`COALESCE(substring(${cost} from '\\{(\\d+)\\}')::numeric, 0)`;
+  return sql`(SELECT COALESCE(sum(numbered[1]::numeric), 0)
+    FROM regexp_matches(${cost}, '\\{(\\d+)\\}', 'g') AS numbered)`;
 }
 
 // How many times a symbol appears in a cost.
-function times(cost: SQL, symbol: string): SQL {
-  return sql`((length(${cost}) - length(replace(${cost}, ${symbol}, ''))) / ${number(symbol.length)})`;
+function symbolCount(cost: SQL, symbol: string): SQL {
+  const symbolLength = wholeNumber(symbol.length);
+  return sql`((length(${cost}) - length(replace(${cost}, ${symbol}, ''))) / ${symbolLength})`;
 }
 
-// A whole number of our own making, written into the query.
-function number(value: number): SQL {
+// A whole number of our own making, written into the query as it is.
+function wholeNumber(value: number): SQL {
   return sql.raw(String(value));
-}
-
-function read<T>(result: { ok: true; value: T } | { ok: false; problem: string }): T {
-  if (!result.ok) throw new Error(`search has no mana condition: ${result.problem}`);
-  return result.value;
 }

@@ -114,6 +114,10 @@ describe("processPrintingLine", () => {
     expect(odd({ colors: "R" })).toMatch(/^colors: /);
     expect(odd({ color_identity: undefined })).toMatch(/^color_identity: /);
     expect(odd({ produced_mana: "R" })).toMatch(/^produced_mana: /);
+    // The produced-mana column has a bit for each colour and for colourless only.
+    expect(odd({ produced_mana: ["T"] })).toMatch(/^produced_mana\.0: /);
+    // A list that's there but null would read as colourless, not as the faces' colours.
+    expect(odd({ colors: null }, ids.transform)).toMatch(/^colors: /);
     // Only a card with two faces, each with its colours, may leave out its own.
     expect(odd({ colors: undefined })).toMatch(/^colors: missing/);
     expect(odd({}, ids.transform)).toBe("printing");
@@ -138,12 +142,14 @@ describe("processPrintingLine", () => {
     expect(odd({ loyalty: 3 })).toMatch(/^loyalty: /);
     // Only a card with two faces, each with its mana value, may leave out its own.
     expect(odd({ cmc: undefined })).toMatch(/^cmc: missing/);
+    // A mana value that's there but null would read as none, not as the sides' own.
+    expect(odd({ cmc: null }, ids.reversible)).toMatch(/^cmc: /);
     expect(odd({}, ids.reversible)).toBe("printing");
     const reversible = JSON.parse(line(ids.reversible)) as { card_faces: { cmc?: number }[] };
     delete reversible.card_faces[1]!.cmc;
     expect(odd(reversible, ids.reversible)).toMatch(/^cmc: missing/);
     const transform = JSON.parse(line(ids.transform)) as { card_faces: object[] };
-    expect(odd({ card_faces: [...transform.card_faces, { defense: "3" }] }, ids.transform)).toMatch(
+    expect(odd({ card_faces: [...transform.card_faces, { power: "3" }] }, ids.transform)).toMatch(
       /^card_faces: only the first two faces may have stats/,
     );
     expect(odd({ card_faces: [{ toughness: 4 }, {}] }, ids.transform)).toMatch(

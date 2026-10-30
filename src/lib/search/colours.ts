@@ -1,6 +1,7 @@
 // Reading the values of the colour words, `c:`, `id:` and `produces:`, as Scryfall
 // takes them (research note §1.1 and §1.2). Pure: the lookup columns and the search
 // conditions both use these bits.
+import type { Read } from "./read";
 
 // One bit per colour. Colourless mana is a sixth bit, for produced mana only: as a
 // colour, colourless is no colours at all.
@@ -15,8 +16,6 @@ export type ColourValue =
   | { kind: "count"; count: number }
   // m or multicolor: two colours or more.
   | { kind: "multicolour" };
-
-export type Read<T> = { ok: true; value: T } | { ok: false; problem: string };
 
 const bitsOf = (letters: string): number =>
   [...letters].reduce((bits, letter) => bits | COLOUR_BITS[letter as keyof typeof COLOUR_BITS], 0);

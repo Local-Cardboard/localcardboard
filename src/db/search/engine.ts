@@ -3,12 +3,13 @@ import type { Area } from "@/db/geography";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
+import { isStat } from "@/lib/search/stats";
 import type { Treatment } from "@/lib/search/words";
 import { colourCondition } from "./colours";
 import { devotionCondition } from "./devotion";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
-import { statCondition } from "./stats";
+import { manaValueCondition, statCondition } from "./stats";
 import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
@@ -169,7 +170,8 @@ function termCondition(term: Term): SQL {
   }
   if (term.word === "m") return manaCondition(term);
   if (term.word === "devotion") return devotionCondition(term);
-  if (["mv", "pow", "tou", "pt", "loy", "def"].includes(term.word)) return statCondition(term);
+  if (term.word === "mv") return manaValueCondition(term);
+  if (isStat(term.word)) return statCondition(term.word, term);
   // Search leaves out every printing with a content warning, so nothing is left for
   // is:contentwarning to match (decision 49).
   if (term.word === "is" && term.value.toLowerCase() === "contentwarning") return sql`false`;

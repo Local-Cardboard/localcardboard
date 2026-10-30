@@ -1,23 +1,29 @@
-// Reading the values of the mana value and stats words, `mv`, `pow`, `tou`, `pt`,
-// `loy` and `def`, as Scryfall takes them (research note §1.2 and §1.4). Pure: the
-// search conditions use these readings.
+// Reading the values of the mana value and stats words, `mv`, `pow`, `tou`, `pt` and
+// `loy`, as Scryfall takes them (research note §1.2 and §1.4). Pure: the search
+// conditions use these readings.
+import type { Read } from "./read";
 import type { Comparison } from "./reader";
-import type { Read } from "./colours";
 
-export type Stat = "pow" | "tou" | "pt" | "loy" | "def";
+// The stat words, each with its aliases: the one list the words table, the search
+// conditions and pow>tou read. Scryfall has no defense word (research note §1.4).
+export const STAT_WORDS = {
+  pow: ["power"],
+  tou: ["toughness"],
+  pt: ["powtou"],
+  loy: ["loyalty"],
+} as const satisfies Record<string, readonly string[]>;
+
+export type Stat = keyof typeof STAT_WORDS;
+
+export function isStat(word: string): word is Stat {
+  return Object.hasOwn(STAT_WORDS, word);
+}
 
 // The stats, by every spelling of their search words: pow>tou compares two of them.
-const statSpellings: Record<string, Stat> = {
-  pow: "pow",
-  power: "pow",
-  tou: "tou",
-  toughness: "tou",
-  pt: "pt",
-  powtou: "pt",
-  loy: "loy",
-  loyalty: "loy",
-  def: "def",
-};
+const statSpellings = new Map<string, Stat>();
+for (const stat of Object.keys(STAT_WORDS).filter(isStat)) {
+  for (const spelling of [stat, ...STAT_WORDS[stat]]) statSpellings.set(spelling, stat);
+}
 
 // A number as typed, with an optional sign and decimals: 3, -1, 0.5 or .5. It stays
 // text, for Postgres to read exactly.
@@ -29,9 +35,7 @@ export type ManaValue = { kind: "number"; number: string } | { kind: "even" | "o
 
 export function readStatValue(typed: string): Read<StatValue> {
   if (NUMBER.test(typed)) return { ok: true, value: { kind: "number", number: typed } };
-  const stat = Object.hasOwn(statSpellings, typed.toLowerCase())
-    ? statSpellings[typed.toLowerCase()]
-    : undefined;
+  const stat = statSpellings.get(typed.toLowerCase());
   if (stat) return { ok: true, value: { kind: "stat", stat } };
   return { ok: false, problem: `"${typed}" isn't a number or a stat` };
 }

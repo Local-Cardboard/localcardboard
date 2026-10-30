@@ -1,6 +1,6 @@
 // Reading the values of the mana cost word, `m:`, as Scryfall takes them (research
 // note §1.2). Pure: the search conditions use these readings.
-import type { Read } from "./colours";
+import type { Read } from "./read";
 
 // A mana cost as a search asks for it: its generic mana as a number ({2} is 2) and how
 // many of each other symbol, braced and spelled as Scryfall prints them ({G/W}).
@@ -9,16 +9,16 @@ export interface ManaCost {
   symbols: Record<string, number>;
 }
 
-// Scryfall's mana symbols other than numbers, as its symbology lists them
-// (https://api.scryfall.com/symbology, represents_mana; Oct 29, 2026).
-const MANA_SYMBOLS = `W U B R G C S X Y Z H L HW HR ½ ∞
+// Scryfall's card symbols that stand for mana, other than numbers, as its symbology
+// lists them (https://api.scryfall.com/symbology, represents_mana; Oct 29, 2026).
+const MANA_CARD_SYMBOLS = `W U B R G C S X Y Z H L HW HR ½ ∞
   W/U W/B U/B U/R B/R B/G R/W R/G G/W G/U C/W C/U C/B C/R C/G 2/W 2/U 2/B 2/R 2/G
   W/P U/P B/P R/P G/P C/P W/U/P W/B/P U/B/P U/R/P B/R/P B/G/P R/W/P R/G/P G/W/P G/U/P`
   .trim()
   .split(/\s+/);
 
 // Each symbol by its parts in any order, so {W/G} is Scryfall's {G/W}.
-const symbolsByParts = new Map(MANA_SYMBOLS.map((symbol) => [partsKey(symbol), symbol]));
+const symbolsByParts = new Map(MANA_CARD_SYMBOLS.map((symbol) => [partsKey(symbol), symbol]));
 
 function partsKey(symbol: string): string {
   return symbol.split("/").sort().join("/");
@@ -31,7 +31,7 @@ const UNBRACED = new Set("WUBRGCSXYZL");
 export function readManaCost(typed: string): Read<ManaCost> {
   const cost: ManaCost = { generic: 0, symbols: {} };
   const value = typed.toUpperCase();
-  if (value === "") return { ok: false, problem: "no mana symbols" };
+  if (value === "") return { ok: false, problem: "no card symbols" };
   // A braced symbol, a number, or one letter: 2WW is {2}{W}{W}.
   for (const found of value.matchAll(/\{([^{}]*)\}|(\d+)|(.)/gu)) {
     const [whole, braced, number, letter] = found;
@@ -50,7 +50,7 @@ export function readManaCost(typed: string): Read<ManaCost> {
 }
 
 function unknown(symbol: string): Read<never> {
-  return { ok: false, problem: `unknown mana symbol "${symbol}"` };
+  return { ok: false, problem: `unknown card symbol "${symbol}"` };
 }
 
 // A value of devotion:, as the colours it counts and how many symbols: {u/b}{u/b}{u/b}

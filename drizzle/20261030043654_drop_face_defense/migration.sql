@@ -1,0 +1,1 @@
+ALTER TABLE "card_printing" DROP COLUMN "face_defense";

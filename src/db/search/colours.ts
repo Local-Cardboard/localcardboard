@@ -1,7 +1,9 @@
 import { sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { readColours, readProducedMana, type ColourValue } from "@/lib/search/colours";
+import { readValue } from "@/lib/search/read";
 import type { Comparison, Term } from "@/lib/search/reader";
+import { operator } from "./compare";
 
 // The colour words, as Scryfall matches them (research note §1.1, §1.2 and §7):
 // `c:` tests the card's colours, from either face, so `!"Ulvenwald Captive" c:c`
@@ -9,12 +11,8 @@ import type { Comparison, Term } from "@/lib/search/reader";
 // can make. The words module has already turned away any value these can't read.
 
 export function colourCondition(term: Term): SQL {
-  if (term.word === "produces") {
-    // `:` means "at least these": produces:wu finds a land that also makes {C}.
-    const comparison = term.comparison === ":" ? ">=" : term.comparison;
-    return compareSets(cardPrinting.producedMana, comparison, read(readProducedMana(term.value)));
-  }
-  const value = read(readColours(term.value));
+  if (term.word === "produces") return producedManaCondition(term);
+  const value = readValue(readColours(term.value), "colour");
   const comparison =
     term.comparison === ":" && value.kind === "colours"
       ? colonWithColours(term.word, value.bits)
@@ -26,17 +24,24 @@ export function colourCondition(term: Term): SQL {
   return sql`EXISTS (SELECT 1 FROM unnest(${cardPrinting.faceColors}) AS face (colors) WHERE ${test})`;
 }
 
+// `:` means "at least these": produces:wu finds a land that also makes {C}. `<` and
+// `<=` mean some of these and no other, so they leave out a card that makes no mana,
+// as Scryfall does (produces<=wu found 219 cards, each making white or blue mana;
+// Oct 30, 2026); `!=` keeps it.
+function producedManaCondition(term: Term): SQL {
+  const wanted = readValue(readProducedMana(term.value), "produced mana");
+  const comparison = term.comparison === ":" ? ">=" : term.comparison;
+  const test = compareSets(cardPrinting.producedMana, comparison, wanted);
+  if (comparison !== "<" && comparison !== "<=") return test;
+  return sql`(${test} AND ${cardPrinting.producedMana} <> 0)`;
+}
+
 // With colours, `:` means "fits a deck of these colours" for id: (Scryfall's 2018
 // post), and "at least these" for c:. But "at least no colours" would be every card,
 // so c:c means colourless.
 function colonWithColours(word: string, bits: number): Comparison {
   if (word === "id") return "<=";
   return bits === 0 ? "=" : ">=";
-}
-
-function read<T>(result: { ok: true; value: T } | { ok: false; problem: string }): T {
-  if (!result.ok) throw new Error(`search has no colour condition: ${result.problem}`);
-  return result.value;
 }
 
 function colourValueCondition(
@@ -48,20 +53,22 @@ function colourValueCondition(
   const count = sql`bit_count(${bits}::integer::bit(5))`;
   // `:` with a number means exactly that many, as Scryfall gives c:2 and c=2 alike.
   if (value.kind === "count") return compareNumbers(count, comparison, value.count);
-  return compareNumbers(count, multicolourAsNumber[comparison], 2);
+  const [asComparison, asCount] = multicolourAsCount[comparison];
+  return compareNumbers(count, asComparison, asCount);
 }
 
-// Multicolour is two colours or more, so `:` and `=` take m as at least two, as
-// Scryfall does (c=m and c>=2 both found 4,691 cards, Oct 29, 2026); the other
-// comparisons take it as the number 2.
-const multicolourAsNumber: Record<Comparison, Comparison> = {
-  ":": ">=",
-  "=": ">=",
-  "!=": "<",
-  "<": "<",
-  "<=": "<=",
-  ">": ">",
-  ">=": ">=",
+// m is multicolour, two colours or more, with every comparison, as on Scryfall: `:`,
+// `=`, `>` and `>=` find the multicolour cards, `<` and `!=` the others, and `<=` every
+// card (c=m and c>m both found 4,691 cards, c<m and c!=m 29,391, and c<=m all 34,025;
+// Oct 30, 2026). Each as a comparison with a number of colours.
+const multicolourAsCount: Record<Comparison, [Comparison, number]> = {
+  ":": [">=", 2],
+  "=": [">=", 2],
+  ">": [">=", 2],
+  ">=": [">=", 2],
+  "<": ["<", 2],
+  "!=": ["<", 2],
+  "<=": [">=", 0],
 };
 
 // Sets of colours as bits: `>=` is "all of these and maybe more", `<=` "none but
@@ -89,6 +96,6 @@ function compareSets(bits: SQL | AnyColumn, comparison: Comparison, value: numbe
 }
 
 function compareNumbers(count: SQL, comparison: Comparison, value: number): SQL {
-  const operator = sql.raw(comparison === ":" ? "=" : comparison === "!=" ? "<>" : comparison);
-  return sql`${count} ${operator} ${sql.raw(String(value))}`;
+  const number = sql.raw(String(value));
+  return sql`${count} ${operator(comparison)} ${number}`;
 }

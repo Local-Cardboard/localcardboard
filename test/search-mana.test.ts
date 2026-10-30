@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { readSearch } from "@/lib/search/reader";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
-import { loadPrintings, manaLines, searchLines, statsLines } from "./search-fixtures";
+import { syntheticId } from "./scryfall-fixtures";
+import { editedLine, loadPrintings, manaLines, searchLines, statsLines } from "./search-fixtures";
 
 // Mana cost and devotion (#57), as Scryfall matches them (research note §1.2 and §7).
 // Each expected list is worked out by hand from the fixture printings' Scryfall data.
@@ -74,6 +75,22 @@ describe("m: (mana cost)", () => {
       "Shivan Dragon",
     ]);
     expect(await names('!"Shivan Dragon" m:{1}{R}')).toEqual(["Shivan Dragon"]);
+  });
+
+  // Colorless Ultimatum, a playtest card, costs {2}{C}{C}{C}{2}; Scryfall finds it with
+  // m={4}{C}{C}{C}, not m={2}{C}{C}{C} (Oct 30, 2026).
+  it("adds up every number in a cost", async () => {
+    const shivan = manaLines.find((line) => line.includes('"name": "Shivan Dragon"'))!;
+    const ultimatum = editedLine(shivan, 1, {
+      name: "Colorless Ultimatum",
+      oracle_id: syntheticId(200),
+      mana_cost: "{2}{C}{C}{C}{2}",
+      cmc: 7,
+    });
+    await loadPrintings(database, [ultimatum]);
+    expect(await names('!"Colorless Ultimatum" m={4}{C}{C}{C}')).toEqual(["Colorless Ultimatum"]);
+    expect(await names('!"Colorless Ultimatum" m>{3}{C}{C}{C}')).toEqual(["Colorless Ultimatum"]);
+    expect(await names('!"Colorless Ultimatum" m={2}{C}{C}{C}')).toEqual([]);
   });
 
   it("takes the shorthand 2WW for unsplit symbols, in any case", async () => {
@@ -173,11 +190,11 @@ describe("m: (mana cost)", () => {
     for (const [text, reason] of [
       ["m:2/G", "m: a split symbol needs braces, as in {2/G}"],
       ["m:R/P", "m: a split symbol needs braces, as in {2/G}"],
-      ["m:{Q}", 'm: unknown mana symbol "{Q}"'],
-      ["m:{2/Q}", 'm: unknown mana symbol "{2/Q}"'],
-      ["m:hello", 'm: unknown mana symbol "H"'],
-      ["m:HW", 'm: unknown mana symbol "H"'],
-      ["m:{2", 'm: unknown mana symbol "{2"'],
+      ["m:{Q}", 'm: unknown card symbol "{Q}"'],
+      ["m:{2/Q}", 'm: unknown card symbol "{2/Q}"'],
+      ["m:hello", 'm: unknown card symbol "H"'],
+      ["m:HW", 'm: unknown card symbol "H"'],
+      ["m:{2", 'm: unknown card symbol "{2"'],
       ["mana:/R/", "m: takes no pattern"],
     ]) {
       const result = await find(`!shock ${text}`);
@@ -189,7 +206,7 @@ describe("m: (mana cost)", () => {
     }
   });
 
-  it("reads every mana symbol in Scryfall's symbology", () => {
+  it("reads every card symbol for mana in Scryfall's symbology", () => {
     const { data } = JSON.parse(readFileSync("test/fixtures/scryfall/symbology.json", "utf8")) as {
       data: { symbol: string; represents_mana: boolean }[];
     };
@@ -272,7 +289,7 @@ describe("devotion:", () => {
       ["devotion:{2/G}", notOneColour],
       ["devotion:{G/P}", notOneColour],
       ["devotion:2G", notOneColour],
-      ["devotion:{Q}", 'devotion: unknown mana symbol "{Q}"'],
+      ["devotion:{Q}", 'devotion: unknown card symbol "{Q}"'],
     ]) {
       const result = await find(`!shock ${text}`);
       expect(

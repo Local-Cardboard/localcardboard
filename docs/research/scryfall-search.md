@@ -26,7 +26,7 @@ Scryfall documents its search words on the [syntax guide][syn] and in the [advan
 
 | Search word (aliases) | Values | Operators | Matches |
 |---|---|---|---|
-| `c:` (`color:`; `colors` in Scryfall's own examples [b-colors]) | letters `w u b r g`; names (`blue`); `c`/`colorless`; `m`/`multicolor`; every guild, shard, college and wedge name (`azorius`, `bant`, `quandrix`, `abzan`); four-colour names `chaos aggression altruism growth artifice`; a number of colours (`c=2`) | `:` and all comparisons | The card's colours. `c:rg` means at least red and green: `:` acts as `>=` [b-2018] |
+| `c:` (`color:`; `colors` in Scryfall's own examples [b-colors]) | letters `w u b r g`; names (`blue`); `c`/`colorless`; `m`/`multicolor`; every guild, shard, college and wedge name (`azorius`, `bant`, `quandrix`, `abzan`); four-colour names `chaos aggression altruism growth artifice`; a number of colours (`c=2`) | `:` and all comparisons | The card's colours. `c:rg` means at least red and green: `:` acts as `>=` [b-2018]. Measured Oct 30, 2026: `m` means two colours or more with `:`, `=`, `>` and `>=` (4,691 cards each), fewer than two with `<` and `!=` (29,391), and every card with `<=` (34,025) |
 | `id:` (`identity:`) | same as `c:` | `:` and all comparisons | Colour identity. `id:` acts as `<=` ("fits a deck of these colours") [b-2018]; measured: `id:bg` and `id<=bg` both 13,375 (q28, q29) |
 | `has:indicator` | — | — | Cards with a colour indicator |
 
@@ -37,7 +37,7 @@ Scryfall documents its search words on the [syntax guide][syn] and in the [advan
 | `m:` (`mana:`) | card symbols as in the Comprehensive Rules (`{G}`); shorthand `2WW` for unsplit symbols; split symbols must be braced (`{2/G}`, `{R/P}`) | `:` and comparisons: "greater" means all the same symbols and more, "less" a subset | Symbols in the mana cost |
 | `mv` (`manavalue`; `cmc` in a Scryfall example [b-2018]) | number, `even`, `odd` | all comparisons; `:even`, `:odd` | Mana value |
 | `devotion:` | single-colour or hybrid symbols, e.g. `{u/b}{u/b}{u/b}` | `:` and comparisons | Permanents giving that much devotion |
-| `produces:` | colour letters, e.g. `wu` | `:`, `=` (example `produces=wu`) | Mana the card can produce |
+| `produces:` | colour letters, e.g. `wu` | `:`, `=` (example `produces=wu`); measured: all comparisons | Mana the card can produce. Measured Oct 30, 2026: `:` and `>=` mean at least these (898 cards for `wu`), `>` more than these (847), `<=` some of these and no other, leaving out cards that make no mana (219), `<` the same but not exactly these (168), and `!=` every card but the 51 that make exactly these |
 
 `is:hybrid` and `is:phyrexian` find hybrid and Phyrexian symbols (§4).
 
@@ -55,7 +55,7 @@ Scryfall documents its search words on the [syntax guide][syn] and in the [advan
 | Search word (aliases) | Values | Operators | Matches |
 |---|---|---|---|
 | `pow` (`power`), `tou` (`toughness`), `pt` (`powtou`, total), `loy` (`loyalty`) | a number, or another of these stats (`pow>tou`) | all comparisons | Power, toughness, their total, starting loyalty |
-| `def` (defense) | — | — | Not on the guide or the form. Measured: `t:battle def>=5` matched nothing (q41, q42), so `def` was not simply dropped (that would have left every battle matching), although 17 battles have a defense of 5 or more on their front face (measured, Oracle Cards). See "Not verified" |
+| `def` (defense) | — | — | Not a search word. Not on the guide or the form, and `t:battle def=3` finds every battle with the warning "Unknown keyword “def”", as `t:battle foo=5` does (checked Oct 30, 2026). So we don't build it: `def` is an unknown word like any other. The earlier `def>=5` result (q41, q42) is under "Not verified" |
 
 ### 1.5 Rarity ([guide][syn-rarity])
 
@@ -414,7 +414,7 @@ Field names are from Scryfall's [card object docs][cards]; "in Default Cards" wa
 | `fo:` | `fulloracle:` | `oracle_text`, `card_faces[].oracle_text` | Yes | |
 | `kw:` | `keyword:` | `keywords` | Yes | |
 | `pow`, `tou`, `pt`, `loy` | `power`, `toughness`, `powtou`, `loyalty` | `power`, `toughness`, `loyalty`, also on faces | Yes | Stored as text: `*` (943 printings), `1+*` (20), `?`, `∞`, `X` |
-| `def` | — | `defense`, `card_faces[].defense` | Yes | Behaviour unclear (§1.4) |
+| `def` | — | `defense`, `card_faces[].defense` | Yes | Not a Scryfall search word, so not built (§1.4) |
 | `r:` | `rarity:` | `rarity` | Yes | |
 | `new:rarity`, `in:` + rarity | — | Computed across printings (`rarity`, `released_at`) | Yes (computed) | |
 | `s:` | `e:`, `set:`, `edition:` | `set` | Yes | |
@@ -500,7 +500,7 @@ No documented search word reads Scryfall's rulings.
 | q39 | `!"Edgar Markov" o:"whenever ~ attacks"` | 0 | `~` doesn't cover short names without a comma |
 | q40 | `o:/\yample\y/` | 0 | `\y` is a real word boundary |
 | q41 | `t:battle def>=5 dir:desc` | 0 | See "Not verified" |
-| q42 | `t:battle def>=5` | 0 | `def` isn't dropped, yet matches no battle |
+| q42 | `t:battle def>=5` | 0 | Matches no battle, though `def` is an unknown keyword (`t:battle def=3` warns so; Oct 30, 2026) |
 
 Also measured from the bulk files: of the first-page results of ten of these searches (930 cards), 850 showed the same printing as Oracle Cards (§3).
 
@@ -534,7 +534,7 @@ Each item lists facts and options from above. Nothing is decided.
 
 ## Not verified
 
-- **`def` and `dir:`.** `t:battle def>=5` matched nothing, with or without `dir:desc` (q41, q42). An unknown word would have been dropped and left `t:battle` to match, so `def` is evidently recognised, but what it reads (perhaps only a card-level `defense`, which double-faced battles don't have) is unknown. Because a 404 carries no warnings, whether `dir:` is a search word is also unknown; the guide documents `direction:`.
+- **`def` and `dir:`.** `def` is an unknown keyword on Scryfall: `t:battle def=3` finds every battle and warns "Unknown keyword “def”" (checked Oct 30, 2026), so we don't build it. Why `t:battle def>=5` matches nothing (q41, q42; still so on Oct 30, 2026) is not known. Because a 404 carries no warnings, whether `dir:` is a search word is also unknown; the guide documents `direction:`.
 - **Exactly which funny cards are hidden.** The split (Un-sets shown; playtest, holiday and Heroes of the Realm hidden) is inferred from the counts in §3, one hidden card (Bin Chicken) and two shown ones. Another combination of sets could also add up to 71.
 - **How Scryfall picks the representative printing** ("best"). Only the 91% agreement with Oracle Cards was measured.
 - **The exact rules behind many `is:` words** (`commander`, `modal`, `etb`, `manland`, `frenchvanilla`, `default`, `funny`, `extra`, `fbb`, `fwb`, `oddframe`, `ff`, `scryfallpreview`) and the meaning of `covered`, `worthy`, `invitational`, `artistmisprint`, `spellbook`, `englishart` and `paperart`. Scryfall gives one line each.

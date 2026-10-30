@@ -97,15 +97,25 @@ const releasedAt = sql`make_date(split_part(data->>'released_at', '-', 1)::int,
 // A list of colour letters as bits (src/lib/search/colours.ts), so search can compare
 // sets of colours with `&`. Null stays null.
 function colourBits(list: SQL, bits: Record<string, number>): SQL {
-  const terms = Object.entries(bits).map(
-    ([letter, bit]) => sql`(${list} ? ${sql.raw(`'${letter}'`)})::int * ${sql.raw(String(bit))}`,
-  );
-  return sql`(${sql.join(terms, sql` + `)})::smallint`;
+  const terms = Object.entries(bits).map(([letter, bit]) => {
+    const quotedLetter = sql.raw(`'${letter}'`);
+    const bitValue = sql.raw(String(bit));
+    return sql`(${list} ? ${quotedLetter})::int * ${bitValue}`;
+  });
+  const sum = sql.join(terms, sql` + `);
+  return sql`(${sum})::smallint`;
 }
 
 const faceColours = (face: number) =>
   colourBits(sql.raw(`data->'card_faces'->${face}->'colors'`), COLOUR_BITS);
-const producedManaBits = { ...COLOUR_BITS, C: COLOURLESS_MANA_BIT };
+const cardColours = colourBits(sql`data->'colors'`, COLOUR_BITS);
+const frontColours = faceColours(0);
+const backColours = faceColours(1);
+const colourIdentity = colourBits(sql`data->'color_identity'`, COLOUR_BITS);
+const producedManaBits = colourBits(sql`data->'produced_mana'`, {
+  ...COLOUR_BITS,
+  C: COLOURLESS_MANA_BIT,
+});
 
 // A stat as Scryfall prints it, as a number search can compare. Values that aren't
 // numbers follow one rule, worked out from Scryfall's own search (Oct 30, 2026: pow=0
@@ -123,14 +133,21 @@ function statNumber(text: string): SQL {
   const marksGone = `regexp_replace(translate(${text}, '*X?²', ''), '[+-]$', '')`;
   return sql.raw(`CASE WHEN ${text} = '∞' THEN 'Infinity'::numeric
     WHEN ${marksGone} = '' THEN 0
-    WHEN ${marksGone} ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (${marksGone})::numeric END`);
+    WHEN ${marksGone} ~ ${STAT_NUMBER} THEN (${marksGone})::numeric END`);
 }
+
+// What's left of a stat that is a number, once the marks are gone: 3, +1, -1 or .5.
+const STAT_NUMBER = "'^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$'";
 
 // A stat of the card itself, then of its first two faces, as numbers: entry n is the
 // same face in each stat column, so pow>tou and pt compare one face's stats.
-const faceStats = (field: string) =>
-  sql`ARRAY[${statNumber(`data->>'${field}'`)}, ${statNumber(`data->'card_faces'->0->>'${field}'`)},
-    ${statNumber(`data->'card_faces'->1->>'${field}'`)}]`;
+function faceStats(field: string): SQL {
+  const card = statNumber(`data->>'${field}'`);
+  const front = statNumber(`data->'card_faces'->0->>'${field}'`);
+  const back = statNumber(`data->'card_faces'->1->>'${field}'`);
+  return sql`ARRAY[${card}, ${front},
+    ${back}]`;
+}
 
 // The mana costs of the faces that pass `filter` (a JSON path filter on one face, or
 // on a card without faces), or one empty cost when none does. JSON path functions are
@@ -145,6 +162,9 @@ function costsOf(filter: string): SQL {
 
 // The card types that make a permanent, as they appear before a type line's "—".
 const permanentTypes = ["Artifact", "Battle", "Creature", "Enchantment", "Land", "Planeswalker"];
+const anyPermanentType = permanentTypes.join("|");
+// A JSON path filter for a face with a mana cost that is a permanent.
+const permanentWithCost = `@.mana_cost != "" && @.type_line like_regex "^[^—]*(${anyPermanentType})"`;
 
 // One row per paper printing in Scryfall's Default Cards file. Never deleted:
 // a printing that disappears from the file gets `missing_since` instead.
@@ -189,18 +209,14 @@ export const cardPrinting = pgTable(
       .array()
       .notNull()
       .generatedAlwaysAs(
-        sql`CASE WHEN data ? 'colors' THEN ARRAY[${colourBits(sql`data->'colors'`, COLOUR_BITS)}]
-          ELSE ARRAY[${faceColours(0)}, ${faceColours(1)}] END`,
+        sql`CASE WHEN data ? 'colors' THEN ARRAY[${cardColours}]
+          ELSE ARRAY[${frontColours}, ${backColours}] END`,
       ),
-    colorIdentity: smallint("color_identity")
-      .notNull()
-      .generatedAlwaysAs(colourBits(sql`data->'color_identity'`, COLOUR_BITS)),
+    colorIdentity: smallint("color_identity").notNull().generatedAlwaysAs(colourIdentity),
     // With colourless mana as a sixth bit; 0 for a card that makes no mana.
     producedMana: smallint("produced_mana")
       .notNull()
-      .generatedAlwaysAs(
-        sql`COALESCE(${colourBits(sql`data->'produced_mana'`, producedManaBits)}, 0)`,
-      ),
+      .generatedAlwaysAs(sql`COALESCE(${producedManaBits}, 0)`),
     // The mana value: one entry, the whole card's, as for a split card (research note
     // §7, q37); one per face only for a reversible card, whose sides each have their own.
     faceManaValue: numeric("face_mana_value")
@@ -225,20 +241,15 @@ export const cardPrinting = pgTable(
     permanentManaCost: jsonb("permanent_mana_cost")
       .$type<string[]>()
       .notNull()
-      .generatedAlwaysAs(
-        costsOf(
-          `@.mana_cost != "" && @.type_line like_regex "^[^—]*(${permanentTypes.join("|")})"`,
-        ),
-      ),
-    // Power, toughness, loyalty and defense, so a stat word can match either face
-    // (research note §7, q13).
+      .generatedAlwaysAs(costsOf(permanentWithCost)),
+    // Power, toughness and loyalty, so a stat word can match either face (research
+    // note §7, q13). Scryfall has no defense word, so there is no defense column.
     facePower: numeric("face_power").array().notNull().generatedAlwaysAs(faceStats("power")),
     faceToughness: numeric("face_toughness")
       .array()
       .notNull()
       .generatedAlwaysAs(faceStats("toughness")),
     faceLoyalty: numeric("face_loyalty").array().notNull().generatedAlwaysAs(faceStats("loyalty")),
-    faceDefense: numeric("face_defense").array().notNull().generatedAlwaysAs(faceStats("defense")),
     setCode: text("set_code")
       .notNull()
       .generatedAlwaysAs(sql`data->>'set'`),

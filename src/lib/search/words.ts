@@ -7,7 +7,8 @@
 // with `built`.
 import { readColours, readProducedMana } from "./colours";
 import { readDevotion, readManaCost } from "./mana";
-import { readManaValue, readStatValue } from "./stats";
+import { problemOf, type Read } from "./read";
+import { readManaValue, readStatValue, STAT_WORDS } from "./stats";
 import type { Comparison, Term } from "./reader";
 
 // What a search word tests: the printing, a copy a shop has (the fitting copy rule,
@@ -38,30 +39,19 @@ interface WordSpec extends ValueSpec {
   valueProblem?: (value: string, comparison: Comparison) => string | undefined;
 }
 
-const colourProblem = (value: string) => {
-  const read = readColours(value);
-  return read.ok ? undefined : read.problem;
-};
-const producedManaProblem = (value: string) => {
-  const read = readProducedMana(value);
-  return read.ok ? undefined : read.problem;
-};
-const manaCostProblem = (value: string) => {
-  const read = readManaCost(value);
-  return read.ok ? undefined : read.problem;
-};
-const devotionProblem = (value: string) => {
-  const read = readDevotion(value);
-  return read.ok ? undefined : read.problem;
-};
-const manaValueProblem = (value: string, comparison: Comparison) => {
-  const read = readManaValue(value, comparison);
-  return read.ok ? undefined : read.problem;
-};
-const statProblem = (value: string) => {
-  const read = readStatValue(value);
-  return read.ok ? undefined : read.problem;
-};
+// What's wrong with a value, by how a word reads its values.
+function valueProblemOf(
+  reader: (value: string, comparison: Comparison) => Read<unknown>,
+): WordSpec["valueProblem"] {
+  return (value, comparison) => problemOf(reader(value, comparison));
+}
+
+const statWords = Object.fromEntries(
+  Object.entries(STAT_WORDS).map(([stat, aliases]): [string, WordSpec] => [
+    stat,
+    { aliases: [...aliases], built: true, valueProblem: valueProblemOf(readStatValue) },
+  ]),
+);
 
 const NO_FIELD = "Scryfall's card data has no field for it";
 const ALL_LANGUAGES = "it needs Scryfall's card file in every language, which we don't load";
@@ -148,18 +138,18 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Plain words, quoted phrases and `!` exact names are name words too.
   name: { built: true, comparisons: [":"] },
   // Colours, mana and stats (#38, built in three parts: #55, #56 and #57)
-  c: { aliases: ["color", "colors"], built: true, valueProblem: colourProblem },
-  id: { aliases: ["identity"], built: true, valueProblem: colourProblem },
-  m: { aliases: ["mana"], built: true, valueProblem: manaCostProblem },
-  mv: { aliases: ["manavalue", "cmc"], built: true, valueProblem: manaValueProblem },
-  devotion: { built: true, valueProblem: devotionProblem },
-  produces: { built: true, valueProblem: producedManaProblem },
-  pow: { aliases: ["power"], built: true, valueProblem: statProblem },
-  tou: { aliases: ["toughness"], built: true, valueProblem: statProblem },
-  pt: { aliases: ["powtou"], built: true, valueProblem: statProblem },
-  loy: { aliases: ["loyalty"], built: true, valueProblem: statProblem },
-  // Not a Scryfall word (src/db/search/stats.ts).
-  def: { built: true, valueProblem: statProblem },
+  c: { aliases: ["color", "colors"], built: true, valueProblem: valueProblemOf(readColours) },
+  id: { aliases: ["identity"], built: true, valueProblem: valueProblemOf(readColours) },
+  m: { aliases: ["mana"], built: true, valueProblem: valueProblemOf(readManaCost) },
+  mv: {
+    aliases: ["manavalue", "cmc"],
+    built: true,
+    valueProblem: valueProblemOf(readManaValue),
+  },
+  devotion: { built: true, valueProblem: valueProblemOf(readDevotion) },
+  produces: { built: true, valueProblem: valueProblemOf(readProducedMana) },
+  // pow, tou, pt and loy
+  ...statWords,
   // Types and text
   t: { aliases: ["type"], ticket: 39 },
   o: { aliases: ["oracle"], ticket: 39 },

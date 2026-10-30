@@ -16,8 +16,10 @@ const tcgplayerId = z.int32().nullish();
 // A date Postgres can store: the ISO check alone lets year 0 through.
 const date = z.iso.date().refine((value) => !value.startsWith("0000-"), "year 0 doesn't exist");
 
-// A list of Scryfall's colour letters.
+// A list of Scryfall's colour letters, and of the mana a card makes: the colours and
+// C for colourless (the produced-mana lookup column has a bit for each).
 const colours = z.array(z.enum(["W", "U", "B", "R", "G"]));
+const producedMana = z.array(z.enum(["W", "U", "B", "R", "G", "C"]));
 
 // The stat lookup columns read these as text (decision 52), on the card and on its
 // first two faces.
@@ -25,17 +27,16 @@ const stats = {
   power: z.string().nullish(),
   toughness: z.string().nullish(),
   loyalty: z.string().nullish(),
-  defense: z.string().nullish(),
 };
 const statFields = Object.keys(stats) as (keyof typeof stats)[];
 
 // The mana cost lookup columns read a face's cost as braced symbols ({2}{R}), and a
 // card's as the same, its faces' costs joined by " // " (decision 52). Devotion reads
 // type lines as text.
-const faceManaCost = z.string().regex(/^(\{[^{}]+\})*$/, "not braced mana symbols");
+const faceManaCost = z.string().regex(/^(\{[^{}]+\})*$/, "not braced card symbols");
 const cardManaCost = z
   .string()
-  .regex(/^(\{[^{}]+\})*( \/\/ (\{[^{}]+\})*)*$/, "not braced mana symbols");
+  .regex(/^(\{[^{}]+\})*( \/\/ (\{[^{}]+\})*)*$/, "not braced card symbols");
 
 export const bulkListingShape = z.looseObject({
   type: z.literal("default_cards"),
@@ -68,13 +69,14 @@ export const printingShape = z
     // The content-warning lookup column reads it as true or false.
     content_warning: z.boolean().nullish(),
     // The colour lookup columns read these lists as colour letters (decision 52);
-    // a card without its own colours has them on each of its two faces instead.
-    colors: colours.nullish(),
+    // a card without its own colours has them on each of its two faces instead. The
+    // column takes the card's own whenever the field is there, so it may not be null.
+    colors: colours.optional(),
     color_identity: colours,
-    produced_mana: z.array(z.string()).nullish(),
+    produced_mana: producedMana.nullish(),
     // The mana value column reads it as a number; a reversible card has one on each
-    // side instead.
-    cmc: z.number().nullish(),
+    // side instead. As with colors, it may be left out but not null.
+    cmc: z.number().optional(),
     mana_cost: cardManaCost.nullish(),
     type_line: z.string().nullish(),
     ...stats,

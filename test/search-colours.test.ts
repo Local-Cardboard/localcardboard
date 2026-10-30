@@ -116,6 +116,19 @@ describe("c: (colour)", () => {
     expect(await names("c=m")).toEqual(multicolour);
   });
 
+  // Scryfall reads m as multicolour with every comparison: c>m and c>=m find the
+  // multicolour cards, as c=m does; c<m and c!=m the others; c<=m every card (c>m and
+  // c=m both found 4,691 cards, c<m and c!=m 29,391, and c<=m all 34,025; Oct 30, 2026).
+  it("takes every comparison with m", async () => {
+    const multicolour = await names("c:m");
+    const bolts = ["Emeritus of Conflict // Lightning Bolt", "Firebolt", "Lightning Bolt"];
+    expect(await names("c>m")).toEqual(multicolour);
+    expect(await names("c>=m")).toEqual(multicolour);
+    expect(await names("bolt c<m")).toEqual(bolts);
+    expect(await names("bolt c!=m")).toEqual(bolts);
+    expect(await names("bolt c<=m")).toEqual(["Boltwing Marauder", ...bolts]);
+  });
+
   it("takes a number of colours", async () => {
     const two = ["Abrupt Decay", "Boltwing Marauder", "Fire // Ice"];
     expect(await names("c=2")).toEqual(two);
@@ -226,5 +239,26 @@ describe("produces:", () => {
     expect(await names("produces:wu")).toEqual(["Adarkar Wastes", "Azorius Signet", INVASION]);
     expect(await names("produces:c")).toEqual(["Adarkar Wastes", ULVENWALD, "Wasteland", WESTVALE]);
     expect(await names("produces=c")).toEqual(["Wasteland", WESTVALE]);
+  });
+
+  // As on Scryfall: produces<=wu found 219 cards, each making white or blue mana, and
+  // produces!=wu every card but the 51 that make exactly those (Oct 30, 2026).
+  it("takes every comparison: > means more mana than these, < some of these and no other", async () => {
+    expect(await names("produces>=wu")).toEqual(["Adarkar Wastes", "Azorius Signet", INVASION]);
+    expect(await names("produces>wu")).toEqual(["Adarkar Wastes", INVASION]);
+    expect(await names("produces<=wuc")).toEqual([
+      "Adarkar Wastes",
+      "Azorius Signet",
+      "Wasteland",
+      WESTVALE,
+    ]);
+    expect(await names("produces<wuc")).toEqual(["Azorius Signet", "Wasteland", WESTVALE]);
+    expect(await names("produces:w produces!=wu")).toEqual(["Adarkar Wastes", INVASION]);
+  });
+
+  it("finds a card that makes no mana with != only", async () => {
+    const bolts = ["Emeritus of Conflict // Lightning Bolt", "Firebolt", "Lightning Bolt"];
+    expect(await names("bolt produces!=wu")).toEqual(["Boltwing Marauder", ...bolts]);
+    expect(await names("bolt produces<=wubrgc")).toEqual([]);
   });
 });

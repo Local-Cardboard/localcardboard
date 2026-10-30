@@ -128,14 +128,29 @@ describe("pow, tou and pt (power, toughness and their total)", () => {
   });
 });
 
-describe("loy and def (loyalty and defense)", () => {
-  it("take every comparison", async () => {
+describe("loy (loyalty)", () => {
+  it("takes every comparison", async () => {
     expect(await names("loy=3")).toEqual([NISSA_SEER]);
     expect(await names("loyalty>=0")).toEqual(["Nissa, Steward of Elements", NISSA_SEER]);
     expect(await names("loy<3")).toEqual(["Nissa, Steward of Elements"]);
-    expect(await names("def=3")).toEqual([INVASION]);
-    expect(await names("def>3")).toEqual([]);
-    expect(await names("def<loy")).toEqual([]);
+  });
+});
+
+describe("def", () => {
+  // Scryfall has no defense word: t:battle def=3 warns "Unknown keyword 'def'" and
+  // finds every battle (Oct 30, 2026).
+  it("is an unknown word, ignored with a warning", async () => {
+    for (const text of ["def=3", "def<loy", "defense>=5"]) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      const word = text.match(/^[a-z]+/)![0];
+      expect(result.warnings, text).toEqual([
+        { text, kind: "unknown", reason: `unknown search word "${word}"` },
+      ]);
+    }
   });
 });
 
@@ -145,13 +160,13 @@ describe("cards with two faces", () => {
     expect(await names('!"Westvale Abbey" pow=8')).toEqual([]);
     expect(await names('!"Ulvenwald Captive" pow=1')).toEqual([ULVENWALD]);
     expect(await names('!"Ulvenwald Captive" pow=4')).toEqual([ULVENWALD]);
-    expect(await names('!"Invasion of Zendikar" def=3 pow=4')).toEqual([INVASION]);
+    expect(await names('!"Invasion of Zendikar" pow=4')).toEqual([INVASION]);
   });
 
   it("are rejected by a negated stat word when any face matches", async () => {
     expect(await names('!"Westvale Abbey" -pow=9')).toEqual([]);
     expect(await names('!"Ulvenwald Captive" -tou>5')).toEqual([]);
-    expect(await names('!"Invasion of Zendikar" -def=3')).toEqual([]);
+    expect(await names('!"Invasion of Zendikar" -tou=4')).toEqual([]);
     expect(await names('!"Ulvenwald Captive" -pow>4')).toEqual([ULVENWALD]);
   });
 });
