@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import type { Finish } from "@/db/schema";
 import { processPrintingLine } from "@/lib/scryfall/printings";
+import { setShape } from "@/lib/scryfall/shapes";
 import type { TestDatabase } from "./db";
 import { testShop } from "./fixtures";
 import { syntheticId } from "./scryfall-fixtures";
@@ -42,6 +43,33 @@ export const manaLines: string[] = jsonLines("test/fixtures/search/mana.jsonl");
 // Gate; Phage the Untouchable), a short name without them (Edgar Markov's "Edgar"),
 // and names holding "." or "!" that ~ doesn't match (Black Waltz No. 3, Kaboom!).
 export const textLines: string[] = jsonLines("test/fixtures/search/text.jsonl");
+
+// 12 more real printings for the set, rarity, format and date words (#40, built in
+// five parts from #70), taken from the Default Cards file as our import stored it
+// (Oct 30, 2026), with their sets in setListLines:
+// - collector numbers with marks: Cloud Sprite at 75 and 75★ (10e), Pestilence Demon
+//   at 124 (roe) and 124★ (proe), Bloom Tender at 166 (ecl) and 166p (pecl), Plains at
+//   233a (zen), and Emeritus of Conflict // Lightning Bolt at 113p (psos);
+// - a block: Plains (zen), Jace, the Mind Sculptor (wwk) and Pestilence Demon (roe and
+//   proe), all in the Zendikar block (zen); 10e is in the Core Set block (lea);
+// - a set with a parent, siblings and children: ecl, whose children ecc, pecl, tecl and
+//   aecl are siblings, and ecc's own child tecc; printings in ecl, ecc (Sol Ring),
+//   pecl, tecl (Elk token) and tecc (Elemental token);
+// - each set type's own printing: core (10e), expansion (zen, wwk, roe, ecl), promo
+//   (proe, pecl, psos), commander (ecc) and token (tecl, tecc);
+// - rarities: common (Cloud Sprite, Plains, the tokens), uncommon (Sol Ring), rare
+//   (Pestilence Demon) and mythic (Jace, Bloom Tender, Emeritus);
+// - no EDHREC rank: Plains, a basic land, and the tokens;
+// - banned and restricted: Sol Ring is banned in Legacy and restricted in Vintage;
+// - release dates: printings from 2007 (10e) to 2026 (ecl, psos), and Pestilence
+//   Demon's proe printing, released Jul 30, 2010, while its set was released Apr 23.
+export const setsLines: string[] = jsonLines("test/fixtures/search/sets.jsonl");
+
+// 14 sets from Scryfall's set list as our import stored it (Oct 30, 2026): the 11 of
+// setsLines' printings, sos (psos' parent), and two with no printing here: pzen, the
+// Zendikar block's promos, and aecl, ecl's art series. Release dates differ from set
+// to set; ecl and its children share one.
+export const setListLines: string[] = jsonLines("test/fixtures/search/set-list.jsonl");
 
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
@@ -88,6 +116,17 @@ export async function loadPrintings(database: TestDatabase, lines: string[]): Pr
     sql`INSERT INTO card_keyword (keyword)
       SELECT DISTINCT jsonb_array_elements_text(data->'keywords') FROM card_printing
       ON CONFLICT DO NOTHING`,
+  );
+}
+
+// Loads sets the way the Scryfall import keeps them: each must pass its shape check.
+export async function loadSets(database: TestDatabase, lines: string[]): Promise<void> {
+  const kept = lines.map((line) => JSON.stringify(setShape.parse(JSON.parse(line))));
+  await database.rows(
+    sql`INSERT INTO card_set (data) VALUES ${sql.join(
+      kept.map((json) => sql`(${json}::text::jsonb)`),
+      sql`, `,
+    )}`,
   );
 }
 
