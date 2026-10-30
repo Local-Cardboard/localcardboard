@@ -60,6 +60,15 @@ describe("t: patterns", () => {
     expect(await names("t:/\\yspy\\y/")).toEqual(["Agents of HYDRA"]);
   });
 
+  // Type lines hold no symbols, so these only show PostgreSQL takes each expansion.
+  it("takes Scryfall's shorthands", async () => {
+    for (const shorthand of ["sm", "sc", "ss", "smr", "smh", "smp", "spt", "spp", "smm"]) {
+      const result = await find(`t:/\\${shorthand}/ or t:lizard`);
+      expect(result.warnings, shorthand).toEqual([]);
+      expect(result.cards.map((card) => card.name)).toEqual(["Sprouting Thrinax"]);
+    }
+  });
+
   it("rejects a card when negated if any face matches", async () => {
     expect(await names('!"Westvale Abbey" -t:/creature/')).toEqual([]);
     expect(await names('!"Westvale Abbey" -t:/instant/')).toEqual([WESTVALE]);
