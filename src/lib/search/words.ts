@@ -151,11 +151,12 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // pow, tou, pt and loy
   ...statWords,
   // Types and text (#39, built in parts: #63 to #68). Scryfall gives t=pest the same 8
-  // cards as t:pest, and nothing sensible for the other comparisons (Oct 30, 2026).
+  // cards as t:pest, and nothing sensible for the other comparisons (Oct 30, 2026); so
+  // too o=, fo= and kw=.
   t: { aliases: ["type"], built: true, comparisons: [":", "="] },
-  o: { aliases: ["oracle"], ticket: 64 },
-  fo: { aliases: ["fulloracle"], ticket: 64 },
-  kw: { aliases: ["keyword"], ticket: 64 },
+  o: { aliases: ["oracle"], built: true, comparisons: [":", "="] },
+  fo: { aliases: ["fulloracle"], built: true, comparisons: [":", "="] },
+  kw: { aliases: ["keyword"], built: true, comparisons: [":", "="] },
   ft: { aliases: ["flavor"], ticket: 66 },
   // Sets, rarity, formats and dates
   s: { aliases: ["e", "set", "edition"], ticket: 40 },
@@ -300,6 +301,11 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   }
   // Patterns in names and type lines (ticket: 67).
   if ((word === "name" || word === "t") && term.form === "regex") return NOT_BUILT;
+  // Patterns in rules text (ticket: 68).
+  if ((word === "o" || word === "fo") && term.form === "regex") return NOT_BUILT;
+  // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
+  if (word === "kw" && term.form === "regex")
+    return { kind: "unknown", reason: "kw: takes no pattern" };
   if (spec.valueProblem) {
     const problem =
       term.form === "regex" ? "takes no pattern" : spec.valueProblem(value, comparison);

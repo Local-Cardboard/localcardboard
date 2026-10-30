@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { foldName } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 
@@ -15,6 +16,26 @@ import type { Term } from "@/lib/search/reader";
 // "—", so nothing is folded.
 export function typeCondition(term: Term): SQL {
   return sql`${cardPrinting.typeLine} ILIKE ${`%${likeEscaped(term.value)}%`}`;
+}
+
+// `o:` and `fo:` match a word or quoted phrase inside one face's rules text, whatever
+// its capitals, punctuation and accents as written (Scryfall: o:"flying haste" finds
+// nothing, o:khârn finds Khârn the Betrayer and o:kharn nothing; Oct 30, 2026). A run
+// of spaces counts as one, as on Scryfall (o:"draw  a card" finds what o:"draw a card"
+// does). `o:` reads the text without reminder text, `fo:` with it.
+export function rulesTextCondition(term: Term): SQL {
+  const faces = term.word === "fo" ? cardPrinting.faceFullOracleText : cardPrinting.faceOracleText;
+  const pattern = `%${likeEscaped(term.value.replace(/\s+/g, " "))}%`;
+  return sql`EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE face.text ILIKE ${pattern})`;
+}
+
+// `kw:` matches a whole keyword ability, ignoring capitals, accents, spaces and
+// marks, as the folded keywords column holds them (Scryfall: kw:firststrike finds
+// First strike, kw:first nothing). Scryfall ignores a keyword it doesn't know, with
+// a warning (kw:fly); here it matches nothing, as only the database knows them.
+export function keywordCondition(term: Term): SQL {
+  const folded = foldName(sql`${term.value}::text`);
+  return sql`(${folded} <> '' AND ${cardPrinting.foldedKeywords} LIKE '%|' || ${folded} || '|%')`;
 }
 
 // Text matched as written, with LIKE's own marks (% and _) taken literally, as

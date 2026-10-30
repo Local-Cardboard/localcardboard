@@ -10,7 +10,7 @@ import { devotionCondition } from "./devotion";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
 import { manaValueCondition, statCondition } from "./stats";
-import { typeCondition } from "./text";
+import { keywordCondition, rulesTextCondition, typeCondition } from "./text";
 import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
@@ -174,6 +174,8 @@ function termCondition(term: Term): SQL {
   if (term.word === "mv") return manaValueCondition(term);
   if (isStat(term.word)) return statCondition(term.word, term);
   if (term.word === "t") return typeCondition(term);
+  if (term.word === "o" || term.word === "fo") return rulesTextCondition(term);
+  if (term.word === "kw") return keywordCondition(term);
   // Search leaves out every printing with a content warning, so nothing is left for
   // is:contentwarning to match (decision 49).
   if (term.word === "is" && term.value.toLowerCase() === "contentwarning") return sql`false`;

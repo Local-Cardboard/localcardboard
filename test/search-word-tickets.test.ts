@@ -65,8 +65,9 @@ describe("each unbuilt search word names its ticket", () => {
         const comparison = searchWords[entry]?.comparisons?.[0] ?? ":";
         return `${entry}${comparison}x`;
       });
-    // Patterns in names and type lines (#67).
-    for (const text of [...unbuilt, "name:/bolt/", "t:/land.*creature/"]) {
+    // Patterns in names and type lines (#67), and in rules text (#68).
+    const patterns = ["name:/bolt/", "t:/land.*creature/", "o:/draw/", "fo:/draw/"];
+    for (const text of [...unbuilt, ...patterns]) {
       const reading = readSearch(text);
       if (!reading.ok || reading.root?.type !== "term") throw new Error(text);
       expect(reading.root.treatment, text).toEqual({ kind: "not-built", reason: "not built yet" });

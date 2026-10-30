@@ -101,3 +101,149 @@ describe("t: (type line)", () => {
     }
   });
 });
+
+const RAVAGER = "Arcbound Ravager";
+const BLOODCASTER = "Voldaren Bloodcaster // Bloodbat Summoner";
+const FIRE_ICE = "Fire // Ice";
+
+describe("o: (rules text)", () => {
+  it("matches a word in the rules text, whatever its capitals, inside longer words too", async () => {
+    // Voldaren Bloodcaster says "Sacrifice this token" only in reminder text.
+    expect(await names("o:sacrifice")).toEqual([RAVAGER, "Wasteland", WESTVALE]);
+    expect(await names("oracle:SACRIFICE")).toEqual(await names("o:sacrifice"));
+    expect(await names("o:sacrific")).toEqual(await names("o:sacrifice"));
+    expect(await names("o=sacrifice")).toEqual(await names("o:sacrifice"));
+  });
+
+  it("takes a quoted phrase, punctuation and symbols as written", async () => {
+    expect(await names('o:"draw a card."')).toEqual(["A Good Day to Die", FIRE_ICE]);
+    expect(await names('o:"{T}: add {c}."')).toEqual(["Adarkar Wastes", "Wasteland", WESTVALE]);
+    // Scryfall: o:"flying haste" finds nothing, o:"flying, haste" 104 cards (Oct 30, 2026).
+    expect(await names('o:"flying lifelink"')).toEqual([]);
+    expect(await names('o:"flying, lifelink"')).toEqual([WESTVALE]);
+    // Accents are kept: Scryfall finds Khârn the Betrayer with o:khârn, not o:kharn.
+    expect(await names("o:lim-dul")).toEqual([]);
+  });
+
+  it("takes a run of spaces in a phrase as one, as Scryfall does", async () => {
+    expect(await names('o:"draw  a   card."')).toEqual(await names('o:"draw a card."'));
+  });
+
+  it("leaves reminder text out", async () => {
+    // Arcbound Ravager: "Modular 1 (This creature enters with a +1/+1 counter on it. …)"
+    expect(await names('o:"modular 1"')).toEqual([RAVAGER]);
+    expect(await names('o:"enters with a"')).toEqual([]);
+    expect(await names('o:"modular 1 ("')).toEqual([]);
+    // Firebolt: "Flashback {4}{R} (You may cast this card from your graveyard …)"
+    expect(await names("o:graveyard")).toEqual([]);
+    // The space before the reminder goes with it (Scryfall: Lightning Runner matches
+    // o:"{e}{e}, then you may pay", Oct 30, 2026).
+    expect(await names('o:"Modular 1."')).toEqual([]);
+  });
+
+  it("searches each face on its own", async () => {
+    // Fire's text ends "two targets." and Ice's starts "Tap target permanent."
+    expect(await names('o:"two targets."')).toEqual([FIRE_ICE]);
+    expect(await names('o:"tap target"')).toEqual([FIRE_ICE]);
+    expect(await names('o:"targets. tap"')).toEqual([]);
+    expect(await names('o:"targets.\ntap"')).toEqual([]);
+    expect(await names('o:"targets. // tap"')).toEqual([]);
+    // A word on the back face alone matches the card.
+    expect(await names('o:"bat creature"')).toEqual([BLOODCASTER]);
+  });
+
+  it("rejects a card when negated if any face matches", async () => {
+    expect(await names('!"Fire // Ice" -o:draw')).toEqual([]);
+    expect(await names('!"Fire // Ice" -o:fire')).toEqual([]);
+    expect(await names('!"Fire // Ice" -o:flying')).toEqual([FIRE_ICE]);
+  });
+
+  it("takes ~ as written, until #65", async () => {
+    expect(await names('o:"~ enters tapped"')).toEqual([]);
+  });
+
+  it("takes % and _ as written", async () => {
+    expect(await names("o:%")).toEqual([]);
+    expect(await names("o:_raw")).toEqual([]);
+  });
+});
+
+describe("fo: (rules text with reminder text)", () => {
+  it("matches the rules text with its reminder text", async () => {
+    expect(await names('fo:"enters with a"')).toEqual([RAVAGER]);
+    expect(await names('fulloracle:"modular 1 ("')).toEqual([RAVAGER]);
+    expect(await names("fo:graveyard")).toEqual(["Firebolt"]);
+    expect(await names('fo:"draw a card."')).toEqual(["A Good Day to Die", FIRE_ICE, BLOODCASTER]);
+    expect(await names("fo=graveyard")).toEqual(["Firebolt"]);
+  });
+
+  it("matches what o: does outside reminder text", async () => {
+    expect(await names("fo:sacrifice")).toEqual([RAVAGER, BLOODCASTER, "Wasteland", WESTVALE]);
+    expect(await names('fo:"flying, lifelink"')).toEqual([WESTVALE]);
+  });
+
+  it("searches each face on its own, and rejects a card when negated if any face matches", async () => {
+    expect(await names('fo:"targets. tap"')).toEqual([]);
+    expect(await names('!"Voldaren Bloodcaster" -fo:"sacrifice this token"')).toEqual([]);
+    expect(await names('!"Voldaren Bloodcaster" -o:"sacrifice this token"')).toEqual([BLOODCASTER]);
+  });
+});
+
+describe("kw: (keyword abilities)", () => {
+  it("matches a keyword the card has, whatever its capitals", async () => {
+    expect(await names("kw:flying")).toEqual(["Boltwing Marauder", BLOODCASTER, WESTVALE]);
+    expect(await names("keyword:FLYING")).toEqual(await names("kw:flying"));
+    expect(await names("kw=flying")).toEqual(await names("kw:flying"));
+    // Arcbound Ravager's Modular is in its keywords, though only reminder text explains it.
+    expect(await names("kw:modular")).toEqual([RAVAGER]);
+  });
+
+  it("matches the whole keyword, not part of it", async () => {
+    expect(await names("kw:flash")).toEqual(["Agent Venom"]);
+    expect(await names("kw:flashback")).toEqual(["Firebolt"]);
+    expect(await names('kw:"modular 1"')).toEqual([]);
+    expect(await names("kw:first")).toEqual([]);
+  });
+
+  it("ignores spaces, hyphens and other marks in a keyword, as Scryfall does", async () => {
+    // Scryfall gives kw:firststrike, kw:first_strike and kw:"first-strike" the same 398
+    // cards as kw:"first strike" (Oct 30, 2026).
+    const firstStrike = ["Edgar Markov", "Emeritus of Conflict // Lightning Bolt"];
+    expect(await names('kw:"first strike"')).toEqual(firstStrike);
+    for (const spelling of ["kw:firststrike", "kw:first_strike", 'kw:"First-Strike"']) {
+      expect(await names(spelling), spelling).toEqual(firstStrike);
+    }
+    expect(await names('kw:"!"')).toEqual([]);
+  });
+
+  it("matches a keyword from either face, and rejects the card when negated", async () => {
+    expect(await names('!"Westvale Abbey" kw:lifelink')).toEqual([WESTVALE]);
+    expect(await names('!"Westvale Abbey" -kw:lifelink')).toEqual([]);
+    expect(await names("bolt -kw:flying")).toEqual([
+      "Emeritus of Conflict // Lightning Bolt",
+      "Firebolt",
+      "Lightning Bolt",
+    ]);
+  });
+});
+
+describe("rules text and keyword words", () => {
+  it("ignores what they can't search, with a warning, and search the rest", async () => {
+    for (const [text, kind, reason] of [
+      ["o>flying", "unknown", 'o: takes only ":", "="'],
+      ["fo!=flying", "unknown", 'fo: takes only ":", "="'],
+      ["kw<flying", "unknown", 'kw: takes only ":", "="'],
+      ["o:/flying/", "not-built", "not built yet"],
+      ["fulloracle:/flying/", "not-built", "not built yet"],
+      // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
+      ["kw:/fly/", "unknown", "kw: takes no pattern"],
+    ]) {
+      const result = await find(`${text} t:lizard`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Sprouting Thrinax"]);
+      expect(result.warnings, text).toEqual([{ text, kind, reason }]);
+    }
+  });
+});
