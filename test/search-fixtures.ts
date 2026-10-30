@@ -71,6 +71,18 @@ export const setsLines: string[] = jsonLines("test/fixtures/search/sets.jsonl");
 // to set; ecl and its children share one.
 export const setListLines: string[] = jsonLines("test/fixtures/search/set-list.jsonl");
 
+// 9 more real printings for the words on who drew a printing and how it looks (#41,
+// built in parts from #78), taken from the Default Cards file as our import stored it
+// (Oct 30, 2026): different artists on two faces (Ojer Kaslem, Deepest Growth //
+// Temple of Cultivation, lci 318: Clint Lockwood & Eddie Mendoza), one artist on both
+// (Delver of Secrets, isd 51: Nils Hamm), two artists on one face (Anger, sld 2375:
+// Yuko Shimizu & Scott Okumura) and on a split card (Illusion // Reality, apc 129: John
+// Avon & David Martin), one artist named with an "&" (Mountain, woe 265: Hari &
+// Deepti), an accent (Abattoir Ghoul, isd 85: Volkan Baǵa), a hyphen and an age
+// (Craterhoof Behemoth, sld 375: Lars Grant-West, age 52), John Avon alone (Island, unh
+// 137), and no artist at all (Dungeon of the Mad Mage, oafr 20).
+export const lookLines: string[] = jsonLines("test/fixtures/search/look.jsonl");
+
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
 }

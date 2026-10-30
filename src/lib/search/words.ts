@@ -125,9 +125,9 @@ const setTypes = listed(
 // Scryfall's rarities, each also by its letter (r:m is r:mythic; Oct 30, 2026).
 const rarities = listed("common/c uncommon/u rare/r special/s mythic/m bonus/b", { built: true });
 
-// Scryfall ignores `edhrec:abc`, and takes a decimal (`edhrec<1.5` finds Sol Ring; Oct
-// 30, 2026).
-function edhrecRankProblem(value: string): string | undefined {
+// Scryfall ignores `edhrec:abc` and `artists:abc`, and takes a decimal (`edhrec<1.5`
+// finds Sol Ring; Oct 30, 2026).
+function numberProblem(value: string): string | undefined {
   return NUMBER.test(value) ? undefined : `"${value}" isn't a number`;
 }
 
@@ -253,7 +253,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     aliases: ["edhrecrank"],
     built: true,
     comparesNumbers: true,
-    valueProblem: edhrecRankProblem,
+    valueProblem: numberProblem,
   },
 
   // Formats and games (#73): Scryfall finds nothing for these with any other
@@ -267,9 +267,11 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   year: { built: true, comparesNumbers: true },
   date: { built: true, valueProblem: dateProblem },
 
-  // Artist and the printing's look
-  a: { aliases: ["artist"], ticket: 41 },
-  artists: { ticket: 41 },
+  // Who drew a printing and how it looks (#41, built in three parts from #78). Artists
+  // (#78): Scryfall finds nothing for a with any other comparison (a>avon; Oct 30,
+  // 2026), and ignores artists:abc.
+  a: { aliases: ["artist"], built: true, comparisons: [":", "="] },
+  artists: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   wm: { aliases: ["watermark"], ticket: 41 },
   border: { ticket: 41 },
   frame: { ticket: 41 },

@@ -15,6 +15,7 @@ import { isPlusSignedNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
 import { colourCondition } from "./colours";
 import { dateWords } from "./dates";
+import { lookWords } from "./look";
 import { devotionCondition } from "./devotion";
 import { formatWords } from "./formats";
 import { manaCondition } from "./mana";
@@ -253,6 +254,7 @@ const WORD_GROUPS: WordGroup[] = [
   rarityWords, // Rarity and EDHREC rank (#72)
   formatWords, // Formats and games (#73)
   dateWords, // Dates (#74)
+  lookWords, // Who drew a printing and how it looks: artists (#78)
 ];
 
 const groupConditions: WordGroup["conditions"] = Object.assign(
