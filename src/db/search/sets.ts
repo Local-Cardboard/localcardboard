@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
+import { readDate } from "@/lib/search/dates";
 import { operator } from "./compare";
 
 // The set, rarity, format and date words (#40, built in five parts: #70 to #74), as
@@ -29,6 +30,7 @@ const SET_WORD_CONDITIONS: Record<string, (term: Term) => SQL> = {
 
   // Dates (#74)
   year: yearCondition,
+  date: dateCondition,
 };
 
 // ---- Sets, collector numbers, set types and oracle IDs (#70) ----
@@ -85,4 +87,32 @@ function oracleIdCondition(term: Term): SQL {
 function yearCondition(term: Term): SQL {
   if (!/^\d+$/.test(term.value)) return sql`false`;
   return sql`extract(year from ${cardPrinting.releasedAt}) ${operator(term.comparison)} ${term.value}::numeric`;
+}
+
+// `date>=2021-04-23` compares the printing's release date. A year or a year and month
+// is that whole stretch of time, as on Scryfall: `date=2021` is any day in 2021,
+// `date<2021` before it began and `date>2021` after it ended (Oct 30, 2026).
+function dateCondition(term: Term): SQL {
+  const period = readDate(term.value);
+  if (period === undefined || period === "invalid") return sql`false`;
+  return periodCondition(sql`${period.first}::date`, sql`${period.last}::date`, term);
+}
+
+function periodCondition(first: SQL, last: SQL, term: Term): SQL {
+  const released = cardPrinting.releasedAt;
+  switch (term.comparison) {
+    case ":":
+    case "=":
+      return sql`${released} BETWEEN ${first} AND ${last}`;
+    case "!=":
+      return sql`NOT (${released} BETWEEN ${first} AND ${last})`;
+    case "<":
+      return sql`${released} < ${first}`;
+    case "<=":
+      return sql`${released} <= ${last}`;
+    case ">":
+      return sql`${released} > ${last}`;
+    case ">=":
+      return sql`${released} >= ${first}`;
+  }
 }

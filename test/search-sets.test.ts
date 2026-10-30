@@ -237,3 +237,42 @@ describe("year", () => {
     await expectIgnored("year:/2010/", "year: takes no pattern");
   });
 });
+
+describe("date", () => {
+  it("compares the printing's release date with a date, with every comparison", async () => {
+    expect(await printings("date:2010-04-23")).toEqual(["Pestilence Demon roe 124"]);
+    expect(await printings('date="2010-07-30"')).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await names("date<2009-10-02")).toEqual(["Cloud Sprite"]);
+    expect(await names("date<=2009-10-02")).toEqual(["Cloud Sprite", "Plains"]);
+    expect(await names("date>2010-04-23 date<2026-01-01")).toEqual(["Pestilence Demon"]);
+    expect(await names("date>=2026-04-24")).toEqual([EMERITUS]);
+    expect(await names("date!=2026-01-23 date>2009-10-02")).toEqual([
+      EMERITUS,
+      "Jace, the Mind Sculptor",
+      "Pestilence Demon",
+    ]);
+  });
+
+  it("takes a year, or a year and month, as that whole stretch of time", async () => {
+    // Scryfall: of the Pests, `date=2021` and `date=2021-04` find Blex (Apr 23, 2021),
+    // `date<2021` and `date<2021-04` don't, `date<=2021` and `date<=2021-04` do, and
+    // `date>2021` and `date!=2021` find the 7 Pests printed only in other years (Oct 30,
+    // 2026).
+    expect(await names("date=2010")).toEqual(["Jace, the Mind Sculptor", "Pestilence Demon"]);
+    expect(await names("date<2010")).toEqual(["Cloud Sprite", "Plains"]);
+    expect(await names("date<=2009")).toEqual(["Cloud Sprite", "Plains"]);
+    expect(await names("date>2009 date<2026")).toEqual([
+      "Jace, the Mind Sculptor",
+      "Pestilence Demon",
+    ]);
+    expect(await names("date>=2010 date<2026")).toEqual([
+      "Jace, the Mind Sculptor",
+      "Pestilence Demon",
+    ]);
+    expect(await printings("date:2010-04")).toEqual(["Pestilence Demon roe 124"]);
+    expect(await printings("date>2010-04 date<2026")).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await names("date<=2010-02 date>2009-10")).toEqual(["Jace, the Mind Sculptor"]);
+    expect(await names("date>=2010-02 date<2010-04")).toEqual(["Jace, the Mind Sculptor"]);
+    expect(await names("date!=2026 date!=2010")).toEqual(["Cloud Sprite", "Plains"]);
+  });
+});
