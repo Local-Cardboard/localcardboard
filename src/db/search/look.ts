@@ -11,6 +11,9 @@ export const lookWords: WordGroup = {
   conditions: {
     a: artistCondition,
     artists: artistCountCondition,
+    wm: watermarkCondition,
+    border: borderCondition,
+    stamp: stampCondition,
   },
 };
 
@@ -28,4 +31,26 @@ function artistCondition(term: Term): SQL {
 // different ones on two faces, count 2; one on both faces 1 (Oct 30, 2026).
 function artistCountCondition(term: Term): SQL {
   return sql`${cardPrinting.artistCount} ${operator(term.comparison)} ${term.value}::numeric`;
+}
+
+// `wm:orzhov` matches a whole watermark, whatever its capitals, on the card or any of
+// its faces: Scryfall's wm:orz finds nothing, and !"Crime // Punishment" wm:golgari
+// finds the printing with golgari on its back face. An unknown one finds nothing, with
+// no warning (Oct 30, 2026).
+function watermarkCondition(term: Term): SQL {
+  return sql`${cardPrinting.watermarks} @> ARRAY[lower(${term.value})]::text[]`;
+}
+
+// `border:black` matches the printing's border colour, whatever its capitals. An
+// unknown colour, or part of one, finds nothing, with no warning: Scryfall's
+// border:pink and border:bl (Oct 30, 2026).
+function borderCondition(term: Term): SQL {
+  return sql`${cardPrinting.borderColor} = lower(${term.value})`;
+}
+
+// `stamp:oval` matches the printing's security stamp, which the words module has
+// already checked is one Scryfall knows. A printing with none matches no stamp, so
+// -stamp:oval finds it, as Scryfall's t:pest -stamp:oval does (Oct 30, 2026).
+function stampCondition(term: Term): SQL {
+  return sql`coalesce(${cardPrinting.securityStamp} = lower(${term.value}), false)`;
 }

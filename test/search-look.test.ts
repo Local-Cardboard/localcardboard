@@ -45,17 +45,31 @@ async function expectIgnored(text: string, reason: string) {
 const OJER = "Ojer Kaslem, Deepest Growth // Temple of Cultivation";
 const DELVER = "Delver of Secrets // Insectile Aberration";
 const ILLUSION = "Illusion // Reality";
+const CRIME = "Crime // Punishment";
+const NIGHTMARE_MOON = "Nightmare Moon // Princess Luna";
+const SWORD = "Sword of Dungeons & Dragons";
 const EVERY_CARD = [
+  "Aatchik, Emerald Radian",
+  "Abaddon the Despoiler",
   "Abattoir Ghoul",
+  "Abbey Gargoyles",
+  "Absolver Thrull",
+  "Angelic Harold",
   "Anger",
+  "Basri Ket",
   "Craterhoof Behemoth",
+  CRIME,
   DELVER,
   "Dungeon of the Mad Mage",
   ILLUSION,
   "Island",
+  "Lhurgoyf",
   "Mountain",
+  NIGHTMARE_MOON,
   OJER,
+  SWORD,
 ];
+const others = (...left: string[]) => EVERY_CARD.filter((name) => !left.includes(name));
 
 describe("a (artist)", () => {
   it("matches inside the artist, ignoring capitals, accents, spaces and punctuation", async () => {
@@ -91,7 +105,6 @@ describe("a (artist)", () => {
     // Scryfall: !"Ojer Kaslem, Deepest Growth" -a:mendoza leaves out the printings by
     // Lockwood & Mendoza, and !Anger s:sld cn:2375 -a:okumura finds nothing (Oct 30,
     // 2026).
-    const others = (...left: string[]) => EVERY_CARD.filter((name) => !left.includes(name));
     expect(await names('-a:"john avon"')).toEqual(others(ILLUSION, "Island"));
     expect(await names("-a:mendoza")).toEqual(others(OJER));
     expect(await names("-a:okumura")).toEqual(others("Anger"));
@@ -127,13 +140,7 @@ describe("artists", () => {
     expect(await names("artists>2")).toEqual([]);
     expect(await names("artists=0")).toEqual(["Dungeon of the Mad Mage"]);
     expect(await names("artists<1")).toEqual(["Dungeon of the Mad Mage"]);
-    expect(await names("artists=1")).toEqual([
-      "Abattoir Ghoul",
-      "Craterhoof Behemoth",
-      DELVER,
-      "Island",
-      "Mountain",
-    ]);
+    expect(await names("artists=1")).toEqual(others(...TWO, "Dungeon of the Mad Mage"));
     expect(await names("artists!=1")).toEqual(["Anger", "Dungeon of the Mad Mage", ILLUSION, OJER]);
     expect(await names("artists<=1 artists>0")).toEqual(await names("artists=1"));
     expect(await names("-artists>1")).toEqual(await names("artists<=1"));
@@ -145,5 +152,141 @@ describe("artists", () => {
     await expectIgnored("artists:abc", 'artists: "abc" isn\'t a number');
     await expectIgnored("artists=+1", 'artists: "+1" has a plus sign');
     await expectIgnored("artists:/1/", "artists: takes no pattern");
+  });
+});
+
+describe("wm (watermark)", () => {
+  it("takes a whole watermark name, whatever its capitals", async () => {
+    // Scryfall: wm:orzhov, wm:ORZHOV, watermark:orzhov and wm="orzhov" give the same
+    // 186 printings; wm:orz finds nothing; wm:"d&d" finds Sword of Dungeons & Dragons
+    // (h17), and wm:dd nothing (Oct 30, 2026).
+    for (const text of ["wm:orzhov", "wm:ORZHOV", "watermark:orzhov", 'wm="orzhov"']) {
+      expect(await names(text), text).toEqual(["Absolver Thrull", CRIME]);
+    }
+    expect(await names("wm:orz")).toEqual([]);
+    expect(await names('wm:"d&d"')).toEqual([SWORD]);
+    expect(await names("wm:dd")).toEqual([]);
+    expect(await names("wm:set")).toEqual(["Angelic Harold"]);
+  });
+
+  it("matches a watermark on either face", async () => {
+    // Scryfall: !"Crime // Punishment" wm:golgari finds dis 150, whose faces carry
+    // orzhov and golgari (Oct 30, 2026).
+    expect(await names("wm:golgari")).toEqual([CRIME]);
+    expect(await names("wm:cutiemark")).toEqual([NIGHTMARE_MOON]);
+  });
+
+  it("rejects a printing with the watermark on any face when negated", async () => {
+    // Scryfall: !"Crime // Punishment" -wm:golgari leaves out dis 150 (Oct 30, 2026).
+    expect(await names("-wm:golgari")).toEqual(others(CRIME));
+    expect(await names("-wm:orzhov")).toEqual(others("Absolver Thrull", CRIME));
+  });
+
+  it("finds nothing for an unknown watermark, with no warning", async () => {
+    // Scryfall: t:pest wm:nothing finds nothing, with no warning (Oct 30, 2026).
+    const result = await find("wm:nothing");
+    expect(result.cards).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("ignores a pattern, and any comparison but : and =", async () => {
+    // Scryfall: t:pest wm:/orz/ gives the Pests and "Unknown regular expression keyword
+    // “wm”"; t:pest or wm!=orzhov gives the Pests alone (Oct 30, 2026).
+    await expectIgnored("wm:/orz/", "wm: takes no pattern");
+    await expectIgnored("wm!=orzhov", 'wm: takes only ":", "="');
+    await expectIgnored("wm>orzhov", 'wm: takes only ":", "="');
+  });
+});
+
+describe("border", () => {
+  const NOT_BLACK = [
+    "Aatchik, Emerald Radian",
+    "Abbey Gargoyles",
+    "Anger",
+    "Lhurgoyf",
+    NIGHTMARE_MOON,
+    SWORD,
+  ];
+
+  it("takes each border colour, whatever its capitals", async () => {
+    // Scryfall: border:black, border:BLACK, border=black and border:"black" give the
+    // same 96,516 printings; border:white, silver, borderless and yellow find theirs,
+    // and border:gold the gold-bordered extras (Oct 30, 2026).
+    for (const text of ["border:black", "border:BLACK", "border=black", 'border:"black"']) {
+      expect(await names(text), text).toEqual(others(...NOT_BLACK));
+    }
+    expect(await names("border:white")).toEqual(["Abbey Gargoyles"]);
+    expect(await names("border:silver")).toEqual([NIGHTMARE_MOON, SWORD]);
+    expect(await names("border:borderless")).toEqual(["Anger"]);
+    expect(await names("border:gold")).toEqual(["Lhurgoyf"]);
+    expect(await names("border:yellow")).toEqual(["Aatchik, Emerald Radian"]);
+  });
+
+  it("leaves out the printings with that border when negated", async () => {
+    // Scryfall: t:pest -border:black gives the 2 Pest printings with another border
+    // (Oct 30, 2026).
+    expect(await names("-border:black")).toEqual(NOT_BLACK);
+    expect(await names("-border:silver")).toEqual(others(NIGHTMARE_MOON, SWORD));
+  });
+
+  it("finds nothing for an unknown border, or part of one, with no warning", async () => {
+    // Scryfall: t:pest border:pink and border:bl find nothing, with no warning (Oct 30,
+    // 2026).
+    for (const text of ["border:pink", "border:bl"]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
+  it("ignores a pattern, and any comparison but : and =", async () => {
+    // Scryfall: t:pest border:/black/ gives the Pests and "Unknown regular expression
+    // keyword “border”"; t:pest or border!=black gives the Pests alone (Oct 30, 2026).
+    await expectIgnored("border:/black/", "border: takes no pattern");
+    await expectIgnored("border!=black", 'border: takes only ":", "="');
+    await expectIgnored("border>black", 'border: takes only ":", "="');
+  });
+});
+
+describe("stamp", () => {
+  const OVAL = ["Aatchik, Emerald Radian", "Anger", "Craterhoof Behemoth", OJER, SWORD];
+
+  it("takes each security stamp, whatever its capitals", async () => {
+    // Scryfall: stamp:oval, stamp:OVAL and stamp=oval give the same 36,046 printings;
+    // stamp:triangle, acorn, circle and heart find theirs (Oct 30, 2026).
+    for (const text of ["stamp:oval", "stamp:OVAL", "stamp=oval"]) {
+      expect(await names(text), text).toEqual(OVAL);
+    }
+    expect(await names("stamp:triangle")).toEqual(["Abaddon the Despoiler"]);
+    expect(await names("stamp:acorn")).toEqual(["Angelic Harold"]);
+    expect(await names("stamp:circle")).toEqual(["Basri Ket"]);
+    expect(await names("stamp:heart")).toEqual([NIGHTMARE_MOON]);
+  });
+
+  it("finds nothing for the Arena stamp, which only digital printings carry", async () => {
+    // Scryfall: stamp:arena gives 560 printings, and stamp:arena -is:digital none (Oct
+    // 30, 2026); we keep no digital-only printings (decision 31).
+    const result = await find("stamp:arena");
+    expect(result.cards).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("finds the printings with another stamp or none when negated", async () => {
+    // Scryfall: t:pest -stamp:oval gives the 8 Pest printings with another stamp or
+    // none (Oct 30, 2026).
+    expect(await names("-stamp:oval")).toEqual(others(...OVAL));
+    expect(await names("-stamp:heart")).toEqual(others(NIGHTMARE_MOON));
+  });
+
+  it("ignores an unknown stamp, part of one, a pattern, and any comparison but : and =", async () => {
+    // Scryfall: t:pest stamp:star, -stamp:star and stamp:ov give the Pests and "Unknown
+    // security stamp"; stamp:/oval/ "Unknown regular expression keyword “stamp”"; t:pest
+    // or stamp!=oval gives the Pests alone (Oct 30, 2026).
+    await expectIgnored("stamp:star", 'unknown value "star" for stamp:');
+    await expectIgnored("-stamp:star", 'unknown value "star" for stamp:');
+    await expectIgnored("stamp:ov", 'unknown value "ov" for stamp:');
+    await expectIgnored("stamp:/oval/", "stamp: takes no pattern");
+    await expectIgnored("stamp!=oval", 'stamp: takes only ":", "="');
+    await expectIgnored("stamp>oval", 'stamp: takes only ":", "="');
   });
 });

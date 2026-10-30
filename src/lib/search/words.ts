@@ -149,6 +149,12 @@ const formats = listed(
 // and game:sega, which Scryfall knows, find nothing.
 const games = listed("paper arena mtgo astral sega", { built: true });
 
+// Scryfall's security stamps, as its card data names them (research note §2): it
+// ignores any other, with "Unknown security stamp “star”" (Oct 30, 2026). Only digital
+// printings carry the Arena one, and we keep none (decision 31), so stamp:arena finds
+// nothing.
+const securityStamps = listed("oval triangle acorn circle heart arena", { built: true });
+
 // Scryfall: "You must provide a valid v4 UUID." (Oct 30, 2026).
 const ORACLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -272,10 +278,13 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // 2026), and ignores artists:abc.
   a: { aliases: ["artist"], built: true, comparisons: [":", "="] },
   artists: { built: true, comparesNumbers: true, valueProblem: numberProblem },
-  wm: { aliases: ["watermark"], ticket: 41 },
-  border: { ticket: 41 },
+  // Watermarks, borders and stamps (#79): Scryfall finds nothing for these with any
+  // other comparison (wm!=orzhov, border>black, stamp!=oval; Oct 30, 2026).
+  wm: { aliases: ["watermark"], built: true, comparisons: [":", "="] },
+  // Scryfall finds nothing for an unknown border, with no warning (border:pink).
+  border: { built: true, comparisons: [":", "="] },
   frame: { ticket: 41 },
-  stamp: { ticket: 41 },
+  stamp: { values: securityStamps, built: true, comparisons: [":", "="] },
   // A card's printing history
   prints: { ticket: 42 },
   sets: { ticket: 42 },
