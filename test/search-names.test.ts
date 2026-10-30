@@ -238,7 +238,10 @@ describe("words search ignores", () => {
   it("refuse the search when every word is ignored", async () => {
     const result = await search(database.db, { text: "cube:vintage -art:squirrel" });
     expect(result).toMatchObject({ ok: false, refusal: "all-ignored" });
-    expect(result.warnings.map((warning) => warning.text)).toEqual(["cube:vintage", "-art:squirrel"]);
+    expect(result.warnings.map((warning) => warning.text)).toEqual([
+      "cube:vintage",
+      "-art:squirrel",
+    ]);
   });
 });
 
