@@ -32,16 +32,6 @@
           }
         ]
       }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/context-gauge.mjs\"; [ -f \"$f\" ] || { echo \"context-gauge hook is missing on this branch: merge main into it\" >&2; exit 2; }; node \"$f\""
-          }
-        ]
-      }
     ]
   }
 }
