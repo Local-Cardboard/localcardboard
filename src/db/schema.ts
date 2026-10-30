@@ -234,7 +234,11 @@ export const importRun = pgTable(
 );
 
 // How a printing's surface is made (glossary: Finish), in Scryfall's words.
-export type Finish = "nonfoil" | "foil" | "etched";
+export const finishes = ["nonfoil", "foil", "etched"] as const;
+export type Finish = (typeof finishes)[number];
+
+const quoted = (values: readonly string[]) =>
+  sql.raw(values.map((value) => `'${value}'`).join(", "));
 
 // The latest price for each printing, provider and finish (M3: TCGplayer's Market
 // Price only, via MTGJSON). Never deleted: a price that drops out of MTGJSON's file
@@ -258,7 +262,7 @@ export const cardPrice = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.scryfallId, table.provider, table.finish] }),
-    check("card_price_finish", sql`${table.finish} IN ('nonfoil', 'foil', 'etched')`),
+    check("card_price_finish", sql`${table.finish} IN (${quoted(finishes)})`),
     check("card_price_price", sql`${table.price} > 0`),
   ],
 );
@@ -272,9 +276,6 @@ export const conditions = [
   "heavily_played",
   "damaged",
 ] as const;
-
-const quoted = (values: readonly string[]) =>
-  sql.raw(values.map((value) => `'${value}'`).join(", "));
 
 // One row per stock line: what one shop has of one printing, in one finish,
 // condition and language. Every inventory route writes here (decision 7). Search
@@ -293,7 +294,7 @@ export const stockLine = pgTable(
     condition: text().$type<(typeof conditions)[number]>().notNull(),
     // A Scryfall language code.
     lang: text().notNull(),
-    // Null when the shop's route says only whether it has the card.
+    // Null when the shop's route says only whether it has the printing.
     quantity: integer(),
     inStock: boolean("in_stock").notNull(),
     // Null when the shop gives no price.
@@ -307,7 +308,7 @@ export const stockLine = pgTable(
       columns: [table.shopId, table.scryfallId, table.finish, table.condition, table.lang],
     }),
     index("stock_line_scryfall_id_idx").on(table.scryfallId),
-    check("stock_line_finish", sql`${table.finish} IN ('nonfoil', 'foil', 'etched')`),
+    check("stock_line_finish", sql`${table.finish} IN (${quoted(finishes)})`),
     check("stock_line_condition", sql`${table.condition} IN (${quoted(conditions)})`),
     check("stock_line_lang", sql`${table.lang} IN (${quoted(scryfallLanguages)})`),
     // A count, when there is one, must agree with the flag.

@@ -95,7 +95,7 @@ export interface TestStockLine {
   finish?: Finish;
   condition?: string;
   lang?: string;
-  // Null when the shop says only whether it has the card.
+  // Null when the shop says only whether it has the printing.
   quantity?: number | null;
   inStock?: boolean;
   shopPrice?: string | null;

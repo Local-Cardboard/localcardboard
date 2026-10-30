@@ -29,7 +29,7 @@ function describe(result: SearchResult): string[] {
       const { name, printing } = card;
       const shown = `${printing.setCode} ${printing.collectorNumber}`;
       lines.push(
-        `  ${name.padEnd(width)}  ${shown.padEnd(12)} ${printing.releasedAt}  ${shops(card)}`,
+        `  ${name.padEnd(width)}  ${shown.padEnd(12)} ${printing.releasedAt}  ${describeShops(card)}`,
       );
     }
   } else {
@@ -40,13 +40,13 @@ function describe(result: SearchResult): string[] {
   return lines;
 }
 
-function shops({ inStock, shops }: SearchCard): string {
+function describeShops({ inStock, shops }: SearchCard): string {
   if (!inStock) return "not in stock";
   return shops
     .map(({ slug, distanceMiles, lowestShopPrice }) => {
-      const price = lowestShopPrice === null ? "" : ` $${lowestShopPrice}`;
+      const shopPrice = lowestShopPrice === null ? "" : ` $${lowestShopPrice}`;
       const distance = distanceMiles === undefined ? "" : ` ${distanceMiles.toFixed(1)} mi`;
-      return `${slug}${price}${distance}`;
+      return `${slug}${shopPrice}${distance}`;
     })
     .join(", ");
 }

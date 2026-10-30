@@ -8,11 +8,12 @@
 // Run it after import:shops, import:scryfall and import:prices. Each run replaces the
 // last run's made-up stock: each listed shop gets about one printing in 20, in the
 // printing's first finish and language, Near Mint, 1 to 4 copies, at the market price
-// plus a tenth when there is one.
+// plus a tenth when there is one. It is a development seeder, not an import, so it
+// logs no run and doesn't use the shared import code.
 import { sql } from "drizzle-orm";
 import { connectForImport } from "@/db/client";
 import { rows } from "@/db/query";
-import { cardPrice, cardPrinting, shop, stockLine } from "@/db/schema";
+import { cardPrice, cardPrinting, finishes, shop, stockLine } from "@/db/schema";
 import { getDatabaseUrl } from "@/lib/env";
 
 const SOURCE = "made-up";
@@ -53,6 +54,10 @@ async function main() {
       await tx.execute(sql`DELETE FROM ${stockLine} WHERE ${stockLine.source} = ${SOURCE}`);
       const finish = sql`(${cardPrinting.data}->'finishes'->>0)`;
       const pick = sql`hashtext(${shop.slug} || ${cardPrinting.scryfallId}::text)`;
+      const finishList = sql.join(
+        finishes.map((name) => sql`${name}`),
+        sql`, `,
+      );
       return rows<{ count: number | string }>(
         tx,
         sql`
@@ -67,7 +72,7 @@ async function main() {
             LEFT JOIN ${cardPrice} ON ${cardPrice.scryfallId} = ${cardPrinting.scryfallId}
               AND ${cardPrice.provider} = 'tcgplayer' AND ${cardPrice.finish} = ${finish}
             WHERE ${shop.listed} AND ${cardPrinting.missingSince} IS NULL
-              AND ${finish} IN ('nonfoil', 'foil', 'etched')
+              AND ${finish} IN (${finishList})
               AND ${pick} % 20 = 0
             RETURNING 1
           )

@@ -121,12 +121,13 @@ function warningsFor(reading: SearchReading): SearchWarning[] {
   return found.sort((a, b) => a.start - b.start).map(({ warning }) => warning);
 }
 
-// Whether the search has the word with the value anywhere. include: changes what the
-// whole search shows, wherever it sits, as on Scryfall.
+// Whether the search has the word with the value, not negated, anywhere. include:
+// changes what the whole search shows, wherever it sits, as on Scryfall; with a minus
+// sign it stays off.
 function hasTerm(part: Part | null, word: string, value: string): boolean {
   if (!part) return false;
   if (part.type === "group") return part.parts.some((inner) => hasTerm(inner, word, value));
-  return part.word === word && part.value.toLowerCase() === value;
+  return !part.negated && part.word === word && part.value.toLowerCase() === value;
 }
 
 // The part without its include: terms, which match no printing themselves; null when

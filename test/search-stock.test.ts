@@ -86,6 +86,11 @@ describe("include:unstocked", () => {
     expect(await names("include:unstocked shock or firebolt")).toEqual(["Firebolt", "Shock"]);
   });
 
+  it("is off when negated", async () => {
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
+    expect(await names("shock or firebolt -include:unstocked")).toEqual(["Shock"]);
+  });
+
   it("on its own, shows every card", async () => {
     expect((await find("include:unstocked")).total).toBe(searchLines.length - 2);
   });
