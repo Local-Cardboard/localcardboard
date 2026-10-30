@@ -2,7 +2,7 @@
 
 Shows Magic players which local game shops have a card in stock, then sends them to the shop. Pilot: Tulsa.
 
-Read `docs/architecture.md` before any design or data-model work. It holds the decisions, the trade-offs, and the open questions. Ask Ronny before re-deciding anything in its decision log, and update the document in the same PR whenever a decision changes.
+Before design or data-model work, read the `docs/architecture.md` decisions your task cites (`grep -nE '^\| *(49|52) *\|' docs/architecture.md`) and the sections they name; read the whole file only for new design. It holds the decisions, the trade-offs, and the open questions. Ask Ronny before re-deciding anything in its decision log, and update the document in the same PR whenever a decision changes.
 
 ## Stack
 
