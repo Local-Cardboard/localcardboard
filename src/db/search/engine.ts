@@ -19,11 +19,11 @@ import { dateWords } from "./dates";
 import { devotionCondition } from "./devotion";
 import { formatWords } from "./formats";
 import { layoutWords } from "./layouts";
-import { setKindWords } from "./set-kinds";
 import { lookWords } from "./look";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
 import { rarityWords } from "./rarity";
+import { setKindWords } from "./set-kinds";
 import { setWords } from "./sets";
 import { manaValueCondition, statCondition } from "./stats";
 import {
@@ -34,6 +34,7 @@ import {
   typeCondition,
 } from "./text";
 import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
+import { typeRuleWords } from "./type-rules";
 import type { WordGroup } from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
@@ -260,6 +261,7 @@ export const WORD_GROUPS: WordGroup[] = [
   lookWords, // How a printing looks: artists (#78), wm, border and stamp (#79), frame (#80)
   contentWarningWords, // is:contentwarning (#81)
   layoutWords, // Layouts: is:split, is:token, … (#85); faces: is:dfc, is:meldpart, … (#86)
+  typeRuleWords, // is:spell, permanent, historic, party and outlaw (#87)
   setKindWords, // Kinds of set: is:alchemy, masterpiece, memorabilia and funny (#90)
 ];
 

@@ -211,7 +211,7 @@ const isValues: Record<string, ValueSpec> = {
   // Words that read a card field, or follow a rule Scryfall publishes.
   ...listed(
     `
-    spell permanent historic party outlaw bear vanilla hybrid/splitmana phyrexian/phyrexia
+    bear vanilla hybrid/splitmana phyrexian/phyrexia
     gamechanger reserved
     booster prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
     player_rewards media_insert instore convention set_promo intro_pack/intropack
@@ -237,6 +237,9 @@ const isValues: Record<string, ValueSpec> = {
   ),
   // Faces and meld pieces (#86): two-faced layouts, and a printing's own part in a meld.
   ...listed(`mdfc/modaldfc dfc doublesided meldpart meldresult`, { built: true }),
+  // Words that follow the type line (#87, part of #43): research note §2, "Spells,
+  // permanents, historic, party and outlaw".
+  ...listed("spell permanent historic party outlaw", { built: true }),
   // Kinds of set (#90): the printing's set type, and is:funny Scryfall's joke cards.
   ...listed(`alchemy masterpiece memorabilia funny`, { built: true }),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
