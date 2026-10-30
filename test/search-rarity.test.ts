@@ -94,7 +94,9 @@ describe("edhrec (EDHREC rank)", () => {
     ]);
     expect(await names("edhrec>=0 or edhrec<0")).not.toContain("Plains");
     // A minus sign means "not", as Scryfall's syntax guide says (research note §2).
-    expect(await names("-edhrec>0")).toEqual(["Elemental", "Elk", "Plains"]);
+    // The tokens are extras, shown when the search names them (#98).
+    expect(await names("-edhrec>0")).toEqual(["Plains"]);
+    expect(await names("-edhrec>0 or t:token")).toEqual(["Elemental", "Elk", "Plains"]);
   });
 
   it("ignores a value that isn't a number, or a pattern, with a warning", async () => {

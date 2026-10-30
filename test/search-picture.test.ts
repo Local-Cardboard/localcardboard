@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { names, searchData } from "./search-data";
+import { namesWithExtras as names, searchData } from "./search-data";
 import { criteriaLines, pictureLines } from "./search-fixtures";
 
 // The picture words (#93), as Scryfall matches them (research note §2, "The
@@ -7,6 +7,7 @@ import { criteriaLines, pictureLines } from "./search-fixtures";
 // Scryfall data (criteriaLines and pictureLines).
 
 searchData({ printings: [...criteriaLines, ...pictureLines], control: "Gaea's Cradle" });
+// Each search here shows the extras too (#98): the expected lists count tokens and the like.
 
 const PICTURE_WORDS: [string, string[]][] = [
   ["full", ["Disenchant", "Forest"]],

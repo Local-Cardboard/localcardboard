@@ -81,8 +81,13 @@ describe("g (set group)", () => {
   });
 
   it("takes a set's name too", async () => {
-    // Scryfall: g:"lorwyn eclipsed commander" gives g:ecc's 777 (Oct 30, 2026).
-    expect(await names('g:"Lorwyn Eclipsed Commander"')).toEqual(await names("g:ecc"));
+    // Scryfall: g:"lorwyn eclipsed commander" gives g:ecc's 777 (Oct 30, 2026). A set
+    // named by its name doesn't show its extras, as a code does (#98), so the tokens
+    // need t:token.
+    expect(await names('g:"Lorwyn Eclipsed Commander"')).toEqual(await names("g:ecc -t:token"));
+    expect(await names('g:"Lorwyn Eclipsed Commander" t:token')).toEqual(
+      await names("g:ecc t:token"),
+    );
   });
 
   it("finds nothing for a set the set list doesn't have", async () => {

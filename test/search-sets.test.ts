@@ -161,7 +161,10 @@ describe("st (set type)", () => {
       "Pestilence Demon proe 124★",
     ]);
     expect(await names("st:commander")).toEqual(["Sol Ring"]);
-    expect(await names("st:token")).toEqual(["Elemental", "Elk"]);
+    // A token set's printings are extras, which st: doesn't show (#98): Scryfall's
+    // st:token gives 5 printings, its Dungeons, and 3,008 with extras (Oct 30, 2026).
+    expect(await names("st:token")).toEqual([]);
+    expect(await names("st:token t:token")).toEqual(["Elemental", "Elk"]);
     expect(await printings('"pestilence demon" -st:promo')).toEqual(["Pestilence Demon roe 124"]);
   });
 

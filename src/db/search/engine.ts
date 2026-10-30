@@ -17,6 +17,7 @@ import { colourCondition } from "./colours";
 import { contentWarningWords } from "./content-warnings";
 import { dateWords } from "./dates";
 import { devotionCondition } from "./devotion";
+import { extrasCondition } from "./extras";
 import { formatWords } from "./formats";
 import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
@@ -46,9 +47,9 @@ import type { WordGroup } from "./word-group";
 // The search engine's one entry point: search text in, one page of cards out (spec
 // #35). It reads only our own database, never Scryfall (decision 58). By default it
 // shows only cards a counted shop has in stock (decision 60): a listed shop, inside
-// the search area when there is one (decision 74). Still to come: hiding extras
-// (decision 59, #43), the copy words (#38 onward), and decision 69's representative
-// printing (#48).
+// the search area when there is one (decision 74), and leaves out extras unless the
+// search names them (decision 59, extras.ts). Still to come: include:extras (#99), the
+// copy words (#38 onward), and decision 69's representative printing (#48).
 
 export interface SearchRequest {
   text: string;
@@ -136,7 +137,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!filter) return refuse("empty", "Type something to search for.");
 
   try {
-    const where = filter ? condition(filter) : sql`true`;
+    const where = sql`${condition(filter)} AND ${extrasCondition(filter)}`;
     const found = await findCards(db, { where, area, includeUnstocked, page, pageSize });
     return { ok: true, ...found, page, pageSize, warnings };
   } catch (error) {

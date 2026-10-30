@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { names, searchData } from "./search-data";
+import { namesWithExtras as names, searchData } from "./search-data";
 import { typeRuleLines } from "./search-fixtures";
 
 // The is: words that follow the type line (#87, part of #43), on the rules Scryfall
@@ -8,6 +8,7 @@ import { typeRuleLines } from "./search-fixtures";
 // from the fixture printings' type lines and keywords (typeRuleLines).
 
 searchData({ printings: typeRuleLines, control: "Island" });
+// Each search here shows the extras too (#98): the expected lists count tokens and the like.
 
 const VALAKUT = "Valakut Awakening // Valakut Stoneforge";
 const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";

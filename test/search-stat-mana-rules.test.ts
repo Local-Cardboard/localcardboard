@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { names, searchData } from "./search-data";
+import { namesWithExtras as names, searchData } from "./search-data";
 import { statManaRuleLines } from "./search-fixtures";
 
 // The is: words that read a card's stats and mana symbols (#88, part of #43), as
@@ -8,6 +8,7 @@ import { statManaRuleLines } from "./search-fixtures";
 // power, toughness, mana value, costs and rules text (statManaRuleLines).
 
 searchData({ printings: statManaRuleLines, control: "Serra Angel" });
+// Each search here shows the extras too (#98): the expected lists count tokens and the like.
 
 const AETHERBLADE = "Aetherblade Agent // Gitaxian Mindstinger";
 const ASSURE = "Assure // Assemble";

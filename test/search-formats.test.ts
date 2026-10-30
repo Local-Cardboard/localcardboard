@@ -77,7 +77,9 @@ describe("f (format)", () => {
   });
 
   it("is rejected by a minus sign", async () => {
-    expect(await names("-f:modern")).toEqual(["Elemental", "Elk", "Sol Ring"]);
+    expect(await names("-f:modern")).toEqual(["Sol Ring"]);
+    // The tokens are extras, shown when the search names them (#98).
+    expect(await names("-f:modern t:token")).toEqual(["Elemental", "Elk"]);
   });
 
   it("ignores an unknown format, another comparison or a pattern, with a warning", async () => {
@@ -127,15 +129,15 @@ describe("game", () => {
       "Plains",
       "Sol Ring",
     ]);
-    // A card is found by its printings that aren't on Magic Online.
+    // A card is found by its printings that aren't on Magic Online. The tokens are
+    // extras, shown when the search names them (#98).
     expect(await printings("-game:mtgo")).toEqual([
       "Bloom Tender pecl 166p",
-      "Elemental tecc 2",
-      "Elk tecl 2",
       `${EMERITUS} psos 113p`,
       "Pestilence Demon proe 124★",
     ]);
-    expect(await names("game:paper")).toHaveLength(9);
+    expect(await printings("-game:mtgo t:token")).toEqual(["Elemental tecc 2", "Elk tecl 2"]);
+    expect(await names("game:paper or t:token")).toHaveLength(9);
   });
 
   it("finds nothing for Scryfall's other games, with no warning", async () => {

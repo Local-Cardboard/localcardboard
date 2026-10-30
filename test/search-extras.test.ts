@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+import { find, names, searchData } from "./search-data";
+import {
+  criteriaLines,
+  extrasLines,
+  extrasSetLines,
+  layoutLines,
+  setKindLines,
+  setKindSetLines,
+} from "./search-fixtures";
+
+// The extras search leaves out unless it names them (#98, decision 59), as Scryfall
+// does (research note §2, "Extras"). Each expected list is worked out by hand from the
+// fixture printings' Scryfall data.
+
+const idOf = (line: string) => (JSON.parse(line) as { id: string }).id;
+const lines = [...criteriaLines, ...layoutLines, ...setKindLines, ...extrasLines];
+// The Superlatorium is in both criteriaLines and setKindLines.
+const printings = lines.filter((line, i) => lines.findIndex((l) => idOf(l) === idOf(line)) === i);
+
+searchData({
+  sets: [...setKindSetLines, ...extrasSetLines],
+  printings,
+  control: "Gaea's Cradle",
+});
+
+// Every card in the fixtures, extras or not: no extra matches -is:alchemy, which
+// finds every printing, so it shows only what the search would show by default.
+const EVERYTHING = "-is:alchemy";
+
+// One of each kind of extra, by the card's name.
+const EXTRAS = [
+  "Ajani Resolute Emblem", // An emblem
+  "All in Good Time", // A scheme
+  "Barrin", // A vanguard
+  "Boulder Jockey", // A playtest card (mb2, masters)
+  "Chaotic Aether", // A phenomenon
+  "Dragon", // A token in a funny set (h17)
+  "Emrakul, the Exigent Doom // Emrakul, the Exigent Doom", // An art-series card
+  "Gifts Given", // A holiday card (hho)
+  "Lhurgoyf", // A memorabilia printing (wc97)
+  "Mechtitan // Mechtitan", // A token by its type line, reversible, in Secret Lair
+  "Monster // Virtuous", // A flip Role token
+  "Sol, Advocate Eternal", // A Heroes of the Realm card (ph18)
+  "Soldier", // A token
+  "Spirit Sorcerer Token", // A token by its type line, normal
+  "Storm Counter", // A helper card typed Card
+  "Storm Crow", // A silver-bordered token (tust)
+  "Tazeem", // A plane
+  "The Convincing General", // A playtest card (unk)
+  "The Ring // The Ring Tempts You", // A double-faced token
+  "Treasure", // A gold-bordered token (hho)
+];
+
+// The cards shown by default: Un-set cards among them.
+const SHOWN = [
+  "A Good Day to Pie", // unf
+  "Akki Lavarunner // Tok-Tok, Volcano Born",
+  "Ancestral Hot Dog Minotaur", // sunf, a sticker sheet
+  "Applejack", // sld, silver-bordered: a joke card outside a funny set
+  "Blacker Lotus", // ugl; its olep printing is memorabilia
+  "Bloomvine Regent // Claim Territory",
+  "Bonecrusher Giant // Stomp",
+  "Brisela, Voice of Nightmares",
+  "Bruna, the Fading Light",
+  "Bumper Cars", // unf, an Attraction
+  "Cataclysmic Gearhulk",
+  "Counterspell", // sld SCTLR: a playtest card legal in Vintage isn't a joke card
+  "Crystalline Giant",
+  "Cut // Ribbons",
+  "Delver of Secrets // Insectile Aberration",
+  "Disenchant",
+  "Dungeon of the Mad Mage", // A Dungeon, in a memorabilia set
+  "Éomer, Marshal of Rohan",
+  "Fire // Ice",
+  "Gaea's Cradle",
+  "Gnome-Made Engine", // ust
+  "Half-Kitten, Half-", // ust
+  "Reality Ripple",
+  "Rules Lawyer", // ust; its j17 printing is a joke promo
+  "Settle the Score",
+  "Student of Warfare",
+  "Tangled Florahedron // Tangled Vale",
+  "The Superlatorium", // unf
+  "Variable Chaser // Arc of Fortune",
+  "Wizard Class",
+];
+
+const byName = (a: string, b: string) => a.localeCompare(b);
+
+// The card and the printing that represents it.
+const printingsOf = async (text: string) =>
+  (await find(text)).cards.map(
+    (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
+  );
+
+describe("extras", () => {
+  it("are left out by default, and Un-set cards aren't", async () => {
+    expect((await names(EVERYTHING)).sort(byName)).toEqual(SHOWN.sort(byName));
+  });
+
+  it("leave a card's other printings in", async () => {
+    // Scryfall: !"Rules Lawyer" gives 1 printing of 3 (ust; not j17 or ulst) and
+    // !"Blacker Lotus" 1 of 3 (ugl; not olep or sld 869) (Oct 30, 2026).
+    expect(await printingsOf(`!"Rules Lawyer"`)).toEqual(["Rules Lawyer ust 20"]);
+    expect(await printingsOf(`!"Blacker Lotus"`)).toEqual(["Blacker Lotus ugl 70"]);
+  });
+
+  it("show when the search names their type, for the whole search", async () => {
+    // Scryfall: t:pest (t:token or t:creature) finds the playtest Pest with the tokens,
+    // and t:goblin or t:emblem every extra Goblin (Oct 30, 2026).
+    const types = ["token", "TOKEN", "emblem", "plane", "phenomenon", "scheme", "vanguard", "card"];
+    for (const type of types) {
+      expect(await names(`${EVERYTHING} t:${type}`), type).not.toEqual([]);
+      expect((await names(`${EVERYTHING} or t:${type}`)).sort(byName), type).toEqual(
+        [...SHOWN, ...EXTRAS].sort(byName),
+      );
+    }
+  });
+
+  it("stay hidden when the type is negated, a pattern, or part of a type", async () => {
+    // Scryfall: t:goblin -t:token, t:goblin or t:tok, t:goblin or t:/^token$/ and t:goblin
+    // or t:"token creature" all leave out the extra Goblins (Oct 30, 2026).
+    for (const text of ["-t:token", "t:tok", "t:/^token$/", `t:"token creature"`]) {
+      expect(await names(`!Soldier or !Lhurgoyf or (${text} !Dragon)`), text).toEqual([]);
+    }
+  });
+
+  it("show for the is: words that find them, negated too, but is:funny only as is", async () => {
+    // Scryfall: t:goblin or is:token, artseries, planar, dfc, oversized or playtest finds
+    // every extra Goblin, and so does t:goblin -is:token (and the others); t:goblin
+    // -is:funny doesn't (Oct 30, 2026).
+    const lhurgoyf = ["Lhurgoyf"];
+    for (const word of ["token", "artseries", "planar", "dfc", "oversized", "playtest", "funny"]) {
+      expect(await names(`!Lhurgoyf or is:${word}`), word).toEqual(
+        expect.arrayContaining(lhurgoyf),
+      );
+    }
+    for (const word of ["token", "artseries", "planar", "dfc", "oversized", "playtest"]) {
+      expect(await names(`!Lhurgoyf -is:${word}`), word).toEqual(lhurgoyf);
+      expect(await names(`!Lhurgoyf not:${word}`), word).toEqual(lhurgoyf);
+    }
+    expect(await names(`!Lhurgoyf -is:funny`)).toEqual([]);
+    expect(await names(`!Lhurgoyf is:memorabilia`)).toEqual([]);
+    expect(await names(`!Lhurgoyf st:token`)).toEqual([]);
+  });
+
+  it("show with border:silver, but not when negated", async () => {
+    // Scryfall: t:goblin or border:silver finds every extra Goblin; t:goblin
+    // -border:silver and border:black don't (Oct 30, 2026).
+    expect(await names(`!Lhurgoyf or border:silver`)).toEqual(expect.arrayContaining(["Lhurgoyf"]));
+    expect(await names(`!Lhurgoyf -border:silver`)).toEqual([]);
+    expect(await names(`!Lhurgoyf or border:black`)).not.toContain("Lhurgoyf");
+  });
+
+  it("show when the search names, by its code, a set with an extra", async () => {
+    // Scryfall: s:hho finds Happy Holidays; t:goblin or s:tdmu, -s:tdmu, b:dmu or g:dmu
+    // finds every extra Goblin, and t:goblin or s:dmu or s:ugl, whose sets have no
+    // extra, none; nor does s:"Dominaria United Tokens", by name (Oct 30, 2026).
+    expect(await names("s:hho")).toEqual(["Gifts Given", "Treasure"]);
+    expect(await names("!Lhurgoyf or s:tust")).toEqual(["Lhurgoyf", "Storm Crow"]);
+    expect(await names("!Lhurgoyf -s:tust")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf or b:h17")).toEqual(["Dragon", "Lhurgoyf"]);
+    expect(await names("!Lhurgoyf or s:ugl")).toEqual(["Blacker Lotus"]);
+    expect(await names(`s:"Happy Holidays"`)).toEqual([]);
+  });
+});

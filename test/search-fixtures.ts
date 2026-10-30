@@ -207,6 +207,17 @@ export const statManaRuleLines: string[] = jsonLines("test/fixtures/search/stat-
 // boosters nor a promo (Command Tower c13 281).
 export const flagLines: string[] = jsonLines("test/fixtures/search/flags.jsonl");
 
+// 8 more real printings for the extras hidden by default (#98), searched with
+// criteriaLines, layoutLines and setKindLines and taken from the local full-card
+// database as our import stored it (Oct 30, 2026): a holiday card (Gifts Given, hho
+// 7), a Heroes of the Realm card (Sol, Advocate Eternal, ph18 3), a scheme (All in Good
+// Time, oarc 1★), a vanguard (Barrin, pvan 201), a helper card typed Card (Storm
+// Counter, sld 2422), Rules Lawyer in an Un-set (ust 20) and as a judge promo (j17 9),
+// and a Dungeon in a memorabilia set (Dungeon of the Mad Mage, oafr 20). With the
+// 15 sets of these and of the other files' extras, from Scryfall's set list.
+export const extrasLines: string[] = jsonLines("test/fixtures/search/extras.jsonl");
+export const extrasSetLines: string[] = jsonLines("test/fixtures/search/extras-sets.jsonl");
+
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
 }

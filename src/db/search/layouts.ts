@@ -60,7 +60,8 @@ function layoutIs(...layouts: string[]): () => SQL {
 // Ring // The Ring Tempts You is), or a type line holding Token whatever the layout, as
 // t:token matches it: Scryfall's is:token finds the flip Roles, the reversible Mechtitan
 // and the normal Spirit Sorcerer Token, and t:token -is:token nothing (Oct 30, 2026).
-function tokenCondition(): SQL {
+// Exported for the extras hidden by default (extras.ts), which are these tokens too.
+export function tokenCondition(): SQL {
   const layoutList = inList(["token", "double_faced_token"]);
   return sql`(${cardPrinting.layout} IN (${layoutList}) OR ${cardPrinting.typeLine} ILIKE '%token%')`;
 }

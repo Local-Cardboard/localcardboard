@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { database, names, searchData } from "./search-data";
+import { database, namesWithExtras as names, searchData } from "./search-data";
 import { criteriaLines, loadPrintings, relatedLines } from "./search-fixtures";
 
 // The has: words for ID numbers and pictures (#96, part of #43), as Scryfall matches
@@ -8,6 +8,7 @@ import { criteriaLines, loadPrintings, relatedLines } from "./search-fixtures";
 // printing has are listed in test/schema.test.ts).
 
 searchData({ printings: criteriaLines, control: "Gaea's Cradle" });
+// Each search here shows the extras too (#98): the expected lists count tokens and the like.
 
 const BRISELA = "Brisela, Voice of Nightmares";
 const BRUNA = "Bruna, the Fading Light";

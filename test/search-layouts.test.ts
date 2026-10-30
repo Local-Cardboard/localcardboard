@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { find, names, searchData } from "./search-data";
+import { find, namesWithExtras as names, searchData } from "./search-data";
 import { criteriaLines, layoutLines } from "./search-fixtures";
 
 // The layout words (#85), as Scryfall matches them (research note §2, "Layouts"). Each
@@ -7,6 +7,7 @@ import { criteriaLines, layoutLines } from "./search-fixtures";
 // (criteriaLines and layoutLines).
 
 searchData({ printings: [...criteriaLines, ...layoutLines], control: "Gaea's Cradle" });
+// Each search here shows the extras too (#98): the expected lists count tokens and the like.
 
 const BLOOMVINE = "Bloomvine Regent // Claim Territory";
 const MECHTITAN = "Mechtitan // Mechtitan";
