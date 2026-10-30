@@ -150,12 +150,13 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   produces: { built: true, valueProblem: valueProblemOf(readProducedMana) },
   // pow, tou, pt and loy
   ...statWords,
-  // Types and text
-  t: { aliases: ["type"], ticket: 39 },
-  o: { aliases: ["oracle"], ticket: 39 },
-  fo: { aliases: ["fulloracle"], ticket: 39 },
-  kw: { aliases: ["keyword"], ticket: 39 },
-  ft: { aliases: ["flavor"], ticket: 39 },
+  // Types and text (#39, built in parts: #63 to #68). Scryfall gives t=pest the same 8
+  // cards as t:pest, and nothing sensible for the other comparisons (Oct 30, 2026).
+  t: { aliases: ["type"], built: true, comparisons: [":", "="] },
+  o: { aliases: ["oracle"], ticket: 64 },
+  fo: { aliases: ["fulloracle"], ticket: 64 },
+  kw: { aliases: ["keyword"], ticket: 64 },
+  ft: { aliases: ["flavor"], ticket: 66 },
   // Sets, rarity, formats and dates
   s: { aliases: ["e", "set", "edition"], ticket: 40 },
   cn: { aliases: ["number"], ticket: 40 },
@@ -297,8 +298,8 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
       reason: `${word}: takes only ${spec.comparisons.map((c) => `"${c}"`).join(", ")}`,
     };
   }
-  // Name patterns come with the other patterns, in t:, o: and ft: (ticket: 39).
-  if (word === "name" && term.form === "regex") return NOT_BUILT;
+  // Patterns in names and type lines (ticket: 67).
+  if ((word === "name" || word === "t") && term.form === "regex") return NOT_BUILT;
   if (spec.valueProblem) {
     const problem =
       term.form === "regex" ? "takes no pattern" : spec.valueProblem(value, comparison);

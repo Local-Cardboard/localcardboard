@@ -34,6 +34,14 @@ export const statsLines: string[] = jsonLines("test/fixtures/search/stats.jsonl"
 // (Bonecrusher Giant // Stomp).
 export const manaLines: string[] = jsonLines("test/fixtures/search/mana.jsonl");
 
+// 4 more real printings for the type line and text words (#39, built in parts from
+// #63), taken from the Default Cards file as our import stored it (Oct 30, 2026):
+// reminder text and a keyword (Arcbound Ravager's Modular), flavour text on a back
+// face only (Voldaren Bloodcaster // Bloodbat Summoner), a name with a comma whose
+// rules text uses the part before it (Alirios, Enraptured), and a short name without a
+// comma (Edgar Markov's "Edgar").
+export const textLines: string[] = jsonLines("test/fixtures/search/text.jsonl");
+
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
 }

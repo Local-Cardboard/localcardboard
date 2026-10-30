@@ -14,8 +14,12 @@ function entries(): [string, ValueSpec][] {
   ]);
 }
 
-// M8's tickets: #37–#50, and the three parts #38 was split into.
-const M8_TICKETS = [...Array.from({ length: 14 }, (_, i) => 37 + i), 55, 56, 57];
+// M8's tickets: #37–#50, the three parts #38 was split into, and the six #39 was.
+const M8_TICKETS = [
+  ...Array.from({ length: 14 }, (_, i) => 37 + i),
+  ...[55, 56, 57],
+  ...[63, 64, 65, 66, 67, 68],
+];
 
 describe("each unbuilt search word names its ticket", () => {
   it("names an M8 ticket on every unbuilt word and value, and on no other", () => {
@@ -61,7 +65,8 @@ describe("each unbuilt search word names its ticket", () => {
         const comparison = searchWords[entry]?.comparisons?.[0] ?? ":";
         return `${entry}${comparison}x`;
       });
-    for (const text of [...unbuilt, "name:/bolt/"]) {
+    // Patterns in names and type lines (#67).
+    for (const text of [...unbuilt, "name:/bolt/", "t:/land.*creature/"]) {
       const reading = readSearch(text);
       if (!reading.ok || reading.root?.type !== "term") throw new Error(text);
       expect(reading.root.treatment, text).toEqual({ kind: "not-built", reason: "not built yet" });
