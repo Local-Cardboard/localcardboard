@@ -19,8 +19,7 @@ import type { Term } from "@/lib/search/reader";
 // pattern runs over that same line (q12: `!"Westvale Abbey" t:/land.*creature/`
 // matches).
 export function typeCondition(term: Term): SQL {
-  if (term.form === "regex") return sql`${cardPrinting.typeLine} ~ ${postgresPattern(term.value)}`;
-  return sql`${cardPrinting.typeLine} ILIKE ${`%${likeEscaped(term.value.replace(/\s+/g, " "))}%`}`;
+  return textMatches(cardPrinting.typeLine, term);
 }
 
 // `o:` and `fo:` match a word or quoted phrase inside one face's rules text, whatever
@@ -40,7 +39,7 @@ export function rulesTextCondition(term: Term): SQL {
 // q16 and q39, and the schema's withCardAsTilde), so `o:"~ enters tapped"` finds
 // "Alirios enters tapped" and "This land enters tapped", and `o:/^~ deals/` finds
 // "Shock deals 2 damage": in a pattern ~ is a plain character, matched as written.
-export function rulesTextFaces(term: Term) {
+function rulesTextFaces(term: Term) {
   const tilde = term.value.includes("~");
   if (term.word === "fo") {
     return tilde ? cardPrinting.faceTildeFullOracleText : cardPrinting.faceFullOracleText;
@@ -61,13 +60,21 @@ export function flavourTextCondition(term: Term): SQL {
 }
 
 // True when one face's text, from a column holding each face's text, matches the
-// term: a word or phrase inside it (a run of spaces counting as one), or a pattern.
+// term.
 function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
-  const match =
-    term.form === "regex"
-      ? sql`face.text ~ ${postgresPattern(term.value)}`
-      : sql`face.text ILIKE ${`%${likeEscaped(term.value.replace(/\s+/g, " "))}%`}`;
+  const match = textMatches(sql`face.text`, term);
   return sql`EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE ${match})`;
+}
+
+// True when the text matches the term: a pattern runs over it as written, and a word
+// or phrase matches inside it, whatever its capitals, a run of spaces counting as one.
+function textMatches(text: SQLWrapper, term: Term): SQL {
+  if (term.form === "regex") {
+    const pattern = postgresPattern(term.value);
+    return sql`${text} ~ ${pattern}`;
+  }
+  const inside = `%${likeEscaped(term.value.replace(/\s+/g, " "))}%`;
+  return sql`${text} ILIKE ${inside}`;
 }
 
 // `kw:` matches a whole keyword ability, ignoring capitals, accents, spaces and
