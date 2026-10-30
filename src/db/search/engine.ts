@@ -49,7 +49,7 @@ import type { WordGroup } from "./word-group";
 // #35). It reads only our own database, never Scryfall (decision 58). By default it
 // shows only cards a counted shop has in stock (decision 60): a listed shop, inside
 // the search area when there is one (decision 74), and leaves out extras unless the
-// search names them (decision 59, extras.ts). Still to come: include:extras (#99), the
+// search names them or says include:extras (decision 59, extras.ts). Still to come: the
 // copy words (#38 onward), and decision 69's representative printing (#48).
 
 export interface SearchRequest {
@@ -126,7 +126,9 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     warnings,
   });
 
-  const includeUnstocked = hasTerm(reading.root, "include", "unstocked");
+  const includeUnstocked = hasInclude(reading.root, "unstocked", false);
+  // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026).
+  const includeExtras = hasInclude(reading.root, "extras", true);
   const filter = withoutIgnored(withoutIncludes(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
@@ -138,7 +140,8 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!filter) return refuse("empty", "Type something to search for.");
 
   try {
-    const where = sql`${condition(filter)} AND ${extrasCondition(filter)}`;
+    const extras = includeExtras ? sql`true` : extrasCondition(filter);
+    const where = sql`${condition(filter)} AND ${extras}`;
     const found = await findCards(db, { where, area, includeUnstocked, page, pageSize });
     return { ok: true, ...found, page, pageSize, warnings };
   } catch (error) {
@@ -218,13 +221,20 @@ function warningsFor(reading: SearchReading): SearchWarning[] {
   return found.sort((a, b) => a.start - b.start).map(({ warning }) => warning);
 }
 
-// Whether the search has the word with the value, not negated, anywhere. include:
-// changes what the whole search shows, wherever it sits, as on Scryfall; with a minus
-// sign it stays off.
-function hasTerm(part: Part | null, word: string, value: string): boolean {
+// Whether the search has include: with the value, by any of its spellings, anywhere.
+// include: changes what the whole search shows, wherever it sits, as on Scryfall. A
+// minus sign counts only when `negatedToo`; otherwise it keeps the include: off.
+function hasInclude(part: Part | null, value: string, negatedToo: boolean): boolean {
   if (!part) return false;
-  if (part.type === "group") return part.parts.some((inner) => hasTerm(inner, word, value));
-  return !part.negated && part.word === word && part.value.toLowerCase() === value;
+  if (part.type === "group") {
+    return part.parts.some((inner) => hasInclude(inner, value, negatedToo));
+  }
+  return (
+    (negatedToo || !part.negated) &&
+    part.word === "include" &&
+    part.treatment.kind === "searched" &&
+    canonicalValue("include", part.value) === value
+  );
 }
 
 // The part without its include: terms, which match no printing themselves; null when

@@ -435,7 +435,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   },
   include: {
     kind: "option",
-    values: { extras: { ticket: 43 }, unstocked: { built: true } },
+    // include:extras (#99) can't be negated: -include:extras is include:extras, as on
+    // Scryfall.
+    values: { extras: { built: true, aliases: ["extra"] }, unstocked: { built: true } },
   },
   display: { kind: "option", noData: "it only changes the layout of Scryfall's own pages" },
 };

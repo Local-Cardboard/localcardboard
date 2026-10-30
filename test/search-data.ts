@@ -47,9 +47,8 @@ export const names = async (text: string) => (await find(text)).cards.map((card)
 
 // The search with the extras shown that it would leave out (#98), for tests that search
 // tokens, art-series cards and the like along with other cards, as Scryfall's numbers
-// with --extras do: is:token names them, and matches nothing with -is:token. #99's
-// include:extras will replace it.
-export const withExtras = (text: string) => `(${text}) or (is:token -is:token)`;
+// with --extras do.
+export const withExtras = (text: string) => `${text} include:extras`;
 
 export const namesWithExtras = async (text: string) => names(withExtras(text));
 

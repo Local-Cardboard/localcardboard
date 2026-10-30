@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { find, names, searchData } from "./search-data";
+import { search } from "@/db/search/engine";
+import { database, find, names, searchData } from "./search-data";
 import {
   criteriaLines,
   extrasLines,
   extrasSetLines,
   layoutLines,
+  markMissing,
   setKindLines,
   setKindSetLines,
 } from "./search-fixtures";
@@ -163,5 +165,51 @@ describe("extras", () => {
     expect(await names("!Lhurgoyf or b:h17")).toEqual(["Dragon", "Lhurgoyf"]);
     expect(await names("!Lhurgoyf or s:ugl")).toEqual(["Blacker Lotus"]);
     expect(await names(`s:"Happy Holidays"`)).toEqual([]);
+  });
+});
+
+describe("include:extras", () => {
+  // The fixtures' one Lhurgoyf printing, wc97 sg309, a memorabilia one: an extra.
+  const LHURGOYF = "014b215d-a077-4792-ab5d-6b15e756aaec";
+
+  it("shows every extra, with the rest of the search applied", async () => {
+    // Scryfall: t:pest include:extras gives 11, the 8 Pests and 3 extras; !Lhurgoyf
+    // include:extras 11 printings, its memorabilia ones among them (Oct 30, 2026).
+    expect((await names(`${EVERYTHING} include:extras`)).sort(byName)).toEqual(
+      [...SHOWN, ...EXTRAS].sort(byName),
+    );
+    expect(await names("!Lhurgoyf include:extras")).toEqual(["Lhurgoyf"]);
+    expect(await names("include:extras !Lhurgoyf or !Dragon")).toEqual(["Dragon", "Lhurgoyf"]);
+  });
+
+  it("takes extra for extras, and any capitals", async () => {
+    // Scryfall: t:pest include:extra and t:pest INCLUDE:EXTRAS give the 11 (Oct 30, 2026).
+    for (const text of ["include:extra", "INCLUDE:EXTRAS", "include:Extras"]) {
+      expect(await names(`!Lhurgoyf ${text}`), text).toEqual(["Lhurgoyf"]);
+    }
+  });
+
+  it("can't be negated: with a minus sign it still shows extras, as on Scryfall", async () => {
+    // Scryfall: t:pest -include:extras gives the 11 of t:pest include:extras, with no
+    // warning (Oct 30, 2026).
+    const result = await find("!Lhurgoyf -include:extras");
+    expect(result.cards.map((card) => card.name)).toEqual(["Lhurgoyf"]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("on its own, is refused like an empty search", async () => {
+    // Scryfall: include:extras and -include:extras alone answer "All of your terms
+    // were ignored." (Oct 30, 2026).
+    for (const text of ["include:extras", "-include:extras", "include:extras include:unstocked"]) {
+      expect(await search(database.db, { text }), text).toMatchObject({
+        ok: false,
+        refusal: "empty",
+      });
+    }
+  });
+
+  it("never shows a missing printing (decision 77)", async () => {
+    await markMissing(database, [LHURGOYF]);
+    expect(await names("!Lhurgoyf include:extras")).toEqual([]);
   });
 });

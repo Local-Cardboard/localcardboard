@@ -9,8 +9,8 @@ import { funnyPrinting } from "./set-kinds";
 import { setWords } from "./sets";
 
 // Extras are left out of results unless the search names them, as on Scryfall (decision
-// 59; research note §2, "Extras", measured Oct 30, 2026). include:extras (#99) is still
-// to come.
+// 59; research note §2, "Extras", measured Oct 30, 2026), or says include:extras, which
+// the engine reads (#99).
 
 // The layouts of emblems, art-series cards, planes and phenomena, schemes and
 // vanguards. Tokens are is:token's (layouts.ts): Mechtitan's reversible Secret Lair
