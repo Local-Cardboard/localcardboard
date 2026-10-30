@@ -161,7 +161,6 @@ export const ticketWords: Record<number, string> = {
        new:rarity new:art new:artist new:flavor new:frame
        is:reprint is:unique is:firstprint is:paperart`,
   43: `include:extras
-       is:default is:atypical
        is:artist is:flavor is:flavorname
        is:localizedname is:printedtext is:related is:back is:lights is:stamp`,
   44: `is:bikeland is:bondland is:bounceland is:canopyland is:checkland is:creatureland

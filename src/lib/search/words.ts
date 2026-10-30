@@ -211,8 +211,6 @@ const isValues: Record<string, ValueSpec> = {
   // Words that read a card field, or follow a rule Scryfall publishes.
   ...listed(
     `
-    default/typical/normal/traditional/baseline
-    atypical/nondefault/abnormal/nontraditional
     artist flavor flavorname localizedname printedtext related back
     lights stamp
   `,
@@ -270,6 +268,12 @@ const isValues: Record<string, ValueSpec> = {
   ...listed(
     `new old modern future colorshifted tombstone showcase extended/extendedart
      futureshifted timeshifted borderless`,
+    { built: true },
+  ),
+  // Default and atypical printings (#95, part of #43): research note §2, "Default and
+  // atypical printings". is:atypical is exactly -is:default.
+  ...listed(
+    `default/typical/normal/traditional/baseline atypical/nondefault/abnormal/nontraditional`,
     { built: true },
   ),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
