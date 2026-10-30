@@ -1,8 +1,10 @@
 // Fills the development database with made-up stock, so the search command has
 // something in stock to show. Made-up stock never reaches the live database
-// (decision 66): this refuses any database but this machine's own, reached through
-// its local socket, as the live server's jobs never are (they connect over TCP).
+// (decision 66): this refuses any database not labelled as a development one, and
+// any not reached through this machine's local socket. Label a development database
+// once, when you create it; never label the live one:
 //
+//   psql -d localcardboard -c "COMMENT ON DATABASE localcardboard IS 'development'"
 //   PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run dev-stock
 //
 // Run it after import:shops, import:scryfall and import:prices. Each run replaces the
@@ -12,7 +14,7 @@
 // logs no run and doesn't use the shared import code.
 import { sql } from "drizzle-orm";
 import { connectForImport } from "@/db/client";
-import { rows } from "@/db/query";
+import { type Db, rows } from "@/db/query";
 import { cardPrice, cardPrinting, finishes, shop, stockLine } from "@/db/schema";
 import { getDatabaseUrl } from "@/lib/env";
 
@@ -36,6 +38,30 @@ export function developmentDatabaseProblem(
   return null;
 }
 
+// What the database says about itself: whether we reached it without a server address
+// (a local socket), and its label (its comment), null when it has none. The label is a
+// comment because its owner can always set one; a custom setting needs a superuser.
+export async function readDatabaseFacts(
+  db: Db,
+): Promise<{ localSocket: boolean; label: string | null }> {
+  const [facts] = await rows<{ local_socket: boolean; label: string | null }>(
+    db,
+    sql`SELECT inet_server_addr() IS NULL AS local_socket,
+      shobj_description(oid, 'pg_database') AS label
+      FROM pg_database WHERE datname = current_database()`,
+  );
+  return { localSocket: facts?.local_socket ?? false, label: facts?.label ?? null };
+}
+
+// Why the connected database mustn't take made-up stock, or null when it may.
+export function databaseFactsProblem(facts: { localSocket: boolean; label: string | null }) {
+  if (facts.label !== "development") {
+    return "the database isn't labelled as a development one (its comment must be 'development')";
+  }
+  if (!facts.localSocket) return "connected over TCP, not the local socket";
+  return null;
+}
+
 async function main() {
   const url = getDatabaseUrl();
   const problem = developmentDatabaseProblem(url, process.env);
@@ -43,12 +69,8 @@ async function main() {
 
   const db = connectForImport();
   try {
-    // The server's own word for it: no server address means a local socket.
-    const [connection] = await rows<{ local_socket: boolean }>(
-      db,
-      sql`SELECT inet_server_addr() IS NULL AS local_socket`,
-    );
-    if (!connection?.local_socket) throw new Error("connected over TCP, not the local socket");
+    const connected = databaseFactsProblem(await readDatabaseFacts(db));
+    if (connected) throw new Error(connected);
 
     const written = await db.transaction(async (tx) => {
       await tx.execute(sql`DELETE FROM ${stockLine} WHERE ${stockLine.source} = ${SOURCE}`);

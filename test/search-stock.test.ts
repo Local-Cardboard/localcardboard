@@ -1,6 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { developmentDatabaseProblem } from "@/db/search/dev-stock";
+import {
+  databaseFactsProblem,
+  developmentDatabaseProblem,
+  readDatabaseFacts,
+} from "@/db/search/dev-stock";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
@@ -91,8 +96,11 @@ describe("include:unstocked", () => {
     expect(await names("shock or firebolt -include:unstocked")).toEqual(["Shock"]);
   });
 
-  it("on its own, shows every card", async () => {
-    expect((await find("include:unstocked")).total).toBe(searchLines.length - 2);
+  it("on its own, is refused like an empty search", async () => {
+    expect(await search(database.db, { text: "include:unstocked" })).toMatchObject({
+      ok: false,
+      refusal: "empty",
+    });
   });
 });
 
@@ -217,6 +225,30 @@ describe("made-up stock (decision 66)", () => {
       ["no URL", "", socket],
     ])("refuses %s", (_, url, env) => {
       expect(developmentDatabaseProblem(url, env)).toMatch(/local socket/);
+    });
+
+    it("reads the database's label", async () => {
+      const [current] = await database.rows<{ name: string }>(
+        sql`SELECT current_database() AS name`,
+      );
+      const label = (comment: string | null) => {
+        const text = comment === null ? "NULL" : `'${comment.replaceAll("'", "''")}'`;
+        return database.db.execute(sql.raw(`COMMENT ON DATABASE "${current?.name}" IS ${text}`));
+      };
+      const before = (await readDatabaseFacts(database.db)).label;
+      await label("development");
+      try {
+        expect((await readDatabaseFacts(database.db)).label).toBe("development");
+      } finally {
+        await label(before);
+      }
+    });
+
+    it("takes only a database labelled as a development one, over the local socket", () => {
+      expect(databaseFactsProblem({ localSocket: true, label: "development" })).toBeNull();
+      expect(databaseFactsProblem({ localSocket: true, label: null })).toMatch(/labelled/);
+      expect(databaseFactsProblem({ localSocket: true, label: "live" })).toMatch(/labelled/);
+      expect(databaseFactsProblem({ localSocket: false, label: "development" })).toMatch(/TCP/);
     });
   });
 });

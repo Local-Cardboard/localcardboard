@@ -95,7 +95,8 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
       "Every search word was ignored, so there's nothing to search for.",
     );
   }
-  if (!filter && !includeUnstocked) return refuse("empty", "Type something to search for.");
+  // include: words switch results on; with nothing else, there's nothing to search for.
+  if (!filter) return refuse("empty", "Type something to search for.");
 
   try {
     const where = filter ? condition(filter) : sql`true`;
