@@ -211,7 +211,6 @@ const isValues: Record<string, ValueSpec> = {
   // Words that read a card field, or follow a rule Scryfall publishes.
   ...listed(
     `
-    bear vanilla hybrid/splitmana phyrexian/phyrexia
     gamechanger reserved
     booster prerelease release buyabox giftbox gameday fnm judge_gift league arena_league
     player_rewards media_insert instore convention set_promo intro_pack/intropack
@@ -240,6 +239,9 @@ const isValues: Record<string, ValueSpec> = {
   // Words that follow the type line (#87, part of #43): research note §2, "Spells,
   // permanents, historic, party and outlaw".
   ...listed("spell permanent historic party outlaw", { built: true }),
+  // Words that read a card's stats and mana symbols (#88, part of #43): research note
+  // §2, "Bears, vanilla, hybrid and Phyrexian".
+  ...listed("bear vanilla hybrid/splitmana phyrexian/phyrexia", { built: true }),
   // Kinds of set (#90): the printing's set type, and is:funny Scryfall's joke cards.
   ...listed(`alchemy masterpiece memorabilia funny`, { built: true }),
   // The picture (#93): each reads the printing's flag in Scryfall's card data.

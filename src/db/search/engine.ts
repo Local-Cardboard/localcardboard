@@ -36,6 +36,7 @@ import {
 } from "./text";
 import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
 import { typeRuleWords } from "./type-rules";
+import { statManaRuleWords } from "./stat-mana-rules";
 import type { WordGroup } from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
@@ -263,6 +264,7 @@ export const WORD_GROUPS: WordGroup[] = [
   contentWarningWords, // is:contentwarning (#81)
   layoutWords, // Layouts: is:split, is:token, … (#85); faces: is:dfc, is:meldpart, … (#86)
   typeRuleWords, // is:spell, permanent, historic, party and outlaw (#87)
+  statManaRuleWords, // is:bear, vanilla, hybrid and phyrexian (#88)
   setKindWords, // Kinds of set: is:alchemy, masterpiece, memorabilia and funny (#90)
   pictureWords, // The picture: is:full, hires, textless, oversized and variation (#93)
 ];

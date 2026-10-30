@@ -165,6 +165,26 @@ export const setKindSetLines: string[] = jsonLines("test/fixtures/search/set-kin
 // full-art printing (Disenchant, p07 6) is textless too.
 export const pictureLines: string[] = jsonLines("test/fixtures/search/picture.jsonl");
 
+// 23 more real printings for the stat and mana is: words (#88), taken from the local
+// full-card database as our import stored it (Oct 30, 2026). Bears: a 2/2 for two
+// (Grizzly Bears), a Vehicle 2/2 for two (High-Speed Hoverbike), a modal two-faced card
+// whose front is one (Plargg, Dean of Chaos // Augusta, Dean of Order); and not: a 2/2
+// for three (Gray Ogre), a Saga for two whose back is a 2/2 (Era of Enlightenment //
+// Hand of Enlightenment), a 2/1 for two whose back is a 4/2 (Hinterland Logger //
+// Timber Shredder) and a flip card 1/2 in front, 2/3 behind (Jushi Apprentice).
+// Vanilla: rules text that is only reminder text (Icehide Golem), an Adventure creature
+// with no text of its own (Beluna's Gatekeeper // Entry Denied), a two-faced token whose
+// front is a vanilla creature (Gremlin // Energy Reserve); and not: a land creature with
+// only reminder text (Dryad Arbor) and a creature with a keyword (Serra Angel). Hybrid:
+// {G/W} (Kitchen Finks), {2/W} (Spectral Procession), a Phyrexian hybrid {G/U/P}
+// (Tamiyo, Compleated Sage), a modal two-faced card's front (Bloodsoaked Insight //
+// Sanguine Morass) and a split card's (Assure // Assemble); and not: hybrid only on a
+// prepare card's second face (Hallway Heckler // Vicious Verse) or only in rules text
+// (Agrus Kos, Eternal Soldier). Phyrexian: in the cost and the text (Birthing Pod), the
+// cost alone (Dismember), the text alone (Aetherblade Agent // Gitaxian Mindstinger);
+// and not: Bloomburrow's paw print {P} (Season of Gathering).
+export const statManaRuleLines: string[] = jsonLines("test/fixtures/search/stat-mana-rules.jsonl");
+
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
 }
