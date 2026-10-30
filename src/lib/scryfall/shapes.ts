@@ -80,6 +80,11 @@ export const printingShape = z
     // The artist lookup columns fold the artist as text and count the artist IDs.
     artist: z.string().nullish(),
     artist_ids: z.array(id).nullish(),
+    // The watermark, border and stamp lookup columns read these as text; every
+    // printing has a border colour.
+    watermark: z.string().nullish(),
+    border_color: z.string().min(1),
+    security_stamp: z.string().nullish(),
     digital: z.boolean(),
     tcgplayer_id: tcgplayerId,
     tcgplayer_etched_id: tcgplayerId,
@@ -115,6 +120,8 @@ export const printingShape = z
           type_line: z.string().nullish(),
           oracle_text: z.string().nullish(),
           flavor_text: z.string().nullish(),
+          // And the watermark column, which reads each face's too.
+          watermark: z.string().nullish(),
           ...stats,
         }),
       )

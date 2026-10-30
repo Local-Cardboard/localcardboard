@@ -405,6 +405,23 @@ export const cardPrinting = pgTable(
     artistCount: smallint("artist_count")
       .notNull()
       .generatedAlwaysAs(sql`COALESCE(jsonb_array_length(data->'artist_ids'), 0)`),
+    // Its watermarks, in small letters: the card's, and each face's, as wm: matches a
+    // watermark on either face (research note §2). Empty when it has none.
+    watermarks: text("watermarks")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(
+        sql`array_remove(ARRAY[lower(data->>'watermark'), lower(data->'card_faces'->0->>'watermark'),
+    lower(data->'card_faces'->1->>'watermark'), lower(data->'card_faces'->2->>'watermark'),
+    lower(data->'card_faces'->3->>'watermark'), lower(data->'card_faces'->4->>'watermark')], NULL)`,
+      ),
+    // Its border colour (black, white, silver, borderless, gold or yellow) and its
+    // security stamp (oval, triangle, …; none on most older printings), for border:
+    // and stamp:.
+    borderColor: text("border_color")
+      .notNull()
+      .generatedAlwaysAs(sql`data->>'border_color'`),
+    securityStamp: text("security_stamp").generatedAlwaysAs(sql`data->>'security_stamp'`),
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
     tcgplayerEtchedId: integer("tcgplayer_etched_id").generatedAlwaysAs(
       sql`(data->>'tcgplayer_etched_id')::integer`,
@@ -425,6 +442,8 @@ export const cardPrinting = pgTable(
     index("card_printing_exact_names_idx").using("gin", table.exactNames),
     // And an a: word match inside artists.
     index("card_printing_folded_artist_idx").using("gin", table.foldedArtist.op("gin_trgm_ops")),
+    // And a wm: word find its watermark.
+    index("card_printing_watermarks_idx").using("gin", table.watermarks),
     // Trigrams let a t: word match inside type lines without reading every row.
     index("card_printing_type_line_idx").using("gin", table.typeLine.op("gin_trgm_ops")),
     // And a kw: word find its keyword.

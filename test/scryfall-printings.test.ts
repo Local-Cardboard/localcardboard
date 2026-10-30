@@ -314,6 +314,29 @@ describe("processPrintingLine", () => {
     expect(odd({ artist_ids: [7] })).toMatch(/^artist_ids\.0: /);
   });
 
+  it("turns away a watermark, border or stamp the lookup columns can't read", () => {
+    const odd = (changes: Record<string, unknown>) => {
+      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    // The watermark column reads the card's and each face's as text; most have none.
+    expect(odd({ watermark: "orzhov" })).toBe("printing");
+    expect(odd({ watermark: ["orzhov"] })).toMatch(/^watermark: /);
+    const faces = (watermark: unknown) => [
+      { name: "Crime", oracle_text: "", watermark },
+      { name: "Punishment", oracle_text: "" },
+    ];
+    expect(odd({ card_faces: faces("orzhov") })).toBe("printing");
+    expect(odd({ card_faces: faces(7) })).toMatch(/^card_faces\.0\.watermark: /);
+    // Every printing has a border colour; a stamp is text when there is one.
+    expect(odd({ border_color: undefined })).toMatch(/^border_color: /);
+    expect(odd({ border_color: "" })).toMatch(/^border_color: /);
+    expect(odd({ security_stamp: "oval" })).toBe("printing");
+    expect(odd({ security_stamp: undefined })).toBe("printing");
+    expect(odd({ security_stamp: true })).toMatch(/^security_stamp: /);
+  });
+
   it("turns away legalities or games the lookup columns can't read", () => {
     const odd = (changes: Record<string, unknown>) => {
       const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
