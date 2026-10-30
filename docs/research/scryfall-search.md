@@ -419,6 +419,26 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Cards, as `npm run search` counts them (Scryfall with `--extras game:paper`): `is:new` 33,998 (33,998), `is:old` 7,395 (7,402), `is:modern` 9,444 (9,445), `is:future` and `is:futureshifted` 232 (232), `is:colorshifted` 45 (45), `is:tombstone` 113 (113), `is:showcase` 2,242 (2,242), `is:extended` 3,660 (3,660), `is:timeshifted` 243 (243), `is:borderless` 6,122 (6,122). The 7 old cards and 1 modern one (Crusade) are cards whose every printing in that frame carries a content warning, which search leaves out (decision 49).
 - **What we do (#94):** each word reads the printing's frame edition, frame effects or border colour from its lookup columns (#79, #80), with `frame:`'s list of editions and eras; `is:timeshifted` follows the rule above, from the frame, rarity and set. `has:` and `not:` follow `is:`. `is:inverted` is ignored as an unknown value, as Scryfall ignores it (and as #89 does `is:online`); `frame:inverted` finds the inverted frame effect. Variations are searched like any printing, as our card file keeps them. **Not followed:** the ticket (#94) and §4 said `is:new` is the 2015 frame; Scryfall's is `frame:new`, so we follow Scryfall.
 
+**ID numbers and pictures** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `game:paper`, which leaves out the digital printings and, as our card file does not, the variations unless the search asks for them; ours from the full card database, Oct 30, 2026, without its 92 variations):
+
+| Word | What it takes | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:indicator` (`is:ci`) | `color_indicator` | 934 | 934 | |
+| `is:watermark` | `watermark` | 7,324 | 7,324 | |
+| `is:multiverseid` (`is:multiverse`) | `multiverse_ids`, not empty | 66,092 | 66,092 | |
+| `is:arenaid` | `arena_id` | 16,763 | 16,763 | |
+| `is:mtgoid` | `mtgo_id` | 57,592 | 57,592 | |
+| `is:tcgplayer` | `tcgplayer_id` | 103,343 | 103,343 | |
+| `is:cardmarket` | `cardmarket_id` | 101,264 | 101,262 | Scryfall has 2 Cardmarket IDs added since our card file was downloaded |
+| `is:resource` | `resource_id` | 15,283 | 8,283 | Scryfall's search knows resource IDs its card data doesn't publish: `!"Abyssal Specter" is:resource` finds ps11 60, whose card object (`/cards/search`, Oct 30, 2026) has no `resource_id`. By release year, Scryfall 801 before 2020, 1,968 in 2020–2023 and 12,514 since; ours 180, 382 and 7,721 |
+| `is:illustration` | `illustration_id` | 109,815 | 109,815 | `not:illustration` 764 (ours 764 too) |
+
+- Each counts a field on the card or on any face, and an empty one (`[]`, `""`) as missing (#84). With our 92 variations, ours are 939, 7,325, 66,113, 16,763, 57,602, 103,406, 101,327, 8,283 and 109,907.
+- Scryfall's advanced form names them "Color Indicator", "Watermark", "Multiverse ID", "Arena ID", "MTGO ID", "TCGplayer ID", "Cardmarket ID", "Resource ID" and "Illustration".
+- `is:ci` and `has:indicator` give `is:indicator`'s 362 cards, `is:multiverse` `is:multiverseid`'s 29,644, `has:watermark` `is:watermark`'s 4,701 and `has:cardmarket` `is:cardmarket`'s 34,732 (cards, no extras); `not:illustration is:illustration` finds nothing; `t:pest has:resource` gives 5 and `t:pest -has:resource` and `not:resource` 4 of `t:pest`'s 8 (ours 5 and 7: the resource IDs we lack).
+- Cards, as `npm run search` counts them (Scryfall with `--extras game:paper`): `has:indicator` 365 (365), `has:watermark` 4,642 (4,642), `has:multiverseid` 29,972 (29,979), `has:arenaid` 13,284 (13,284), `has:mtgoid` 30,041 (30,041), `has:tcgplayer` 35,133 (35,133), `has:cardmarket` 34,732 (34,732), `has:resource` 5,478 (9,203), `has:illustration` 37,625 (37,632), `not:illustration` 695 (695). The 7 multiverse and illustration cards are those whose every printing carries a content warning, which search leaves out (decision 49): Scryfall's `is:illustration game:paper is:contentwarning` gives exactly 7.
+- **What we do (#96):** each word reads the printing's list of the fields it has (#84); `has:` and `not:` follow `is:`, and `has:watermark` finds what `wm:` finds with any watermark (the list and the watermarks column agree on every printing). **Not followed:** `is:resource` matches only the resource IDs Scryfall's card data carries, about half of what its search finds; no other route gives us the rest.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
@@ -522,7 +542,7 @@ Scryfall has no single list of these words. The tables join the guide [syn], the
 
 | Words | What Scryfall says | From card fields? |
 |---|---|---|
-| `indicator` (form: `ci`), `watermark`, `multiverseid` (form: `multiverse`), `arenaid`, `mtgoid`, `tcgplayer`, `cardmarket`, `resource`, `illustration`, `artist`, `flavor` (flavour text), `flavorname`, `localizedname`, `printedtext`, `related`, `back` ("non-standard backs"), `lights` (attraction lights), `stamp` | "the cards have …" [adv], [syn-colors], [syn-flavor] | Yes: `color_indicator`, `watermark`, `multiverse_ids`, `arena_id`, `mtgo_id`, `tcgplayer_id`, `cardmarket_id`, `resource_id`, `illustration_id`, `artist`, `flavor_text`, `flavor_name`, `printed_name`, `printed_text`, `all_parts`, `card_back_id`, `attraction_lights`, `security_stamp` |
+| `indicator` (form: `ci`), `watermark`, `multiverseid` (form: `multiverse`), `arenaid`, `mtgoid`, `tcgplayer`, `cardmarket`, `resource`, `illustration`, `artist`, `flavor` (flavour text), `flavorname`, `localizedname`, `printedtext`, `related`, `back` ("non-standard backs"), `lights` (attraction lights), `stamp` | "the cards have …" [adv], [syn-colors], [syn-flavor] | Yes: `color_indicator`, `watermark`, `multiverse_ids`, `arena_id`, `mtgo_id`, `tcgplayer_id`, `cardmarket_id`, `resource_id`, `illustration_id`, `artist`, `flavor_text`, `flavor_name`, `printed_name`, `printed_text`, `all_parts`, `card_back_id`, `attraction_lights`, `security_stamp`. Not all of `resource`: its search finds resource IDs the card data lacks (§2, "ID numbers and pictures") |
 
 **No data in the card object**
 

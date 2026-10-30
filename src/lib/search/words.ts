@@ -219,8 +219,7 @@ const isValues: Record<string, ValueSpec> = {
     glossy
     default/typical/normal/traditional/baseline
     atypical/nondefault/abnormal/nontraditional surgefoil galaxyfoil fracturefoil
-    indicator/ci watermark multiverseid/multiverse arenaid mtgoid tcgplayer cardmarket
-    resource illustration artist flavor flavorname localizedname printedtext related back
+    artist flavor flavorname localizedname printedtext related back
     lights stamp
   `,
     { ticket: 43 },
@@ -242,6 +241,13 @@ const isValues: Record<string, ValueSpec> = {
   ...listed("bear vanilla hybrid/splitmana phyrexian/phyrexia", { built: true }),
   // Kinds of set (#90): the printing's set type, and is:funny Scryfall's joke cards.
   ...listed(`alchemy masterpiece memorabilia funny`, { built: true }),
+  // ID numbers and pictures (#96): each matches a printing that has the field, on the
+  // card or on a face.
+  ...listed(
+    `indicator/ci watermark multiverseid/multiverse arenaid mtgoid tcgplayer cardmarket
+     resource illustration`,
+    { built: true },
+  ),
   // Lists and flags (#89, part of #43): research note §2, "Lists and flags". Scryfall
   // ignores is:online: "Checking if cards are “online” is not supported" (Oct 30, 2026).
   ...listed("gamechanger reserved booster promo spotlight/story digital", { built: true }),
