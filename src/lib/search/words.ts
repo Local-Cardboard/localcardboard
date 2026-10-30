@@ -15,8 +15,9 @@ import type { Comparison, Term } from "./reader";
 // decisions 65 and 68), or neither: an option for how results are shown.
 export type WordKind = "printing" | "copy" | "option";
 
+// "invalid" is a pattern PostgreSQL can't read, which only search can find out.
 export type Treatment =
-  { kind: "searched" } | { kind: "no-data" | "not-built" | "unknown"; reason: string };
+  { kind: "searched" } | { kind: "no-data" | "not-built" | "unknown" | "invalid"; reason: string };
 
 export interface ValueSpec {
   aliases?: string[];
@@ -298,8 +299,8 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
       reason: `${word}: takes only ${spec.comparisons.map((c) => `"${c}"`).join(", ")}`,
     };
   }
-  // Patterns in names and type lines (ticket: 67).
-  if ((word === "name" || word === "t") && term.form === "regex") return NOT_BUILT;
+  // Patterns in rules and flavour text (ticket: 68).
+  if ((word === "o" || word === "ft") && term.form === "regex") return NOT_BUILT;
   if (spec.valueProblem) {
     const problem =
       term.form === "regex" ? "takes no pattern" : spec.valueProblem(value, comparison);
