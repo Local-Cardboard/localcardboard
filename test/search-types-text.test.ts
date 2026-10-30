@@ -34,6 +34,47 @@ const names = async (text: string) => (await find(text)).cards.map((card) => car
 
 const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
 
+describe("t: patterns", () => {
+  it("runs over the whole type line across faces", async () => {
+    expect(await names('!"Westvale Abbey" t:/land.*creature/')).toEqual([WESTVALE]);
+    expect(await names("t:/land \\/\\/ legendary/")).toEqual([WESTVALE]);
+  });
+
+  it("ignores capitals", async () => {
+    expect(await names("t:/LEGENDARY/")).toEqual(await names("t:legendary"));
+  });
+
+  it("anchors at the start and end of the type line", async () => {
+    // In Scryfall's name order, which ignores spaces.
+    expect(await names("type:/^instant$/")).toEqual([
+      "Abrupt Decay",
+      "A Good Day to Die",
+      "Lightning Bolt",
+      "Shock",
+    ]);
+  });
+
+  it("reads \\b as a word boundary", async () => {
+    expect(await names("t:/\\bspy\\b/")).toEqual(["Agents of HYDRA"]);
+    expect(await names("t:/\\bsp\\b/")).toEqual([]);
+    expect(await names("t:/\\yspy\\y/")).toEqual(["Agents of HYDRA"]);
+  });
+
+  // Type lines hold no symbols, so these only show PostgreSQL takes each expansion.
+  it("takes Scryfall's shorthands", async () => {
+    for (const shorthand of ["sm", "sc", "ss", "smr", "smh", "smp", "spt", "spp", "smm"]) {
+      const result = await find(`t:/\\${shorthand}/ or t:lizard`);
+      expect(result.warnings, shorthand).toEqual([]);
+      expect(result.cards.map((card) => card.name)).toEqual(["Sprouting Thrinax"]);
+    }
+  });
+
+  it("rejects a card when negated if any face matches", async () => {
+    expect(await names('!"Westvale Abbey" -t:/creature/')).toEqual([]);
+    expect(await names('!"Westvale Abbey" -t:/instant/')).toEqual([WESTVALE]);
+  });
+});
+
 describe("t: (type line)", () => {
   it("matches a word in the type line, whatever its capitals", async () => {
     expect(await names("t:legendary")).toEqual([
@@ -89,8 +130,9 @@ describe("t: (type line)", () => {
   it("ignores what it can't search, with a warning, and searches the rest", async () => {
     for (const [text, kind, reason] of [
       ["t>land", "unknown", 't: takes only ":", "="'],
-      ["t:/land.*creature/", "not-built", "not built yet"],
-      ["type:/legend/", "not-built", "not built yet"],
+      // PostgreSQL's own words for what's wrong, as on Scryfall (Oct 30, 2026).
+      ["t:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
+      ["type:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
     ]) {
       const result = await find(`${text} t:lizard`);
       expect(

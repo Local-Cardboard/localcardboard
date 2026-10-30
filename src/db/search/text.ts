@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { foldName } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
+import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
 
 // The type line and text words, as Scryfall matches them (research note §1.3, §2 and
@@ -13,8 +14,10 @@ import type { Term } from "@/lib/search/reader";
 // `t:legend` finds Legendary: a word or quoted phrase matches inside the type line,
 // whatever its capitals, " // " and "—" included (Scryfall: t:"creature — elf" finds
 // 644 cards, t:"creature elf" none; Oct 30, 2026). Type lines hold only ASCII and
-// "—", so nothing is folded.
+// "—", so nothing is folded. A pattern runs over that same line (q12:
+// `!"Westvale Abbey" t:/land.*creature/` matches).
 export function typeCondition(term: Term): SQL {
+  if (term.form === "regex") return sql`${cardPrinting.typeLine} ~ ${postgresPattern(term.value)}`;
   return sql`${cardPrinting.typeLine} ILIKE ${`%${likeEscaped(term.value)}%`}`;
 }
 

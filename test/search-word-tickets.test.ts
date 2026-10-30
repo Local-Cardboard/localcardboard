@@ -65,8 +65,8 @@ describe("each unbuilt search word names its ticket", () => {
         const comparison = searchWords[entry]?.comparisons?.[0] ?? ":";
         return `${entry}${comparison}x`;
       });
-    // Patterns in names and type lines (#67), and in rules text (#68).
-    const patterns = ["name:/bolt/", "t:/land.*creature/", "o:/draw/", "fo:/draw/"];
+    // Patterns in rules and flavour text (#68), even once their words are built.
+    const patterns = ["o:/x/", "oracle:/x/", "fo:/x/", "fulloracle:/x/", "ft:/x/", "flavor:/x/"];
     for (const text of [...unbuilt, ...patterns]) {
       const reading = readSearch(text);
       if (!reading.ok || reading.root?.type !== "term") throw new Error(text);

@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
+import { postgresPattern } from "@/lib/search/patterns";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import { isStat } from "@/lib/search/stats";
 import type { Treatment } from "@/lib/search/words";
@@ -81,10 +82,11 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
 
-  const reading = readSearch(text);
-  if (!reading.ok) {
-    return { ok: false, refusal: "too-long", message: reading.message, warnings: [] };
+  const read = readSearch(text);
+  if (!read.ok) {
+    return { ok: false, refusal: "too-long", message: read.message, warnings: [] };
   }
+  const reading = await withPatternsChecked(db, read);
   const warnings = warningsFor(reading);
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
@@ -111,6 +113,44 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
     return refuse("timed-out", "This search took too long. Narrow your search and try again.");
+  }
+}
+
+// The reading with every pattern PostgreSQL can't read ignored, with PostgreSQL's own
+// words for what's wrong, as on Scryfall: `t:/(/ t:pest` finds the 8 Pests, and says
+// "Invalid regular expression: parentheses () not balanced" (Oct 30, 2026).
+async function withPatternsChecked(db: Db, reading: SearchReading): Promise<SearchReading> {
+  const problems = new Map<Term, string>();
+  for (const term of reading.terms) {
+    if (term.form !== "regex" || term.treatment.kind !== "searched") continue;
+    const problem = await patternProblem(db, postgresPattern(term.value));
+    if (problem) problems.set(term, `invalid pattern: ${problem}`);
+  }
+  if (problems.size === 0) return reading;
+
+  const checked = (term: Term): Term => {
+    const reason = problems.get(term);
+    return reason ? { ...term, treatment: { kind: "invalid", reason } } : term;
+  };
+  const rebuilt = (part: Part): Part =>
+    part.type === "term" ? checked(part) : { ...part, parts: part.parts.map(rebuilt) };
+  return {
+    ...reading,
+    root: reading.root && rebuilt(reading.root),
+    terms: reading.terms.map(checked),
+  };
+}
+
+// What PostgreSQL finds wrong with a pattern, if anything. In a transaction of its
+// own (a savepoint inside another), so the error can't spoil a caller's.
+async function patternProblem(db: Db, pattern: string): Promise<string | undefined> {
+  try {
+    await db.transaction((tx) => tx.execute(sql`SELECT '' ~ ${pattern}`));
+    return undefined;
+  } catch (error) {
+    const invalid = causeWithCode(error, INVALID_REGULAR_EXPRESSION);
+    if (!invalid) throw error;
+    return invalid.message.replace(/^invalid regular expression: /, "");
   }
 }
 
@@ -272,11 +312,18 @@ async function findCards(
   });
 }
 
-// Postgres stops a statement past its timeout with "query_canceled" (57014). Drizzle
-// wraps the driver's error in its own, so look through the causes.
+// Postgres stops a statement past its timeout with "query_canceled" (57014).
 function isStatementTimeout(error: unknown): boolean {
+  return causeWithCode(error, "57014") !== undefined;
+}
+
+const INVALID_REGULAR_EXPRESSION = "2201B";
+
+// The error, or one of its causes, with the Postgres error code. Drizzle wraps the
+// driver's error in its own, so look through the causes.
+function causeWithCode(error: unknown, code: string): Error | undefined {
   for (let cause = error; cause instanceof Error; cause = cause.cause) {
-    if ((cause as { code?: unknown }).code === "57014") return true;
+    if ((cause as { code?: unknown }).code === code) return cause;
   }
-  return false;
+  return undefined;
 }
