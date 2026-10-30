@@ -6,10 +6,7 @@ import { describe, expect, it } from "vitest";
 // from every agent without anything else failing.
 describe("what CLAUDE.md points to", () => {
   // Backticked names in CLAUDE.md that look like paths but aren't files here.
-  const notFiles = new Map([
-    ["healingpro/localcardboard", "the GitHub repository"],
-    ["docs/adr/", "named to say decisions live in the decision log instead"],
-  ]);
+  const notFiles = new Map([["healingpro/localcardboard", "the GitHub repository"]]);
 
   it("names only files that exist", () => {
     const names = [...readFileSync("CLAUDE.md", "utf8").matchAll(/`([^`\s]+)`/g)].map(
