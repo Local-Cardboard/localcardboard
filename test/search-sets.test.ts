@@ -202,3 +202,38 @@ describe("oracleid", () => {
     await expectIgnored(`oracleid!=${PESTILENCE_DEMON}`, 'oracleid: takes only ":", "="');
   });
 });
+
+// ---- Dates (#74) ----
+
+describe("year", () => {
+  it("compares the printing's release year, with every comparison", async () => {
+    expect(await names("year<=2009")).toEqual(["Cloud Sprite", "Plains"]);
+    expect(await names("year=2010")).toEqual(["Jace, the Mind Sculptor", "Pestilence Demon"]);
+    expect(await names("year:2007")).toEqual(["Cloud Sprite"]);
+    expect(await names("year<2010")).toEqual(["Cloud Sprite", "Plains"]);
+    expect(await names("year>2010 year<2026")).toEqual([]);
+    expect(await names("year>=2026 st:promo")).toEqual(["Bloom Tender", EMERITUS]);
+    expect(await names("year!=2026")).toEqual([
+      "Cloud Sprite",
+      "Jace, the Mind Sculptor",
+      "Pestilence Demon",
+      "Plains",
+    ]);
+    expect(await names("-year:2026")).toEqual(await names("year!=2026"));
+  });
+
+  it("finds nothing for a value that isn't a year, with no warning", async () => {
+    // Scryfall: `t:pest or year>=abc` and `t:pest or year:21` find the 8 Pests, with no
+    // warning (Oct 30, 2026).
+    for (const text of ["year>=abc", "year:21"]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
+  it("takes no pattern", async () => {
+    // Scryfall: "Unknown regular expression keyword “year”" (Oct 30, 2026).
+    await expectIgnored("year:/2010/", "year: takes no pattern");
+  });
+});

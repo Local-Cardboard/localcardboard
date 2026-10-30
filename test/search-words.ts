@@ -159,7 +159,7 @@ export const ticketWords: Record<number, string> = {
 
   73: "f banned restricted game",
 
-  74: "year date",
+  74: "date",
   41: "a artists wm border frame stamp",
   42: `prints sets paperprints papersets illustrations in
        new:rarity new:art new:artist new:flavor new:frame

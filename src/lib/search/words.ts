@@ -212,7 +212,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   game: { ticket: 73 },
 
   // Dates (#74)
-  year: { ticket: 74 },
+  year: { built: true },
   date: { ticket: 74 },
 
   // Artist and the printing's look
