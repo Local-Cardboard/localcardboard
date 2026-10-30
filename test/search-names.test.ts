@@ -2,7 +2,14 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
-import { editedLine, loadPrintings, searchLine, searchLines } from "./search-fixtures";
+import {
+  editedLine,
+  loadPrintings,
+  markMissing,
+  printingId,
+  searchLine,
+  searchLines,
+} from "./search-fixtures";
 import { researchNoteIsWords, researchNoteWords } from "./search-words";
 
 let database: TestDatabase;
@@ -180,6 +187,22 @@ describe("search results", () => {
     expect(await names("is:contentwarning")).toEqual([]);
     expect(await names("is:contentwarning or shock")).toEqual(["Shock"]);
     expect(await names("shock not:contentwarning")).toEqual(["Shock"]);
+  });
+
+  it("never show a missing printing, even to a search naming it exactly (decision 77)", async () => {
+    await markMissing(database, [printingId("Shock")]);
+    expect(await names('!"shock"')).toEqual([]);
+    expect(await names("shock or firebolt")).toEqual(["Firebolt"]);
+    expect(await names("-shock firebolt")).toEqual(["Firebolt"]);
+  });
+
+  it("show a card with a missing printing by one Scryfall still lists", async () => {
+    // m11's is the newer of Lightning Bolt's two printings.
+    await markMissing(database, [printingId("Lightning Bolt", "m11")]);
+    const bolt = (await find('!"lightning bolt"')).cards.find(
+      (card) => card.name === "Lightning Bolt",
+    );
+    expect(bolt?.printing.setCode).toBe("lea");
   });
 
   it("ignore a pattern after is:, not: or has:, with a warning", async () => {

@@ -13,6 +13,7 @@ import {
   downtownTulsa,
   loadPrintings,
   loadStock,
+  markMissing,
   printingId,
   searchLines,
   testShops,
@@ -73,6 +74,20 @@ describe("search, by default", () => {
     const result = await find("bolt or shock");
     expect(result).toMatchObject({ total: 1, leftOut: 4 });
     expect(await find("shock")).toMatchObject({ total: 1, leftOut: 0 });
+  });
+
+  it("leaves out stock at a missing printing, with the printing (decision 77)", async () => {
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: printingId("Shock") },
+      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "lea") },
+    ]);
+    await markMissing(database, [printingId("Shock"), printingId("Lightning Bolt", "lea")]);
+    // Lightning Bolt still matches by its m11 printing, which no shop has; Shock not at all.
+    expect(await find("shock or lightning")).toMatchObject({ total: 0, leftOut: 2 });
+    expect(await names("shock or lightning include:unstocked")).toEqual([
+      "Emeritus of Conflict // Lightning Bolt",
+      "Lightning Bolt",
+    ]);
   });
 });
 

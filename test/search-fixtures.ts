@@ -231,3 +231,16 @@ export async function loadStock(database: TestDatabase, lines: TestStockLine[]):
     JOIN shop ON shop.slug = line.slug`,
   );
 }
+
+// Marks printings missing, as the Scryfall import does when Scryfall stops listing
+// them (decision 33). The full card database has none (Oct 30, 2026), so only a
+// fixture can show one.
+export async function markMissing(database: TestDatabase, scryfallIds: string[]): Promise<void> {
+  const ids = sql.join(
+    scryfallIds.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  );
+  await database.rows(
+    sql`UPDATE card_printing SET missing_since = '2026-10-30' WHERE scryfall_id IN (${ids})`,
+  );
+}
