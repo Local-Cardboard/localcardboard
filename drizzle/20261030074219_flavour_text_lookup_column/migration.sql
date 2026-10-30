@@ -1,0 +1,2 @@
+ALTER TABLE "card_printing" ADD COLUMN "face_flavor_text" text[] GENERATED ALWAYS AS (array_remove(CASE WHEN data ? 'card_faces' THEN array_remove(ARRAY[data->'card_faces'->0->>'flavor_text', data->'card_faces'->1->>'flavor_text', data->'card_faces'->2->>'flavor_text', data->'card_faces'->3->>'flavor_text', data->'card_faces'->4->>'flavor_text'], NULL)
+    ELSE ARRAY[data->>'flavor_text'] END, NULL)) STORED;
