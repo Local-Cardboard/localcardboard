@@ -143,6 +143,13 @@ describe("the printing lookup columns", () => {
       { ...none, printing: "emn 15b", layout: "meld", booster: true, meldRole: "meld_result" },
       {
         ...none,
+        printing: "iko 387",
+        layout: "normal",
+        promoTypes: ["godzillaseries", "boosterfun"],
+      },
+      { ...none, printing: "mid 47", layout: "transform", booster: true },
+      {
+        ...none,
         printing: "mir 87†",
         layout: "normal",
         booster: true,
@@ -166,11 +173,19 @@ describe("the printing lookup columns", () => {
         promo: true,
         promoTypes: ["prerelease", "datestamped", "universesbeyond"],
       },
+      {
+        ...none,
+        printing: "pmei 2020-8",
+        layout: "modal_dfc",
+        promo: true,
+        promoTypes: ["mediainsert"],
+      },
       // A reprint: its related cards list the first printing's ID, so its name finds its
       // entry.
       { ...none, printing: "sld 1336b", layout: "meld", meldRole: "meld_result" },
       { ...none, printing: "tfra 16", layout: "emblem" },
       { ...none, printing: "tfrc 3", layout: "token" },
+      { ...none, printing: "unf 230a", layout: "normal", booster: true },
       { ...none, printing: "unk MZ05a", layout: "normal", promoTypes: ["playtest"] },
       {
         ...none,
@@ -179,6 +194,132 @@ describe("the printing lookup columns", () => {
         booster: true,
         gameChanger: true,
         reserved: true,
+      },
+    ]);
+  });
+
+  // Each worked out by hand from the fixture printings' Scryfall data (criteriaLines).
+  // A field counts when it is on the card or on any face, and isn't empty: The
+  // Convincing General's artist is "", and most have no multiverse IDs ([]).
+  it("list the fields each printing has, and its card back (decision 52)", async () => {
+    const printings = await database.db
+      .select({
+        printing: sql<string>`${schema.cardPrinting.setCode} || ' ' || ${schema.cardPrinting.collectorNumber}`,
+        presentFields: schema.cardPrinting.presentFields,
+        cardBackId: schema.cardPrinting.cardBackId,
+      })
+      .from(schema.cardPrinting)
+      .orderBy(schema.cardPrinting.setCode, schema.cardPrinting.collectorNumber);
+    const standardBack = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
+    const ids = ["tcgplayer_id", "cardmarket_id"];
+    const picture = ["illustration_id", "artist"];
+    expect(printings).toEqual([
+      // An art card: its picture is on its faces.
+      { printing: "afra 1", presentFields: picture, cardBackId: null },
+      {
+        printing: "dom 103",
+        presentFields: [
+          ...["watermark", "multiverse_ids", "arena_id", "mtgo_id", ...ids],
+          ...[...picture, "flavor_text", "card_back_id"],
+        ],
+        cardBackId: standardBack,
+      },
+      {
+        printing: "emn 15",
+        presentFields: [
+          ...["multiverse_ids", "mtgo_id", ...ids, ...picture, "flavor_text", "all_parts"],
+          ...["card_back_id", "security_stamp"],
+        ],
+        cardBackId: "b226f2b2-3d2e-4a4f-92fc-0bb52ca107b3",
+      },
+      {
+        printing: "emn 15b",
+        presentFields: ["multiverse_ids", ...picture, "flavor_text", "all_parts", "card_back_id"],
+        cardBackId: standardBack,
+      },
+      // Japanese, with its printed name and text, and a Godzilla name.
+      {
+        printing: "iko 387",
+        presentFields: [
+          ...["arena_id", ...ids, ...picture, "flavor_name", "printed_name", "printed_text"],
+          ...["card_back_id", "security_stamp"],
+        ],
+        cardBackId: standardBack,
+      },
+      // Two-faced, without a card back of its own: its colour indicator, pictures and
+      // flavour text are on its faces.
+      {
+        printing: "mid 47",
+        presentFields: [
+          ...["color_indicator", "multiverse_ids", "arena_id", "mtgo_id", ...ids, "resource_id"],
+          ...[...picture, "flavor_text", "all_parts"],
+        ],
+        cardBackId: null,
+      },
+      {
+        printing: "mir 87†",
+        presentFields: ["cardmarket_id", ...picture, "card_back_id"],
+        cardBackId: standardBack,
+      },
+      {
+        printing: "opca 78",
+        presentFields: ["multiverse_ids", ...ids, ...picture, "card_back_id"],
+        cardBackId: "7840c131-f96b-4700-9347-2215c43156e6",
+      },
+      {
+        printing: "p07 6",
+        presentFields: [...ids, ...picture, "card_back_id"],
+        cardBackId: standardBack,
+      },
+      {
+        printing: "pltr 120s",
+        presentFields: [...ids, ...picture, "flavor_text", "card_back_id", "security_stamp"],
+        cardBackId: standardBack,
+      },
+      // Japanese and two-faced: its printed names and texts are on its faces.
+      {
+        printing: "pmei 2020-8",
+        presentFields: [
+          ...["watermark", ...ids, ...picture, "flavor_text", "printed_name", "printed_text"],
+          "security_stamp",
+        ],
+        cardBackId: null,
+      },
+      {
+        printing: "sld 1336b",
+        presentFields: [...picture, "flavor_text", "all_parts", "card_back_id"],
+        cardBackId: standardBack,
+      },
+      {
+        printing: "tfra 16",
+        presentFields: [...picture, "all_parts", "card_back_id"],
+        cardBackId: standardBack,
+      },
+      {
+        printing: "tfrc 3",
+        presentFields: [...picture, "all_parts", "card_back_id"],
+        cardBackId: standardBack,
+      },
+      // An Attraction, with its lights and its own card back.
+      {
+        printing: "unf 230a",
+        presentFields: [
+          ...["multiverse_ids", ...ids, ...picture, "all_parts", "card_back_id"],
+          ...["attraction_lights", "security_stamp"],
+        ],
+        cardBackId: "76743858-dd9d-4e14-aad6-6cbad9ddc180",
+      },
+      {
+        printing: "unk MZ05a",
+        presentFields: ["tcgplayer_id", "flavor_text", "card_back_id"],
+        cardBackId: standardBack,
+      },
+      {
+        printing: "usg 321",
+        presentFields: [
+          ...["multiverse_ids", "mtgo_id", ...ids, ...picture, "flavor_text", "card_back_id"],
+        ],
+        cardBackId: standardBack,
       },
     ]);
   });

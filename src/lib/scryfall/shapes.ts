@@ -105,6 +105,21 @@ export const printingShape = z
     textless: z.boolean().nullish(),
     oversized: z.boolean().nullish(),
     variation: z.boolean().nullish(),
+    // The present-fields column lists each of these the printing has, on the card or
+    // on a face, and the card back column reads its back's ID. Each must be what
+    // Scryfall documents, so a field of the wrong kind can't count as present.
+    color_indicator: colours.nullish(),
+    multiverse_ids: z.array(z.int()).nullish(),
+    arena_id: z.int().nullish(),
+    mtgo_id: z.int().nullish(),
+    cardmarket_id: z.int().nullish(),
+    resource_id: z.string().nullish(),
+    illustration_id: id.nullish(),
+    flavor_name: z.string().nullish(),
+    printed_name: z.string().nullish(),
+    printed_text: z.string().nullish(),
+    card_back_id: id.nullish(),
+    attraction_lights: z.array(z.int()).nullish(),
     digital: z.boolean(),
     tcgplayer_id: tcgplayerId,
     tcgplayer_etched_id: tcgplayerId,
@@ -142,6 +157,13 @@ export const printingShape = z
           flavor_text: z.string().nullish(),
           // And the watermark column, which reads each face's too.
           watermark: z.string().nullish(),
+          // And the present-fields column, for those Scryfall puts on a face.
+          color_indicator: colours.nullish(),
+          illustration_id: id.nullish(),
+          artist: z.string().nullish(),
+          flavor_name: z.string().nullish(),
+          printed_name: z.string().nullish(),
+          printed_text: z.string().nullish(),
           ...stats,
         }),
       )

@@ -351,6 +351,52 @@ describe("processPrintingLine", () => {
     }
   });
 
+  it("turns away fields present that the lookup columns can't read", () => {
+    // The present-fields column lists each field the printing has; each must be what
+    // Scryfall documents, so a field of the wrong kind can't count as present.
+    const kinds: [field: string, good: unknown, bad: unknown][] = [
+      ["color_indicator", ["U"], "U"],
+      ["multiverse_ids", [580317], 580317],
+      ["arena_id", 77123, "77123"],
+      ["mtgo_id", 94338, "94338"],
+      ["cardmarket_id", 581238, "581238"],
+      ["resource_id", "d1Wh2nHDtSm", 7],
+      ["illustration_id", "7fb3a4c0-d1d8-4d2a-ae1a-fcfdc1b8da57", "illustration"],
+      ["flavor_name", "Mechagodzilla", 7],
+      ["printed_name", "結晶の巨人", 7],
+      ["printed_text", "飛行", 7],
+      ["card_back_id", "0aeebaf5-8c7d-4636-9e82-8c27447861f7", "standard"],
+      ["attraction_lights", [2, 3, 6], 2],
+    ];
+    for (const [field, good, bad] of kinds) {
+      expect(odd({ [field]: good }), field).toBe("printing");
+      expect(odd({ [field]: undefined }), field).toBe("printing");
+      expect(odd({ [field]: bad }), field).toMatch(new RegExp(`^${field}: `));
+    }
+    expect(odd({ multiverse_ids: [] })).toBe("printing");
+    expect(odd({ multiverse_ids: ["580317"] })).toMatch(/^multiverse_ids\.0: /);
+    expect(odd({ attraction_lights: ["2"] })).toMatch(/^attraction_lights\.0: /);
+    expect(odd({ color_indicator: ["blue"] })).toMatch(/^color_indicator\.0: /);
+    // Scryfall puts these on a face too.
+    const onFaces: [field: string, good: unknown, bad: unknown][] = [
+      ["color_indicator", ["U"], "U"],
+      ["illustration_id", "7fb3a4c0-d1d8-4d2a-ae1a-fcfdc1b8da57", "illustration"],
+      ["artist", "Matt Stewart", 7],
+      ["flavor_name", "Mechagodzilla", 7],
+      ["printed_name", "結晶の巨人", 7],
+      ["printed_text", "飛行", 7],
+    ];
+    const twoFaces = (face: Record<string, unknown>) => ({
+      card_faces: faces({ oracle_text: "", ...face }, { oracle_text: "" }),
+    });
+    for (const [field, good, bad] of onFaces) {
+      expect(odd(twoFaces({ [field]: good })), field).toBe("printing");
+      expect(odd(twoFaces({ [field]: bad })), field).toMatch(
+        new RegExp(`^card_faces\\.0\\.${field}: `),
+      );
+    }
+  });
+
   it("turns away legalities or games the lookup columns can't read", () => {
     // The legalities column is Scryfall's object of format and legality, never null.
     expect(odd({ legalities: { modern: "legal", tlr: "banned" } })).toBe("printing");

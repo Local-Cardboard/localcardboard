@@ -1,0 +1,131 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "c16a2976-7c1d-417d-ae74-359dfe79885d",
+  "prevIds": [
+    "44a2154b-5dd3-4164-a020-3708edfb5368"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "present_fields"
+      ],
+      "writes": [
+        "s|col|public.card_printing.present_fields",
+        "n|col|public.card_printing.present_fields",
+        "e|col|public.card_printing.present_fields"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "card_back_id"
+      ],
+      "writes": [
+        "s|col|public.card_printing.card_back_id",
+        "n|col|public.card_printing.card_back_id",
+        "e|col|public.card_printing.card_back_id"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_present_fields_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_present_fields_idx",
+        "n|idx|public.card_printing_present_fields_idx",
+        "e|idx|public.card_printing_present_fields_idx",
+        "n|rel|public.card_printing_present_fields_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.present_fields"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "present_fields",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "array_remove(ARRAY[CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.color_indicator ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].color_indicator ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'color_indicator' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.watermark ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].watermark ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'watermark' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.multiverse_ids ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].multiverse_ids ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'multiverse_ids' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.arena_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].arena_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'arena_id' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.mtgo_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].mtgo_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'mtgo_id' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.tcgplayer_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].tcgplayer_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'tcgplayer_id' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.cardmarket_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].cardmarket_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'cardmarket_id' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.resource_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].resource_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'resource_id' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.illustration_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].illustration_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'illustration_id' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.artist ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].artist ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'artist' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.flavor_text ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].flavor_text ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'flavor_text' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.flavor_name ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].flavor_name ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'flavor_name' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.printed_name ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].printed_name ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'printed_name' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.printed_text ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].printed_text ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'printed_text' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.all_parts ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].all_parts ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'all_parts' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.card_back_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].card_back_id ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'card_back_id' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.attraction_lights ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].attraction_lights ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'attraction_lights' END, CASE WHEN jsonb_path_exists(data, '$ ? (exists(@.security_stamp ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))) || exists(@.card_faces[*].security_stamp ? (@.type() != \"null\" && !(@.type() == \"string\" && @ == \"\"))))') THEN 'security_stamp' END], NULL)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_back_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "(data->>'card_back_id')::uuid",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_present_fields_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "present_fields",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

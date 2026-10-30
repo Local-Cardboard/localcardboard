@@ -111,6 +111,44 @@ const ownMeldEntry = sql.raw(
 const ownName = sql`jsonb_object(ARRAY['name', data->>'name'])`;
 const meldRole = sql`jsonb_path_query_first(data, ${ownMeldEntry}, ${ownName}) #>> '{}'`;
 
+// The fields the has: words ask about (research note §4), in Scryfall's spelling.
+export const PRESENT_FIELD_NAMES = [
+  "color_indicator",
+  "watermark",
+  "multiverse_ids",
+  "arena_id",
+  "mtgo_id",
+  "tcgplayer_id",
+  "cardmarket_id",
+  "resource_id",
+  "illustration_id",
+  "artist",
+  "flavor_text",
+  "flavor_name",
+  "printed_name",
+  "printed_text",
+  "all_parts",
+  "card_back_id",
+  "attraction_lights",
+  "security_stamp",
+] as const;
+export type PresentField = (typeof PRESENT_FIELD_NAMES)[number];
+
+// A value that counts: not null and not "", and, in a list, each entry (lax mode reads
+// a list's entries, so an empty list has none). Scryfall writes no artist as "" (765
+// printings, Oct 30, 2026; its not:artist finds 766, digital ones included). Each kind
+// is tested on its own, as comparing a number with "" is neither true nor false.
+const COUNTS = `@.type() != "null" && !(@.type() == "string" && @ == "")`;
+
+// The fields among those the printing has, on the card or on any face, in the order
+// listed. Each is picked by name, as no built-in function filters a JSON object's keys
+// into a text[] without a subquery.
+const fieldChecks = PRESENT_FIELD_NAMES.map((field) => {
+  const onCardOrFace = `'$ ? (exists(@.${field} ? (${COUNTS})) || exists(@.card_faces[*].${field} ? (${COUNTS})))'`;
+  return `CASE WHEN jsonb_path_exists(data, ${onCardOrFace}) THEN '${field}' END`;
+});
+const presentFields = sql.raw(`array_remove(ARRAY[${fieldChecks.join(", ")}], NULL)`);
+
 // A list of colour letters as bits (src/lib/search/colours.ts), so search can compare
 // sets of colours with `&`. Null stays null.
 function colourBits(list: SQL, bits: Record<string, number>): SQL {
@@ -471,6 +509,15 @@ export const cardPrinting = pgTable(
     textless: boolean("textless").notNull().generatedAlwaysAs(flag("textless")),
     oversized: boolean("oversized").notNull().generatedAlwaysAs(flag("oversized")),
     variation: boolean("variation").notNull().generatedAlwaysAs(flag("variation")),
+    // Which of the fields the has: words ask about it has, on the card or on a face
+    // (#84): one list, so each word reads the same column. And its card back, for
+    // has:back's non-standard backs; a two-faced printing has none of its own.
+    presentFields: text("present_fields")
+      .array()
+      .$type<PresentField[]>()
+      .notNull()
+      .generatedAlwaysAs(presentFields),
+    cardBackId: uuid("card_back_id").generatedAlwaysAs(sql`(data->>'card_back_id')::uuid`),
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
     tcgplayerEtchedId: integer("tcgplayer_etched_id").generatedAlwaysAs(
       sql`(data->>'tcgplayer_etched_id')::integer`,
@@ -493,6 +540,8 @@ export const cardPrinting = pgTable(
     index("card_printing_folded_artist_idx").using("gin", table.foldedArtist.op("gin_trgm_ops")),
     // And a wm: word find its watermark.
     index("card_printing_watermarks_idx").using("gin", table.watermarks),
+    // And a has: word find the printings with a rare field (`present_fields @> …`).
+    index("card_printing_present_fields_idx").using("gin", table.presentFields),
     // Trigrams let a t: word match inside type lines without reading every row.
     index("card_printing_type_line_idx").using("gin", table.typeLine.op("gin_trgm_ops")),
     // And a kw: word find its keyword.
