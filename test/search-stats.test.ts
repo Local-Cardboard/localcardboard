@@ -250,3 +250,39 @@ describe("stat values", () => {
     }
   });
 });
+
+describe("a number with a plus sign", () => {
+  // Scryfall: !"Signal Pest" pow=+0, tou=+1, pt=+1 and Jace Beleren's loy=+3 are
+  // ignored ("Unknown keyword “pow”"), !"Sol Ring" mv=+1 too ("The value must be a
+  // number"); pow>=+0, tou>+0, pow!=+5, loy<+5 and cmc<+5 find nothing, with no warning
+  // (Oct 30, 2026; research note §2).
+  it("is ignored with : or =, with a warning", async () => {
+    for (const [text, reason] of [
+      ["mv=+1", 'mv: "+1" has a plus sign'],
+      ["cmc:+1", 'mv: "+1" has a plus sign'],
+      ["pow=+0", 'pow: "+0" has a plus sign'],
+      ["tou:+1", 'tou: "+1" has a plus sign'],
+      ["pt=+1", 'pt: "+1" has a plus sign'],
+      ["loyalty=+3", 'loy: "+3" has a plus sign'],
+    ]) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+    }
+  });
+
+  it("finds nothing with any other comparison, with no warning", async () => {
+    for (const text of ["pow>=+0", "tou>+0", "pow!=+5", "pt<+9", "cmc<+5", "mv>=+0"]) {
+      const result = await find(`!tarmogoyf ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+    expect(await names('!"Nissa, Steward of Elements" loy<+5')).toEqual([]);
+  });
+});

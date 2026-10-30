@@ -5,7 +5,7 @@ import { cardPrinting } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import { isStat } from "@/lib/search/stats";
-import type { Treatment } from "@/lib/search/words";
+import { isPlusSignedNumber, type Treatment } from "@/lib/search/words";
 import { colourCondition } from "./colours";
 import { devotionCondition } from "./devotion";
 import { manaCondition } from "./mana";
@@ -231,6 +231,7 @@ function condition(part: Part): SQL {
 }
 
 function termCondition(term: Term): SQL {
+  if (isPlusSignedNumber(term.word, term.value)) return sql`false`;
   if (term.word === "name") return nameCondition(term);
   if (term.word === "c" || term.word === "id" || term.word === "produces") {
     return colourCondition(term);

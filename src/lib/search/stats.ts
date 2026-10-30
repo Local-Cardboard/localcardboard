@@ -25,11 +25,14 @@ for (const stat of Object.keys(STAT_WORDS).filter(isStat)) {
   for (const spelling of [stat, ...STAT_WORDS[stat]]) statSpellings.set(spelling, stat);
 }
 
-// A number as typed, with an optional sign and decimals: 3, -1, 0.5 or .5. It stays
-// text, for Postgres to read exactly. LEADING_NUMBER finds one at the start of a value.
-const NUMBER_PATTERN = String.raw`[+-]?(\d+(\.\d*)?|\.\d+)`;
-export const NUMBER = new RegExp(`^${NUMBER_PATTERN}$`);
-export const LEADING_NUMBER = new RegExp(`^${NUMBER_PATTERN}`);
+// A number as typed, with an optional minus sign and decimals: 3, -1, 0.5 or .5. It
+// stays text, for Postgres to read exactly. LEADING_NUMBER finds one at the start of a
+// value. Scryfall's number words take no plus sign: PLUS_SIGNED finds a number with one,
+// as +1 (research note §2).
+const UNSIGNED = String.raw`(\d+(\.\d*)?|\.\d+)`;
+export const NUMBER = new RegExp(`^-?${UNSIGNED}$`);
+export const LEADING_NUMBER = new RegExp(`^-?${UNSIGNED}`);
+export const PLUS_SIGNED = new RegExp(`^\\+${UNSIGNED}$`);
 
 export type StatValue = { kind: "number"; number: string } | { kind: "stat"; stat: Stat };
 

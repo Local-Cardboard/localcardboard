@@ -9,7 +9,7 @@ import { readColours, readProducedMana } from "./colours";
 import { readDate } from "./dates";
 import { readDevotion, readManaCost } from "./mana";
 import { problemOf, type Read } from "./read";
-import { NUMBER, readManaValue, readStatValue, STAT_WORDS } from "./stats";
+import { NUMBER, PLUS_SIGNED, readManaValue, readStatValue, STAT_WORDS } from "./stats";
 import type { Comparison, Term } from "./reader";
 
 // What a search word tests: the printing, a copy a shop has (the fitting copy rule,
@@ -41,6 +41,10 @@ interface WordSpec extends ValueSpec {
   // ignores one, as Scryfall does: "Unknown regular expression keyword “cn”", and
   // “is” for is:, not: and has: (Oct 30, 2026).
   patterns?: boolean;
+  // Whether it compares numbers. Scryfall's number words take no plus sign: with : or =
+  // they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other comparison
+  // `pow>=+0` finds nothing, with no warning (Oct 30, 2026; research note §2).
+  numbers?: boolean;
   // What's wrong with a value it can't take, when its values follow a rule.
   valueProblem?: (value: string, comparison: Comparison) => string | undefined;
 }
@@ -55,7 +59,12 @@ function valueProblemOf(
 const statWords = Object.fromEntries(
   Object.entries(STAT_WORDS).map(([stat, aliases]): [string, WordSpec] => [
     stat,
-    { aliases: [...aliases], built: true, valueProblem: valueProblemOf(readStatValue) },
+    {
+      aliases: [...aliases],
+      built: true,
+      numbers: true,
+      valueProblem: valueProblemOf(readStatValue),
+    },
   ]),
 );
 
@@ -216,6 +225,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   mv: {
     aliases: ["manavalue", "cmc"],
     built: true,
+    numbers: true,
     valueProblem: valueProblemOf(readManaValue),
   },
   devotion: { built: true, valueProblem: valueProblemOf(readDevotion) },
@@ -239,7 +249,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
 
   // Rarity and EDHREC rank (#72)
   r: { aliases: ["rarity"], values: rarities, built: true },
-  edhrec: { aliases: ["edhrecrank"], built: true, valueProblem: edhrecRankProblem },
+  edhrec: { aliases: ["edhrecrank"], built: true, numbers: true, valueProblem: edhrecRankProblem },
 
   // Formats and games (#73): Scryfall finds nothing for these with any other
   // comparison (f!=modern, game>arena; Oct 30, 2026).
@@ -249,7 +259,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   game: { values: games, built: true, comparisons: [":", "="] },
 
   // Dates (#74)
-  year: { built: true },
+  year: { built: true, numbers: true },
   date: { built: true, valueProblem: dateProblem },
 
   // Artist and the printing's look
@@ -373,6 +383,12 @@ function treatment(spec: ValueSpec): Treatment {
 
 // How search treats a term, from its canonical search word (or the word as typed
 // when there is none), comparison, value and how the value was written.
+// A number word's value with a plus sign, as +1, which Scryfall takes as no number: the
+// search condition for it, with a comparison other than : or =, finds nothing.
+export function isPlusSignedNumber(word: string, value: string): boolean {
+  return wordSpec(word)?.numbers === true && PLUS_SIGNED.test(value);
+}
+
 export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "form">): Treatment {
   const { word, comparison, value } = term;
   const spec = wordSpec(word);
@@ -386,6 +402,10 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   }
   if (term.form === "regex" && !spec.patterns) {
     return { kind: "unknown", reason: `${word}: takes no pattern` };
+  }
+  if (isPlusSignedNumber(word, value)) {
+    if (comparison !== ":" && comparison !== "=") return treatment(spec);
+    return { kind: "unknown", reason: `${word}: "${value}" has a plus sign` };
   }
   const problem = spec.valueProblem?.(value, comparison);
   if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };

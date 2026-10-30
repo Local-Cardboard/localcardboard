@@ -83,7 +83,7 @@ function setCodeCondition(term: Term): SQL {
 // plain number may have a minus sign or decimals, but not a plus sign: s:unh cn>-1
 // finds the whole set, s:unh cn=5.0 finds 5, and s:unh cn=+5 nothing.
 function collectorNumberCondition(term: Term): SQL {
-  if (term.form === "plain" && NUMBER.test(term.value) && !term.value.startsWith("+")) {
+  if (term.form === "plain" && NUMBER.test(term.value)) {
     return sql`${collectorNumberValue} ${operator(term.comparison)} ${term.value}::numeric`;
   }
   if (term.comparison !== ":" && term.comparison !== "=") return sql`false`;

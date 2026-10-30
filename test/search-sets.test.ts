@@ -369,6 +369,15 @@ describe("year", () => {
     // Scryfall: "Unknown regular expression keyword “year”" (Oct 30, 2026).
     await expectIgnored("year:/2010/", "year: takes no pattern");
   });
+
+  it("ignores a plus sign with : or =, and finds nothing with it otherwise", async () => {
+    // Scryfall: !"Signal Pest" year=+2010 is ignored ("Unknown keyword “year”"), and
+    // t:pest year>=+1990 finds nothing, with no warning (Oct 30, 2026; research note §2).
+    await expectIgnored("year=+2010", 'year: "+2010" has a plus sign');
+    const result = await find("year>=+1990");
+    expect(result.cards).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
 });
 
 describe("date", () => {
@@ -547,6 +556,15 @@ describe("edhrec (EDHREC rank)", () => {
     // Scryfall: `edhrec:abc` and `edhrec:/1/` are ignored with a warning (Oct 30, 2026).
     await expectIgnored("edhrec:abc", 'edhrec: "abc" isn\'t a number');
     await expectIgnored("edhrec:/1/", "edhrec: takes no pattern");
+  });
+
+  it("ignores a plus sign with : or =, and finds nothing with it otherwise", async () => {
+    // Scryfall: !"Sol Ring" edhrec=+1 is ignored ("Unknown keyword “edhrec”"), and
+    // edhrec<+2 finds nothing, with no warning (Oct 30, 2026; research note §2).
+    await expectIgnored("edhrec=+1", 'edhrec: "+1" has a plus sign');
+    const result = await find('!"Sol Ring" edhrec<+2');
+    expect(result.cards).toEqual([]);
+    expect(result.warnings).toEqual([]);
   });
 });
 
