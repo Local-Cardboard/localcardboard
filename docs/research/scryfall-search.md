@@ -176,21 +176,28 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 **Names and quotes.**
 
 - Bare words search card names [syn-neg]. Measured: they match inside names, not only whole words. `bolt` returned 41 cards, Boltwing Marauder, Firebolt and Thunderbolt among them (q06). Hyphens and accents are ignored: `limdul` and `lim-dul` each returned the 8 "Lim-Dûl" cards (q07, q08).
-- Quotes `" "` hold text with spaces or punctuation [syn-oracle], [syn-flavor].
+- Quotes `" "` hold text with spaces or punctuation [syn-oracle], [syn-flavor]. Measured: a run of spaces in a `t:`, `o:` or `ft:` phrase counts as one. `t:"legendary  creature"` (two spaces) returned 3,617 cards, the same as `t:"legendary creature"` (Oct 30, 2026).
 - `!` before a word or quoted phrase finds that exact name, still case-insensitive [syn-exact]. It matches a face's name too. Measured: `!"Lightning Bolt"` returned 2 cards, Lightning Bolt and *Emeritus of Conflict // Lightning Bolt*, a Secrets of Strixhaven card (2026) whose "prepared spell" half is called Lightning Bolt (q19).
 - Case: exact names and regexes are case-insensitive [syn-exact], [rx-flavor]. The guide says nothing about other words.
 
 **Regular expressions** ([guide][syn-regex], [regex page][rx]).
 
-- `/…/` works with `t:`/`type:`, `o:`/`oracle:`, `ft:`/`flavor:` and `name:`. Measured: other words reject it, e.g. `a:/^john avon$/` gave "Unknown regular expression keyword “a”" (q18). `fo:` is not listed and was not tested.
+- `/…/` works with `t:`/`type:`, `o:`/`oracle:`, `ft:`/`flavor:` and `name:`. Measured: other words reject it, e.g. `a:/^john avon$/` gave "Unknown regular expression keyword “a”" (q18). `fo:` is not listed, but takes patterns too: `fo:/modular/` returned 25 cards (Oct 30, 2026).
 - Flavour, as documented [rx-flavor]: "most POSIX regular expression constructs"; case-insensitive; "newline-sensitive" (`.` doesn't match a newline, and `^`/`$` match the start and end of each paragraph of Oracle text); whitespace counts ("tight mode"); `/` must be written `\/`; Unicode-aware; no back-references; no flags (`/tap/gi` fails); match only, no captures; `\n` is the only newline in the data. Supported: `.`, `[…]`, `[^…]`, ranges, groups, alternation, escaped literals; `*`, `+`, `?`, `{M}`, `{M,}`, `{M,N}` and their non-greedy forms; `^`, `$`, `\b`; lookahead and lookbehind, positive and negative; `\n`, `\s`, `\d`, `\w`, `\uHHHH`.
-- Scryfall's own shorthands [rx-ext]: `~` (the card's name, or "this spell"), `\sm` any mana symbol, `\sc` any coloured mana symbol, `\ss` any card symbol, `\smr` a repeated mana symbol (`{G}{G}`), `\smh` a hybrid symbol, `\smp` a Phyrexian symbol, `\spt` an X/X, `\spp` a +X/+X, `\smm` a −X/−X.
+- Scryfall's own shorthands [rx-ext]: `~` (the card's name, or "this spell"), `\sm` any mana symbol, `\sc` any coloured mana symbol, `\ss` any card symbol, `\smr` a repeated mana symbol (`{G}{G}`), `\smh` a hybrid symbol, `\smp` a Phyrexian symbol (measured: not `{P}`, which Scryfall's symbol list now calls Bloomburrow's paw print, though the regex page still names it Phyrexian; `o:/\smp/` returned 42 cards, none that hold only `{P}`; Oct 30, 2026), `\spt` an X/X, `\spp` a +X/+X, `\smm` a −X/−X.
+- `ft:` patterns read only the front face, while plain `ft:` words read every face. Measured: `!"Voldaren Bloodcaster" ft:/doves/` and `!"Westvale Abbey" ft:/griselbrand/` returned nothing, though `ft:doves` and `ft:griselbrand` find those cards by their back faces' flavour text (Oct 30, 2026). `o:` patterns read every face (q38).
 - Which engine: Scryfall says it is built with Ruby on Rails and PostgreSQL [faq-built]. "Newline-sensitive" and "tight" are PostgreSQL's names for these regex modes [pg-meta], [pg-rules]. PostgreSQL's own word-boundary escape `\y` works on Scryfall. Measured: `o:/\ytrample\y/` returned 1,679 cards, the same as `o:/\btrample\b/` (q34, q35), and `o:/\yample\y/` returned 0 (q40), although "ample" occurs inside the text of 1,755 cards (trample, example) and never as a word (measured, Oracle Cards). In PostgreSQL, `\b` means backspace [pg-esc], so if Scryfall does use PostgreSQL's engine it must rewrite `\b` before running the pattern. All this points to PostgreSQL's regex engine, but Scryfall doesn't say so.
 
 **The `~` placeholder.**
 
 - Documented: it stands for the card's name in rules text [syn-oracle]; in regexes it is "an automatic alias for the current card name or 'this spell' if the card mentions itself" [rx-ext].
 - Measured: `o:"~ enters tapped"` returned 763 cards (q16). Of the first 175, 167 say "This land (creature, …) enters tapped", 4 use their full name (Barad-dûr, Bloodsprout Talisman, Captivating Crossroads, Diminished Returner) and 4 use the part of their name before the comma (Alirios, Arixmethes, Boseiju, Ebondeath). A short name without a comma is not matched: `!"Edgar Markov" o:"whenever ~ attacks"` returned 0, although the card says "Whenever Edgar attacks" (q39).
+- Measured further (Oct 30, 2026), `~` matches, as whole words:
+  - the card's full name, and each face's name;
+  - the short name: the part of a name before the first ", ", " of " or " the " (Krydle of Baldur's Gate and Phage the Untouchable are found by their first names, as Alirios, Enraptured is);
+  - never a name holding "." or "!" (Black Waltz No. 3, Kaboom!, Mr. Foxglove and M.O.D.O.K. aren't found by their names);
+  - "this <word>" for these words only: creature, land, artifact, enchantment, battle, spell, card, permanent, token, aura, equipment, vehicle, saga, siege, class, case, mount, attraction, contraption, spacecraft, planet and dungeon. `fo:"this <word>" -fo:"~"` finds nothing for each of them, but finds cards for planeswalker, room, door, conspiracy, scheme, plane, phenomenon, commander, emblem, turn, ability, mana and effect.
+- Because "this creature" is written `~` too, a pattern that needs both `~` and the words "this creature" can't match. Glint-Eye Nephilim says "Whenever this creature deals …" and later ": This creature gets +1/+1": `!"Glint-Eye Nephilim" o:/whenever ~ deals(.|\n)*: this creature gets/` finds nothing, and the same pattern with `: ~ gets` finds it.
 - Why it matters: since February 2025 about 12,000 cards say "this creature" (or "this artifact", "this land", …) instead of their name, and hundreds of legends use short names [b-dft].
 
 **Escaping.** Inside a regex, `/` is written `\/` [syn-regex]. The guide doesn't say how to put a `"` inside a quoted phrase.
@@ -540,7 +547,7 @@ Each item lists facts and options from above. Nothing is decided.
 - **The exact rules behind many `is:` words** (`commander`, `modal`, `etb`, `manland`, `frenchvanilla`, `default`, `funny`, `extra`, `fbb`, `fwb`, `oddframe`, `ff`, `scryfallpreview`) and the meaning of `covered`, `worthy`, `invitational`, `artistmisprint`, `spellbook`, `englishart` and `paperart`. Scryfall gives one line each.
 - **Whether tag weights or annotations affect search.** Not documented; not tested.
 - **The regex engine.** PostgreSQL is inferred (Scryfall's own FAQ, its wording, `\y` behaving as a word boundary); Scryfall doesn't say which engine runs searches.
-- **The `~` rule.** "Full name, the part before a comma, or 'this …'" is inferred from 175 sample results and one negative test.
+- **The `~` rule.** Measured word by word on Oct 30, 2026 (§2), but from searches, not from Scryfall's code: another short-name split or "this <word>" could still turn up.
 - **Price words across finishes.** Only one case was measured (a foil-only printing matched `usd`). That search uses the lowest price in the currency comes from the FAQ [faq-prices], not a test.
 - **Older shortcuts and removed words.** The 2017 format shortcuts (`f:edh` and others), `is:newinpauper` and `is:rebalanced` weren't re-tested.
 - **What the advanced form writes** for each field (it posts to Scryfall's server), including the "Lore Finder" field.
