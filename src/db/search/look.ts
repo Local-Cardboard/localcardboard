@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { foldName } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
-import { canonicalValue, frameEditions, frameEras } from "@/lib/search/words";
+import { canonicalValue, frameEditionsOf } from "@/lib/search/words";
 import { inList, operator } from "./compare";
 import type { WordGroup } from "./word-group";
 
@@ -61,8 +61,11 @@ function stampCondition(term: Term): SQL {
 // `frame:legendary` one of its frame effects, by any name Scryfall takes for it; the
 // words module has already checked the value is one Scryfall knows.
 function frameCondition(term: Term): SQL {
-  const frame = canonicalValue(term.word, term.value) ?? term.value;
-  const editions = Object.hasOwn(frameEditions, frame) ? [frame] : frameEras[frame];
-  if (editions) return sql`${cardPrinting.frame} IN (${inList(editions)})`;
-  return sql`${cardPrinting.frameEffects} ? ${frame}`;
+  const editions = frameEditionsOf(term.value);
+  if (editions) {
+    const editionList = inList(editions);
+    return sql`${cardPrinting.frame} IN (${editionList})`;
+  }
+  const effect = canonicalValue(term.word, term.value) ?? term.value;
+  return sql`${cardPrinting.frameEffects} ? ${effect}`;
 }

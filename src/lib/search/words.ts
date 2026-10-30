@@ -56,6 +56,9 @@ function valueProblemOf(
   return (value, comparison) => problemOf(reader(value, comparison));
 }
 
+// The comparisons of a word that takes only : and =.
+const EQUALS: Comparison[] = [":", "="];
+
 const statWords = Object.fromEntries(
   Object.entries(STAT_WORDS).map(([stat, aliases]): [string, WordSpec] => [
     stat,
@@ -80,7 +83,7 @@ const textWords = Object.fromEntries(
     ft: "flavor",
   }).map(([word, alias]): [string, WordSpec] => [
     word,
-    { aliases: [alias], built: true, comparisons: [":", "="], patterns: word !== "kw" },
+    { aliases: [alias], built: true, comparisons: EQUALS, patterns: word !== "kw" },
   ]),
 );
 
@@ -158,15 +161,15 @@ const securityStamps = listed("oval triangle acorn circle heart arena", { built:
 // Scryfall's frame editions, with the other names its frame: takes for them (research
 // note §2): frame:classic is frame:1997, frame:modern frame:2003, frame:m15 frame:2015.
 // Any other value is unknown: "Unknown frame “2020”" (Oct 30, 2026).
-export const frameEditions = listed("1993 1997/classic 2003/modern 2015/m15 future", {
+const frameEditions = listed("1993 1997/classic 2003/modern 2015/m15 future", {
   built: true,
 });
 
-// The editions Scryfall's frame:old (or frame:retro) and frame:new stand for (Oct 30,
-// 2026).
-export const frameEras: Readonly<Record<string, string[]>> = {
-  old: ["1993", "1997"],
-  new: ["2003", "2015", "future"],
+// The frame eras Scryfall's frame: takes, and the editions each stands for: frame:old
+// (or frame:retro) and frame:new (Oct 30, 2026).
+const frameEras: Record<string, ValueSpec & { editions: string[] }> = {
+  old: { aliases: ["retro"], built: true, editions: ["1993", "1997"] },
+  new: { built: true, editions: ["2003", "2015", "future"] },
 };
 
 // The frame effects Scryfall's frame: takes: every one in its card data but fullart,
@@ -180,6 +183,14 @@ const frameEffects = listed(
    upsidedowndfc waxingandwaningmoondfc`,
   { built: true },
 );
+
+// The frame editions a frame: value means, by any name Scryfall takes for it: its own
+// edition, or every edition of its era. A frame effect means none, so undefined.
+export function frameEditionsOf(value: string): string[] | undefined {
+  const frame = canonicalValue("frame", value) ?? value;
+  if (Object.hasOwn(frameEditions, frame)) return [frame];
+  return Object.hasOwn(frameEras, frame) ? frameEras[frame]!.editions : undefined;
+}
 
 // Scryfall: "You must provide a valid v4 UUID." (Oct 30, 2026).
 const ORACLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -269,15 +280,15 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Sets, rarity, formats and dates (#40, built in five parts: #70 to #74), one
   // part at a time. Sets, collector numbers, set types and oracle IDs (#70): Scryfall
   // finds nothing for s, st and oracleid with any other comparison (Oct 30, 2026).
-  s: { aliases: ["e", "set", "edition"], built: true, comparisons: [":", "="] },
+  s: { aliases: ["e", "set", "edition"], built: true, comparisons: EQUALS },
   cn: { aliases: ["number"], built: true },
-  st: { values: setTypes, built: true, comparisons: [":", "="] },
-  oracleid: { built: true, comparisons: [":", "="], valueProblem: oracleIdProblem },
+  st: { values: setTypes, built: true, comparisons: EQUALS },
+  oracleid: { built: true, comparisons: EQUALS, valueProblem: oracleIdProblem },
 
   // Blocks and set groups (#71): Scryfall finds nothing for b and g with any other
   // comparison (Oct 30, 2026).
-  b: { aliases: ["block"], built: true, comparisons: [":", "="] },
-  g: { aliases: ["group"], built: true, comparisons: [":", "="] },
+  b: { aliases: ["block"], built: true, comparisons: EQUALS },
+  g: { aliases: ["group"], built: true, comparisons: EQUALS },
 
   // Rarity and EDHREC rank (#72)
   r: { aliases: ["rarity"], values: rarities, built: true },
@@ -290,10 +301,10 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
 
   // Formats and games (#73): Scryfall finds nothing for these with any other
   // comparison (f!=modern, game>arena; Oct 30, 2026).
-  f: { aliases: ["format"], values: formats, built: true, comparisons: [":", "="] },
-  banned: { values: formats, built: true, comparisons: [":", "="] },
-  restricted: { values: formats, built: true, comparisons: [":", "="] },
-  game: { values: games, built: true, comparisons: [":", "="] },
+  f: { aliases: ["format"], values: formats, built: true, comparisons: EQUALS },
+  banned: { values: formats, built: true, comparisons: EQUALS },
+  restricted: { values: formats, built: true, comparisons: EQUALS },
+  game: { values: games, built: true, comparisons: EQUALS },
 
   // Dates (#74)
   year: { built: true, comparesNumbers: true },
@@ -302,21 +313,21 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Who drew a printing and how it looks (#41, built in three parts from #78). Artists
   // (#78): Scryfall finds nothing for a with any other comparison (a>avon; Oct 30,
   // 2026), and ignores artists:abc.
-  a: { aliases: ["artist"], built: true, comparisons: [":", "="] },
+  a: { aliases: ["artist"], built: true, comparisons: EQUALS },
   artists: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   // Watermarks, borders and stamps (#79): Scryfall finds nothing for these with any
   // other comparison (wm!=orzhov, border>black, stamp!=oval; Oct 30, 2026).
-  wm: { aliases: ["watermark"], built: true, comparisons: [":", "="] },
+  wm: { aliases: ["watermark"], built: true, comparisons: EQUALS },
   // Scryfall finds nothing for an unknown border, with no warning (border:pink).
-  border: { built: true, comparisons: [":", "="] },
+  border: { built: true, comparisons: EQUALS },
   // Frames (#80): Scryfall finds nothing for frame with any other comparison
   // (frame!=2015, frame>2003; Oct 30, 2026).
   frame: {
-    values: { ...frameEditions, ...listed("old/retro new", { built: true }), ...frameEffects },
+    values: { ...frameEditions, ...frameEras, ...frameEffects },
     built: true,
-    comparisons: [":", "="],
+    comparisons: EQUALS,
   },
-  stamp: { values: securityStamps, built: true, comparisons: [":", "="] },
+  stamp: { values: securityStamps, built: true, comparisons: EQUALS },
   // A card's printing history
   prints: { ticket: 42 },
   sets: { ticket: 42 },
