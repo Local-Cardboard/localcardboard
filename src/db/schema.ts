@@ -373,6 +373,11 @@ export const cardPrinting = pgTable(
       .notNull()
       .generatedAlwaysAs(sql`data->>'lang'`),
     releasedAt: date("released_at", { mode: "string" }).notNull().generatedAlwaysAs(releasedAt),
+    rarity: text()
+      .notNull()
+      .generatedAlwaysAs(sql`data->>'rarity'`),
+    // Null for a card EDHREC doesn't rank, a basic land among them.
+    edhrecRank: integer("edhrec_rank").generatedAlwaysAs(sql`(data->>'edhrec_rank')::integer`),
     // Scryfall's own list: no built-in function turns it into a text[].
     finishes: jsonb()
       .$type<string[]>()

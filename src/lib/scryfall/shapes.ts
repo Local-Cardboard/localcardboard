@@ -69,6 +69,9 @@ export const printingShape = z
     collector_number: z.string().min(1),
     lang: z.string().min(1),
     released_at: date,
+    // The rarity and EDHREC rank lookup columns read these as text and as an integer.
+    rarity: z.string().min(1),
+    edhrec_rank: z.int32().nullish(),
     finishes: z.array(z.string()),
     games: z.array(z.string()),
     digital: z.boolean(),
