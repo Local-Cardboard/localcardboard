@@ -1,0 +1,14 @@
+---
+status: accepted
+date: Oct 29, 2026
+---
+
+# How a card's representative printing is picked
+
+A card's representative printing comes from its printings that match the search, narrowed to those a shop has a fitting copy of when there are any. `prefer:` picks when the search has it; otherwise the newest released printing with an ordinary frame (Scryfall's `is:default`), else the newest released; English first, unreleased previews only if nothing else matches. We don't try to match Scryfall's own pick
+
+**Why:**
+
+- “As a player, I want each card shown by a printing that matches my search and that a shop in my area has a fitting copy of, so that the picture is the version I'd actually buy.” ([issue #35](https://github.com/healingpro/localcardboard/issues/35))
+- “As a player, I want, without `prefer:`, the newest released printing with an ordinary frame, English first, and unreleased previews only when nothing else matches, so that the picture is the familiar version.” ([issue #35](https://github.com/healingpro/localcardboard/issues/35))
+- “As a player, I want, without `prefer:`, the newest released printing with an ordinary frame, English first, and unreleased previews only when nothing else matches, so that the picture is the familiar version.” ([issue #35](https://github.com/healingpro/localcardboard/issues/35))
