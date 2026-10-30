@@ -284,12 +284,6 @@ describe("search words", () => {
     expect(reason("in:ru")).toMatch(/language/);
   });
 
-  it("says which words aren't built yet", () => {
-    for (const text of ["t:creature", "order:usd", "include:extras", "is:foil", "name:/bolt/"]) {
-      expect(only(text).treatment, text).toEqual({ kind: "not-built", reason: "not built yet" });
-    }
-  });
-
   it("says which words it doesn't know", () => {
     for (const text of ["foo:bar", "is:foo", "order:foo"]) {
       const { treatment } = only(text);

@@ -49,8 +49,17 @@ describe("each unbuilt search word names its ticket", () => {
     expect(englishart).toEqual(russian);
   });
 
+  // Every word and value that still names a ticket, so building one never breaks a
+  // fixed list of examples.
   it("still shows an unbuilt word as not built yet", () => {
-    for (const text of ["c:rg", "is:paperart", "prefer:best", "is:fetchland", "name:/bolt/"]) {
+    const unbuilt = entries()
+      .filter(([, spec]) => spec.ticket !== undefined)
+      .map(([entry]) => {
+        if (entry.includes(":")) return entry;
+        const comparison = searchWords[entry]?.comparisons?.[0] ?? ":";
+        return `${entry}${comparison}x`;
+      });
+    for (const text of [...unbuilt, "name:/bolt/"]) {
       const reading = readSearch(text);
       if (!reading.ok || reading.root?.type !== "term") throw new Error(text);
       expect(reading.root.treatment, text).toEqual({ kind: "not-built", reason: "not built yet" });
