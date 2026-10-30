@@ -80,8 +80,11 @@ describe("t: (type line)", () => {
     expect(await names("t:legendary")).toEqual([
       "Agent Venom",
       "Alirios, Enraptured",
+      "Black Waltz No. 3",
       "Edgar Markov",
+      "Krydle of Baldur's Gate",
       "Lim-Dûl the Necromancer",
+      "Phage the Untouchable",
       WESTVALE,
     ]);
     expect(await names("type:LEGENDARY")).toEqual(await names("t:legendary"));
@@ -96,6 +99,7 @@ describe("t: (type line)", () => {
   it("takes a quoted phrase, with the type line's own spaces and dash", async () => {
     expect(await names('t:"legendary creature — human"')).toEqual([
       "Alirios, Enraptured",
+      "Krydle of Baldur's Gate",
       "Lim-Dûl the Necromancer",
     ]);
     expect(await names('t:"creature human"')).toEqual([]);
@@ -233,7 +237,12 @@ describe("fo: (rules text with reminder text)", () => {
 
 describe("kw: (keyword abilities)", () => {
   it("matches a keyword the card has, whatever its capitals", async () => {
-    expect(await names("kw:flying")).toEqual(["Boltwing Marauder", BLOODCASTER, WESTVALE]);
+    expect(await names("kw:flying")).toEqual([
+      "Black Waltz No. 3",
+      "Boltwing Marauder",
+      BLOODCASTER,
+      WESTVALE,
+    ]);
     expect(await names("keyword:FLYING")).toEqual(await names("kw:flying"));
     expect(await names("kw=flying")).toEqual(await names("kw:flying"));
     // Arcbound Ravager's Modular is in its keywords, though only reminder text explains it.
