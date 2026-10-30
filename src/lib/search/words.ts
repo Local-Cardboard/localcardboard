@@ -206,9 +206,10 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   st: { values: setTypes, built: true, comparisons: [":", "="] },
   oracleid: { built: true, comparisons: [":", "="], valueProblem: oracleIdProblem },
 
-  // Blocks and set groups (#71)
-  b: { aliases: ["block"], ticket: 71 },
-  g: { aliases: ["group"], ticket: 71 },
+  // Blocks and set groups (#71): Scryfall finds nothing for b and g with any other
+  // comparison (Oct 30, 2026).
+  b: { aliases: ["block"], built: true, comparisons: [":", "="] },
+  g: { aliases: ["group"], built: true, comparisons: [":", "="] },
 
   // Rarity and EDHREC rank (#72)
   r: { aliases: ["rarity"], values: rarities, built: true },

@@ -152,11 +152,7 @@ export const researchNoteIsWords = [
 // listed values; aliases go with their owner.
 export const ticketWords: Record<number, string> = {
   // #40, split into #70 to #74: sets, collector numbers, set types and oracle IDs
-  // (#70) are built.
-  71: "b g",
-
-  // Rarity and EDHREC rank (#72) are built.
-
+  // (#70), blocks and set groups (#71), and rarity and EDHREC rank (#72) are built.
   73: "f banned restricted game",
 
   74: "year date",
