@@ -1,6 +1,8 @@
 // Shows what Scryfall's own search answers, to check our search against it. Use this
 // instead of curl: it sends our User-Agent and Accept header and keeps Scryfall's
-// rate limit, even across runs and side-by-side sessions.
+// rate limit, even across runs and side-by-side sessions. It runs about one search a
+// second, so 60 searches take a minute and 1,000 take about 17: try values from
+// Scryfall's syntax guide before sweeping every possible one.
 //   npm run scryfall:search -- 't:pest'                 total, warnings, first 5 names
 //   npm run scryfall:search -- 't:pest' 'o:"~ dies"'    several queries, spaced out
 //   npm run scryfall:search -- --names 20 't:pest'      show more names (0 for none)
