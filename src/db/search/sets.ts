@@ -92,10 +92,22 @@ function yearCondition(term: Term): SQL {
 // `date>=2021-04-23` compares the printing's release date. A year or a year and month
 // is that whole stretch of time, as on Scryfall: `date=2021` is any day in 2021,
 // `date<2021` before it began and `date>2021` after it ended (Oct 30, 2026).
+//
+// A set code is that set's release date, from the set table (decision 52), not its
+// printings': `date=proe` finds Pestilence Demon's roe printing, released the day proe
+// was, and not its proe printing, released later.
 function dateCondition(term: Term): SQL {
   const period = readDate(term.value);
-  if (period === undefined || period === "invalid") return sql`false`;
+  if (period === "invalid") return sql`false`;
+  if (period === undefined) {
+    const released = setReleaseDate(term);
+    return periodCondition(released, released, term);
+  }
   return periodCondition(sql`${period.first}::date`, sql`${period.last}::date`, term);
+}
+
+function setReleaseDate(term: Term): SQL {
+  return sql`(SELECT ${cardSet.releasedAt} FROM ${cardSet} WHERE ${cardSet.code} = lower(${term.value}))`;
 }
 
 function periodCondition(first: SQL, last: SQL, term: Term): SQL {

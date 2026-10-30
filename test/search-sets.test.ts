@@ -275,4 +275,16 @@ describe("date", () => {
     expect(await names("date>=2010-02 date<2010-04")).toEqual(["Jace, the Mind Sculptor"]);
     expect(await names("date!=2026 date!=2010")).toEqual(["Cloud Sprite", "Plains"]);
   });
+
+  it("takes a set code for that set's release date, whatever its capitals", async () => {
+    // proe was released Apr 23, 2010, though its Pestilence Demon was released Jul 30.
+    expect(await printings("date=proe")).toEqual(["Pestilence Demon roe 124"]);
+    expect(await printings("date>PROE date<ecl")).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await names("date<wwk")).toEqual(["Cloud Sprite", "Plains"]);
+    expect(await names("date<=wwk")).toEqual(["Cloud Sprite", "Jace, the Mind Sculptor", "Plains"]);
+    expect(await names("date>=sos")).toEqual([EMERITUS]);
+    expect(await names("date!=ecl date>wwk")).toEqual([EMERITUS, "Pestilence Demon"]);
+    // A set the set list has, though no printing here is in it.
+    expect(await names("date:pzen")).toEqual(["Plains"]);
+  });
 });
