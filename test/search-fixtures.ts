@@ -122,12 +122,11 @@ export async function loadPrintings(database: TestDatabase, lines: string[]): Pr
 // Loads sets the way the Scryfall import keeps them: each must pass its shape check.
 export async function loadSets(database: TestDatabase, lines: string[]): Promise<void> {
   const kept = lines.map((line) => JSON.stringify(setShape.parse(JSON.parse(line))));
-  await database.rows(
-    sql`INSERT INTO card_set (data) VALUES ${sql.join(
-      kept.map((json) => sql`(${json}::text::jsonb)`),
-      sql`, `,
-    )}`,
+  const rows = sql.join(
+    kept.map((json) => sql`(${json}::text::jsonb)`),
+    sql`, `,
   );
+  await database.rows(sql`INSERT INTO card_set (data) VALUES ${rows}`);
 }
 
 // Keywords kw: knows though no loaded printing lists them, as the import keeps those of

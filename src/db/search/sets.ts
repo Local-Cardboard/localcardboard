@@ -151,35 +151,15 @@ function setsOf(term: Term, related: SQL): SQL {
 // the 9 bonus ones; Oct 30, 2026; research note §2). Each also goes by its first letter.
 const RARITIES = ["common", "uncommon", "rare", "special", "mythic", "bonus"];
 
-// `r>=r` finds the printings whose rarity compares so with the one named. The words
-// module has already turned away a rarity Scryfall doesn't have.
+// `r>=r` finds the printings whose rarity compares so with the one named, by its place
+// in that order. The words module has already turned away a rarity Scryfall doesn't
+// have. A printing whose rarity isn't in that order matches nothing.
 function rarityCondition(term: Term): SQL {
   const typed = term.value.toLowerCase();
-  const named = RARITIES.findIndex((rarity) => rarity === typed || rarity[0] === typed);
-  const wanted = RARITIES.filter((_, index) => compares(index, term.comparison, named));
-  if (wanted.length === 0) return sql`false`;
-  return sql`${cardPrinting.rarity} IN (${sql.join(
-    wanted.map((rarity) => sql`${rarity}`),
-    sql`, `,
-  )})`;
-}
-
-function compares(a: number, comparison: Term["comparison"], b: number): boolean {
-  switch (comparison) {
-    case ":":
-    case "=":
-      return a === b;
-    case "!=":
-      return a !== b;
-    case "<":
-      return a < b;
-    case "<=":
-      return a <= b;
-    case ">":
-      return a > b;
-    case ">=":
-      return a >= b;
-  }
+  const wanted = RARITIES.findIndex((rarity) => rarity === typed || rarity[0] === typed);
+  const order = sql`ARRAY[${inList(RARITIES)}]`;
+  const place = sql`array_position(${order}, ${cardPrinting.rarity})`;
+  return sql`coalesce(${place} ${operator(term.comparison)} ${wanted + 1}, false)`;
 }
 
 // `edhrec<100` compares the printing's EDHREC rank (1 is the most played). A card
@@ -198,10 +178,7 @@ function edhrecRankCondition(term: Term): SQL {
 // shortcuts (f:edh is f:commander), which the words module has already checked.
 function legalityCondition(term: Term, legalities: string[]): SQL {
   const format = canonicalValue(term.word, term.value) ?? term.value;
-  return sql`${cardPrinting.legalities}->>${format} IN (${sql.join(
-    legalities.map((legality) => sql`${legality}`),
-    sql`, `,
-  )})`;
+  return sql`${cardPrinting.legalities}->>${format} IN (${inList(legalities)})`;
 }
 
 // `game:arena` finds the paper printings that are also on Arena: we keep no other
@@ -256,21 +233,23 @@ function setReleaseDate(term: Term): SQL {
   return sql`(SELECT ${cardSet.releasedAt} FROM ${cardSet} WHERE ${cardSet.code} = lower(${term.value}))`;
 }
 
+// A period is from its first day to its last: before it is before its first day, and
+// after it after its last.
 function periodCondition(first: SQL, last: SQL, term: Term): SQL {
   const released = cardPrinting.releasedAt;
-  switch (term.comparison) {
-    case ":":
-    case "=":
-      return sql`${released} BETWEEN ${first} AND ${last}`;
-    case "!=":
-      return sql`NOT (${released} BETWEEN ${first} AND ${last})`;
-    case "<":
-      return sql`${released} < ${first}`;
-    case "<=":
-      return sql`${released} <= ${last}`;
-    case ">":
-      return sql`${released} > ${last}`;
-    case ">=":
-      return sql`${released} >= ${first}`;
+  const { comparison } = term;
+  if (comparison === ":" || comparison === "=") {
+    return sql`${released} BETWEEN ${first} AND ${last}`;
   }
+  if (comparison === "!=") return sql`${released} NOT BETWEEN ${first} AND ${last}`;
+  const bound = comparison === "<" || comparison === ">=" ? first : last;
+  return sql`${released} ${operator(comparison)} ${bound}`;
+}
+
+// The values as a list for SQL's IN or ARRAY: 'a', 'b', 'c'.
+function inList(values: string[]): SQL {
+  return sql.join(
+    values.map((value) => sql`${value}`),
+    sql`, `,
+  );
 }
