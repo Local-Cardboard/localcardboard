@@ -14,7 +14,7 @@ export type WordKind = "printing" | "copy" | "option";
 export type Treatment =
   { kind: "searched" } | { kind: "no-data" | "not-built" | "unknown"; reason: string };
 
-interface ValueSpec {
+export interface ValueSpec {
   aliases?: string[];
   kind?: WordKind;
   // Why our data can't answer it.
