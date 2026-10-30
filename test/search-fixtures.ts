@@ -388,3 +388,23 @@ export const promoKindLines: string[] = jsonLines("test/fixtures/search/promo-ki
 // ps19 92), a galaxy foil (Aerialephant unf 288), and a card that is none of them
 // (Grizzly Bears 10e 268).
 export const specialFoilLines: string[] = jsonLines("test/fixtures/search/special-foils.jsonl");
+
+// 24 real printings for is:default and is:atypical (#95), taken from the local
+// full-card database as our import stored it (Oct 30, 2026), with the set of the
+// masterpiece. Default on Scryfall: a black-bordered 2003-frame card (Grizzly Bears 10e
+// 268), a white-bordered 1997-frame one (Swamp dkm 42), a silver-bordered one
+// (Applejack sld 1537), a foil-only one with a traditional foil (Pearl Collector mbc
+// 65) and a surge foil that is also nonfoil (Spot, Felis catus trc 29). Atypical on
+// Scryfall, each for one reason only: a future frame (Dust to Dust mbc 71), a gold
+// border (Thoughtcast wc04 mb54), borderless (Elspeth, Storm Slayer slp 55),
+// colorshifted (Merfolk Thaumaturgist plst PLC-56), extended art (Nyota Uhura,
+// Communications pf26 19), an inverted frame (Konstrari Charm fra 433), showcase
+// (Captain Kathryn Janeway trk 520), full art (Spell Pierce slz 272), textless (Goblin
+// tgk2 6), etched only (Urza, Chief Artificer brc 40), a foil-only galaxy foil
+// (Super-Duper Lost unf 345) and surge foil (Captain America, Living Legend msh 449),
+// stamped (Flickering Hound pfra 7p), date-stamped (Phoenix Fleet Airship ptla 114s),
+// a playtest card (Auspicious Aquarium pf26 17), serialized (Mox Jasper tdm 419),
+// booster fun (Grievous Wound dsk 416), a masterpiece (Jhoira, Weatherlight Captain
+// sds 21) and oversized (Running Is Useless dsc 356).
+export const defaultLines: string[] = jsonLines("test/fixtures/search/default.jsonl");
+export const defaultSetLines: string[] = jsonLines("test/fixtures/search/default-sets.jsonl");

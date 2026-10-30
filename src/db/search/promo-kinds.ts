@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import type { WordGroup } from "./word-group";
 
@@ -32,9 +32,12 @@ export const PROMO_TYPES: Record<string, string> = {
 
 export const promoKindWords: WordGroup = {
   isWords: Object.fromEntries(
-    Object.entries(PROMO_TYPES).map(([word, promoType]) => [
-      word,
-      () => sql`${cardPrinting.promoTypes} ? ${promoType}`,
-    ]),
+    Object.entries(PROMO_TYPES).map(([word, promoType]) => [word, () => hasPromoType(promoType)]),
   ),
 };
+
+// The printings whose promo types hold this one, as Scryfall's card data spells it.
+// Exported for is:default (#95).
+export function hasPromoType(promoType: string): SQL {
+  return sql`${cardPrinting.promoTypes} ? ${promoType}`;
+}

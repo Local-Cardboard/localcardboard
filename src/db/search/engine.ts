@@ -29,6 +29,7 @@ import { flagWords } from "./flags";
 import { promoKindWords } from "./promo-kinds";
 import { pictureWords } from "./picture";
 import { specialFoilWords } from "./special-foils";
+import { defaultWords } from "./default";
 import { fieldWords } from "./fields";
 import { setWords } from "./sets";
 import { manaValueCondition, statCondition } from "./stats";
@@ -278,6 +279,7 @@ export const WORD_GROUPS: WordGroup[] = [
   specialFoilWords, // Universes Beyond and the special foils: is:surgefoil, … (#92)
   fieldWords, // has: words for ID numbers and pictures: has:indicator, … (#96); text and
   // parts: has:artist, flavor, related, back, … (#97)
+  defaultWords, // Default and atypical printings: is:default and is:atypical (#95)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list
