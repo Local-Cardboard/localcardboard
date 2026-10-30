@@ -1,0 +1,2 @@
+ALTER TABLE "card_printing" ADD COLUMN "rarity" text GENERATED ALWAYS AS (data->>'rarity') STORED;--> statement-breakpoint
+ALTER TABLE "card_printing" ADD COLUMN "edhrec_rank" integer GENERATED ALWAYS AS ((data->>'edhrec_rank')::integer) STORED;

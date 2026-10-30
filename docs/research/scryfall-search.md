@@ -233,6 +233,14 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Neither takes a pattern: "Unknown regular expression keyword “date”" (and “year”).
 - **What we do (#74):** all of the above. `now` and `today` are today by the database's clock; Scryfall doesn't say which time zone it uses. A day past 31 (`2021-01-32`), or day 0, is "not a date" here; Scryfall's handling of those wasn't measured. The unknown-value warning reads `date: "zzz" isn't a date or a set code`; a set code must be in our set list.
 
+**Rarity and EDHREC rank** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints`):
+
+- `r:` compares rarities in this order: common, uncommon, rare, special, mythic, bonus. `r>rare r<mythic` gives 358, the same as `r:special`; `r>mythic` gives 9, the same as `r:bonus` (Ancestral Recall, Black Lotus, the Moxen); `r>=mythic` gives 10,499 (10,490 mythic and 9 bonus); `r>special r<bonus` gives the 10,490 mythics.
+- Each rarity also goes by its first letter: `r:s` as `r:special`, `r:b` as `r:bonus`, `r:m` and `r=m` as `r:mythic`, `r:c` and `r<=c` 30,156. `r:` and `r=` mean "is"; `r!=common` gives 78,551.
+- An unknown rarity is ignored: `r:zzz t:pest` gives the Pests and "Unknown rarity “zzz.”". `r:/rare/` is ignored: "Unknown regular expression keyword “r”". Our database has no bonus printing (`r:bonus -is:digital` finds nothing; decision 31), and 392 special ones.
+- `edhrec` (`edhrecrank`) takes every comparison: `edhrec<100` gives 94 cards, `edhrec:1` and `edhrec=1` Sol Ring, `edhrecrank<=2` Sol Ring and Command Tower, `edhrec>30000` 2,586 cards. It takes a decimal: `edhrec<1.5` gives Sol Ring. `edhrec:abc` is ignored with "Unknown keyword “edhrec”", and `edhrec:/1/` with "Unknown regular expression keyword “edhrec”".
+- A card with no rank matches no comparison: `t:basic t:land edhrec>0` and `!"Plains" edhrec>=0` find nothing. A minus sign still finds it: `!"Plains" -edhrec<1` finds Plains. **What we do (#72):** the same; `edhrec:abc` is ignored with the warning `"abc" isn't a number`.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

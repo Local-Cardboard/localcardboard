@@ -280,6 +280,25 @@ describe("processPrintingLine", () => {
     expect(odd({ ...repeated, flavor_text: "Whoosh." })).toMatch(/^flavor_text: /);
   });
 
+  it("turns away a rarity or EDHREC rank the lookup columns can't read", () => {
+    const odd = (changes: Record<string, unknown>) => {
+      const printing = { ...JSON.parse(line(ids.bolt)), ...changes };
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    // The rarity column may not be null.
+    expect(odd({ rarity: "bonus" })).toBe("printing");
+    expect(odd({ rarity: undefined })).toMatch(/^rarity: /);
+    expect(odd({ rarity: "" })).toMatch(/^rarity: /);
+    expect(odd({ rarity: 3 })).toMatch(/^rarity: /);
+    // The EDHREC rank column is an integer, null for a card EDHREC doesn't rank.
+    expect(odd({ edhrec_rank: undefined })).toBe("printing");
+    expect(odd({ edhrec_rank: 21442 })).toBe("printing");
+    expect(odd({ edhrec_rank: 1.5 })).toMatch(/^edhrec_rank: /);
+    expect(odd({ edhrec_rank: "12" })).toMatch(/^edhrec_rank: /);
+    expect(odd({ edhrec_rank: 2_147_483_648 })).toMatch(/^edhrec_rank: /);
+  });
+
   it("lets new, unknown fields through", () => {
     const printing = { ...JSON.parse(line(ids.bolt)), brand_new_field: { anything: true } };
     const result = processPrintingLine(JSON.stringify(printing), 1);

@@ -112,6 +112,15 @@ const setTypes = listed(
   { built: true },
 );
 
+// Scryfall's rarities, each also by its letter (r:m is r:mythic; Oct 30, 2026).
+const rarities = listed("common/c uncommon/u rare/r special/s mythic/m bonus/b", { built: true });
+
+// Scryfall ignores `edhrec:abc`, and takes a decimal (`edhrec<1.5` finds Sol Ring; Oct
+// 30, 2026).
+function edhrecRankProblem(value: string): string | undefined {
+  return /^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value) ? undefined : `"${value}" isn't a number`;
+}
+
 // Scryfall: "You must provide a valid v4 UUID." (Oct 30, 2026).
 const ORACLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -210,8 +219,8 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   g: { aliases: ["group"], built: true, comparisons: [":", "="] },
 
   // Rarity and EDHREC rank (#72)
-  r: { aliases: ["rarity"], ticket: 72 },
-  edhrec: { aliases: ["edhrecrank"], ticket: 72 },
+  r: { aliases: ["rarity"], values: rarities, built: true },
+  edhrec: { aliases: ["edhrecrank"], built: true, valueProblem: edhrecRankProblem },
 
   // Formats and games (#73)
   f: { aliases: ["format"], ticket: 73 },
