@@ -187,7 +187,10 @@ describe("search results", () => {
     // expression keyword “is”"; so too not: and has: (Oct 30, 2026).
     for (const text of ["is:/contentwarning/", "not:/contentwarning/", "has:/watermark/"]) {
       const result = await find(`shock ${text}`);
-      expect(result.cards.map((card) => card.name), text).toEqual(["Shock"]);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
       expect(result.warnings, text).toEqual([
         { text, kind: "unknown", reason: "is: takes no pattern" },
       ]);

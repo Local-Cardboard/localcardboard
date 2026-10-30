@@ -163,9 +163,9 @@ function rarityCondition(term: Term): SQL {
 }
 
 // `edhrec<100` compares the printing's EDHREC rank (1 is the most played). A card
-// without one, a basic land among them, matches no comparison, though a minus sign
-// still rejects nothing: Scryfall's !"Plains" edhrec>=0 finds nothing, and
-// !"Plains" -edhrec<1 finds Plains (Oct 30, 2026).
+// without one, a basic land among them, matches no comparison (Scryfall's !"Plains"
+// edhrec>=0 finds nothing; Oct 30, 2026), so a minus sign finds it: -edhrec<1 is "not
+// ranked below 1", as Scryfall's syntax guide reads a minus sign (research note §2).
 function edhrecRankCondition(term: Term): SQL {
   return sql`coalesce(${cardPrinting.edhrecRank} ${operator(term.comparison)} ${term.value}::numeric, false)`;
 }

@@ -539,7 +539,7 @@ describe("edhrec (EDHREC rank)", () => {
       "Pestilence Demon",
     ]);
     expect(await names("edhrec>=0 or edhrec<0")).not.toContain("Plains");
-    // A minus sign rejects nothing: Scryfall's !"Plains" -edhrec<1 finds Plains.
+    // A minus sign means "not", as Scryfall's syntax guide says (research note §2).
     expect(await names("-edhrec>0")).toEqual(["Elemental", "Elk", "Plains"]);
   });
 
