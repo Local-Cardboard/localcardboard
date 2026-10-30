@@ -31,14 +31,14 @@ const answerShape = z.union([
   z.object({
     object: z.literal("list"),
     total_cards: z.number().int().nonnegative(),
-    warnings: z.array(z.string()).optional(),
+    warnings: z.array(z.string()).nullish(),
     data: z.array(z.object({ name: z.string() })),
   }),
   z.object({
     object: z.literal("error"),
     status: z.union([z.literal(400), z.literal(404)]),
     details: z.string(),
-    warnings: z.array(z.string()).optional(),
+    warnings: z.array(z.string()).nullish(),
   }),
 ]);
 

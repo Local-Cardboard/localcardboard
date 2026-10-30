@@ -112,6 +112,29 @@ describe("searchScryfall", () => {
     });
   });
 
+  it("reads a refusal whose warnings are null", async () => {
+    // Scryfall's answer to include:extras alone (Oct 30, 2026).
+    const { fetch } = recording(() =>
+      json(
+        {
+          object: "error",
+          status: 400,
+          details: "All of your terms were ignored.",
+          warnings: null,
+        },
+        400,
+      ),
+    );
+
+    const answer = await searchScryfall("include:extras", { fetch, sleep: async () => {} });
+
+    expect(answer).toMatchObject({
+      total: 0,
+      warnings: [],
+      details: "All of your terms were ignored.",
+    });
+  });
+
   it("fails on any other error", async () => {
     const { fetch } = recording(() => json({ object: "error", status: 422, details: "?" }, 422));
 
