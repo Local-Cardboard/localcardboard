@@ -19,6 +19,7 @@ import {
 } from "drizzle-orm/pg-core";
 // Relative imports: drizzle-kit loads this file without the @/ path alias.
 import { scryfallLanguages } from "../lib/scryfall/languages";
+import { MOST_FACES } from "../lib/scryfall/shapes";
 import { COLOUR_BITS, COLOURLESS_MANA_BIT } from "../lib/search/colours";
 import { eventFormats, inventoryRoutes, type Hours } from "../lib/shop-file";
 import { foldName, unaccentedLower } from "./fold";
@@ -160,6 +161,25 @@ function costsOf(filter: string): SQL {
     ELSE '[""]'::jsonb END`);
 }
 
+// Reminder text: a stretch in brackets, one bracket inside another included, and the
+// space before it (Scryfall: Lightning Runner's "{E}{E} (two energy counters), then"
+// matches o:"{e}{e}, then you may pay"; Oct 30, 2026).
+const REMINDER_TEXT = String.raw`' ?\((?:[^()]|\([^()]*\))*\)'`;
+
+// A text field of each face, or of the card when it has no faces, after `edit`: one
+// entry per face, as rules text is searched one face at a time (research note §2,
+// q38). Each face is picked by number, as no built-in function maps a JSON list to
+// a text[] without a subquery.
+function faceTexts(field: string, edit: (text: string) => string = (text) => text): SQL {
+  const faces = Array.from({ length: MOST_FACES }, (_, face) =>
+    edit(`data->'card_faces'->${face}->>'${field}'`),
+  );
+  return sql.raw(`CASE WHEN data ? 'card_faces' THEN array_remove(ARRAY[${faces.join(", ")}], NULL)
+    ELSE ARRAY[${edit(`data->>'${field}'`)}] END`);
+}
+
+const withoutReminderText = (text: string) => `regexp_replace(${text}, ${REMINDER_TEXT}, '', 'g')`;
+
 // The card types that make a permanent, as they appear before a type line's "—".
 const permanentTypes = ["Artifact", "Battle", "Creature", "Enchantment", "Land", "Planeswalker"];
 const anyPermanentType = permanentTypes.join("|");
@@ -251,6 +271,28 @@ export const cardPrinting = pgTable(
         sql`COALESCE(data->>'type_line',
           (data->'card_faces'->0->>'type_line') || ' // ' || (data->'card_faces'->1->>'type_line'))`,
       ),
+    // Rules text, one entry per face: as o: reads it, without reminder text, and as fo:
+    // reads it, with (research note §1.3 and §6).
+    faceOracleText: text("face_oracle_text")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(faceTexts("oracle_text", withoutReminderText)),
+    faceFullOracleText: text("face_full_oracle_text")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(faceTexts("oracle_text")),
+    // The card's keyword abilities, from every face, folded as kw: matches them and
+    // set between bars: |flying|firststrike|. Scryfall ignores spaces and marks in a
+    // keyword (kw:firststrike finds First strike; Oct 30, 2026). Folded from the
+    // list's JSON text, as no built-in function folds each entry of a JSON list without
+    // a subquery: the ", " between entries becomes a bar, and the shape check keeps
+    // bars, quotes and backslashes out of keywords.
+    foldedKeywords: text("folded_keywords")
+      .notNull()
+      .generatedAlwaysAs(
+        sql`'|' || regexp_replace(regexp_replace(${unaccentedLower(sql`data->>'keywords'`)},
+          '", "', '|', 'g'), '[^a-z0-9|]', '', 'g') || '|'`,
+      ),
     // Power, toughness and loyalty, so a stat word can match either face (research
     // note §7, q13). Scryfall has no defense word, so there is no defense column.
     facePower: numeric("face_power").array().notNull().generatedAlwaysAs(faceStats("power")),
@@ -294,6 +336,11 @@ export const cardPrinting = pgTable(
     index("card_printing_exact_names_idx").using("gin", table.exactNames),
     // Trigrams let a t: word match inside type lines without reading every row.
     index("card_printing_type_line_idx").using("gin", table.typeLine.op("gin_trgm_ops")),
+    // And a kw: word find its keyword.
+    index("card_printing_folded_keywords_idx").using(
+      "gin",
+      table.foldedKeywords.op("gin_trgm_ops"),
+    ),
   ],
 );
 

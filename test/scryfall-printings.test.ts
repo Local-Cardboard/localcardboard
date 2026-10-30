@@ -194,6 +194,45 @@ describe("processPrintingLine", () => {
     expect(odd(reversible, ids.reversible)).toMatch(/^type_line: missing/);
   });
 
+  // The rules text columns read the card's text, or each of up to five faces'; the
+  // keyword column folds the keywords list's JSON text (decision 52).
+  it("turns away a printing whose rules text or keywords the lookup columns can't read", () => {
+    const odd = (printing: Record<string, unknown>) => {
+      const result = processPrintingLine(JSON.stringify(printing), 1);
+      return result.kind === "odd" ? result.odd.problem : result.kind;
+    };
+    const bolt = () => JSON.parse(line(ids.bolt)) as Record<string, unknown>;
+    const split = () =>
+      JSON.parse(line(ids.split)) as { card_faces: Record<string, unknown>[] } & Record<
+        string,
+        unknown
+      >;
+    expect(odd({ ...bolt(), oracle_text: undefined })).toMatch(/^oracle_text: missing/);
+    expect(odd({ ...bolt(), oracle_text: null })).toMatch(/^oracle_text: missing/);
+    expect(odd({ ...bolt(), oracle_text: "" })).toBe("printing");
+    const faceless = split();
+    delete faceless.card_faces[1]!.oracle_text;
+    expect(odd(faceless)).toMatch(/^oracle_text: missing/);
+    const fiveFaces = split();
+    fiveFaces.card_faces = [
+      ...fiveFaces.card_faces,
+      ...fiveFaces.card_faces,
+      fiveFaces.card_faces[0]!,
+    ];
+    expect(odd(fiveFaces)).toBe("printing");
+    const sixFaces = split();
+    sixFaces.card_faces = [...sixFaces.card_faces, ...sixFaces.card_faces, ...sixFaces.card_faces];
+    expect(odd(sixFaces)).toMatch(/^card_faces: /);
+
+    expect(odd({ ...bolt(), keywords: undefined })).toMatch(/^keywords: /);
+    expect(odd({ ...bolt(), keywords: ["Flying", "Plain, Simple Garak", "Allons-y!"] })).toBe(
+      "printing",
+    );
+    for (const keyword of ["Fly|ing", 'Say "hi"', "Back\\slash"]) {
+      expect(odd({ ...bolt(), keywords: [keyword] }), keyword).toMatch(/^keywords\.0: /);
+    }
+  });
+
   it("lets new, unknown fields through", () => {
     const printing = { ...JSON.parse(line(ids.bolt)), brand_new_field: { anything: true } };
     const result = processPrintingLine(JSON.stringify(printing), 1);

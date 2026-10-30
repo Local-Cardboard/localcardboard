@@ -38,6 +38,14 @@ const cardManaCost = z
   .string()
   .regex(/^(\{[^{}]+\})*( \/\/ (\{[^{}]+\})*)*$/, "not braced card symbols");
 
+// Scryfall's most faces on one card (Who // What // When // Where // Why); the rules
+// text lookup columns read that many.
+export const MOST_FACES = 5;
+
+// The keyword column folds the list's JSON text, splitting it where an entry ends:
+// a bar, a quote or a backslash inside a keyword would upset that.
+const keyword = z.string().regex(/^[^|"\\]*$/, "has a bar, quote or backslash");
+
 export const bulkListingShape = z.looseObject({
   type: z.literal("default_cards"),
   updated_at: z.iso.datetime({ offset: true }),
@@ -80,6 +88,9 @@ export const printingShape = z
     mana_cost: cardManaCost.nullish(),
     type_line: z.string().nullish(),
     ...stats,
+    // The rules text columns read it from the card, or from each face (decision 52).
+    oracle_text: z.string().nullish(),
+    keywords: z.array(keyword),
     // A reversible card has its oracle ID on each side instead (decision 47).
     card_faces: z
       .array(
@@ -89,9 +100,12 @@ export const printingShape = z
           cmc: z.number().nullish(),
           mana_cost: faceManaCost.nullish(),
           type_line: z.string().nullish(),
+          oracle_text: z.string().nullish(),
           ...stats,
         }),
       )
+      // The rules text columns read the first five faces only.
+      .max(MOST_FACES)
       .nullish(),
   })
   .refine(
@@ -129,6 +143,17 @@ export const printingShape = z
     {
       message: "missing (only a card with two faces, each with its type line, may leave it out)",
       path: ["type_line"],
+    },
+  )
+  // The rules text columns take each face's text, else the card's.
+  .refine(
+    (printing) =>
+      printing.card_faces
+        ? printing.card_faces.every((face) => face.oracle_text != null)
+        : printing.oracle_text != null,
+    {
+      message: "missing (on the card, or on each face of a card with faces)",
+      path: ["oracle_text"],
     },
   )
   .refine((printing) => printing.layout === "reversible_card" || printing.oracle_id != null, {

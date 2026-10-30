@@ -1,0 +1,8 @@
+ALTER TABLE "card_printing" ADD COLUMN "face_oracle_text" text[] GENERATED ALWAYS AS (CASE WHEN data ? 'card_faces' THEN array_remove(ARRAY[regexp_replace(data->'card_faces'->0->>'oracle_text', ' ?\((?:[^()]|\([^()]*\))*\)', '', 'g'), regexp_replace(data->'card_faces'->1->>'oracle_text', ' ?\((?:[^()]|\([^()]*\))*\)', '', 'g'), regexp_replace(data->'card_faces'->2->>'oracle_text', ' ?\((?:[^()]|\([^()]*\))*\)', '', 'g'), regexp_replace(data->'card_faces'->3->>'oracle_text', ' ?\((?:[^()]|\([^()]*\))*\)', '', 'g'), regexp_replace(data->'card_faces'->4->>'oracle_text', ' ?\((?:[^()]|\([^()]*\))*\)', '', 'g')], NULL)
+    ELSE ARRAY[regexp_replace(data->>'oracle_text', ' ?\((?:[^()]|\([^()]*\))*\)', '', 'g')] END) STORED;--> statement-breakpoint
+ALTER TABLE "card_printing" ADD COLUMN "face_full_oracle_text" text[] GENERATED ALWAYS AS (CASE WHEN data ? 'card_faces' THEN array_remove(ARRAY[data->'card_faces'->0->>'oracle_text', data->'card_faces'->1->>'oracle_text', data->'card_faces'->2->>'oracle_text', data->'card_faces'->3->>'oracle_text', data->'card_faces'->4->>'oracle_text'], NULL)
+    ELSE ARRAY[data->>'oracle_text'] END) STORED;--> statement-breakpoint
+ALTER TABLE "card_printing" ADD COLUMN "folded_keywords" text GENERATED ALWAYS AS ('|' || regexp_replace(regexp_replace(lower(regexp_replace(normalize(regexp_replace(data->>'keywords', '[Ææ]', 'ae', 'g'), NFD),
+    '[\u0300-\u036f]', '', 'g')),
+          '", "', '|', 'g'), '[^a-z0-9|]', '', 'g') || '|') STORED;--> statement-breakpoint
+CREATE INDEX "card_printing_folded_keywords_idx" ON "card_printing" USING gin ("folded_keywords" gin_trgm_ops);

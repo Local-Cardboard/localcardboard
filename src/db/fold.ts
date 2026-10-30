@@ -1,7 +1,8 @@
 import { sql, type SQL } from "drizzle-orm";
 
 // Name folding, shared by the name lookup columns in the schema and by name search, so
-// a search folds what it looks for exactly as the columns fold names. normalize takes
+// a search folds what it looks for exactly as the columns fold names; keywords are
+// folded the same way, for kw:. normalize takes
 // each accented letter apart so the accent can be dropped: û becomes u. Æ doesn't come
 // apart, and old printings spell Aether with it, so it becomes ae.
 
