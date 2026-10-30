@@ -162,8 +162,7 @@ export const ticketWords: Record<number, string> = {
        is:reprint is:unique is:firstprint is:paperart`,
   43: `include:extras
        is:default is:atypical
-       is:indicator is:watermark is:multiverseid is:arenaid is:mtgoid is:tcgplayer
-       is:cardmarket is:resource is:illustration is:artist is:flavor is:flavorname
+       is:artist is:flavor is:flavorname
        is:localizedname is:printedtext is:related is:back is:lights is:stamp`,
   44: `is:bikeland is:bondland is:bounceland is:canopyland is:checkland is:creatureland
        is:dual is:fastland is:fetchland is:filterland is:gainland is:painland is:pathway
