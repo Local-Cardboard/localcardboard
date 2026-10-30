@@ -119,8 +119,11 @@ _Avoid_: TCGplayer ID on its own (a set has a TCGplayer number too)
 Scryfall's search language, e.g. `id<=bg t:creature o:dies`, as our search understands it.
 
 **Search word**:
-One part of the search syntax that tests one thing about a card, e.g. `t:creature` or `usd<5`.
+The label that says what a term tests, e.g. `t` in `t:creature` or `usd` in `usd<5`. For `is:`, `has:` and `not:`, the word includes what follows the colon: `is:foil` and `is:fetchland` are two different search words.
 _Avoid_: keyword (in Magic, a keyword is an ability like flying)
+
+**Term**:
+One part of the search syntax that tests one thing about a card: a search word, a comparison and a value, e.g. `t:creature` or `usd<5`.
 
 **Advanced search**:
 The popup form that writes search syntax into the search bar, and fills itself in from the bar.
@@ -170,4 +173,4 @@ A record in a source file that doesn't look right. It is skipped and listed; a f
 An import's stop when a run would remove or drop too much at once: nothing changes until a person checks and reruns it.
 
 **Missing**:
-A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted.
+A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted, but search never shows a missing printing.
