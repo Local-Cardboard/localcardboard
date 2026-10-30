@@ -276,7 +276,8 @@ export const WORD_GROUPS: WordGroup[] = [
   promoKindWords, // Kinds of promo: is:prerelease, fnm, judge_gift, … (#91)
   pictureWords, // The picture: is:full, hires, textless, oversized and variation (#93)
   specialFoilWords, // Universes Beyond and the special foils: is:surgefoil, … (#92)
-  fieldWords, // has: words for ID numbers and pictures: has:indicator, watermark, … (#96)
+  fieldWords, // has: words for ID numbers and pictures: has:indicator, … (#96); text and
+  // parts: has:artist, flavor, related, back, … (#97)
   defaultWords, // Default and atypical printings: is:default and is:atypical (#95)
 ];
 

@@ -500,6 +500,26 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Cards, as `npm run search` counts them (Scryfall with `--extras game:paper`): `has:indicator` 365 (365), `has:watermark` 4,642 (4,642), `has:multiverseid` 29,972 (29,979), `has:arenaid` 13,284 (13,284), `has:mtgoid` 30,041 (30,041), `has:tcgplayer` 35,133 (35,133), `has:cardmarket` 34,732 (34,732), `has:resource` 5,478 (9,203), `has:illustration` 37,625 (37,632), `not:illustration` 695 (695). The 7 multiverse and illustration cards are those whose every printing carries a content warning, which search leaves out (decision 49): Scryfall's `is:illustration game:paper is:contentwarning` gives exactly 7.
 - **What we do (#96):** each word reads the printing's list of the fields it has (#84); `has:` and `not:` follow `is:`, and `has:watermark` finds what `wm:` finds with any watermark (the list and the watermarks column agree on every printing). **Not followed:** `is:resource` matches only the resource IDs Scryfall's card data carries, about half of what its search finds; no other route gives us the rest.
 
+**Text and parts** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `game:paper`; ours from the full card database, Oct 30, 2026, without its 92 variations):
+
+| Word | What it takes | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:artist` | `artist`, not `""` | 109,814 | 109,814 | `not:artist` 765 (ours 765) |
+| `is:flavor` | `flavor_text` | 55,331 | 55,331 | |
+| `is:flavorname` | `flavor_name` | 709 | 709 | |
+| `is:localizedname` | `printed_name` | 416,200 | 2,528 | Scryfall searches every language for this word, as with `lang:any` (538,120 paper printings): `lang:es` alone gives 53,978. Our card file holds a printing in another language only when it has no English one. English printings: 122 and 122 |
+| `is:printedtext` | `printed_text` | 365,576 | 985 | The same: English printings 461 and 461 |
+| `is:related` | `all_parts`, on any printing of the card | 20,729 | 20,243 | Scryfall's search knows related cards its card data doesn't publish: it finds Base Camp (znr 257), whose card object (`/cards/znr/257`, Oct 30, 2026) has no `all_parts`, as no printing of it has. By release year: before 2010 1,565 and 1,565; 2020 921 and 884; 2024 3,075 and 3,012; 2025 1,721 and 1,692; 2026 1,698 and 1,677 |
+| `is:back` | `card_back_id`, not the standard back | 3,330 | 3,330 | `not:back` 107,249 (ours 107,249) |
+| `is:lights` | `attraction_lights` | 135 | 135 | |
+| `is:stamp` | `security_stamp` | 40,855 | 40,855 | |
+
+- `is:related` is the card's: Scryfall finds every printing of a card one of whose printings lists related cards. Dragon Fodder's ps11 98 lists none, its ala 97 its Goblin token, and `is:related s:ps11 cn:98` finds it (so do 4bb 176, fbb 259, snc 451 and dmu 370, none listing any); `!"Shivan Dragon" is:related` gives all 49 printings, 6 of which list none; `!"Lightning Bolt" -is:related` gives only the 5 printings of other cards named for it (Emeritus of Conflict // Lightning Bolt and Lightning Bolt // Lightning Bolt). Matching each printing's own list would give 19,963, and before 2010 1,401 where Scryfall gives 1,565.
+- `is:back`: the standard back, `0aeebaf5-8c7d-4636-9e82-8c27447861f7`, is on 103,109 printings; the others (among them meld backs, planes, Attractions, 30th Anniversary Edition, and 18 tokens) are 3,330. A two-faced printing has no card back of its own: `is:back is:dfc` and `is:back is:artseries` find nothing, and `not:back` finds them.
+- `is:localizedname`: the 2,532 printings with a printed name (2,528 without variations) are nearly all in other languages; the English ones, such as Vandalblast (slz 69), match, as Scryfall's `lang:en` 122 shows.
+- Cards, as `npm run search` counts them (Scryfall with `--extras game:paper`): `has:artist` 37,624 (37,631), `not:artist` 695 (695), `has:flavor` 21,695 (21,699), `has:flavorname` 524 (524), `has:localizedname` 1,284 (31,795; English 60), `has:printedtext` 579 (31,161; English 207), `has:related` 6,399 (6,567), `not:related` 31,905 (31,744), `has:back` 1,422 (1,423), `not:back` 37,816 (37,823), `has:lights` 50 (50), `has:stamp` 11,876 (11,876). The 7, 4 and 1 cards missing from `has:artist`, `has:flavor` and `has:back` are those whose every printing carries a content warning (decision 49): Scryfall's `has:flavor game:paper is:contentwarning` gives 4, `has:back` 1.
+- **What we do (#97):** each word reads the printing's list of fields (#84), `is:back` its card back; `is:related` matches every printing of a card one of whose printings lists related cards. **Not followed:** `is:related` misses the related cards Scryfall's card data doesn't publish (about 2% of printings); `is:localizedname` and `is:printedtext` search only the printings our card file holds, not every language.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

@@ -115,6 +115,12 @@ export const lookLines: string[] = jsonLines("test/fixtures/search/look.jsonl");
 // of its own (The Superlatorium, unf 230a). The Convincing General's artist is "".
 export const criteriaLines: string[] = jsonLines("test/fixtures/search/criteria.jsonl");
 
+// 2 more real printings for has:related (#97), taken from the local full-card database
+// as our import stored it (Oct 30, 2026): Dragon Fodder in Spanish (ps11 98), whose
+// card data lists no related cards, and in English (ala 97), which lists its Goblin
+// token. Scryfall's is:related finds both (Oct 30, 2026).
+export const relatedLines: string[] = jsonLines("test/fixtures/search/related.jsonl");
+
 // 16 more real printings for the layout words (#85), searched with criteriaLines and
 // taken from the Default Cards file as our import stored it (Oct 30, 2026): one of each
 // layout criteriaLines lacks (Fire // Ice, apc 128, and the aftermath Cut // Ribbons,

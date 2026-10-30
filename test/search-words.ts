@@ -160,9 +160,7 @@ export const ticketWords: Record<number, string> = {
   42: `prints sets paperprints papersets illustrations in
        new:rarity new:art new:artist new:flavor new:frame
        is:reprint is:unique is:firstprint is:paperart`,
-  43: `include:extras
-       is:artist is:flavor is:flavorname
-       is:localizedname is:printedtext is:related is:back is:lights is:stamp`,
+  43: `include:extras`,
   44: `is:bikeland is:bondland is:bounceland is:canopyland is:checkland is:creatureland
        is:dual is:fastland is:fetchland is:filterland is:gainland is:painland is:pathway
        is:scryland is:surveilland is:shadowland is:shockland is:slowland is:storageland

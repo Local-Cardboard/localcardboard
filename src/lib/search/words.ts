@@ -208,14 +208,6 @@ function oracleIdProblem(value: string): string | undefined {
 // The is:, has: and not: words (the research note's §4 tables), grouped by the
 // ticket that builds them.
 const isValues: Record<string, ValueSpec> = {
-  // Words that read a card field, or follow a rule Scryfall publishes.
-  ...listed(
-    `
-    artist flavor flavorname localizedname printedtext related back
-    lights stamp
-  `,
-    { ticket: 43 },
-  ),
   // Layouts (#85): each matches the printing's layout, and is:token a Token type line
   // too.
   ...listed(
@@ -240,6 +232,11 @@ const isValues: Record<string, ValueSpec> = {
      resource illustration`,
     { built: true },
   ),
+  // Text and parts (#97): each matches a printing that has the field, on the card or on
+  // a face; is:related every printing of a card with related cards.
+  ...listed(`artist flavor flavorname localizedname printedtext related back lights stamp`, {
+    built: true,
+  }),
   // Lists and flags (#89, part of #43): research note §2, "Lists and flags". Scryfall
   // ignores is:online: "Checking if cards are “online” is not supported" (Oct 30, 2026).
   ...listed("gamechanger reserved booster promo spotlight/story digital", { built: true }),
