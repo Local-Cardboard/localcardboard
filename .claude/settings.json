@@ -21,17 +21,5 @@
       "Read(./.env.local)",
       "Read(./secrets/**)"
     ]
-  },
-  "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ -z \"$(git status --porcelain)\" ] && git switch -q main && git pull -q --ff-only || true"
-          }
-        ]
-      }
-    ]
   }
 }
