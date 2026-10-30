@@ -82,11 +82,11 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
 
-  const read = readSearch(text);
-  if (!read.ok) {
-    return { ok: false, refusal: "too-long", message: read.message, warnings: [] };
+  const unchecked = readSearch(text);
+  if (!unchecked.ok) {
+    return { ok: false, refusal: "too-long", message: unchecked.message, warnings: [] };
   }
-  const reading = await withPatternsChecked(db, read);
+  const reading = await withPatternsChecked(db, unchecked);
   const warnings = warningsFor(reading);
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
