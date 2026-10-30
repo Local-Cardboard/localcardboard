@@ -166,19 +166,59 @@ function costsOf(filter: string): SQL {
 // matches o:"{e}{e}, then you may pay"; Oct 30, 2026).
 const REMINDER_TEXT = String.raw`' ?\((?:[^()]|\([^()]*\))*\)'`;
 
-// A text field of each face, or of the card when it has no faces, after `edit`: one
-// entry per face, as rules text is searched one face at a time (research note §2,
-// q38). Each face is picked by number, as no built-in function maps a JSON list to
-// a text[] without a subquery.
-function faceTexts(field: string, edit: (text: string) => string = (text) => text): SQL {
-  const faces = Array.from({ length: MOST_FACES }, (_, face) =>
-    edit(`data->'card_faces'->${face}->>'${field}'`),
-  );
+// A text field of each face, or of the card when it has no faces, after `edit`
+// (which is also given the face's JSON object): one entry per face, as rules text is
+// searched one face at a time (research note §2, q38). Each face is picked by number,
+// as no built-in function maps a JSON list to a text[] without a subquery.
+function faceTexts(
+  field: string,
+  edit: (text: string, face: string) => string = (text) => text,
+): SQL {
+  const faces = Array.from({ length: MOST_FACES }, (_, number) => {
+    const face = `data->'card_faces'->${number}`;
+    return edit(`${face}->>'${field}'`, face);
+  });
   return sql.raw(`CASE WHEN data ? 'card_faces' THEN array_remove(ARRAY[${faces.join(", ")}], NULL)
-    ELSE ARRAY[${edit(`data->>'${field}'`)}] END`);
+    ELSE ARRAY[${edit(`data->>'${field}'`, "data")}] END`);
 }
 
 const withoutReminderText = (text: string) => `regexp_replace(${text}, ${REMINDER_TEXT}, '', 'g')`;
+
+// The words that make "this <word>" the card itself, as ~ matches it. Measured on
+// Scryfall, Oct 30, 2026: fo:"this <word>" -fo:"~" finds nothing for each of these, but
+// finds cards for planeswalker, room, door, conspiracy, scheme, plane, phenomenon,
+// commander, emblem, turn, ability, mana and effect.
+const SELF_WORDS = [
+  ...["creature", "land", "artifact", "enchantment", "battle", "spell", "card", "permanent"],
+  ...["token", "aura", "equipment", "vehicle", "saga", "siege", "class", "case", "mount"],
+  ...["attraction", "contraption", "spacecraft", "planet", "dungeon"],
+];
+
+// One more choice for the pattern that finds the card's name in its rules text: "|"
+// and the name with every mark backslashed, so it matches literally. A name holding
+// "." or "!" is left out, as Scryfall leaves it (Black Waltz No. 3, Kaboom!, Mr.
+// Foxglove and M.O.D.O.K. aren't found by their names; Oct 30, 2026).
+const orName = (name: string) =>
+  String.raw`CASE WHEN ${name} ~ '[.!]' THEN '' ELSE '|' || regexp_replace(${name}, '[^[:alnum:][:space:]]', '\\\&', 'g') END`;
+
+// Rules text with the card itself written ~, as ~ in o: and fo: matches it (research
+// note §2, q16 and q39): the card's full name, the face's own name and the part of it
+// before the first ", ", " of " or " the " ("Alirios" for Alirios, Enraptured; Scryfall
+// also finds Krydle of Baldur's Gate and Phage the Untouchable by their first names,
+// Oct 30, 2026), as whole words with their capitals as written, and "this <word>" for
+// the words above. Any other short name stays as written (Edgar Markov's "Whenever
+// Edgar attacks"). The pattern's first choice is ~ itself, so it holds at least one.
+const withCardAsTilde = (text: string, face: string) => {
+  const names = [
+    `data->>'name'`,
+    `${face}->>'name'`,
+    `regexp_replace(${face}->>'name', '(?:, | of | the ).*$', '')`,
+  ]
+    .map(orName)
+    .join(" || ");
+  const named = `regexp_replace(${text}, '(?<![[:alnum:]])(?:~' || ${names} || ')(?![[:alnum:]])', '~', 'g')`;
+  return `regexp_replace(${named}, '\\mthis (?:${SELF_WORDS.join("|")})\\M', '~', 'gi')`;
+};
 
 // The card types that make a permanent, as they appear before a type line's "—".
 const permanentTypes = ["Artifact", "Battle", "Creature", "Enchantment", "Land", "Planeswalker"];
@@ -281,6 +321,17 @@ export const cardPrinting = pgTable(
       .array()
       .notNull()
       .generatedAlwaysAs(faceTexts("oracle_text")),
+    // The same, with the card itself written ~, for an o: or fo: search holding ~.
+    faceTildeOracleText: text("face_tilde_oracle_text")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(
+        faceTexts("oracle_text", (text, face) => withCardAsTilde(withoutReminderText(text), face)),
+      ),
+    faceTildeFullOracleText: text("face_tilde_full_oracle_text")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(faceTexts("oracle_text", withCardAsTilde)),
     // The card's keyword abilities, from every face, folded as kw: matches them and
     // set between bars: |flying|firststrike|. Scryfall ignores spaces and marks in a
     // keyword (kw:firststrike finds First strike; Oct 30, 2026). Folded from the

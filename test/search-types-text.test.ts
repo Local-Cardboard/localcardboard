@@ -204,13 +204,100 @@ describe("o: (rules text)", () => {
     expect(await names('!"Fire // Ice" -o:flying')).toEqual([FIRE_ICE]);
   });
 
-  it("takes ~ as written, until #65", async () => {
-    expect(await names('o:"~ enters tapped"')).toEqual([]);
-  });
-
   it("takes % and _ as written", async () => {
     expect(await names("o:%")).toEqual([]);
     expect(await names("o:_raw")).toEqual([]);
+  });
+});
+
+const ALIRIOS = "Alirios, Enraptured";
+
+// ~ stands for the card itself (research note §2, q16 and q39; spec #35, Matching rules).
+describe("~ in o: and fo: (the card's name)", () => {
+  it("matches the card's full name", async () => {
+    expect(await names('o:"~ deals 2 damage"')).toEqual(["Firebolt", FIRE_ICE, "Shock"]);
+    expect(await names('oracle:"~ deals 3"')).toEqual([
+      "Emeritus of Conflict // Lightning Bolt",
+      "Lightning Bolt",
+    ]);
+  });
+
+  it('matches "this <type>"', async () => {
+    expect(await names('o:"sacrifice ~"')).toEqual(["Wasteland"]);
+    expect(await names('o:"~ can\'t be countered"')).toEqual(["Abrupt Decay"]);
+    expect(await names('o:"counter on ~."')).toEqual(["Aether Vial", RAVAGER]);
+    // Invasion of Zendikar: "When this Siege enters"; Alirios: "When Alirios enters";
+    // Phage: "When Phage enters".
+    expect(await names('o:"when ~ enters"')).toEqual([
+      ALIRIOS,
+      "Invasion of Zendikar // Awakened Skyclave",
+      "Phage the Untouchable",
+    ]);
+  });
+
+  it('leaves "this turn" and other words that aren\'t a kind of card', async () => {
+    // Scryfall: o:"this turn" -o:"~" finds 1,102 cards, o:"this creature" -o:"~" none
+    // (Oct 30, 2026). Ethereal Haze: "dealt by creatures this turn".
+    expect(await names('o:"by creatures ~"')).toEqual([]);
+  });
+
+  it("matches the part of a name before a comma", async () => {
+    expect(await names('o:"~ enters tapped"')).toEqual([ALIRIOS]);
+    expect(await names('o:"~ doesn\'t untap"')).toEqual([ALIRIOS]);
+  });
+
+  it('matches the part of a name before "of" or "the"', async () => {
+    // Scryfall finds both (Oct 30, 2026): Krydle of Baldur's Gate says "Whenever Krydle
+    // deals combat damage", Phage the Untouchable "Whenever Phage deals combat damage".
+    expect(await names('o:"whenever ~ deals combat damage"')).toEqual([
+      "Glint-Eye Nephilim",
+      "Krydle of Baldur's Gate",
+      "Phage the Untouchable",
+    ]);
+  });
+
+  it('doesn\'t match a name holding "." or "!"', async () => {
+    // Scryfall finds neither (Oct 30, 2026): Black Waltz No. 3 says "Black Waltz No. 3
+    // deals 2 damage", Kaboom! "Kaboom! deals damage". Mr. Foxglove, J. Jonah Jameson,
+    // Dr. McCoy and M.O.D.O.K. aren't found by their names either.
+    expect(await names('!"Black Waltz No. 3" o:"~ deals"')).toEqual([]);
+    expect(await names('!"Kaboom!" o:"~ deals"')).toEqual([]);
+    expect(await names('!"Kaboom!" o:"kaboom! deals"')).toEqual(["Kaboom!"]);
+  });
+
+  it('doesn\'t match a short name without a comma, "of" or "the"', async () => {
+    // Edgar Markov says "Whenever Edgar attacks" (q39).
+    expect(await names('!"Edgar Markov" o:"whenever ~ attacks"')).toEqual([]);
+    expect(await names('o:"if ~ is in the command zone"')).toEqual([]);
+  });
+
+  it("matches each face's own name on a card with two faces", async () => {
+    // Emeritus of Conflict // Lightning Bolt: the back says "Lightning Bolt deals 3 damage".
+    expect(await names('!"Emeritus of Conflict" o:"~ deals 3"')).toEqual([
+      "Emeritus of Conflict // Lightning Bolt",
+    ]);
+    expect(await names('o:"transform ~"')).toEqual([
+      "Ulvenwald Captive // Ulvenwald Abomination",
+      BLOODCASTER,
+      WESTVALE,
+    ]);
+  });
+
+  it("reads reminder text with fo: only", async () => {
+    // Voldaren Bloodcaster's Blood token: "Sacrifice this token: Draw a card."
+    expect(await names('fo:"sacrifice ~: draw"')).toEqual([BLOODCASTER]);
+    expect(await names('o:"sacrifice ~: draw"')).toEqual([]);
+    expect(await names('fo:"~ enters tapped"')).toEqual([ALIRIOS]);
+  });
+
+  it("still matches the text as written", async () => {
+    expect(await names('o:"alirios enters tapped"')).toEqual([ALIRIOS]);
+    expect(await names('o:"sacrifice this land"')).toEqual(["Wasteland"]);
+  });
+
+  it("rejects a card when negated", async () => {
+    expect(await names('!"Wasteland" -o:"sacrifice ~"')).toEqual([]);
+    expect(await names('!"Wasteland" -o:"exile ~"')).toEqual(["Wasteland"]);
   });
 });
 
