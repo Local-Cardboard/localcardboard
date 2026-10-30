@@ -19,8 +19,9 @@ const SPELL_TYPES = anyOf([
   "Planeswalker",
   "Sorcery",
 ]);
-// A land is played, not cast; Attractions and Contraptions come from decks of their own.
-const NEVER_CAST = anyOf(["Attraction", "Contraption", "Land"]);
+// A land is played, not cast; Attractions and Contraptions come from decks of their own,
+// and tokens are made.
+const NEVER_CAST = anyOf(["Attraction", "Contraption", "Land", "Token"]);
 const TOKEN_LAYOUTS = sql`('token', 'double_faced_token')`;
 const PERMANENT_TYPES = anyOf([
   "Artifact",

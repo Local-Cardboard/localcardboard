@@ -32,6 +32,7 @@ const EVERY_CARD = [
   "Old Fogey",
   "Robber of the Rich",
   "Soldier",
+  "Spirit Sorcerer Token",
   "Urborg, Tomb of Yawgmoth",
   VALAKUT,
   WESTVALE,
@@ -67,6 +68,7 @@ const PERMANENTS = [
   "Manifest",
   "Robber of the Rich",
   "Soldier",
+  "Spirit Sorcerer Token",
   "Urborg, Tomb of Yawgmoth",
   VALAKUT,
   WESTVALE,
@@ -103,11 +105,13 @@ describe("is:spell", () => {
   });
 
   it("leaves out tokens, though they are permanents", async () => {
-    // Scryfall, with extras: is:spell is:token, is:spell t:token and !Manifest is:spell
-    // find nothing; !Manifest is:permanent finds the token, whose type line is
-    // "Creature", and t:token -is:permanent nothing (Oct 30, 2026).
+    // Scryfall, with extras: is:spell is:token (which takes token layouts and Token
+    // type lines) and !Manifest is:spell find nothing; !Manifest is:permanent finds the
+    // token, whose type line is "Creature", and t:token -is:permanent nothing (Oct 30,
+    // 2026).
     expect(await names("is:spell")).not.toContain("Manifest");
     expect(await names("is:spell")).not.toContain("Soldier");
+    expect(await names("is:spell")).not.toContain("Spirit Sorcerer Token");
     expect(await names("is:permanent")).toContain("Manifest");
   });
 

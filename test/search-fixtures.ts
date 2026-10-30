@@ -128,7 +128,7 @@ export const criteriaLines: string[] = jsonLines("test/fixtures/search/criteria.
 // reversible printing (tdm 381), whose faces' layout is adventure.
 export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jsonl");
 
-// 21 more real printings for the is: words that follow the type line (#87), taken from
+// 22 more real printings for the is: words that follow the type line (#87), taken from
 // the local full-card database as our import stored it (Oct 30, 2026): two-faced cards
 // with a land on one face (Valakut Awakening // Valakut Stoneforge, an instant in
 // front; Westvale Abbey // Ormendahl, Profane Prince, a land in front with a legendary
@@ -141,8 +141,9 @@ export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jso
 // and a Rogue (Robber of the Rich); a Kindred Rogue sorcery (Notorious Throng);
 // changelings, a creature (Amoeboid Changeling) and a Kindred instant (Nameless
 // Inversion); a type line naming no card type (Old Fogey, "Summon — Dinosaur"); and
-// tokens, one whose type line says so (Soldier, tdom 3) and one whose doesn't
-// (Manifest, tncc 3: "Creature").
+// tokens, one whose type line says so (Soldier, tdom 3), one whose doesn't (Manifest,
+// tncc 3: "Creature"), and one typed Token without a token layout (Spirit Sorcerer
+// Token, tmdd 8: "Token Enchantment Creature", normal).
 export const typeRuleLines: string[] = jsonLines("test/fixtures/search/type-rules.jsonl");
 
 function jsonLines(path: string): string[] {
