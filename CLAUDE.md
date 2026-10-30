@@ -2,7 +2,7 @@
 
 Shows Magic players which local game shops have a card in stock, then sends them to the shop. Pilot: Tulsa.
 
-Before design or data-model work, read the `docs/architecture.md` decisions your task cites (`grep -nE '^\| *(49|52) *\|' docs/architecture.md`) and the sections they name; read the whole file only for new design. It holds the decisions, the trade-offs, and the open questions. Ask Ronny before re-deciding anything in its decision log, and update the document in the same PR whenever a decision changes.
+Before design or data-model work, read the ADRs your task cites (decision 49 is `docs/adr/0049-*.md`) and the `docs/architecture.md` sections they name; read the whole of `docs/architecture.md` only for new design. It holds the design, the trade-offs and the open questions. Ask Ronny before re-deciding any ADR, and update the ADR in the same PR whenever a decision changes.
 
 ## Stack
 
@@ -59,4 +59,4 @@ Default five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, 
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` at the repo root. Decisions live in the decision log, `docs/architecture.md` §8, in place of `docs/adr/`: record new ones there as numbered rows. See `docs/agents/domain.md`.
+Single-context: one `GLOSSARY.md` at the repo root. Decisions are numbered ADRs in `docs/adr/`, one file each. See `docs/agents/domain.md`.

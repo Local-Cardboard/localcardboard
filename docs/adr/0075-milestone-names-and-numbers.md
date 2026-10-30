@@ -1,0 +1,10 @@
+---
+status: accepted
+date: Oct 29, 2026
+---
+
+# Milestone names and numbers
+
+Milestones are named `M<n>: <short name>`, and a number, once given, never changes: new milestones take the next free number, whatever order they are built in, so a number never means two things. Search is M8 and dated events M9, though Search is built before M4. Each milestone's plan issue carries the same title, and its issues and PRs sit in a GitHub milestone of that name. The app version still goes up one step per finished milestone (decision 36), so from M8 on it no longer matches the number: M8 ships as 0.4.0
+
+**Why:** the decision gives its own reason; nothing else in the repo or its PRs records one.
