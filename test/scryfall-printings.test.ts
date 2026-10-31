@@ -300,7 +300,7 @@ describe("processPrintingLine", () => {
   });
 
   it("turns away a face layout the lookup column can't read", () => {
-    // The face layouts column lists each face's layout, which only a reversible card's
+    // The face layouts column lists each face's layout, which only a reversible printing's
     // faces have (#103).
     const faces = (layout: unknown) => [
       { name: "Bloomvine Regent", oracle_text: "", layout },

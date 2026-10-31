@@ -148,7 +148,7 @@ export const printingShape = z
         z.looseObject({
           // The rules text columns with ~ write each face's name as ~.
           name: z.string().min(1),
-          // The face layouts column lists it, which only a reversible card's faces have.
+          // The face layouts column lists it, which only a reversible printing's faces have.
           layout: z.string().min(1).optional(),
           oracle_id: id.nullish(),
           colors: colours.nullish(),

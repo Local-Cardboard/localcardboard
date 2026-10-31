@@ -65,7 +65,7 @@ describe("the layout words", () => {
     expect(await names("t:token -is:token")).toEqual([]);
   });
 
-  it("read a reversible card's faces' layouts too (#103)", async () => {
+  it("read a reversible printing's faces' layouts too (#103)", async () => {
     // Scryfall, with -is:digital, --unique prints --extras: is:adventure gives 404
     // printings and is:adventure -is:reversible 401; is:reversible is:adventure gives the
     // 3 reversible Omens (tdm 378, 379, 381), whose faces' layout is adventure, and

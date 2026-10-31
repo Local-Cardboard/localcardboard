@@ -18,8 +18,9 @@ export function layoutIn(layouts: string[]): SQL {
 // words match them (#103): is:reversible is:adventure finds the 3 reversible Omens,
 // whose faces' layout is adventure (research note §2, "Layouts").
 export function layoutOrFaceLayoutIn(layouts: string[]): SQL {
+  const ownLayout = layoutIn(layouts);
   const layoutList = inList(layouts);
-  return sql`(${layoutIn(layouts)} OR ${cardPrinting.faceLayouts} ?| ARRAY[${layoutList}]::text[])`;
+  return sql`(${ownLayout} OR ${cardPrinting.faceLayouts} ?| ARRAY[${layoutList}]::text[])`;
 }
 
 // A token or double-faced token layout (an emblem's own layout isn't one, though The

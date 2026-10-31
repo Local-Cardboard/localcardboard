@@ -489,7 +489,7 @@ export const cardPrinting = pgTable(
       .notNull()
       .generatedAlwaysAs(sql`data->>'layout'`),
     meldRole: text("meld_role").$type<"meld_part" | "meld_result">().generatedAlwaysAs(meldRole),
-    // Its faces' own layouts, as Scryfall's list (#103): only a reversible card's faces
+    // Its faces' own layouts, as Scryfall's list (#103): only a reversible printing's faces
     // have one (adventure for the reversible Omens), which the layout words read too.
     // Empty when none has.
     faceLayouts: jsonb("face_layouts")
