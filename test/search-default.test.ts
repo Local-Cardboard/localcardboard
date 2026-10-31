@@ -10,7 +10,16 @@ import { defaultLines, defaultSetLines } from "./search-fixtures";
 searchData({ sets: defaultSetLines, printings: defaultLines, control: "Grizzly Bears" });
 // Each search here shows the extras too (#98): the expected lists count tokens and the like.
 
-const DEFAULT = ["Applejack", "Grizzly Bears", "Pearl Collector", "Spot, Felis catus", "Swamp"];
+const DEFAULT = [
+  "Applejack",
+  "Arcane Denial",
+  "Deadly Dispute",
+  "Grizzly Bears",
+  "Pearl Collector",
+  "Spot, Felis catus",
+  "Swamp",
+  "Treasure",
+];
 
 const ATYPICAL = [
   "Auspicious Aquarium",
@@ -19,6 +28,7 @@ const ATYPICAL = [
   "Dust to Dust",
   "Elspeth, Storm Slayer",
   "Flickering Hound",
+  "Flumph",
   "Goblin",
   "Grievous Wound",
   "Jhoira, Weatherlight Captain",
@@ -28,10 +38,15 @@ const ATYPICAL = [
   "Nyota Uhura, Communications",
   "Phoenix Fleet Airship",
   "Running Is Useless",
+  "Shrine",
+  "Snapping Voidcraw",
   "Spell Pierce",
+  "Spirit",
   "Super-Duper Lost",
   "Thoughtcast",
+  "Topsy Turvy",
   "Urza, Chief Artificer",
+  "Yennett, Cryptic Sovereign",
 ];
 
 describe("is:default and is:atypical", () => {
@@ -40,6 +55,27 @@ describe("is:default and is:atypical", () => {
     // is:atypical 30,964 (Oct 30, 2026).
     expect(await names("is:default")).toEqual(DEFAULT);
     expect(await names("is:atypical")).toEqual(ATYPICAL);
+  });
+
+  it("leave out the foil-only printings with a special finish, and upside-down cards", async () => {
+    // Scryfall: is:default with is:embossed, is:rainbowfoil, is:thick or is:upsidedown
+    // finds nothing; with is:ripplefoil it gives 283 and with is:plastic 6, none foil
+    // only (is:default is:ripplefoil -is:nonfoil finds nothing); with is:dazzlefoil 6,
+    // all foil only (Oct 31, 2026).
+    expect(await names("is:atypical (s:pafr or s:mh3 or s:wmkm or s:und or s:sld)")).toEqual([
+      "Flumph",
+      "Shrine",
+      "Snapping Voidcraw",
+      "Spirit",
+      "Topsy Turvy",
+      "Yennett, Cryptic Sovereign",
+    ]);
+    expect(await names("is:default (s:m3c or s:wmom or s:sld)")).toEqual([
+      "Applejack",
+      "Arcane Denial",
+      "Deadly Dispute",
+      "Treasure",
+    ]);
   });
 
   it("take Scryfall's other names for them", async () => {

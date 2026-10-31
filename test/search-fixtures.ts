@@ -406,5 +406,12 @@ export const specialFoilLines: string[] = jsonLines("test/fixtures/search/specia
 // a playtest card (Auspicious Aquarium pf26 17), serialized (Mox Jasper tdm 419),
 // booster fun (Grievous Wound dsk 416), a masterpiece (Jhoira, Weatherlight Captain
 // sds 21) and oversized (Running Is Useless dsc 356).
+// 9 more for the special finishes (Oct 31, 2026). Atypical on Scryfall, foil only: an
+// embossed promo (Flumph pafr 15a), a ripple foil (Snapping Voidcraw mh3 517), a
+// plastic token (Spirit wmkm 2), a thick card (Yennett, Cryptic Sovereign sld 1019) and
+// a rainbow foil (Shrine sld 1835); and an upside-down card (Topsy Turvy und 29).
+// Default on Scryfall: a ripple foil that is also nonfoil (Arcane Denial m3c 176), a
+// nonfoil plastic token (Treasure wmom 9) and a foil-only dazzle foil (Deadly Dispute
+// sld IFIYW-6).
 export const defaultLines: string[] = jsonLines("test/fixtures/search/default.jsonl");
 export const defaultSetLines: string[] = jsonLines("test/fixtures/search/default-sets.jsonl");

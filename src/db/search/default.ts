@@ -27,20 +27,30 @@ const borderList = inList(TRADITIONAL_BORDERS);
 const traditionalBorder = sql`${cardPrinting.borderColor} IN (${borderList})`;
 const frameTreatment = sql`${hasFrameEffect("showcase")} OR ${hasFrameEffect("colorshifted")}
   OR ${hasFrameEffect("extendedart")}`;
-const specialFoil = sql`${glossy} OR ${surgeFoil} OR ${galaxyFoil} OR ${fractureFoil}`;
+// Other finishes and card stocks Scryfall doesn't count as a traditional foil, measured:
+// its is:default finds none of the foil-only printings embossed, ripple foil, rainbow
+// foil, plastic or thick, but finds those also nonfoil (283 ripple foils, 6 plastic
+// tokens), as it does surge foils; a foil-only dazzle foil is default (Oct 31, 2026).
+const SPECIAL_FINISH_PROMO_TYPES = ["embossed", "ripplefoil", "rainbowfoil", "plastic", "thick"];
+const specialFinishes = SPECIAL_FINISH_PROMO_TYPES.map((promoType) => hasPromoType(promoType));
+const specialFinish = sql.join(specialFinishes, sql` OR `);
+const specialFoil = sql`${glossy} OR ${surgeFoil} OR ${galaxyFoil} OR ${fractureFoil}
+  OR ${specialFinish}`;
 const traditionalFinish = sql`${cardPrinting.finishes} ? 'nonfoil'
   OR (${cardPrinting.finishes} ? 'foil' AND NOT (${specialFoil}))`;
 
 // What Scryfall leaves out besides, measured: its is:default finds none of the
 // printings with an inverted frame, stamped, date-stamped, playtest, serialized or
-// booster fun, in a masterpiece set, or oversized (Oct 30, 2026). The blog's own
-// search for "normal" frames leaves out the first four and masterpieces.
+// booster fun, in a masterpiece set, or oversized (Oct 30, 2026), nor upside down (Oct
+// 31). The blog's own search for "normal" frames leaves out the first four and
+// masterpieces.
 const SPECIAL_EDITION_PROMO_TYPES = [
   "stamped",
   "datestamped",
   "playtest",
   "serialized",
   "boosterfun",
+  "upsidedown",
 ];
 const specialEditionPromos = SPECIAL_EDITION_PROMO_TYPES.map((promoType) =>
   hasPromoType(promoType),
