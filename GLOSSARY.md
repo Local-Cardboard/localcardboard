@@ -35,7 +35,7 @@ A printing with a whole card on each side, usually the same card with different 
 _Avoid_: double-faced card (one card with two faces, a different thing)
 
 **Extras**:
-Cards Scryfall leaves out of results unless a search names them: tokens, emblems, art-series cards, planes and phenomena, schemes, vanguards, memorabilia, and playtest and holiday cards (Scryfall's word). Un-set cards are not extras. They have printings and stock lines like any other card.
+Cards Scryfall leaves out of results unless a search names them: tokens, emblems, art-series cards, planes and phenomena, schemes, vanguards, memorabilia, helper cards typed Card, and playtest, holiday, HasCon and Heroes of the Realm cards and The List's Unfinity cards (Scryfall's word). Un-set cards are not extras. They have printings and stock lines like any other card.
 
 **Content warning**:
 Scryfall's flag on a printing it advises against using, e.g. the printings of the seven cards Wizards removed from play in 2020 over racist depictions.
