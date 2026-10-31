@@ -25,7 +25,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 
 - One milestone per branch, through a PR that Ronny reviews, approves and merges.
 - Work on the branch the shared folder is on; switch it only when Ronny names the branch. Put side branches in a git worktree.
-- `/implement-spec`: the milestone's branch is the integration branch, and the run opens no PR; the milestone's one PR comes after its last ticket.
+- `/implement-spec`: the milestone's branch is the integration branch, and the run opens no PR; the milestone's one PR comes after its last ticket. Point each builder at `docs/agents/builder-brief.md`, and add only what's particular to its ticket.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
 - If a change touches more than one container (web, database, imports), say so up front.
 - Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month.
