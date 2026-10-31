@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { tokenLayout } from "./layout-lookup";
-import { CREATURE, frontTypeLine, rulesTextGives, typeLineHas, wholeWords } from "./type-line";
+import { CREATURE, frontTypeLine, hasType, typeLineHas, wholeWords } from "./type-line";
 import type { WordGroup } from "./word-group";
 
 // The is: words that follow the type line, on the rules Scryfall publishes, as it was
@@ -47,14 +47,11 @@ const castFaces = sql`unnest(string_to_array(${castTypeLine}, ' // '))`;
 // A changeling is every creature type (keyword, kw:changeling).
 const changeling = sql`${cardPrinting.foldedKeywords} LIKE '%|changeling|%'`;
 const creature = typeLineHas(CREATURE);
-// One of the types, in the type line or given by the rules text, as t: reads them:
-// Tajuru Paragon, "~ is also a Cleric, Rogue, Warrior, and Wizard.", is in a party and
-// an outlaw (#102).
-const hasType = (types: string[]) => {
-  const inTypeLine = typeLineHas(wholeWords(types));
-  const givenByText = rulesTextGives(types);
-  return sql`(${inTypeLine} OR ${givenByText})`;
-};
+// One of the types, as t: reads them: whole in the type line or given by the rules text
+// (Tajuru Paragon, "~ is also a Cleric, Rogue, Warrior, and Wizard.", is in a party and
+// an outlaw; #102). No card on Scryfall or in our database has one of these types inside
+// a hyphenated or apostrophe word, so nothing tells t:'s rule from whole words here
+// (Oct 31, 2026; research note §2, "Types a card's rules text gives it").
 const partyType = hasType(PARTY);
 const outlawType = hasType(OUTLAWS);
 

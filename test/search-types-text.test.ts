@@ -244,6 +244,17 @@ describe("t: with a type the card's rules text gives it (#102)", () => {
     expect(await names("-t:rogue include:extras")).not.toContain(PARAGON);
   });
 
+  it("finds the type at the end of the line, with no full stop after it", async () => {
+    // Made up: Tajuru Paragon's text with its line cut short after Rogue.
+    const paragon = rulesTypeLines.find((line) => line.includes(`"name": "${PARAGON}"`))!;
+    const cut = JSON.parse(paragon) as { oracle_text: string };
+    cut.oracle_text = cut.oracle_text.replace(", Warrior, and Wizard.", "");
+    await resetScryfall(database);
+    await loadPrintings(database, [JSON.stringify(cut)]);
+    expect(await names("t:rogue include:extras")).toEqual([PARAGON]);
+    expect(await names("t:wizard include:extras")).toEqual([]);
+  });
+
   it("gives a type only as a whole type, not to part of a word, a phrase or a pattern", async () => {
     // Scryfall: !"Tajuru Paragon" with t:rog, t:"elf rogue" and t:/wizard/ finds nothing.
     expect(await names("t:rog include:extras")).not.toContain(PARAGON);

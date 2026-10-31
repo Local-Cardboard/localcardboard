@@ -4,7 +4,7 @@ import { cardKeyword, cardPrinting } from "@/db/schema";
 import { knownTypes } from "@/lib/search/known-types";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
-import { rulesTextGives, typeLineHas, wholeTypes } from "./type-line";
+import { hasType } from "./type-line";
 
 // The type line and text words, as Scryfall matches them (research note §1.3, §2 and
 // §6). `t:` matches the whole type line across faces, so `!"Westvale Abbey"
@@ -28,11 +28,7 @@ import { rulesTextGives, typeLineHas, wholeTypes } from "./type-line";
 // Cleric, Rogue, Warrior, and Wizard." (#102).
 export function typeCondition(term: Term): SQL {
   const types = term.form === "regex" ? [] : knownTypes(term.value);
-  if (types.length > 0) {
-    const inTypeLine = typeLineHas(wholeTypes(types));
-    const givenByText = rulesTextGives(types);
-    return sql`(${inTypeLine} OR ${givenByText})`;
-  }
+  if (types.length > 0) return hasType(types);
   return textMatches(cardPrinting.typeLine, term);
 }
 
