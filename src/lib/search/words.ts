@@ -524,3 +524,16 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   if (spec.otherValues) return treatment(spec);
   return { kind: "unknown", reason: `unknown value "${value}" for ${word}:` };
 }
+
+// Every built value from a word's list, as a search of its own (`is:default`,
+// `f:commander`), for `npm run search -- --every-word`, which times each one alone on
+// the full card database. Options such as include: aren't searches on their own.
+export function everyBuiltListedValue(): string[] {
+  return Object.entries(searchWords).flatMap(([word, spec]) =>
+    spec.kind === "option"
+      ? []
+      : Object.entries(spec.values ?? {})
+          .filter(([, value]) => value.built && !value.noData)
+          .map(([value]) => `${word}:${value}`),
+  );
+}

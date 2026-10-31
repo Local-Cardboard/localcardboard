@@ -5,15 +5,31 @@
 //   npm run search -- '!"Lightning Bolt" or shock'
 //   npm run search -- --page 2 bolt
 //   npm run search -- --place 36.154,-95.9928 --miles 10 'bolt include:unstocked'
+//   npm run search -- --each 'is:bear' '-is:bear' 'not:vanilla'
+//   npm run search -- --every-word
 //
 // Quote the search so the shell passes it as it is; separate words are joined with
-// spaces. --page picks a page of results, from 1. --place (latitude,longitude) and
-// --miles set a search area, and go together (decision 74). A refused search exits
-// with 1. The development database has stock only after `npm run dev-stock`.
+// spaces. A search may start with a minus. --page picks a page of results, from 1.
+// --place (latitude,longitude) and --miles set a search area, and go together
+// (decision 74). --each runs each quoted search on its own and prints one line for
+// each: its time, its count or refusal, and how many terms it ignored. Pass several
+// searches to one --each call instead of looping over the command. --every-word runs
+// every built value of a listed word alone (is:default, f:commander, …: about 240
+// searches, a minute and a half) on the full card database, and marks each that is
+// refused for taking too long or comes near the 5-second limit; run it when a change
+// touches what every search runs (the engine, extras, stock). A refused search, or
+// with --every-word a slow one, exits with 1. The development database has stock only
+// after `npm run dev-stock`.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import type { Area } from "@/db/geography";
-import { search, type SearchCard, type SearchResult } from "./engine";
+import { commandArgs } from "@/lib/command-args";
+import { everyBuiltListedValue } from "@/lib/search/words";
+import { search, TIME_LIMIT_MS, type SearchCard, type SearchResult } from "./engine";
+
+// A search past this share of the time limit is marked slow: a little more load on
+// the server would stop it.
+const SLOW_MS = TIME_LIMIT_MS * 0.6;
 
 function describe(result: SearchResult): string[] {
   const lines: string[] = [];
@@ -61,26 +77,61 @@ function readArea(place: string | undefined, miles: string | undefined): Area | 
   return { place: { lat, lng }, miles: Number(miles) };
 }
 
+// Whether a search took long enough that a little more load on the server would stop it.
+function isSlow(result: SearchResult, ms: number): boolean {
+  return ms >= SLOW_MS || (!result.ok && result.refusal === "timed-out");
+}
+
+// One line for a search run with --each: its time, its count or refusal, and how
+// many terms it ignored.
+function describeBriefly(text: string, result: SearchResult, ms: number): string {
+  const seconds = `${(ms / 1000).toFixed(2)} s`;
+  const answer = result.ok
+    ? `${result.total} ${result.total === 1 ? "card" : "cards"}`
+    : `refused (${result.refusal})`;
+  const ignored = result.warnings.length > 0 ? `, ${result.warnings.length} ignored` : "";
+  return `${isSlow(result, ms) ? "SLOW " : "     "}${seconds.padStart(7)}  ${answer}${ignored}  ${text}`;
+}
+
 const { values, positionals } = parseArgs({
+  args: commandArgs(),
   allowPositionals: true,
   options: {
     page: { type: "string", default: "1" },
     place: { type: "string" },
     miles: { type: "string" },
+    each: { type: "boolean", default: false },
+    "every-word": { type: "boolean", default: false },
   },
 });
+const texts = positionals.map((text) => text.trim());
 
 try {
   const area = readArea(values.place, values.miles);
+  const page = Number(values.page);
   const db = getDb();
   try {
-    const result = await search(db, {
-      text: positionals.join(" "),
-      area,
-      page: Number(values.page),
-    });
-    console.log(describe(result).join("\n"));
-    if (!result.ok) process.exitCode = 1;
+    if (values.each || values["every-word"]) {
+      const searches = values["every-word"] ? everyBuiltListedValue() : texts;
+      let slow = 0;
+      let refused = 0;
+      for (const text of searches) {
+        const started = performance.now();
+        const result = await search(db, { text, area, page });
+        const ms = performance.now() - started;
+        console.log(describeBriefly(text, result, ms));
+        if (isSlow(result, ms)) slow += 1;
+        if (!result.ok) refused += 1;
+      }
+      if (values["every-word"]) {
+        console.log(`${searches.length} searches: ${slow} slow, ${refused} refused`);
+      }
+      if (refused > 0 || (values["every-word"] && slow > 0)) process.exitCode = 1;
+    } else {
+      const result = await search(db, { text: texts.join(" "), area, page });
+      console.log(describe(result).join("\n"));
+      if (!result.ok) process.exitCode = 1;
+    }
   } finally {
     await db.$client.end();
   }

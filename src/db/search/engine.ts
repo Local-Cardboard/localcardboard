@@ -102,7 +102,7 @@ export const DEFAULT_PAGE_SIZE = 175;
 
 // A search still running after this is stopped, so one search can't slow the shared
 // server (decision 71).
-const TIME_LIMIT_MS = 5_000;
+export const TIME_LIMIT_MS = 5_000;
 
 export async function search(db: Db, request: SearchRequest): Promise<SearchResult> {
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE } = request;

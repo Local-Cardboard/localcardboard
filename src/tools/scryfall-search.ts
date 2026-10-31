@@ -8,9 +8,11 @@
 //   npm run scryfall:search -- --names 20 't:pest'      show more names (0 for none)
 //   npm run scryfall:search -- --unique prints 't:pest' count printings (or art)
 //   npm run scryfall:search -- --extras 't:pest'        include extras, as include:extras does
+//   npm run scryfall:search -- 't:pest' '-t:creature'  a query may start with a minus
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { commandArgs } from "@/lib/command-args";
 import { searchScryfall, waitForTurn } from "@/lib/scryfall/search";
 
 // Between runs, a wider gap than the 2 searches a second Scryfall allows, so two
@@ -19,6 +21,7 @@ const GAP_BETWEEN_RUNS_MS = 1000;
 const stamp = join(homedir(), ".cache", "localcardboard", "scryfall-last-search");
 
 const { values, positionals } = parseArgs({
+  args: commandArgs(),
   allowPositionals: true,
   options: {
     names: { type: "string", default: "5" },
@@ -34,7 +37,7 @@ if (unique !== undefined && unique !== "cards" && unique !== "art" && unique !==
 const shown = Number(values.names);
 if (positionals.length === 0) throw new Error("give at least one query");
 
-for (const query of positionals) {
+for (const query of positionals.map((positional) => positional.trim())) {
   await waitForTurn(stamp, GAP_BETWEEN_RUNS_MS);
   const answer = await searchScryfall(query, { unique, includeExtras: values.extras });
   console.log(`${query}\n  ${answer.total} ${answer.total === 1 ? "card" : "cards"}`);
