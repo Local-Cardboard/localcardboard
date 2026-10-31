@@ -489,6 +489,13 @@ export const cardPrinting = pgTable(
       .notNull()
       .generatedAlwaysAs(sql`data->>'layout'`),
     meldRole: text("meld_role").$type<"meld_part" | "meld_result">().generatedAlwaysAs(meldRole),
+    // Its faces' own layouts, as Scryfall's list (#103): only a reversible card's faces
+    // have one (adventure for the reversible Omens), which the layout words read too.
+    // Empty when none has.
+    faceLayouts: jsonb("face_layouts")
+      .$type<string[]>()
+      .notNull()
+      .generatedAlwaysAs(sql`jsonb_path_query_array(data, '$.card_faces[*].layout')`),
     // Whether it is a Game Changer, on the Reserved List, found in boosters, a promo,
     // and a Story Spotlight.
     gameChanger: boolean("game_changer").notNull().generatedAlwaysAs(flag("game_changer")),

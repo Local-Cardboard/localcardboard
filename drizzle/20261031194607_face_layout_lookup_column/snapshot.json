@@ -1,0 +1,50 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "6d93d6d8-f420-4a72-a681-5c654cdff651",
+  "prevIds": [
+    "0c9e48d5-1839-4c9b-9bce-36319b598b7e"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_layouts"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_layouts",
+        "n|col|public.card_printing.face_layouts",
+        "e|col|public.card_printing.face_layouts"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_layouts",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "jsonb_path_query_array(data, '$.card_faces[*].layout')",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

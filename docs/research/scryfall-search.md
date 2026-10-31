@@ -323,7 +323,7 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 | `is:transform` (`tdfc`) | `transform`, not `modal_dfc` (`is:transform is:mdfc` none) | 986 | 991 | Scryfall hides the 5 variations (Kuja, Genome Sorcerer, fin 232† and others) without `include_variations`; `s:fin is:transform` gives 78, ours 82 |
 | `is:meld` | `meld`: both parts and the result (`is:meld is:meldresult` 21) | 63 | 63 | |
 | `is:leveler` | `leveler` | 61 | 61 | |
-| `is:adventure` | `adventure` (Omens too: Bloomvine Regent // Claim Territory) | 404 | 401 | The 3 reversible Omens (tdm 378, 379, 381), whose faces' layout is `adventure`: `is:reversible is:adventure` finds them, and `is:adventure -is:reversible` gives 401 |
+| `is:adventure` | `adventure` (Omens too: Bloomvine Regent // Claim Territory), and a face's `adventure` (#103, below) | 404 | 404 | |
 | `is:class` | `class` | 71 | 71 | |
 | `is:prepare` | `prepare` | 119 | 119 | |
 | `is:augmentation` (`augment`) | `augment` and `host` (17 and 29) | 46 | 46 | |
@@ -334,7 +334,14 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 
 - `is:token` is a layout or a type line: `is:token -t:token` gives 282 printings, all `token` or `double_faced_token` layouts (World Championship ads, bios, The Ring // The Ring Tempts You, an emblem); `t:token -is:token` gives none, so the 6 flip-layout Roles (`is:flip is:token`; Monster // Virtuous, twoc 1), the reversible Mechtitan (sld 1969) and Spirit Sorcerer Token (tmdd 8, normal) count. The `emblem` layout doesn't: `is:token t:emblem` gives only The Ring.
 - `has:token` gives what `is:token` does (3,218); `not:split is:split` and `not:token t:token` find nothing.
-- **What we do (#85):** all of the above, by the printing's layout lookup column and, for `is:token`, its type line as `t:token` reads it. **Not followed:** a reversible card's faces' layouts, which no lookup column holds yet, so the 3 reversible Omens aren't `is:adventure` (a faces' layout column would add them).
+- **What we do (#85):** all of the above, by the printing's layout lookup column and, for `is:token`, its type line as `t:token` reads it. The 3 reversible Omens' face layouts were not followed until #103 (below).
+
+**Face layouts** (#103; all measured Oct 31, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `-is:digital`; ours from the full card database, Oct 31, 2026):
+
+- Only a reversible card's faces carry a layout of their own: in our card file 158 faces are `normal`, 6 `adventure` (the 3 reversible Omens, Marang River Regent tdm 378, Scavenger Regent tdm 379 and Bloomvine Regent tdm 381, both sides each) and 2 `token` (Mechtitan sld 1969). No other printing's faces have one.
+- Scryfall's layout words read a face's layout: `is:reversible is:adventure` gives the 3 Omens (ours 3), `is:adventure` 404 (ours 404), `is:adventure -is:reversible` 401 (ours 401), `not:adventure is:reversible` 80 (ours 80), `has:adventure` 404 (ours 404). As cards (`--extras`; ours with `npm run search`, extras and unstocked shown): 3, 159, 159, 69 and 159, ours the same. `is:reversible is:token` gives Mechtitan, which its Token type line finds too, so it can't tell whether `is:token` reads a face's layout.
+- With `is:reversible`, `is:split`, `is:flip`, `is:transform`, `is:mdfc`, `is:class`, `is:prepare`, `is:meld`, `is:leveler`, `is:augmentation`, `is:artseries` and `is:planar` each find nothing, and `is:dfc` all 83: no face has those layouts, so whether these words read faces can't be measured.
+- **What we do (#103):** a lookup column lists each face's layout (decision 52), and every layout word but `is:token` matches a printing whose layout or one of whose faces' layouts is its own. For the words that can't be measured this changes nothing today; reading faces for all of them follows the one word that can be. `is:token` keeps its layout-or-type-line reading, which finds Mechtitan already.
 
 **Faces and meld pieces** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `-is:digital`; ours from the full card database, Oct 30, 2026):
 

@@ -1,0 +1,1 @@
+ALTER TABLE "card_printing" ADD COLUMN "face_layouts" jsonb GENERATED ALWAYS AS (jsonb_path_query_array(data, '$.card_faces[*].layout')) STORED;
