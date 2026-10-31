@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { database, everyCard, namesWithExtras as names, searchData } from "./search-data";
+import { database, everyCard, find, namesWithExtras as names, searchData } from "./search-data";
 import { criteriaLines, loadPrintings, relatedLines } from "./search-fixtures";
 
 // The has: words for ID numbers and pictures (#96, part of #43), as Scryfall matches
@@ -40,14 +40,13 @@ const FOUND: [string, string[]][] = [
   ["mtgoid", [BRUNA, DELVER, CRADLE, SETTLE]],
   ["tcgplayer", [...BOTH_IDS, ...MORE_BOTH_IDS, CONVINCING_GENERAL]],
   ["cardmarket", [...BOTH_IDS, ...MORE_BOTH_IDS, REALITY_RIPPLE]],
-  ["resource", [DELVER]],
 ];
 
 describe("the has: words for ID numbers and pictures", () => {
   it("match a printing that has the field, on the card or on a face", async () => {
     // Scryfall, with game:paper, --unique prints --extras: is:indicator 934 printings,
     // is:watermark 7,324, is:multiverseid 66,092, is:arenaid 16,763, is:mtgoid 57,592,
-    // is:tcgplayer 103,343, is:cardmarket 101,264, is:resource 15,283 (Oct 30, 2026).
+    // is:tcgplayer 103,343, is:cardmarket 101,264 (Oct 30, 2026).
     const all = await everyCard(16, names);
     for (const [word, cards] of FOUND) {
       expect(await names(`is:${word}`), word).toEqual(all.filter((card) => cards.includes(card)));
@@ -84,6 +83,24 @@ describe("the has: words for ID numbers and pictures", () => {
       expect(await names(`-is:${word}`), `-is:${word}`).toEqual(others);
       expect(await names(`not:${word}`), `not:${word}`).toEqual(others);
       expect(await names(`has:${word}`), `has:${word}`).toEqual(await names(`is:${word}`));
+    }
+  });
+});
+
+describe("has:resource", () => {
+  it("is ignored with a warning that we can't answer it (Ronny, Oct 31)", async () => {
+    // Scryfall's search knows about twice the resource IDs its card data publishes:
+    // is:resource game:paper 15,283 printings, ours 8,283 (Oct 30, 2026; research note
+    // §2, "ID numbers and pictures"). So we can't match it.
+    for (const text of ["is:resource", "has:resource", "not:resource", "-has:resource"]) {
+      const result = await find(`!"Gaea's Cradle" ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual([CRADLE]);
+      expect(result.warnings, text).toEqual([
+        { text, kind: "no-data", reason: expect.stringMatching(/^we can't answer it/) },
+      ]);
     }
   });
 });

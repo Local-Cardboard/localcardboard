@@ -7,7 +7,9 @@ import type { WordGroup } from "./word-group";
 // them (research note §2, "ID numbers and pictures"): each matches a printing that has
 // the field, on the card or on any face, as the printing's list of fields it has
 // records it (#84). has:watermark finds what wm: finds with any watermark: the list
-// and the watermarks column agree on every printing (Oct 30, 2026).
+// and the watermarks column agree on every printing (Oct 30, 2026). Not has:resource:
+// Scryfall's search knows about twice the resource IDs its card data publishes, so
+// words.ts ignores it (Ronny, Oct 31).
 //
 // And those for text and parts (#97, part of #43), research note §2, "Text and parts":
 // the same, but for has:related, which Scryfall answers for the card, and has:back,
@@ -21,7 +23,6 @@ export const fieldWords: WordGroup = {
     mtgoid: () => hasField("mtgo_id"),
     tcgplayer: () => hasField("tcgplayer_id"),
     cardmarket: () => hasField("cardmarket_id"),
-    resource: () => hasField("resource_id"),
     illustration: () => hasField("illustration_id"),
     // Text and parts (#97).
     artist: () => hasField("artist"),

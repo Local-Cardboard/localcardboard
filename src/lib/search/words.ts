@@ -229,9 +229,14 @@ const isValues: Record<string, ValueSpec> = {
   // card or on a face.
   ...listed(
     `indicator/ci watermark multiverseid/multiverse arenaid mtgoid tcgplayer cardmarket
-     resource illustration`,
+     illustration`,
     { built: true },
   ),
+  // Ronny, Oct 31: ignored, as Scryfall's search knows about twice the resource IDs its
+  // card data publishes (research note §2, "ID numbers and pictures").
+  resource: {
+    noData: "we can't answer it: our card data lacks about half the resource IDs Scryfall knows",
+  },
   // Text and parts (#97): each matches a printing that has the field, on the card or on
   // a face; is:related every printing of a card with related cards.
   ...listed(`artist flavor flavorname localizedname printedtext related back lights stamp`, {
