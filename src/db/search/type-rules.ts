@@ -9,6 +9,9 @@ import type { WordGroup } from "./word-group";
 // outlaw"; #87). Each reads the type line across faces, as t: does (Land // Legendary
 // Creature — Demon), and matches whole words in it, whatever their capitals.
 
+// Seven old cards are typed "Summon" (Old Fogey, "Summon — Dinosaur"), as creatures once
+// were. Scryfall counts them as creature spells and permanents, though its t:creature
+// doesn't find them (Ronny, Oct 31, 2026: copy Scryfall).
 const SPELL_TYPES = wholeWords([
   "Artifact",
   "Battle",
@@ -17,6 +20,7 @@ const SPELL_TYPES = wholeWords([
   "Instant",
   "Planeswalker",
   "Sorcery",
+  "Summon",
 ]);
 // A land is played, not cast; Attractions and Contraptions come from decks of their own,
 // and tokens are made.
@@ -28,6 +32,7 @@ const PERMANENT_TYPES = wholeWords([
   "Enchantment",
   "Land",
   "Planeswalker",
+  "Summon",
 ]);
 const HISTORIC = wholeWords(["Artifact", "Legendary", "Saga"]);
 const PARTY = wholeWords(["Cleric", "Rogue", "Warrior", "Wizard"]);

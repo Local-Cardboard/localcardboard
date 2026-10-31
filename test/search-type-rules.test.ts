@@ -17,6 +17,7 @@ const ISHGARD = "Ishgard, the Holy See // Faith & Grief";
 const EVERY_CARD = [
   "Abbey Matron",
   "Amoeboid Changeling",
+  "Atinlay Igpay",
   "Backup Plan",
   "Balloon Stand",
   "Counterspell",
@@ -51,6 +52,7 @@ const SPELLS = [
   ISHGARD,
   "Nameless Inversion",
   "Notorious Throng",
+  "Old Fogey",
   "Robber of the Rich",
   VALAKUT,
 ];
@@ -66,6 +68,7 @@ const PERMANENTS = [
   ISHGARD,
   "Island",
   "Manifest",
+  "Old Fogey",
   "Robber of the Rich",
   "Soldier",
   "Spirit Sorcerer Token",
@@ -115,12 +118,15 @@ describe("is:spell", () => {
     expect(await names("is:permanent")).toContain("Manifest");
   });
 
-  it("leaves out a type line naming no card type", async () => {
-    // Not followed: Scryfall counts 10 such cards as spells, and most of them as
-    // permanents, Old Fogey ("Summon — Dinosaur") and Atinlay Igpay ("Eaturecray —
-    // Igpay") among them, which their type lines don't say.
-    expect(await names("is:spell")).not.toContain("Old Fogey");
-    expect(await names("is:permanent")).not.toContain("Old Fogey");
+  it("counts an old Summon card as a creature, but no other type line naming no card type", async () => {
+    // Scryfall: t:summon gives 7 cards, all of them with is:spell and is:permanent, none
+    // with t:creature, is:party or is:historic (Oct 31, 2026). Not followed: Atinlay
+    // Igpay ("Eaturecray — Igpay") is a spell and a permanent there too, which its type
+    // line doesn't say.
+    expect(await names("is:spell is:permanent t:summon")).toEqual(["Old Fogey"]);
+    expect(await names("is:party t:summon")).toEqual([]);
+    expect(await names("is:spell")).not.toContain("Atinlay Igpay");
+    expect(await names("is:permanent")).not.toContain("Atinlay Igpay");
   });
 });
 
@@ -185,7 +191,7 @@ describe("negation and has:", () => {
       "Nameless Inversion",
       "Notorious Throng",
     ]);
-    expect(await names("-is:spell -is:permanent")).toEqual(["Backup Plan", "Old Fogey"]);
+    expect(await names("-is:spell -is:permanent")).toEqual(["Atinlay Igpay", "Backup Plan"]);
     expect(await names("is:outlaw -is:party")).toEqual([
       "Fathom Fleet Captain",
       "Nameless Inversion",

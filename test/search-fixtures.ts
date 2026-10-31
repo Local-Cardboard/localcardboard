@@ -134,8 +134,8 @@ export const relatedLines: string[] = jsonLines("test/fixtures/search/related.js
 // reversible printing (tdm 381), whose faces' layout is adventure.
 export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jsonl");
 
-// 22 more real printings for the is: words that follow the type line (#87), taken from
-// the local full-card database as our import stored it (Oct 30, 2026): two-faced cards
+// 23 more real printings for the is: words that follow the type line (#87), taken from
+// the local full-card database as our import stored it (Oct 30 and 31, 2026): two-faced cards
 // with a land on one face (Valakut Awakening // Valakut Stoneforge, an instant in
 // front; Westvale Abbey // Ormendahl, Profane Prince, a land in front with a legendary
 // back; Dowsing Dagger // Lost Vale, an artifact in front; Ishgard, the Holy See //
@@ -146,7 +146,8 @@ export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jso
 // the groups (Grizzly Bears); a Cleric (Abbey Matron), a Pirate (Fathom Fleet Captain)
 // and a Rogue (Robber of the Rich); a Kindred Rogue sorcery (Notorious Throng);
 // changelings, a creature (Amoeboid Changeling) and a Kindred instant (Nameless
-// Inversion); a type line naming no card type (Old Fogey, "Summon — Dinosaur"); and
+// Inversion); type lines naming no card type, an old Summon card (Old Fogey, "Summon —
+// Dinosaur") and another (Atinlay Igpay unh 1, "Eaturecray — Igpay"); and
 // tokens, one whose type line says so (Soldier, tdom 3), one whose doesn't (Manifest,
 // tncc 3: "Creature"), and one typed Token without a token layout (Spirit Sorcerer
 // Token, tmdd 8: "Token Enchantment Creature", normal).
