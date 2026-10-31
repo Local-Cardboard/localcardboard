@@ -299,6 +299,19 @@ describe("processPrintingLine", () => {
     expect(odd({ security_stamp: true })).toMatch(/^security_stamp: /);
   });
 
+  it("turns away a face layout the lookup column can't read", () => {
+    // The face layouts column lists each face's layout, which only a reversible card's
+    // faces have (#103).
+    const faces = (layout: unknown) => [
+      { name: "Bloomvine Regent", oracle_text: "", layout },
+      { name: "Bloomvine Regent", oracle_text: "" },
+    ];
+    expect(odd({ card_faces: faces("adventure") })).toBe("printing");
+    expect(odd({ card_faces: faces(undefined) })).toBe("printing");
+    expect(odd({ card_faces: faces(null) })).toMatch(/^card_faces\.0\.layout: /);
+    expect(odd({ card_faces: faces("") })).toMatch(/^card_faces\.0\.layout: /);
+  });
+
   it("turns away a frame or frame effects the lookup columns can't read", () => {
     // Every printing has a frame edition; its frame effects, when it has any, are a
     // list of names.

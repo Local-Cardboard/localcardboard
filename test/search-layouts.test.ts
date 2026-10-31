@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { find, namesWithExtras as names, searchData } from "./search-data";
+import { namesWithExtras as names, searchData } from "./search-data";
 import { criteriaLines, layoutLines } from "./search-fixtures";
 
 // The layout words (#85), as Scryfall matches them (research note §2, "Layouts"). Each
@@ -10,6 +10,8 @@ searchData({ printings: [...criteriaLines, ...layoutLines], control: "Gaea's Cra
 // Each search here shows the extras too (#98): the expected lists count tokens and the like.
 
 const BLOOMVINE = "Bloomvine Regent // Claim Territory";
+// Its reversible printing (tdm 381) shows its own name.
+const REVERSIBLE_BLOOMVINE = `${BLOOMVINE} // Bloomvine Regent`;
 const MECHTITAN = "Mechtitan // Mechtitan";
 const MONSTER = "Monster // Virtuous";
 
@@ -30,7 +32,7 @@ describe("the layout words", () => {
       ["is:prepare", ["Variable Chaser // Arc of Fortune"]],
       ["is:augmentation", ["Gnome-Made Engine", "Half-Kitten, Half-"]],
       // The reversible printing shows its own name.
-      ["is:reversible", [`${BLOOMVINE} // Bloomvine Regent`, MECHTITAN]],
+      ["is:reversible", [REVERSIBLE_BLOOMVINE, MECHTITAN]],
       ["is:artseries", ["Emrakul, the Exigent Doom // Emrakul, the Exigent Doom"]],
       ["is:planar", ["Chaotic Aether", "Tazeem"]],
     ];
@@ -63,12 +65,17 @@ describe("the layout words", () => {
     expect(await names("t:token -is:token")).toEqual([]);
   });
 
-  it("don't see a reversible card's adventure faces, which Scryfall does", async () => {
-    // Scryfall: is:reversible is:adventure finds Bloomvine Regent's reversible printing
-    // (tdm 381), whose faces' layout is adventure (Oct 30, 2026). We read the printing's
-    // layout only (research note §2, "Not followed").
-    const { cards } = await find("is:reversible is:adventure");
-    expect(cards).toEqual([]);
+  it("read a reversible card's faces' layouts too (#103)", async () => {
+    // Scryfall, with -is:digital, --unique prints --extras: is:adventure gives 404
+    // printings and is:adventure -is:reversible 401; is:reversible is:adventure gives the
+    // 3 reversible Omens (tdm 378, 379, 381), whose faces' layout is adventure, and
+    // not:adventure is:reversible the other 80 (Oct 31, 2026).
+    expect(await names("is:reversible is:adventure")).toEqual([REVERSIBLE_BLOOMVINE]);
+    expect(await names("is:adventure -is:reversible")).toEqual([
+      BLOOMVINE,
+      "Bonecrusher Giant // Stomp",
+    ]);
+    expect(await names("not:adventure is:reversible")).toEqual([MECHTITAN]);
   });
 
   it("leave out each layout's printings when negated", async () => {
@@ -87,7 +94,7 @@ describe("the layout words", () => {
 
   it("read has: as is:", async () => {
     // Scryfall: has:token gives the 3,218 printings is:token does (Oct 30, 2026).
-    for (const word of ["split", "token", "meld", "planar", "augment", "tdfc"]) {
+    for (const word of ["split", "token", "meld", "planar", "augment", "tdfc", "adventure"]) {
       expect(await names(`has:${word}`), word).toEqual(await names(`is:${word}`));
     }
   });

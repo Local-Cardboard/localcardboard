@@ -14,6 +14,14 @@ export function layoutIn(layouts: string[]): SQL {
   return sql`${cardPrinting.layout} IN (${layoutList})`;
 }
 
+// The printings with one of these layouts, or with a face of one, as Scryfall's layout
+// words match them (#103): is:reversible is:adventure finds the 3 reversible Omens,
+// whose faces' layout is adventure (research note §2, "Layouts").
+export function layoutOrFaceLayoutIn(layouts: string[]): SQL {
+  const layoutList = inList(layouts);
+  return sql`(${layoutIn(layouts)} OR ${cardPrinting.faceLayouts} ?| ARRAY[${layoutList}]::text[])`;
+}
+
 // A token or double-faced token layout (an emblem's own layout isn't one, though The
 // Ring // The Ring Tempts You is).
 export const tokenLayout: SQL = layoutIn(TOKEN_LAYOUTS);
