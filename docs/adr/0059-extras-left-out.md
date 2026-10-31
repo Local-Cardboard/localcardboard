@@ -5,7 +5,7 @@ date: Oct 29, 2026
 
 # Extras are left out of results by default
 
-Results leave out extras by default, as Scryfall's do: tokens, emblems, art-series cards, planes and phenomena, schemes, vanguards, memorabilia, and playtest and holiday cards. Un-set cards are shown. A search that names them (their type, their set, `is:funny`) shows them, and `include:extras` shows everything
+Results leave out extras by default, as Scryfall's do: tokens, emblems, art-series cards, planes and phenomena, schemes, vanguards, memorabilia, helper cards typed Card, and playtest, holiday, HasCon and Heroes of the Realm cards and The List's Unfinity cards. Un-set cards are shown. A search that names them shows them, by the words Scryfall shows them for: their type (`t:token`), a set that has them named by its code (`s:`, `b:`, `g:`), `is:funny`, other `is:` words such as `is:dfc` and `is:oversized`, and `border:silver` (research note §2, "Extras"). `include:extras` shows everything
 
 **Why:**
 
@@ -16,3 +16,4 @@ Results leave out extras by default, as Scryfall's do: tokens, emblems, art-seri
 **Changes:**
 
 - Oct 30, 2026, widened (Ronny, [PR #62](https://github.com/healingpro/localcardboard/pull/62)): phenomena added, as Scryfall's guide and [ticket #43](https://github.com/healingpro/localcardboard/issues/43) already had them
+- Oct 31, 2026, widened (Ronny, after building [#98](https://github.com/healingpro/localcardboard/issues/98)): the kinds of extra and the words that show them follow what Scryfall was measured to do, beyond the type, the set and `is:funny`; HasCon, Heroes of the Realm, The List's Unfinity cards and helper cards typed Card named among the extras
