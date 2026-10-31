@@ -152,6 +152,17 @@ export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jso
 // tncc 3: "Creature"), and one typed Token without a token layout (Spirit Sorcerer
 // Token, tmdd 8: "Token Enchantment Creature", normal).
 export const typeRuleLines: string[] = jsonLines("test/fixtures/search/type-rules.jsonl");
+
+// 9 more real printings for how t: matches a type Scryfall knows (#101), searched with
+// searchLines and textLines and taken from the local full-card database as our import
+// stored it (Oct 31, 2026): types that start longer words, a Mount (Alacrian Jaguar,
+// dft 152) and a Mountain (m10 242), a Bat (Bartizan Bats, grn 62) beside the
+// fixtures' Battle, an Inhuman (Medusa, Inhuman Queen, msc 68) beside their Humans, and
+// a Lander token (teoe 4); the land types Urza's (Urza's Mine, 5ed 427) and
+// Power-Plant (Urza's Power Plant, 5ed 428); and two extras whose type words carry
+// marks, a plane typed "Bolas's Meditation Realm" (Pools of Becoming, ohop 30) and a
+// playtest card typed "Human?" (The Good Time Sleuth, unk RZ05h).
+export const typeWordLines: string[] = jsonLines("test/fixtures/search/type-words.jsonl");
 // 14 real printings for the kinds-of-set words (#90), taken from the Default Cards file
 // as our import stored it (Oct 30, 2026), with their 11 sets from Scryfall's set list.
 // In funny sets: Blacker Lotus (ugl 70), not legal anywhere; A Good Day to Pie (unf 12),

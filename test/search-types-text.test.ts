@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
-import { loadKeywords, loadPrintings, manaLines, searchLines, textLines } from "./search-fixtures";
+import {
+  loadKeywords,
+  loadPrintings,
+  manaLines,
+  searchLines,
+  textLines,
+  typeWordLines,
+} from "./search-fixtures";
 
 // The type line and text words (#39, built in parts: #63 onward), as Scryfall matches
 // them (research note §1.3, §2 and §6). Each expected list is worked out by hand from
@@ -158,6 +165,60 @@ describe("t: (type line)", () => {
       ).toEqual(["Sprouting Thrinax"]);
       expect(result.warnings, text).toEqual([{ text, kind, reason }]);
     }
+  });
+});
+
+// Scryfall, Oct 31, 2026 (research note §2, "t: and the types Scryfall knows"): a word
+// that names a type Scryfall knows matches that whole type; any other word, or a
+// phrase, matches inside the type line.
+describe("t: with a type Scryfall knows (#101)", () => {
+  beforeEach(async () => {
+    await loadPrintings(database, typeWordLines);
+  });
+
+  it("matches the whole type, not a type that starts with it", async () => {
+    // Scryfall: !Lander t:land include:extras finds nothing, t:lan finds the token.
+    expect(await names("t:land include:extras")).not.toContain("Lander");
+    expect(await names("t:lan include:extras")).toContain("Lander");
+    // Scryfall: !"Alacrian Jaguar" t:mount and t:moun find it; t:mount gives 32 cards,
+    // t:mountain 43; !"Invasion of Zendikar" t:bat finds nothing.
+    expect(await names("t:mount")).toEqual(["Alacrian Jaguar"]);
+    expect(await names("t:moun")).toEqual(["Alacrian Jaguar", "Mountain"]);
+    expect(await names("t:mountain")).toEqual(["Mountain"]);
+    expect(await names("t:bat")).toEqual(["Bartizan Bats"]);
+    expect(await names("t:batt")).toEqual(["Invasion of Zendikar // Awakened Skyclave"]);
+  });
+
+  it("doesn't match a known type at the end of a longer word", async () => {
+    // Scryfall: !"Medusa, Inhuman Queen" t:human finds nothing, t:huma finds her.
+    expect(await names("t:human")).not.toContain("Medusa, Inhuman Queen");
+    expect(await names("t:huma")).toContain("Medusa, Inhuman Queen");
+    expect(await names("t:inhuman")).toEqual(["Medusa, Inhuman Queen"]);
+  });
+
+  it("matches a type only between spaces, but finds Urza's lands with t:urza", async () => {
+    // Scryfall: !"Urza's Mine" t:urza and t:"urza's" find it, though t:bolas doesn't
+    // find Bolas's; !"Urza's Power Plant" t:plant finds nothing, t:power and
+    // t:"power-plant" find it.
+    expect(await names("t:bolas include:extras")).toEqual([]);
+    expect(await names(`t:"bolas's" include:extras`)).toEqual(["Pools of Becoming"]);
+    expect(await names("t:human include:extras")).not.toContain("The Good Time Sleuth");
+    expect(await names(`t:"human?" include:extras`)).toEqual(["The Good Time Sleuth"]);
+    expect(await names("t:urza")).toEqual(["Urza's Mine", "Urza's Power Plant"]);
+    expect(await names(`t:"urza's"`)).toEqual(["Urza's Mine", "Urza's Power Plant"]);
+    expect(await names("t:plant")).toEqual([]);
+    expect(await names("t:power")).toEqual(["Urza's Power Plant"]);
+    expect(await names('t:"power-plant"')).toEqual(["Urza's Power Plant"]);
+  });
+
+  it("takes a known type whatever its capitals, negated or quoted", async () => {
+    expect(await names("t:MOUNT")).toEqual(["Alacrian Jaguar"]);
+    expect(await names('t:"mount"')).toEqual(["Alacrian Jaguar"]);
+    expect(await names("t:moun -t:mount")).toEqual(["Mountain"]);
+  });
+
+  it("leaves a pattern as it is", async () => {
+    expect(await names("t:/land/ include:extras")).toContain("Lander");
   });
 });
 

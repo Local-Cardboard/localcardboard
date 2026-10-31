@@ -11,6 +11,12 @@ export const wholeWords = (words: string[]) => `\\m(${words.join("|")})\\M`;
 export const CREATURE = wholeWords(["Creature"]);
 export const LAND = wholeWords(["Land"]);
 
+// One of the types, each whole between spaces or the line's ends, as t: matches a type
+// Scryfall knows: t:plant doesn't find Power-Plant, t:bolas doesn't find Bolas's, and
+// t:human doesn't find "Human?" (Scryfall, Oct 31, 2026; research note §2).
+export const wholeTypes = (types: string[]) =>
+  `(^|\\s)(${types.map((type) => type.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|")})(\\s|$)`;
+
 // The type line, across faces (Land // Legendary Creature — Demon), has the pattern.
 export const typeLineHas = (pattern: string): SQL => sql`${cardPrinting.typeLine} ~* ${pattern}`;
 
