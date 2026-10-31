@@ -489,6 +489,17 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Cards, as `npm run search` counts them (Scryfall with `--extras game:paper`; Oct 31, 2026): `is:default` 34,379 (34,384: the 7 cards whose printings all carry a content warning, which search leaves out, decision 49, less 2 default here only through a gap printing: Gifts Given, Stocking Tiger), `is:atypical` 14,721 (14,732: the 11 cards atypical there only through a gap printing). Before the special finishes: 34,380 and 14,710.
 - **What we do (#95):** the published criteria, written from the frame, border and frame-effect conditions (#94), the full-art and textless flags (#93) and the special foils (#92), with the measured exclusions above (the special finishes, Ronny, Oct 31, 2026); `is:atypical` is its negation, and `has:` and `not:` follow `is:`. Variations are searched like any printing, as our card file keeps them. **Not followed:** the unpublished leftovers (the gap above) are not guessed at.
 
+**Odd frames** (#100; all measured Oct 31, 2026, with `npm run scryfall:search`, `--unique prints --extras`, and once with curl on scryfall.com's own search page; ours from the full card database, Oct 31, 2026):
+
+| Word | What it takes | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:oddframe` | Nothing: Scryfall no longer answers it | refused | refused | They match |
+
+- Scryfall now refuses `is:oddframe`, `not:oddframe` and `has:oddframe` alike: "Invalid expression “is:oddframe” was ignored. Checking if cards are “oddframe” is not supported", and "All of your terms were ignored" when it stands alone. Its website's search, which the [b-default] post links to, answers the same. `is:default is:oddframe` drops the word and gives 88,217, and `is:oddframe game:paper` gives every paper printing (110,759). The 76 printings counted while building #95 can no longer be listed, so no rule from our columns can be checked against them.
+- Our search already refuses all three the same way: the word stays one we can't answer (`noData`), and `npm run search` reports it ignored, the search refused.
+- Measured beside it, for the next look at `is:default`: Scryfall's `is:default game:paper` now gives 79,264 and `is:atypical game:paper` 31,495, against 79,615 and 30,964 on Oct 30 (paper printings went from 110,579 to 110,759). So about 350 printings Scryfall called default yesterday are atypical today, which may be where its odd-frame list went; the gap in "Default and atypical printings" above was not recounted.
+- **What we do (#100):** nothing new; `is:oddframe` is not built. **Not followed:** nothing.
+
 **ID numbers and pictures** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `game:paper`, which leaves out the digital printings and, as our card file does not, the variations unless the search asks for them; ours from the full card database, Oct 30, 2026, without its 92 variations):
 
 | Word | What it takes | Scryfall | Ours | Why they differ |
@@ -646,7 +657,7 @@ Scryfall has no single list of these words. The tables join the guide [syn], the
 | `colorshifted`, `tombstone`, `showcase`, `extended` (`extendedart`), `futureshifted`, `timeshifted` | Documented [adv], [b-default]. The advanced search form's `inverted` is ignored today (§2, "Frame and border is: words") | Yes: `frame_effects` (values in [frames]); `futureshifted` is the future `frame`; `timeshifted` follows frame and rarity (§2) |
 | `borderless` | Documented [adv] | Yes: `border_color` |
 | `default` (`typical`, `normal`, `traditional`, `baseline`); `atypical` (`nondefault`, `abnormal`, `nontraditional`) | Criteria published: traditional frame, nonfoil or traditional foil, black, white or silver border, no special frame treatment, not borderless, extended, full art or textless, and "not a handful of other things we don't have a word for" [b-default] | Partly: `frame`, `finishes`, `border_color`, `frame_effects`, `full_art`, `textless`, `promo_types`; the leftover list (`is:oddframe`) isn't published ; measured: 45 printings differ (§2, "Default and atypical printings") |
-| `surgefoil`, `galaxyfoil`, `fracturefoil`, `oddframe` | used in [b-default] | The foils: `promo_types`; `oddframe`: not published |
+| `surgefoil`, `galaxyfoil`, `fracturefoil`, `oddframe` | used in [b-default] | The foils: `promo_types`; `oddframe`: not published, and refused since Oct 31, 2026 (§2, "Odd frames") |
 | `translucent` | "a translucent card frame" [adv] | Not published (no matching frame effect in the data) |
 | `fbb`, `fwb` | foreign black or white border [adv] | Partly: `border_color`, `lang`, set; rule not published |
 
