@@ -163,6 +163,13 @@ export const typeRuleLines: string[] = jsonLines("test/fixtures/search/type-rule
 // marks, a plane typed "Bolas's Meditation Realm" (Pools of Becoming, ohop 30) and a
 // playtest card typed "Human?" (The Good Time Sleuth, unk RZ05h).
 export const typeWordLines: string[] = jsonLines("test/fixtures/search/type-words.jsonl");
+// 4 real printings for the types a card's rules text gives it (#102), taken from the
+// local full-card database as our import stored it (Oct 31, 2026): two whose text says
+// "~ is also a Cleric, Rogue, Warrior, and Wizard." (Tajuru Paragon, znr 209, an Elf;
+// Burakos, Party Leader, clb 622, an Orc), and two Scryfall's t: doesn't follow: Phila,
+// Unsealed (unk MA30), "If the Mirrans won …, ~ is also a Rebel", and Mistform Ultimus
+// (lgn 47), "~ is every creature type".
+export const rulesTypeLines: string[] = jsonLines("test/fixtures/search/rules-types.jsonl");
 // 14 real printings for the kinds-of-set words (#90), taken from the Default Cards file
 // as our import stored it (Oct 30, 2026), with their 11 sets from Scryfall's set list.
 // In funny sets: Blacker Lotus (ugl 70), not legal anywhere; A Good Day to Pie (unf 12),

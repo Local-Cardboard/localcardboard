@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { tokenLayout } from "./layout-lookup";
-import { CREATURE, frontTypeLine, typeLineHas, wholeWords } from "./type-line";
+import { CREATURE, frontTypeLine, rulesTextGives, typeLineHas, wholeWords } from "./type-line";
 import type { WordGroup } from "./word-group";
 
 // The is: words that follow the type line, on the rules Scryfall publishes, as it was
@@ -35,8 +35,8 @@ const PERMANENT_TYPES = wholeWords([
   "Summon",
 ]);
 const HISTORIC = wholeWords(["Artifact", "Legendary", "Saga"]);
-const PARTY = wholeWords(["Cleric", "Rogue", "Warrior", "Wizard"]);
-const OUTLAWS = wholeWords(["Assassin", "Mercenary", "Pirate", "Rogue", "Warlock"]);
+const PARTY = ["Cleric", "Rogue", "Warrior", "Wizard"];
+const OUTLAWS = ["Assassin", "Mercenary", "Pirate", "Rogue", "Warlock"];
 
 // The type lines of the faces a card can be cast by: a transforming card's front alone
 // (its back is never cast), and every face of any other card.
@@ -47,8 +47,16 @@ const castFaces = sql`unnest(string_to_array(${castTypeLine}, ' // '))`;
 // A changeling is every creature type (keyword, kw:changeling).
 const changeling = sql`${cardPrinting.foldedKeywords} LIKE '%|changeling|%'`;
 const creature = typeLineHas(CREATURE);
-const partyType = typeLineHas(PARTY);
-const outlawType = typeLineHas(OUTLAWS);
+// One of the types, in the type line or given by the rules text, as t: reads them:
+// Tajuru Paragon, "~ is also a Cleric, Rogue, Warrior, and Wizard.", is in a party and
+// an outlaw (#102).
+const hasType = (types: string[]) => {
+  const inTypeLine = typeLineHas(wholeWords(types));
+  const givenByText = rulesTextGives(types);
+  return sql`(${inTypeLine} OR ${givenByText})`;
+};
+const partyType = hasType(PARTY);
+const outlawType = hasType(OUTLAWS);
 
 export const typeRuleWords: WordGroup = {
   isWords: {

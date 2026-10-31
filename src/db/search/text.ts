@@ -4,7 +4,7 @@ import { cardKeyword, cardPrinting } from "@/db/schema";
 import { knownTypes } from "@/lib/search/known-types";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
-import { typeLineHas, wholeTypes } from "./type-line";
+import { rulesTextGives, typeLineHas, wholeTypes } from "./type-line";
 
 // The type line and text words, as Scryfall matches them (research note §1.3, §2 and
 // §6). `t:` matches the whole type line across faces, so `!"Westvale Abbey"
@@ -23,10 +23,16 @@ import { typeLineHas, wholeTypes } from "./type-line";
 //
 // But a word or phrase that names a type Scryfall knows (known-types.ts) matches only
 // that whole type: t:land doesn't find a Lander, t:bat no Battle, t:human no Inhuman
-// (Scryfall: t:land gives 1,262 cards, t:lan 1,709; Oct 31, 2026; #101).
+// (Scryfall: t:land gives 1,262 cards, t:lan 1,709; Oct 31, 2026; #101). Such a type
+// is also one a card's rules text gives it: t:rogue finds Tajuru Paragon, "~ is also a
+// Cleric, Rogue, Warrior, and Wizard." (#102).
 export function typeCondition(term: Term): SQL {
   const types = term.form === "regex" ? [] : knownTypes(term.value);
-  if (types.length > 0) return typeLineHas(wholeTypes(types));
+  if (types.length > 0) {
+    const inTypeLine = typeLineHas(wholeTypes(types));
+    const givenByText = rulesTextGives(types);
+    return sql`(${inTypeLine} OR ${givenByText})`;
+  }
   return textMatches(cardPrinting.typeLine, term);
 }
 

@@ -5,6 +5,7 @@ import {
   loadKeywords,
   loadPrintings,
   manaLines,
+  rulesTypeLines,
   searchLines,
   textLines,
   typeWordLines,
@@ -219,6 +220,53 @@ describe("t: with a type Scryfall knows (#101)", () => {
 
   it("leaves a pattern as it is", async () => {
     expect(await names("t:/land/ include:extras")).toContain("Lander");
+  });
+});
+
+describe("t: with a type the card's rules text gives it (#102)", () => {
+  const PARAGON = "Tajuru Paragon";
+  const BURAKOS = "Burakos, Party Leader";
+
+  beforeEach(async () => {
+    await loadPrintings(database, rulesTypeLines);
+  });
+
+  it('finds a card whose text says "~ is also a" that type', async () => {
+    // Scryfall: t:rogue -t:/rogue/ gives these two and Stonework Packbeast and Veteran
+    // Adventurer; so do t:cleric, t:warrior and t:wizard.
+    for (const type of ["rogue", "cleric", "warrior", "wizard"]) {
+      expect(await names(`t:${type} -t:/${type}/ include:extras`)).toEqual([BURAKOS, PARAGON]);
+    }
+    expect(await names("t:ROGUE -t:/rogue/ include:extras")).toEqual([BURAKOS, PARAGON]);
+    expect(await names(`t:"rogue" -t:/rogue/ include:extras`)).toEqual([BURAKOS, PARAGON]);
+    // Scryfall: !"Tajuru Paragon" t:cleric t:elf finds it, -t:rogue nothing.
+    expect(await names("t:cleric t:elf include:extras")).toEqual([PARAGON]);
+    expect(await names("-t:rogue include:extras")).not.toContain(PARAGON);
+  });
+
+  it("gives a type only as a whole type, not to part of a word, a phrase or a pattern", async () => {
+    // Scryfall: !"Tajuru Paragon" with t:rog, t:"elf rogue" and t:/wizard/ finds nothing.
+    expect(await names("t:rog include:extras")).not.toContain(PARAGON);
+    expect(await names(`t:"elf rogue" include:extras`)).not.toContain(PARAGON);
+    expect(await names("t:/wizard/ include:extras")).not.toContain(PARAGON);
+  });
+
+  it("leaves a type the text gives only on a condition, and every creature type", async () => {
+    // Scryfall: !"Phila, Unsealed" t:rebel finds nothing; t:goblin -t:/goblin/ nothing.
+    expect(await names("t:rebel include:extras")).toEqual([]);
+    expect(await names("t:phyrexian include:extras")).toEqual([]);
+    expect(await names("t:goblin -t:/goblin/ include:extras")).toEqual([]);
+  });
+
+  it("puts such a card in a party and among outlaws", async () => {
+    // Scryfall: is:party and is:outlaw, each without the types in the type line and
+    // without changelings, give these two and Stonework Packbeast and Veteran Adventurer
+    // (Oct 31, 2026).
+    const party = "is:party -t:/cleric|rogue|warrior|wizard/ -kw:changeling include:extras";
+    const outlaw =
+      "is:outlaw -t:/assassin|mercenary|pirate|rogue|warlock/ -kw:changeling include:extras";
+    expect(await names(party)).toEqual([BURAKOS, PARAGON]);
+    expect(await names(outlaw)).toEqual([BURAKOS, PARAGON]);
   });
 });
 
