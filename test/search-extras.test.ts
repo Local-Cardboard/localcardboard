@@ -208,6 +208,31 @@ describe("include:extras", () => {
     }
   });
 
+  it("inside brackets refuses the whole search, as on Scryfall (Ronny, Oct 31)", async () => {
+    // Scryfall answers each of these, include:unstocked and include:foo too, with no
+    // cards and "Display options may not be specified inside parentheses." (Oct 31,
+    // 2026).
+    const texts = [
+      "!Lhurgoyf (include:extras)",
+      "!Lhurgoyf or (include:extras)",
+      "!Lhurgoyf -(include:extras)",
+      "!Lhurgoyf ((include:extras))",
+      "!Lhurgoyf (t:creature include:extras)",
+      "!Lhurgoyf (include:unstocked)",
+      "!Lhurgoyf -(include:unstocked)",
+      "!Lhurgoyf (include:foo)",
+    ];
+    for (const text of texts) {
+      expect(await search(database.db, { text }), text).toMatchObject({
+        ok: false,
+        refusal: "include-in-brackets",
+        message: "include: may not be used inside brackets.",
+      });
+    }
+    // Brackets elsewhere in the search are fine.
+    expect(await names("(!Lhurgoyf or !Dragon) include:extras")).toEqual(["Dragon", "Lhurgoyf"]);
+  });
+
   it("never shows a missing printing (decision 77)", async () => {
     await markMissing(database, [LHURGOYF]);
     expect(await names("!Lhurgoyf include:extras")).toEqual([]);

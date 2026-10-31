@@ -62,6 +62,9 @@ export interface SearchReading {
   // Every term, in the order of the text.
   terms: Term[];
   skipped: Skipped[];
+  // The stretch of each bracketed part, from its minus sign or opening bracket to its
+  // closing one.
+  brackets: Span[];
   // What the text leaves open at its end, as the characters that would close it:
   // a quote, brackets, or both.
   unclosed: string;
@@ -104,6 +107,7 @@ export function readAnyLength(text: string): SearchReading {
     root,
     terms,
     skipped: reader.skipped.sort((a, b) => a.span.start - b.span.start),
+    brackets: reader.brackets,
     unclosed: (reader.openQuote ? '"' : "") + ")".repeat(reader.openBrackets),
   };
 }
@@ -140,6 +144,7 @@ type Item = Part | { connector: Join; span: Span };
 class Reader {
   pos = 0;
   skipped: Skipped[] = [];
+  brackets: Span[] = [];
   openQuote = false;
   openBrackets = 0;
 
@@ -233,7 +238,9 @@ class Reader {
       return null;
     }
     // The brackets and the minus sign belong to the part's stretch of text.
-    return { ...inner, negated: inner.negated !== negated, span: { start, end: this.pos } };
+    const span = { start, end: this.pos };
+    this.brackets.push(span);
+    return { ...inner, negated: inner.negated !== negated, span };
   }
 
   private term(start: number, negated: boolean): Term | null {

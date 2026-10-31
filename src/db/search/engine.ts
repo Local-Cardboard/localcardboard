@@ -81,7 +81,7 @@ export interface SearchWarning {
   reason: string;
 }
 
-export type Refusal = "too-long" | "empty" | "all-ignored" | "timed-out";
+export type Refusal = "too-long" | "empty" | "all-ignored" | "include-in-brackets" | "timed-out";
 
 export type SearchResult =
   | {
@@ -126,6 +126,12 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     warnings,
   });
 
+  // Scryfall refuses an include: word inside brackets, whatever its value or minus sign:
+  // "Display options may not be specified inside parentheses." (Oct 31, 2026; Ronny,
+  // Oct 31: copy Scryfall).
+  if (reading.terms.some((term) => term.word === "include" && isBracketed(reading, term))) {
+    return refuse("include-in-brackets", "include: may not be used inside brackets.");
+  }
   const includeUnstocked = includes(reading.root, "unstocked").some((term) => !term.negated);
   // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026).
   const includeExtras = includes(reading.root, "extras").length > 0;
@@ -219,6 +225,12 @@ function warningsFor(reading: SearchReading): SearchWarning[] {
     found.push({ start: span.start, warning: { text, kind: "skipped", reason } });
   }
   return found.sort((a, b) => a.start - b.start).map(({ warning }) => warning);
+}
+
+function isBracketed(reading: SearchReading, term: Term): boolean {
+  return reading.brackets.some(
+    ({ start, end }) => start <= term.span.start && term.span.end <= end,
+  );
 }
 
 // The search's include: terms with the value, by any of its spellings, anywhere, with
