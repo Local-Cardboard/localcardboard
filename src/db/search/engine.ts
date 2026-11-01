@@ -1,7 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { rows, type Db } from "@/db/query";
-import { cardPrinting } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import {
   readSearch,
@@ -15,11 +14,13 @@ import { canonicalValue, isPlusSignedNumber, type Treatment } from "@/lib/search
 import { blockWords } from "./blocks";
 import { colourCondition } from "./colours";
 import { contentWarningWords } from "./content-warnings";
+import { matchingAndFitting, type FittingSearch } from "./copies";
 import { dateWords } from "./dates";
 import { defaultWords } from "./default";
 import { devotionCondition } from "./devotion";
 import { extrasCondition } from "./extras";
 import { fieldWords } from "./fields";
+import { finishWords } from "./finishes";
 import { flagWords } from "./flags";
 import { formatWords } from "./formats";
 import { layoutWords } from "./layouts";
@@ -43,14 +44,16 @@ import {
   typeCondition,
 } from "./text";
 import { typeRuleWords } from "./type-rules";
-import type { WordGroup } from "./word-group";
+import type { CopyCondition, WordGroup } from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
 // #35). It reads only our own database, never Scryfall (decision 58). By default it
 // shows only cards a counted shop has in stock (decision 60): a listed shop, inside
 // the search area when there is one (decision 74), and leaves out extras unless the
-// search names them or says include:extras (decision 59, extras.ts). Still to come: the
-// copy words (#38 onward), and decision 69's representative printing (#48).
+// search names them or says include:extras (decision 59, extras.ts). A copy word (a
+// finish, and from #108 to #110 a language, a price or a shop) must fit one copy at
+// such a shop, with the rest of the search (the fitting copy rule, copies.ts). Still to
+// come: decision 69's representative printing (#48).
 
 export interface SearchRequest {
   text: string;
@@ -70,7 +73,8 @@ export interface SearchCard {
   printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
   // False only for a card shown by include:unstocked.
   inStock: boolean;
-  // The counted shops with a copy of one of the card's matching printings.
+  // The counted shops with a fitting copy: one of a matching printing that passes the
+  // whole search with it.
   shops: SearchShop[];
 }
 
@@ -147,8 +151,12 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
 
   try {
     const extras = includeExtras ? sql`true` : extrasCondition(filter);
-    const where = sql`${condition(filter)} AND ${extras}`;
-    const found = await findCards(db, { where, area, includeUnstocked, page, pageSize });
+    const fitting = {
+      printing: sql`${condition(filter, "printing")} AND ${extras}`,
+      pair: hasCopyWord(filter) ? sql`${condition(filter, "pair")} AND ${extras}` : undefined,
+      area,
+    };
+    const found = await findCards(db, { fitting, includeUnstocked, page, pageSize });
     return { ok: true, ...found, page, pageSize, warnings };
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
@@ -264,15 +272,20 @@ function withoutIgnored(part: Part | null): Part | null {
   return parts.length > 0 ? { ...part, parts } : null;
 }
 
-// Whether a printing matches the part.
-function condition(part: Part): SQL {
-  const test = part.type === "term" ? termCondition(part) : groupCondition(part);
+// What a search is tested on (the fitting copy rule, copies.ts): a pair of a printing
+// and one of its copies, or a printing alone, for a card with no fitting copy. A
+// printing word tests the printing either way.
+type Side = keyof CopyCondition;
+
+// Whether a pair, or a printing, matches the part.
+function condition(part: Part, side: Side): SQL {
+  const test = part.type === "term" ? termCondition(part, side) : groupCondition(part, side);
   return part.negated ? sql`NOT (${test})` : test;
 }
 
-// Whether a printing matches every part of a group, or any one for `or`.
-function groupCondition(group: Group): SQL {
-  const tests = group.parts.map(condition);
+// Whether a pair, or a printing, matches every part of a group, or any one for `or`.
+function groupCondition(group: Group, side: Side): SQL {
+  const tests = group.parts.map((part) => condition(part, side));
   const join = group.join === "or" ? sql` OR ` : sql` AND `;
   return sql`(${sql.join(tests, join)})`;
 }
@@ -299,6 +312,7 @@ export const WORD_GROUPS: WordGroup[] = [
   fieldWords, // has: words for ID numbers and pictures: has:indicator, … (#96); text and
   // parts: has:artist, flavor, related, back, … (#97)
   defaultWords, // Default and atypical printings: is:default and is:atypical (#95)
+  finishWords, // Copy words: the finishes, is:foil, nonfoil and etched (#107)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list
@@ -311,11 +325,27 @@ function fromEveryGroup<K extends keyof WordGroup>(kind: K): NonNullable<WordGro
 const groupConditions = fromEveryGroup("conditions");
 const groupChecks = fromEveryGroup("checks");
 const groupIsWords = fromEveryGroup("isWords");
+const groupCopyConditions = fromEveryGroup("copyConditions");
+const groupCopyIsWords = fromEveryGroup("copyIsWords");
 
-function termCondition(term: Term): SQL {
+// The copy word's conditions, when the term is one.
+function copyCondition(term: Term): ((term: Term) => CopyCondition) | undefined {
+  if (term.word !== "is") return groupCopyConditions[term.word];
+  const value = canonicalValue("is", term.value);
+  return value === undefined ? undefined : groupCopyIsWords[value];
+}
+
+function hasCopyWord(part: Part): boolean {
+  if (part.type === "group") return part.parts.some(hasCopyWord);
+  return copyCondition(part) !== undefined;
+}
+
+function termCondition(term: Term, side: Side): SQL {
   // A number word's value with a plus sign: the words module ignored it with : or =,
   // and with any other comparison it finds nothing, as on Scryfall.
   if (isPlusSignedNumber(term.word, term.value)) return sql`false`;
+  const copyWord = copyCondition(term);
+  if (copyWord) return copyWord(term)[side];
   if (term.word === "name") return nameCondition(term);
   if (term.word === "c" || term.word === "id" || term.word === "produces") {
     return colourCondition(term);
@@ -356,8 +386,7 @@ interface PageRow {
 }
 
 interface FindOptions {
-  where: SQL;
-  area: Area | undefined;
+  fitting: FittingSearch;
   includeUnstocked: boolean;
   page: number;
   pageSize: number;
@@ -365,7 +394,7 @@ interface FindOptions {
 
 async function findCards(
   db: Db,
-  { where, area, includeUnstocked, page, pageSize }: FindOptions,
+  { fitting, includeUnstocked, page, pageSize }: FindOptions,
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   return db.transaction(async (tx) => {
     // For this transaction only, so imports keep their own limits. One statement finds
@@ -374,16 +403,8 @@ async function findCards(
     const found = await rows<PageRow>(
       tx,
       sql`
-        WITH matching AS (
-          SELECT scryfall_id, oracle_id, name, folded_name, set_code, collector_number,
-            released_at, COALESCE(oracle_id, scryfall_id) AS card
-          FROM ${cardPrinting}
-          -- Never a printing with a content warning (decision 49), nor one Scryfall no
-          -- longer lists (decision 77), whatever the search says.
-          WHERE NOT ${cardPrinting.contentWarning} AND ${cardPrinting.missingSince} IS NULL
-            AND (${where})
-        ),
-        ${cardShops(area)},
+        WITH ${matchingAndFitting(fitting)},
+        ${cardShops()},
         -- One printing per card: the newest released, else the newest preview.
         cards AS (
           SELECT DISTINCT ON (card) *, ${inStock(sql`matching.card`)} AS in_stock

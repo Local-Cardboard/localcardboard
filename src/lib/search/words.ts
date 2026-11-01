@@ -293,8 +293,8 @@ const isValues: Record<string, ValueSpec> = {
   // A card's printing history.
   ...listed("reprint unique/onlyprint firstprint paperart", { ticket: 42 }),
   englishart: { noData: ALL_LANGUAGES },
-  // A finish tests the copy a shop has (decision 65).
-  ...listed("foil nonfoil etched/etch", { kind: "copy", ticket: 47 }),
+  // Finishes (#107): copy words, which test the copy a shop has (decision 65).
+  ...listed("foil nonfoil etched/etch", { kind: "copy", built: true }),
   ...listed(
     `artistmisprint invitational covered worthy spellbook conjureonly oddframe translucent
      newinpauper rebalanced`,
@@ -395,11 +395,14 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Tags
   art: { aliases: ["atag", "arttag"], ticket: 46 },
   function: { aliases: ["otag", "oracletag"], ticket: 46 },
-  // Copy words: our own `shop:` and `shopprice` among them (decision 68)
+  // Copy words (the fitting copy rule, docs/agents/search-words.md), our own `shop:` and
+  // `shopprice` among them (decision 68); the finishes are is: words. Languages (#108):
   lang: { aliases: ["language"], kind: "copy", ticket: 47 },
+  // Prices (#109):
   usd: { kind: "copy", ticket: 47 },
-  shop: { kind: "copy", ticket: 47 },
   shopprice: { kind: "copy", ticket: 47 },
+  // Shops (#110):
+  shop: { kind: "copy", ticket: 47 },
   // No data for these
   cube: { noData: "Scryfall doesn't publish its cube lists" },
   eur: { noData: NO_EUROS },

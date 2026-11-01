@@ -54,15 +54,25 @@ describe("each unbuilt search word names its ticket", () => {
     const built = Object.entries(searchWords.is?.values ?? {})
       .filter(([, spec]) => spec.built)
       .map(([value]) => value);
-    const answering = WORD_GROUPS.flatMap((group) => Object.keys(group.isWords ?? {}));
+    const answering = WORD_GROUPS.flatMap((group) =>
+      Object.keys({ ...group.isWords, ...group.copyIsWords }),
+    );
     expect(answering.toSorted()).toEqual(built.toSorted());
   });
 
   it("routes each word, and each word's value check, to one word group", () => {
-    for (const kind of ["conditions", "checks", "isWords"] as const) {
-      const listed = WORD_GROUPS.flatMap((group) => Object.keys(group[kind] ?? {}));
+    // A copy word's conditions are a word's conditions, and a copy is: word's an is: word's.
+    const kinds = [
+      ["conditions", "copyConditions"],
+      ["checks"],
+      ["isWords", "copyIsWords"],
+    ] as const;
+    for (const kind of kinds) {
+      const listed = WORD_GROUPS.flatMap((group) =>
+        kind.flatMap((entries) => Object.keys(group[entries] ?? {})),
+      );
       const twice = listed.filter((key, index) => listed.indexOf(key) !== index);
-      expect(twice, kind).toEqual([]);
+      expect(twice, kind.join(" and ")).toEqual([]);
     }
   });
 

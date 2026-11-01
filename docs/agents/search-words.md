@@ -9,7 +9,7 @@ For an M8 ticket that builds Scryfall search words. The ticket says which words;
 3. **Write the tests first**, in the test file for the word group (`test/search-<group>.test.ts`), with fixtures from `test/search-fixtures.ts`.
 4. **Mark the words `built`** in `src/lib/search/words.ts`, and remove their entry from `ticketWords` in `test/search-words.ts`. `test/search-word-tickets.test.ts` fails until every built word has a condition.
 5. **Add the condition** in the word group's file in `src/db/search/` (see "One file per word group").
-6. **Show it on the full card database** with `npm run search`, every search you measured in one `--each` call (usage comment in `src/db/search/command.ts`). When the change touches what every search runs (`engine.ts`, `extras.ts`, `stock.ts`), also run `npm run search -- --every-word`: it must end with 0 slow and 0 refused. Compare counts like for like: ours with `include:unstocked` (and `include:extras` when Scryfall's side has `--extras`), Scryfall's with `game:paper`, since our database holds paper printings and no real stock yet. A research-note block can say "counts compared as in `docs/agents/search-words.md`" instead of spelling this out.
+6. **Show it on the full card database** with `npm run search`, every search you measured in one `--each` call (usage comment in `src/db/search/command.ts`). When the change touches what every search runs (`engine.ts`, `extras.ts`, `stock.ts`, `copies.ts`), also run `npm run search -- --every-word`: it must end with 0 slow and 0 refused. Compare counts like for like: ours with `include:unstocked` (and `include:extras` when Scryfall's side has `--extras`), Scryfall's with `game:paper`, since our database holds paper printings and no real stock yet. A research-note block can say "counts compared as in `docs/agents/search-words.md`" instead of spelling this out.
 
 ## Reuse these first
 
@@ -32,6 +32,19 @@ Each group of words a ticket builds gets its own files, named for what the words
 - **Tests:** `test/search-<group>.test.ts`. A group searching the set fixtures calls `searchSetData()` from `test/search-set-data.ts` for its database and helpers.
 
 A piece two groups need goes in a file both import, as `setsOf` does in `set-lookup.ts`, not in either group's file; `test/search-word-groups.test.ts` checks it. A later ticket that will reuse a condition gets it from such a shared file too. The words built before #77 (names, colours, mana, stats, text) are still routed by their own lines in `termCondition`.
+
+## Copy words
+
+A copy word (`kind: "copy"` in `words.ts`: the finishes, `lang:`, `usd`, `shopprice` and `shop:`) follows the fitting copy rule (`src/db/search/copies.ts`; decisions 65, 68 and 74): the whole search is tested on each pair of a printing and one of its copies at a counted shop, and a card with no fitting copy on its printings alone. So its group answers two conditions for each word, a `CopyCondition` (`src/db/search/word-group.ts`):
+
+- **`pair`**, true of the pairs the term matches. It reads the copy through `copy` from `copies.ts` (`copy.finish`, `copy.lang`, `copy.shopPrice`, `copy.shopId`, `copy.scryfallId`) and the printing through `cardPrinting`, as any condition does. A fact the copy doesn't carry is looked up from it: the market price in the copy's finish from `copy.scryfallId` and `copy.finish`.
+- **`printing`**, true of the printings the term matches, for a card with no fitting copy. `` sql`false` `` when the word can't be met without a copy, as `shop:` and `shopprice` can't.
+- **Never null.** A negated term is `NOT` of its condition, and `NOT` of null drops the pair, so wrap a test of a value that may be missing in `COALESCE(…, false)`: a copy with no shop price never meets `shopprice<5`, so `-shopprice<5` keeps it.
+
+A word's conditions go in its group's `copyConditions` (`lang`, `usd`), an `is:` word's in `copyIsWords` (`foil`), keyed as `conditions` and `isWords` are; the group's one line in `WORD_GROUPS` routes them. The engine does the rest: negation and `or` pair by pair, the counted shops and the search area, each shop's lowest price, and the cards with no fitting copy. So a copy word changes no shared code: not `copies.ts`, `stock.ts` or the engine's statement. Every pair's shop is already counted, so a condition doesn't test the area. A copy word whose warnings keep its term in the search (`shop:`) adds them in `engine.ts`; a group's `checks` drop the term instead. `src/db/search/finishes.ts` is the example, and `test/search-copies.test.ts` checks that every built copy word, and no other word, has copy conditions.
+
+- **Tests:** a test file of the word's own. `loadStock` (`test/search-fixtures.ts`) writes copies; a line is one Near Mint English nonfoil copy at $1.00 unless it says otherwise. Test both sides: a card found through a copy (and one whose copies at a shop don't fit, so that shop isn't listed), and with `include:unstocked` a card with no fitting copy.
+- **Measuring:** with `include:unstocked`, a card in stock is found through its copies, not its printings. To count on the printings alone, as Scryfall does, give `npm run search` an area that holds no shop: `--place 0,0 --miles 1`.
 
 ## Side by side
 

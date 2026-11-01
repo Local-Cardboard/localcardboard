@@ -168,7 +168,7 @@ export const ticketWords: Record<number, string> = {
        is:frenchvanilla is:modal is:etb is:manland is:companion
        is:scryfallpreview is:ff is:fbb is:fwb is:extra`,
   46: "art function",
-  47: "is:foil is:nonfoil is:etched lang usd shop shopprice",
+  47: "lang usd shop shopprice",
   48: `order:artist order:cmc order:power order:toughness order:set order:name order:usd
        order:rarity order:color order:released order:spoiled order:edhrec order:penny
        order:imageupdated order:shopprice

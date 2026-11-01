@@ -622,6 +622,26 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Cards, as `npm run search` counts them with `include:unstocked` (Scryfall): `t:pest include:extras` 11 (11); `game:paper include:extras` 38,304 (38,311: the 7 cards whose every printing carries a content warning, which `game:paper include:extras is:contentwarning` finds, decision 49); `t:goblin include:extras -is:token` 557 (577: 20 digital-only cards, Alchemy's `y` sets, `hbg`, `past`, `j21`, `anb` and the MTGO-only "Name Sticker" Goblin (unf 107m), which our card file doesn't hold; and Krark, the Thumbless shows under its reversible Secret Lair printing's name, as it does without `include:extras`); `t:goblin include:extras is:token` 19 (19).
 - **What we do (#99):** all of the above, in `search` (`src/db/search/engine.ts`): with `include:extras` (or `include:extra`, or `-include:extras`) anywhere, extras aren't left out; missing printings and content-warning printings still are (decisions 77, 49). Alone it is refused as an empty search, as `include:unstocked` is. Inside brackets, any `include:` term (`include:unstocked` and unknown values too, negated or not, at any depth) refuses the whole search with "include: may not be used inside brackets.", as Scryfall refuses it (Ronny, Oct 31: copy Scryfall). Scryfall's other display options (`unique:`, `order:` and the rest) are refused the same way there; ours aren't built yet (#48). **Ticket statement corrected:** #99 expected `-include:extras` to be ignored with a warning; Scryfall shows extras for it with no warning, so we do too.
 
+**Finishes** (#107; all measured Nov 1, 2026, with `npm run scryfall:search`; counts are cards, Scryfall's with `game:paper`; ours from the full card database with `include:unstocked` and an area that holds no shop, `--place 0,0 --miles 1`, so every card is tested on its printings, as Scryfall's are):
+
+| Search | Scryfall | Ours | Ours, made-up stock |
+|---|---|---|---|
+| `is:foil` (and `has:foil`) | 29,260 | 29,262 | 29,262 |
+| `is:nonfoil` | 33,266 | 33,267 | 33,267 |
+| `is:etched` (and `is:etch`) | 1,074 | 1,074 | 1,074 |
+| `-is:foil` (and `not:foil`) | 15,234 | 15,238 | 26,992 |
+| `-is:etched` | 33,357 | 33,358 | 33,358 |
+| `(is:etched or t:goblin)` | 1,603 | 1,603 | 1,603 |
+| `is:etched -is:foil` | 881 | 881 | 881 |
+| `is:foil is:nonfoil` | 28,507 | 28,508 | 28,508 |
+| `is:foil -is:nonfoil` | 7,874 | 7,878 | |
+| `!"Wasteland" is:foil`, `!"Mox Opal" is:nonfoil` | 1, 1 | 1, 1 | |
+
+- **Each finish word asks whether a printing comes in that finish**, from its `finishes`: `!"Wasteland" is:foil` finds the card through its foil printings, `!"Mox Opal" is:nonfoil` through its nonfoil ones (the sld 1072 printing is etched only). `is:etch` is `is:etched`; `has:` and `not:` follow `is:`. `-is:foil -is:nonfoil -is:etched` finds nothing on either side.
+- **Why the counts differ by a few.** Variations: `is:foil -is:nonfoil year>=2000 year<2005 st:expansion` gives 5 there and 8 here, the 3 more being variations (Seafloor Debris ody 325†, Zombify ody 171†, Embermage Goblin ons 200★), which Scryfall leaves out unless a search asks for them and our card file keeps. With `-is:variation`, `-is:foil` gives 15,234 here too. The one card more on the other counts is in the card file itself: `game:paper` gives 33,357 there and 33,358 here (in 2026's printings: `year>=2026` 4,881 and 4,882), so it isn't the finish words'.
+- **The made-up stock column** is `npm run search` with `include:unstocked` and no area (88,461 made-up lines at 16 listed shops): a card in stock is found through its copy, so `-is:foil` also finds the cards with a nonfoil copy of a printing that comes in foil. The made-up stock holds each printing in its first finish, so the other words give the same counts.
+- **What we do (#107):** the fitting copy rule (decisions 65, 68 and 74; `src/db/search/copies.ts`): the whole search is tested against each pair of a printing and one of its copies at a counted shop, and a card is in stock when one pair passes; a finish word tests the copy's finish. A card with no fitting copy, shown with `include:unstocked` and counted when left out, is tested on its printings, where a finish word asks whether the printing comes in that finish, as on Scryfall. A card's shops are those with a fitting copy, each with the lowest shop price among them. `-is:foil` and `or` work pair by pair: `-is:foil` finds a shop's nonfoil copy of a printing that comes in foil. **Not followed:** nothing; Scryfall has no stock, so the pairs are ours.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

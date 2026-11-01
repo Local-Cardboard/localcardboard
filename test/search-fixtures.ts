@@ -449,3 +449,19 @@ export const specialFoilLines: string[] = jsonLines("test/fixtures/search/specia
 // etched only and thick, and atypical).
 export const defaultLines: string[] = jsonLines("test/fixtures/search/default.jsonl");
 export const defaultSetLines: string[] = jsonLines("test/fixtures/search/default-sets.jsonl");
+
+// 2 real printings for the copy words (#107), taken from the local full-card database
+// as our import stored it (Nov 1, 2026): one in all three finishes (Swords to
+// Plowshares, sta 10: nonfoil, foil and etched) and one etched only (Mox Opal, sld 1072).
+// searchLines has printings in nonfoil alone (Wasteland, Lightning Bolt lea) and in
+// nonfoil and foil (Shock, Lightning Bolt m11).
+export const copyLines: string[] = jsonLines("test/fixtures/search/copies.jsonl");
+
+// The Scryfall ID of the one printing of `name` among `lines`.
+export function idIn(lines: string[], name: string): string {
+  const found = lines
+    .map((line) => JSON.parse(line) as { id: string; name: string })
+    .filter((printing) => printing.name === name);
+  if (found.length !== 1) throw new Error(`${found.length} fixture printings of ${name}`);
+  return found[0]!.id;
+}

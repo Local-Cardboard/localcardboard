@@ -14,6 +14,23 @@ export interface WordGroup {
   isWords?: Record<string, (term: Term) => SQL>;
   // Checks only the database can make of a word's value, before it is searched.
   checks?: Record<string, (term: Term) => ValueCheck | undefined>;
+  // A copy word's two conditions (the fitting copy rule, copies.ts), and a copy is:
+  // word's, by its value as for isWords. The words module marks each such word or
+  // value `kind: "copy"`.
+  copyConditions?: Record<string, (term: Term) => CopyCondition>;
+  copyIsWords?: Record<string, (term: Term) => CopyCondition>;
+}
+
+// What a copy word tests (decisions 65 and 68). Neither may ever be null: a negated
+// term is NOT of it, and NOT null leaves the row out.
+export interface CopyCondition {
+  // True of the pairs of a printing and one of its copies at a counted shop that the
+  // term matches: it reads the copy through `copy` (copies.ts), and the printing, as
+  // any word does, through cardPrinting.
+  pair: SQL;
+  // True of the printings the term matches, for a card with no fitting copy: `false`
+  // when the word can't be met without a copy.
+  printing: SQL;
 }
 
 // The SQL that is true when the term's value is known, and the reason to give when it

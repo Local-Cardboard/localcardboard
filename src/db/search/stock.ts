@@ -1,32 +1,26 @@
 import { sql, type SQL } from "drizzle-orm";
-import type { Area } from "@/db/geography";
-import { countedShops } from "@/db/shops";
-import { stockSummary } from "@/db/stock";
 
-// What stock adds to a search (decisions 60 and 74): which counted shops have a copy
-// of each matching card. Pieces of the engine's one statement, which names its
-// matching printings `matching`, one row per printing with its `card`.
+// What stock adds to a search (decisions 60 and 74): which counted shops have a fitting
+// copy of each matching card. Pieces of the engine's one statement, after the fitting
+// copy rule's `matching` and `fitting` (copies.ts).
 
-// A shop with a copy of the card.
+// A shop with a fitting copy of the card.
 export interface SearchShop {
   slug: string;
   name: string;
   // Only when the search has an area.
   distanceMiles?: number;
-  // Null when none of its copies has a price.
+  // The lowest price among its fitting copies; null when none has one.
   lowestShopPrice: string | null;
 }
 
-// `card_shop`: one row per matching card and counted shop with at least one copy of
-// one of the card's matching printings, with the lowest price among those copies.
-export function cardShops(area: Area | undefined): SQL {
+// `card_shop`: one row per matching card and counted shop with a fitting copy (a pair
+// that passes the search), with the lowest shop price among those copies.
+export function cardShops(): SQL {
   return sql`card_shop AS (
-    SELECT matching.card, counted.slug, counted.name, counted.distance_miles,
-      min(stock.shop_price) AS lowest_shop_price
-    FROM matching
-    JOIN ${stockSummary} AS stock ON stock.scryfall_id = matching.scryfall_id
-    JOIN ${countedShops(area)} AS counted ON counted.id = stock.shop_id
-    GROUP BY matching.card, counted.id, counted.slug, counted.name, counted.distance_miles
+    SELECT card, slug, name, distance_miles, min(shop_price) AS lowest_shop_price
+    FROM fitting
+    GROUP BY card, shop_id, slug, name, distance_miles
   )`;
 }
 
