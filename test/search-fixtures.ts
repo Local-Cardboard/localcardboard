@@ -325,6 +325,10 @@ export function printingId(name: string, set?: string): string {
 // The middle of the test search area: near the BOK Center, downtown Tulsa.
 export const downtownTulsa = { lat: 36.154, lng: -95.9928 };
 
+// The test search area, ten miles around downtown Tulsa: takes in the downtown and
+// midtown test shops, not the Oklahoma City one.
+export const tulsaArea = { place: downtownTulsa, miles: 10 };
+
 // Test shops, by how far each is from downtown Tulsa in a straight line.
 export const testShops = [
   // About 0.7 miles.

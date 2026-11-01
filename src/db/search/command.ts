@@ -1,6 +1,6 @@
 // Tries a search on the database DATABASE_URL names, until there's a search page
-// (decision 61), and prints the cards with their shops, the counts and anything
-// search ignored.
+// (decision 61), and prints the cards with their shops, the counts, anything search
+// ignored, and any shop: that matches nothing.
 //
 //   npm run search -- '!"Lightning Bolt" or shock'
 //   npm run search -- --page 2 bolt
@@ -12,8 +12,9 @@
 // spaces. A search may start with a minus. --page picks a page of results, from 1.
 // --place (latitude,longitude) and --miles set a search area, and go together
 // (decision 74). --each runs each quoted search on its own and prints one line for
-// each: its time, its count or refusal, and how many terms it ignored. Pass several
-// searches to one --each call instead of looping over the command. --every-word runs
+// each: its time, its count or refusal, how many terms it ignored, and how many match
+// nothing. Pass several searches to one --each call instead of looping over the
+// command. --every-word runs
 // every built value of a listed word alone (is:default, f:commander, …: about 240
 // searches, a minute and a half) on the full card database, and marks each that is
 // refused for taking too long or comes near the 5-second limit; run it when a change
@@ -25,7 +26,14 @@ import { getDb } from "@/db/client";
 import type { Area } from "@/db/geography";
 import { commandArgs } from "@/lib/command-args";
 import { everyBuiltListedValue } from "@/lib/search/words";
-import { search, TIME_LIMIT_MS, type SearchCard, type SearchResult } from "./engine";
+import {
+  KEPT_TERM_WARNINGS,
+  search,
+  TIME_LIMIT_MS,
+  type SearchCard,
+  type SearchResult,
+  type SearchWarning,
+} from "./engine";
 
 // A search past this share of the time limit is marked slow: a little more load on
 // the server would stop it.
@@ -51,9 +59,22 @@ function describe(result: SearchResult): string[] {
   } else {
     lines.push(`Refused: ${result.message}`);
   }
-  if (result.warnings.length > 0) lines.push("Ignored:");
-  for (const { text, reason } of result.warnings) lines.push(`  ${text}: ${reason}`);
+  const [kept, ignored] = keptAndIgnored(result.warnings);
+  for (const [heading, warnings] of [
+    ["Ignored:", ignored],
+    ["Matches nothing:", kept],
+  ] as const) {
+    if (warnings.length > 0) lines.push(heading);
+    for (const { text, reason } of warnings) lines.push(`  ${text}: ${reason}`);
+  }
   return lines;
+}
+
+// The warnings about terms search kept, and those about what it left out.
+function keptAndIgnored(warnings: SearchWarning[]): [SearchWarning[], SearchWarning[]] {
+  const isKept = ({ kind }: SearchWarning) =>
+    (KEPT_TERM_WARNINGS as readonly string[]).includes(kind);
+  return [warnings.filter(isKept), warnings.filter((warning) => !isKept(warning))];
 }
 
 function describeShops({ inStock, shops }: SearchCard): string {
@@ -89,8 +110,12 @@ function describeBriefly(text: string, result: SearchResult, ms: number): string
   const answer = result.ok
     ? `${result.total} ${result.total === 1 ? "card" : "cards"}`
     : `refused (${result.refusal})`;
-  const ignored = result.warnings.length > 0 ? `, ${result.warnings.length} ignored` : "";
-  return `${isSlow(result, ms) ? "SLOW " : "     "}${seconds.padStart(7)}  ${answer}${ignored}  ${text}`;
+  const [kept, ignored] = keptAndIgnored(result.warnings);
+  const notes = [
+    ignored.length > 0 ? `, ${ignored.length} ignored` : "",
+    kept.length > 0 ? `, ${kept.length} matching nothing` : "",
+  ].join("");
+  return `${isSlow(result, ms) ? "SLOW " : "     "}${seconds.padStart(7)}  ${answer}${notes}  ${text}`;
 }
 
 const { values, positionals } = parseArgs({

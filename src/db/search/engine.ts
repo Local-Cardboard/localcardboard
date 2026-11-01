@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { rows, type Db } from "@/db/query";
+import { lookUpShops, shopsOutside, type FoundShop } from "@/db/shops";
 import { postgresPattern } from "@/lib/search/patterns";
 import {
   readSearch,
@@ -34,6 +35,7 @@ import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { setKindWords } from "./set-kinds";
 import { setWords } from "./sets";
+import { shopWords } from "./shops";
 import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
 import { manaValueCondition, statCondition } from "./stats";
@@ -53,9 +55,9 @@ import type { CopyCondition, WordGroup } from "./word-group";
 // shows only cards a counted shop has in stock (decision 60): a listed shop, inside
 // the search area when there is one (decision 74), and leaves out extras unless the
 // search names them or says include:extras (decision 59, extras.ts). A copy word (a
-// finish, and from #108 to #110 a language, a price or a shop) must fit one copy at
-// such a shop, with the rest of the search (the fitting copy rule, copies.ts). Still to
-// come: decision 69's representative printing (#48).
+// finish, a language, a price or a shop) must fit one copy at such a shop, with the
+// rest of the search (the fitting copy rule, copies.ts). Still to come: decision 69's
+// representative printing (#48).
 
 export interface SearchRequest {
   text: string;
@@ -80,12 +82,18 @@ export interface SearchCard {
   shops: SearchShop[];
 }
 
-// A stretch of the search text that search left out, and why.
+// A stretch of the search text that search left out, and why; or a term it kept that
+// matches nothing, and why (a KeptTermWarning).
 export interface SearchWarning {
   text: string;
-  kind: Exclude<Treatment["kind"], "searched"> | "skipped";
+  kind: Exclude<Treatment["kind"], "searched"> | "skipped" | KeptTermWarning;
   reason: string;
 }
+
+// Why a term search kept matches nothing: a shop: naming no listed shop, or only shops
+// outside the search area (decision 74).
+export const KEPT_TERM_WARNINGS = ["no-such-shop", "outside-area"] as const;
+export type KeptTermWarning = (typeof KEPT_TERM_WARNINGS)[number];
 
 export type Refusal = "too-long" | "empty" | "all-ignored" | "include-in-brackets" | "timed-out";
 
@@ -124,7 +132,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     return { ok: false, refusal: "too-long", message: unchecked.message, warnings: [] };
   }
   const reading = await withTermsChecked(db, unchecked);
-  const warnings = warningsFor(reading);
+  const warnings = warningsFor(reading, await shopWarnings(db, reading, area));
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
     refusal,
@@ -223,9 +231,48 @@ async function patternProblem(db: Db, pattern: string): Promise<string | undefin
   }
 }
 
-// Every ignored term and skipped stretch, in the order of the text.
-function warningsFor(reading: SearchReading): SearchWarning[] {
-  const found: { start: number; warning: SearchWarning }[] = [];
+// A warning, and where its text starts in the search text.
+interface PlacedWarning {
+  start: number;
+  warning: SearchWarning;
+}
+
+// Each shop: term that matches nothing, and why (decision 74). Unlike an ignored term,
+// it stays in the search: shop:nowhere t:goblin finds nothing, and shop:nowhere or
+// t:goblin the goblins. A text naming a shop inside the area gets no warning, though it
+// may name others outside it.
+async function shopWarnings(
+  db: Db,
+  reading: SearchReading,
+  area: Area | undefined,
+): Promise<PlacedWarning[]> {
+  const found: PlacedWarning[] = [];
+  for (const term of reading.terms) {
+    if (term.word !== "shop" || term.treatment.kind !== "searched") continue;
+    if ((await lookUpShops(db, term.value, area)).length > 0) continue;
+    const text = reading.text.slice(term.span.start, term.span.end);
+    const outside = area ? await shopsOutside(db, term.value, area) : [];
+    const warning: SearchWarning =
+      area && outside.length > 0
+        ? { text, kind: "outside-area", reason: outsideReason(outside, area) }
+        : { text, kind: "no-such-shop", reason: `no shop matches "${term.value}"` };
+    found.push({ start: term.span.start, warning });
+  }
+  return found;
+}
+
+// "Test OKC Collectibles is 97.8 miles away, outside the 10-mile search area".
+function outsideReason(shops: FoundShop[], area: Area): string {
+  const away = shops.map(
+    ({ name, distanceMiles = 0 }) => `${name} is ${distanceMiles.toFixed(1)} miles away`,
+  );
+  return `${away.join(", ")}, outside the ${Number(area.miles.toFixed(1))}-mile search area`;
+}
+
+// Every ignored term and skipped stretch, and the kept terms' warnings, in the order of
+// the text.
+function warningsFor(reading: SearchReading, kept: PlacedWarning[]): SearchWarning[] {
+  const found: PlacedWarning[] = [...kept];
   for (const { span, treatment } of reading.terms) {
     if (treatment.kind === "searched") continue;
     const text = reading.text.slice(span.start, span.end);
@@ -317,6 +364,7 @@ export const WORD_GROUPS: WordGroup[] = [
   finishWords, // Copy words: the finishes, is:foil, nonfoil and etched (#107)
   languageWords, // Copy words: lang: (#108)
   priceWords, // Copy words: the prices, usd and shopprice (#109)
+  shopWords, // Copy words: our own shop: (#110)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

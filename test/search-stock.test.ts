@@ -17,6 +17,7 @@ import {
   printingId,
   searchLines,
   testShops,
+  tulsaArea,
 } from "./search-fixtures";
 
 let database: TestDatabase;
@@ -45,9 +46,7 @@ async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
 const names = async (text: string, options: Omit<SearchRequest, "text"> = {}) =>
   (await find(text, options)).cards.map((card) => card.name);
 
-// Ten miles around downtown Tulsa: takes in the downtown and midtown test shops,
-// not the Oklahoma City one.
-const tulsa = { place: downtownTulsa, miles: 10 };
+const tulsa = tulsaArea;
 
 const BOLTS = [
   "Boltwing Marauder",

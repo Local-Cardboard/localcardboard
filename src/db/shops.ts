@@ -34,6 +34,50 @@ export function countedShops(area: Area | undefined): SQL {
   )`;
 }
 
+// The shop lookup (#110; decisions 68 and 74), behind search's shop: and M5's
+// as-you-type list: listed shops whose slug is the text or whose name holds it,
+// ignoring case. The text is plain text, never a pattern.
+export function shopNamed(text: string): SQL {
+  const lower = text.toLowerCase();
+  return sql`${shop.listed} AND (lower(${shop.slug}) = ${lower} OR strpos(lower(${shop.name}), ${lower}) > 0)`;
+}
+
+export interface FoundShop {
+  slug: string;
+  name: string;
+  // Only when there's a search area.
+  distanceMiles?: number;
+}
+
+// The shops the text names inside the search area, nearest first, or every listed
+// shop it names, by slug, without one.
+export function lookUpShops(db: Db, text: string, area?: Area): Promise<FoundShop[]> {
+  return namedShops(db, text, area, area && inArea(shop.location, area));
+}
+
+// The listed shops the text names outside the search area, nearest first: why a
+// shop: term matches nothing (decision 74).
+export function shopsOutside(db: Db, text: string, area: Area): Promise<FoundShop[]> {
+  return namedShops(db, text, area, sql`NOT ${inArea(shop.location, area)}`);
+}
+
+async function namedShops(
+  db: Db,
+  text: string,
+  area: Area | undefined,
+  where: SQL | undefined,
+): Promise<FoundShop[]> {
+  const distance = area && milesBetween(shop.location, area.place).mapWith(Number);
+  const found = await db
+    .select({ slug: shop.slug, name: shop.name, distanceMiles: distance ?? sql<null>`NULL` })
+    .from(shop)
+    .where(and(shopNamed(text), where))
+    .orderBy(...(distance ? [distance] : []), asc(shop.slug));
+  return found.map(({ distanceMiles, ...named }) =>
+    distanceMiles === null ? named : { ...named, distanceMiles },
+  );
+}
+
 export interface LoadSummary {
   added: string[];
   updated: string[];

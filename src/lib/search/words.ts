@@ -410,8 +410,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Prices (#109): usd is TCGplayer's market price, shopprice the shop's price for its copy.
   usd: { kind: "copy", built: true, comparesNumbers: true, valueProblem: numberProblem },
   shopprice: { kind: "copy", built: true, comparesNumbers: true, valueProblem: numberProblem },
-  // Shops (#110):
-  shop: { kind: "copy", ticket: 47 },
+  // Shops (#110): our own, a shop's slug or part of its name, as `shop:okc` or
+  // `shop:"gaming hoard"`.
+  shop: { kind: "copy", built: true, comparisons: EQUALS },
   // No data for these
   cube: { noData: "Scryfall doesn't publish its cube lists" },
   eur: { noData: NO_EUROS },

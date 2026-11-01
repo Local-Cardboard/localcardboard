@@ -686,6 +686,22 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - **Why the counts differ.** Our prices are MTGJSON's TCGplayer market prices (Oct 29, 2026), not Scryfall's own feed, and 11,539 of our printings have none: 196 of the 299 serialized printings, and printings like Swords to Plowshares fbb 41, sum 41 and 4bb 52. So the high-priced counts run short (`usd>1000` misses Swords to Plowshares, Cyclonic Rift, Mox Jet and others through such printings), while the cheap end is within a few dozen.
 - **What we do (#109):** `usd` and our own `shopprice` are copy words (the fitting copy rule, under "Finishes"; decisions 65 and 68). On a copy, `usd` tests the printing's market price in the copy's finish, so `is:foil usd<5` needs a foil copy whose foil price is under $5; a copy whose finish has no market price meets no `usd` term. A card with no fitting copy is tested on the printing's one price, nonfoil, else foil, else etched, as on Scryfall (Ronny, Nov 1, 2026: match Scryfall; spec #35 said any). `shopprice` compares the copy's shop price; a copy with no shop price never meets it, so `-shopprice<5` keeps it (Ronny, Nov 1, 2026), and a card with no fitting copy can't meet it. Both take every comparison and a decimal, split where the number ends and take no plus sign (#75, #76); a minus sign means "not". **Not followed:** `usd>abc` finds nothing on Scryfall; we ignore it with the warning `"abc" isn't a number`, as for every number word (`edhrec>abc` too). Prices Scryfall has and MTGJSON doesn't, above, which no route we use gives us.
 
+**Shops** (#110; our own word, so nothing to measure on Scryfall. Shown Nov 1, 2026, on the full card database with its made-up stock, 88,461 lines at 16 listed shops):
+
+| Search | No area | 10 miles around downtown Tulsa |
+|---|---|---|
+| `shop:planar-games-tulsa` (and `shop:PLANAR-GAMES-TULSA`, `shop:planar`) | 4,227 | 4,227 |
+| `shop:"gaming hoard"` (13.0 miles out) | 4,201 | 0, warning "The Gaming Hoard is 13.0 miles away, outside the 10-mile search area" |
+| `shop:games` (6 shops' names, one, Brick & Board, outside the area) | 16,025 | 14,397 |
+| `-shop:planar-games-tulsa` | 24,712 | |
+| `shop:planar-games-tulsa is:foil` | 602 | |
+| `shop:nowhere`, `shop:nowhere t:goblin` | 0, warning "no shop matches "nowhere"" | |
+| `shop:nowhere or t:goblin` | 429, as `t:goblin`, with the warning | |
+| `shop:owasso` (only in slugs, never whole) | 0, warning | |
+| `shop!=planar`, `shop:/x/` | ignored | |
+
+- **What we do (#110):** `shop:` is a copy word (`src/db/search/shops.ts`; decisions 68 and 74), under the fitting copy rule (under "Finishes"): a card counts only through copies at the shops it names, so `shop:planar-games-tulsa is:foil` needs a foil copy at that shop, and `-shop:` and `or` work pair by pair. A card with no fitting copy can't meet it. The shop lookup (`lookUpShops`, `src/db/shops.ts`, which M5's as-you-type list will use) finds the listed shops whose slug is the text or whose name holds it, ignoring case; the text is plain text, not a pattern. A text may name several shops (`shop:games`); copies at any of them count. With a search area, only shops inside it count. Two warnings keep the term in the search, unlike an ignored word's: a text naming no listed shop says so (`shop:nowhere t:goblin` finds nothing, `shop:nowhere or t:goblin` the goblins), and one naming listed shops only outside the area gives each one's distance. A text naming a shop inside the area gets no warning, though it may name others outside it. `shop:` takes `:` and `=` only, and no pattern, as `lang:`.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
