@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
 import type { TagKind, TagTally } from "@/lib/scryfall/tags";
 import { BrakeError, logRun } from "./import-run";
-import { count, countChanged, type Db } from "./query";
+import { count, countChanged, rows, type Db } from "./query";
 import type { StagingTable } from "./staging";
 
 // Each tag file has its own run log, so it is skipped, braked and failed on its own
@@ -12,7 +12,7 @@ export const TAG_SOURCES = {
   art: "scryfall-art-tags",
 } as const satisfies Record<TagKind, string>;
 
-// Each tag as we read it (a ScryfallTag), its taggings included: a few thousand rows,
+// Each tag as we read it (a TagRead), its taggings included: a few thousand rows,
 // the longest about 1 MB.
 export const TAG_STAGING = {
   tags: {
@@ -27,6 +27,21 @@ const TAGGED_COLUMN = { function: "oracle_id", art: "illustration_id" } as const
   TagKind,
   string
 >;
+
+// The staged tags whose IDs are stored as the other kind. A tag ID belongs to one file,
+// so applying one would mix the kinds: the run skips it as an odd record (decision 39),
+// and the other file's tag and taggings stay as stored.
+export async function tagsStoredAsOtherKind(
+  db: Db,
+  kind: TagKind,
+): Promise<{ id: string; kind: TagKind }[]> {
+  const staging = sql.identifier(TAG_STAGING.tags.name);
+  return rows<{ id: string; kind: TagKind }>(
+    db,
+    sql`SELECT s.id, t.kind FROM ${staging} s JOIN tag t ON t.id = s.id
+        WHERE t.kind <> ${kind} ORDER BY s.id`,
+  );
+}
 
 // A tag skipped as an odd record is still in the file, so it isn't removed (decisions
 // 39, 72). Any line of it staged (its ID was on two lines) is dropped, and its stored
@@ -47,7 +62,7 @@ export async function keepSkippedTags(
     sql`, `,
   );
   await db.execute(sql`DELETE FROM ${staging} WHERE id IN (${skipped})`);
-  // The stored tag as readTags gives it (a ScryfallTag).
+  // The stored tag as readTags gives it (a TagRead).
   await db.execute(sql`
     INSERT INTO ${staging} (id, data)
     SELECT t.id, jsonb_build_object(
@@ -121,16 +136,6 @@ export async function applyTags(db: Db, options: ApplyTagsOptions): Promise<TagC
              ${aliases} AS aliases, s.data->>'description' AS description,
              ${parentIds} AS parent_ids, ${childIds} AS child_ids
       FROM ${staging} s`);
-
-    // A tag ID belongs to one file. One turning up in the other would mix the kinds.
-    const otherKind = await count(
-      tx,
-      sql`SELECT count(*) AS n FROM scryfall_tag_staged s JOIN tag t ON t.id = s.id
-          WHERE t.kind <> ${kind}`,
-    );
-    if (otherKind > 0) {
-      throw new Error(`the ${kind} tag file holds tag IDs stored as the other kind (${otherKind})`);
-    }
 
     // The staged taggings, one row each.
     await tx.execute(sql`

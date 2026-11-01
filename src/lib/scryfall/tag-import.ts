@@ -1,7 +1,14 @@
 import { BrakeError, logRun, newestLoadedFileDate } from "@/db/import-run";
 import type { Db } from "@/db/query";
 import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
-import { applyTags, keepSkippedTags, TAG_SOURCES, TAG_STAGING, type TagCounts } from "@/db/tags";
+import {
+  applyTags,
+  keepSkippedTags,
+  TAG_SOURCES,
+  TAG_STAGING,
+  tagsStoredAsOtherKind,
+  type TagCounts,
+} from "@/db/tags";
 import { fetchBulkListing } from "./api";
 import type { ScryfallClient } from "./client";
 import { readTags, TAG_FILES, TAG_KINDS, TagTally, withDownloadedFile, type TagKind } from "./tags";
@@ -59,6 +66,12 @@ export async function importTagFile(options: TagImportOptions): Promise<TagImpor
         TAG_STAGING.tags,
         toRows(readTags(kind, path, tally), (tag) => [tag.id, JSON.stringify(tag)]),
       );
+      for (const other of await tagsStoredAsOtherKind(db, kind)) {
+        tally.skipRead(
+          other.id,
+          `tag ID stored as ${other.kind === "art" ? "an" : "a"} ${other.kind} tag`,
+        );
+      }
       await keepSkippedTags(db, kind, tally.oddRecords);
       return applyTags(db, {
         kind,

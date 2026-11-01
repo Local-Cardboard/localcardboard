@@ -30,7 +30,7 @@ export const TAG_FILES = {
 
 // One tag as we read it. Taggings' weights and annotations are read past and not
 // kept (decision 72).
-export interface ScryfallTag {
+export interface TagRead {
   id: string;
   kind: TagKind;
   slug: string;
@@ -71,7 +71,7 @@ function tagLineShape(kind: TagKind) {
       aliases: z.array(z.string()).nullish(),
       taggings: z.array(kind === "function" ? functionTagging : artTagging),
     })
-    .transform((line): ScryfallTag => ({
+    .transform((line): TagRead => ({
       id: line.id,
       kind,
       slug: line.slug,
@@ -86,7 +86,7 @@ function tagLineShape(kind: TagKind) {
 
 const tagLineShapes = { function: tagLineShape("function"), art: tagLineShape("art") };
 
-export type TagLineResult = { tag: ScryfallTag } | { odd: Omit<OddRecord, "file"> };
+export type TagLineResult = { tag: TagRead } | { odd: Omit<OddRecord, "file"> };
 
 // One line of a tag file: one tag, with its taggings, through the shape check. A
 // line that fails it is an odd record (decision 39), carrying the tag's ID when it
@@ -110,11 +110,54 @@ export function processTagLine(kind: TagKind, line: string, lineNumber: number):
   };
 }
 
+// What a run read from one tag file. Its tags and taggings are those the run applies:
+// a tag skipped as an odd record after it was read isn't counted.
 export class TagTally {
   lines = 0;
   tags = 0;
   taggings = 0;
   oddRecords: OddRecord[] = [];
+  // Each tag ID read, with where and how many taggings: a few thousand IDs.
+  private readonly read = new Map<
+    string,
+    { file: string; line: number; taggings: number; skipped: boolean }
+  >();
+
+  // Counts a tag read from a line.
+  count(tag: TagRead, file: string, line: number): void {
+    this.read.set(tag.id, { file, line, taggings: tag.taggings.length, skipped: false });
+    this.tags += 1;
+    this.taggings += tag.taggings.length;
+  }
+
+  // The line a tag ID was first read on.
+  lineOf(id: string): number | undefined {
+    return this.read.get(id)?.line;
+  }
+
+  // Whether any line held a tag, skipped or not.
+  get anyRead(): boolean {
+    return this.read.size > 0;
+  }
+
+  // Lists an odd record; more than 10 fail the run (decision 39). A tag already read
+  // under its ID is skipped with it, so it no longer counts as read.
+  skip(odd: OddRecord): void {
+    this.oddRecords.push(odd);
+    checkOddLimit(this.oddRecords);
+    const read = odd.id === undefined ? undefined : this.read.get(odd.id);
+    if (!read || read.skipped) return;
+    read.skipped = true;
+    this.tags -= 1;
+    this.taggings -= read.taggings;
+  }
+
+  // Skips a tag already read, as an odd record on the line it was read from.
+  skipRead(id: string, problem: string): void {
+    const read = this.read.get(id);
+    if (!read) throw new Error(`tag ${id} wasn't read`);
+    this.skip({ file: read.file, line: read.line, id, problem });
+  }
 
   summary() {
     return {
@@ -131,19 +174,15 @@ export class TagTally {
 // that isn't one tag per line, or holds no tags, has changed format and fails the
 // run. A line failing the shape check is an odd record, skipped and listed; more than
 // 10 fail the run (decisions 39, 72). So is a second line with a tag ID already read:
-// it isn't known which line is right, so the run keeps that tag as stored.
+// it isn't known which line is right, so the run keeps that tag as stored, and the
+// tally stops counting the first line.
 export async function* readTags(
   kind: TagKind,
   path: string,
   tally: TagTally,
-): AsyncGenerator<ScryfallTag> {
+): AsyncGenerator<TagRead> {
   const file = fileName(path);
-  // The line each tag ID was read on: a few thousand IDs.
-  const seen = new Map<string, number>();
-  const odd = (record: Omit<OddRecord, "file">) => {
-    tally.oddRecords.push({ file, ...record });
-    checkOddLimit(tally.oddRecords);
-  };
+  const odd = (record: Omit<OddRecord, "file">) => tally.skip({ file, ...record });
   const lines = createInterface({
     input: createReadStream(path).pipe(createGunzip()),
     crlfDelay: Infinity,
@@ -163,17 +202,15 @@ export async function* readTags(
       odd(result.odd);
       continue;
     }
-    const first = seen.get(result.tag.id);
+    const first = tally.lineOf(result.tag.id);
     if (first !== undefined) {
       odd({ line: tally.lines, id: result.tag.id, problem: `tag ID also on line ${first}` });
       continue;
     }
-    seen.set(result.tag.id, tally.lines);
-    tally.tags += 1;
-    tally.taggings += result.tag.taggings.length;
+    tally.count(result.tag, file, tally.lines);
     yield result.tag;
   }
-  if (tally.tags === 0) {
+  if (!tally.anyRead) {
     throw new Error(`${file} holds no tags, so Scryfall may have changed the format`);
   }
 }
