@@ -1,7 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { logRun, newestLoadedFileDate } from "@/db/import-run";
+import { logFailedRun, newestLoadedFileDate } from "@/db/import-run";
 import type { Db } from "@/db/query";
 import {
   applyStaged,
@@ -13,6 +11,7 @@ import {
   type ScryfallCounts,
 } from "@/db/scryfall";
 import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
+import { withDownloadFolder } from "@/lib/http-client";
 import { fetchBulkListing, fetchSets, fetchSymbols, fetchTypeCatalogs, typeCounts } from "./api";
 import type { ScryfallClient } from "./client";
 import { PrintingTally, readPrintings, type ReadingCounts } from "./printings";
@@ -41,7 +40,6 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
   const startedAt = new Date();
   const tally = new PrintingTally();
   let file: { uri: string; updatedAt: Date } | undefined;
-  let workDir: string | undefined;
 
   try {
     const listing = await fetchBulkListing(client, "default_cards");
@@ -58,15 +56,16 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     await stageSets(db, sets);
     await stageSymbols(db, symbols);
     if (loadPrintings) {
-      // Download first, so the database never waits on a slow or broken download.
-      workDir = await mkdtemp(join(tmpdir(), "localcardboard-scryfall-"));
-      const path = join(workDir, "default-cards.jsonl.gz");
-      await client.download(file.uri, path, { bytes: listing.compressed_size });
-      await options.stageRows(
-        db,
-        SCRYFALL_STAGING.printings,
-        toRows(readPrintings(path, tally), (printing) => [printing.id, printing.json]),
-      );
+      const uri = file.uri;
+      await withDownloadFolder("scryfall", async (folder) => {
+        const path = join(folder, "default-cards.jsonl.gz");
+        await client.download(uri, path, { bytes: listing.compressed_size });
+        await options.stageRows(
+          db,
+          SCRYFALL_STAGING.printings,
+          toRows(readPrintings(path, tally), (printing) => [printing.id, printing.json]),
+        );
+      });
       await keepSkippedPrintings(db, tally.oddRecords);
     }
 
@@ -84,18 +83,20 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     });
     return { status: loadPrintings ? "succeeded" : "unchanged", fileUri: file.uri, counts };
   } catch (error) {
-    await logRun(db, {
-      source: SCRYFALL_SOURCE,
-      status: "failed",
-      startedAt,
-      fileUri: file?.uri,
-      fileUpdatedAt: file?.updatedAt,
-      counts: tally.lines > 0 ? tally.summary() : {},
-      error: error instanceof Error ? error.message : String(error),
-    });
+    const counts = tally.lines > 0 ? tally.summary() : {};
+    await logFailedRun(
+      db,
+      {
+        source: SCRYFALL_SOURCE,
+        startedAt,
+        fileUri: file?.uri,
+        fileUpdatedAt: file?.updatedAt,
+        counts,
+      },
+      error,
+    );
     throw error;
   } finally {
-    if (workDir) await rm(workDir, { recursive: true, force: true });
     await dropStaging(db, SCRYFALL_STAGING).catch(() => {});
   }
 }
@@ -119,15 +120,12 @@ export async function checkScryfall(client: ScryfallClient): Promise<CheckReport
   const sets = await fetchSets(client);
   const symbols = await fetchSymbols(client);
   const typeCatalogs = await fetchTypeCatalogs(client);
-  const workDir = await mkdtemp(join(tmpdir(), "localcardboard-scryfall-"));
   const tally = new PrintingTally();
-  try {
-    const path = join(workDir, "default-cards.jsonl.gz");
+  await withDownloadFolder("scryfall", async (folder) => {
+    const path = join(folder, "default-cards.jsonl.gz");
     await client.download(listing.jsonl_download_uri, path, { bytes: listing.compressed_size });
     for await (const printing of readPrintings(path, tally)) void printing;
-  } finally {
-    await rm(workDir, { recursive: true, force: true });
-  }
+  });
   const listed = new Set(sets.map((set) => set.code));
   return {
     fileUri: listing.jsonl_download_uri,

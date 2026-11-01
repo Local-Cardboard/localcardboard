@@ -29,7 +29,8 @@ import { copyRows } from "@/db/staging";
 import { describeOdd } from "@/lib/odd-records";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
-import { checkTags, TAG_FILES, TAG_KINDS, type TagKind } from "@/lib/scryfall/tags";
+import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
+import { checkTags, TAG_FILES } from "@/lib/scryfall/tags";
 import { runImportCommand } from "./command";
 
 const client = createScryfallClient();

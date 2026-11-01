@@ -160,11 +160,11 @@ const illustrationIdsInOrder = [
   "data",
   ...Array.from({ length: MOST_FACES }, (_, face) => `data->'card_faces'->${face}`),
 ].map((object) => `(${object}->>'illustration_id')::uuid`);
-const firstAppearances = illustrationIdsInOrder.map((id, n) =>
-  n === 0
-    ? id
-    : `CASE WHEN array_position(ARRAY[${illustrationIdsInOrder.slice(0, n).join(", ")}], ${id}) IS NULL THEN ${id} END`,
-);
+const firstAppearances = illustrationIdsInOrder.map((id, n) => {
+  if (n === 0) return id;
+  const before = illustrationIdsInOrder.slice(0, n).join(", ");
+  return `CASE WHEN array_position(ARRAY[${before}], ${id}) IS NULL THEN ${id} END`;
+});
 const illustrationIds = sql.raw(`array_remove(ARRAY[${firstAppearances.join(", ")}], NULL)`);
 
 // A list of colour letters as bits (src/lib/search/colours.ts), so search can compare

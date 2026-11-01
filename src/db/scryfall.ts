@@ -3,7 +3,7 @@ import type { OddRecord } from "@/lib/odd-records";
 import type { TypeCatalogs } from "@/lib/scryfall/api";
 import type { ReadingCounts } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
-import { BrakeError } from "./import-run";
+import { BrakeError, brakeMessage } from "./import-run";
 import { count, countChanged, type Db } from "./query";
 import { cardKeyword, cardPrinting, cardType, importRun } from "./schema";
 import { insertRows, type StagingTable } from "./staging";
@@ -158,13 +158,9 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
     const merge = async (spec: TableSpec) => {
       const counts = await mergeTable(tx, spec);
       if (tooManyMissing(counts.markedMissing, counts.present)) {
-        const share = ((counts.markedMissing / counts.present) * 100).toFixed(1);
         if (!options.allowMissing) {
-          throw new BrakeError(
-            `safety brake: ${counts.markedMissing} of ${counts.present} ${spec.label} (${share}%) ` +
-              `would be marked missing, so nothing was changed. If Scryfall really removed them, ` +
-              `rerun with --allow-missing.`,
-          );
+          const share = { part: counts.markedMissing, stored: counts.present, what: spec.label };
+          throw new BrakeError(brakeMessage([share], "marked missing"));
         }
         brakeOverridden.push({
           table: spec.target,

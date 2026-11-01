@@ -5,11 +5,12 @@ import { gzipSync } from "node:zlib";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { importRun, tag, tagging } from "@/db/schema";
-import { TAG_SOURCES, tooManyRemoved } from "@/db/tags";
+import { tooManyRemoved } from "@/db/tags";
 import { userAgent } from "@/lib/http-client";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importTagFile, importTagFiles, type TagImportOptions } from "@/lib/scryfall/tag-import";
-import { checkTags, readTags, TagTally, type TagRead, type TagKind } from "@/lib/scryfall/tags";
+import type { TagKind } from "@/lib/scryfall/shapes";
+import { checkTags, readTags, TAG_FILES, TagTally, type TagRead } from "@/lib/scryfall/tags";
 import { openTestDatabase, resetTags, testStager, type TestDatabase } from "./db";
 import {
   ART_TAGGINGS,
@@ -381,7 +382,7 @@ describe("importTagFile (a plain run of the function tag file)", () => {
     database.db
       .select()
       .from(importRun)
-      .where(eq(importRun.source, TAG_SOURCES.function))
+      .where(eq(importRun.source, TAG_FILES.function.source))
       .orderBy(asc(importRun.id));
 
   it("stores every function tag and every tagging, though we hold none of their cards, and logs the run with its counts", async () => {
@@ -1116,7 +1117,7 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
       await database.db
         .select({ status: importRun.status })
         .from(importRun)
-        .where(eq(importRun.source, TAG_SOURCES[kind]))
+        .where(eq(importRun.source, TAG_FILES[kind].source))
         .orderBy(asc(importRun.id))
     ).map((run) => run.status);
   // How many tags and taggings of each kind are stored.

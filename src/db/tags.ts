@@ -1,16 +1,10 @@
 import { sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
-import type { TagKind, TagTally } from "@/lib/scryfall/tags";
-import { BrakeError, logRun } from "./import-run";
+import type { TagKind } from "@/lib/scryfall/shapes";
+import { TAG_FILES, type TagTally } from "@/lib/scryfall/tags";
+import { BrakeError, brakeMessage, logRun } from "./import-run";
 import { count, countChanged, rows, type Db } from "./query";
 import type { StagingTable } from "./staging";
-
-// Each tag file has its own run log, so it is skipped, braked and failed on its own
-// (decision 72).
-export const TAG_SOURCES = {
-  function: "scryfall-function-tags",
-  art: "scryfall-art-tags",
-} as const satisfies Record<TagKind, string>;
 
 // Each tag as we read it (a TagRead), its taggings included: a few thousand rows,
 // the longest about 1 MB.
@@ -21,12 +15,6 @@ export const TAG_STAGING = {
     primaryKey: "id",
   },
 } as const satisfies Record<string, StagingTable>;
-
-// The column a tagging of each kind fills.
-const TAGGED_COLUMN = { function: "oracle_id", art: "illustration_id" } as const satisfies Record<
-  TagKind,
-  string
->;
 
 // The staged tags whose IDs are stored as the other kind. A tag ID belongs to one file,
 // so applying one would mix the kinds: the run skips it as an odd record (decision 39),
@@ -56,7 +44,7 @@ export async function keepSkippedTags(
   const ids = [...new Set(oddRecords.flatMap((odd) => (odd.id ? [odd.id] : [])))];
   if (ids.length === 0) return;
   const staging = sql.identifier(TAG_STAGING.tags.name);
-  const tagged = sql.identifier(TAGGED_COLUMN[kind]);
+  const taggedColumn = sql.identifier(TAG_FILES[kind].taggedColumn);
   const skipped = sql.join(
     ids.map((id) => sql`${id}`),
     sql`, `,
@@ -69,8 +57,8 @@ export async function keepSkippedTags(
              'id', t.id, 'kind', t.kind, 'slug', t.slug, 'label', t.label,
              'aliases', to_jsonb(t.aliases), 'description', t.description,
              'parentIds', to_jsonb(t.parent_ids), 'childIds', to_jsonb(t.child_ids),
-             'taggings', COALESCE((SELECT jsonb_agg(g.${tagged}) FROM tagging g
-                                   WHERE g.tag_id = t.id AND g.${tagged} IS NOT NULL),
+             'taggings', COALESCE((SELECT jsonb_agg(g.${taggedColumn}) FROM tagging g
+                                   WHERE g.tag_id = t.id AND g.${taggedColumn} IS NOT NULL),
                                   '[]'::jsonb))
     FROM tag t
     WHERE t.kind = ${kind} AND t.id IN (${skipped})`);
@@ -121,7 +109,7 @@ export interface ApplyTagsOptions {
 export async function applyTags(db: Db, options: ApplyTagsOptions): Promise<TagCounts> {
   const { kind } = options;
   const staging = sql.identifier(TAG_STAGING.tags.name);
-  const tagged = sql.identifier(TAGGED_COLUMN[kind]);
+  const taggedColumn = sql.identifier(TAG_FILES[kind].taggedColumn);
   return db.transaction(async (tx) => {
     // The staged tags as the tag table holds them, lists sorted.
     const aliases = sql`ARRAY(SELECT a FROM jsonb_array_elements_text(s.data->'aliases') a
@@ -148,7 +136,7 @@ export async function applyTags(db: Db, options: ApplyTagsOptions): Promise<TagC
     const tagsStored = await count(tx, sql`SELECT count(*) AS n FROM tag WHERE kind = ${kind}`);
     const taggingsStored = await count(
       tx,
-      sql`SELECT count(*) AS n FROM tagging WHERE ${tagged} IS NOT NULL`,
+      sql`SELECT count(*) AS n FROM tagging WHERE ${taggedColumn} IS NOT NULL`,
     );
 
     // Tags and taggings no longer in the file are deleted, not marked missing as
@@ -157,9 +145,9 @@ export async function applyTags(db: Db, options: ApplyTagsOptions): Promise<TagC
     const taggingsRemoved = await countChanged(
       tx,
       sql`DELETE FROM tagging t
-          WHERE t.${tagged} IS NOT NULL
+          WHERE t.${taggedColumn} IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM scryfall_tagging_staged s
-                            WHERE s.tag_id = t.tag_id AND s.tagged = t.${tagged})
+                            WHERE s.tag_id = t.tag_id AND s.tagged = t.${taggedColumn})
           RETURNING 1`,
     );
     const tagsRemoved = await countChanged(
@@ -179,15 +167,12 @@ export async function applyTags(db: Db, options: ApplyTagsOptions): Promise<TagC
     ];
     const tripped = removals.filter((removal) => tooManyRemoved(removal.removed, removal.stored));
     if (tripped.length > 0 && !options.allowMissing) {
-      const each = tripped.map((removal) => {
-        const share = ((removal.removed / removal.stored) * 100).toFixed(1);
-        return `${removal.removed} of ${removal.stored} ${kind} ${removal.table}s (${share}%)`;
-      });
-      throw new BrakeError(
-        `safety brake: ${each.join(" and ")} would be removed, so nothing was changed. ` +
-          `If Scryfall really removed them, rerun with --allow-missing.`,
-        { tagsRemoved, taggingsRemoved },
-      );
+      const shares = tripped.map(({ removed, stored, table }) => ({
+        part: removed,
+        stored,
+        what: `${kind} ${table}s`,
+      }));
+      throw new BrakeError(brakeMessage(shares, "removed"), { tagsRemoved, taggingsRemoved });
     }
 
     const fields = sql`(t.slug, t.label, t.aliases, t.description, t.parent_ids, t.child_ids)`;
@@ -211,9 +196,9 @@ export async function applyTags(db: Db, options: ApplyTagsOptions): Promise<TagC
     );
     const taggingsAdded = await countChanged(
       tx,
-      sql`INSERT INTO tagging (tag_id, ${tagged})
+      sql`INSERT INTO tagging (tag_id, ${taggedColumn})
           SELECT s.tag_id, s.tagged FROM scryfall_tagging_staged s
-          ON CONFLICT (tag_id, ${tagged}) WHERE ${tagged} IS NOT NULL DO NOTHING
+          ON CONFLICT (tag_id, ${taggedColumn}) WHERE ${taggedColumn} IS NOT NULL DO NOTHING
           RETURNING 1`,
     );
 
@@ -227,7 +212,7 @@ export async function applyTags(db: Db, options: ApplyTagsOptions): Promise<TagC
       ...(tripped.length > 0 ? { brakeOverridden: tripped } : {}),
     };
     await logRun(tx, {
-      source: TAG_SOURCES[kind],
+      source: TAG_FILES[kind].source,
       status: "succeeded",
       startedAt: options.run.startedAt,
       fileUri: options.run.fileUri,

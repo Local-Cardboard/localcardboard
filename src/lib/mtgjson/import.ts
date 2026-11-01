@@ -1,7 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrakeError, lastSucceededCount, logRun, newestLoadedFileDate } from "@/db/import-run";
+import {
+  BrakeError,
+  lastSucceededCount,
+  logFailedRun,
+  logRun,
+  newestLoadedFileDate,
+} from "@/db/import-run";
 import {
   applyPrices,
   MTGJSON_SOURCE,
@@ -12,7 +16,7 @@ import {
 } from "@/db/prices";
 import type { Db } from "@/db/query";
 import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
-import type { HttpClient } from "@/lib/http-client";
+import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
 import { MtgjsonTally, readIdentifiers, readPrices } from "./csv";
 import { downloadChecked, fetchMeta, FILES, type MtgjsonMeta } from "./files";
 
@@ -46,7 +50,6 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
   const startedAt = new Date();
   const tally = new MtgjsonTally();
   let meta: MtgjsonMeta | undefined;
-  let workDir: string | undefined;
 
   try {
     meta = await fetchMeta(client);
@@ -64,28 +67,23 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
       return { status: "unchanged", date: meta.date, counts };
     }
 
-    // Download first, so the database never waits on a slow or broken download.
-    workDir = await mkdtemp(join(tmpdir(), "localcardboard-mtgjson-"));
-    const paths = await download(client, workDir);
-
-    await createStaging(db, PRICE_STAGING);
-    for (const path of [paths.cardIdentifiers, paths.tokenIdentifiers]) {
+    const date = meta.date;
+    await withDownloadFolder("mtgjson", async (folder) => {
+      const paths = await download(client, folder);
+      await createStaging(db, PRICE_STAGING);
+      for (const path of [paths.cardIdentifiers, paths.tokenIdentifiers]) {
+        await options.stageRows(
+          db,
+          PRICE_STAGING.identifiers,
+          toRows(readIdentifiers(path, tally), (id) => [id.uuid, id.scryfallId]),
+        );
+      }
       await options.stageRows(
         db,
-        PRICE_STAGING.identifiers,
-        toRows(readIdentifiers(path, tally), (id) => [id.uuid, id.scryfallId]),
+        PRICE_STAGING.prices,
+        toRows(readPrices(paths.prices, date, tally), (p) => [p.line, p.uuid, p.finish, p.price]),
       );
-    }
-    await options.stageRows(
-      db,
-      PRICE_STAGING.prices,
-      toRows(readPrices(paths.prices, meta.date, tally), (p) => [
-        p.line,
-        p.uuid,
-        p.finish,
-        p.price,
-      ]),
-    );
+    });
     if (tally.tcgplayerRows === 0) {
       throw new Error("MTGJSON's price file has no TCGplayer prices, so nothing was changed");
     }
@@ -110,21 +108,22 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
     });
     return { status: "succeeded", date: meta.date, counts };
   } catch (error) {
-    await logRun(db, {
-      source: MTGJSON_SOURCE,
-      status: "failed",
-      startedAt,
-      fileUri: FILES.prices,
-      fileUpdatedAt: meta ? mtgjsonDate(meta.date) : undefined,
-      counts: {
-        ...(tally.priceRows + tally.identifierRows > 0 ? tally.summary() : {}),
-        ...(meta ? { mtgjsonVersion: meta.version } : {}),
+    await logFailedRun(
+      db,
+      {
+        source: MTGJSON_SOURCE,
+        startedAt,
+        fileUri: FILES.prices,
+        fileUpdatedAt: meta ? mtgjsonDate(meta.date) : undefined,
+        counts: {
+          ...(tally.priceRows + tally.identifierRows > 0 ? tally.summary() : {}),
+          ...(meta ? { mtgjsonVersion: meta.version } : {}),
+        },
       },
-      error: error instanceof Error ? error.message : String(error),
-    });
+      error,
+    );
     throw error;
   } finally {
-    if (workDir) await rm(workDir, { recursive: true, force: true });
     await dropStaging(db, PRICE_STAGING).catch(() => {});
   }
 }
@@ -148,11 +147,11 @@ async function applyBrake(
   return { tcgplayerRows, before };
 }
 
-async function download(client: HttpClient, workDir: string) {
+async function download(client: HttpClient, folder: string) {
   const paths = {
-    prices: join(workDir, "cardPrices.csv.gz"),
-    cardIdentifiers: join(workDir, "cardIdentifiers.csv.gz"),
-    tokenIdentifiers: join(workDir, "tokenIdentifiers.csv.gz"),
+    prices: join(folder, "cardPrices.csv.gz"),
+    cardIdentifiers: join(folder, "cardIdentifiers.csv.gz"),
+    tokenIdentifiers: join(folder, "tokenIdentifiers.csv.gz"),
   };
   for (const key of ["cardIdentifiers", "tokenIdentifiers", "prices"] as const) {
     await downloadChecked(client, FILES[key], paths[key]);
@@ -171,16 +170,13 @@ export interface PriceCheckReport extends ReturnType<MtgjsonTally["summary"]> {
 export async function checkPrices(client: HttpClient): Promise<PriceCheckReport> {
   const meta = await fetchMeta(client);
   const tally = new MtgjsonTally();
-  const workDir = await mkdtemp(join(tmpdir(), "localcardboard-mtgjson-"));
-  try {
-    const paths = await download(client, workDir);
+  await withDownloadFolder("mtgjson", async (folder) => {
+    const paths = await download(client, folder);
     for (const path of [paths.cardIdentifiers, paths.tokenIdentifiers]) {
       for await (const id of readIdentifiers(path, tally)) void id;
     }
     for await (const price of readPrices(paths.prices, meta.date, tally)) void price;
-  } finally {
-    await rm(workDir, { recursive: true, force: true });
-  }
+  });
   return {
     date: meta.date,
     version: meta.version,

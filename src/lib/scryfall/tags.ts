@@ -1,10 +1,9 @@
 import { createReadStream } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
 import { z } from "zod";
+import { withDownloadFolder } from "@/lib/http-client";
 import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
 import { describeProblem } from "@/lib/parse";
 import { fetchBulkListing } from "./api";
@@ -17,16 +16,6 @@ import {
   type BulkListing,
   type TagKind,
 } from "./shapes";
-
-export { TAG_KINDS, type TagKind } from "./shapes";
-
-// Scryfall's two tag files, by the kind of tag each holds: its Oracle Tags file holds
-// function tags, tagging oracle IDs; its Art Tags file holds art tags, tagging
-// illustration IDs (research note §1, §3).
-export const TAG_FILES = {
-  function: { bulkType: "oracle_tags", name: "Oracle Tags" },
-  art: { bulkType: "art_tags", name: "Art Tags" },
-} as const satisfies Record<TagKind, { bulkType: BulkFileType; name: string }>;
 
 // One tag as we read it. Taggings' weights and annotations are read past and not
 // kept (decision 72).
@@ -57,19 +46,61 @@ const artTagging = z
   .looseObject({ illustration_id: scryfallId, oracle_id: otherKind })
   .transform((tagging) => tagging.illustration_id);
 
+interface TagFile {
+  // Its type in Scryfall's bulk-data list, and its name there.
+  bulkType: BulkFileType;
+  name: string;
+  // The `type` each of its tag lines carries.
+  lineType: string;
+  // One of its taggings, read as the ID it tags.
+  tagging: z.ZodType<string>;
+  // Its run log's source: each file has its own, so it is skipped, braked and failed
+  // on its own (decision 72).
+  source: string;
+  // The tagging column its taggings fill.
+  taggedColumn: "oracle_id" | "illustration_id";
+  // How a message names one tag of this kind.
+  oneTag: string;
+}
+
+// What differs between Scryfall's two tag files, by the kind of tag each holds: its
+// Oracle Tags file holds function tags, tagging oracle IDs; its Art Tags file holds art
+// tags, tagging illustration IDs (research note §1, §3).
+export const TAG_FILES = {
+  function: {
+    bulkType: "oracle_tags",
+    name: "Oracle Tags",
+    lineType: "oracle",
+    tagging: functionTagging,
+    source: "scryfall-function-tags",
+    taggedColumn: "oracle_id",
+    oneTag: "a function tag",
+  },
+  art: {
+    bulkType: "art_tags",
+    name: "Art Tags",
+    lineType: "illustration",
+    tagging: artTagging,
+    source: "scryfall-art-tags",
+    taggedColumn: "illustration_id",
+    oneTag: "an art tag",
+  },
+} as const satisfies Record<TagKind, TagFile>;
+
 function tagLineShape(kind: TagKind) {
+  const file = TAG_FILES[kind];
   return z
     .looseObject({
       object: z.literal("tag"),
       id: scryfallId,
       slug: z.string().min(1),
       label: z.string().min(1),
-      type: z.literal(kind === "function" ? "oracle" : "illustration"),
+      type: z.literal(file.lineType),
       description: z.string().nullish(),
       parent_ids: idList,
       child_ids: idList,
       aliases: z.array(z.string()).nullish(),
-      taggings: z.array(kind === "function" ? functionTagging : artTagging),
+      taggings: z.array(file.tagging),
     })
     .transform((line): TagRead => ({
       id: line.id,
@@ -233,7 +264,7 @@ export async function checkTags(client: ScryfallClient): Promise<TagCheckReport>
   for (const kind of TAG_KINDS) {
     const listing = await fetchBulkListing(client, TAG_FILES[kind].bulkType);
     const tally = new TagTally();
-    await withDownloadedFile(client, listing, async (path) => {
+    await downloadTagFile(client, listing, async (path) => {
       for await (const tag of readTags(kind, path, tally)) void tag;
     });
     files[kind] = {
@@ -252,20 +283,16 @@ export async function checkTags(client: ScryfallClient): Promise<TagCheckReport>
   };
 }
 
-// Downloads a listed tag file to a folder of its own, under its own name, hands its
-// path to `read`, then removes it. Downloading first means a slow or broken download
-// never holds the database.
-export async function withDownloadedFile<T>(
+// Downloads a listed tag file under its own name and hands its path to `read`; the
+// file is removed after.
+export function downloadTagFile<T>(
   client: ScryfallClient,
   listing: BulkListing,
   read: (path: string) => Promise<T>,
 ): Promise<T> {
-  const workDir = await mkdtemp(join(tmpdir(), "localcardboard-tags-"));
-  try {
-    const path = join(workDir, basename(new URL(listing.jsonl_download_uri).pathname));
+  return withDownloadFolder("tags", async (folder) => {
+    const path = join(folder, basename(new URL(listing.jsonl_download_uri).pathname));
     await client.download(listing.jsonl_download_uri, path, { bytes: listing.compressed_size });
-    return await read(path);
-  } finally {
-    await rm(workDir, { recursive: true, force: true });
-  }
+    return read(path);
+  });
 }

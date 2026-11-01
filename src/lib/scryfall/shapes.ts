@@ -4,11 +4,10 @@ import { z } from "zod";
 // untouched and are stored as they are, so Scryfall adding a field changes nothing.
 
 // Scryfall's IDs are UUIDs; guid() checks the shape without RFC version rules.
-const id = z.guid();
-export const scryfallId = id;
+export const scryfallId = z.guid();
 
 export function isScryfallId(value: unknown): value is string {
-  return id.safeParse(value).success;
+  return scryfallId.safeParse(value).success;
 }
 
 // TCGplayer's product and group IDs, which must fit their integer columns.
@@ -100,8 +99,8 @@ export const catalogShape = z
 
 export const printingShape = z
   .looseObject({
-    id,
-    oracle_id: id.nullish(),
+    id: scryfallId,
+    oracle_id: scryfallId.nullish(),
     layout: z.string().min(1),
     name: z.string().min(1),
     set: z.string().min(1),
@@ -118,7 +117,7 @@ export const printingShape = z
     games: z.array(z.string()),
     // The artist lookup columns fold the artist as text and count the artist IDs.
     artist: z.string().nullish(),
-    artist_ids: z.array(id).nullish(),
+    artist_ids: z.array(scryfallId).nullish(),
     // The watermark, border and stamp lookup columns read these as text; every
     // printing has a border colour.
     watermark: z.string().nullish(),
@@ -131,7 +130,9 @@ export const printingShape = z
     // The meld role column reads the component of the printing's own entry in its
     // related cards, found by its name. The flag columns read true or false, and the
     // promo types column keeps the list of names.
-    all_parts: z.array(z.looseObject({ id, name: z.string(), component: z.string() })).nullish(),
+    all_parts: z
+      .array(z.looseObject({ id: scryfallId, name: z.string(), component: z.string() }))
+      .nullish(),
     game_changer: z.boolean().nullish(),
     reserved: z.boolean().nullish(),
     booster: z.boolean().nullish(),
@@ -154,11 +155,11 @@ export const printingShape = z
     cardmarket_id: z.int().nullish(),
     resource_id: z.string().nullish(),
     // And the illustration IDs column, which reads it and each face's as a UUID (#116).
-    illustration_id: id.nullish(),
+    illustration_id: scryfallId.nullish(),
     flavor_name: z.string().nullish(),
     printed_name: z.string().nullish(),
     printed_text: z.string().nullish(),
-    card_back_id: id.nullish(),
+    card_back_id: scryfallId.nullish(),
     attraction_lights: z.array(z.int()).nullish(),
     digital: z.boolean(),
     tcgplayer_id: tcgplayerId,
@@ -190,7 +191,7 @@ export const printingShape = z
           name: z.string().min(1),
           // The face layouts column lists it, which only a reversible printing's faces have.
           layout: z.string().min(1).optional(),
-          oracle_id: id.nullish(),
+          oracle_id: scryfallId.nullish(),
           colors: colours.nullish(),
           cmc: z.number().nullish(),
           mana_cost: faceManaCost.nullish(),
@@ -201,7 +202,7 @@ export const printingShape = z
           watermark: z.string().nullish(),
           // And the present-fields column, for those Scryfall puts on a face.
           color_indicator: colours.nullish(),
-          illustration_id: id.nullish(),
+          illustration_id: scryfallId.nullish(),
           artist: z.string().nullish(),
           flavor_name: z.string().nullish(),
           printed_name: z.string().nullish(),
@@ -285,7 +286,7 @@ export const printingShape = z
   );
 
 export const setShape = z.looseObject({
-  id,
+  id: scryfallId,
   code: z.string().min(1),
   name: z.string().min(1),
   set_type: z.string().min(1),

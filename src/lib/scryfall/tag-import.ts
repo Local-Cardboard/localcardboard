@@ -1,17 +1,23 @@
-import { BrakeError, logRun, newestLoadedFileDate } from "@/db/import-run";
+import {
+  BrakeError,
+  errorMessage,
+  logFailedRun,
+  logRun,
+  newestLoadedFileDate,
+} from "@/db/import-run";
 import type { Db } from "@/db/query";
 import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
 import {
   applyTags,
   keepSkippedTags,
-  TAG_SOURCES,
   TAG_STAGING,
   tagsStoredAsOtherKind,
   type TagCounts,
 } from "@/db/tags";
 import { fetchBulkListing } from "./api";
 import type { ScryfallClient } from "./client";
-import { readTags, TAG_FILES, TAG_KINDS, TagTally, withDownloadedFile, type TagKind } from "./tags";
+import { TAG_KINDS, type TagKind } from "./shapes";
+import { downloadTagFile, readTags, TAG_FILES, TagTally } from "./tags";
 
 export interface TagImportOptions {
   // Which file: function tags (Oracle Tags) or art tags (Art Tags).
@@ -37,6 +43,7 @@ export type TagImportResult =
 // the error is thrown on (decision 34).
 export async function importTagFile(options: TagImportOptions): Promise<TagImportResult> {
   const { kind, db, client } = options;
+  const { source } = TAG_FILES[kind];
   const startedAt = new Date();
   const tally = new TagTally();
   let file: { uri: string; updatedAt: Date } | undefined;
@@ -46,10 +53,10 @@ export async function importTagFile(options: TagImportOptions): Promise<TagImpor
     const current = { uri: listing.jsonl_download_uri, updatedAt: new Date(listing.updated_at) };
     file = current;
 
-    const newest = await newestLoadedFileDate(db, TAG_SOURCES[kind]);
+    const newest = await newestLoadedFileDate(db, source);
     if (!options.force && newest && current.updatedAt.getTime() <= newest.getTime()) {
       await logRun(db, {
-        source: TAG_SOURCES[kind],
+        source,
         status: "unchanged",
         startedAt,
         fileUri: current.uri,
@@ -59,7 +66,7 @@ export async function importTagFile(options: TagImportOptions): Promise<TagImpor
       return { status: "unchanged", fileUri: current.uri };
     }
 
-    const counts = await withDownloadedFile(client, listing, async (path) => {
+    const counts = await downloadTagFile(client, listing, async (path) => {
       await createStaging(db, TAG_STAGING);
       await options.stageRows(
         db,
@@ -67,10 +74,7 @@ export async function importTagFile(options: TagImportOptions): Promise<TagImpor
         toRows(readTags(kind, path, tally), (tag) => [tag.id, JSON.stringify(tag)]),
       );
       for (const other of await tagsStoredAsOtherKind(db, kind)) {
-        tally.skipRead(
-          other.id,
-          `tag ID stored as ${other.kind === "art" ? "an" : "a"} ${other.kind} tag`,
-        );
+        tally.skipRead(other.id, `tag ID stored as ${TAG_FILES[other.kind].oneTag}`);
       }
       await keepSkippedTags(db, kind, tally.oddRecords);
       return applyTags(db, {
@@ -86,19 +90,16 @@ export async function importTagFile(options: TagImportOptions): Promise<TagImpor
     });
     return { status: "succeeded", fileUri: current.uri, counts };
   } catch (error) {
-    await logRun(db, {
-      source: TAG_SOURCES[kind],
-      status: "failed",
-      startedAt,
-      fileUri: file?.uri,
-      fileUpdatedAt: file?.updatedAt,
-      counts: {
-        ...(tally.lines > 0 ? tally.summary() : {}),
-        // A run the brake stopped logs the removals it would have made.
-        ...(error instanceof BrakeError ? error.counts : {}),
-      },
-      error: error instanceof Error ? error.message : String(error),
-    });
+    const counts = {
+      ...(tally.lines > 0 ? tally.summary() : {}),
+      // A run the brake stopped logs the removals it would have made.
+      ...(error instanceof BrakeError ? error.counts : {}),
+    };
+    await logFailedRun(
+      db,
+      { source, startedAt, fileUri: file?.uri, fileUpdatedAt: file?.updatedAt, counts },
+      error,
+    );
     throw error;
   } finally {
     await dropStaging(db, TAG_STAGING).catch(() => {});
@@ -118,10 +119,7 @@ export async function importTagFiles(
     try {
       outcomes[kind] = await importTagFile({ ...options, kind });
     } catch (error) {
-      outcomes[kind] = {
-        status: "failed",
-        error: error instanceof Error ? error.message : String(error),
-      };
+      outcomes[kind] = { status: "failed", error: errorMessage(error) };
     }
   }
   return outcomes as Record<TagKind, TagFileOutcome>;
