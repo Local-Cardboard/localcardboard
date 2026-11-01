@@ -36,8 +36,12 @@ const specialFinishes = SPECIAL_FINISH_PROMO_TYPES.map((promoType) => hasPromoTy
 const specialFinish = sql.join(specialFinishes, sql` OR `);
 const specialFoil = sql`${glossy} OR ${surgeFoil} OR ${galaxyFoil} OR ${fractureFoil}
   OR ${specialFinish}`;
+// Etched counts as a foil here: the only etched-only printings meeting every other
+// criterion are 3 default ones (Mox Opal, sld 1072) and 15 thick atypical ones (Nov 1).
+const FOIL_FINISHES = ["foil", "etched"];
+const foilFinishList = inList(FOIL_FINISHES);
 const traditionalFinish = sql`${cardPrinting.finishes} ? 'nonfoil'
-  OR (${cardPrinting.finishes} ? 'foil' AND NOT (${specialFoil}))`;
+  OR (${cardPrinting.finishes} ?| array[${foilFinishList}] AND NOT (${specialFoil}))`;
 
 // What Scryfall leaves out besides, measured: its is:default finds none of the
 // printings with an inverted frame, stamped, date-stamped, playtest, serialized or
