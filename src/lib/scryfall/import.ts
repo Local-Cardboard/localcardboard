@@ -13,8 +13,9 @@ import {
   type ScryfallCounts,
 } from "@/db/scryfall";
 import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
-import { fetchBulkListing, fetchSets, fetchSymbols } from "./api";
+import { fetchBulkListing, fetchSets, fetchSymbols, fetchTypeCatalogs, typeCounts } from "./api";
 import type { ScryfallClient } from "./client";
+
 import { PrintingTally, readPrintings, type ReadingCounts } from "./printings";
 
 export interface ImportOptions {
@@ -48,6 +49,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
     file = { uri: listing.jsonl_download_uri, updatedAt: new Date(listing.updated_at) };
     const sets = await fetchSets(client);
     const symbols = await fetchSymbols(client);
+    const typeCatalogs = await fetchTypeCatalogs(client);
 
     // Only a newer file is loaded: a stale listing of an older one is skipped.
     const newest = await newestLoadedFileDate(db, SCRYFALL_SOURCE);
@@ -73,6 +75,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
       loadPrintings,
       allowMissing: options.allowMissing ?? false,
       digitalKeywords: [...tally.digitalKeywords],
+      typeCatalogs,
       run: {
         startedAt,
         fileUri: file.uri,
@@ -104,6 +107,8 @@ export interface CheckReport extends ReadingCounts {
   compressedBytes: number;
   sets: number;
   symbols: number;
+  // How many types each type catalog holds.
+  types: Record<string, number>;
   // Set codes used by printings but missing from the set list.
   setsNotListed: string[];
   peakMemoryMb: number;
@@ -114,6 +119,7 @@ export async function checkScryfall(client: ScryfallClient): Promise<CheckReport
   const listing = await fetchBulkListing(client);
   const sets = await fetchSets(client);
   const symbols = await fetchSymbols(client);
+  const typeCatalogs = await fetchTypeCatalogs(client);
   const workDir = await mkdtemp(join(tmpdir(), "localcardboard-scryfall-"));
   const tally = new PrintingTally();
   try {
@@ -131,6 +137,7 @@ export async function checkScryfall(client: ScryfallClient): Promise<CheckReport
     ...tally.summary(),
     sets: sets.length,
     symbols: symbols.length,
+    types: typeCounts(typeCatalogs),
     setsNotListed: [...tally.setCodes].filter((code) => !listed.has(code)).sort(),
     // maxRSS is in kilobytes.
     peakMemoryMb: Math.round(process.resourceUsage().maxRSS / 1024),

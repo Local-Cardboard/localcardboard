@@ -2,6 +2,7 @@ import { asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardKeyword, cardPrinting, cardSet, cardSymbol, importRun } from "@/db/schema";
 import { tooManyMissing } from "@/db/scryfall";
+import { userAgent } from "@/lib/http-client";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall, type ImportOptions } from "@/lib/scryfall/import";
 import { openTestDatabase, resetScryfall, testStager, type TestDatabase } from "./db";
@@ -10,6 +11,7 @@ import {
   fixtureLines,
   fixtureSetList,
   fixtureSymbolList,
+  fixtureTypeCatalogs,
   ids,
   line,
   PAPER_PRINTINGS,
@@ -57,6 +59,22 @@ const missingCount = async (table: typeof cardPrinting | typeof cardSymbol) =>
 
 const keywords = async () =>
   (await database.db.select().from(cardKeyword)).map((row) => row.keyword).sort();
+
+// How many types t: knows from each of Scryfall's type catalogs, and one catalog's.
+const typeCounts = async () =>
+  Object.fromEntries(
+    (
+      await database.rows<{ catalog: string; types: number }>(
+        sql`SELECT catalog, count(*)::int AS types FROM card_type GROUP BY catalog`,
+      )
+    ).map((row) => [row.catalog, row.types]),
+  );
+const typesIn = async (catalog: string) =>
+  (
+    await database.rows<{ type: string }>(
+      sql`SELECT type FROM card_type WHERE catalog = ${catalog} ORDER BY type`,
+    )
+  ).map((row) => row.type);
 
 const nothing = { added: 0, changed: 0, markedMissing: 0, returned: 0 };
 
@@ -391,6 +409,86 @@ describe("importScryfall", () => {
     await run(fakeScryfall());
     await run(fakeScryfall());
     expect(await keywords()).toEqual(["Flash", "Flying", "Storm", "Transform", "Vigilance"]);
+  });
+
+  it("keeps Scryfall's type catalogs for t:, asked for as its other API requests are", async () => {
+    const fake = fakeScryfall();
+    const result = await run(fake);
+    // Counted from Scryfall's own answers (Nov 1, 2026): 561 types.
+    const expected = {
+      "card-types": 19,
+      supertypes: 7,
+      "artifact-types": 21,
+      "battle-types": 1,
+      "creature-types": 377,
+      "enchantment-types": 13,
+      "land-types": 18,
+      "planeswalker-types": 99,
+      "spell-types": 6,
+    };
+    expect(result.counts.types).toEqual(expected);
+    expect(await typeCounts()).toEqual(expected);
+    expect(await typesIn("battle-types")).toEqual(["Siege"]);
+    expect(await typesIn("artifact-types")).toContain("Communicator");
+
+    const catalogRequests = fake.requests.filter((request) =>
+      request.url.startsWith("https://api.scryfall.com/catalog/"),
+    );
+    expect(catalogRequests.map((request) => request.url).sort()).toEqual(
+      Object.keys(expected)
+        .map((name) => `https://api.scryfall.com/catalog/${name}`)
+        .sort(),
+    );
+    for (const request of catalogRequests) {
+      expect(request).toMatchObject({ userAgent, accept: "application/json" });
+    }
+  });
+
+  it("refreshes the type catalogs on every run, even when the card file hasn't changed", async () => {
+    const fake = fakeScryfall();
+    await run(fake);
+    const battleTypes = fixtureTypeCatalogs["battle-types"]!;
+    fake.state.catalogs = {
+      ...fixtureTypeCatalogs,
+      "battle-types": { ...battleTypes, total_values: 1, data: ["Skirmish"] },
+    };
+    const result = await run(fake);
+    expect(result.status).toBe("unchanged");
+    expect(result.counts.types?.["battle-types"]).toBe(1);
+    expect(await typesIn("battle-types")).toEqual(["Skirmish"]);
+  });
+
+  it.each([
+    [
+      "comes back empty",
+      { total_values: 0, data: [] },
+      /^Scryfall type catalog land-types: data: no types/,
+    ],
+    ["holds something other than a type", { total_values: 2, data: ["Desert", 7] }, /land-types/],
+    ["holds a blank type", { total_values: 2, data: ["Desert", " "] }, /land-types/],
+    [
+      "holds fewer types than it says",
+      { total_values: 3, data: ["Desert", "Forest"] },
+      /land-types/,
+    ],
+  ])("changes nothing and logs the failure when a type catalog %s", async (_, change, error) => {
+    const fake = fakeScryfall();
+    await run(fake);
+    const before = await typeCounts();
+    fake.state.catalogs = {
+      ...fixtureTypeCatalogs,
+      "land-types": { ...fixtureTypeCatalogs["land-types"]!, ...change },
+    };
+    fake.state.updatedAt = "2026-10-29T09:05:00.000+00:00";
+    fake.requests.length = 0;
+
+    await expect(run(fake)).rejects.toThrow(error);
+    // Before any database work, so the card file was never downloaded.
+    expect(
+      fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
+    ).toBe(false);
+    expect(await typeCounts()).toEqual(before);
+    expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "failed"]);
   });
 
   it("stores JSON with backslashes, quotes and tabs exactly", async () => {

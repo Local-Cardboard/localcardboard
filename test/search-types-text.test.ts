@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
@@ -220,6 +221,14 @@ describe("t: with a type Scryfall knows (#101)", () => {
 
   it("leaves a pattern as it is", async () => {
     expect(await names("t:/land/ include:extras")).toContain("Lander");
+  });
+
+  // #106: the types are the ones the last Scryfall import loaded from its catalogs.
+  it("knows the types the last import loaded, and only those", async () => {
+    await database.rows(sql`DELETE FROM card_type WHERE type = 'Mount'`);
+    expect(await names("t:mount")).toEqual(["Alacrian Jaguar", "Mountain"]);
+    await database.rows(sql`INSERT INTO card_type (catalog, type) VALUES ('land-types', 'Moun')`);
+    expect(await names("t:moun")).toEqual([]);
   });
 });
 

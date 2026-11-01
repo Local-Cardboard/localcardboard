@@ -1,0 +1,150 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "f027b255-ef32-4164-bba0-431082e6dd7c",
+  "prevIds": [
+    "f44cf25a-bfb6-4c07-a191-e5c04704f665"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "card_type"
+      ],
+      "writes": [
+        "s|tbl|public.card_type",
+        "n|tbl|public.card_type",
+        "e|tbl|public.card_type",
+        "n|rel|public.card_type",
+        "n|type|public.card_type",
+        "n|rel|public.card_type_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_type",
+        "card_type_lowered_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_type_lowered_idx",
+        "n|idx|public.card_type_lowered_idx",
+        "e|idx|public.card_type_lowered_idx",
+        "n|rel|public.card_type_lowered_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_type",
+        "n|sch|public",
+        "n|col|public.card_type.lowered"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "card_type",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_type",
+        "name": "catalog",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_type",
+        "name": "type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_type",
+        "name": "lowered",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "lower(type)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_type",
+        "name": "card_type_lowered_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "lowered",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_type",
+        "name": "card_type_pkey",
+        "columns": [
+          "catalog",
+          "type"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

@@ -1,10 +1,11 @@
 import { and, inArray, isNull, sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
+import { typeCounts } from "@/lib/scryfall/api";
 import type { ReadingCounts } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BrakeError } from "./import-run";
 import { count, countChanged, type Db } from "./query";
-import { cardKeyword, cardPrinting, importRun } from "./schema";
+import { cardKeyword, cardPrinting, cardType, importRun } from "./schema";
 import { insertRows, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
@@ -83,6 +84,8 @@ export interface ScryfallCounts extends Partial<ReadingCounts> {
   brakeOverridden?: MissingOverride[];
   // How many keywords kw: knows after the run; left out when the card file was unchanged.
   keywords?: number;
+  // How many types t: knows from each of Scryfall's type catalogs after the run.
+  types: Record<string, number>;
 }
 
 // The brake trips when a run would mark more than 1% of a table's rows missing,
@@ -134,6 +137,9 @@ export interface ApplyOptions {
   // The keywords of the digital-only printings the card file listed; the kept
   // printings' keywords are read from the staging table.
   digitalKeywords: string[];
+  // This run's type catalogs, by name: they replace the stored ones whatever the card
+  // file did.
+  typeCatalogs: Record<string, string[]>;
   run: {
     startedAt: Date;
     fileUri: string;
@@ -177,6 +183,7 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
       ...(options.loadPrintings
         ? { keywords: await rebuildKeywords(tx, options.digitalKeywords) }
         : {}),
+      types: await replaceTypes(tx, options.typeCatalogs),
       ...options.run.reading,
       ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
     };
@@ -251,4 +258,18 @@ async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<numbe
       SELECT jsonb_array_elements_text(${digital}::text::jsonb)
       RETURNING 1`,
   );
+}
+
+// Replaces the types t: knows with this run's type catalogs. Like a keyword, a type is
+// no printing and nothing points at one, so a type Scryfall drops is deleted.
+async function replaceTypes(
+  db: Db,
+  catalogs: Record<string, string[]>,
+): Promise<Record<string, number>> {
+  await db.delete(cardType);
+  const rows = Object.entries(catalogs).flatMap(([catalog, types]) =>
+    types.map((type) => ({ catalog, type })),
+  );
+  await db.insert(cardType).values(rows);
+  return typeCounts(catalogs);
 }

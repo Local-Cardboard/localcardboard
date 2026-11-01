@@ -59,6 +59,25 @@ export const listPageShape = z.looseObject({
   next_page: z.url().nullish(),
 });
 
+// One of Scryfall's catalogs: a list of names, never empty, each written without
+// spaces at its ends, as many as Scryfall says it holds.
+export const catalogShape = z
+  .looseObject({
+    object: z.literal("catalog"),
+    total_values: z.int(),
+    data: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .refine((name) => name === name.trim(), "has spaces at its ends"),
+      )
+      .min(1, "no types"),
+  })
+  .refine((catalog) => catalog.data.length === catalog.total_values, {
+    message: "holds a different number of entries than total_values says",
+  });
+
 export const printingShape = z
   .looseObject({
     id,

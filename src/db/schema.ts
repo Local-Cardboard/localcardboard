@@ -625,6 +625,29 @@ export const cardKeyword = pgTable(
   (table) => [index("card_keyword_folded_idx").on(table.folded)],
 );
 
+// The types in Scryfall's type catalogs (/catalog/card-types, supertypes, creature-types
+// and the rest), which t: matches only whole: t:land doesn't find a Lander, t:legend
+// finds Legendary (research note §2, "t: and the types Scryfall knows"). Each run of
+// the Scryfall import replaces them with that day's catalogs; search reads them here
+// and never asks Scryfall (decision 58).
+export const cardType = pgTable(
+  "card_type",
+  {
+    // The catalog's name, as in its URL: creature-types.
+    catalog: text().notNull(),
+    // As Scryfall writes it: Time Lord.
+    type: text().notNull(),
+    // Lower-cased, as t: compares it: time lord.
+    lowered: text()
+      .notNull()
+      .generatedAlwaysAs(sql`lower(type)`),
+  },
+  (table) => [
+    primaryKey({ columns: [table.catalog, table.type] }),
+    index("card_type_lowered_idx").on(table.lowered),
+  ],
+);
+
 export const importStatus = pgEnum("import_status", ["succeeded", "unchanged", "failed"]);
 
 // One row per run of any import job, including skipped and failed runs.

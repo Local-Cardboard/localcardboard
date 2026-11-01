@@ -2,6 +2,7 @@ import { parseOrThrow } from "@/lib/parse";
 import type { ScryfallClient } from "./client";
 import {
   bulkListingShape,
+  catalogShape,
   listPageShape,
   setShape,
   symbolShape,
@@ -35,6 +36,36 @@ export async function fetchSymbols(client: ScryfallClient): Promise<ScryfallSymb
   return symbols.map((value, index) =>
     parseOrThrow(symbolShape, value, `Scryfall symbol list: ${label(value, index)}`),
   );
+}
+
+// Scryfall's type catalogs, by name: every type it knows (its catalog docs, checked
+// Nov 1, 2026). t: matches one of these only whole (research note §2).
+export const TYPE_CATALOGS = [
+  "card-types",
+  "supertypes",
+  "artifact-types",
+  "battle-types",
+  "creature-types",
+  "enchantment-types",
+  "land-types",
+  "planeswalker-types",
+  "spell-types",
+] as const;
+
+// Each type catalog's types. A catalog that is empty or doesn't look as expected
+// fails the run, as the set list does.
+export async function fetchTypeCatalogs(client: ScryfallClient): Promise<Record<string, string[]>> {
+  const catalogs: Record<string, string[]> = {};
+  for (const name of TYPE_CATALOGS) {
+    const value = await client.getJson(`${API}/catalog/${name}`);
+    catalogs[name] = parseOrThrow(catalogShape, value, `Scryfall type catalog ${name}`).data;
+  }
+  return catalogs;
+}
+
+// How many types each catalog holds.
+export function typeCounts(catalogs: Record<string, string[]>): Record<string, number> {
+  return Object.fromEntries(Object.entries(catalogs).map(([name, types]) => [name, types.length]));
 }
 
 async function fetchList(client: ScryfallClient, url: string, what: string): Promise<unknown[]> {
