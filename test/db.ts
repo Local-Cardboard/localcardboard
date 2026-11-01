@@ -9,6 +9,7 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres, { type Sql } from "postgres";
 import { copyRows, insertRows, type RowStager } from "@/db/staging";
+import { TAG_SOURCES } from "@/db/tags";
 
 const migrationsFolder = "./drizzle";
 
@@ -78,4 +79,14 @@ export async function resetScryfall(database: TestDatabase): Promise<void> {
   await database.rows(
     sql`TRUNCATE stock_line, card_price, card_printing, card_set, card_symbol, card_keyword, card_type, import_run RESTART IDENTITY`,
   );
+}
+
+// Empties the tag tables and the tag imports' runs.
+export async function resetTags(database: TestDatabase): Promise<void> {
+  const sources = sql.join(
+    Object.values(TAG_SOURCES).map((source) => sql`${source}`),
+    sql`, `,
+  );
+  await database.rows(sql`TRUNCATE tagging, tag`);
+  await database.rows(sql`DELETE FROM import_run WHERE source IN (${sources})`);
 }

@@ -15,11 +15,12 @@ import {
   text,
   time,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 // Relative imports: drizzle-kit loads this file without the @/ path alias.
 import { scryfallLanguages } from "../lib/scryfall/languages";
-import { MOST_FACES } from "../lib/scryfall/shapes";
+import { MOST_FACES, TAG_KINDS, type TagKind } from "../lib/scryfall/shapes";
 import { COLOUR_BITS, COLOURLESS_MANA_BIT } from "../lib/search/colours";
 import { eventFormats, inventoryRoutes, type Hours } from "../lib/shop-file";
 import { foldName, unaccentedLower } from "./fold";
@@ -772,5 +773,52 @@ export const stockLine = pgTable(
       sql`${table.quantity} IS NULL OR (${table.quantity} >= 0 AND ${table.inStock} = (${table.quantity} > 0))`,
     ),
     check("stock_line_shop_price", sql`${table.shopPrice} > 0`),
+  ],
+);
+
+// Scryfall's function tags and art tags, from its two tag files, keyed by Scryfall's
+// tag ID because slugs change (decisions 57, 72). Each file loads only its own kind.
+export const tag = pgTable(
+  "tag",
+  {
+    id: uuid().primaryKey(),
+    kind: text().$type<TagKind>().notNull(),
+    slug: text().notNull(),
+    label: text().notNull(),
+    // These three lists are stored sorted, so a build that only reorders them is no change.
+    aliases: text().array().notNull(),
+    description: text(),
+    // The broader and narrower tags, by ID, in the same file.
+    parentIds: uuid("parent_ids").array().notNull(),
+    childIds: uuid("child_ids").array().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // Changes only when the tag does.
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check("tag_kind", sql`${table.kind} IN (${quoted(TAG_KINDS)})`)],
+);
+
+// One tagging: a function tag on a card (its oracle ID) or an art tag on an artwork
+// (its illustration ID). Not checked against our printings: every tagging is kept,
+// digital-only cards' and extras' too (decision 72). No weight or annotation.
+export const tagging = pgTable(
+  "tagging",
+  {
+    tagId: uuid("tag_id")
+      .notNull()
+      .references(() => tag.id, { onDelete: "cascade" }),
+    oracleId: uuid("oracle_id"),
+    illustrationId: uuid("illustration_id"),
+  },
+  (table) => [
+    // One index per kind, each holding only its own taggings, so each file's load
+    // counts, matches and removes its own kind without reading the other's.
+    uniqueIndex("tagging_function_idx")
+      .on(table.tagId, table.oracleId)
+      .where(sql`${table.oracleId} IS NOT NULL`),
+    uniqueIndex("tagging_art_idx")
+      .on(table.tagId, table.illustrationId)
+      .where(sql`${table.illustrationId} IS NOT NULL`),
+    check("tagging_one_id", sql`num_nonnulls(${table.oracleId}, ${table.illustrationId}) = 1`),
   ],
 );

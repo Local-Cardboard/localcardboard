@@ -9,14 +9,20 @@ import { describeOdd, fileName, type OddRecord } from "@/lib/odd-records";
 import { describeProblem } from "@/lib/parse";
 import { fetchBulkListing } from "./api";
 import type { ScryfallClient } from "./client";
-import { isScryfallId, scryfallId, type BulkFileType, type BulkListing } from "./shapes";
+import {
+  isScryfallId,
+  scryfallId,
+  TAG_KINDS,
+  type BulkFileType,
+  type BulkListing,
+  type TagKind,
+} from "./shapes";
+
+export { TAG_KINDS, type TagKind } from "./shapes";
 
 // Scryfall's two tag files, by the kind of tag each holds: its Oracle Tags file holds
 // function tags, tagging oracle IDs; its Art Tags file holds art tags, tagging
 // illustration IDs (research note §1, §3).
-export type TagKind = "function" | "art";
-export const TAG_KINDS = ["function", "art"] as const satisfies readonly TagKind[];
-
 export const TAG_FILES = {
   function: { bulkType: "oracle_tags", name: "Oracle Tags" },
   art: { bulkType: "art_tags", name: "Art Tags" },

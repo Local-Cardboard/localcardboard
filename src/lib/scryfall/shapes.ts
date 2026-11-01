@@ -49,6 +49,11 @@ export const MOST_FACES = 5;
 // a bar, a quote or a backslash inside a keyword would upset that.
 const keyword = z.string().regex(/^[^|"\\]*$/, "has a bar, quote or backslash");
 
+// The two kinds of tag, one per tag file (tags.ts). Here, not there, so the schema
+// can name them.
+export type TagKind = "function" | "art";
+export const TAG_KINDS = ["function", "art"] as const satisfies readonly TagKind[];
+
 // The bulk files we load, by their type in Scryfall's bulk-data list.
 export type BulkFileType = "default_cards" | "oracle_tags" | "art_tags";
 
