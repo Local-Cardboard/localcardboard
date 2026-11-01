@@ -520,6 +520,18 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Measured beside it, for the next look at `is:default`: Scryfall's `is:default game:paper` now gives 79,264 and `is:atypical game:paper` 31,495, against 79,615 and 30,964 on Oct 30 (paper printings went from 110,579 to 110,759). So about 350 printings Scryfall called default yesterday are atypical today, which may be where its odd-frame list went; the gap in "Default and atypical printings" above was not recounted.
 - **What we do (#100):** nothing new; `is:oddframe` is not built. **Not followed:** nothing.
 
+**Translucent frames** (#105; all measured Nov 1, 2026, with `npm run scryfall:search`, `--unique prints --extras`; Scryfall's whole `is:translucent` list was paged through its API by set and collector number and compared one by one with ours; ours from the full card database, loaded from Scryfall's Nov 1 card file):
+
+| Word | What it takes | Scryfall | Ours | Why they differ |
+|---|---|---|---|---|
+| `is:translucent` | Nothing | 7,948 with `game:paper` (8,404 with digital) | refused | No field in the card data marks it (below) |
+
+- Scryfall answers it, `has:translucent` alike (7,948 with `game:paper`); `-is:translucent` and `not:translucent` give the other 102,811 paper printings. Every one of its 7,948 paper printings is in our card file.
+- It is a mark on the printing, not the card, and it follows no field. Aang, Swift Savior has 38 printings: the plain tla 204 is translucent and so is its borderless inverted tla 298, but the neon-ink tla 359, borderless and inverted too, is not; nor is the inverted dbl 406, while the plain-bordered inverted phou 83 is. 1,452 translucent paper printings are `is:default`.
+- Each field of our card file was checked against the list, one value at a time (frame, frame effects, promo types, border, finishes, set, set type, rarity, the picture's flags, security stamp and every other plain field). The nearest, the inverted frame effect, is on 5,016 translucent printings and 3,184 that are not, and misses 2,932; borderless is on 4,956 and 4,527, and misses 2,992. No mix of them comes near: borderless and inverted together is on 4,475 and 988, and misses 3,473; either of them, on 5,497 and 6,723, missing 2,451. The 2015 frame holds all but 323, but it is on 69,065 others.
+- Scryfall's API answer for a translucent card (tla 204) holds the same fields as our stored copy, prices aside: the mark is not published, and the syntax guide doesn't mention the word; only the advanced search form does ("a translucent card frame", [adv]).
+- **What we do (#105):** nothing new; `is:translucent` stays a word we can't answer (`noData`): `npm run search` reports it, `-is:`, `not:` and `has:` alike, ignored and the search refused. **Not followed:** Scryfall's list, which no field in its card data lets us rebuild.
+
 **ID numbers and pictures** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints --extras` with `game:paper`, which leaves out the digital printings and, as our card file does not, the variations unless the search asks for them; ours from the full card database, Oct 30, 2026, without its 92 variations):
 
 | Word | What it takes | Scryfall | Ours | Why they differ |
@@ -678,7 +690,7 @@ Scryfall has no single list of these words. The tables join the guide [syn], the
 | `borderless` | Documented [adv] | Yes: `border_color` |
 | `default` (`typical`, `normal`, `traditional`, `baseline`); `atypical` (`nondefault`, `abnormal`, `nontraditional`) | Criteria published: traditional frame, nonfoil or traditional foil, black, white or silver border, no special frame treatment, not borderless, extended, full art or textless, and "not a handful of other things we don't have a word for" [b-default] | Partly: `frame`, `finishes`, `border_color`, `frame_effects`, `full_art`, `textless`, `promo_types`; the leftover list (`is:oddframe`) isn't published ; measured: 45 printings differ (§2, "Default and atypical printings") |
 | `surgefoil`, `galaxyfoil`, `fracturefoil`, `oddframe` | used in [b-default] | The foils: `promo_types`; `oddframe`: not published, and refused since Oct 31, 2026 (§2, "Odd frames") |
-| `translucent` | "a translucent card frame" [adv] | Not published (no matching frame effect in the data) |
+| `translucent` | "a translucent card frame" [adv] | No: Scryfall answers it (7,948 paper printings, Nov 1, 2026), but no field in the card data matches its list (§2, "Translucent frames") |
 | `fbb`, `fwb` | foreign black or white border [adv] | Partly: `border_color`, `lang`, set; rule not published |
 
 **History of a card's printings**
