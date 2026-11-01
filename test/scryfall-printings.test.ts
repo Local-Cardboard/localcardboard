@@ -127,7 +127,10 @@ describe("processPrintingLine", () => {
     expect(odd({ color_identity: undefined })).toMatch(/^color_identity: /);
     expect(odd({ produced_mana: "R" })).toMatch(/^produced_mana: /);
     // The produced-mana column has a bit for each colour and for colourless only.
-    expect(odd({ produced_mana: ["T"] })).toMatch(/^produced_mana\.0: /);
+    expect(odd({ produced_mana: ["X"] })).toMatch(/^produced_mana\.0: /);
+    // Sole Performer's "{T}: Add {T}{T}" makes tap mana, which Scryfall lists as T; it
+    // sets no bit, so like Scryfall's produces: it matches no mana colour.
+    expect(odd({ produced_mana: ["T"] })).toBe("printing");
     // A list that's there but null would read as colourless, not as the faces' colours.
     expect(odd({ colors: null }, ids.transform)).toMatch(/^colors: /);
     // Only a card with two faces, each with its colours, may leave out its own.

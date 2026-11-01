@@ -17,9 +17,11 @@ const tcgplayerId = z.int32().nullish();
 const date = z.iso.date().refine((value) => !value.startsWith("0000-"), "year 0 doesn't exist");
 
 // A list of Scryfall's colour letters, and of the mana a card makes: the colours and
-// C for colourless (the produced-mana lookup column has a bit for each).
+// C for colourless (the produced-mana lookup column has a bit for each), and T for
+// Sole Performer's tap mana, which sets no bit: Scryfall's produces: finds it with no
+// mana colour either.
 const colours = z.array(z.enum(["W", "U", "B", "R", "G"]));
-const producedMana = z.array(z.enum(["W", "U", "B", "R", "G", "C"]));
+const producedMana = z.array(z.enum(["W", "U", "B", "R", "G", "C", "T"]));
 
 // The stat lookup columns read these as text (decision 52), on the card and on its
 // first two faces.
