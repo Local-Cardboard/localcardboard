@@ -29,6 +29,7 @@ import { lookWords } from "./look";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
 import { pictureWords } from "./picture";
+import { priceWords } from "./prices";
 import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { setKindWords } from "./set-kinds";
@@ -315,6 +316,7 @@ export const WORD_GROUPS: WordGroup[] = [
   defaultWords, // Default and atypical printings: is:default and is:atypical (#95)
   finishWords, // Copy words: the finishes, is:foil, nonfoil and etched (#107)
   languageWords, // Copy words: lang: (#108)
+  priceWords, // Copy words: the prices, usd and shopprice (#109)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

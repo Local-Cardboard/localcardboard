@@ -95,7 +95,7 @@ Commander roles (`is:commander`, `is:brawler`, …), `is:gamechanger` and `is:re
 
 | Search word | Values | Operators | Matches |
 |---|---|---|---|
-| `usd`, `eur`, `tix` | a decimal number | all comparisons | Printings within a price range. Search uses "the lowest price we know about for a card in that currency"; for USD that is TCGplayer's market price [faq-prices]. Measured: price words filter printings (q21, q22), and a foil-only printing with no nonfoil price matched `usd>0` (q36) |
+| `usd`, `eur`, `tix` | a decimal number | all comparisons | Printings within a price range. Search uses "the lowest price we know about for a card in that currency"; for USD that is TCGplayer's market price [faq-prices]. Measured: price words filter printings (q21, q22), and a foil-only printing with no nonfoil price matched `usd>0` (q36). Search doesn't use the lowest price: it uses the nonfoil price, else the foil, else the etched (§2, "Prices") |
 | `cheapest:` | `usd eur tix` | `:` | The cheapest printing of each card |
 
 ### 1.9 Artist, flavour text and watermark ([guide][syn-flavor])
@@ -667,6 +667,25 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - **Why the counts differ.** Our card file holds one language per printing, English or the only printed language (decision 65; spec #35, "Counts that will differ"), so on the printings alone `lang:ja` finds the 420 cards whose Japanese printing has no English one, where Scryfall finds every card printed in Japanese. With stock, a shop's Japanese copy of an English printing counts for `lang:ja`; the made-up stock gives each line its printing's language, so its counts stay under the printings'.
 - **What we do (#108):** `lang:` is a copy word (`src/db/search/languages.ts`; decision 65): it tests the language of a shop's copy, by the fitting copy rule, so `is:foil lang:ja` needs one Japanese foil copy, and `-lang:en` and `or` work pair by pair. Without `lang:`, copies in any language count. A card with no fitting copy is tested on its printing's own language. Every spelling measured above is read (`src/lib/search/languages.ts`); `lang:any` and `lang:all` match every copy and printing. `in:` with a language and `new:language` stay ignored for lack of every-language data. **Not followed:** `lang!=ja` and `lang>ja` are ignored with a warning, as `s!=` is, where Scryfall finds nothing; a spelling Scryfall reads that wasn't measured is unknown here.
 
+**Prices** (#109; all measured Nov 1, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`, ours with an area that holds no shop, so every card is tested on its printings):
+
+| Search | Scryfall | Ours |
+|---|---|---|
+| `usd>100`, `usd>=100` | 847, 850 | 770, 772 |
+| `usd>1000`, `usd>1000.`, `usd>999.5` | 100, 100, 101 | 79, 79, 80 |
+| `usd<0.1`, `usd<=0.1` | 4,043, 4,834 | 4,055, 4,826 |
+| `usd>.5` | 13,730 | 13,628 |
+| `usd>=0` | 33,037 | 32,975 |
+| `!"Lightning Bolt" e:m10 cn:146` with `usd=1.93`, `usd:1.93`, `usd>=1.93`, `usd<=1.93`, `usd>1.9`, `usd<1.95` | 1 each | 1 each |
+| the same with `usd!=1.93`, `usd>5` | 0, 0 | 0, 0 |
+| `!"Paleoloth" e:con cn:88 usd<8` / `usd>8` | 0 / 1 | 0 / 1 |
+| `!"Sylvan Tutor" e:j20 cn:8 usd>40`, `!"Claim the Firstborn" e:sld cn:2837 usd>0` | 1, 1 | 1, 1 |
+
+- **One price per printing: the nonfoil, else the foil, else the etched** (Scryfall's `prices.usd`, falling back when it's missing). Lightning Bolt m10 146 ($1.93 nonfoil, $13.00 foil) isn't found by `usd>5`, so it isn't "any" price; Paleoloth con 88 ($14.78 nonfoil, $3.48 foil) isn't found by `usd<8`, so it isn't the lowest either, as the FAQ's "the lowest price we know about" suggested. A foil-only printing (Sylvan Tutor j20 8, $49.71) and one with no nonfoil price (Claim the Firstborn sld 2837, $22.56 foil) use the foil price. Full table in #109's comment.
+- **Values.** Every comparison and a decimal work (`usd>.5`, `usd>1000.`). `usd:abc` and `usd=abc` are ignored with "Unknown keyword “usd”"; `usd>abc` finds nothing, with no warning, as `!"Sol Ring" edhrec>abc` does. A plus sign: `usd=+1` is ignored and `usd>=+0` finds nothing (as #76 found). `usd<5z` splits (Lightning Bolt has no z, so nothing; `usd<5l` finds it). A minus sign is broken as for other number words: `-usd<5` finds the $1.93 printing, `-(usd<5)` doesn't.
+- **Why the counts differ.** Our prices are MTGJSON's TCGplayer market prices (Oct 29, 2026), not Scryfall's own feed, and 11,539 of our printings have none: 196 of the 299 serialized printings, and printings like Swords to Plowshares fbb 41, sum 41 and 4bb 52. So the high-priced counts run short (`usd>1000` misses Swords to Plowshares, Cyclonic Rift, Mox Jet and others through such printings), while the cheap end is within a few dozen.
+- **What we do (#109):** `usd` and our own `shopprice` are copy words (the fitting copy rule, under "Finishes"; decisions 65 and 68). On a copy, `usd` tests the printing's market price in the copy's finish, so `is:foil usd<5` needs a foil copy whose foil price is under $5; a copy whose finish has no market price meets no `usd` term. A card with no fitting copy is tested on the printing's one price, nonfoil, else foil, else etched, as on Scryfall (Ronny, Nov 1, 2026: match Scryfall; spec #35 said any). `shopprice` compares the copy's shop price; a copy with no shop price never meets it, so `-shopprice<5` keeps it (Ronny, Nov 1, 2026), and a card with no fitting copy can't meet it. Both take every comparison and a decimal, split where the number ends and take no plus sign (#75, #76); a minus sign means "not". **Not followed:** `usd>abc` finds nothing on Scryfall; we ignore it with the warning `"abc" isn't a number`, as for every number word (`edhrec>abc` too). Prices Scryfall has and MTGJSON doesn't, above, which no route we use gives us.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
@@ -1013,7 +1032,6 @@ Each item lists facts and options from above. Nothing is decided.
 - **Whether tag weights or annotations affect search.** Not documented; not tested.
 - **The regex engine.** PostgreSQL is inferred (Scryfall's own FAQ, its wording, `\y` behaving as a word boundary); Scryfall doesn't say which engine runs searches.
 - **The `~` rule.** Measured word by word on Oct 30, 2026 (§2), but from searches, not from Scryfall's code: another short-name split or "this <word>" could still turn up.
-- **Price words across finishes.** Only one case was measured (a foil-only printing matched `usd`). That search uses the lowest price in the currency comes from the FAQ [faq-prices], not a test.
 - **Older shortcuts and removed words.** The 2017 format shortcuts (`f:edh` and others), `is:newinpauper` and `is:rebalanced` weren't re-tested.
 - **What the advanced form writes** for each field (it posts to Scryfall's server), including the "Lore Finder" field.
 - **Case sensitivity of words other than names and regexes**, and how to put `"` inside a quoted phrase: the guide doesn't say; not tested.

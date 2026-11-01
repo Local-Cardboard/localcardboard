@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import type { Finish } from "@/db/schema";
+import { CURRENCY, PROVIDER } from "@/lib/mtgjson/csv";
 import { processPrintingLine } from "@/lib/scryfall/printings";
 import { setShape } from "@/lib/scryfall/shapes";
 import type { TestDatabase } from "./db";
@@ -453,6 +454,7 @@ export const defaultSetLines: string[] = jsonLines("test/fixtures/search/default
 // 2 real printings for the copy words (#107), taken from the local full-card database
 // as our import stored it (Nov 1, 2026): one in all three finishes (Swords to
 // Plowshares, sta 10: nonfoil, foil and etched) and one etched only (Mox Opal, sld 1072).
+// 1 more for the price words (#109; Nov 1, 2026): one foil only (Sylvan Tutor, j20 8).
 // searchLines has printings in nonfoil alone (Wasteland, Lightning Bolt lea) and in
 // nonfoil and foil (Shock, Lightning Bolt m11).
 export const copyLines: string[] = jsonLines("test/fixtures/search/copies.jsonl");
@@ -464,4 +466,25 @@ export function idIn(lines: string[], name: string): string {
     .filter((printing) => printing.name === name);
   if (found.length !== 1) throw new Error(`${found.length} fixture printings of ${name}`);
   return found[0]!.id;
+}
+
+export interface TestMarketPrice {
+  scryfallId: string;
+  finish: Finish;
+  price: string;
+}
+
+// Writes TCGplayer market prices, one per printing and finish, as the MTGJSON import
+// keeps them (decision 65's `usd`).
+export async function loadPrices(database: TestDatabase, prices: TestMarketPrice[]): Promise<void> {
+  const values = sql.join(
+    prices.map(({ scryfallId, finish, price }) => sql`(${scryfallId}, ${finish}, ${price})`),
+    sql`, `,
+  );
+  await database.rows(
+    sql`INSERT INTO card_price (scryfall_id, provider, finish, price, currency, price_date)
+    SELECT line.scryfall_id::uuid, ${PROVIDER}, line.finish, line.price::numeric, ${CURRENCY},
+      '2026-11-01'
+    FROM (VALUES ${values}) AS line (scryfall_id, finish, price)`,
+  );
 }
