@@ -398,9 +398,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Copy words (the fitting copy rule, docs/agents/search-words.md), our own `shop:` and
   // `shopprice` among them (decision 68); the finishes are is: words. Languages (#108):
   lang: { aliases: ["language"], kind: "copy", ticket: 47 },
-  // Prices (#109):
-  usd: { kind: "copy", ticket: 47 },
-  shopprice: { kind: "copy", ticket: 47 },
+  // Prices (#109): usd is TCGplayer's market price, shopprice the shop's price for its copy.
+  usd: { kind: "copy", built: true, comparesNumbers: true, valueProblem: numberProblem },
+  shopprice: { kind: "copy", built: true, comparesNumbers: true, valueProblem: numberProblem },
   // Shops (#110):
   shop: { kind: "copy", ticket: 47 },
   // No data for these

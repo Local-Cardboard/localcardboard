@@ -132,6 +132,8 @@ const SPACE = /\s/;
 const SPLIT_WORDS = new Set([
   ...["mv", "pow", "tou", "pt", "loy", "cn", "year", "edhrec", "usd", "eur", "tix"],
   ...["prints", "sets", "paperprints", "papersets", "illustrations", "artists"],
+  // Ours, split as usd is (#109).
+  "shopprice",
 ]);
 
 // `not:x` is `-is:x`, so the word itself negates the term.
