@@ -2,6 +2,7 @@ import { parseOrThrow } from "@/lib/parse";
 import type { ScryfallClient } from "./client";
 import {
   bulkListingShape,
+  type BulkFileType,
   catalogShape,
   listPageShape,
   setShape,
@@ -14,10 +15,15 @@ import {
 
 const API = "https://api.scryfall.com";
 
-// Where today's Default Cards file is, how big it is and when it was made.
-export async function fetchBulkListing(client: ScryfallClient): Promise<BulkListing> {
-  const value = await client.getJson(`${API}/bulk-data/default_cards`);
-  return parseOrThrow(bulkListingShape, value, "Scryfall bulk listing");
+// Where today's bulk file of this type (Default Cards, Oracle Tags, Art Tags) is, how
+// big it is and when it was made.
+export async function fetchBulkListing(
+  client: ScryfallClient,
+  type: BulkFileType,
+): Promise<BulkListing> {
+  const value = await client.getJson(`${API}/bulk-data/${type}`);
+  const what = `Scryfall bulk listing${type === "default_cards" ? "" : ` for ${type}`}`;
+  return parseOrThrow(bulkListingShape(type), value, what);
 }
 
 // Every set, digital-only sets left out. Any set that doesn't look as expected

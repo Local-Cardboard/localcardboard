@@ -44,7 +44,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
   let workDir: string | undefined;
 
   try {
-    const listing = await fetchBulkListing(client);
+    const listing = await fetchBulkListing(client, "default_cards");
     file = { uri: listing.jsonl_download_uri, updatedAt: new Date(listing.updated_at) };
     const sets = await fetchSets(client);
     const symbols = await fetchSymbols(client);
@@ -115,7 +115,7 @@ export interface CheckReport extends ReadingCounts {
 
 // `--check`: every step against the real file except writing to the database.
 export async function checkScryfall(client: ScryfallClient): Promise<CheckReport> {
-  const listing = await fetchBulkListing(client);
+  const listing = await fetchBulkListing(client, "default_cards");
   const sets = await fetchSets(client);
   const symbols = await fetchSymbols(client);
   const typeCatalogs = await fetchTypeCatalogs(client);

@@ -5,6 +5,7 @@ import { z } from "zod";
 
 // Scryfall's IDs are UUIDs; guid() checks the shape without RFC version rules.
 const id = z.guid();
+export const scryfallId = id;
 
 export function isScryfallId(value: unknown): value is string {
   return id.safeParse(value).success;
@@ -48,12 +49,18 @@ export const MOST_FACES = 5;
 // a bar, a quote or a backslash inside a keyword would upset that.
 const keyword = z.string().regex(/^[^|"\\]*$/, "has a bar, quote or backslash");
 
-export const bulkListingShape = z.looseObject({
-  type: z.literal("default_cards"),
-  updated_at: z.iso.datetime({ offset: true }),
-  jsonl_download_uri: z.url(),
-  compressed_size: z.int().positive(),
-});
+// The bulk files we load, by their type in Scryfall's bulk-data list.
+export type BulkFileType = "default_cards" | "oracle_tags" | "art_tags";
+
+// One file's entry in the bulk-data list, which must be the type asked for.
+export function bulkListingShape(type: BulkFileType) {
+  return z.looseObject({
+    type: z.literal(type),
+    updated_at: z.iso.datetime({ offset: true }),
+    jsonl_download_uri: z.url(),
+    compressed_size: z.int().positive(),
+  });
+}
 
 export const listPageShape = z.looseObject({
   data: z.array(z.unknown()),
@@ -292,7 +299,7 @@ export const symbolShape = z.looseObject({
   represents_mana: z.boolean(),
 });
 
-export type BulkListing = z.infer<typeof bulkListingShape>;
+export type BulkListing = z.infer<ReturnType<typeof bulkListingShape>>;
 export type ListPage = z.infer<typeof listPageShape>;
 export type ScryfallPrinting = z.infer<typeof printingShape>;
 export type ScryfallSet = z.infer<typeof setShape>;

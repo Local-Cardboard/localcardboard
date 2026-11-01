@@ -9,7 +9,8 @@ export interface OddRecord {
   // The file it was in, e.g. "cardPrices.csv", and its line there.
   file: string;
   line: number;
-  // A Scryfall printing's ID, when it has a valid one, so its stored row can be kept.
+  // A Scryfall printing's or tag's ID, when it has a valid one, so its stored rows can
+  // be kept.
   id?: string;
   problem: string;
 }

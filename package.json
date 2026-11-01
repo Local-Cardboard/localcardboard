@@ -19,6 +19,7 @@
     "db:migrate": "drizzle-kit migrate",
     "import:scryfall": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/scryfall.ts",
     "import:prices": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/prices.ts",
+    "import:tags": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/tags.ts",
     "import:stock": "tsx src/imports/stock.ts",
     "import:shops": "tsx src/imports/shops.ts",
     "search": "tsx src/db/search/command.ts",

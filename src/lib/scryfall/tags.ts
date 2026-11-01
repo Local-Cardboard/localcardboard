@@ -1,0 +1,203 @@
+import { createReadStream } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
+import { createGunzip } from "node:zlib";
+import { z } from "zod";
+import { describeOdd, fileName, type OddRecord } from "@/lib/odd-records";
+import { describeProblem } from "@/lib/parse";
+import { fetchBulkListing } from "./api";
+import type { ScryfallClient } from "./client";
+import { isScryfallId, scryfallId, type BulkFileType, type BulkListing } from "./shapes";
+
+// Scryfall's two tag files, by the kind of tag each holds: its Oracle Tags file holds
+// function tags, tagging oracle IDs; its Art Tags file holds art tags, tagging
+// illustration IDs (research note §1, §3).
+export type TagKind = "function" | "art";
+export const TAG_KINDS = ["function", "art"] as const satisfies readonly TagKind[];
+
+export const TAG_FILES = {
+  function: { bulkType: "oracle_tags", name: "Oracle Tags" },
+  art: { bulkType: "art_tags", name: "Art Tags" },
+} as const satisfies Record<TagKind, { bulkType: BulkFileType; name: string }>;
+
+// One tag as we read it. Taggings' weights and annotations are read past and not
+// kept (decision 72).
+export interface ScryfallTag {
+  id: string;
+  kind: TagKind;
+  slug: string;
+  label: string;
+  aliases: string[];
+  description: string | null;
+  parentIds: string[];
+  childIds: string[];
+  // What it is attached to: oracle IDs for a function tag, illustration IDs for an art tag.
+  taggings: string[];
+}
+
+// Scryfall's Tags page lets these lists be null, though the files hold [] (research
+// note §3.1); either reads as empty (decision 72).
+const idList = z.array(scryfallId).nullish();
+
+// A tagging carries the ID of its own file's kind only; the other key is left out,
+// though the Tags page lets it be null. Weight and annotation pass unchecked.
+const otherKind = z.null({ error: "belongs in the other tag file" }).optional();
+const functionTagging = z
+  .looseObject({ oracle_id: scryfallId, illustration_id: otherKind })
+  .transform((tagging) => tagging.oracle_id);
+const artTagging = z
+  .looseObject({ illustration_id: scryfallId, oracle_id: otherKind })
+  .transform((tagging) => tagging.illustration_id);
+
+function tagLineShape(kind: TagKind) {
+  return z
+    .looseObject({
+      object: z.literal("tag"),
+      id: scryfallId,
+      slug: z.string().min(1),
+      label: z.string().min(1),
+      type: z.literal(kind === "function" ? "oracle" : "illustration"),
+      description: z.string().nullish(),
+      parent_ids: idList,
+      child_ids: idList,
+      aliases: z.array(z.string()).nullish(),
+      taggings: z.array(kind === "function" ? functionTagging : artTagging),
+    })
+    .transform((line): ScryfallTag => ({
+      id: line.id,
+      kind,
+      slug: line.slug,
+      label: line.label,
+      aliases: line.aliases ?? [],
+      description: line.description ?? null,
+      parentIds: line.parent_ids ?? [],
+      childIds: line.child_ids ?? [],
+      taggings: line.taggings,
+    }));
+}
+
+const tagLineShapes = { function: tagLineShape("function"), art: tagLineShape("art") };
+
+export type TagLineResult = { tag: ScryfallTag } | { odd: Omit<OddRecord, "file"> };
+
+// One line of a tag file: one tag, with its taggings, through the shape check. A
+// line that fails it is an odd record (decision 39), carrying the tag's ID when it
+// shows one.
+export function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLineResult {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return { odd: { line: lineNumber, problem: "not valid JSON" } };
+  }
+  const result = tagLineShapes[kind].safeParse(value);
+  if (result.success) return { tag: result.data };
+  const rawId = (value as { id?: unknown } | null)?.id;
+  return {
+    odd: {
+      line: lineNumber,
+      ...(isScryfallId(rawId) ? { id: rawId } : {}),
+      problem: describeProblem(result.error),
+    },
+  };
+}
+
+export class TagTally {
+  lines = 0;
+  tags = 0;
+  taggings = 0;
+
+  summary() {
+    return { lines: this.lines, tags: this.tags, taggings: this.taggings };
+  }
+}
+
+// Streams a tag file (.jsonl.gz) one tag at a time from disk, so a line of over
+// 1 MB is fine and memory stays flat however big the file is (decision 35). A file
+// that isn't one tag per line, or holds no tags, has changed format and fails the
+// run (decision 39). Until odd lines are allowed (#115), so does any line failing
+// the shape check.
+export async function* readTags(
+  kind: TagKind,
+  path: string,
+  tally: TagTally,
+): AsyncGenerator<ScryfallTag> {
+  const file = fileName(path);
+  const lines = createInterface({
+    input: createReadStream(path).pipe(createGunzip()),
+    crlfDelay: Infinity,
+  });
+  for await (const line of lines) {
+    if (line.trim() === "") continue;
+    tally.lines += 1;
+    // Scryfall's Tags page says "a JSON array of tag objects"; the files are JSON
+    // Lines, as its bulk-data page says (research note §2).
+    if (tally.lines === 1 && line.trimStart().startsWith("[")) {
+      throw new Error(
+        `${file} is a JSON array, not one tag per line: Scryfall has changed the format`,
+      );
+    }
+    const result = processTagLine(kind, line, tally.lines);
+    if ("odd" in result) throw new Error(describeOdd({ file, ...result.odd }));
+    tally.tags += 1;
+    tally.taggings += result.tag.taggings.length;
+    yield result.tag;
+  }
+  if (tally.tags === 0) {
+    throw new Error(`${file} holds no tags, so Scryfall may have changed the format`);
+  }
+}
+
+export interface TagFileReport {
+  fileUri: string;
+  fileUpdatedAt: string;
+  compressedBytes: number;
+  tags: number;
+  taggings: number;
+}
+
+export type TagCheckReport = Record<TagKind, TagFileReport> & { peakMemoryMb: number };
+
+// `--check`: finds, downloads and reads both tag files, touching no database.
+export async function checkTags(client: ScryfallClient): Promise<TagCheckReport> {
+  const files: Partial<Record<TagKind, TagFileReport>> = {};
+  for (const kind of TAG_KINDS) {
+    const listing = await fetchBulkListing(client, TAG_FILES[kind].bulkType);
+    const tally = new TagTally();
+    await withDownloadedFile(client, listing, async (path) => {
+      for await (const tag of readTags(kind, path, tally)) void tag;
+    });
+    files[kind] = {
+      fileUri: listing.jsonl_download_uri,
+      fileUpdatedAt: listing.updated_at,
+      compressedBytes: listing.compressed_size,
+      tags: tally.tags,
+      taggings: tally.taggings,
+    };
+  }
+  return {
+    ...(files as Record<TagKind, TagFileReport>),
+    // maxRSS is in kilobytes.
+    peakMemoryMb: Math.round(process.resourceUsage().maxRSS / 1024),
+  };
+}
+
+// Downloads a listed tag file to a folder of its own, under its own name, hands its
+// path to `read`, then removes it. Downloading first means a slow or broken download
+// never holds the database.
+export async function withDownloadedFile<T>(
+  client: ScryfallClient,
+  listing: BulkListing,
+  read: (path: string) => Promise<T>,
+): Promise<T> {
+  const workDir = await mkdtemp(join(tmpdir(), "localcardboard-tags-"));
+  try {
+    const path = join(workDir, basename(new URL(listing.jsonl_download_uri).pathname));
+    await client.download(listing.jsonl_download_uri, path, { bytes: listing.compressed_size });
+    return await read(path);
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+}

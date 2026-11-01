@@ -38,7 +38,7 @@ describe("Scryfall client", () => {
   it("sends our User-Agent and the right Accept header to the API and the file host", async () => {
     const fake = fakeScryfall();
     const client = createScryfallClient({ fetch: fake.fetch, minApiIntervalMs: 0 });
-    const listing = await fetchBulkListing(client);
+    const listing = await fetchBulkListing(client, "default_cards");
     const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
     try {
       await client.download(listing.jsonl_download_uri, join(dir, "f.gz"), {
@@ -233,7 +233,7 @@ describe("Scryfall client", () => {
         }),
     ]);
     const client = createScryfallClient({ fetch, minApiIntervalMs: 0 });
-    await expect(fetchBulkListing(client)).rejects.toThrow(
+    await expect(fetchBulkListing(client, "default_cards")).rejects.toThrow(
       /^Scryfall bulk listing: jsonl_download_uri: /,
     );
   });
