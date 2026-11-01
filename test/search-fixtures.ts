@@ -5,7 +5,7 @@ import { processPrintingLine } from "@/lib/scryfall/printings";
 import { setShape } from "@/lib/scryfall/shapes";
 import type { TestDatabase } from "./db";
 import { testShop } from "./fixtures";
-import { syntheticId } from "./scryfall-fixtures";
+import { fixtureTypeCatalogs, syntheticId } from "./scryfall-fixtures";
 
 // 24 real printings from Scryfall's Default Cards file (Oct 28, 2026), as our import
 // stores them (without prices and purchase links). First, 16 picked for name search:
@@ -280,6 +280,18 @@ export async function loadPrintings(database: TestDatabase, lines: string[]): Pr
   await database.rows(
     sql`INSERT INTO card_keyword (keyword)
       SELECT DISTINCT jsonb_array_elements_text(data->'keywords') FROM card_printing
+      ON CONFLICT DO NOTHING`,
+  );
+  await loadTypeCatalogs(database);
+}
+
+// t: knows the types in Scryfall's type catalogs, as after an import (#106).
+async function loadTypeCatalogs(database: TestDatabase): Promise<void> {
+  const rows = Object.entries(fixtureTypeCatalogs).flatMap(([catalog, { data }]) =>
+    data.map((type) => sql`(${catalog}, ${type})`),
+  );
+  await database.rows(
+    sql`INSERT INTO card_type (catalog, type) VALUES ${sql.join(rows, sql`, `)}
       ON CONFLICT DO NOTHING`,
   );
 }

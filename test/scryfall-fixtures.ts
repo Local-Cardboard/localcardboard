@@ -19,6 +19,32 @@ export const fixtureSymbolList = JSON.parse(readFileSync(`${dir}/symbology.json`
   data: Record<string, unknown>[];
 };
 
+// Scryfall's type catalogs as it answered them (Nov 1, 2026), by name: the types t:
+// matches whole (research note §2, "t: and the types Scryfall knows"). 561 types in
+// all; Communicator joined the artifact types after Oct 31.
+export interface TypeCatalog {
+  object: "catalog";
+  uri: string;
+  total_values: number;
+  data: string[];
+}
+export const fixtureTypeCatalogs: Record<string, TypeCatalog> = Object.fromEntries(
+  [
+    "card-types",
+    "supertypes",
+    "artifact-types",
+    "battle-types",
+    "creature-types",
+    "enchantment-types",
+    "land-types",
+    "planeswalker-types",
+    "spell-types",
+  ].map((name) => [
+    name,
+    JSON.parse(readFileSync(`${dir}/catalogs/${name}.json`, "utf8")) as TypeCatalog,
+  ]),
+);
+
 export const ids = {
   bolt: "e768c957-3a1f-42f5-853a-96942f645df5",
   split: "f98f4538-5b5b-475d-b98f-49d01dae6f04",
@@ -69,6 +95,8 @@ export interface FakeScryfallState {
   sets: Record<string, unknown>[];
   symbols: Record<string, unknown>[];
   updatedAt: string;
+  // Each type catalog's answer, by name.
+  catalogs: Record<string, unknown>;
   // Split the set list over two pages, as Scryfall may.
   pagedSets?: boolean;
 }
@@ -87,6 +115,7 @@ export function fakeScryfall(overrides: Partial<FakeScryfallState> = {}) {
     sets: fixtureSetList.data,
     symbols: fixtureSymbolList.data,
     updatedAt: "2026-10-28T09:05:49.381+00:00",
+    catalogs: fixtureTypeCatalogs,
     ...overrides,
   };
   const requests: FakeRequest[] = [];
@@ -126,6 +155,8 @@ export function fakeScryfall(overrides: Partial<FakeScryfallState> = {}) {
     if (url === "https://api.scryfall.com/symbology") {
       return json({ object: "list", has_more: false, data: state.symbols });
     }
+    const catalog = /^https:\/\/api\.scryfall\.com\/catalog\/([a-z-]+)$/.exec(url)?.[1];
+    if (catalog && catalog in state.catalogs) return json(state.catalogs[catalog]);
     if (url === fileUri()) return new Response(file());
     return new Response("not found", { status: 404 });
   };

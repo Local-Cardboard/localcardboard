@@ -1,7 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { foldName } from "@/db/fold";
-import { cardKeyword, cardPrinting } from "@/db/schema";
-import { knownTypes } from "@/lib/search/known-types";
+import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
 import { hasType } from "./type-line";
@@ -21,16 +20,29 @@ import { hasType } from "./type-line";
 // pattern runs over that same line (q12: `!"Westvale Abbey" t:/land.*creature/`
 // matches).
 //
-// But a word or phrase that names a type Scryfall knows (known-types.ts) matches only
-// that whole type: t:land doesn't find a Lander, t:bat no Battle, t:human no Inhuman
-// (Scryfall: t:land gives 1,262 cards, t:lan 1,709; Oct 31, 2026; #101). Such a type
-// is also one a card's rules text gives it: t:rogue finds Tajuru Paragon, "~ is also a
-// Cleric, Rogue, Warrior, and Wizard." (#102).
+// But a word or phrase that names a type Scryfall knows matches only that whole type:
+// t:land doesn't find a Lander, t:bat no Battle, t:human no Inhuman (Scryfall: t:land
+// gives 1,262 cards, t:lan 1,709; Oct 31, 2026; #101). Such a type is also one a
+// card's rules text gives it: t:rogue finds Tajuru Paragon, "~ is also a Cleric,
+// Rogue, Warrior, and Wizard." (#102). The known types are those in Scryfall's type
+// catalogs, which each run of the Scryfall import stores in card_type, so a new set's
+// types are known the night it comes out; the search reads them there and never asks
+// Scryfall (decision 58; #106).
 export function typeCondition(term: Term): SQL {
-  const types = term.form === "regex" ? [] : knownTypes(term.value);
-  if (types.length > 0) return hasType(types);
-  return textMatches(cardPrinting.typeLine, term);
+  const inside = textMatches(cardPrinting.typeLine, term);
+  if (term.form === "regex") return inside;
+  // Whatever its capitals and however many spaces it has: t:"time  lord" is Time Lord.
+  const type = term.value.replace(/\s+/g, " ").trim().toLowerCase();
+  const types = type === URZA ? [type, ...FOUND_BY_URZA] : [type];
+  const known = sql`EXISTS (SELECT 1 FROM ${cardType} WHERE ${cardType.lowered} = ${type})`;
+  return sql`(CASE WHEN ${known} THEN ${hasType(types)} ELSE ${inside} END)`;
 }
+
+// Scryfall's one known type that finds others too: t:urza finds Urza's lands and the
+// Urzan Automaton token, though t:"urza's" and t:urzan find only their own (Oct 31,
+// 2026).
+const URZA = "urza";
+const FOUND_BY_URZA = ["urza's", "urzan"];
 
 // `o:` and `fo:` match a word or quoted phrase inside one face's rules text, whatever
 // its capitals, punctuation and accents as written (Scryfall: o:"flying haste" finds
