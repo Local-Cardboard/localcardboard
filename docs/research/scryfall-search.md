@@ -642,6 +642,31 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - **The made-up stock column** is `npm run search` with `include:unstocked` and no area (88,461 made-up lines at 16 listed shops): a card in stock is found through its copy, so `-is:foil` also finds the cards with a nonfoil copy of a printing that comes in foil. The made-up stock holds each printing in its first finish, so the other words give the same counts.
 - **What we do (#107):** the fitting copy rule (decisions 65, 68 and 74; `src/db/search/copies.ts`): the whole search is tested against each pair of a printing and one of its copies at a counted shop, and a card is in stock when one pair passes; a finish word tests the copy's finish. A card with no fitting copy, shown with `include:unstocked` and counted when left out, is tested on its printings, where a finish word asks whether the printing comes in that finish, as on Scryfall. A card's shops are those with a fitting copy, each with the lowest shop price among them. `-is:foil` and `or` work pair by pair: `-is:foil` finds a shop's nonfoil copy of a printing that comes in foil. **Not followed:** nothing; Scryfall has no stock, so the pairs are ours.
 
+**Languages** (#108; all measured Nov 1, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`: ours on the printings alone with `--place 0,0 --miles 1`, and with the made-up stock and no area):
+
+| Search | Scryfall | Ours | Ours, made-up stock |
+|---|---|---|---|
+| `game:paper` | 33,357 | 33,358 | |
+| `lang:ja` (and `lang:jp`, `lang:japanese`, `language:ja`, `LANG:JA`, `lang=ja`, `lang:"ja"`) | 30,853 | 420 | 253 (420 with `include:unstocked`) |
+| `lang:en` (and `lang:english`) | 33,357 | 33,358 | |
+| `lang:any` (and `lang:all`, `lang:ANY`) | 33,358 | 33,358 | 25,277 |
+| `-lang:any` | 0 | 0 | |
+| `-lang:en` | 31,586 | 1,332 | 900 (1,332) |
+| `-lang:ja` | 33,358 | 33,358 | |
+| `lang:ja or lang:fr` | 31,337 | 813 | |
+| `lang:es` (and `lang:sp`, `lang:spa`) | 30,199 | 772 | 470 |
+| `lang:ph` (and `lang:phy`, `lang:phyrexian`) | 33 | 33 | |
+| `lang:cs` (and `lang:zhs`, `lang:zh`, `lang:"simplified chinese"`) | 23,990 | 40 | |
+| `lang:ja lang:fr` | 0 | 0 | |
+| `lang!=ja`, `lang>ja` | 0, no warning | ignored, with a warning | |
+| `lang:/ja/` | ignored: "Unknown regular expression keyword “lang”" | ignored | |
+| `lang:xx`, `lang:japan`, `lang:j`, `lang:fra` | ignored: "Unknown language `xx`" | ignored | |
+
+- **Spellings.** Scryfall takes each language's code, the code printed on cards (`jp`, `sp`, `kr`, `cs`, `ct`, `ag`), its name, a three-letter code and some locales, ignoring capitals, spaces, underscores and hyphens (`lang:"Simplified Chinese"`, `lang:simplified_chinese`, `lang:ja_jp`, `lang:ja-jp`, `lang:jajp` and `lang:"japan ese"` are read; `lang:ja1` isn't). Measured beyond the names: `eng`, `enus`; `spa`, `eses`; `fre`, `frfr`; `deu`, `ger`, `dede`; `ita`, `itit`; `por`, `ptbr`, `br`; `jpn`, `jap`, `jajp`; `kor`; `rus`, `ruru`; `zh`, `zhcn`, `cn` (Simplified Chinese); `chi`, `zhtw`, `tw` (Traditional Chinese); `heb`, `ara`, `san`, `phy`, `greek`. Turned away as unknown: `fra`, `zho`, `chinese`, `lat`, `kl` (though Scryfall's language list, https://scryfall.com/docs/api/languages, gives it as Klingon's printed code), `kokr`/`ko_kr`, `ptpt`, `engb`, `esmx`, `zhhans`, `zhhant`, `chs`, `cht`, `dwa`, `qua`, `klg`, `tl`, `japn`, `fren`, `span`, `esp`. `lang:tlh` and `lang:klingon` are read and find nothing.
+- **`lang:any`** finds a card in any language, and `-lang:any` nothing. A negated `lang:` drops Scryfall's English default: `-lang:ja` finds every card with a printing in another language, English included, and `-lang:en` those with one not in English.
+- **Why the counts differ.** Our card file holds one language per printing, English or the only printed language (decision 65; spec #35, "Counts that will differ"), so on the printings alone `lang:ja` finds the 420 cards whose Japanese printing has no English one, where Scryfall finds every card printed in Japanese. With stock, a shop's Japanese copy of an English printing counts for `lang:ja`; the made-up stock gives each line its printing's language, so its counts stay under the printings'.
+- **What we do (#108):** `lang:` is a copy word (`src/db/search/languages.ts`; decision 65): it tests the language of a shop's copy, by the fitting copy rule, so `is:foil lang:ja` needs one Japanese foil copy, and `-lang:en` and `or` work pair by pair. Without `lang:`, copies in any language count. A card with no fitting copy is tested on its printing's own language. Every spelling measured above is read (`src/lib/search/languages.ts`); `lang:any` and `lang:all` match every copy and printing. `in:` with a language and `new:language` stay ignored for lack of every-language data. **Not followed:** `lang!=ja` and `lang>ja` are ignored with a warning, as `s!=` is, where Scryfall finds nothing; a spelling Scryfall reads that wasn't measured is unknown here.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

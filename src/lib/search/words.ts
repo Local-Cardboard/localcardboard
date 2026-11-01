@@ -7,6 +7,7 @@
 // with `built`; docs/agents/search-words.md has the steps and the pieces to reuse.
 import { readColours, readProducedMana } from "./colours";
 import { readDate } from "./dates";
+import { readLanguage } from "./languages";
 import { readDevotion, readManaCost } from "./mana";
 import { problemOf, type Read } from "./read";
 import { NUMBER, PLUS_SIGNED, readManaValue, readStatValue, STAT_WORDS } from "./stats";
@@ -397,7 +398,15 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   function: { aliases: ["otag", "oracletag"], ticket: 46 },
   // Copy words (the fitting copy rule, docs/agents/search-words.md), our own `shop:` and
   // `shopprice` among them (decision 68); the finishes are is: words. Languages (#108):
-  lang: { aliases: ["language"], kind: "copy", ticket: 47 },
+  // Scryfall's lang: finds nothing with any other comparison (lang!=ja, lang>ja) and
+  // ignores a pattern ("Unknown regular expression keyword “lang”"; Nov 1, 2026).
+  lang: {
+    aliases: ["language"],
+    kind: "copy",
+    built: true,
+    comparisons: EQUALS,
+    valueProblem: valueProblemOf(readLanguage),
+  },
   // Prices (#109):
   usd: { kind: "copy", ticket: 47 },
   shopprice: { kind: "copy", ticket: 47 },

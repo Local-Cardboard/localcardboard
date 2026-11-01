@@ -23,6 +23,7 @@ import { fieldWords } from "./fields";
 import { finishWords } from "./finishes";
 import { flagWords } from "./flags";
 import { formatWords } from "./formats";
+import { languageWords } from "./languages";
 import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
 import { manaCondition } from "./mana";
@@ -313,6 +314,7 @@ export const WORD_GROUPS: WordGroup[] = [
   // parts: has:artist, flavor, related, back, … (#97)
   defaultWords, // Default and atypical printings: is:default and is:atypical (#95)
   finishWords, // Copy words: the finishes, is:foil, nonfoil and etched (#107)
+  languageWords, // Copy words: lang: (#108)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

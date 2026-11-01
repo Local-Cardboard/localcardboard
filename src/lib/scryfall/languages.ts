@@ -21,3 +21,5 @@ export const scryfallLanguages = [
   "dw",
   "tlh",
 ] as const;
+
+export type ScryfallLanguage = (typeof scryfallLanguages)[number];
