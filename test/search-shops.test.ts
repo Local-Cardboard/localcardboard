@@ -128,9 +128,17 @@ describe("shop:", () => {
     ]);
   });
 
-  it("can't be met by a card with no copy", async () => {
+  it("is never met by a card with no fitting copy, with a minus sign or without", async () => {
     expect(await names('"lightning bolt" shop:test include:unstocked')).toEqual([]);
-    expect(await shown('"lightning bolt" -shop:test include:unstocked')).toEqual([
+    expect(await names('"lightning bolt" -shop:test include:unstocked')).toEqual([]);
+    // Nor left out for want of a shop.
+    expect(await find('"lightning bolt" -shop:test')).toMatchObject({ total: 0, leftOut: 0 });
+    // Wasteland's only copy is at midtown, so it has no fitting copy either.
+    expect(await shown("-shop:test-midtown include:unstocked")).toEqual([
+      ["Shock", true, ["test-downtown", "test-oklahoma-city"]],
+    ]);
+    // Another part of an or still finds it.
+    expect(await shown("(-shop:test or t:instant) bolt include:unstocked")).toEqual([
       ["Emeritus of Conflict // Lightning Bolt", false, []],
       ["Lightning Bolt", false, []],
     ]);

@@ -4,7 +4,7 @@ import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { operator } from "./compare";
 import { copy } from "./copies";
-import type { CopyCondition, WordGroup } from "./word-group";
+import { NEEDS_A_COPY, type CopyCondition, type WordGroup } from "./word-group";
 
 // The price words (#109): copy words, so a shop counts only when one copy fits the
 // price with the rest of the search (decisions 65 and 68). Research note §2, "Prices".
@@ -28,11 +28,12 @@ function usdCondition(term: Term): CopyCondition {
 
 // `shopprice<5` (ours) compares the copy's shop price. A copy with no shop price never
 // meets it, so -shopprice<5 keeps it (Ronny, Nov 1, 2026), and a card with no fitting
-// copy can't meet it.
+// copy never matches it, with a minus sign or without.
 function shopPriceCondition(term: Term): CopyCondition {
-  return { pair: compared(copy.shopPrice, term), printing: sql`false` };
+  return { pair: compared(copy.shopPrice, term), printing: NEEDS_A_COPY };
 }
 
-function compared(price: SQL, term: Term): SQL {
-  return sql`coalesce(${price} ${operator(term.comparison)} ${term.value}::numeric, false)`;
+function compared(marketOrShopPrice: SQL, term: Term): SQL {
+  const comparison = sql`${marketOrShopPrice} ${operator(term.comparison)} ${term.value}::numeric`;
+  return sql`coalesce(${comparison}, false)`;
 }

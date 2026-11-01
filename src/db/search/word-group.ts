@@ -21,17 +21,24 @@ export interface WordGroup {
   copyIsWords?: Record<string, (term: Term) => CopyCondition>;
 }
 
-// What a copy word tests (decisions 65 and 68). Neither may ever be null: a negated
-// term is NOT of it, and NOT null leaves the row out.
+// What a copy word tests (decisions 65 and 68). Neither SQL may ever be null: a
+// negated term is NOT of it, and NOT null leaves the row out.
 export interface CopyCondition {
   // True of the pairs of a printing and one of its copies at a counted shop that the
   // term matches: it reads the copy through `copy` (copies.ts), and the printing, as
   // any word does, through cardPrinting.
   pair: SQL;
-  // True of the printings the term matches, for a card with no fitting copy: `false`
-  // when the word can't be met without a copy.
-  printing: SQL;
+  // True of the printings the term matches, for a card with no fitting copy; or
+  // NEEDS_A_COPY when the word can't be met without a copy.
+  printing: SQL | typeof NEEDS_A_COPY;
 }
+
+// The printing side of a word that can't be met without a copy (shop:, shopprice): a
+// card with no fitting copy never matches the term, with a minus sign or without
+// (Ronny, Nov 1, 2026), though another part of an `or` can still find it. The engine
+// searches it as null, the one null part allowed: NOT null is null, null OR x is x,
+// and WHERE treats null as not met.
+export const NEEDS_A_COPY = "needs a copy";
 
 // The SQL that is true when the term's value is known, and the reason to give when it
 // isn't.

@@ -32,7 +32,10 @@ const LANGUAGE_SPELLINGS: Record<ScryfallLanguage, string[]> = {
 // Every language: lang:any, or lang:all, as on Scryfall.
 export const ANY_LANGUAGE = "any";
 
-const languageOf = new Map<string, ScryfallLanguage | typeof ANY_LANGUAGE>([
+// What a lang: value names: one language, or every one.
+type LanguageValue = ScryfallLanguage | typeof ANY_LANGUAGE;
+
+const languageOf = new Map<string, LanguageValue>([
   [ANY_LANGUAGE, ANY_LANGUAGE],
   ["all", ANY_LANGUAGE],
   ...scryfallLanguages.flatMap((code) =>
@@ -45,7 +48,7 @@ const languageOf = new Map<string, ScryfallLanguage | typeof ANY_LANGUAGE>([
 
 // The language code a lang: value names, or `any`. Scryfall ignores capitals, spaces,
 // underscores and hyphens in it: `"Simplified Chinese"`, `ja_jp` and `ja-jp` are read.
-export function readLanguage(value: string): Read<ScryfallLanguage | typeof ANY_LANGUAGE> {
+export function readLanguage(value: string): Read<LanguageValue> {
   const language = languageOf.get(value.toLowerCase().replace(/[\s_-]/g, ""));
   return language === undefined
     ? { ok: false, problem: `unknown language "${value}"` }

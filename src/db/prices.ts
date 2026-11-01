@@ -3,7 +3,7 @@ import { CURRENCY, PROVIDER, type MtgjsonTally, type SkippedPrice } from "@/lib/
 import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
 import { logRun } from "./import-run";
 import { count, countChanged, rows, type Db } from "./query";
-import { finishes, type Finish } from "./schema";
+import type { Finish } from "./schema";
 import type { StagingTable } from "./staging";
 
 export const MTGJSON_SOURCE = "mtgjson";
@@ -187,15 +187,14 @@ export function marketPrice(scryfallId: SQLWrapper, finish: SQLWrapper): SQL {
     WHERE scryfall_id = ${scryfallId} AND provider = ${PROVIDER} AND finish = ${finish})`;
 }
 
-// The printing's one market price, as Scryfall's `usd` reads it for a printing: the
-// nonfoil price, else the foil, else the etched (measured Nov 1, 2026; research note §2,
-// "Prices"): null when it has none.
+// The order Scryfall's `usd` reads a printing's prices in: the nonfoil price, else the
+// foil, else the etched (measured Nov 1, 2026; research note §2, "Prices").
+const PRINTING_PRICE_ORDER: readonly Finish[] = ["nonfoil", "foil", "etched"];
+
+// The printing's one market price, as Scryfall's `usd` reads it for a printing: null
+// when it has none.
 export function printingMarketPrice(scryfallId: SQLWrapper): SQL {
-  const order = sql.join(
-    finishes.map((finish) => sql`${finish}`),
-    sql`, `,
-  );
-  return sql`(SELECT price FROM card_price
-    WHERE scryfall_id = ${scryfallId} AND provider = ${PROVIDER}
-    ORDER BY array_position(ARRAY[${order}], finish) LIMIT 1)`;
+  const inOrder = PRINTING_PRICE_ORDER.map((finish) => marketPrice(scryfallId, sql`${finish}`));
+  const prices = sql.join(inOrder, sql`, `);
+  return sql`COALESCE(${prices})`;
 }

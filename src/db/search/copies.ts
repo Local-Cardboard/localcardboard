@@ -25,7 +25,8 @@ export const copy = {
 };
 
 export interface FittingSearch {
-  // The search with each copy word tested on the printing.
+  // The search with each copy word tested on the printing: null, so not met, where a
+  // word that needs a copy decides it (NEEDS_A_COPY, word-group.ts).
   printing: SQL;
   // The search tested on a pair; undefined when it has no copy word, as the pair
   // condition is then the printing one.
@@ -37,12 +38,15 @@ export interface FittingSearch {
 // lists (decision 77), whatever the search says.
 const searchable = sql`NOT ${cardPrinting.contentWarning} AND ${cardPrinting.missingSince} IS NULL`;
 
+// The card a printing stands for: its oracle ID, or for a reversible card whose sides
+// are different cards (decision 47), the printing itself.
+const card = sql`COALESCE(${cardPrinting.oracleId}, ${cardPrinting.scryfallId})`;
+
 const printingColumns = sql`${cardPrinting.scryfallId} AS scryfall_id,
   ${cardPrinting.oracleId} AS oracle_id, ${cardPrinting.name} AS name,
   ${cardPrinting.foldedName} AS folded_name, ${cardPrinting.setCode} AS set_code,
   ${cardPrinting.collectorNumber} AS collector_number,
-  ${cardPrinting.releasedAt} AS released_at,
-  COALESCE(${cardPrinting.oracleId}, ${cardPrinting.scryfallId}) AS card`;
+  ${cardPrinting.releasedAt} AS released_at, ${card} AS card`;
 
 // The statement's first two parts:
 // - `matching`: the printings that stand for a card, one row each with its `card`: those
@@ -56,20 +60,21 @@ export function matchingAndFitting({ printing, pair, area }: FittingSearch): SQL
   // Without a copy word a pair passes when its printing does, so the pairs are the
   // matching printings' copies: one search of the printings, as before copy words.
   if (!pair) {
+    const matchingCopies = joinShops(sql`matching.scryfall_id`, area);
     return sql`matching AS (
       SELECT ${printingColumns} FROM ${cardPrinting} WHERE ${searchable} AND (${printing})
     ),
     fitting AS (
       SELECT matching.card, matching.scryfall_id, ${fittingColumns}
       FROM matching
-      ${joinShops(sql`matching.scryfall_id`, area)}
+      ${matchingCopies}
     )`;
   }
+  const printingCopies = joinShops(cardPrinting.scryfallId, area);
   return sql`fitting AS (
-      SELECT COALESCE(${cardPrinting.oracleId}, ${cardPrinting.scryfallId}) AS card,
-        ${cardPrinting.scryfallId} AS scryfall_id, ${fittingColumns}
+      SELECT ${card} AS card, ${cardPrinting.scryfallId} AS scryfall_id, ${fittingColumns}
       FROM ${cardPrinting}
-      ${joinShops(cardPrinting.scryfallId, area)}
+      ${printingCopies}
       WHERE ${searchable} AND (${pair})
     ),
     matching AS (

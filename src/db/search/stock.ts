@@ -1,15 +1,12 @@
 import { sql, type SQL } from "drizzle-orm";
+import type { FoundShop } from "@/db/shops";
 
 // What stock adds to a search (decisions 60 and 74): which counted shops have a fitting
 // copy of each matching card. Pieces of the engine's one statement, after the fitting
 // copy rule's `matching` and `fitting` (copies.ts).
 
 // A shop with a fitting copy of the card.
-export interface SearchShop {
-  slug: string;
-  name: string;
-  // Only when the search has an area.
-  distanceMiles?: number;
+export interface SearchShop extends FoundShop {
   // The lowest price among its fitting copies; null when none has one.
   lowestShopPrice: string | null;
 }

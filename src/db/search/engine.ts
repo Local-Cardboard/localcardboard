@@ -48,7 +48,7 @@ import {
   typeCondition,
 } from "./text";
 import { typeRuleWords } from "./type-rules";
-import type { CopyCondition, WordGroup } from "./word-group";
+import { NEEDS_A_COPY, type CopyCondition, type WordGroup } from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
 // #35). It reads only our own database, never Scryfall (decision 58). By default it
@@ -92,8 +92,13 @@ export interface SearchWarning {
 
 // Why a term search kept matches nothing: a shop: naming no listed shop, or only shops
 // outside the search area (decision 74).
-export const KEPT_TERM_WARNINGS = ["no-such-shop", "outside-area"] as const;
+const KEPT_TERM_WARNINGS = ["no-such-shop", "outside-area"] as const;
 export type KeptTermWarning = (typeof KEPT_TERM_WARNINGS)[number];
+
+// Whether the warning is about a term search kept, not one it left out.
+export function isKeptWarning({ kind }: SearchWarning): boolean {
+  return KEPT_TERM_WARNINGS.some((kept) => kept === kind);
+}
 
 export type Refusal = "too-long" | "empty" | "all-ignored" | "include-in-brackets" | "timed-out";
 
@@ -323,7 +328,8 @@ function withoutIgnored(part: Part | null): Part | null {
 
 // What a search is tested on (the fitting copy rule, copies.ts): a pair of a printing
 // and one of its copies, or a printing alone, for a card with no fitting copy. A
-// printing word tests the printing either way.
+// printing word tests the printing either way. A printing's condition may be null, so
+// never met, where a word that needs a copy decides it (NEEDS_A_COPY, word-group.ts).
 type Side = keyof CopyCondition;
 
 // Whether a pair, or a printing, matches the part.
@@ -380,24 +386,41 @@ const groupIsWords = fromEveryGroup("isWords");
 const groupCopyConditions = fromEveryGroup("copyConditions");
 const groupCopyIsWords = fromEveryGroup("copyIsWords");
 
-// The copy word's conditions, when the term is one.
-function copyCondition(term: Term): ((term: Term) => CopyCondition) | undefined {
-  if (term.word !== "is") return groupCopyConditions[term.word];
+// The group entry for the term: its word's, or for an is: word, the one listed under
+// its value (`spotlight`, not its alias `story`). has: is the same word, and not: the
+// same word negated.
+function groupEntry<T>(
+  term: Term,
+  byWord: Record<string, T>,
+  byIsValue: Record<string, T>,
+): T | undefined {
+  if (term.word !== "is") return byWord[term.word];
   const value = canonicalValue("is", term.value);
-  return value === undefined ? undefined : groupCopyIsWords[value];
+  return value === undefined ? undefined : byIsValue[value];
+}
+
+// What makes the copy word's conditions, when the term is one.
+function copyConditionMaker(term: Term): ((term: Term) => CopyCondition) | undefined {
+  return groupEntry(term, groupCopyConditions, groupCopyIsWords);
 }
 
 function hasCopyWord(part: Part): boolean {
   if (part.type === "group") return part.parts.some(hasCopyWord);
-  return copyCondition(part) !== undefined;
+  return copyConditionMaker(part) !== undefined;
+}
+
+// One side of a copy word's conditions, with NEEDS_A_COPY as null (word-group.ts).
+function copySide(copyCondition: CopyCondition, side: Side): SQL {
+  const test = copyCondition[side];
+  return test === NEEDS_A_COPY ? sql`NULL::boolean` : test;
 }
 
 function termCondition(term: Term, side: Side): SQL {
   // A number word's value with a plus sign: the words module ignored it with : or =,
   // and with any other comparison it finds nothing, as on Scryfall.
   if (isPlusSignedNumber(term.word, term.value)) return sql`false`;
-  const copyWord = copyCondition(term);
-  if (copyWord) return copyWord(term)[side];
+  const makeCopyCondition = copyConditionMaker(term);
+  if (makeCopyCondition) return copySide(makeCopyCondition(term), side);
   if (term.word === "name") return nameCondition(term);
   if (term.word === "c" || term.word === "id" || term.word === "produces") {
     return colourCondition(term);
@@ -410,16 +433,9 @@ function termCondition(term: Term, side: Side): SQL {
   if (term.word === "o" || term.word === "fo") return rulesTextCondition(term);
   if (term.word === "kw") return keywordCondition(term);
   if (term.word === "ft") return flavourTextCondition(term);
-  const groupCondition = term.word === "is" ? isWordCondition(term) : groupConditions[term.word];
-  if (groupCondition) return groupCondition(term);
+  const makeCondition = groupEntry(term, groupConditions, groupIsWords);
+  if (makeCondition) return makeCondition(term);
   throw new Error(`search has no condition for ${term.typed}:${term.value}`);
-}
-
-// The condition of the group that answers the is: word, found by its listed value: has:
-// is the same word, and not: the same word negated.
-function isWordCondition(term: Term): ((term: Term) => SQL) | undefined {
-  const value = canonicalValue("is", term.value);
-  return value === undefined ? undefined : groupIsWords[value];
 }
 
 interface PageRow {

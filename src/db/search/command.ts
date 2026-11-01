@@ -14,20 +14,19 @@
 // (decision 74). --each runs each quoted search on its own and prints one line for
 // each: its time, its count or refusal, how many terms it ignored, and how many match
 // nothing. Pass several searches to one --each call instead of looping over the
-// command. --every-word runs
-// every built value of a listed word alone (is:default, f:commander, …: about 240
-// searches, a minute and a half) on the full card database, and marks each that is
-// refused for taking too long or comes near the 5-second limit; run it when a change
-// touches what every search runs (the engine, extras, stock). A refused search, or
-// with --every-word a slow one, exits with 1. The development database has stock only
-// after `npm run dev-stock`.
+// command. --every-word runs every built value of a listed word alone (is:default,
+// f:commander, …: about 240 searches, a minute and a half) on the full card database,
+// and marks each that is refused for taking too long or comes near the 5-second limit;
+// run it when a change touches what every search runs (the engine, extras, stock). A
+// refused search, or with --every-word a slow one, exits with 1. The development
+// database has stock only after `npm run dev-stock`.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import type { Area } from "@/db/geography";
 import { commandArgs } from "@/lib/command-args";
 import { everyBuiltListedValue } from "@/lib/search/words";
 import {
-  KEPT_TERM_WARNINGS,
+  isKeptWarning,
   search,
   TIME_LIMIT_MS,
   type SearchCard,
@@ -72,9 +71,7 @@ function describe(result: SearchResult): string[] {
 
 // The warnings about terms search kept, and those about what it left out.
 function keptAndIgnored(warnings: SearchWarning[]): [SearchWarning[], SearchWarning[]] {
-  const isKept = ({ kind }: SearchWarning) =>
-    (KEPT_TERM_WARNINGS as readonly string[]).includes(kind);
-  return [warnings.filter(isKept), warnings.filter((warning) => !isKept(warning))];
+  return [warnings.filter(isKeptWarning), warnings.filter((warning) => !isKeptWarning(warning))];
 }
 
 function describeShops({ inStock, shops }: SearchCard): string {

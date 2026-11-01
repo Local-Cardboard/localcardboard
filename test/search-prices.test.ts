@@ -158,9 +158,13 @@ describe("a card with no fitting copy", () => {
     expect(await names("wasteland -usd>=0 include:unstocked")).toEqual(["Wasteland"]);
   });
 
-  it("can't meet shopprice", async () => {
+  it("never meets shopprice, with a minus sign or without", async () => {
     expect(await find("shock shopprice<100 include:unstocked")).toMatchObject({ total: 0 });
-    expect(await names("shock -shopprice<100 include:unstocked")).toEqual(["Shock"]);
+    expect(await find("shock -shopprice<100 include:unstocked")).toMatchObject({ total: 0 });
+    // Nor left out for want of a shop.
+    expect(await find("shock -shopprice<100")).toMatchObject({ total: 0, leftOut: 0 });
+    // Another part of an or still finds it.
+    expect(await names("shock (-shopprice<100 or t:instant) include:unstocked")).toEqual(["Shock"]);
   });
 
   it("includes a card whose copies all miss, when its printing's price fits", async () => {
