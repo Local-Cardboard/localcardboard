@@ -10,15 +10,16 @@ const dir = "test/fixtures/scryfall-tags";
 // two annotated taggings, and trigger-once-each-turn (one annotated tagging). Art
 // tags: the three-level chain echoverse > echoverse-arcavios > hexhaven-location
 // (alias hexhaven), zircon (no taggings, no children) and elwing (an annotated
-// tagging).
+// tagging), plus two whose names aren't plain ASCII: doppelganger (label
+// doppelgänger) and zettai-ryoiki (alias 絶対領域).
 export const functionTagLines = lines("oracle-tags.jsonl");
 export const artTagLines = lines("art-tags.jsonl");
 
 // What those lines hold, counted by hand from the files.
 export const FUNCTION_TAGS = 5;
 export const FUNCTION_TAGGINGS = 156;
-export const ART_TAGS = 5;
-export const ART_TAGGINGS = 247;
+export const ART_TAGS = 7;
+export const ART_TAGGINGS = 622;
 
 export const tagIds = {
   sacrificeMatters: "22aee825-b6ba-4175-8056-5f88fce1205a",
@@ -31,6 +32,8 @@ export const tagIds = {
   hexhavenLocation: "9f830c73-db73-4e05-b0b5-669b14dda950",
   zircon: "4798a711-5c1a-458d-9211-055207e5d0fe",
   elwing: "bb7972cf-0abe-425b-a8b5-6e2dba91391c",
+  doppelganger: "c75bcfff-b06a-4a73-92d0-c425f0546696",
+  zettaiRyoiki: "4b766a07-b141-4cf0-a853-129e9a828d32",
 } as const;
 
 // The fixture line of the tag with this ID.
@@ -53,6 +56,8 @@ export interface FakeTagFiles {
   text?: Partial<Record<"oracle_tags" | "art_tags", string>>;
   // When the files were built, as Scryfall's bulk-data list gives it.
   updatedAt: string;
+  // One file's build time instead, when the two differ.
+  updatedAtOf?: Partial<Record<"oracle_tags" | "art_tags", string>>;
 }
 
 // A fetch that answers like Scryfall's bulk-data list and file host for the two tag
@@ -65,10 +70,13 @@ export function fakeScryfallTags(overrides: Partial<FakeTagFiles> = {}) {
     ...overrides,
   };
   const requests: FakeRequest[] = [];
-  const stamp = () => state.updatedAt.slice(0, 19).replace(/\D/g, "");
+  const updatedAt = (type: "oracle_tags" | "art_tags") =>
+    state.updatedAtOf?.[type] ?? state.updatedAt;
+  const stamp = (type: "oracle_tags" | "art_tags") =>
+    updatedAt(type).slice(0, 19).replace(/\D/g, "");
   const folder = (type: "oracle_tags" | "art_tags") => type.replace("_", "-");
   const fileUri = (type: "oracle_tags" | "art_tags") =>
-    `https://data.scryfall.io/${folder(type)}/${folder(type)}-${stamp()}.jsonl.gz`;
+    `https://data.scryfall.io/${folder(type)}/${folder(type)}-${stamp(type)}.jsonl.gz`;
   const file = (type: "oracle_tags" | "art_tags") =>
     gzipSync(state.text?.[type] ?? state[type].join("\n") + "\n");
 
@@ -81,7 +89,7 @@ export function fakeScryfallTags(overrides: Partial<FakeTagFiles> = {}) {
         return Response.json({
           object: "bulk_data",
           type,
-          updated_at: state.updatedAt,
+          updated_at: updatedAt(type),
           jsonl_download_uri: fileUri(type),
           compressed_size: file(type).length,
         });

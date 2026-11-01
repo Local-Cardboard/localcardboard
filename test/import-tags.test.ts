@@ -8,7 +8,7 @@ import { importRun, tag, tagging } from "@/db/schema";
 import { TAG_SOURCES, tooManyRemoved } from "@/db/tags";
 import { userAgent } from "@/lib/http-client";
 import { createScryfallClient } from "@/lib/scryfall/client";
-import { importTagFile, type TagImportOptions } from "@/lib/scryfall/tag-import";
+import { importTagFile, importTagFiles, type TagImportOptions } from "@/lib/scryfall/tag-import";
 import { checkTags, readTags, TagTally, type ScryfallTag, type TagKind } from "@/lib/scryfall/tags";
 import { openTestDatabase, resetTags, testStager, type TestDatabase } from "./db";
 import {
@@ -44,6 +44,10 @@ async function readText(kind: TagKind, text: string) {
 
 const read = (kind: TagKind, lines: string[]) => readText(kind, lines.join("\n") + "\n");
 const byId = (tags: ScryfallTag[], id: string) => tags.find((tag) => tag.id === id);
+
+// The same time a day later, as Scryfall's bulk-data list writes it.
+const dayAfter = (updatedAt: string) =>
+  new Date(Date.parse(updatedAt) + 24 * 60 * 60 * 1000).toISOString().replace("Z", "+00:00");
 
 // A made-up tag ID, and a made-up oracle or illustration ID.
 const madeUpId = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
@@ -172,9 +176,9 @@ describe("the tag files' shape check", () => {
 
   it("fails the run on any line failing the check, until odd lines come in #115", async () => {
     await expect(read("art", [...artTagLines, "{not json"])).rejects.toThrow(
-      /line 6: not valid JSON/,
+      /line 8: not valid JSON/,
     );
-    await expect(read("art", [...artTagLines, '{"id": 1}'])).rejects.toThrow(/line 6: /);
+    await expect(read("art", [...artTagLines, '{"id": 1}'])).rejects.toThrow(/line 8: /);
   });
 
   it("fails loudly on a file that is one JSON array, as the Tags page describes, not one tag per line", async () => {
@@ -254,10 +258,8 @@ describe("importTagFile (a plain run of the function tag file)", () => {
     await database.close();
   });
 
-  const load = (
-    fake: ReturnType<typeof fakeScryfallTags>,
-    options: Partial<Pick<TagImportOptions, "kind" | "allowMissing">> = {},
-  ) =>
+  type LoadOptions = Partial<Pick<TagImportOptions, "kind" | "allowMissing" | "force">>;
+  const run = (fake: ReturnType<typeof fakeScryfallTags>, options: LoadOptions = {}) =>
     importTagFile({
       kind: "function",
       db: database.db,
@@ -265,6 +267,12 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       stageRows: testStager(database),
       ...options,
     });
+  // A run that loads its file rather than skipping it, with its counts.
+  const load = async (fake: ReturnType<typeof fakeScryfallTags>, options: LoadOptions = {}) => {
+    const result = await run(fake, options);
+    if (result.status !== "succeeded") throw new Error(`expected a load, got ${result.status}`);
+    return result;
+  };
 
   const storedTags = () => database.db.select().from(tag).orderBy(asc(tag.slug));
   const storedTag = async (id: string) =>
@@ -365,7 +373,7 @@ describe("importTagFile (a plain run of the function tag file)", () => {
     fake.state.oracle_tags = fake.state.oracle_tags.map((old) =>
       old.includes(`"id":"${id}"`) ? line : old,
     );
-    fake.state.updatedAt = "2026-10-29T21:00:41.000+00:00";
+    fake.state.updatedAt = dayAfter(fake.state.updatedAt);
   }
 
   const updatedAts = async () =>
@@ -446,18 +454,15 @@ describe("importTagFile (a plain run of the function tag file)", () => {
     });
 
     // Back to the first file, with every list in the opposite order.
-    await load(fakeScryfallTags());
+    await load(fakeScryfallTags(), { force: true });
     const reordered = (line: string) => {
       const value = JSON.parse(line) as Record<string, unknown[]>;
       for (const key of ["aliases", "parent_ids", "child_ids", "taggings"]) value[key]!.reverse();
       return JSON.stringify(value);
     };
-    const result = await load(
-      fakeScryfallTags({
-        oracle_tags: functionTagLines.map(reordered),
-        updatedAt: "2026-10-30T21:00:41.000+00:00",
-      }),
-    );
+    const result = await load(fakeScryfallTags({ oracle_tags: functionTagLines.map(reordered) }), {
+      force: true,
+    });
     expect(result.counts).toMatchObject({ tagsAdded: 0, tagsChanged: 0, taggingsAdded: 0 });
   });
 
@@ -478,6 +483,52 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       slug: "trigger-once-each-turn",
     });
     expect(await taggingsOf(tagIds.triggerOnceEachTurn)).toHaveLength(1);
+  });
+
+  it("skips a file no newer than the newest loaded and logs it as unchanged, without downloading it; --force loads it anyway", async () => {
+    const fake = fakeScryfallTags();
+    await load(fake);
+    const before = await updatedAts();
+    const downloads = () =>
+      fake.requests.filter((request) => request.url.startsWith("https://data.scryfall.io/"));
+
+    // The same file again, then an older one with a change.
+    expect(await run(fake)).toEqual({ status: "unchanged", fileUri: fake.fileUri("oracle_tags") });
+    fake.state.oracle_tags = fake.state.oracle_tags.map((line) =>
+      line.includes(`"id":"${tagIds.triggerOnceEachTurn}"`)
+        ? changedTagLine(tagIds.triggerOnceEachTurn, { aliases: ["once per turn"] })
+        : line,
+    );
+    fake.state.updatedAt = "2026-10-27T21:00:41.000+00:00";
+    expect(await run(fake)).toMatchObject({ status: "unchanged" });
+    expect(downloads()).toHaveLength(1);
+    expect(await updatedAts()).toEqual(before);
+    expect(await runs()).toMatchObject([
+      { status: "succeeded" },
+      {
+        status: "unchanged",
+        fileUri: "https://data.scryfall.io/oracle-tags/oracle-tags-20261028210039.jsonl.gz",
+        fileUpdatedAt: new Date("2026-10-28T21:00:39Z"),
+        counts: {},
+        error: null,
+      },
+      {
+        status: "unchanged",
+        fileUri: fake.fileUri("oracle_tags"),
+        fileUpdatedAt: new Date("2026-10-27T21:00:41Z"),
+        counts: {},
+      },
+    ]);
+
+    // --force loads the older file.
+    const forced = await load(fake, { force: true });
+    expect(forced).toMatchObject({ status: "succeeded", counts: { tagsChanged: 1 } });
+    expect(await storedTag(tagIds.triggerOnceEachTurn)).toMatchObject({
+      aliases: ["once per turn"],
+    });
+
+    // And the newest file loaded stays the bar: the Oct 28 one is still skipped.
+    expect(await run(fakeScryfallTags())).toMatchObject({ status: "unchanged" });
   });
 
   // `n` made-up function tags with no taggings, so one real tag is under 5% of those stored.
@@ -695,7 +746,7 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       expect(failed).toMatchObject({
         status: "failed",
         fileUri: fake.fileUri("oracle_tags"),
-        fileUpdatedAt: new Date("2026-10-29T21:00:41Z"),
+        fileUpdatedAt: new Date("2026-10-29T21:00:39Z"),
         counts: { lines: 6, tags: FUNCTION_TAGS, taggings: FUNCTION_TAGGINGS + 1 },
       });
       expect(failed?.error).toMatch(/line 6: not valid JSON/);
@@ -760,6 +811,194 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       label: "zettai ryōiki",
       aliases: ["d&d item", "modal-1/3", "絶対領域"],
       description,
+    });
+  });
+});
+
+describe("importTagFiles (npm run import:tags: both files, each its own run)", () => {
+  let database: TestDatabase;
+
+  beforeAll(async () => {
+    database = await openTestDatabase();
+  });
+  beforeEach(async () => {
+    await resetTags(database);
+  });
+  afterAll(async () => {
+    await database.close();
+  });
+
+  const loadBoth = (
+    fake: ReturnType<typeof fakeScryfallTags>,
+    options: Partial<Pick<TagImportOptions, "allowMissing" | "force">> = {},
+  ) =>
+    importTagFiles({
+      db: database.db,
+      client: clientFor(fake),
+      stageRows: testStager(database),
+      ...options,
+    });
+
+  const statuses = async (kind: TagKind) =>
+    (
+      await database.db
+        .select({ status: importRun.status })
+        .from(importRun)
+        .where(eq(importRun.source, TAG_SOURCES[kind]))
+        .orderBy(asc(importRun.id))
+    ).map((run) => run.status);
+  // How many tags and taggings of each kind are stored.
+  const stored = async () => {
+    const [counts] = await database.rows<Record<string, string>>(sql`
+      SELECT (SELECT count(*) FROM tag WHERE kind = 'function') AS function_tags,
+             (SELECT count(*) FROM tagging WHERE oracle_id IS NOT NULL) AS function_taggings,
+             (SELECT count(*) FROM tag WHERE kind = 'art') AS art_tags,
+             (SELECT count(*) FROM tagging WHERE illustration_id IS NOT NULL) AS art_taggings`);
+    return Object.fromEntries(Object.entries(counts!).map(([key, n]) => [key, Number(n)]));
+  };
+  const storedTag = async (id: string) =>
+    (await database.db.select().from(tag).where(eq(tag.id, id)))[0];
+  const nextArtDay = (fake: ReturnType<typeof fakeScryfallTags>) => {
+    const art = fake.state.updatedAtOf?.art_tags ?? fake.state.updatedAt;
+    fake.state.updatedAtOf = { ...fake.state.updatedAtOf, art_tags: dayAfter(art) };
+  };
+
+  it("loads each file as its own run with its own run-log entry, art names that aren't plain ASCII unchanged", async () => {
+    const fake = fakeScryfallTags();
+    const results = await loadBoth(fake);
+
+    expect(results.function).toMatchObject({
+      status: "succeeded",
+      fileUri: fake.fileUri("oracle_tags"),
+      counts: { tagsAdded: FUNCTION_TAGS, taggingsAdded: FUNCTION_TAGGINGS },
+    });
+    expect(results.art).toMatchObject({
+      status: "succeeded",
+      fileUri: fake.fileUri("art_tags"),
+      counts: { lines: ART_TAGS, tagsAdded: ART_TAGS, taggingsAdded: ART_TAGGINGS },
+    });
+    expect(await stored()).toEqual({
+      function_tags: FUNCTION_TAGS,
+      function_taggings: FUNCTION_TAGGINGS,
+      art_tags: ART_TAGS,
+      art_taggings: ART_TAGGINGS,
+    });
+    expect(await statuses("function")).toEqual(["succeeded"]);
+    expect(await statuses("art")).toEqual(["succeeded"]);
+
+    expect(await storedTag(tagIds.doppelganger)).toMatchObject({
+      kind: "art",
+      slug: "doppelganger",
+      label: "doppelgänger",
+      aliases: ["clone"],
+    });
+    expect(await storedTag(tagIds.zettaiRyoiki)).toMatchObject({
+      kind: "art",
+      slug: "zettai-ryoiki",
+      label: "zettai ryōiki",
+      aliases: ["absolute territory", "絶対領域"],
+      description:
+        'Zettai ryōiki (絶対領域, lit. "absolute territory") refers to the area of bare skin ' +
+        "in the gap between overknee socks and a short skirt, shorts, or bikini.",
+    });
+  });
+
+  it("skips each file on its own when it is no newer than the newest of its kind loaded; --force loads both", async () => {
+    const fake = fakeScryfallTags();
+    await loadBoth(fake);
+
+    // Only the art file is rebuilt, with a changed tag.
+    fake.state.art_tags = artTagLines.map((line) =>
+      line.includes(`"id":"${tagIds.zircon}"`)
+        ? changedTagLine(tagIds.zircon, { aliases: ["zircons"] })
+        : line,
+    );
+    nextArtDay(fake);
+    const results = await loadBoth(fake);
+    expect(results).toEqual({
+      function: { status: "unchanged", fileUri: fake.fileUri("oracle_tags") },
+      art: expect.objectContaining({ status: "succeeded", counts: expect.anything() }),
+    });
+    expect(results.art).toMatchObject({ counts: { tagsChanged: 1, tagsAdded: 0 } });
+    expect(await storedTag(tagIds.zircon)).toMatchObject({ aliases: ["zircons"] });
+    expect(await statuses("function")).toEqual(["succeeded", "unchanged"]);
+    expect(await statuses("art")).toEqual(["succeeded", "succeeded"]);
+
+    const forced = await loadBoth(fake, { force: true });
+    expect(forced.function).toMatchObject({ status: "succeeded", counts: { tagsChanged: 0 } });
+    expect(forced.art).toMatchObject({ status: "succeeded", counts: { tagsChanged: 0 } });
+  });
+
+  it("a failing art file leaves the function file's load in place, and the other way round", async () => {
+    const fake = fakeScryfallTags({ art_tags: [...artTagLines, "{not json"] });
+    const first = await loadBoth(fake);
+    expect(first.function).toMatchObject({ status: "succeeded" });
+    expect(first.art).toEqual({
+      status: "failed",
+      error: expect.stringMatching(/line 8: not valid JSON/),
+    });
+    expect(await stored()).toEqual({
+      function_tags: FUNCTION_TAGS,
+      function_taggings: FUNCTION_TAGGINGS,
+      art_tags: 0,
+      art_taggings: 0,
+    });
+
+    // A day later the art file is whole and the function file is broken; the function
+    // file runs first, and its failure doesn't stop the art file.
+    fake.state.art_tags = artTagLines;
+    fake.state.oracle_tags = [...functionTagLines.slice(1), "{not json"];
+    fake.state.updatedAt = dayAfter(fake.state.updatedAt);
+    const second = await loadBoth(fake);
+    expect(second.function).toEqual({
+      status: "failed",
+      error: expect.stringMatching(/line 5: not valid JSON/),
+    });
+    expect(second.art).toMatchObject({ status: "succeeded", counts: { tagsAdded: ART_TAGS } });
+    expect(await stored()).toEqual({
+      function_tags: FUNCTION_TAGS,
+      function_taggings: FUNCTION_TAGGINGS,
+      art_tags: ART_TAGS,
+      art_taggings: ART_TAGGINGS,
+    });
+    expect(await statuses("function")).toEqual(["succeeded", "failed"]);
+    expect(await statuses("art")).toEqual(["failed", "succeeded"]);
+  });
+
+  it("an art file's brake compares with the stored art tags and taggings only, and a removed art tag deletes only art data", async () => {
+    const fake = fakeScryfallTags();
+    await loadBoth(fake);
+    const before = await stored();
+
+    // elwing and its one tagging go: 1 of 7 art tags, though 12 tags are stored.
+    fake.state.art_tags = artTagLines.filter((line) => !line.includes(`"id":"${tagIds.elwing}"`));
+    nextArtDay(fake);
+    const braked = await loadBoth(fake);
+    expect(braked.function).toMatchObject({ status: "unchanged" });
+    expect(braked.art).toEqual({
+      status: "failed",
+      error:
+        "safety brake: 1 of 7 art tags (14.3%) would be removed, so nothing was changed. " +
+        "If Scryfall really removed them, rerun with --allow-missing.",
+    });
+    expect(await stored()).toEqual(before);
+
+    const allowed = await loadBoth(fake, { allowMissing: true });
+    expect(allowed.function).toMatchObject({ status: "unchanged" });
+    expect(allowed.art).toMatchObject({
+      status: "succeeded",
+      counts: {
+        tagsRemoved: 1,
+        taggingsRemoved: 1,
+        brakeOverridden: [{ table: "tag", removed: 1, stored: ART_TAGS }],
+      },
+    });
+    expect(await storedTag(tagIds.elwing)).toBeUndefined();
+    expect(await stored()).toEqual({
+      function_tags: FUNCTION_TAGS,
+      function_taggings: FUNCTION_TAGGINGS,
+      art_tags: ART_TAGS - 1,
+      art_taggings: ART_TAGGINGS - 1,
     });
   });
 });
