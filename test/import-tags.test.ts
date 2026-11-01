@@ -5,10 +5,10 @@ import { gzipSync } from "node:zlib";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { importRun, tag, tagging } from "@/db/schema";
-import { TAG_SOURCES } from "@/db/tags";
+import { TAG_SOURCES, tooManyRemoved } from "@/db/tags";
 import { userAgent } from "@/lib/http-client";
 import { createScryfallClient } from "@/lib/scryfall/client";
-import { importTagFile } from "@/lib/scryfall/tag-import";
+import { importTagFile, type TagImportOptions } from "@/lib/scryfall/tag-import";
 import { checkTags, readTags, TagTally, type ScryfallTag, type TagKind } from "@/lib/scryfall/tags";
 import { openTestDatabase, resetTags, testStager, type TestDatabase } from "./db";
 import {
@@ -254,12 +254,16 @@ describe("importTagFile (a plain run of the function tag file)", () => {
     await database.close();
   });
 
-  const load = (fake: ReturnType<typeof fakeScryfallTags>) =>
+  const load = (
+    fake: ReturnType<typeof fakeScryfallTags>,
+    options: Partial<Pick<TagImportOptions, "kind" | "allowMissing">> = {},
+  ) =>
     importTagFile({
       kind: "function",
       db: database.db,
       client: clientFor(fake),
       stageRows: testStager(database),
+      ...options,
     });
 
   const storedTags = () => database.db.select().from(tag).orderBy(asc(tag.slug));
@@ -292,7 +296,9 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       taggings: FUNCTION_TAGGINGS,
       tagsAdded: FUNCTION_TAGS,
       tagsChanged: 0,
+      tagsRemoved: 0,
       taggingsAdded: FUNCTION_TAGGINGS,
+      taggingsRemoved: 0,
     };
     expect(result).toEqual({ status: "succeeded", fileUri: fake.fileUri("oracle_tags"), counts });
 
@@ -390,7 +396,9 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       taggings: FUNCTION_TAGGINGS + 1,
       tagsAdded: 0,
       tagsChanged: 1,
+      tagsRemoved: 0,
       taggingsAdded: 1,
+      taggingsRemoved: 0,
     });
     expect(await storedTag(tagIds.triggerOnceEachTurn)).toMatchObject({
       aliases: ["once per turn"],
@@ -470,6 +478,189 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       slug: "trigger-once-each-turn",
     });
     expect(await taggingsOf(tagIds.triggerOnceEachTurn)).toHaveLength(1);
+  });
+
+  // `n` made-up function tags with no taggings, so one real tag is under 5% of those stored.
+  const madeUpTags = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      changedTagLine(tagIds.triggerOnceEachTurn, {
+        id: madeUpId(1000 + i),
+        slug: `made-up-${i}`,
+        label: `made up ${i}`,
+        taggings: [],
+      }),
+    );
+  // A tag's line with its first `n` taggings dropped.
+  const withoutTaggings = (id: string, n: number) => {
+    const line = JSON.parse(tagLine(id)) as { taggings: unknown[] };
+    return changedTagLine(id, { taggings: line.taggings.slice(n) });
+  };
+
+  it("deletes the tags and taggings no longer in the file, and logs how many went", async () => {
+    const padding = madeUpTags(20);
+    const fake = fakeScryfallTags({ oracle_tags: [...functionTagLines, ...padding] });
+    await load(fake);
+    const stored = FUNCTION_TAGS + 20;
+
+    fake.state.oracle_tags = [
+      ...functionTagLines.filter((line) => !line.includes(tagIds.triggerOnceEachTurn)),
+      ...padding,
+    ];
+    nextDay(fake, tagIds.synergySacrificeSelf, withoutTaggings(tagIds.synergySacrificeSelf, 1));
+    const result = await load(fake);
+
+    // trigger-once-each-turn and its one tagging, and one of synergy-sacrifice-self's.
+    expect(result.counts).toMatchObject({
+      tags: stored - 1,
+      tagsAdded: 0,
+      tagsRemoved: 1,
+      taggingsAdded: 0,
+      taggingsRemoved: 2,
+    });
+    expect(result.counts).not.toHaveProperty("brakeOverridden");
+    expect(await storedTag(tagIds.triggerOnceEachTurn)).toBeUndefined();
+    expect(await taggingsOf(tagIds.triggerOnceEachTurn)).toEqual([]);
+    expect(await taggingsOf(tagIds.synergySacrificeSelf)).toHaveLength(14);
+    expect(await taggingCount()).toBe(FUNCTION_TAGGINGS - 2);
+    expect((await runs())[1]).toMatchObject({
+      status: "succeeded",
+      counts: { tagsRemoved: 1, taggingsRemoved: 2 },
+    });
+  });
+
+  describe("the safety brake", () => {
+    it("trips when more than 5% of what is stored would go, and never with nothing stored", () => {
+      expect(tooManyRemoved(5, 100)).toBe(false);
+      expect(tooManyRemoved(6, 100)).toBe(true);
+      expect(tooManyRemoved(1, 25)).toBe(false);
+      expect(tooManyRemoved(2, 25)).toBe(true);
+      expect(tooManyRemoved(0, 0)).toBe(false);
+    });
+
+    const snapshot = async () => ({
+      tags: await storedTags(),
+      taggings: await database.db
+        .select()
+        .from(tagging)
+        .orderBy(asc(tagging.tagId), asc(tagging.oracleId)),
+    });
+
+    it("stops a run that would remove more than 5% of the stored tags, changing nothing and logging what it would have removed; --allow-missing lets it through", async () => {
+      const padding = madeUpTags(20);
+      const fake = fakeScryfallTags({ oracle_tags: [...functionTagLines, ...padding] });
+      await load(fake);
+      const before = await snapshot();
+
+      // sacrifice-matters has no taggings of its own: only the tag count trips.
+      const gone = [tagIds.triggerOnceEachTurn, tagIds.sacrificeMatters];
+      fake.state.oracle_tags = [
+        ...functionTagLines.filter((line) => !gone.some((id) => line.includes(`"id":"${id}"`))),
+        ...padding,
+      ];
+      fake.state.updatedAt = "2026-10-29T21:00:41.000+00:00";
+      const message =
+        "safety brake: 2 of 25 function tags (8.0%) would be removed, so nothing was changed. " +
+        "If Scryfall really removed them, rerun with --allow-missing.";
+      await expect(load(fake)).rejects.toThrow(message);
+
+      expect(await snapshot()).toEqual(before);
+      expect((await runs())[1]).toMatchObject({
+        status: "failed",
+        fileUri: fake.fileUri("oracle_tags"),
+        counts: { tags: 23, tagsRemoved: 2, taggingsRemoved: 1 },
+        error: message,
+      });
+
+      const allowed = await load(fake, { allowMissing: true });
+      expect(allowed.counts).toMatchObject({
+        tagsRemoved: 2,
+        taggingsRemoved: 1,
+        brakeOverridden: [{ table: "tag", removed: 2, stored: 25 }],
+      });
+      expect(await storedTag(tagIds.sacrificeMatters)).toBeUndefined();
+      expect((await runs())[2]).toMatchObject({
+        status: "succeeded",
+        counts: { brakeOverridden: [{ table: "tag", removed: 2, stored: 25 }] },
+      });
+    });
+
+    it("stops a run that would remove more than 5% of the stored taggings, even when as many are added", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake);
+
+      // 7 of 156 (4.5%) go.
+      nextDay(fake, tagIds.yourSacrificeMatters, withoutTaggings(tagIds.yourSacrificeMatters, 7));
+      expect((await load(fake)).counts).toMatchObject({ tagsRemoved: 0, taggingsRemoved: 7 });
+      await load(fakeScryfallTags({ updatedAt: "2026-10-30T21:00:41.000+00:00" }));
+      const before = await snapshot();
+
+      // 8 of 156 (5.1%) go and 8 new ones come: no net change, but the brake trips.
+      const kept = JSON.parse(withoutTaggings(tagIds.yourSacrificeMatters, 8)) as {
+        taggings: unknown[];
+      };
+      const added = Array.from({ length: 8 }, (_, n) => ({
+        oracle_id: madeUpId(n),
+        weight: "median",
+      }));
+      fake.state.oracle_tags = functionTagLines.map((line) =>
+        line.includes(`"id":"${tagIds.yourSacrificeMatters}"`)
+          ? changedTagLine(tagIds.yourSacrificeMatters, { taggings: [...kept.taggings, ...added] })
+          : line,
+      );
+      fake.state.updatedAt = "2026-10-31T21:00:41.000+00:00";
+      await expect(load(fake)).rejects.toThrow(
+        /^safety brake: 8 of 156 function taggings \(5\.1%\) would be removed/,
+      );
+      expect(await snapshot()).toEqual(before);
+      expect((await runs()).at(-1)).toMatchObject({
+        status: "failed",
+        counts: { taggings: FUNCTION_TAGGINGS, tagsRemoved: 0, taggingsRemoved: 8 },
+      });
+
+      const allowed = await load(fake, { allowMissing: true });
+      expect(allowed.counts).toMatchObject({
+        taggingsAdded: 8,
+        taggingsRemoved: 8,
+        brakeOverridden: [{ table: "tagging", removed: 8, stored: 156 }],
+      });
+      expect(await taggingCount()).toBe(FUNCTION_TAGGINGS);
+    });
+
+    it("names both when tags and taggings would go", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake);
+      fake.state.oracle_tags = functionTagLines.filter(
+        (line) => !line.includes(`"id":"${tagIds.synergySacrificeSelf}"`),
+      );
+      fake.state.updatedAt = "2026-10-29T21:00:41.000+00:00";
+      await expect(load(fake)).rejects.toThrow(
+        "safety brake: 1 of 5 function tags (20.0%) and 15 of 156 function taggings (9.6%) " +
+          "would be removed",
+      );
+    });
+
+    it("counts only the file's own kind: a first function run beside stored art tags removes nothing", async () => {
+      await load(fakeScryfallTags(), { kind: "art" });
+      const result = await load(fakeScryfallTags());
+      expect(result.counts).toMatchObject({
+        tagsAdded: FUNCTION_TAGS,
+        tagsRemoved: 0,
+        taggingsAdded: FUNCTION_TAGGINGS,
+        taggingsRemoved: 0,
+      });
+      expect(await storedTag(tagIds.elwing)).toMatchObject({ kind: "art" });
+      expect(await taggingCount()).toBe(FUNCTION_TAGGINGS + ART_TAGGINGS);
+
+      // And the function file, loaded again without a tag, leaves the art tags alone.
+      const fewer = functionTagLines.filter((line) => !line.includes(tagIds.triggerOnceEachTurn));
+      const again = await load(
+        fakeScryfallTags({ oracle_tags: fewer, updatedAt: "2026-10-29T21:00:41.000+00:00" }),
+        { allowMissing: true },
+      );
+      expect(again.counts).toMatchObject({ tagsRemoved: 1, taggingsRemoved: 1 });
+      expect((await storedTags()).filter((stored) => stored.kind === "art")).toHaveLength(ART_TAGS);
+      expect(await taggingCount()).toBe(FUNCTION_TAGGINGS - 1 + ART_TAGGINGS);
+    });
   });
 
   describe("a run that fails part way changes nothing and is logged", () => {

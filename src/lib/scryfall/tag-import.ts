@@ -1,4 +1,4 @@
-import { logRun } from "@/db/import-run";
+import { BrakeError, logRun } from "@/db/import-run";
 import type { Db } from "@/db/query";
 import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
 import { applyTags, TAG_SOURCES, TAG_STAGING, type TagCounts } from "@/db/tags";
@@ -13,6 +13,8 @@ export interface TagImportOptions {
   db: Db;
   client: ScryfallClient;
   stageRows: RowStager;
+  // Let a run past the safety brake, after a person has checked the removals.
+  allowMissing?: boolean;
 }
 
 export interface TagImportResult {
@@ -22,7 +24,7 @@ export interface TagImportResult {
 }
 
 // One tag file's load. The file streams from disk into staging, then is applied in one
-// transaction (decision 35): all of it or nothing. A failed run is still logged in
+// transaction (decision 35): all of it or nothing, the safety brake's stop included. A failed run is still logged in
 // import_run, then the error is thrown on (decision 34).
 export async function importTagFile(options: TagImportOptions): Promise<TagImportResult> {
   const { kind, db, client } = options;
@@ -43,6 +45,7 @@ export async function importTagFile(options: TagImportOptions): Promise<TagImpor
       );
       return applyTags(db, {
         kind,
+        allowMissing: options.allowMissing ?? false,
         run: {
           startedAt,
           fileUri: current.uri,
@@ -59,7 +62,11 @@ export async function importTagFile(options: TagImportOptions): Promise<TagImpor
       startedAt,
       fileUri: file?.uri,
       fileUpdatedAt: file?.updatedAt,
-      counts: tally.lines > 0 ? tally.summary() : {},
+      counts: {
+        ...(tally.lines > 0 ? tally.summary() : {}),
+        // A run the brake stopped logs the removals it would have made.
+        ...(error instanceof BrakeError ? error.counts : {}),
+      },
       error: error instanceof Error ? error.message : String(error),
     });
     throw error;

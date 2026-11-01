@@ -3,8 +3,16 @@ import type { Db } from "./query";
 import { importRun, importStatus } from "./schema";
 
 // A run its safety brake stopped. Nothing was changed; a person checks the drop
-// is real, then reruns with --allow-missing.
-export class BrakeError extends Error {}
+// is real, then reruns with --allow-missing. `counts` holds what the run would have
+// removed, for its failed run's log.
+export class BrakeError extends Error {
+  constructor(
+    message: string,
+    readonly counts: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+}
 
 // The date of the newest file any successful run of `source` loaded, so a file no
 // newer is skipped. Unlike the last run's, it can't slip back when a stale or
