@@ -5,7 +5,7 @@ date: Oct 29, 2026
 
 # Function and art tags from Scryfall's tag files
 
-Function tags and art tags come from Scryfall's Oracle Tags and Art Tags bulk files, loaded nightly; searching for a tag includes its child tags, as Scryfall's search does
+Function tags and art tags come from Scryfall's Oracle Tags and Art Tags bulk files, loaded nightly; searching for a tag includes its child tags, as Scryfall's search does. A tag is found by its slug, label or any alias, compared without capitals, accents, spaces or punctuation; tags sharing such a name are searched together; an old slug stops working after a rename; and a tag name we don't know is ignored with a warning, as Scryfall gives none
 
 **Why:**
 
@@ -19,3 +19,7 @@ Function tags and art tags come from Scryfall's Oracle Tags and Art Tags bulk fi
 **Considered options**, from the Alternatives considered table ([`docs/architecture.md` §7](https://github.com/healingpro/localcardboard/blob/136b21d/docs/architecture.md#7-alternatives-considered)):
 
 - Rejected: Rules-text patterns only; writing our own tags. In the research test, a rules-text pattern found 249 of the 581 black-green "rewarded when creatures die" cards that tags and pattern found together; writing our own tags would repeat years of Scryfall's community work
+
+**Changes:**
+
+- Nov 1, 2026, widened (Ronny, [grilling of #45](https://github.com/healingpro/localcardboard/issues/45#issuecomment-6563503265)): how a tag name is matched, and what an unknown or renamed one does, following what Scryfall was measured to do ([`docs/research/scryfall-tags.md`](https://github.com/healingpro/localcardboard/blob/search/docs/research/scryfall-tags.md) §8), except the warning, which follows `docs/agents/search-words.md` step 2

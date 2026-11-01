@@ -146,6 +146,17 @@ _Avoid_: illustration tag, function tag (describes what the card does instead)
 **Child tag**:
 A narrower tag filed under a broader one, e.g. blood-artist-ability under death-trigger. Searching for a tag also finds the cards of its child tags.
 
+**Tagging**:
+One link between a tag and what it describes: a card, for a function tag, or an artwork, for an art tag.
+_Avoid_: tag (the label itself), card tag
+
+**Tag name**:
+Any name a tag answers to in search: its short name, its display name or one of its other names. Names can change; the tag's Scryfall ID doesn't.
+_Avoid_: slug (a shop's permanent short name), label
+
+**Hidden tag**:
+A tag switched off by us. Its own name and taggings stop counting; the child tags under it still count.
+
 **Nickname**:
 A search word for a named group of cards that Scryfall doesn't define publicly, e.g. `is:fetchland` or `is:commander`.
 
