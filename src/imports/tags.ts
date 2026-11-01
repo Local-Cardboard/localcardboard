@@ -9,11 +9,15 @@
 //                                          ones no longer in its file; its safety brake
 //                                          stops it, changing nothing, when it would
 //                                          remove more than 5% of that kind's stored tags
-//                                          or taggings. One file failing leaves the other
-//                                          file's run as it went; the command prints both,
-//                                          then exits 1 naming the failed file
+//                                          or taggings. Up to 10 odd tag lines per file
+//                                          are skipped and listed, each tag kept as
+//                                          stored; an 11th fails that file's run. One
+//                                          file failing leaves the other file's run as
+//                                          it went; the command prints both, then exits 1
+//                                          naming the failed file
 //   npm run import:tags -- --check         finds, downloads and reads both files through
-//                                          the shape check; touches no database
+//                                          the shape check, listing odd lines; touches no
+//                                          database
 //   npm run import:tags -- --force         load both files even if they aren't newer than
 //                                          the newest loaded, e.g. after fixing the import
 //   npm run import:tags -- --allow-missing let one run past the safety brake, after a
@@ -22,6 +26,7 @@
 //                                          loaded is skipped, so on a same-day rerun it
 //                                          reaches only the one the brake stopped
 import { copyRows } from "@/db/staging";
+import { describeOdd } from "@/lib/odd-records";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
 import { checkTags, TAG_FILES, TAG_KINDS, type TagKind } from "@/lib/scryfall/tags";
@@ -39,6 +44,8 @@ await runImportCommand("import:tags", {
       console.log(`    file      ${file.fileUri} (${file.compressedBytes} bytes)`);
       console.log(`    tags      ${file.tags}`);
       console.log(`    taggings  ${file.taggings}`);
+      console.log(`    odd       ${file.oddRecords.length}`);
+      for (const odd of file.oddRecords) console.log(`      ${describeOdd(odd)}`);
     }
     console.log(`  peak memory ${report.peakMemoryMb} MB`);
   },
@@ -78,6 +85,8 @@ function printOutcome(kind: TagKind, outcome: TagFileOutcome) {
     `  taggings  ${counts.taggings} read, ${counts.taggingsAdded} added, ` +
       `${counts.taggingsRemoved} removed`,
   );
+  console.log(`  odd       ${counts.oddRecords.length} lines skipped`);
+  for (const odd of counts.oddRecords) console.warn(`  warning: ${describeOdd(odd)}`);
   for (const override of counts.brakeOverridden ?? []) {
     console.warn(
       `  warning: --allow-missing let ${override.removed} of ${override.stored} ` +

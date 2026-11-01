@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
 import { z } from "zod";
-import { describeOdd, fileName, type OddRecord } from "@/lib/odd-records";
+import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
 import { describeProblem } from "@/lib/parse";
 import { fetchBulkListing } from "./api";
 import type { ScryfallClient } from "./client";
@@ -114,23 +114,36 @@ export class TagTally {
   lines = 0;
   tags = 0;
   taggings = 0;
+  oddRecords: OddRecord[] = [];
 
   summary() {
-    return { lines: this.lines, tags: this.tags, taggings: this.taggings };
+    return {
+      lines: this.lines,
+      tags: this.tags,
+      taggings: this.taggings,
+      oddRecords: this.oddRecords,
+    };
   }
 }
 
 // Streams a tag file (.jsonl.gz) one tag at a time from disk, so a line of over
 // 1 MB is fine and memory stays flat however big the file is (decision 35). A file
 // that isn't one tag per line, or holds no tags, has changed format and fails the
-// run (decision 39). Until odd lines are allowed (#115), so does any line failing
-// the shape check.
+// run. A line failing the shape check is an odd record, skipped and listed; more than
+// 10 fail the run (decisions 39, 72). So is a second line with a tag ID already read:
+// it isn't known which line is right, so the run keeps that tag as stored.
 export async function* readTags(
   kind: TagKind,
   path: string,
   tally: TagTally,
 ): AsyncGenerator<ScryfallTag> {
   const file = fileName(path);
+  // The line each tag ID was read on: a few thousand IDs.
+  const seen = new Map<string, number>();
+  const odd = (record: Omit<OddRecord, "file">) => {
+    tally.oddRecords.push({ file, ...record });
+    checkOddLimit(tally.oddRecords);
+  };
   const lines = createInterface({
     input: createReadStream(path).pipe(createGunzip()),
     crlfDelay: Infinity,
@@ -146,7 +159,16 @@ export async function* readTags(
       );
     }
     const result = processTagLine(kind, line, tally.lines);
-    if ("odd" in result) throw new Error(describeOdd({ file, ...result.odd }));
+    if ("odd" in result) {
+      odd(result.odd);
+      continue;
+    }
+    const first = seen.get(result.tag.id);
+    if (first !== undefined) {
+      odd({ line: tally.lines, id: result.tag.id, problem: `tag ID also on line ${first}` });
+      continue;
+    }
+    seen.set(result.tag.id, tally.lines);
     tally.tags += 1;
     tally.taggings += result.tag.taggings.length;
     yield result.tag;
@@ -162,6 +184,8 @@ export interface TagFileReport {
   compressedBytes: number;
   tags: number;
   taggings: number;
+  // The lines skipped as odd records (decision 39).
+  oddRecords: OddRecord[];
 }
 
 export type TagCheckReport = Record<TagKind, TagFileReport> & { peakMemoryMb: number };
@@ -181,6 +205,7 @@ export async function checkTags(client: ScryfallClient): Promise<TagCheckReport>
       compressedBytes: listing.compressed_size,
       tags: tally.tags,
       taggings: tally.taggings,
+      oddRecords: tally.oddRecords,
     };
   }
   return {

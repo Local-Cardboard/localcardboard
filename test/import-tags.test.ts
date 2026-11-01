@@ -59,6 +59,7 @@ describe("readTags", () => {
       lines: FUNCTION_TAGS,
       tags: FUNCTION_TAGS,
       taggings: FUNCTION_TAGGINGS,
+      oddRecords: [],
     });
     expect(byId(tags, tagIds.sacrificeMatters)).toEqual({
       id: tagIds.sacrificeMatters,
@@ -87,7 +88,12 @@ describe("readTags", () => {
 
   it("reads each art tag line as one tag, with its illustration IDs", async () => {
     const { tags, tally } = await read("art", artTagLines);
-    expect(tally.summary()).toEqual({ lines: ART_TAGS, tags: ART_TAGS, taggings: ART_TAGGINGS });
+    expect(tally.summary()).toEqual({
+      lines: ART_TAGS,
+      tags: ART_TAGS,
+      taggings: ART_TAGGINGS,
+      oddRecords: [],
+    });
     expect(byId(tags, tagIds.elwing)).toEqual({
       id: tagIds.elwing,
       kind: "art",
@@ -144,41 +150,103 @@ describe("the tag files' shape check", () => {
     expect(tags[0]?.description).toBeNull();
   });
 
-  it("fails the run on a tagging of the other file's kind, naming the file, line and tag", async () => {
+  it("skips a tagging of the other file's kind as an odd record, naming the file, line and tag", async () => {
     const illustrationInOracleTags = changedTagLine(tagIds.triggerOnceEachTurn, {
       taggings: [{ illustration_id: madeUpId(1), weight: "median" }],
     });
-    await expect(
-      read("function", [tagLine(tagIds.sacrificeMatters), illustrationInOracleTags]),
-    ).rejects.toThrow(
-      new RegExp(
-        `^\\S+\\.jsonl line 2 \\(${tagIds.triggerOnceEachTurn}\\): taggings\\.0\\.oracle_id`,
-      ),
-    );
+    const { tags, tally } = await read("function", [
+      tagLine(tagIds.sacrificeMatters),
+      illustrationInOracleTags,
+    ]);
+    expect(tags.map((tag) => tag.id)).toEqual([tagIds.sacrificeMatters]);
+    expect(tally.oddRecords).toEqual([
+      {
+        file: expect.stringMatching(/\.jsonl$/),
+        line: 2,
+        id: tagIds.triggerOnceEachTurn,
+        problem: expect.stringMatching(/^taggings\.0\.oracle_id/),
+      },
+    ]);
 
     const oracleInArtTags = changedTagLine(tagIds.elwing, {
       taggings: [{ oracle_id: madeUpId(1), weight: "median" }],
     });
-    await expect(read("art", [oracleInArtTags])).rejects.toThrow(/taggings\.0\.illustration_id/);
+    const art = await read("art", [tagLine(tagIds.zircon), oracleInArtTags]);
+    expect(art.tally.oddRecords[0]?.problem).toMatch(/taggings\.0\.illustration_id/);
   });
 
-  it("fails the run on a tagging carrying both kinds of ID", async () => {
+  it("skips a tagging carrying both kinds of ID as an odd record", async () => {
     const both = changedTagLine(tagIds.elwing, {
       taggings: [{ illustration_id: madeUpId(1), oracle_id: madeUpId(2), weight: "median" }],
     });
-    await expect(read("art", [both])).rejects.toThrow(/taggings\.0\.oracle_id/);
+    const { tally } = await read("art", [tagLine(tagIds.zircon), both]);
+    expect(tally.oddRecords[0]?.problem).toMatch(/taggings\.0\.oracle_id/);
   });
 
-  it("fails the run on a tag of the other kind", async () => {
-    await expect(read("function", [tagLine(tagIds.elwing)])).rejects.toThrow(/type: /);
-    await expect(read("art", [tagLine(tagIds.sacrificeMatters)])).rejects.toThrow(/type: /);
+  it("skips a tag of the other kind as an odd record", async () => {
+    const { tally } = await read("function", [
+      tagLine(tagIds.sacrificeMatters),
+      tagLine(tagIds.elwing),
+    ]);
+    expect(tally.oddRecords).toMatchObject([
+      { line: 2, id: tagIds.elwing, problem: expect.stringMatching(/^type: /) },
+    ]);
   });
 
-  it("fails the run on any line failing the check, until odd lines come in #115", async () => {
-    await expect(read("art", [...artTagLines, "{not json"])).rejects.toThrow(
-      /line 8: not valid JSON/,
+  it("skips up to 10 odd lines, listing each, with the tag ID when the line shows one, and reads the rest", async () => {
+    const odd = [
+      "{not json",
+      '{"id": 1}',
+      changedTagLine(tagIds.zircon, { slug: "" }),
+      ...Array.from({ length: 7 }, (_, n) =>
+        changedTagLine(tagIds.elwing, { id: madeUpId(n), object: "card" }),
+      ),
+    ];
+    const { tags, tally } = await read("art", [
+      ...artTagLines.filter((line) => !line.includes(tagIds.zircon)),
+      ...odd,
+    ]);
+    expect(tags).toHaveLength(ART_TAGS - 1);
+    expect(tally.summary()).toMatchObject({ lines: ART_TAGS - 1 + 10, tags: ART_TAGS - 1 });
+    expect(tally.oddRecords).toHaveLength(10);
+    expect(tally.oddRecords.slice(0, 4)).toEqual([
+      { file: expect.any(String), line: 7, problem: "not valid JSON" },
+      { file: expect.any(String), line: 8, problem: expect.stringMatching(/^object: /) },
+      {
+        file: expect.any(String),
+        line: 9,
+        id: tagIds.zircon,
+        problem: expect.stringMatching(/^slug: /),
+      },
+      {
+        file: expect.any(String),
+        line: 10,
+        id: madeUpId(0),
+        problem: expect.stringMatching(/^object: /),
+      },
+    ]);
+    expect(tally.summary().oddRecords).toBe(tally.oddRecords);
+  });
+
+  it("fails the run on an 11th odd line: the format may have changed", async () => {
+    const odd = Array.from({ length: 11 }, () => "{not json");
+    await expect(read("art", [...artTagLines, ...odd])).rejects.toThrow(
+      /^more than 10 odd records, so the format may have changed; nothing was changed\. First problems: \S+\.jsonl line 8: not valid JSON/,
     );
-    await expect(read("art", [...artTagLines, '{"id": 1}'])).rejects.toThrow(/line 8: /);
+  });
+
+  it("skips a second line with a tag ID already read as an odd record, naming the first line", async () => {
+    const again = changedTagLine(tagIds.zircon, { aliases: ["zircons"] });
+    const { tags, tally } = await read("art", [...artTagLines, again]);
+    expect(tags).toHaveLength(ART_TAGS);
+    expect(tally.oddRecords).toEqual([
+      {
+        file: expect.any(String),
+        line: 8,
+        id: tagIds.zircon,
+        problem: `tag ID also on line ${artTagLines.findIndex((line) => line.includes(tagIds.zircon)) + 1}`,
+      },
+    ]);
   });
 
   it("fails loudly on a file that is one JSON array, as the Tags page describes, not one tag per line", async () => {
@@ -212,6 +280,7 @@ describe("checkTags (--check)", () => {
       compressedBytes: fake.file("oracle_tags").length,
       tags: FUNCTION_TAGS,
       taggings: FUNCTION_TAGGINGS,
+      oddRecords: [],
     });
     expect(report.art).toEqual({
       fileUri: "https://data.scryfall.io/art-tags/art-tags-20261028210039.jsonl.gz",
@@ -219,6 +288,7 @@ describe("checkTags (--check)", () => {
       compressedBytes: fake.file("art_tags").length,
       tags: ART_TAGS,
       taggings: ART_TAGGINGS,
+      oddRecords: [],
     });
     expect(report.peakMemoryMb).toBeGreaterThan(0);
 
@@ -234,6 +304,24 @@ describe("checkTags (--check)", () => {
       "*/*",
       "application/json",
       "*/*",
+    ]);
+  });
+
+  it("lists the odd records it finds in each file", async () => {
+    const odd = changedTagLine(tagIds.elwing, { slug: "" });
+    const fake = fakeScryfallTags({
+      art_tags: [...artTagLines.filter((line) => !line.includes(tagIds.elwing)), odd],
+    });
+    const report = await checkTags(clientFor(fake));
+    expect(report.function.oddRecords).toEqual([]);
+    expect(report.art).toMatchObject({ tags: ART_TAGS - 1, taggings: ART_TAGGINGS - 1 });
+    expect(report.art.oddRecords).toEqual([
+      {
+        file: "art-tags-20261028210039.jsonl",
+        line: ART_TAGS,
+        id: tagIds.elwing,
+        problem: expect.stringMatching(/^slug: /),
+      },
     ]);
   });
 
@@ -302,6 +390,7 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       lines: FUNCTION_TAGS,
       tags: FUNCTION_TAGS,
       taggings: FUNCTION_TAGGINGS,
+      oddRecords: [],
       tagsAdded: FUNCTION_TAGS,
       tagsChanged: 0,
       tagsRemoved: 0,
@@ -402,6 +491,7 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       lines: FUNCTION_TAGS,
       tags: FUNCTION_TAGS,
       taggings: FUNCTION_TAGGINGS + 1,
+      oddRecords: [],
       tagsAdded: 0,
       tagsChanged: 1,
       tagsRemoved: 0,
@@ -579,6 +669,118 @@ describe("importTagFile (a plain run of the function tag file)", () => {
     });
   });
 
+  describe("odd lines", () => {
+    // The fake's file with the lines of tag `id` replaced by `lines`, built a day later.
+    const replaced = (fake: ReturnType<typeof fakeScryfallTags>, id: string, lines: string[]) => {
+      fake.state.oracle_tags = fake.state.oracle_tags.flatMap((line) =>
+        line.includes(`"id":"${id}"`) ? lines : [line],
+      );
+      fake.state.updatedAt = dayAfter(fake.state.updatedAt);
+    };
+    const taggingsOfEach = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          Object.values(tagIds).map(async (id) => [id, await taggingsOf(id)] as const),
+        ),
+      );
+
+    it("skips an odd line, lists it in the run log, and keeps its tag and taggings as stored, not counted as removed", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake);
+      const tagBefore = await storedTag(tagIds.synergySacrificeSelf);
+      const taggingsBefore = await taggingsOfEach();
+
+      // Missing from the file, synergy-sacrifice-self (1 of 5 tags, 15 of 156 taggings)
+      // would trip the brake.
+      const odd = changedTagLine(tagIds.synergySacrificeSelf, { slug: "", taggings: [] });
+      replaced(fake, tagIds.synergySacrificeSelf, [odd]);
+      nextDay(
+        fake,
+        tagIds.triggerOnceEachTurn,
+        changedTagLine(tagIds.triggerOnceEachTurn, { aliases: ["once per turn"] }),
+      );
+      const result = await load(fake);
+
+      const oddRecords = [
+        {
+          file: "oracle-tags-20261030210039.jsonl",
+          line: 4,
+          id: tagIds.synergySacrificeSelf,
+          problem: expect.stringMatching(/^slug: /),
+        },
+      ];
+      expect(result.counts).toEqual({
+        lines: FUNCTION_TAGS,
+        tags: FUNCTION_TAGS - 1,
+        taggings: FUNCTION_TAGGINGS - 15,
+        oddRecords,
+        tagsAdded: 0,
+        tagsChanged: 1,
+        tagsRemoved: 0,
+        taggingsAdded: 0,
+        taggingsRemoved: 0,
+      });
+      expect(await storedTag(tagIds.synergySacrificeSelf)).toEqual(tagBefore);
+      expect(await taggingsOfEach()).toEqual(taggingsBefore);
+      expect(await storedTag(tagIds.triggerOnceEachTurn)).toMatchObject({
+        aliases: ["once per turn"],
+      });
+      expect((await runs())[1]).toMatchObject({ status: "succeeded", counts: { oddRecords } });
+    });
+
+    it("keeps a tag whose ID is on two lines as stored, applying neither line", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake);
+      const tagBefore = await storedTag(tagIds.triggerOnceEachTurn);
+
+      replaced(fake, tagIds.triggerOnceEachTurn, [
+        changedTagLine(tagIds.triggerOnceEachTurn, { aliases: ["once per turn"], taggings: [] }),
+        changedTagLine(tagIds.triggerOnceEachTurn, { aliases: ["once a turn"] }),
+      ]);
+      const result = await load(fake);
+
+      expect(result.counts).toMatchObject({
+        oddRecords: [{ line: 6, id: tagIds.triggerOnceEachTurn, problem: "tag ID also on line 5" }],
+        tagsChanged: 0,
+        tagsRemoved: 0,
+        taggingsRemoved: 0,
+      });
+      expect(await storedTag(tagIds.triggerOnceEachTurn)).toEqual(tagBefore);
+      expect(await taggingsOf(tagIds.triggerOnceEachTurn)).toHaveLength(1);
+    });
+
+    it("adds nothing for a new tag whose line is odd", async () => {
+      const fake = fakeScryfallTags({
+        oracle_tags: functionTagLines.filter((line) => !line.includes(tagIds.triggerOnceEachTurn)),
+      });
+      await load(fake);
+      fake.state.oracle_tags = [
+        ...fake.state.oracle_tags,
+        changedTagLine(tagIds.triggerOnceEachTurn, { label: "" }),
+      ];
+      fake.state.updatedAt = dayAfter(fake.state.updatedAt);
+      const result = await load(fake);
+      expect(result.counts).toMatchObject({ tagsAdded: 0, taggingsAdded: 0 });
+      expect(await storedTag(tagIds.triggerOnceEachTurn)).toBeUndefined();
+    });
+
+    it("can't match a line too broken to show its tag ID, so that tag is gone for the night", async () => {
+      const padding = madeUpTags(20);
+      const fake = fakeScryfallTags({ oracle_tags: [...functionTagLines, ...padding] });
+      await load(fake);
+
+      replaced(fake, tagIds.triggerOnceEachTurn, ['{"object":"tag","id":']);
+      const result = await load(fake);
+      expect(result.counts).toMatchObject({
+        oddRecords: [{ line: 5, problem: "not valid JSON" }],
+        tagsRemoved: 1,
+        taggingsRemoved: 1,
+      });
+      expect(result.counts.oddRecords[0]).not.toHaveProperty("id");
+      expect(await storedTag(tagIds.triggerOnceEachTurn)).toBeUndefined();
+    });
+  });
+
   describe("the safety brake", () => {
     it("trips when more than 5% of what is stored would go, and never with nothing stored", () => {
       expect(tooManyRemoved(5, 100)).toBe(false);
@@ -732,14 +934,16 @@ describe("importTagFile (a plain run of the function tag file)", () => {
         }),
       );
 
-    it("while reading the file", async () => {
+    it("while reading the file, at its 11th odd line", async () => {
       const fake = fakeScryfallTags();
       await load(fake);
       const before = await snapshot();
 
       changedFile(fake);
-      fake.state.oracle_tags = [...fake.state.oracle_tags, "{not json"];
-      await expect(load(fake)).rejects.toThrow(/line 6: not valid JSON/);
+      const odd = Array.from({ length: 11 }, () => "{not json");
+      fake.state.oracle_tags = [...fake.state.oracle_tags, ...odd];
+      const tooMany = /^more than 10 odd records, .* First problems: \S+ line 6: not valid JSON/;
+      await expect(load(fake)).rejects.toThrow(tooMany);
 
       expect(await snapshot()).toEqual(before);
       const failed = (await runs())[1];
@@ -747,9 +951,22 @@ describe("importTagFile (a plain run of the function tag file)", () => {
         status: "failed",
         fileUri: fake.fileUri("oracle_tags"),
         fileUpdatedAt: new Date("2026-10-29T21:00:39Z"),
-        counts: { lines: 6, tags: FUNCTION_TAGS, taggings: FUNCTION_TAGGINGS + 1 },
+        counts: { lines: 16, tags: FUNCTION_TAGS, taggings: FUNCTION_TAGGINGS + 1 },
       });
-      expect(failed?.error).toMatch(/line 6: not valid JSON/);
+      expect((failed?.counts as { oddRecords: unknown[] }).oddRecords).toHaveLength(11);
+      expect(failed?.error).toMatch(tooMany);
+    });
+
+    it("while reading a file that has become one JSON array", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake);
+      const before = await snapshot();
+
+      changedFile(fake);
+      fake.state.text = { oracle_tags: `[${fake.state.oracle_tags.join(",")}]` };
+      await expect(load(fake)).rejects.toThrow(/is a JSON array/);
+      expect(await snapshot()).toEqual(before);
+      expect((await runs())[1]).toMatchObject({ status: "failed" });
     });
 
     it("while applying, after a changed tag is written", async () => {
@@ -930,7 +1147,9 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
   });
 
   it("a failing art file leaves the function file's load in place, and the other way round", async () => {
-    const fake = fakeScryfallTags({ art_tags: [...artTagLines, "{not json"] });
+    // Eleven odd lines are more than a run skips.
+    const tooManyOdd = Array.from({ length: 11 }, () => "{not json");
+    const fake = fakeScryfallTags({ art_tags: [...artTagLines, ...tooManyOdd] });
     const first = await loadBoth(fake);
     expect(first.function).toMatchObject({ status: "succeeded" });
     expect(first.art).toEqual({
@@ -947,7 +1166,7 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
     // A day later the art file is whole and the function file is broken; the function
     // file runs first, and its failure doesn't stop the art file.
     fake.state.art_tags = artTagLines;
-    fake.state.oracle_tags = [...functionTagLines.slice(1), "{not json"];
+    fake.state.oracle_tags = [...functionTagLines.slice(1), ...tooManyOdd];
     fake.state.updatedAt = dayAfter(fake.state.updatedAt);
     const second = await loadBoth(fake);
     expect(second.function).toEqual({

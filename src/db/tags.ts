@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { OddRecord } from "@/lib/odd-records";
 import type { TagKind, TagTally } from "@/lib/scryfall/tags";
 import { BrakeError, logRun } from "./import-run";
 import { count, countChanged, type Db } from "./query";
@@ -26,6 +27,39 @@ const TAGGED_COLUMN = { function: "oracle_id", art: "illustration_id" } as const
   TagKind,
   string
 >;
+
+// A tag skipped as an odd record is still in the file, so it isn't removed (decisions
+// 39, 72). Any line of it staged (its ID was on two lines) is dropped, and its stored
+// tag and taggings are staged as they are, so the merge leaves them alone and the brake
+// doesn't count them. One not stored stays out. A line too broken to show its tag ID
+// can't be matched, so that tag is gone for the night.
+export async function keepSkippedTags(
+  db: Db,
+  kind: TagKind,
+  oddRecords: readonly OddRecord[],
+): Promise<void> {
+  const ids = [...new Set(oddRecords.flatMap((odd) => (odd.id ? [odd.id] : [])))];
+  if (ids.length === 0) return;
+  const staging = sql.identifier(TAG_STAGING.tags.name);
+  const tagged = sql.identifier(TAGGED_COLUMN[kind]);
+  const skipped = sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  await db.execute(sql`DELETE FROM ${staging} WHERE id IN (${skipped})`);
+  // The stored tag as readTags gives it (a ScryfallTag).
+  await db.execute(sql`
+    INSERT INTO ${staging} (id, data)
+    SELECT t.id, jsonb_build_object(
+             'id', t.id, 'kind', t.kind, 'slug', t.slug, 'label', t.label,
+             'aliases', to_jsonb(t.aliases), 'description', t.description,
+             'parentIds', to_jsonb(t.parent_ids), 'childIds', to_jsonb(t.child_ids),
+             'taggings', COALESCE((SELECT jsonb_agg(g.${tagged}) FROM tagging g
+                                   WHERE g.tag_id = t.id AND g.${tagged} IS NOT NULL),
+                                  '[]'::jsonb))
+    FROM tag t
+    WHERE t.kind = ${kind} AND t.id IN (${skipped})`);
+}
 
 // A table where --allow-missing let a large removal through.
 export interface RemovalOverride {
