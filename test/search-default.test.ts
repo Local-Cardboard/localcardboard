@@ -15,6 +15,7 @@ const DEFAULT = [
   "Arcane Denial",
   "Deadly Dispute",
   "Grizzly Bears",
+  "Mox Opal",
   "Pearl Collector",
   "Spot, Felis catus",
   "Swamp",
@@ -74,8 +75,18 @@ describe("is:default and is:atypical", () => {
       "Applejack",
       "Arcane Denial",
       "Deadly Dispute",
+      "Mox Opal",
       "Treasure",
     ]);
+  });
+
+  it("count an etched-only printing as default unless it has a special finish", async () => {
+    // Scryfall: is:default is:etched -is:nonfoil -is:foil gives 3, Mox Opal, Mox
+    // Tantalite and Sol Ring (sld 1072–1074), the only etched-only printings here that
+    // meet every other criterion and aren't thick; is:atypical with is:thick gives 73
+    // (Nov 1, 2026, game:paper).
+    expect(await names("is:default (s:sld or s:brc)")).toContain("Mox Opal");
+    expect(await names("is:atypical (s:sld or s:brc)")).toContain("Urza, Chief Artificer");
   });
 
   it("take Scryfall's other names for them", async () => {

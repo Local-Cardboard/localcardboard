@@ -431,7 +431,7 @@ export const specialFoilLines: string[] = jsonLines("test/fixtures/search/specia
 // colorshifted (Merfolk Thaumaturgist plst PLC-56), extended art (Nyota Uhura,
 // Communications pf26 19), an inverted frame (Konstrari Charm fra 433), showcase
 // (Captain Kathryn Janeway trk 520), full art (Spell Pierce slz 272), textless (Goblin
-// tgk2 6), etched only (Urza, Chief Artificer brc 40), a foil-only galaxy foil
+// tgk2 6), etched only and thick (Urza, Chief Artificer brc 40), a foil-only galaxy foil
 // (Super-Duper Lost unf 345) and surge foil (Captain America, Living Legend msh 449),
 // stamped (Flickering Hound pfra 7p), date-stamped (Phoenix Fleet Airship ptla 114s),
 // a playtest card (Auspicious Aquarium pf26 17), serialized (Mox Jasper tdm 419),
@@ -444,5 +444,8 @@ export const specialFoilLines: string[] = jsonLines("test/fixtures/search/specia
 // Default on Scryfall: a ripple foil that is also nonfoil (Arcane Denial m3c 176), a
 // nonfoil plastic token (Treasure wmom 9) and a foil-only dazzle foil (Deadly Dispute
 // sld IFIYW-6).
+// 1 more for etched-only printings (#104; Nov 1, 2026): default on Scryfall, Mox Opal
+// sld 1072, etched only and no special finish (Urza, Chief Artificer brc 40, above, is
+// etched only and thick, and atypical).
 export const defaultLines: string[] = jsonLines("test/fixtures/search/default.jsonl");
 export const defaultSetLines: string[] = jsonLines("test/fixtures/search/default-sets.jsonl");
