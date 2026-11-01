@@ -51,20 +51,25 @@ export const TYPE_CATALOGS = [
   "planeswalker-types",
   "spell-types",
 ] as const;
+export type TypeCatalogName = (typeof TYPE_CATALOGS)[number];
 
-// Each type catalog's types. A catalog that is empty or doesn't look as expected
-// fails the run, as the set list does.
-export async function fetchTypeCatalogs(client: ScryfallClient): Promise<Record<string, string[]>> {
-  const catalogs: Record<string, string[]> = {};
+// Each type catalog's types, by catalog name.
+export type TypeCatalogs = Record<TypeCatalogName, string[]>;
+
+// Each type catalog's types. A catalog that is empty, lists a type twice or doesn't
+// look as expected fails the run, as the set list does: like it, the catalogs have
+// no room for odd entries (decision 39).
+export async function fetchTypeCatalogs(client: ScryfallClient): Promise<TypeCatalogs> {
+  const catalogs: Partial<TypeCatalogs> = {};
   for (const name of TYPE_CATALOGS) {
     const value = await client.getJson(`${API}/catalog/${name}`);
     catalogs[name] = parseOrThrow(catalogShape, value, `Scryfall type catalog ${name}`).data;
   }
-  return catalogs;
+  return catalogs as TypeCatalogs;
 }
 
 // How many types each catalog holds.
-export function typeCounts(catalogs: Record<string, string[]>): Record<string, number> {
+export function typeCounts(catalogs: TypeCatalogs): Record<string, number> {
   return Object.fromEntries(Object.entries(catalogs).map(([name, types]) => [name, types.length]));
 }
 

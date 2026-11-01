@@ -34,6 +34,8 @@ export function typeCondition(term: Term): SQL {
   // Whatever its capitals and however many spaces it has: t:"time  lord" is Time Lord.
   const type = term.value.replace(/\s+/g, " ").trim().toLowerCase();
   const types = type === URZA ? [type, ...FOUND_BY_URZA] : [type];
+  // With card_type empty (before the first import), no type is known, so t: matches
+  // inside longer words, as before #101.
   const known = sql`EXISTS (SELECT 1 FROM ${cardType} WHERE ${cardType.lowered} = ${type})`;
   return sql`(CASE WHEN ${known} THEN ${hasType(types)} ELSE ${inside} END)`;
 }

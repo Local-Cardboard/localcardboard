@@ -60,7 +60,8 @@ export const listPageShape = z.looseObject({
 });
 
 // One of Scryfall's catalogs: a list of names, never empty, each written without
-// spaces at its ends, as many as Scryfall says it holds.
+// spaces at its ends and listed once, as many as Scryfall says it holds. One that
+// isn't fails the run, with no odd records allowed (decision 39).
 export const catalogShape = z
   .looseObject({
     object: z.literal("catalog"),
@@ -72,7 +73,12 @@ export const catalogShape = z
           .min(1)
           .refine((name) => name === name.trim(), "has spaces at its ends"),
       )
-      .min(1, "no types"),
+      .min(1, "no types")
+      .superRefine((names, context) => {
+        const twice = names.find((name, index) => names.indexOf(name) !== index);
+        if (twice !== undefined)
+          context.addIssue({ code: "custom", message: `lists ${twice} twice` });
+      }),
   })
   .refine((catalog) => catalog.data.length === catalog.total_values, {
     message: "holds a different number of entries than total_values says",

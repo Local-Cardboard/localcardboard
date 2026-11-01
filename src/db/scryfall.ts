@@ -1,6 +1,6 @@
 import { and, inArray, isNull, sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
-import { typeCounts } from "@/lib/scryfall/api";
+import type { TypeCatalogs } from "@/lib/scryfall/api";
 import type { ReadingCounts } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BrakeError } from "./import-run";
@@ -139,7 +139,7 @@ export interface ApplyOptions {
   digitalKeywords: string[];
   // This run's type catalogs, by name: they replace the stored ones whatever the card
   // file did.
-  typeCatalogs: Record<string, string[]>;
+  typeCatalogs: TypeCatalogs;
   run: {
     startedAt: Date;
     fileUri: string;
@@ -260,16 +260,16 @@ async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<numbe
   );
 }
 
-// Replaces the types t: knows with this run's type catalogs. Like a keyword, a type is
-// no printing and nothing points at one, so a type Scryfall drops is deleted.
-async function replaceTypes(
-  db: Db,
-  catalogs: Record<string, string[]>,
-): Promise<Record<string, number>> {
+// Replaces the types t: knows with this run's type catalogs, and counts each catalog's.
+// Like a keyword, a type is no printing and nothing points at one, so a type Scryfall
+// drops is deleted, not marked missing as decision 33 has printings.
+async function replaceTypes(db: Db, catalogs: TypeCatalogs): Promise<Record<string, number>> {
   await db.delete(cardType);
   const rows = Object.entries(catalogs).flatMap(([catalog, types]) =>
     types.map((type) => ({ catalog, type })),
   );
-  await db.insert(cardType).values(rows);
-  return typeCounts(catalogs);
+  const inserted = await db.insert(cardType).values(rows).returning({ catalog: cardType.catalog });
+  const counts: Record<string, number> = {};
+  for (const { catalog } of inserted) counts[catalog] = (counts[catalog] ?? 0) + 1;
+  return counts;
 }

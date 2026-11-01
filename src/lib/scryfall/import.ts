@@ -15,7 +15,6 @@ import {
 import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
 import { fetchBulkListing, fetchSets, fetchSymbols, fetchTypeCatalogs, typeCounts } from "./api";
 import type { ScryfallClient } from "./client";
-
 import { PrintingTally, readPrintings, type ReadingCounts } from "./printings";
 
 export interface ImportOptions {

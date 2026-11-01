@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
+import { TYPE_CATALOGS, type TypeCatalogName } from "@/lib/scryfall/api";
 
 const dir = "test/fixtures/scryfall";
 
@@ -28,22 +29,12 @@ export interface TypeCatalog {
   total_values: number;
   data: string[];
 }
-export const fixtureTypeCatalogs: Record<string, TypeCatalog> = Object.fromEntries(
-  [
-    "card-types",
-    "supertypes",
-    "artifact-types",
-    "battle-types",
-    "creature-types",
-    "enchantment-types",
-    "land-types",
-    "planeswalker-types",
-    "spell-types",
-  ].map((name) => [
+export const fixtureTypeCatalogs = Object.fromEntries(
+  TYPE_CATALOGS.map((name) => [
     name,
     JSON.parse(readFileSync(`${dir}/catalogs/${name}.json`, "utf8")) as TypeCatalog,
   ]),
-);
+) as Record<TypeCatalogName, TypeCatalog>;
 
 export const ids = {
   bolt: "e768c957-3a1f-42f5-853a-96942f645df5",

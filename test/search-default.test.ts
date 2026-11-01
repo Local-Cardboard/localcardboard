@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { namesWithExtras as names, searchData } from "./search-data";
-import { defaultLines, defaultSetLines } from "./search-fixtures";
+import { syntheticId } from "./scryfall-fixtures";
+import { database, namesWithExtras as names, searchData } from "./search-data";
+import { defaultLines, defaultSetLines, editedLine, loadPrintings } from "./search-fixtures";
 
 // is:default and is:atypical (#95, part of #43), as Scryfall matches them (research note
 // §2, "Default and atypical printings"). Each fixture printing is a different card,
@@ -87,6 +88,20 @@ describe("is:default and is:atypical", () => {
     // (Nov 1, 2026, game:paper).
     expect(await names("is:default (s:sld or s:brc)")).toContain("Mox Opal");
     expect(await names("is:atypical (s:sld or s:brc)")).toContain("Urza, Chief Artificer");
+  });
+
+  it("count an etched-only printing with a special finish, and nothing else atypical, as atypical", async () => {
+    // Made up: no real etched-only printing has a special finish other than thick and
+    // meets every other criterion (Nov 1, 2026). Mox Opal sld 1072, given a ripple foil.
+    const opal = defaultLines.find((line) => line.includes('"name": "Mox Opal"'))!;
+    const rippleOpal = editedLine(opal, 1, {
+      name: "Rippling Opal",
+      oracle_id: syntheticId(300),
+      promo_types: ["ripplefoil"],
+    });
+    await loadPrintings(database, [rippleOpal]);
+    expect(await names('!"Rippling Opal" is:atypical')).toEqual(["Rippling Opal"]);
+    expect(await names('!"Rippling Opal" is:default')).toEqual([]);
   });
 
   it("take Scryfall's other names for them", async () => {

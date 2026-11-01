@@ -61,7 +61,7 @@ const keywords = async () =>
   (await database.db.select().from(cardKeyword)).map((row) => row.keyword).sort();
 
 // How many types t: knows from each of Scryfall's type catalogs, and one catalog's.
-const typeCounts = async () =>
+const storedTypeCounts = async () =>
   Object.fromEntries(
     (
       await database.rows<{ catalog: string; types: number }>(
@@ -427,7 +427,7 @@ describe("importScryfall", () => {
       "spell-types": 6,
     };
     expect(result.counts.types).toEqual(expected);
-    expect(await typeCounts()).toEqual(expected);
+    expect(await storedTypeCounts()).toEqual(expected);
     expect(await typesIn("battle-types")).toEqual(["Siege"]);
     expect(await typesIn("artifact-types")).toContain("Communicator");
 
@@ -471,10 +471,15 @@ describe("importScryfall", () => {
       { total_values: 3, data: ["Desert", "Forest"] },
       /land-types/,
     ],
+    [
+      "lists a type twice",
+      { total_values: 3, data: ["Desert", "Forest", "Desert"] },
+      /^Scryfall type catalog land-types: data: lists Desert twice/,
+    ],
   ])("changes nothing and logs the failure when a type catalog %s", async (_, change, error) => {
     const fake = fakeScryfall();
     await run(fake);
-    const before = await typeCounts();
+    const before = await storedTypeCounts();
     fake.state.catalogs = {
       ...fixtureTypeCatalogs,
       "land-types": { ...fixtureTypeCatalogs["land-types"]!, ...change },
@@ -487,7 +492,7 @@ describe("importScryfall", () => {
     expect(
       fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
     ).toBe(false);
-    expect(await typeCounts()).toEqual(before);
+    expect(await storedTypeCounts()).toEqual(before);
     expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "failed"]);
   });
 
