@@ -149,6 +149,23 @@ const fieldChecks = PRESENT_FIELD_NAMES.map((field) => {
 });
 const presentFields = sql.raw(`array_remove(ARRAY[${fieldChecks.join(", ")}], NULL)`);
 
+// The printing's illustration ID, then each face's, each kept only where it first
+// appears: a split, flip or adventure card repeats its own on its first face, and some
+// two-faced tokens and art cards show one picture on both (31 printings, Nov 1, 2026).
+// array_position finds an ID among those before it, and a missing one among missing
+// ones, so each appears once and array_remove drops the missing. Each face is picked by
+// number, as no built-in function maps a JSON list to a uuid[] without a subquery.
+const illustrationIdsInOrder = [
+  "data",
+  ...Array.from({ length: MOST_FACES }, (_, face) => `data->'card_faces'->${face}`),
+].map((object) => `(${object}->>'illustration_id')::uuid`);
+const firstAppearances = illustrationIdsInOrder.map((id, n) =>
+  n === 0
+    ? id
+    : `CASE WHEN array_position(ARRAY[${illustrationIdsInOrder.slice(0, n).join(", ")}], ${id}) IS NULL THEN ${id} END`,
+);
+const illustrationIds = sql.raw(`array_remove(ARRAY[${firstAppearances.join(", ")}], NULL)`);
+
 // A list of colour letters as bits (src/lib/search/colours.ts), so search can compare
 // sets of colours with `&`. Null stays null.
 function colourBits(list: SQL, bits: Record<string, number>): SQL {
@@ -525,6 +542,10 @@ export const cardPrinting = pgTable(
       .notNull()
       .generatedAlwaysAs(presentFields),
     cardBackId: uuid("card_back_id").generatedAlwaysAs(sql`(data->>'card_back_id')::uuid`),
+    // Every illustration ID it has, its own and each face's (#116), as art tags match
+    // printings by illustration ID (decision 57): a two-faced printing has its pictures
+    // only on its faces (research note scryfall-tags.md §6). Empty when it has none.
+    illustrationIds: uuid("illustration_ids").array().notNull().generatedAlwaysAs(illustrationIds),
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
     tcgplayerEtchedId: integer("tcgplayer_etched_id").generatedAlwaysAs(
       sql`(data->>'tcgplayer_etched_id')::integer`,

@@ -41,7 +41,7 @@ const cardManaCost = z
   .regex(/^(\{[^{}]+\})*( \/\/ (\{[^{}]+\})*)*$/, "not braced card symbols");
 
 // Scryfall's most faces on one card (Who // What // When // Where // Why); the rules
-// text lookup columns read that many.
+// text and illustration IDs lookup columns read that many.
 export const MOST_FACES = 5;
 
 // The keyword column folds the list's JSON text, splitting it where an entry ends:
@@ -141,6 +141,7 @@ export const printingShape = z
     mtgo_id: z.int().nullish(),
     cardmarket_id: z.int().nullish(),
     resource_id: z.string().nullish(),
+    // And the illustration IDs column, which reads it and each face's as a UUID (#116).
     illustration_id: id.nullish(),
     flavor_name: z.string().nullish(),
     printed_name: z.string().nullish(),
@@ -196,7 +197,7 @@ export const printingShape = z
           ...stats,
         }),
       )
-      // The rules text columns read the first five faces only.
+      // The rules text and illustration IDs columns read the first five faces only.
       .max(MOST_FACES)
       .nullish(),
   })
