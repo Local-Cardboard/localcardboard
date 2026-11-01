@@ -6,6 +6,7 @@ import * as schema from "@/db/schema";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import {
   criteriaLines,
+  editedLine,
   loadPrintings,
   loadStock,
   printingId,
@@ -321,6 +322,72 @@ describe("the printing lookup columns", () => {
         ],
         cardBackId: standardBack,
       },
+    ]);
+  });
+
+  // Art tags are matched by illustration ID (decision 57), and a two-faced printing
+  // has its pictures only on its faces (research note scryfall-tags.md §6). Each
+  // worked out by hand from the fixture printings' Scryfall data.
+  it("list each printing's illustration IDs, its own and each face's, without repeats (decision 52)", async () => {
+    const delver = criteriaLines.find((line) => line.includes("Delver of Secrets"))!;
+    const delverFront = "9b572479-d64a-4d61-bd09-2c9a95138ddb";
+    await loadPrintings(database, [
+      // A split card repeats its own picture on its first face.
+      searchLine("Fire // Ice"),
+      // Some two-faced tokens and art cards show one picture on both faces (Thopter,
+      // tust 6): Delver with its front's picture on its back too.
+      editedLine(delver, 1, {
+        card_faces: (JSON.parse(delver) as { card_faces: object[] }).card_faces.map((face) => ({
+          ...face,
+          illustration_id: delverFront,
+        })),
+      }),
+    ]);
+    const printings = await database.db
+      .select({
+        printing: sql<string>`${schema.cardPrinting.setCode} || ' ' || ${schema.cardPrinting.collectorNumber}`,
+        illustrationIds: schema.cardPrinting.illustrationIds,
+      })
+      .from(schema.cardPrinting)
+      .orderBy(schema.cardPrinting.setCode, schema.cardPrinting.collectorNumber);
+    expect(printings).toEqual([
+      // An art card: one picture on each face.
+      {
+        printing: "afra 1",
+        illustrationIds: [
+          "396f7bb4-74f7-4705-a367-22d198d8707f",
+          "8012dcf9-0117-4ec6-9c00-b9431aa3fa37",
+        ],
+      },
+      { printing: "dmr 215", illustrationIds: ["c890cb20-7e04-4ad0-96a6-8854cd409c14"] },
+      { printing: "dom 103", illustrationIds: ["cc45c104-0161-4c15-86f3-d38677095d87"] },
+      { printing: "emn 15", illustrationIds: ["4c8cee4a-a9a4-42eb-9cbf-fcc6c6344d00"] },
+      { printing: "emn 15b", illustrationIds: ["9528e065-5297-4d91-bf75-3c175b54f0d4"] },
+      { printing: "iko 387", illustrationIds: ["4548a608-b620-4440-8c93-7de467539ac2"] },
+      // Two-faced: each face has its own picture, and the card none.
+      {
+        printing: "mid 47",
+        illustrationIds: [delverFront, "83f0906b-d0e5-4725-ab5b-e33ed3387123"],
+      },
+      { printing: "mid s1", illustrationIds: [delverFront] },
+      { printing: "mir 87†", illustrationIds: ["781fe7af-3540-4c3e-8460-40ccfca21ee6"] },
+      { printing: "opca 78", illustrationIds: ["b1188b1e-7a18-47b7-a9b3-1d91445369a9"] },
+      { printing: "p07 6", illustrationIds: ["54ed2009-82fe-459e-ba96-40e1e57fa80c"] },
+      { printing: "pltr 120s", illustrationIds: ["783f5df7-2f48-424a-b462-aecef92d609f"] },
+      {
+        printing: "pmei 2020-8",
+        illustrationIds: [
+          "54ab23c2-34a0-4ab8-9910-75464c93b3fe",
+          "9a70a043-88df-4fbb-a320-fa96a17fddab",
+        ],
+      },
+      { printing: "sld 1336b", illustrationIds: ["b2d02ac7-0fab-4302-a08c-9ab46e881c56"] },
+      { printing: "tfra 16", illustrationIds: ["2a2b1e3d-60cf-4fcb-8a32-d08aeaca1a4d"] },
+      { printing: "tfrc 3", illustrationIds: ["b4e06409-cc4b-4e0e-b6c5-0b03c86c5a21"] },
+      { printing: "unf 230a", illustrationIds: ["45495861-aaf8-4e3f-b0a6-a251af6a2ee1"] },
+      // The Convincing General has no picture: an empty list, not null.
+      { printing: "unk MZ05a", illustrationIds: [] },
+      { printing: "usg 321", illustrationIds: ["9f670261-15a3-4f13-a0f2-5a29982585e9"] },
     ]);
   });
 
