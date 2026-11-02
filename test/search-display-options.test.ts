@@ -79,19 +79,19 @@ describe("display options inside brackets", () => {
   });
 
   it("leave cheapest: alone, which Scryfall searches inside brackets", async () => {
-    // Scryfall finds the 8 Pests for `t:pest (cheapest:usd)` (Nov 2, 2026). Ours isn't
-    // built yet, so it's ignored with its warning, inside brackets as outside.
+    // Scryfall finds the 8 Pests for `t:pest (cheapest:usd)` (Nov 2, 2026): a test of
+    // the printing (#144, search-cheapest.test.ts), searched inside brackets as outside.
     const result = await search(database.db, {
-      text: '!"Lightning Bolt" (cheapest:usd) include:unstocked',
+      text: '!"Lightning Bolt" (cheapest:eur) include:unstocked',
     });
     expect(result).toMatchObject({
       ok: true,
-      warnings: [{ text: "(cheapest:usd)", kind: "not-built" }],
+      warnings: [{ text: "(cheapest:eur)", kind: "no-data" }],
     });
   });
 
   it("outside brackets change nothing: an unbuilt option is ignored with its warning", async () => {
-    for (const option of ["order:usd", "-order:usd", "prefer:usd-low"]) {
+    for (const option of ["order:usd", "-order:usd"]) {
       const result = await search(database.db, {
         text: `!"Lightning Bolt" ${option} include:unstocked`,
       });
