@@ -625,6 +625,10 @@ export const testTags: TestTag[] = [
   },
   // No taggings and no children (Scryfall's ID).
   { id: "4798a711-5c1a-458d-9211-055207e5d0fe", kind: "art", slug: "zircon" },
+
+  // For art tags (#118): one of a card's two pictures, Lightning Bolt lea's, the first
+  // of its printings in searchLines, and not m11's.
+  { id: syntheticId(9301), kind: "art", slug: "lightning-bolt-art", taggings: ["Lightning Bolt"] },
 ];
 
 // Loads tags and their taggings as the tag import keeps them, each tagging found in

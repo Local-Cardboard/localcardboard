@@ -737,6 +737,26 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 
 - **What we do (#119):** a tag search finds the cards of the tags it names and of every tag under them, down to the deepest level (`searchedTags` in `src/db/search/tags.ts`, walking `child_ids`; decision 57), so `otag:sacrifice-matters`, which tags nothing itself, finds its children's cards. A tag reached through two parents counts once, and a loop in the tag tree, which Scryfall's files don't hold (`docs/research/scryfall-tags.md` §4), ends the walk instead of hanging it. Weights and annotations aren't kept (decision 72), so they change nothing, as on Scryfall, where weak taggings count. The walk takes the tag kind, so art tags (#118) use it unchanged. The one card more on `-otag:sacrifice-matters` and `otag:removal` is `game:paper`'s, in 2026's printings (under "Finishes").
 
+**Art tags by slug** (#118; all measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`, ours with an area that holds no shop; tags loaded from Scryfall's Nov 1 Art Tags file):
+
+| Search | Scryfall (`game:paper`) | Ours |
+|---|---|---|
+| `art:squirrel` (and `atag:`, `arttag:`, `art=`; 9 children) | 188 each | 188 each |
+| `art:squirrel`, `--unique prints --extras` | 460 printings | 460 printings |
+| `-art:squirrel` | 33,214 | 33,215 |
+| `art:animal` (no taggings of its own; 1,147 descendants); `-art:animal` | 9,724; 25,335 | 9,725; 25,336 |
+| `art:azcanta`, `art:atzal` (back faces' pictures only) | 1 each | 1 each |
+| `art:azcanta`, `--unique prints` | 4 printings | 4 printings |
+| `art:pterodon` (4 of 5 taggings weak) | 5 | 5 |
+| `(art:squirrel or art:pterodon)`, `(art:pterodon or otag:brainstorm)` | 191, 21 | 191, 21 |
+| `art:sundial` (`sun-dial` has the same squashed name) | 8 | 7 (direct slug only, until #120) |
+| `art:zircon` (no taggings, no children) | 0, no warning | 0, no warning |
+| `art:zzz-no-such-tag` | 0, no warning | ignored, with a warning |
+| `art!=squirrel`, `art>squirrel`, `art<squirrel` | 0, no warning | ignored, with a warning |
+| `art:/squirrel/` | ignored: "Unknown regular expression keyword “art”" | ignored |
+
+- **What we do (#118):** `art:`, `atag:` and `arttag:` (`src/db/search/tags.ts`; decision 57) find the printings whose pictures an art tag with that exact slug, or a tag under it, tags: a printing's own illustration ID or any face's (`illustration_ids`, #116), so `art:azcanta` finds Search for Azcanta through its back face, and only the printings with that picture, not the card's others. `-art:squirrel` finds every printing without such a picture, so a card with a squirrel picture on one printing and another picture on the next is found both ways, as on Scryfall (33,214 is more than 33,357 less 188). The tagged printings are found once for the whole search, not printing by printing (over 5 seconds for `art:squirrel` that way; about 1.2 seconds now). Names and squashed names (`art:sun-dial`, `art:chipmunk`) follow in #120. **Not followed**, as for `otag:`: a tag name we don't have, and `art!=`, `art>` and `art<`, are ignored with a warning, where Scryfall finds nothing and gives none. `-art:squirrel`, `art:animal` and `-art:animal` each find one card more than Scryfall, as `game:paper` itself does (33,358 to 33,357); not checked card by card.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

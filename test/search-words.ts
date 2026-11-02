@@ -167,7 +167,8 @@ export const ticketWords: Record<number, string> = {
        is:commander is:brawler is:duelcommander is:oathbreaker is:partner
        is:frenchvanilla is:modal is:etb is:manland is:companion
        is:scryfallpreview is:ff is:fbb is:fwb is:extra`,
-  46: "art",
+  // #46, split into #117 to #122: function tags (#117) and art tags (#118) by slug are
+  // built.
   // #47, split into #107 to #110: the finishes (#107), languages (#108), prices (#109)
   // and shops (#110) are built.
   48: `order:artist order:cmc order:power order:toughness order:set order:name order:usd

@@ -394,7 +394,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // `not:x` is a negated `is:x`.
   is: { aliases: ["has", "not"], values: isValues, comparisons: [":"] },
   // Tags
-  art: { aliases: ["atag", "arttag"], ticket: 46 },
+  // Art tags (#118): as function tags, Scryfall finds nothing for art!=, art> and
+  // art<, and ignores a pattern ("Unknown regular expression keyword “art”"; Nov 2, 2026).
+  art: { aliases: ["atag", "arttag"], built: true, comparisons: EQUALS },
   // Function tags (#117): Scryfall finds nothing for otag!=, otag> and otag<, and
   // ignores a pattern ("Unknown regular expression keyword “otag”"; Nov 2, 2026).
   function: { aliases: ["otag", "oracletag"], built: true, comparisons: EQUALS },

@@ -4,14 +4,16 @@ import type { TagKind } from "@/lib/scryfall/shapes";
 import type { Term } from "@/lib/search/reader";
 import type { ValueCheck, WordGroup } from "./word-group";
 
-// Function tags (#117), from Scryfall's tag files (decisions 57 and 63), as Scryfall's
-// search matches them (research note scryfall-tags.md §8).
+// Function tags (#117) and art tags (#118), from Scryfall's tag files (decisions 57 and
+// 63), as Scryfall's search matches them (research note scryfall-tags.md §8).
 export const tagWords: WordGroup = {
   conditions: {
     function: functionTagCondition,
+    art: artTagCondition,
   },
   checks: {
     function: (term) => tagCheck("function", term),
+    art: (term) => tagCheck("art", term),
   },
 };
 
@@ -21,6 +23,20 @@ function functionTagCondition(term: Term): SQL {
   return sql`EXISTS (SELECT FROM ${tagging}
     WHERE ${tagging.oracleId} = ${cardPrinting.oracleId}
       AND ${tagging.tagId} IN (${searchedTags("function", term)}))`;
+}
+
+// `art:squirrel` (and `atag:`, `arttag:`) finds the printings whose pictures the tags it
+// searches tag, through their illustration IDs, a two-faced printing's on either face
+// (research note §6), so only the printings with such a picture. The tagged printings
+// are found once for the whole search, not printing by printing: asked for each
+// printing, art:squirrel took over 5 seconds on the full card database, and art:animal
+// reaches over 13,000 pictures.
+function artTagCondition(term: Term): SQL {
+  return sql`${cardPrinting.scryfallId} IN (
+    SELECT tagged.scryfall_id FROM ${cardPrinting} AS tagged,
+      unnest(tagged.illustration_ids) AS picture (id)
+    WHERE picture.id IN (SELECT ${tagging.illustrationId} FROM ${tagging}
+      WHERE ${tagging.tagId} IN (${searchedTags("art", term)})))`;
 }
 
 // The IDs of the tags a term searches: those it names and every tag under them, down

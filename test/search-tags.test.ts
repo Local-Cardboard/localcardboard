@@ -107,3 +107,71 @@ describe("otag with child tags", () => {
     expect(await names("otag:loop-b")).toEqual(["Aether Vial", "Azorius Signet"]);
   });
 });
+
+// Art tags (#118; decisions 57 and 63): a tag found by its slug finds the printings whose
+// artwork it tags, through their illustration IDs, on any face (research note
+// scryfall-tags.md §6 and §8), so only the printings with that picture.
+describe("art", () => {
+  it("finds the printings whose picture an art tag tags", async () => {
+    expect(await everyPrinting("art:squirrel")).toEqual(["Sprouting Thrinax mm3 189"]);
+    // Lightning Bolt's lea picture is tagged, and its m11 one isn't.
+    expect(await everyPrinting("art:lightning-bolt-art")).toEqual(["Lightning Bolt lea 161"]);
+  });
+
+  it("finds a two-faced printing through its back face's picture", async () => {
+    // Only Ulvenwald Abomination's picture is tagged; Sprouting Thrinax is a squirrel,
+    // under mammal.
+    expect(await names("art:mammal")).toEqual([
+      "Sprouting Thrinax",
+      "Ulvenwald Captive // Ulvenwald Abomination",
+    ]);
+  });
+
+  it("finds the pictures of the tags under it", async () => {
+    // Scryfall: art:animal finds 10,009 cards, tagging none itself (Nov 1, 2026).
+    expect(await names("art:animal")).toEqual([
+      "Sprouting Thrinax",
+      "Ulvenwald Captive // Ulvenwald Abomination",
+    ]);
+  });
+
+  it("is atag: and arttag: too, with : or =", async () => {
+    for (const text of ["atag:squirrel", "arttag:squirrel", "art=squirrel", "ART:squirrel"]) {
+      expect(await names(text), text).toEqual(["Sprouting Thrinax"]);
+    }
+  });
+
+  it("finds only the art tags it names, not the function tag of that slug", async () => {
+    expect(await names("art:burn")).toEqual(["Boltwing Marauder"]);
+  });
+
+  it("ignores a tag name we don't have, with a warning", async () => {
+    await expectIgnored("art:zzz-no-such-tag", 'no art tag is named "zzz-no-such-tag"');
+    await expectIgnored("art:removal", 'no art tag is named "removal"');
+  });
+
+  it("finds nothing for a tag with no taggings, with no warning", async () => {
+    const result = await find("art:zircon");
+    expect(result.cards).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("finds every other printing with a minus sign", async () => {
+    const every = await names("-is:contentwarning");
+    expect(await names("-art:squirrel")).toEqual(
+      every.filter((name) => name !== "Sprouting Thrinax"),
+    );
+    expect(await names("-art:zircon")).toEqual(every);
+    // Lightning Bolt's m11 printing has another picture. (Emeritus of Conflict has a
+    // face named Lightning Bolt.)
+    expect(await everyPrinting('-art:lightning-bolt-art !"Lightning Bolt"')).toEqual([
+      "Emeritus of Conflict // Lightning Bolt sos 113",
+      "Lightning Bolt m11 149",
+    ]);
+  });
+
+  it("takes no other comparison and no pattern", async () => {
+    await expectIgnored("art!=squirrel", 'art: takes only ":", "="');
+    await expectIgnored("art:/squirrel/", "art: takes no pattern");
+  });
+});
