@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
 import { defaultPrinting } from "./default-printing";
 import { universesBeyond } from "./promo-types";
@@ -57,6 +58,18 @@ export const defaultPickOrder: SQL = sql.join(DEFAULT_STEPS, sql`, `);
 const OLDEST = [sql`released_at`, ...SAME_DAY];
 const NEWEST = [sql`released_at DESC`, ...SAME_DAY];
 
+// By the printing's one market price, as usd reads it (nonfoil, else foil, else etched),
+// the cheapest or the dearest first, as Scryfall's usd-low and usd-high do; one with no
+// price after every priced one, and equal prices by the default pick (#144; research
+// note §2, "prefer:usd-low, usd-high and cheapest:usd"). Looked up only for these, not
+// worked out in `matching` for every search; `matching.` keeps the lookup's own
+// scryfall_id from shadowing the printing's.
+const marketPrice = printingMarketPrice(sql`matching.scryfall_id`);
+const BY_PRICE: Record<string, SQL[]> = {
+  "usd-low": [sql`${marketPrice} ASC NULLS LAST`, ...DEFAULT_STEPS],
+  "usd-high": [sql`${marketPrice} DESC NULLS LAST`, ...DEFAULT_STEPS],
+};
+
 // The steps after the fitting copy one for each built prefer: value (words.ts), in place
 // of the default steps. A kind of printing comes first, so a card with none of that kind
 // matching is picked by the steps after it alone; then promo and atypical go by the date
@@ -71,6 +84,7 @@ const PREFERENCES: Record<string, SQL[]> = {
   atypical: [sql`is_default`, ...NEWEST],
   universesbeyond: [sql`NOT universes_beyond`, ...DEFAULT_STEPS],
   notuniversesbeyond: [sql`universes_beyond`, ...DEFAULT_STEPS],
+  ...BY_PRICE,
 };
 
 // The order the engine's `results` part keeps the first printing of, for the search's

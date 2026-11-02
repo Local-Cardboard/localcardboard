@@ -17,6 +17,7 @@ import { isStat } from "@/lib/search/stats";
 import { canonicalValue, isPlusSignedNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
 import { card } from "./card-printings";
+import { cheapestWords } from "./cheapest";
 import { colourCondition } from "./colours";
 import { contentWarningWords } from "./content-warnings";
 import { matchingAndFitting, type FittingSearch } from "./copies";
@@ -484,6 +485,7 @@ export const WORD_GROUPS: WordGroup[] = [
   printedInWords, // A card's printing history: in: (#124)
   reprintWords, // A card's printing history: is:reprint, firstprint, unique and paperart (#125)
   newPrintingWords, // A card's printing history: new:rarity, art, artist, flavor and frame (#126)
+  cheapestWords, // A card's cheapest printing: cheapest:usd (#144)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

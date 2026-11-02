@@ -477,7 +477,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       ...listed(`promo default atypical/nondefault universesbeyond/ub notuniversesbeyond/notub`, {
         built: true,
       }),
-      ...listed("usd-low/usdlow usd-high/usdhigh", { ticket: 48 }),
+      // By market price (#144): research note §2, "prefer:usd-low, usd-high and
+      // cheapest:usd".
+      ...listed("usd-low/usdlow usd-high/usdhigh", { built: true }),
       ...listed("eur-low/eurlow eur-high/eurhigh", { noData: NO_EUROS }),
       ...listed("tix-low/tixlow tix-high/tixhigh", { noData: NO_TIX }),
     },
@@ -496,9 +498,13 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       ...listed("art/arts", { built: true }),
     },
   },
+  // A test of the printing on Scryfall, not a display option: its card's cheapest
+  // printing (#144; research note §2, "prefer:usd-low, usd-high and cheapest:usd").
+  // Scryfall takes cheapest=usd as cheapest:usd and finds nothing for cheapest>usd,
+  // with no warning (Nov 2, 2026).
   cheapest: {
-    kind: "option",
-    values: { usd: { ticket: 48 }, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },
+    comparisons: EQUALS,
+    values: { usd: { built: true }, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },
   },
   include: {
     kind: "option",
