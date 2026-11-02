@@ -467,7 +467,19 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       ...listed("tix-low/tixlow tix-high/tixhigh", { noData: NO_TIX }),
     },
   },
-  unique: { kind: "option", values: listed("cards prints art", { ticket: 48 }) },
+  unique: {
+    kind: "option",
+    // Scryfall ignores unique=prints ("Unknown keyword “unique”") and finds nothing for
+    // unique>prints, with no warning (Nov 2, 2026).
+    comparisons: [":"],
+    values: {
+      // One result per card, the default, or per printing (#138): research note §2,
+      // "unique:prints". Each value's results are keyed in RESULT_KEYS
+      // (src/db/search/engine.ts).
+      ...listed("cards prints/printings", { built: true }),
+      ...listed("art", { ticket: 48 }),
+    },
+  },
   cheapest: {
     kind: "option",
     values: { usd: { ticket: 48 }, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },

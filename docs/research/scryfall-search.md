@@ -663,6 +663,34 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
   - `prefer:default` puts a default printing in another language or an unreleased preview before an English atypical one: the kind first, as the ticket says. Not measured: no card found with a default printing only in another language or only as a preview.
   - Printings released the same day: as for `prefer:newest`, English, then `is:default`, then set code and collector number.
 
+**unique:prints** (#138; all measured Nov 2, 2026, with `npm run scryfall:search`, `game:paper` written into each query; counts compared as in `docs/agents/search-words.md`, in printings with `unique:prints`; ours from the full card database, loaded from Scryfall's Nov 2 card file):
+
+| Search | Scryfall | Ours |
+|---|---|---|
+| `!"Lightning Bolt" unique:prints` | 64 (71 with digital printings, q20's count) | 64 |
+| the same with `include:extras` (`--extras` on Scryfall's side) | 74 | 74 |
+| `!"Lightning Bolt" unique:prints usd>100` | 4 | 4 |
+| `t:pest unique:prints` | 14 | 14 |
+| `t:creature unique:prints` | 48,422 | 48,468; 48,422 with `-is:variation` |
+| `game:paper unique:prints` | 99,912 | 100,005; 99,917 with `-is:variation` |
+
+- Every matching printing is a result: `!"Lightning Bolt"` gives 2 cards, `unique:prints` 64 printings, 3 of Emeritus of Conflict // Lightning Bolt and 61 of Lightning Bolt. The 10 more with `include:extras` are 8 memorabilia printings (30a 157 and 454, ced, cei, olgc 2023, ptc et208, gb208 and mj208) and the 2 Strixhaven art-series cards (astx 76 and 76s), hidden by default on both sides. `t:creature` is 18,576 cards either way.
+- Aliases: `++` and `unique:printings` are `unique:prints`, and `unique:PRINTS` works; `unique:print`, `unique:printing` and `unique:card` are ignored with "Unknown unique mode “print” was ignored" (and so on). (For #139: `unique:arts` is `unique:art`, 36 printings for `!"Lightning Bolt"`; `unique:artwork` is ignored.)
+- `unique:cards` is the default: `!"Lightning Bolt" unique:cards` gives the 2 cards.
+- Several: the last counts, with no warning, as with `prefer:`. `unique:prints unique:cards` gives 2, `unique:cards unique:prints` 64; `unique:prints unique:foo` 64, with foo's warning.
+- `-unique:prints` is `unique:prints` (64), with no warning.
+- Bad values: `unique:foo` and `unique:/prints/` are ignored with "Unknown unique mode “foo” was ignored"; `unique=prints` with "Invalid expression “unique=prints” was ignored. Unknown keyword “unique”."; `unique>prints` and `unique:` (no value) find nothing, with no warning.
+- Alone: `unique:prints`, `++`, `unique:cards` and `unique:prints include:extras` are refused with "All of your terms were ignored.", as `prefer:` alone is.
+- In an `or`: `t:pest or unique:prints` gives every paper printing (99,914), and `t:pest or unique:cards` and `t:pest or prefer:oldest` every paper card (33,357): Scryfall reads the option as true there. `t:pest unique:prints` gives the 14.
+- The order: by name, then one card's printings in Scryfall's own pick's order, the same with `prefer:oldest` or `prefer:newest`. `!"Lightning Bolt"` lists msc 806 (the printing it shows without `unique:`), then clu 141, 2x2 117, clb 187, jmp 342, a25 141, e01 54, mm2 122, m11 149, m10 146, 4ed, sum, 3ed, 2ed, leb and lea 161, newest first; then the rest newest first, from slc 83 (2026-11-02) and plst CLB-187 down to 4bb 208 (Spanish) and fbb 162 (French); printings released the same day by collector number as a number (slz 63, 184, 305; sld 83 to 86; sta 42 before the Japanese sta 105). The first group isn't `is:default` (plst CLB-187, Scryfall's `is:default prefer:newest` printing, is in the second) nor `is:booster` (e01 and msc are in the first, plst in the second): no rule found.
+- Ours on the full card database (`npm run search --place 0,0 --miles 1`, so no shop counts, with `include:unstocked`): the counts above. `++`, `unique:printings` and `-unique:prints` 64; `unique:prints unique:cards` 2 and `unique:cards unique:prints` 64, each with 1 ignored; `unique:foo`, `unique=prints` and `unique>prints` 2 cards and 1 ignored; `unique:prints` alone refused (empty). `!"Lightning Bolt" unique:prints` lists Emeritus of Conflict's sos 113, psos 113p and sos 332 as Scryfall does, then Lightning Bolt's plst CLB-187 (our default pick), fdc 163, msc 806 and the other default printings newest first, down to lea 161, then slc 83 and the rest. Timing: `t:creature unique:prints` 0.53 s (0.55 without `unique:`), `game:paper unique:prints` 0.67 s, `!"Lightning Bolt" unique:prints` 0.19 s; `npm run search -- --every-word`: 254 searches, 0 slow, 0 refused (the slowest `new:artist`, 1.67 s).
+- **What we do (#138):** with `unique:prints` each matching printing is a result of its own: its shops are those with a fitting copy of that printing, it is in stock when one has, and the total and the left-out count are in printings. Results stay in name order; one card's printings come in the default pick's order (decision 69), whatever `prefer:` says, as Scryfall's come in its own pick's order: a printing a shop has a fitting copy of first, then released before previews, English, `is:default`, newest, set code and collector number (`RESULT_ORDER` in `src/db/search/engine.ts`). `RESULT_KEYS` there says what one result stands for, by `unique:` value. `unique:` matches no printing itself and is taken out of the search wherever it sits, with a minus sign or without, as `prefer:` is; alone it is refused as an empty search; inside brackets it refuses the search (#135). Several: the last counts, and the ones before it are ignored with "a later unique: replaces it" (kind `replaced`), as with `prefer:`. A bad value, another comparison, a pattern and no value are ignored with a warning.
+- **Not followed:**
+  - The 46 `t:creature` printings and 88 `game:paper` printings more are our 92 variations, which Scryfall leaves out unless asked (`is:variation`: 46 creatures on both sides); the 5 left in `game:paper` are Secret Lair's sticker sheets, which Scryfall hides as funny ("Extras").
+  - One card's printings: our default pick's order, not Scryfall's (decision 69), so Lightning Bolt starts with plst CLB-187, not msc 806; printings released the same day go by collector number as text (slz 184, 305, 63), not as a number.
+  - Several `unique:`: each one before the last is ignored with a warning, where Scryfall says nothing; `unique>prints` and `unique:` are ignored with a warning, where Scryfall finds nothing (Ronny, Nov 1, 2026).
+  - In an `or`, `unique:` (and `prefer:`) is taken out, as `include:` is, not read as true: `t:pest or unique:prints` gives the 14 Pest printings.
+
 **Finishes** (#107; all measured Nov 1, 2026, with `npm run scryfall:search`; counts are cards, Scryfall's with `game:paper`; ours from the full card database with `include:unstocked` and an area that holds no shop, `--place 0,0 --miles 1`, so every card is tested on its printings, as Scryfall's are):
 
 | Search | Scryfall | Ours | Ours, made-up stock |
@@ -952,7 +980,7 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - Rare variants such as the "Hairy Runesword": hidden unless the API's `include_variations` is on [search].
 - The website does more than the API [search-lux]. When nothing matches it retries with `include:extras` and then `lang:any`; a search for only a set opens that set's page (with `unique:prints`); it suggests wider searches (with `o:changeling` or `unique:prints`, for example); with price words it may "swizzle" results to the cheapest printings; and it helps with spelling. The API does none of this.
 
-**One result per card or per printing.** One per card: `unique=cards` is the default and "removes duplicate gameplay objects (cards that share a name and have the same functionality)"; `prints` returns every printing and `art` one per artwork [search]. Measured: `!"Lightning Bolt"` gave 2 cards, and 71 printings with `unique:prints` (q19, q20).
+**One result per card or per printing.** One per card: `unique=cards` is the default and "removes duplicate gameplay objects (cards that share a name and have the same functionality)"; `prints` returns every printing and `art` one per artwork [search]. Measured: `!"Lightning Bolt"` gave 2 cards, and 71 printings with `unique:prints` (q19, q20), digital ones included; 64 in paper (Nov 2, 2026: §2, "unique:prints").
 
 **Which printing stands for a card.**
 

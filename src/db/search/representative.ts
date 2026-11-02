@@ -9,7 +9,7 @@ import { universesBeyond } from "./promo-types";
 // is:default, else the newest released; English first; unreleased previews only when
 // nothing else matches; or, after the fitting copy step, as prefer: says (#136, #137). We
 // don't try to match Scryfall's own pick, which isn't documented (research note §3,
-// "Which printing stands for a card"). Not a word group: the engine's `cards` part
+// "Which printing stands for a card"). Not a word group: the engine's `results` part
 // orders each card's matching printings by representativeOrder and keeps the first.
 
 // What the pick reads of each matching printing besides its date, set and number,
@@ -47,6 +47,10 @@ const DEFAULT_STEPS: SQL[] = [
   sql`collector_number`,
 ];
 
+// The default pick's order, for the engine's order of one card's printings with
+// unique:prints (#138).
+export const defaultPickOrder: SQL = sql.join(DEFAULT_STEPS, sql`, `);
+
 // By the date alone, whatever the language or frame, the newest to an unreleased preview
 // too, as Scryfall's oldest and newest do (research note §2, "prefer:oldest, newest and
 // best").
@@ -69,7 +73,7 @@ const PREFERENCES: Record<string, SQL[]> = {
   notuniversesbeyond: [sql`universes_beyond`, ...DEFAULT_STEPS],
 };
 
-// The order the engine's `cards` part keeps the first printing of, for the search's
+// The order the engine's `results` part keeps the first printing of, for the search's
 // prefer: value (canonical), if any.
 export function representativeOrder(preference?: string): SQL {
   const steps =

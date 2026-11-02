@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { rows, type Db } from "@/db/query";
+import { cardPrinting } from "@/db/schema";
 import { lookUpShops, shopsOutside, type FoundShop } from "@/db/shops";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
 import { postgresPattern } from "@/lib/search/patterns";
@@ -15,6 +16,7 @@ import {
 import { isStat } from "@/lib/search/stats";
 import { canonicalValue, isPlusSignedNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
+import { card } from "./card-printings";
 import { colourCondition } from "./colours";
 import { contentWarningWords } from "./content-warnings";
 import { matchingAndFitting, type FittingSearch } from "./copies";
@@ -39,7 +41,7 @@ import { printedInWords } from "./printed-in";
 import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { reprintWords } from "./reprints";
-import { representativeOrder } from "./representative";
+import { defaultPickOrder, representativeOrder } from "./representative";
 import { setKindWords } from "./set-kinds";
 import { setWords } from "./sets";
 import { shopWords } from "./shops";
@@ -47,7 +49,7 @@ import { tagWords } from "./tags";
 import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
 import { manaValueCondition, statCondition } from "./stats";
-import { cardShops, inStock, readShops, shopsJson, type SearchShop } from "./stock";
+import { inStock, readShops, resultShops, shopsJson, type SearchShop } from "./stock";
 import {
   flavourTextCondition,
   keywordCondition,
@@ -66,7 +68,8 @@ import { NEEDS_A_COPY, type CopyCondition, type SearchContext, type WordGroup } 
 // finish, a language, a price or a shop) must fit one copy at such a shop, with the
 // rest of the search (the fitting copy rule, copies.ts). Each card is shown by one of
 // its matching printings, one a shop has a fitting copy of when there is one, picked by
-// decision 69's rules (representative.ts), or by prefer:'s (#136).
+// decision 69's rules (representative.ts), or by prefer:'s (#136). With unique:prints
+// each matching printing is a result of its own (#138).
 
 export interface SearchRequest {
   text: string;
@@ -81,6 +84,7 @@ export interface SearchRequest {
   hiddenTags?: readonly string[];
 }
 
+// One result: a card, or with unique:prints one printing of it (#138).
 export interface SearchCard {
   // Null only for a reversible card whose sides are different cards (decision 47).
   oracleId: string | null;
@@ -88,12 +92,13 @@ export interface SearchCard {
   // The representative printing (decision 69, representative.ts): of the card's matching
   // printings, those a shop has a fitting copy of when there are any; of those, the
   // newest released is:default one, else the newest released; English first; an
-  // unreleased preview only when nothing else matches; or as prefer: says.
+  // unreleased preview only when nothing else matches; or as prefer: says. With
+  // unique:prints, the result's own printing.
   printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
-  // False only for a card shown by include:unstocked.
+  // False only for a result shown by include:unstocked.
   inStock: boolean;
-  // The counted shops with a fitting copy: one of a matching printing that passes the
-  // whole search with it.
+  // The counted shops with a fitting copy: one of a matching printing (with
+  // unique:prints, of the result's printing) that passes the whole search with it.
   shops: SearchShop[];
 }
 
@@ -121,9 +126,10 @@ export type SearchResult =
   | {
       ok: true;
       cards: SearchCard[];
-      // Every card shown, on every page.
+      // Every result shown, on every page: cards, or with unique:prints printings.
       total: number;
-      // Matching cards left out because no counted shop has them; 0 with include:unstocked.
+      // Matching results left out because no counted shop has them; 0 with
+      // include:unstocked.
       leftOut: number;
       page: number;
       pageSize: number;
@@ -152,7 +158,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!unchecked.ok) {
     return { ok: false, refusal: "too-long", message: unchecked.message, warnings: [] };
   }
-  const reading = withOnePreference(await withTermsChecked(db, unchecked, context));
+  const reading = withLastOptions(await withTermsChecked(db, unchecked, context));
   const warnings = warningsFor(reading, await shopWarnings(db, reading, area));
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
@@ -177,7 +183,8 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   const includeUnstocked = includes(reading.root, "unstocked").some((term) => !term.negated);
   // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026).
   const includeExtras = includes(reading.root, "extras").length > 0;
-  const preference = preferenceOf(reading);
+  const preference = optionValue(reading, "prefer");
+  const unique = optionValue(reading, "unique") ?? "cards";
   const filter = withoutIgnored(withoutOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
@@ -196,6 +203,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
         ? sql`${condition(filter, "pair", context)} AND ${extras}`
         : undefined,
       area,
+      result: resultKey(unique),
     };
     const found = await findCards(db, { fitting, includeUnstocked, preference, page, pageSize });
     return { ok: true, ...found, page, pageSize, warnings };
@@ -238,15 +246,19 @@ async function withTermsChecked(
   return withTreatments(reading, problems);
 }
 
-// Scryfall counts the last prefer: and ignores the ones before it, with no warning
-// (Nov 2, 2026): here the ones before it are ignored with one (#136).
-function withOnePreference(reading: SearchReading): SearchReading {
-  const preferences = reading.terms.filter(isSearchedPreference);
-  const replaced = new Map<Term, IgnoredTreatment>(
-    preferences
-      .slice(0, -1)
-      .map((term) => [term, { kind: "replaced", reason: "a later prefer: replaces it" }]),
-  );
+// Scryfall counts the last prefer: and the last unique:, and ignores the ones before
+// them, with no warning (Nov 2, 2026): here the ones before are ignored with one (#136,
+// #138).
+const LAST_ONE_COUNTS = ["prefer", "unique"];
+
+function withLastOptions(reading: SearchReading): SearchReading {
+  const replaced = new Map<Term, IgnoredTreatment>();
+  for (const word of LAST_ONE_COUNTS) {
+    const terms = reading.terms.filter((term) => isSearchedOption(term, word));
+    for (const term of terms.slice(0, -1)) {
+      replaced.set(term, { kind: "replaced", reason: `a later ${word}: replaces it` });
+    }
+  }
   return withTreatments(reading, replaced);
 }
 
@@ -369,21 +381,21 @@ function includes(part: Part | null, value: string): Term[] {
   return named ? [part] : [];
 }
 
-// The search's prefer: value (canonical), from its one searched prefer: term, wherever
-// it sits and with a minus sign or without, as on Scryfall (#136). Undefined without
-// one; withOnePreference has left at most one.
-function preferenceOf(reading: SearchReading): string | undefined {
-  const term = reading.terms.find(isSearchedPreference);
-  return term && canonicalValue("prefer", term.value);
+// The search's prefer: or unique: value (canonical), from its one searched term of that
+// word, wherever it sits and with a minus sign or without, as on Scryfall (#136, #138).
+// Undefined without one; withLastOptions has left at most one.
+function optionValue(reading: SearchReading, word: string): string | undefined {
+  const term = reading.terms.find((found) => isSearchedOption(found, word));
+  return term && canonicalValue(word, term.value);
 }
 
-function isSearchedPreference(term: Term): boolean {
-  return term.word === "prefer" && term.treatment.kind === "searched";
+function isSearchedOption(term: Term, word: string): boolean {
+  return term.word === word && term.treatment.kind === "searched";
 }
 
-// The part without its include: and prefer: terms, which match no printing themselves;
-// null when nothing is left. prefer: alone is refused as include: alone is: Scryfall
-// answers both with "All of your terms were ignored." (Nov 2, 2026).
+// The part without its include:, prefer: and unique: terms, which match no printing
+// themselves; null when nothing is left. prefer: or unique: alone is refused as include:
+// alone is: Scryfall answers each with "All of your terms were ignored." (Nov 2, 2026).
 function withoutOptions(part: Part | null): Part | null {
   if (!part) return null;
   if (part.type === "term") return SHOWING_OPTIONS.includes(part.word) ? null : part;
@@ -392,7 +404,7 @@ function withoutOptions(part: Part | null): Part | null {
 }
 
 // The built options, which change what search shows, not which printings match.
-const SHOWING_OPTIONS = ["include", "prefer"];
+const SHOWING_OPTIONS = ["include", "prefer", "unique"];
 
 // The part without its ignored terms; null when nothing is left. An ignored term
 // drops out of an "or" as well as an "and", as on Scryfall.
@@ -536,6 +548,27 @@ interface PageRow {
   shops: string;
 }
 
+// What one result stands for, by the search's unique: value (words.ts), read through
+// cardPrinting: a card, or a printing (#138).
+const RESULT_KEYS: Record<string, SQL> = {
+  cards: card,
+  prints: sql`${cardPrinting.scryfallId}`,
+};
+
+function resultKey(unique: string): SQL {
+  const key = Object.hasOwn(RESULT_KEYS, unique) ? RESULT_KEYS[unique] : undefined;
+  if (!key) throw new Error(`unique:${unique} has no results`);
+  return key;
+}
+
+// The order results are shown in, over the columns of `results`: Scryfall's name order
+// (decision 70); then, for a card's printings with unique:prints, those a shop has first,
+// then the default pick's order (representative.ts) whatever prefer: says, as Scryfall
+// lists one card's printings in its own pick's order with prefer: or without (Nov 2,
+// 2026, #138); then the same way every time.
+const RESULT_ORDER = sql`folded_name COLLATE "C", name COLLATE "C", card, NOT in_stock,
+  ${defaultPickOrder}, scryfall_id`;
+
 interface FindOptions {
   fitting: FittingSearch;
   includeUnstocked: boolean;
@@ -557,32 +590,37 @@ async function findCards(
       tx,
       sql`
         WITH ${matchingAndFitting(fitting)},
-        ${cardShops()},
-        -- One printing per card: its representative printing (representative.ts).
-        cards AS (
-          SELECT DISTINCT ON (card) *, ${inStock(sql`matching.card`)} AS in_stock
+        ${resultShops()},
+        -- One printing per result: a card's representative printing (representative.ts),
+        -- or with unique:prints the printing itself.
+        results AS (
+          SELECT DISTINCT ON (result) *, ${inStock(sql`matching.result`)} AS in_stock
           FROM matching
-          ORDER BY card, ${representativeOrder(preference)}
+          ORDER BY result, ${representativeOrder(preference)}
         ),
         kept AS (
-          SELECT * FROM cards WHERE in_stock OR ${includeUnstocked}
+          SELECT * FROM results WHERE in_stock OR ${includeUnstocked}
         ),
-        -- Scryfall's name order (decision 70); the rest only settles ties.
         shown AS (
           SELECT * FROM kept
-          ORDER BY folded_name COLLATE "C", name COLLATE "C", card
+          ORDER BY ${RESULT_ORDER}
           LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
+        ),
+        -- The page's place for each result, so the statement's last step keeps the order.
+        placed AS (
+          SELECT *, row_number() OVER (ORDER BY ${RESULT_ORDER}) AS place FROM shown
         )
         -- The counts joined to the page, so a page past the last still has a row.
-        SELECT counted.total, counted.left_out, shown.scryfall_id, shown.oracle_id, shown.name,
-          shown.set_code, shown.collector_number, shown.released_at::text AS released_at,
-          shown.in_stock, ${shopsJson(sql`shown.card`)} AS shops
+        SELECT counted.total, counted.left_out, placed.scryfall_id, placed.oracle_id,
+          placed.name, placed.set_code, placed.collector_number,
+          placed.released_at::text AS released_at, placed.in_stock,
+          ${shopsJson(sql`placed.result`)} AS shops
         FROM (
           SELECT (SELECT count(*) FROM kept) AS total,
-            (SELECT count(*) FROM cards) - (SELECT count(*) FROM kept) AS left_out
+            (SELECT count(*) FROM results) - (SELECT count(*) FROM kept) AS left_out
         ) AS counted
-        LEFT JOIN shown ON true
-        ORDER BY shown.folded_name COLLATE "C", shown.name COLLATE "C", shown.card`,
+        LEFT JOIN placed ON true
+        ORDER BY placed.place`,
     );
     const cards = found.flatMap((row): SearchCard[] =>
       row.scryfall_id === null

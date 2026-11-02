@@ -34,22 +34,27 @@ export interface FittingSearch {
   // condition is then the printing one.
   pair: SQL | undefined;
   area: Area | undefined;
+  // What one result stands for (the engine's RESULT_KEYS, by unique:), read through
+  // cardPrinting: `card` for one result per card.
+  result: SQL;
 }
 
-const printingColumns = sql`${cardPrinting.scryfallId} AS scryfall_id,
+const printingColumns = (result: SQL) => sql`${cardPrinting.scryfallId} AS scryfall_id,
   ${cardPrinting.oracleId} AS oracle_id, ${cardPrinting.name} AS name,
   ${cardPrinting.foldedName} AS folded_name, ${cardPrinting.setCode} AS set_code,
   ${cardPrinting.collectorNumber} AS collector_number,
-  ${cardPrinting.releasedAt} AS released_at, ${card} AS card, ${representativeColumns}`;
+  ${cardPrinting.releasedAt} AS released_at, ${card} AS card, ${result} AS result,
+  ${representativeColumns}`;
 
 // The statement's first two parts:
-// - `matching`: the printings that can stand for a card, one row each with its `card` and
-//   what the representative printing's pick reads (representative.ts): those
+// - `matching`: the printings that can stand for a card, one row each with its `card`, the
+//   `result` it is part of, and what the representative printing's pick reads
+//   (representative.ts): those
 //   in a passing pair, and those the search matches on their own, which is all a card
 //   with no fitting copy has;
-// - `fitting`: one row per passing pair, with its card, printing, counted shop (id,
-//   slug, name, distance_miles) and the copy's shop_price.
-export function matchingAndFitting({ printing, pair, area }: FittingSearch): SQL {
+// - `fitting`: one row per passing pair, with its card, result, printing, counted shop
+//   (id, slug, name, distance_miles) and the copy's shop_price.
+export function matchingAndFitting({ printing, pair, area, result }: FittingSearch): SQL {
   const fittingColumns = sql`counted.id AS shop_id, counted.slug, counted.name,
     counted.distance_miles, stock_copy.shop_price`;
   // Without a copy word a pair passes when its printing does, so the pairs are the
@@ -57,23 +62,24 @@ export function matchingAndFitting({ printing, pair, area }: FittingSearch): SQL
   if (!pair) {
     const matchingCopies = joinShops(sql`matching.scryfall_id`, area);
     return sql`matching AS (
-      SELECT ${printingColumns} FROM ${cardPrinting} WHERE ${searchable} AND (${printing})
+      SELECT ${printingColumns(result)} FROM ${cardPrinting} WHERE ${searchable} AND (${printing})
     ),
     fitting AS (
-      SELECT matching.card, matching.scryfall_id, ${fittingColumns}
+      SELECT matching.card, matching.result, matching.scryfall_id, ${fittingColumns}
       FROM matching
       ${matchingCopies}
     )`;
   }
   const printingCopies = joinShops(cardPrinting.scryfallId, area);
   return sql`fitting AS (
-      SELECT ${card} AS card, ${cardPrinting.scryfallId} AS scryfall_id, ${fittingColumns}
+      SELECT ${card} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
+        ${fittingColumns}
       FROM ${cardPrinting}
       ${printingCopies}
       WHERE ${searchable} AND (${pair})
     ),
     matching AS (
-      SELECT ${printingColumns} FROM ${cardPrinting}
+      SELECT ${printingColumns(result)} FROM ${cardPrinting}
       WHERE ${searchable}
         AND ((${printing}) OR ${cardPrinting.scryfallId} IN (SELECT fitting.scryfall_id FROM fitting))
     )`;
