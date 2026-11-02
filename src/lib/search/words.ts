@@ -477,7 +477,8 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       // "unique:prints". Each value's results are keyed in RESULT_KEYS
       // (src/db/search/engine.ts).
       ...listed("cards prints/printings", { built: true }),
-      ...listed("art", { ticket: 48 }),
+      // Per artwork (#139): research note §2, "unique:art".
+      ...listed("art/arts", { built: true }),
     },
   },
   cheapest: {

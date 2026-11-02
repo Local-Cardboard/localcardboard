@@ -69,7 +69,8 @@ import { NEEDS_A_COPY, type CopyCondition, type SearchContext, type WordGroup } 
 // rest of the search (the fitting copy rule, copies.ts). Each card is shown by one of
 // its matching printings, one a shop has a fitting copy of when there is one, picked by
 // decision 69's rules (representative.ts), or by prefer:'s (#136). With unique:prints
-// each matching printing is a result of its own (#138).
+// each matching printing is a result of its own (#138), and with unique:art each artwork
+// (#139), shown by one of its printings as a card is.
 
 export interface SearchRequest {
   text: string;
@@ -84,7 +85,8 @@ export interface SearchRequest {
   hiddenTags?: readonly string[];
 }
 
-// One result: a card, or with unique:prints one printing of it (#138).
+// One result: a card, or with unique:prints one printing of it (#138), or with
+// unique:art one artwork (#139).
 export interface SearchCard {
   // Null only for a reversible card whose sides are different cards (decision 47).
   oracleId: string | null;
@@ -93,12 +95,14 @@ export interface SearchCard {
   // printings, those a shop has a fitting copy of when there are any; of those, the
   // newest released is:default one, else the newest released; English first; an
   // unreleased preview only when nothing else matches; or as prefer: says. With
-  // unique:prints, the result's own printing.
+  // unique:prints, the result's own printing; with unique:art, picked so among the
+  // artwork's matching printings.
   printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
   // False only for a result shown by include:unstocked.
   inStock: boolean;
   // The counted shops with a fitting copy: one of a matching printing (with
-  // unique:prints, of the result's printing) that passes the whole search with it.
+  // unique:prints, of the result's printing; with unique:art, of one with its artwork)
+  // that passes the whole search with it.
   shops: SearchShop[];
 }
 
@@ -126,7 +130,8 @@ export type SearchResult =
   | {
       ok: true;
       cards: SearchCard[];
-      // Every result shown, on every page: cards, or with unique:prints printings.
+      // Every result shown, on every page: cards, or with unique:prints printings, or
+      // with unique:art artworks.
       total: number;
       // Matching results left out because no counted shop has them; 0 with
       // include:unstocked.
@@ -181,10 +186,11 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
   }
   const includeUnstocked = includes(reading.root, "unstocked").some((term) => !term.negated);
-  // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026).
-  const includeExtras = includes(reading.root, "extras").length > 0;
   const preference = optionValue(reading, "prefer");
   const unique = optionValue(reading, "unique") ?? "cards";
+  // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026), and
+  // shows extras with unique:art too (Nov 2, 2026, #139).
+  const includeExtras = includes(reading.root, "extras").length > 0 || unique === "art";
   const filter = withoutIgnored(withoutOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
@@ -548,11 +554,29 @@ interface PageRow {
   shops: string;
 }
 
+// Whether a two-faced printing's back shows its front's picture, which illustration_ids
+// lists once (31 printings, Nov 2, 2026: Unstable's double-faced tokens among them).
+// Never null. The stored card is read only for a printing with faces and one picture:
+// reading it for every printing took game:paper unique:art from 0.5 s to 2.6.
+const frontArt = sql`${cardPrinting.data}->'card_faces'->0->>'illustration_id'`;
+const backArt = sql`${cardPrinting.data}->'card_faces'->1->>'illustration_id'`;
+const backRepeatsFront = sql`CASE
+  WHEN cardinality(${cardPrinting.illustrationIds}) = 1 AND ${cardPrinting.name} LIKE '% // %'
+  THEN COALESCE(${frontArt} = ${backArt}, false)
+  ELSE false END`;
+
 // What one result stands for, by the search's unique: value (words.ts), read through
-// cardPrinting: a card, or a printing (#138).
+// cardPrinting: a card, a printing (#138), or an artwork (#139).
 const RESULT_KEYS: Record<string, SQL> = {
   cards: card,
   prints: sql`${cardPrinting.scryfallId}`,
+  // Every face's illustration ID, as Scryfall tells a two-faced printing's artworks apart
+  // by its back too, and whether its back repeats its front's, as Scryfall tells a token
+  // with one picture on both faces from a one-faced one with that picture; whatever the
+  // card, as two cards sharing a picture are one result; and every printing with no art
+  // is one result, an empty list (research note §2, "unique:art"). Never null, so `IN`
+  // finds it.
+  art: sql`(${cardPrinting.illustrationIds}, ${backRepeatsFront})`,
 };
 
 function resultKey(unique: string): SQL {
@@ -592,7 +616,8 @@ async function findCards(
         WITH ${matchingAndFitting(fitting)},
         ${resultShops()},
         -- One printing per result: a card's representative printing (representative.ts),
-        -- or with unique:prints the printing itself.
+        -- or with unique:prints the printing itself, or with unique:art an artwork's
+        -- printing picked the same way.
         results AS (
           SELECT DISTINCT ON (result) *, ${inStock(sql`matching.result`)} AS in_stock
           FROM matching

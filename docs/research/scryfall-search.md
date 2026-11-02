@@ -691,6 +691,38 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
   - Several `unique:`: each one before the last is ignored with a warning, where Scryfall says nothing; `unique>prints` and `unique:` are ignored with a warning, where Scryfall finds nothing (Ronny, Nov 1, 2026).
   - In an `or`, `unique:` (and `prefer:`) is taken out, as `include:` is, not read as true: `t:pest or unique:prints` gives the 14 Pest printings.
 
+**unique:art** (#139; all measured Nov 2, 2026, with `npm run scryfall:search`, `game:paper` written into each query; counts compared as in `docs/agents/search-words.md`, in artworks with `unique:art`; ours from the full card database, loaded from Scryfall's Nov 2 card file):
+
+| Search | Scryfall | Ours |
+|---|---|---|
+| `!"Lightning Bolt" unique:art` | 36 (of 64 printings) | 36 |
+| `!"Lightning Bolt" unique:art usd>100` | 2 (of 4 printings) | 2 |
+| `t:pest unique:art` | 15 | 15 |
+| `t:creature unique:art` | 25,915 | 25,921; 25,913 with `-is:variation` |
+| `game:paper unique:art` | 54,524 | 54,528; 54,515 with `-is:variation` |
+| `(!"Woodland Liege" or !Beasts) unique:art` | 1 | 1 |
+| `!"Legion's Landing" unique:art` | 2 (of 4 printings) | 2 |
+| `!"Huatli, Poet of Unity" unique:art` | 4 | 4 |
+| `(s:tust or s:tsoi) t:spirit unique:art` | 2 | 2 |
+| `!Whiteout unique:art` | 2 | 2 |
+| `!Punchcard unique:art` | 3 (of 13 printings) | 3 |
+| `(!Whiteout or !Punchcard) unique:art` | 4 | 4 |
+| `not:illustration unique:art` | 1 (of 764 printings) | 1 |
+| `!"Reality Ripple" unique:art` | 1 | 2 |
+
+- One result per artwork, whatever the card: Woodland Liege (j25 27) and the Beasts front card (fj25 37) share a picture and give 1 result, Woodland Liege's.
+- A two-faced printing's artwork is every face's: Legion's Landing's xln 22, pxln 22s and plst XLN-22 share both pictures, and pxtc 22 has a back of its own, so 2 results. Huatli's art-series card (alci 27) shares lci 189's front but not its back, so 4. Lightning Bolt's art-series astx 76 (two pictures) is a result of its own, while astx 76s, whose one picture is sta 42's, is not. And a two-faced printing with one picture on both faces is apart from a one-faced printing of it: Unstable's double-faced Spirit token (tust 3) and the Spirit token tsoi 3 are 2 results, Angel likewise (31 printings repeat their front's picture on their back: 20 art-series cards, 9 double-faced tokens, 2 transform playtest cards).
+- Every printing with no art, whatever its card, is one result: `!Punchcard` gives tsos 14 for its 11 printings with no art, beside tecl 13 and tmkm 22; `(!Whiteout or !Punchcard)` gives 4, Whiteout's mb2 77 (no art) folded into Punchcard's; `not:illustration` gives 1 of 764 printings.
+- It shows extras, as `include:extras` does: `t:pest unique:art` gives Bin Chicken and 4 Pest tokens among its 15, `t:pest unique:cards` gives 8. Even when a later `unique:` replaces it: `t:pest unique:art unique:prints` gives 23 printings (14 without `unique:art`), `unique:art unique:cards t:pest` 11 cards, `!"Lightning Bolt" unique:art unique:prints` 74 printings, as with `--extras`. `--extras` changes no `unique:art` count. It shows content-warning printings too, which `include:extras` doesn't: `!"Pradesh Gypsies" unique:art` gives 1, `!"Pradesh Gypsies"` 0; `!Crusade unique:art` 3, `!Crusade unique:prints` 0; `is:contentwarning unique:art` 9. Variations stay hidden: `!"Reality Ripple"` gives mir 87, not 87†.
+- Which printing stands for an artwork: Scryfall's own pick, the oldest mostly (Signal Pest mbs 131 over plst MBS-131, the Pest token tstx 5 over plst TSTX-5, tblc 34, totp 4 and teoc 9; lea 161 over 30a 157; sta 42 over astx 76s), but msc 806 and clb 187 for Lightning Bolt. The order: by name, then one card's artworks in Scryfall's pick's order (msc 806, clb 187, m10 146, lea 161, then newest first, as with `unique:prints`), with olgc 2023 and astx 76 last.
+- Aliases: `@@`, `unique:arts` and `unique:ART` are `unique:art` (36); `unique:artwork` is ignored with "Unknown unique mode “artwork” was ignored" (2 cards). `-unique:art` is `unique:art` (36). `unique=art` is ignored ("Unknown keyword “unique”"), `unique>art` finds nothing; alone, inside brackets and in an `or` as `unique:prints` ("Display options may not be specified inside parentheses." for `(unique:art)`, `(@@)`).
+- Ours on the full card database (`npm run search --place 0,0 --miles 1`, with `include:unstocked`): the counts above. `@@`, `unique:arts`, `unique:ART` and `-unique:art` 36; `unique:artwork`, `unique=art` and `unique>art` ignored with a warning (2 cards, 8 Pests); `t:pest unique:art unique:prints` 14 printings, `t:pest unique:prints unique:art` 15, each with 1 ignored; `unique:art` alone refused (empty). `t:pest unique:art` gives the 15 artworks Scryfall gives, shown by our pick (plst MBS-131, teoc 9). Timing: `game:paper unique:art` 0.79 s (0.49 s keyed by `illustration_ids` alone; 2.6 s when the stored card was read for every printing to tell a repeated back), `t:creature unique:art` 0.65 s; `npm run search -- --every-word`: 254 searches, 0 slow, 0 refused (the slowest `new:artist`, 1.79 s).
+- **What we do (#139):** with `unique:art` each artwork among the matching printings is one result: the printings with the same illustration IDs (`illustration_ids`, every face's, #116) and the same answer to whether the back repeats the front's picture, whatever their card; every printing with no art is one result. Its printing is our pick (decision 69) among them: one a shop has a fitting copy of first, then the default pick, or `prefer:`'s; its shops are those with a fitting copy of any of them; the counts are in artworks. Extras are shown, as with `include:extras` (decision 59). The rest is as `unique:prints`: one card's artworks in the default pick's order, the last `unique:` counts (`RESULT_KEYS` in `src/db/search/engine.ts`).
+- **Not followed:**
+  - The 2 `t:creature` artworks fewer than Scryfall without our 92 variations (and the 9 in `game:paper`) are content-warning printings' (Pradesh Gypsies and Stone-Throwing Devils; with Cleanse, Crusade's three, Imprison, Invoke Prejudice and Jihad, the 9), which `unique:art` shows on Scryfall and we never show (decision 49). The variations add 8 and 13 here, as Scryfall hides them unless asked ("unique:prints"); Reality Ripple's 87† is one.
+  - The printing shown for an artwork is our pick, not Scryfall's: Lightning Bolt's Alpha art shows 30a 157, its Mystical Archive art the art-series astx 76s (by set code, released the same day as sta 42), Signal Pest's plst MBS-131.
+  - A `unique:art` a later `unique:` replaces is ignored with a warning, so it shows no extras, where Scryfall shows them.
+
 **Finishes** (#107; all measured Nov 1, 2026, with `npm run scryfall:search`; counts are cards, Scryfall's with `game:paper`; ours from the full card database with `include:unstocked` and an area that holds no shop, `--place 0,0 --miles 1`, so every card is tested on its printings, as Scryfall's are):
 
 | Search | Scryfall | Ours | Ours, made-up stock |

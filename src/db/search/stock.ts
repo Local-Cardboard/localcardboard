@@ -2,8 +2,9 @@ import { sql, type SQL } from "drizzle-orm";
 import type { FoundShop } from "@/db/shops";
 
 // What stock adds to a search (decisions 60 and 74): which counted shops have a fitting
-// copy of each matching card, or with unique:prints of each matching printing (#138). Pieces of the engine's one statement, after the fitting
-// copy rule's `matching` and `fitting` (copies.ts).
+// copy of each matching card, or with unique:prints of each matching printing (#138), or
+// with unique:art of each matching artwork (#139). Pieces of the engine's one statement,
+// after the fitting copy rule's `matching` and `fitting` (copies.ts).
 
 // A shop with a fitting copy of the card.
 export interface SearchShop extends FoundShop {
@@ -11,8 +12,8 @@ export interface SearchShop extends FoundShop {
   lowestShopPrice: string | null;
 }
 
-// `result_shop`: one row per result (a card, or with unique:prints a printing: the
-// engine's RESULT_KEYS) and counted shop with a fitting copy (a pair that passes the
+// `result_shop`: one row per result (a card, with unique:prints a printing, or with
+// unique:art an artwork: the engine's RESULT_KEYS) and counted shop with a fitting copy (a pair that passes the
 // search), with the lowest shop price among those copies.
 export function resultShops(): SQL {
   return sql`result_shop AS (

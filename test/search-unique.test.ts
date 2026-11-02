@@ -212,3 +212,161 @@ describe("unique:", () => {
     }
   });
 });
+
+// unique:art (#139; research note §2, "unique:art"): one result per artwork, keyed by the
+// printing's illustration IDs, every face's (illustration_ids, #116), shown by the
+// default pick (decision 69) among that artwork's matching printings, and counted in
+// artworks. Lightning Bolt's lea 161 and m11 149 have different art.
+describe("unique:art", () => {
+  const m11Art = (JSON.parse(m11) as { illustration_id: string }).illustration_id;
+  const newArt = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  // zza shares m11's art; zzb has art of its own.
+  const zza = bolt(1, "zza", "2021-01-01");
+  const zzb = bolt(2, "zzb", "2022-01-01", { illustration_id: newArt(1) });
+  // Each result as "name set number".
+  const artResults = async (text: string) =>
+    (await find(text)).cards.map(
+      (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
+    );
+
+  it("shows each artwork once, by the default pick among its matching printings", async () => {
+    await loadPrintings(database, [zza, zzb]);
+    expect(await shownBolts("unique:prints")).toEqual(["zzb s2", "zza s1", "m11 149", "lea 161"]);
+    expect(await shownBolts("unique:art")).toEqual(["zzb s2", "zza s1", "lea 161"]);
+    // @@ is Scryfall's old spelling, and arts another (Nov 2, 2026).
+    for (const text of ["@@", "unique:arts", "unique:ART", "-unique:art"]) {
+      expect(await shownBolts(text), text).toEqual(["zzb s2", "zza s1", "lea 161"]);
+    }
+    // Among the matching printings only: m11 stands for its art when zza doesn't match.
+    expect(await shownBolts("unique:art year<2015")).toEqual(["m11 149", "lea 161"]);
+  });
+
+  it("ignores unique:artwork, as Scryfall does", async () => {
+    await expectIgnored("unique:artwork", 'unknown value "artwork" for unique:');
+  });
+
+  it("lists for an artwork the shops with a fitting copy of any of its printings", async () => {
+    await loadShops(database.db, testShops);
+    await loadPrintings(database, [zza, zzb]);
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: m11Id },
+      { shop: "test-midtown", scryfallId: idOf(zza) },
+      { shop: "test-oklahoma-city", scryfallId: lea },
+    ]);
+    expect(await boltResults("unique:art include:unstocked")).toEqual([
+      { printing: "zza s1", inStock: true, shops: ["test-downtown", "test-midtown"] },
+      { printing: "lea 161", inStock: true, shops: ["test-oklahoma-city"] },
+      { printing: "zzb s2", inStock: false, shops: [] },
+    ]);
+    // A shop's printing stands for its art before a newer one no shop has.
+    await loadPrintings(database, [bolt(3, "zzc", "2023-01-01")]);
+    expect((await boltResults("unique:art")).map((result) => result.printing)).toEqual([
+      "zza s1",
+      "lea 161",
+    ]);
+  });
+
+  it("counts the results and those left out in artworks", async () => {
+    await loadShops(database.db, testShops);
+    await loadPrintings(database, [zza, zzb]);
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: lea }]);
+    const counts = async (text: string) => {
+      const result = await search(database.db, { text: `!"Lightning Bolt" t:instant ${text}` });
+      if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+      return { total: result.total, leftOut: result.leftOut };
+    };
+    // Lightning Bolt's 3 artworks and Emeritus of Conflict's 1.
+    expect(await counts("unique:art")).toEqual({ total: 1, leftOut: 3 });
+    expect(await counts("unique:art include:unstocked")).toEqual({ total: 4, leftOut: 0 });
+  });
+
+  // As Scryfall: !"Legion's Landing" gives 2 artworks of 4 printings, its pxtc printing
+  // having a back of its own; !"Huatli, Poet of Unity" 4, its art-series card apart from
+  // lci 189, whose front it shares (Nov 2, 2026).
+  it("tells a two-faced printing's artworks apart by every face", async () => {
+    const invasion = searchLine("Invasion of Zendikar // Awakened Skyclave");
+    type Face = Record<string, unknown>;
+    const faces = (JSON.parse(invasion) as { card_faces: Face[] }).card_faces;
+    const withBack = (n: number, set: string, back: string) =>
+      editedLine(invasion, n, {
+        set,
+        released_at: "2024-01-01",
+        card_faces: [faces[0], { ...faces[1], illustration_id: back }],
+      });
+    await loadPrintings(database, [
+      withBack(1, "zza", faces[1]!.illustration_id as string),
+      withBack(2, "zzb", newArt(1)),
+    ]);
+    const result = await find('!"Invasion of Zendikar" unique:art');
+    expect(result.cards.map((card) => card.printing.setCode)).toEqual(["zza", "zzb"]);
+  });
+
+  // As Scryfall: Unstable's double-faced Spirit token (tust 3), its one picture on both
+  // faces, is apart from the Spirit token with that picture (tsoi 3; Nov 2, 2026).
+  it("tells a two-faced printing with one picture on both faces from a one-faced one", async () => {
+    const invasion = searchLine("Invasion of Zendikar // Awakened Skyclave");
+    type Face = Record<string, unknown>;
+    const faces = (JSON.parse(invasion) as { card_faces: Face[] }).card_faces;
+    await loadPrintings(database, [
+      editedLine(invasion, 3, {
+        set: "zzc",
+        card_faces: faces.map((face) => ({ ...face, illustration_id: m11Art })),
+      }),
+    ]);
+    expect(await artResults('(!"Lightning Bolt" or !"Invasion of Zendikar") unique:art')).toEqual([
+      "Emeritus of Conflict // Lightning Bolt sos 113",
+      "Invasion of Zendikar // Awakened Skyclave mom 194",
+      "Invasion of Zendikar // Awakened Skyclave zzc s3",
+      "Lightning Bolt m11 149",
+      "Lightning Bolt lea 161",
+    ]);
+  });
+
+  // As Scryfall: Woodland Liege and the Beasts front card share one artwork (Nov 2, 2026).
+  it("is one result for an artwork two cards share", async () => {
+    const shock = searchLine("Shock");
+    // An older Shock printing with m11's art: m11, the newer, stands for that art.
+    await loadPrintings(database, [
+      editedLine(shock, 3, { released_at: "2009-01-01", illustration_id: m11Art }),
+    ]);
+    expect(await artResults('(!"Lightning Bolt" or !Shock) unique:art')).toEqual([
+      "Emeritus of Conflict // Lightning Bolt sos 113",
+      "Lightning Bolt m11 149",
+      "Lightning Bolt lea 161",
+      "Shock m21 159",
+    ]);
+  });
+
+  // As Scryfall: not:illustration unique:art gives 1 of 764 printings, and
+  // (!Whiteout or !Punchcard) unique:art 4, Whiteout's mb2 77 among Punchcard's (Nov 2,
+  // 2026).
+  it("is one result for every printing with no art, whatever its card", async () => {
+    const shock = searchLine("Shock");
+    await loadPrintings(database, [
+      bolt(1, "zza", "2021-01-01", { illustration_id: undefined }),
+      editedLine(shock, 3, { released_at: "2020-01-01", illustration_id: undefined }),
+    ]);
+    expect(await artResults('(!"Lightning Bolt" or !Shock) unique:art')).toEqual([
+      "Emeritus of Conflict // Lightning Bolt sos 113",
+      "Lightning Bolt zza s1",
+      "Lightning Bolt m11 149",
+      "Lightning Bolt lea 161",
+      "Shock m21 159",
+    ]);
+  });
+
+  // Scryfall's unique:art shows extras, as include:extras does: t:pest unique:art gives
+  // 15 artworks, the Pest tokens and Bin Chicken among them, and t:pest unique:art
+  // unique:prints 23 printings, where t:pest unique:prints gives 14 (Nov 2, 2026).
+  it("shows extras, as include:extras does", async () => {
+    const artSeries = bolt(4, "zzd", "2021-01-01", {
+      layout: "art_series",
+      illustration_id: newArt(2),
+    });
+    await loadPrintings(database, [artSeries]);
+    expect(await shownBolts("unique:prints")).toEqual(["m11 149", "lea 161"]);
+    expect(await shownBolts("unique:art")).toEqual(["zzd s4", "m11 149", "lea 161"]);
+    // A unique:art a later unique: replaces counts for nothing: it is ignored.
+    expect(await shownBolts("unique:art unique:prints")).toEqual(["m11 149", "lea 161"]);
+  });
+});
