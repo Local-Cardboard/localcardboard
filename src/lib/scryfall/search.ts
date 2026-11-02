@@ -23,6 +23,9 @@ export interface SearchAnswer {
   warnings: string[];
   // The first page's card names, in Scryfall's order.
   names: string[];
+  // The printing that stands for each of them, "lea 161 (1993-08-05, en)", to check
+  // prefer: against.
+  printings: string[];
   // Why nothing matched, or why Scryfall refused the search.
   details?: string;
 }
@@ -32,7 +35,15 @@ const answerShape = z.union([
     object: z.literal("list"),
     total_cards: z.number().int().nonnegative(),
     warnings: z.array(z.string()).nullish(),
-    data: z.array(z.object({ name: z.string() })),
+    data: z.array(
+      z.object({
+        name: z.string(),
+        set: z.string(),
+        collector_number: z.string(),
+        released_at: z.string(),
+        lang: z.string(),
+      }),
+    ),
   }),
   z.object({
     object: z.literal("error"),
@@ -59,12 +70,21 @@ export async function searchScryfall(
 
   const answer = parseOrThrow(answerShape, await client.getJson(String(url)), "Scryfall search");
   if (answer.object === "error") {
-    return { total: 0, warnings: answer.warnings ?? [], names: [], details: answer.details };
+    return {
+      total: 0,
+      warnings: answer.warnings ?? [],
+      names: [],
+      printings: [],
+      details: answer.details,
+    };
   }
   return {
     total: answer.total_cards,
     warnings: answer.warnings ?? [],
     names: answer.data.map((card) => card.name),
+    printings: answer.data.map(
+      (card) => `${card.set} ${card.collector_number} (${card.released_at}, ${card.lang})`,
+    ),
   };
 }
 

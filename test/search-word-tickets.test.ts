@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WORD_GROUPS } from "@/db/search/engine";
+import { representativeOrder } from "@/db/search/representative";
 import { readSearch } from "@/lib/search/reader";
 import { searchWords, type ValueSpec } from "@/lib/search/words";
 import { ticketWords } from "./search-words";
@@ -84,6 +85,13 @@ describe("each unbuilt search word names its ticket", () => {
     );
     expect(englishart?.kind).toBe("no-data");
     expect(englishart).toEqual(russian);
+  });
+
+  it("gives each built prefer: value a pick, and no other", () => {
+    for (const [value, spec] of Object.entries(searchWords.prefer?.values ?? {})) {
+      if (spec.built) expect(() => representativeOrder(value), value).not.toThrow();
+      else expect(() => representativeOrder(value), value).toThrow();
+    }
   });
 
   // Every word and value that still names a ticket, so building one never breaks a

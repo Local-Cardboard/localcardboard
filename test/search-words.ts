@@ -171,12 +171,13 @@ export const ticketWords: Record<number, string> = {
   // built.
   // #47, split into #107 to #110: the finishes (#107), languages (#108), prices (#109)
   // and shops (#110) are built.
+  // #48, split into #133 to #147: prefer:best, oldest and newest (#136) are built.
   48: `order:artist order:cmc order:power order:toughness order:set order:name order:usd
        order:rarity order:color order:released order:spoiled order:edhrec order:penny
        order:imageupdated order:shopprice
        direction:asc direction:desc
-       prefer:best prefer:oldest prefer:newest prefer:usd-low prefer:usd-high prefer:promo
-       prefer:default prefer:atypical prefer:universesbeyond prefer:notuniversesbeyond
+       prefer:usd-low prefer:usd-high prefer:promo prefer:default prefer:atypical
+       prefer:universesbeyond prefer:notuniversesbeyond
        unique:cards unique:prints unique:art
        cheapest:usd`,
 };

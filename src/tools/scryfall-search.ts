@@ -10,8 +10,13 @@
 //   npm run scryfall:search -- --extras 't:pest'        include extras, as include:extras does
 //   npm run scryfall:search -- 't:pest' '-t:creature'  a query may start with a minus
 //   npm run scryfall:search -- --all-games 't:pest'     digital cards too
+//   npm run scryfall:search -- --printings 't:pest'     each card's printing: set, number,
+//                                                       release date and language
 // Each query searches paper cards only (game:paper added), as our database holds only
-// paper printings, unless it names game: itself or --all-games is given.
+// paper printings, unless it names game: itself or --all-games is given. game:paper is
+// added with the query in brackets, where Scryfall refuses a display option (prefer:,
+// order:, unique: and so on), so a query with one names game:paper itself:
+//   npm run scryfall:search -- --printings 't:pest prefer:oldest game:paper'
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -30,6 +35,7 @@ const { values, positionals } = parseArgs({
     names: { type: "string", default: "5" },
     unique: { type: "string" },
     extras: { type: "boolean", default: false },
+    printings: { type: "boolean", default: false },
     "all-games": { type: "boolean", default: false },
   },
 });
@@ -50,5 +56,8 @@ for (const query of positionals.map((positional) => inPaper(positional.trim())))
   console.log(`${query}\n  ${answer.total} ${answer.total === 1 ? "card" : "cards"}`);
   for (const warning of answer.warnings) console.log(`  warning: ${warning}`);
   if (answer.details) console.log(`  ${answer.details}`);
-  for (const name of answer.names.slice(0, shown)) console.log(`  ${name}`);
+  answer.names.slice(0, shown).forEach((name, index) => {
+    const printing = values.printings ? `  ${answer.printings[index]}` : "";
+    console.log(`  ${name}${printing}`);
+  });
 }

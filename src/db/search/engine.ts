@@ -66,7 +66,7 @@ import { NEEDS_A_COPY, type CopyCondition, type SearchContext, type WordGroup } 
 // finish, a language, a price or a shop) must fit one copy at such a shop, with the
 // rest of the search (the fitting copy rule, copies.ts). Each card is shown by one of
 // its matching printings, one a shop has a fitting copy of when there is one, picked by
-// decision 69's rules (representative.ts); still to come: prefer: (#136).
+// decision 69's rules (representative.ts), or by prefer:'s (#136).
 
 export interface SearchRequest {
   text: string;
@@ -88,7 +88,7 @@ export interface SearchCard {
   // The representative printing (decision 69, representative.ts): of the card's matching
   // printings, those a shop has a fitting copy of when there are any; of those, the
   // newest released is:default one, else the newest released; English first; an
-  // unreleased preview only when nothing else matches.
+  // unreleased preview only when nothing else matches; or as prefer: says.
   printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
   // False only for a card shown by include:unstocked.
   inStock: boolean;
@@ -152,7 +152,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!unchecked.ok) {
     return { ok: false, refusal: "too-long", message: unchecked.message, warnings: [] };
   }
-  const reading = await withTermsChecked(db, unchecked, context);
+  const reading = withOnePreference(await withTermsChecked(db, unchecked, context));
   const warnings = warningsFor(reading, await shopWarnings(db, reading, area));
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
@@ -173,7 +173,8 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   const includeUnstocked = includes(reading.root, "unstocked").some((term) => !term.negated);
   // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026).
   const includeExtras = includes(reading.root, "extras").length > 0;
-  const filter = withoutIgnored(withoutIncludes(reading.root));
+  const preference = preferenceOf(reading);
+  const filter = withoutIgnored(withoutOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
       "all-ignored",
@@ -192,7 +193,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
         : undefined,
       area,
     };
-    const found = await findCards(db, { fitting, includeUnstocked, page, pageSize });
+    const found = await findCards(db, { fitting, includeUnstocked, preference, page, pageSize });
     return { ok: true, ...found, page, pageSize, warnings };
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
@@ -230,10 +231,30 @@ async function withTermsChecked(
       }
     }
   }
-  if (problems.size === 0) return reading;
+  return withTreatments(reading, problems);
+}
+
+// Scryfall counts the last prefer: and ignores the ones before it, with no warning
+// (Nov 2, 2026): here the ones before it are ignored with one (#136).
+function withOnePreference(reading: SearchReading): SearchReading {
+  const preferences = reading.terms.filter(isSearchedPreference);
+  const replaced = new Map<Term, Exclude<Treatment, { kind: "searched" }>>(
+    preferences
+      .slice(0, -1)
+      .map((term) => [term, { kind: "replaced", reason: "a later prefer: replaces it" }]),
+  );
+  return withTreatments(reading, replaced);
+}
+
+// The reading with these terms treated another way.
+function withTreatments(
+  reading: SearchReading,
+  treatments: Map<Term, Exclude<Treatment, { kind: "searched" }>>,
+): SearchReading {
+  if (treatments.size === 0) return reading;
 
   const checked = (term: Term): Term => {
-    const treatment = problems.get(term);
+    const treatment = treatments.get(term);
     return treatment ? { ...term, treatment } : term;
   };
   const rebuilt = (part: Part): Part =>
@@ -341,14 +362,30 @@ function includes(part: Part | null, value: string): Term[] {
   return named ? [part] : [];
 }
 
-// The part without its include: terms, which match no printing themselves; null when
-// nothing is left.
-function withoutIncludes(part: Part | null): Part | null {
+// The search's prefer: value (canonical), from its one searched prefer: term, wherever
+// it sits and with a minus sign or without, as on Scryfall (#136). Undefined without
+// one; withOnePreference has left at most one.
+function preferenceOf(reading: SearchReading): string | undefined {
+  const term = reading.terms.find(isSearchedPreference);
+  return term && canonicalValue("prefer", term.value);
+}
+
+function isSearchedPreference(term: Term): boolean {
+  return term.word === "prefer" && term.treatment.kind === "searched";
+}
+
+// The part without its include: and prefer: terms, which match no printing themselves;
+// null when nothing is left. prefer: alone is refused as include: alone is: Scryfall
+// answers both with "All of your terms were ignored." (Nov 2, 2026).
+function withoutOptions(part: Part | null): Part | null {
   if (!part) return null;
-  if (part.type === "term") return part.word === "include" ? null : part;
-  const parts = part.parts.map(withoutIncludes).filter((kept) => kept !== null);
+  if (part.type === "term") return SHOWING_OPTIONS.includes(part.word) ? null : part;
+  const parts = part.parts.map(withoutOptions).filter((kept) => kept !== null);
   return parts.length > 0 ? { ...part, parts } : null;
 }
+
+// The built options, which change what search shows, not which printings match.
+const SHOWING_OPTIONS = ["include", "prefer"];
 
 // The part without its ignored terms; null when nothing is left. An ignored term
 // drops out of an "or" as well as an "and", as on Scryfall.
@@ -495,13 +532,15 @@ interface PageRow {
 interface FindOptions {
   fitting: FittingSearch;
   includeUnstocked: boolean;
+  // The search's prefer: value, canonical (representative.ts).
+  preference: string | undefined;
   page: number;
   pageSize: number;
 }
 
 async function findCards(
   db: Db,
-  { fitting, includeUnstocked, page, pageSize }: FindOptions,
+  { fitting, includeUnstocked, preference, page, pageSize }: FindOptions,
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   return db.transaction(async (tx) => {
     // For this transaction only, so imports keep their own limits. One statement finds
@@ -516,7 +555,7 @@ async function findCards(
         cards AS (
           SELECT DISTINCT ON (card) *, ${inStock(sql`matching.card`)} AS in_stock
           FROM matching
-          ORDER BY card, ${representativeOrder}
+          ORDER BY card, ${representativeOrder(preference)}
         ),
         kept AS (
           SELECT * FROM cards WHERE in_stock OR ${includeUnstocked}

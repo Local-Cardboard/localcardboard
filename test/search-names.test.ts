@@ -265,12 +265,12 @@ describe("words search ignores", () => {
     ];
     for (const text of texts) {
       const result = await search(database.db, { text });
-      // An include: word alone, such as include:extras, is an empty search.
+      // An include: or prefer: word alone, such as include:extras, is an empty search.
       expect(result.ok || result.refusal, text).toSatisfy(
         (outcome) =>
           outcome === true ||
           outcome === "all-ignored" ||
-          (outcome === "empty" && text.startsWith("include:")),
+          (outcome === "empty" && /^(include|prefer):/.test(text)),
       );
     }
   });

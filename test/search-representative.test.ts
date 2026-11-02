@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Area } from "@/db/geography";
 import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { database, printings, searchData } from "./search-data";
+import { database, expectIgnored, find, printings, searchData } from "./search-data";
 import {
   editedLine,
   loadPrintings,
@@ -166,5 +166,115 @@ describe("the representative printing of an in-stock card", () => {
     expect(await stockedBolt("", tulsaArea)).toEqual([["lea 161", true]]);
     // In the area, the only foil copy is outside it: picked from the matching printings.
     expect(await stockedBolt("is:foil", tulsaArea)).toEqual([["m11 149", false]]);
+  });
+
+  it("with prefer:, is still a printing a shop has (#136)", async () => {
+    await loadPrintings(database, [bolt(1, "zza", "2021-01-01")]);
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: lea },
+      { shop: "test-midtown", scryfallId: m11Id },
+    ]);
+    expect(await stockedBolt("prefer:oldest")).toEqual([["lea 161", true]]);
+    expect(await stockedBolt("prefer:newest")).toEqual([["m11 149", true]]);
+    expect(await stockedBolt("-s:lea prefer:oldest")).toEqual([["m11 149", true]]);
+  });
+});
+
+// prefer:oldest and prefer:newest pick by release date alone, after the fitting copy
+// step, as Scryfall does (#136; research note §2, "prefer:oldest, newest and best"): a
+// printing in another language or an atypical one, and with newest an unreleased
+// preview, can stand for the card. English, then is:default, settle printings released
+// the same day. prefer:best is as if prefer: were left out.
+describe("prefer:", () => {
+  it("oldest shows each card by its oldest matching printing", async () => {
+    expect(await shownBolt("prefer:oldest")).toEqual(["lea 161"]);
+    expect(await shownBolt("year>2000 prefer:oldest")).toEqual(["m11 149"]);
+  });
+
+  it("oldest goes by the date alone, whatever the language or frame", async () => {
+    // As Scryfall shows Nacatl War-Pride by its Italian psal L38 (2005) and Ragavan by
+    // its prerelease promo (Nov 2, 2026).
+    await loadPrintings(database, [bolt(1, "zza", "1990-01-01", { ...borderless, ...japanese })]);
+    expect(await shownBolt("prefer:oldest")).toEqual(["zza s1"]);
+  });
+
+  it("newest goes by the date alone, an unreleased preview too", async () => {
+    // As Scryfall shows Thrasios by its Secret Lair preview, sld 2742 (Nov 9, 2026), and
+    // Grizzled Leotau by its Portuguese plst ARB-69 (Nov 2, 2026).
+    await loadPrintings(database, [bolt(1, "zza", "2021-01-01", { ...borderless, ...japanese })]);
+    expect(await shownBolt("prefer:newest")).toEqual(["zza s1"]);
+    await loadPrintings(database, [bolt(2, "zzb", "2099-01-01", borderless)]);
+    expect(await shownBolt("prefer:newest")).toEqual(["zzb s2"]);
+    expect(await shownBolt("year<2050 prefer:newest")).toEqual(["zza s1"]);
+  });
+
+  it("settles printings released the same day by English, then is:default", async () => {
+    await loadPrintings(database, [
+      bolt(1, "zza", "1990-01-01", japanese),
+      bolt(2, "zzb", "1990-01-01", borderless),
+      bolt(3, "zzc", "1990-01-01"),
+      bolt(4, "zza", "2099-01-01", japanese),
+      bolt(5, "zzb", "2099-01-01", borderless),
+    ]);
+    expect(await shownBolt("prefer:oldest")).toEqual(["zzc s3"]);
+    expect(await shownBolt("-s:zzc prefer:oldest")).toEqual(["zzb s2"]);
+    expect(await shownBolt("prefer:newest")).toEqual(["zzb s5"]);
+  });
+
+  it("best is as if prefer: were left out", async () => {
+    await loadPrintings(database, [
+      bolt(1, "zza", "2020-01-01", borderless),
+      bolt(2, "zzb", "2099-01-01"),
+    ]);
+    expect(await shownBolt("prefer:best")).toEqual(["m11 149"]);
+    expect(await shownBolt("year>2015 prefer:best")).toEqual(["zza s1"]);
+  });
+
+  it("counts the last prefer:, and ignores the ones before it with a warning", async () => {
+    // Scryfall counts the last one, with no warning (Nov 2, 2026).
+    const result = await find('!"Lightning Bolt" prefer:oldest t:instant prefer:newest');
+    const bolts = result.cards.filter((card) => card.name === "Lightning Bolt");
+    expect(bolts.map((card) => card.printing.setCode)).toEqual(["m11"]);
+    expect(result.warnings).toEqual([
+      { text: "prefer:oldest", kind: "replaced", reason: "a later prefer: replaces it" },
+    ]);
+    expect(await shownBolt("prefer:newest prefer:oldest")).toEqual(["lea 161"]);
+    // An ignored one counts for nothing: the one before it stays.
+    expect(await shownBolt("prefer:oldest prefer:foo")).toEqual(["lea 161"]);
+  });
+
+  it("counts wherever it sits, with a minus sign too, as on Scryfall", async () => {
+    expect(await shownBolt("-prefer:oldest")).toEqual(["lea 161"]);
+    expect(await shownBolt("prefer:oldest or t:goblin")).toEqual(["lea 161"]);
+  });
+
+  it("takes only a colon", async () => {
+    // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”") and finds nothing for
+    // prefer>oldest, with no warning (Nov 2, 2026).
+    await expectIgnored("prefer=oldest", 'prefer: takes only ":"');
+    await expectIgnored("prefer>oldest", 'prefer: takes only ":"');
+  });
+
+  it("alone is refused, as include: alone is", async () => {
+    // Scryfall: "All of your terms were ignored." (Nov 2, 2026).
+    const result = await search(database.db, { text: "prefer:oldest include:unstocked" });
+    expect(result).toMatchObject({ ok: false, refusal: "empty" });
+  });
+
+  it("changes which printing is shown, never which cards are found or the counts", async () => {
+    await loadShops(database.db, testShops);
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
+    const cards = async (text: string) => {
+      const result = await search(database.db, { text });
+      if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+      const { total, leftOut } = result;
+      return { names: result.cards.map((card) => card.name), total, leftOut };
+    };
+    for (const text of ["t:instant", "t:instant include:unstocked", "mv<3"]) {
+      const without = await cards(text);
+      expect(without.total, text).toBeGreaterThan(0);
+      expect(await cards(`${text} prefer:oldest`), text).toEqual(without);
+      expect(await cards(`${text} prefer:newest`), text).toEqual(without);
+    }
   });
 });

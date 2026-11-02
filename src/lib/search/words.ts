@@ -18,8 +18,10 @@ import type { Comparison, Term } from "./reader";
 export type WordKind = "printing" | "copy" | "option";
 
 // "invalid" is a pattern PostgreSQL can't read, which only search can find out.
+// "replaced" is an option a later one of the same word replaces (prefer:).
 export type Treatment =
-  { kind: "searched" } | { kind: "no-data" | "not-built" | "unknown" | "invalid"; reason: string };
+  | { kind: "searched" }
+  | { kind: "no-data" | "not-built" | "unknown" | "invalid" | "replaced"; reason: string };
 
 export interface ValueSpec {
   aliases?: string[];
@@ -448,10 +450,16 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   direction: { kind: "option", values: listed("asc desc", { ticket: 48 }) },
   prefer: {
     kind: "option",
+    // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”") and finds nothing for
+    // prefer>oldest, with no warning (Nov 2, 2026).
+    comparisons: [":"],
     values: {
       // `best`, the form's default, is no preference: as if `prefer:` were left out.
+      // Each built value's pick is in PREFERENCES (src/db/search/representative.ts).
+      // By date (#136): research note §2, "prefer:oldest, newest and best".
+      ...listed("best oldest newest", { built: true }),
       ...listed(
-        `best oldest newest usd-low/usdlow usd-high/usdhigh promo default
+        `usd-low/usdlow usd-high/usdhigh promo default
          atypical/nondefault universesbeyond/ub notuniversesbeyond/notub`,
         { ticket: 48 },
       ),

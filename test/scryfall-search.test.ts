@@ -29,7 +29,22 @@ describe("searchScryfall", () => {
         total_cards: 2,
         has_more: false,
         warnings: ["Unknown keyword"],
-        data: [{ name: "Llanowar Elves" }, { name: "Elvish Mystic" }],
+        data: [
+          {
+            name: "Llanowar Elves",
+            set: "lea",
+            collector_number: "210",
+            released_at: "1993-08-05",
+            lang: "en",
+          },
+          {
+            name: "Elvish Mystic",
+            set: "m14",
+            collector_number: "169",
+            released_at: "2013-07-19",
+            lang: "en",
+          },
+        ],
       }),
     );
 
@@ -39,6 +54,8 @@ describe("searchScryfall", () => {
       total: 2,
       warnings: ["Unknown keyword"],
       names: ["Llanowar Elves", "Elvish Mystic"],
+      // The printing that stands for each card, to check prefer: against.
+      printings: ["lea 210 (1993-08-05, en)", "m14 169 (2013-07-19, en)"],
     });
     const url = new URL(calls[0]!.url);
     expect(url.origin + url.pathname).toBe("https://api.scryfall.com/cards/search");
@@ -85,6 +102,7 @@ describe("searchScryfall", () => {
       total: 0,
       warnings: ["Unknown keyword"],
       names: [],
+      printings: [],
       details: "Your query didn't match any cards.",
     });
   });
@@ -108,6 +126,7 @@ describe("searchScryfall", () => {
       total: 0,
       warnings: ["Unknown keyword “zzz”"],
       names: [],
+      printings: [],
       details: "All of your terms were ignored.",
     });
   });
