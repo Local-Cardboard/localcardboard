@@ -13,12 +13,27 @@ export type Direction = "asc" | "desc";
 
 interface Order {
   // What results sort by, first to last, over the columns of the engine's `results`
-  // part: `matching`'s (copies.ts), orderColumns' among them. A result without a value
-  // comes last, in either direction.
+  // part: `matching`'s (copies.ts), orderColumns' among them.
   keys: SQL[];
   // The direction without direction:, Scryfall's `auto`.
   auto: Direction;
+  // Where a result without a value goes (#141): `last` in either direction, unless the
+  // order says otherwise.
+  missing?: Missing;
 }
+
+// Where a result without a value goes: last in either direction, below every value
+// (first ascending, last descending), or above every value (last ascending, first
+// descending).
+type Missing = "last" | "lowest" | "highest";
+
+const NULLS_FIRST = sql.raw("NULLS FIRST");
+const NULLS_LAST = sql.raw("NULLS LAST");
+const NULLS: Record<Missing, Record<Direction, SQL>> = {
+  last: { asc: NULLS_LAST, desc: NULLS_LAST },
+  lowest: { asc: NULLS_FIRST, desc: NULLS_LAST },
+  highest: { asc: NULLS_LAST, desc: NULLS_FIRST },
+};
 
 // What an order reads of each matching printing besides its name, date, set and number,
 // worked out once as `matching` is built: the mana value, the front face's for a
@@ -27,6 +42,11 @@ interface Order {
 export const orderColumns: SQL = sql.join(
   [
     sql`${cardPrinting.faceManaValue}[1] AS mana_value`,
+    // order:power's and order:toughness's, the card's or its front face's, and
+    // order:edhrec's rank (#141).
+    sql`${frontStat(cardPrinting.facePower)} AS power`,
+    sql`${frontStat(cardPrinting.faceToughness)} AS toughness`,
+    sql`${cardPrinting.edhrecRank} AS edhrec_rank`,
     // order:rarity's place for the printing's rarity, common first (#142).
     sql`${rarityPlace(sql`${cardPrinting.rarity}`)} AS rarity_place`,
     // order:artist's artist, folded (#142).
@@ -34,6 +54,12 @@ export const orderColumns: SQL = sql.join(
   ],
   sql`, `,
 );
+
+// The card's power or toughness, else its front face's, as Scryfall sorts them: a card
+// with its stats on the back face alone (Westvale Abbey) has none (#141).
+function frontStat(stats: typeof cardPrinting.facePower): SQL {
+  return sql`COALESCE(${stats}[1], ${stats}[2])`;
+}
 
 // Scryfall's name order (decision 70): folded_name ignores spaces, punctuation, accents
 // and capitals.
@@ -59,6 +85,11 @@ const ORDERS: Record<string, Order> = {
     keys: [sql`released_at`, sql`set_code`, COLLECTOR_NUMBER, sql`collector_number`],
     auto: "desc",
   },
+  // A card with no power or toughness counts as below every one, and one with no EDHREC
+  // rank as above every rank, as on Scryfall (#141).
+  power: { keys: [sql`power`], auto: "asc", missing: "lowest" },
+  toughness: { keys: [sql`toughness`], auto: "asc", missing: "lowest" },
+  edhrec: { keys: [sql`edhrec_rank`], auto: "asc", missing: "highest" },
   // Highest rarity first, in Scryfall's order of rarities (rarities.ts): bonus, mythic,
   // special, rare, uncommon, common (#142).
   rarity: { keys: [sql`rarity_place`], auto: "desc" },
@@ -85,8 +116,9 @@ const ORDERS: Record<string, Order> = {
 export function resultOrder(order = "name", direction?: string): SQL {
   const spec = Object.hasOwn(ORDERS, order) ? ORDERS[order] : undefined;
   if (!spec) throw new Error(`order:${order} has no order`);
-  const way = sql.raw(direction === "desc" || direction === "asc" ? direction : spec.auto);
-  const keys = spec.keys.map((key) => sql`${key} ${way} NULLS LAST`);
+  const way = direction === "desc" || direction === "asc" ? direction : spec.auto;
+  const nulls = NULLS[spec.missing ?? "last"][way];
+  const keys = spec.keys.map((key) => sql`${key} ${sql.raw(way)} ${nulls}`);
   return sql.join(
     [...keys, ...NAME, sql`card`, sql`NOT in_stock`, defaultPickOrder, sql`scryfall_id`],
     sql`, `,

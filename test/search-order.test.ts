@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { database, expectIgnored, find, names, printings, searchData } from "./search-data";
-import { editedLine, loadPrintings, searchLine, searchLines } from "./search-fixtures";
+import { editedLine, loadPrintings, searchLine, searchLines, statsLines } from "./search-fixtures";
 
 // order: and direction: (#140; research note §2, "order: and direction:"): order:name,
 // order:cmc and order:released, in Scryfall's direction for each unless direction: says
@@ -351,5 +351,124 @@ describe("order: and direction: as search words", () => {
       "Lightning Bolt",
       "Shock",
     ]);
+  });
+});
+
+// order:power, order:toughness and order:edhrec (#141; research note §2, "order:power,
+// order:toughness and order:edhrec"), over the fixture creatures and statsLines' Tarmogoyf
+// (* / 1+*) and Little Girl (.5 / .5, no EDHREC rank), with Lightning Bolt and Shock for
+// cards with no power or toughness.
+describe("order:power, order:toughness and order:edhrec", () => {
+  beforeEach(async () => {
+    await loadPrintings(database, statsLines);
+  });
+
+  const STATS = '(t:creature or !Shock or !"Lightning Bolt")';
+  const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
+  const INVASION = "Invasion of Zendikar // Awakened Skyclave";
+  // No power or toughness on the card or its front face: Westvale Abbey and Invasion of
+  // Zendikar have theirs on the back alone, as Scryfall sorts them (Nov 2, 2026).
+  const NONE = [INVASION, "Lightning Bolt", "Shock", WESTVALE];
+
+  it("order:power sorts by power, lowest first, a card with none below every power", async () => {
+    // Scryfall: * and ? count as 0, 1+* as 1 and 2+* as 2, between -1 and .5 and 1;
+    // ∞ above every number; a card's front face counts (Delver of Secrets with 1),
+    // and one with no power comes first, last with direction:desc, A to Z both ways
+    // (Nov 2, 2026).
+    const byPower = [
+      ...NONE,
+      "Tarmogoyf",
+      "Little Girl",
+      "Agents of HYDRA",
+      "Ulvenwald Captive // Ulvenwald Abomination",
+      "Agent Venom",
+      EMERITUS,
+      "Glint-Eye Nephilim",
+      "Nissa, Vastwood Seer // Nissa, Sage Animist",
+      "Sprouting Thrinax",
+      "Lim-Dûl the Necromancer",
+      "Boltwing Marauder",
+    ];
+    expect(await names(`${STATS} order:power`)).toEqual(byPower);
+    expect(await names(`${STATS} order:power direction:desc`)).toEqual([
+      "Boltwing Marauder",
+      "Lim-Dûl the Necromancer",
+      "Sprouting Thrinax",
+      "Agent Venom",
+      EMERITUS,
+      "Glint-Eye Nephilim",
+      "Nissa, Vastwood Seer // Nissa, Sage Animist",
+      "Agents of HYDRA",
+      "Ulvenwald Captive // Ulvenwald Abomination",
+      "Little Girl",
+      "Tarmogoyf",
+      ...NONE,
+    ]);
+  });
+
+  it("order:toughness sorts by toughness, lowest first, a card with none below every toughness", async () => {
+    // Scryfall: 1+* counts as 1 and 7-* as 7, a card's front face counts, and one with
+    // no toughness comes first, last with direction:desc (Nov 2, 2026).
+    const byToughness = [
+      ...NONE,
+      "Little Girl",
+      "Agents of HYDRA",
+      "Tarmogoyf",
+      EMERITUS,
+      "Glint-Eye Nephilim",
+      "Nissa, Vastwood Seer // Nissa, Sage Animist",
+      "Ulvenwald Captive // Ulvenwald Abomination",
+      "Agent Venom",
+      "Sprouting Thrinax",
+      "Boltwing Marauder",
+      "Lim-Dûl the Necromancer",
+    ];
+    expect(await names(`${STATS} order:toughness`)).toEqual(byToughness);
+    expect(await names(`${STATS} order:toughness direction:desc`)).toEqual([
+      "Boltwing Marauder",
+      "Lim-Dûl the Necromancer",
+      "Agent Venom",
+      "Sprouting Thrinax",
+      EMERITUS,
+      "Glint-Eye Nephilim",
+      "Nissa, Vastwood Seer // Nissa, Sage Animist",
+      "Ulvenwald Captive // Ulvenwald Abomination",
+      "Agents of HYDRA",
+      "Tarmogoyf",
+      "Little Girl",
+      ...NONE,
+    ]);
+  });
+
+  it("order:edhrec sorts by EDHREC rank, lowest first, a card with none above every rank", async () => {
+    // Scryfall: (!"Sol Ring" or !Plains or ...) order:edhrec lists Sol Ring (1) first and
+    // the unranked Cardpecker, Island, Little Girl and Plains last, A to Z; first, still
+    // A to Z, with direction:desc (Nov 2, 2026).
+    const byRank = [
+      "Lightning Bolt",
+      "Abrupt Decay",
+      "Shock",
+      EMERITUS,
+      "Ethereal Haze",
+      "Fire // Ice",
+      "A Good Day to Die",
+      "Little Girl",
+    ];
+    expect(await names('(t:instant or !"Little Girl") order:edhrec')).toEqual(byRank);
+    expect(await names('(t:instant or !"Little Girl") order:edhrec direction:desc')).toEqual([
+      "Little Girl",
+      ...byRank.slice(0, -1).reverse(),
+    ]);
+  });
+
+  it("take pow and tou for power and toughness, as Scryfall does", async () => {
+    // Scryfall: t:pest order:pow and order:POW as order:power, order:tou as
+    // order:toughness; order:powe, order:edh and order:edhrecrank are unknown (Nov 2,
+    // 2026).
+    for (const word of ["power", "toughness"]) {
+      const full = await names(`${STATS} order:${word}`);
+      expect(await names(`${STATS} order:${word.slice(0, 3).toUpperCase()}`), word).toEqual(full);
+    }
+    await expectIgnored("order:edhrecrank", 'unknown value "edhrecrank" for order:');
   });
 });
