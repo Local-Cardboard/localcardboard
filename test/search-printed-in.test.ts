@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { database, expectIgnored, find, names, printings, searchData } from "./search-data";
-import { historyId, historyLines, historySetLines, markMissing } from "./search-fixtures";
+import {
+  historyId,
+  historyLines,
+  historySetLines,
+  loadPrintings,
+  loadSets,
+  markMissing,
+  planechaseLines,
+  planechaseSetLines,
+} from "./search-fixtures";
 
 // in: (#124), the cards that ever had a printing in a set, set type, game or rarity,
 // found on every printing of the card (research note §2, "Printed in"). From the history
@@ -55,6 +64,19 @@ describe("in: with a set type", () => {
     expect(await names("in:fromthevault")).toEqual([SHIVAN]);
     expect(await names("in:Promo")).toEqual([LANDING]);
     expect(await names("-in:expansion")).toEqual([SHIVAN]);
+  });
+});
+
+describe("in: with a set named like a set type", () => {
+  it("reads the set, not the set type", async () => {
+    // Scryfall: in:planechase finds in:hop's 146 cards, not st:planechase's 274, and
+    // in:archenemy in:arc's 141, not st:archenemy's 234 (Nov 2, 2026). Those are the
+    // only sets named like another in: value, on Scryfall's set list too.
+    await loadSets(database, planechaseSetLines);
+    await loadPrintings(database, planechaseLines);
+    expect(await names("in:planechase")).toEqual(["Rotting Rats"]);
+    expect(await names("in:Planechase")).toEqual(["Rotting Rats"]);
+    expect(await names("st:planechase")).toEqual(["Indrik Umbra", "Rotting Rats"]);
   });
 });
 

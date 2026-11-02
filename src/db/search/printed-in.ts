@@ -1,9 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
-import { cardPrinting, cardSet } from "@/db/schema";
+import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { canonicalValue } from "@/lib/search/words";
 import { cardsWhose } from "./card-printings";
-import { member, named, setsOf, setTypeIs } from "./set-lookup";
+import { aSetNamed, member, named, setsOf, setTypeIs } from "./set-lookup";
 import type { ValueCheck, WordGroup } from "./word-group";
 
 // in: (#124), as Scryfall matches it (research note §2, "Printed in"): the cards that
@@ -20,16 +20,28 @@ export const printedInWords: WordGroup = {
   },
 };
 
-// The printings in the place the term names. A game, set type or rarity is read
-// first, as no set has such a code or name; any other value is a set.
+// The printings in the place the term names. A set by its code or whole name comes
+// first: Scryfall's in:planechase is in:hop, the set named Planechase (146 cards), not
+// st:planechase (274), and in:archenemy is in:arc (141, not 234; Nov 2, 2026), the only
+// sets on its list named like a game, set type, rarity or language. Then a game, set
+// type or rarity.
 function printedIn(term: Term): SQL {
+  const inSet = setsOf(term, sql`${member.code} = ${named.code}`);
+  const other = otherPlace(term);
+  if (other === undefined) return inSet;
+  return sql`CASE WHEN ${aSetNamed(term.value)} THEN ${inSet} ELSE ${other} END`;
+}
+
+// The printings in the game, set type or rarity the value names, read in that order;
+// none for any other value.
+function otherPlace(term: Term): SQL | undefined {
   const game = canonicalValue("game", term.value);
   if (game !== undefined) return sql`${cardPrinting.games} ? ${game}`;
   const setType = canonicalValue("st", term.value);
   if (setType !== undefined) return setTypeIs(setType);
   const rarity = rarityNamed(term);
   if (rarity !== undefined) return sql`${cardPrinting.rarity} = ${rarity} AND NOT ${rarityLeftOut}`;
-  return setsOf(term, sql`${member.code} = ${named.code}`);
+  return undefined;
 }
 
 // The printings whose rarity in: leaves out, as Scryfall's does: those in promo,
@@ -53,12 +65,9 @@ function rarityNamed(term: Term): string | undefined {
 // for in:zzz, with no warning (t:pest or in:zzz finds the 8 Pests; Nov 2, 2026); we
 // ignore it with one (docs/agents/search-words.md, step 2).
 function setCheck(term: Term): ValueCheck | undefined {
-  if (canonicalValue("game", term.value) !== undefined) return undefined;
-  if (canonicalValue("st", term.value) !== undefined) return undefined;
-  if (rarityNamed(term) !== undefined) return undefined;
+  if (otherPlace(term) !== undefined) return undefined;
   return {
-    known: sql`EXISTS (SELECT FROM ${cardSet}
-      WHERE ${cardSet.code} = lower(${term.value}) OR lower(${cardSet.name}) = lower(${term.value}))`,
+    known: aSetNamed(term.value),
     reason: `in: "${term.value}" isn't a set, set type, game, rarity or language`,
   };
 }

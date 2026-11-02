@@ -17,8 +17,19 @@ export const member = alias(cardSet, "member");
 // The printings whose set is a `member` that `related` ties to the set `term` names.
 export function setsOf(term: Term, related: SQL): SQL {
   return sql`${cardPrinting.setCode} IN (SELECT ${member.code} FROM ${cardSet} AS member JOIN ${cardSet} AS named
-    ON ${named.code} = lower(${term.value}) OR lower(${named.name}) = lower(${term.value})
+    ON ${isNamed(named, term.value)}
     WHERE ${related})`;
+}
+
+// True when the set table lists a set `value` names.
+export function aSetNamed(value: string): SQL {
+  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${isNamed(cardSet, value)})`;
+}
+
+// True of a `set` (the set table, or `named`) that `value` names by its code or its
+// whole name, whatever its capitals.
+function isNamed(set: typeof cardSet | typeof named, value: string): SQL {
+  return sql`${set.code} = lower(${value}) OR lower(${set.name}) = lower(${value})`;
 }
 
 // The printings whose set has one of these set types. A printing whose set the set

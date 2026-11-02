@@ -749,6 +749,13 @@ export function historyId(set: string, number: string): string {
 // ice, leg), promo (pxtc) and masters (mb2).
 export const historySetLines: string[] = jsonLines("test/fixtures/search/history-sets.jsonl");
 
+// 2 more real printings and their sets for in: (#42 review), beside historyLines, from
+// the local full-card database as our import stored it (Nov 2, 2026): Rotting Rats in
+// hop, the set named Planechase, and Indrik Umbra in pc2 (Planechase 2012), both sets
+// of the planechase set type. Only those printings of the two cards.
+export const planechaseLines: string[] = jsonLines("test/fixtures/search/planechase.jsonl");
+export const planechaseSetLines: string[] = jsonLines("test/fixtures/search/planechase-sets.jsonl");
+
 // 7 more real printings for the first-print words (#125), beside historyLines, taken
 // from the local full-card database as our import stored it (Nov 2, 2026). Scryfall's
 // reprint flag, not the release date, says which is new:
