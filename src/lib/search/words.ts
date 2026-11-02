@@ -443,8 +443,11 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       // By name, mana value and release date (#140): research note §2, "order: and
       // direction:". Each built value's keys are in ORDERS (src/db/search/order.ts).
       ...listed("name cmc released", { built: true }),
+      // By power (pow), toughness (tou) and EDHREC rank (#141): research note §2,
+      // "order:power, order:toughness and order:edhrec".
+      ...listed("power/pow toughness/tou edhrec", { built: true }),
       ...listed(
-        `artist power toughness set usd rarity color spoiled edhrec penny imageupdated
+        `artist set usd rarity color spoiled penny imageupdated
          shopprice`,
         { ticket: 48 },
       ),

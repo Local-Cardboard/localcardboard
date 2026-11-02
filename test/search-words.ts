@@ -175,8 +175,9 @@ export const ticketWords: Record<number, string> = {
   // prefer:promo, default, atypical, universesbeyond and notuniversesbeyond (#137).
   // unique:cards and unique:prints (#138) are built, and unique:art (#139).
   // order:name, cmc and released, and direction:asc and desc (#140) are built.
-  48: `order:artist order:power order:toughness order:set order:usd
-       order:rarity order:color order:spoiled order:edhrec order:penny
+  // order:power, toughness and edhrec (#141) are built.
+  48: `order:artist order:set order:usd
+       order:rarity order:color order:spoiled order:penny
        order:imageupdated order:shopprice
        prefer:usd-low prefer:usd-high
        cheapest:usd`,
