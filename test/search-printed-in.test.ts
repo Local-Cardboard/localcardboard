@@ -154,8 +154,8 @@ describe("in: with anything else", () => {
 
   it("ignores a comparison other than : and =, and a pattern", async () => {
     // Scryfall: in=lea is in:lea; in!=lea finds nothing; in>rare and in<rare find 1
-    // card (Shinra Reinforcements); in:/lea/ is ignored ("Unknown regular expression
-    // keyword “in”"; Nov 2, 2026).
+    // card, Shinra Reinforcements, read as the name word inrare; in:/lea/ is ignored
+    // ("Unknown regular expression keyword “in”"; Nov 2, 2026).
     expect(await names("in=lea")).toEqual([SHIVAN]);
     await expectIgnored("in!=lea", `in: takes only ":", "="`);
     await expectIgnored("in>rare", `in: takes only ":", "="`);
