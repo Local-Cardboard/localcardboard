@@ -377,12 +377,13 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     comparisons: EQUALS,
   },
   stamp: { values: securityStamps, built: true, comparisons: EQUALS },
-  // A card's printing history
-  prints: { ticket: 42 },
-  sets: { ticket: 42 },
-  paperprints: { ticket: 42 },
-  papersets: { ticket: 42 },
-  illustrations: { ticket: 42 },
+  // A card's printing history (#42, built in parts from #123). Print counts (#123):
+  // Scryfall ignores prints:abc ("Unknown keyword “prints”"; Nov 2, 2026).
+  prints: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  sets: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  paperprints: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  papersets: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  illustrations: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   new: {
     values: {
       ...listed("rarity art artist flavor frame", { ticket: 42 }),

@@ -19,6 +19,7 @@ For an M8 ticket that builds Scryfall search words. The ticket says which words;
 - **Comparisons in SQL:** `operator(comparison)` (`src/db/search/compare.ts`).
 - **Sets:** `setsOf` in `src/db/search/set-lookup.ts` finds the printings of the sets tied to the set a term names, by its code or its name, and `setTypeIs` those whose set has one of some set types; set fields come from `card_set` (decision 52).
 - **Printing fields several groups read:** `printing-look.ts` (frames, frame effects, borderless, the picture's flags), `promo-types.ts` (`hasPromoType`, the special foils), `layout-lookup.ts` (`layoutIn`, tokens), `type-line.ts` (whole-word type patterns, the front face's type line) and `joke-printings.ts` (is:funny's joke cards), all in `src/db/search/`.
+- **A card's printings:** `card-printings.ts` in `src/db/search/`: `cardsWhose` finds the printings whose card's printings, all of them whatever the search matches, together pass an aggregate test (`prints>20`), from `searchable` printings (no content warning, none missing) grouped by `card`. The history test card is `historyLines` in `test/search-fixtures.ts`.
 - **Patterns:** `postgresPattern` (`src/lib/search/patterns.ts`) turns a Scryfall `/…/` into a Postgres one.
 - **Value lists in SQL:** build the list as a named `const`, then put the name in the query (`CODING_STANDARDS.md`, Layout; lint checks it).
 

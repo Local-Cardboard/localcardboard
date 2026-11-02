@@ -157,7 +157,8 @@ export const ticketWords: Record<number, string> = {
   // games (#73), and dates (#74) are built.
   // #41, built in three parts from #78: artists (#78), watermarks, borders and stamps
   // (#79), and frames (#80) are built.
-  42: `prints sets paperprints papersets illustrations in
+  // #42, built in four parts from #123: print counts (#123) are built.
+  42: `in
        new:rarity new:art new:artist new:flavor new:frame
        is:reprint is:unique is:firstprint is:paperart`,
   44: `is:bikeland is:bondland is:bounceland is:canopyland is:checkland is:creatureland

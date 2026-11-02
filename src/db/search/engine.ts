@@ -32,6 +32,7 @@ import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
 import { pictureWords } from "./picture";
 import { priceWords } from "./prices";
+import { printCountWords } from "./print-counts";
 import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { setKindWords } from "./set-kinds";
@@ -387,6 +388,7 @@ export const WORD_GROUPS: WordGroup[] = [
   priceWords, // Copy words: the prices, usd and shopprice (#109)
   shopWords, // Copy words: our own shop: (#110)
   tagWords, // Tags: otag: (#117), art: (#118), names, child and hidden tags (#119–#122)
+  printCountWords, // A card's printing history: prints, sets, illustrations, … (#123)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

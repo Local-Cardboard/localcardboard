@@ -791,6 +791,29 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 
 - **What we do (#122; decision 63):** `data/hidden-tags.json` lists the tags switched off, each by its Scryfall tag ID with a one-line reason, checked when first read (`src/lib/hidden-tag-file.ts`); it starts empty, as Scryfall names no tag apps should hide (`docs/research/scryfall-tags.md` §7 asks only that apps can). The search takes the list beside its text (`hiddenTags`, defaulting to the file's), so tests and `npm run search -- --hide` hide tags without the file. A hidden tag loses its names: a search naming only hidden tags is ignored with the warning "the art tag "squirrel" is hidden", and of tags sharing a name only the others are searched, with no warning. It loses its own taggings when a broader tag is searched, but the tags under it still count (`searchedTags` walks through it), so `art:animal` still reaches squirrel's children. **Not followed:** Scryfall hides nothing; this is ours, as Scryfall asks.
 
+**Print counts** (#123; all measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`, in cards; Scryfall's printing lists paged through its API by set and collector number; ours from the full card database, loaded from Scryfall's Nov 2 card file):
+
+| Search | Scryfall (`game:paper`) | Ours |
+|---|---|---|
+| `paperprints=1` | 13,834 | 13,841 |
+| `prints=1` | 12,714 | 13,841 |
+| `papersets=1` | 17,057 | 17,059 |
+| `sets=1` | 15,708 | 17,059 |
+| `paperprints>=50`; `prints>=50` | 28; 30 | 28; 28 |
+| `paperprints>100`; `prints>100` | 7; 8 | 7; 7 |
+| `papersets>=30`; `sets>=30` | 56; 61 | 56; 56 |
+| `illustrations=1` | 25,267 | 25,500 |
+| `illustrations>=10` | 99 | 99 |
+| `illustrations=0` | 4 | 4 |
+
+- `prints`, `sets`, `paperprints`, `papersets` and `illustrations` count across every printing of the card, whatever the rest of the search matches: `t:pest paperprints>1` gives 3 cards. Each takes every comparison, `:` as `=`: `!"Sol Ring" paperprints=141`, `paperprints:141`, `>=141`, `<=141`, `>140.5` and `<141.5` find it; `paperprints!=141` and `<141` don't. A value that isn't a number is ignored: `t:pest prints:abc` gives the 8 Pests and "Unknown keyword “prints”" (each word names itself), and `prints:/1/` "Unknown regular expression keyword “prints”". The plus sign and the split (`prints=1e`) are as above (#75, #76). `t:pest -paperprints>1` gives all 8 Pests with no warning, as other negated number words do; we read it as "not", as above.
+- Which printings count. **Paper:** Scryfall's `prints` and `sets` count digital printings too (`!"Lightning Bolt" paperprints=69` and `papersets=42`, as ours, but `prints` is between 76 and 80, and `sets=42` finds nothing), and `paperprints` and `papersets` don't. **Variations:** left out of `prints`: `!"Shivan Dragon" paperprints=49`, though Scryfall lists 50 paper printings, 5ed 267† a variation; `!"Reality Ripple" paperprints=1` and `!"Case File Auditor" paperprints=1`, each with a variation. No card has a variation alone in a set, so whether `sets` counts them can't be seen. **Extras:** counted: `!"Shivan Dragon"` gives 44 printings without extras and 50 with them and its variation, and its 49 counts the 5 extras. **Languages:** a printing in another language counts: Sol Ring's 141 has fbb 274 (French) and ltc 408–410z (Quenya); `!"Sol Ring" papersets=72`, as ours. **Content warnings:** every printing of the 7 cards with one carries it, and Scryfall's `!Crusade` finds nothing, so whether they'd count can't be seen. **Missing printings:** our card file has none, so nothing to measure; Scryfall no longer lists them.
+- `illustrations` counts one artwork a printing, its front face's for a two-faced one: `!"Legion's Landing" illustrations=1` (pxtc 22's back has art of its own; 2 counting both faces), `!"Treasure Map" illustrations=2` (3 counting both faces), `!"Search for Azcanta" illustrations=2`, `!"Delver of Secrets" illustrations=6` (12 counting both faces). A variation's art counts, `!"Reality Ripple" illustrations=2` and `!"Case File Auditor" illustrations=2`, and a printing with no art adds none: `!"Whiteout" illustrations=1`, mb2 77 having no art; `!"Terramorphic Expanse" illustrations=13`, with 66 printings in 55 sets (sld 585 has no art). Digital printings' art counts: `!"Grim Monolith" illustrations=2`, its second artwork only on an MTGO promo (prm 61567), and `!"Doc Ock's Tentacles" illustrations=2`, its second on om1 167.
+- **What we do (#123):** all of the above, from the printings search reads (`cardsWhose`, `src/db/search/card-printings.ts`; the conditions in `print-counts.ts`): never one with a content warning (decision 49) or one Scryfall no longer lists (decision 77); variations left out of `prints`, `sets`, `paperprints` and `papersets`; `illustrations` counts the distinct first entry of `illustration_ids` (#116), the printing's own or its front face's. Our card file holds only paper printings (decision 31), so `prints` is `paperprints` and `sets` is `papersets` here. **Not followed:** Scryfall's `prints` and `sets` count digital printings, which we don't load: 1,127 more cards are `prints=1` here than on Scryfall, and 1,351 more `sets=1`. The rest of the differences:
+  - `paperprints=1` finds 7 cards Scryfall's doesn't (Cranial Archive, Empty the Pits, Mardu Blazebringer, Mardu Hateblade, Oracle of the Alpha, Rakshasa Deathdealer, Snowhorn Rider): each has an Arena-only printing in a paper set (Mardu Hateblade: ktk 16y, on Arena alone, in Khans of Tarkir), which Scryfall's `paperprints` counts. It reads a printing's set, not its games, it seems; every one of Scryfall's 13,834 is ours too.
+  - `illustrations=1` finds 234 cards Scryfall's doesn't, whose other art is on digital printings alone (Grim Monolith, Doc Ock's Tentacles), and misses 1 it finds: Scryfall counts 1 for Nine-Lives Familiar, though its paper printings carry two (fdn 66 and fdn 321), and `illustrations=2` doesn't find it. Not explained.
+  - `papersets=1` finds 2 cards Scryfall's doesn't: Oracle of the Alpha, as above (its Arena-only mbc 64 is in a paper set; `!"Oracle of the Alpha" papersets=2` finds it), and Sticker sheet, which our search shows without `include:extras` and Scryfall's doesn't (`!"Sticker sheet"` finds 1 card here and none there): a difference in what counts as an extra, not in the count. Every one of Scryfall's 17,057 is ours too.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
@@ -1030,7 +1053,7 @@ Field names are from Scryfall's [card object docs][cards]; "in Default Cards" wa
 | `ft:` | `flavor:` | `flavor_text`, `card_faces[].flavor_text` | Yes | |
 | `wm:` | `watermark:` | `watermark`, `card_faces[].watermark` | Yes | On 7,413 printings |
 | `new:art`, `new:artist`, `new:flavor`, `new:frame`, `new:language` | — | Computed across printings (`illustration_id`, `artist_ids`, `flavor_text`, `frame`, `lang`, `released_at`) | Partly | `new:language` needs All Cards |
-| `illustrations` | — | Distinct `illustration_id` per card | Yes (computed) | |
+| `illustrations` | — | Distinct `illustration_id` per card, the front face's for a two-faced printing (§2, "Print counts") | Partly (computed) | Scryfall counts digital printings' art too |
 | `border:` | — | `border_color` | Yes | |
 | `frame:` | — | `frame`, `frame_effects` | Yes | |
 | `stamp:` | — | `security_stamp` | Yes | On 44,018 printings |
@@ -1038,7 +1061,7 @@ Field names are from Scryfall's [card object docs][cards]; "in Default Cards" wa
 | `year`, `date` | — | `released_at` | Yes | `date>ori` needs set release dates (set list) |
 | `art:` | `atag:`, `arttag:` | Not in the card object: the Art Tags file, joined on `illustration_id` | No (separate daily file) | Child tags must be expanded |
 | `function:` | `otag:`, `oracletag:` | Not in the card object: the Oracle Tags file, joined on `oracle_id` | No (separate daily file) | Child tags must be expanded |
-| `prints`, `sets`, `paperprints`, `papersets` | — | Computed across printings (`set`, `games`) | Yes (computed) | Default Cards includes 9,168 digital printings |
+| `prints`, `sets`, `paperprints`, `papersets` | — | Computed across printings (`set`, `games`) | Partly (computed) | Default Cards includes 9,168 digital printings, which `prints` and `sets` count (§2, "Print counts") |
 | `lang:` | `language:` | `lang` | Partly | Default Cards holds English or the only printed language: 117,050 English printings. Others need All Cards (383 MB) |
 | names, `name:`, `!` | — | `name`, `card_faces[].name`; some reflavoured English prints have `printed_name` [b-omen] | Yes | Accents and punctuation folded (q07, q08) |
 | `unique:` | — | `oracle_id` (cards), `id` (prints), `illustration_id` (art) | Yes | |

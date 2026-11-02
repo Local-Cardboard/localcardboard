@@ -3,6 +3,7 @@ import type { Area } from "@/db/geography";
 import { cardPrinting } from "@/db/schema";
 import { countedShops } from "@/db/shops";
 import { stockSummary } from "@/db/stock";
+import { card, searchable } from "./card-printings";
 
 // The fitting copy rule (decisions 65, 68 and 74; spec #35, "The fitting copy rule").
 // The whole search is tested against each pair of a printing and one of its copies:
@@ -33,14 +34,6 @@ export interface FittingSearch {
   pair: SQL | undefined;
   area: Area | undefined;
 }
-
-// Never a printing with a content warning (decision 49), nor one Scryfall no longer
-// lists (decision 77), whatever the search says.
-const searchable = sql`NOT ${cardPrinting.contentWarning} AND ${cardPrinting.missingSince} IS NULL`;
-
-// The card a printing stands for: its oracle ID, or for a reversible card whose sides
-// are different cards (decision 47), the printing itself.
-const card = sql`COALESCE(${cardPrinting.oracleId}, ${cardPrinting.scryfallId})`;
 
 const printingColumns = sql`${cardPrinting.scryfallId} AS scryfall_id,
   ${cardPrinting.oracleId} AS oracle_id, ${cardPrinting.name} AS name,

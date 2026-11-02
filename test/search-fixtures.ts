@@ -713,3 +713,32 @@ interface TaggedPrinting {
   illustration_id?: string;
   card_faces?: { illustration_id?: string }[];
 }
+
+// 19 real printings for the words about a card's printing history (#42, built in parts
+// from #123), taken from the local full-card database as our import stored it (Nov 2,
+// 2026). Shivan Dragon, printed again and again, in 14 of its 50 paper printings across
+// 11 sets:
+// - first printed in lea 174 (Aug 5, 1993: rare, 1993 frame, Melissa A. Benson's art,
+//   flavour text "While it's true most Dragons are cruel…");
+// - two printings released the same day in different sets, ced 175 and cei 175 (Dec 10,
+//   1993), and two in one set each day: 5ed 267 and its variation 5ed 267† (Mar 24,
+//   1997, the first in the 1997 frame, flavour text now "…most dragons…"), and 7ed 218
+//   and 218★ (Apr 11, 2001: Donato Giancola's art and flavour text "The undisputed
+//   master of the mountains…");
+// - the first in the 2003 frame (8ed 221) and in the 2015 frame (m15 281); new art by
+//   Justin Sweet (drb 13) and by Justine Jones in an inverted frame (slc 1993); the
+//   first uncommon (fdn 206, Nov 15, 2024); and two Ian Miller printings released the
+//   same day with different art and new flavour text (sld 2759 and 7180, Aug 31, 2026).
+// Then Legion's Landing // Adanto, the First Fort in xln 22 and pxtc 22, one front-face
+// artwork with two backs; Whiteout in ice 275 (uncommon) and mb2 77 (common, no art);
+// and Brine Hag, printed once (leg 49).
+export const historyLines: string[] = jsonLines("test/fixtures/search/history.jsonl");
+
+// The Scryfall ID of the history fixture printing in `set` at collector number `number`.
+export function historyId(set: string, number: string): string {
+  const found = historyLines
+    .map((line) => JSON.parse(line) as { id: string; set: string; collector_number: string })
+    .find((printing) => printing.set === set && printing.collector_number === number);
+  if (!found) throw new Error(`no history fixture printing ${set} ${number}`);
+  return found.id;
+}
