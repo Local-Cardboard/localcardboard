@@ -41,7 +41,8 @@ import { printedInWords } from "./printed-in";
 import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { reprintWords } from "./reprints";
-import { defaultPickOrder, representativeOrder } from "./representative";
+import { resultOrder } from "./order";
+import { representativeOrder } from "./representative";
 import { setKindWords } from "./set-kinds";
 import { setWords } from "./sets";
 import { shopWords } from "./shops";
@@ -69,7 +70,8 @@ import { NEEDS_A_COPY, type CopyCondition, type SearchContext, type WordGroup } 
 // rest of the search (the fitting copy rule, copies.ts). Each card is shown by one of
 // its matching printings, one a shop has a fitting copy of when there is one, picked by
 // decision 69's rules (representative.ts), or by prefer:'s (#136). With unique:prints
-// each matching printing is a result of its own (#138).
+// each matching printing is a result of its own (#138). Results come in name order, or
+// as order: and direction: say (order.ts, #140).
 
 export interface SearchRequest {
   text: string;
@@ -185,6 +187,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   const includeExtras = includes(reading.root, "extras").length > 0;
   const preference = optionValue(reading, "prefer");
   const unique = optionValue(reading, "unique") ?? "cards";
+  const order = resultOrder(optionValue(reading, "order"), optionValue(reading, "direction"));
   const filter = withoutIgnored(withoutOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
@@ -205,7 +208,14 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
       area,
       result: resultKey(unique),
     };
-    const found = await findCards(db, { fitting, includeUnstocked, preference, page, pageSize });
+    const found = await findCards(db, {
+      fitting,
+      includeUnstocked,
+      preference,
+      order,
+      page,
+      pageSize,
+    });
     return { ok: true, ...found, page, pageSize, warnings };
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
@@ -246,10 +256,10 @@ async function withTermsChecked(
   return withTreatments(reading, problems);
 }
 
-// Scryfall counts the last prefer: and the last unique:, and ignores the ones before
-// them, with no warning (Nov 2, 2026): here the ones before are ignored with one (#136,
-// #138).
-const LAST_ONE_COUNTS = ["prefer", "unique"];
+// Scryfall counts the last prefer:, unique:, order: and direction:, and ignores the ones
+// before them, with no warning (Nov 2, 2026): here the ones before are ignored with one
+// (#136, #138, #140).
+const LAST_ONE_COUNTS = ["prefer", "unique", "order", "direction"];
 
 function withLastOptions(reading: SearchReading): SearchReading {
   const replaced = new Map<Term, IgnoredTreatment>();
@@ -381,8 +391,9 @@ function includes(part: Part | null, value: string): Term[] {
   return named ? [part] : [];
 }
 
-// The search's prefer: or unique: value (canonical), from its one searched term of that
-// word, wherever it sits and with a minus sign or without, as on Scryfall (#136, #138).
+// The search's prefer:, unique:, order: or direction: value (canonical), from its one
+// searched term of that word, wherever it sits and with a minus sign or without, as on
+// Scryfall (#136, #138, #140).
 // Undefined without one; withLastOptions has left at most one.
 function optionValue(reading: SearchReading, word: string): string | undefined {
   const term = reading.terms.find((found) => isSearchedOption(found, word));
@@ -393,9 +404,10 @@ function isSearchedOption(term: Term, word: string): boolean {
   return term.word === word && term.treatment.kind === "searched";
 }
 
-// The part without its include:, prefer: and unique: terms, which match no printing
-// themselves; null when nothing is left. prefer: or unique: alone is refused as include:
-// alone is: Scryfall answers each with "All of your terms were ignored." (Nov 2, 2026).
+// The part without its include:, prefer:, unique:, order: and direction: terms, which
+// match no printing themselves; null when nothing is left. Any of them alone is refused
+// as include: alone is: Scryfall answers each with "All of your terms were ignored."
+// (Nov 2, 2026).
 function withoutOptions(part: Part | null): Part | null {
   if (!part) return null;
   if (part.type === "term") return SHOWING_OPTIONS.includes(part.word) ? null : part;
@@ -404,7 +416,7 @@ function withoutOptions(part: Part | null): Part | null {
 }
 
 // The built options, which change what search shows, not which printings match.
-const SHOWING_OPTIONS = ["include", "prefer", "unique"];
+const SHOWING_OPTIONS = ["include", "prefer", "unique", "order", "direction"];
 
 // The part without its ignored terms; null when nothing is left. An ignored term
 // drops out of an "or" as well as an "and", as on Scryfall.
@@ -561,26 +573,20 @@ function resultKey(unique: string): SQL {
   return key;
 }
 
-// The order results are shown in, over the columns of `results`: Scryfall's name order
-// (decision 70); then, for a card's printings with unique:prints, those a shop has first,
-// then the default pick's order (representative.ts) whatever prefer: says, as Scryfall
-// lists one card's printings in its own pick's order with prefer: or without (Nov 2,
-// 2026, #138); then the same way every time.
-const RESULT_ORDER = sql`folded_name COLLATE "C", name COLLATE "C", card, NOT in_stock,
-  ${defaultPickOrder}, scryfall_id`;
-
 interface FindOptions {
   fitting: FittingSearch;
   includeUnstocked: boolean;
   // The search's prefer: value, canonical (representative.ts).
   preference: string | undefined;
+  // The order results are shown in, over the columns of `results` (order.ts).
+  order: SQL;
   page: number;
   pageSize: number;
 }
 
 async function findCards(
   db: Db,
-  { fitting, includeUnstocked, preference, page, pageSize }: FindOptions,
+  { fitting, includeUnstocked, preference, order, page, pageSize }: FindOptions,
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   return db.transaction(async (tx) => {
     // For this transaction only, so imports keep their own limits. One statement finds
@@ -603,12 +609,12 @@ async function findCards(
         ),
         shown AS (
           SELECT * FROM kept
-          ORDER BY ${RESULT_ORDER}
+          ORDER BY ${order}
           LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
         ),
         -- The page's place for each result, so the statement's last step keeps the order.
         placed AS (
-          SELECT *, row_number() OVER (ORDER BY ${RESULT_ORDER}) AS place FROM shown
+          SELECT *, row_number() OVER (ORDER BY ${order}) AS place FROM shown
         )
         -- The counts joined to the page, so a page past the last still has a row.
         SELECT counted.total, counted.left_out, placed.scryfall_id, placed.oracle_id,

@@ -436,10 +436,16 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   order: {
     aliases: ["sort"],
     kind: "option",
+    // Scryfall ignores order=cmc ("Unknown keyword “order”") and finds nothing for
+    // order>cmc, with no warning (Nov 2, 2026).
+    comparisons: [":"],
     values: {
+      // By name, mana value and release date (#140): research note §2, "order: and
+      // direction:". Each built value's keys are in ORDERS (src/db/search/order.ts).
+      ...listed("name cmc released", { built: true }),
       ...listed(
-        `artist cmc power toughness set name usd rarity color released spoiled edhrec
-         penny imageupdated shopprice`,
+        `artist power toughness set usd rarity color spoiled edhrec penny imageupdated
+         shopprice`,
         { ticket: 48 },
       ),
       eur: { noData: NO_EUROS },
@@ -447,7 +453,13 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       review: { noData: "it's Scryfall's own order for reviewing sets, which it doesn't publish" },
     },
   },
-  direction: { kind: "option", values: listed("asc desc", { ticket: 48 }) },
+  // dir: is Scryfall's alias, and direction=desc is ignored there as order=cmc is (#140).
+  direction: {
+    aliases: ["dir"],
+    kind: "option",
+    comparisons: [":"],
+    values: listed("asc desc", { built: true }),
+  },
   prefer: {
     kind: "option",
     // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”") and finds nothing for
