@@ -30,6 +30,7 @@ import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
 import { manaCondition } from "./mana";
 import { nameCondition } from "./names";
+import { newPrintingWords } from "./new-printings";
 import { pictureWords } from "./picture";
 import { priceWords } from "./prices";
 import { printCountWords } from "./print-counts";
@@ -391,6 +392,7 @@ export const WORD_GROUPS: WordGroup[] = [
   tagWords, // Tags: otag: (#117), art: (#118), names, child and hidden tags (#119–#122)
   printCountWords, // A card's printing history: prints, sets, illustrations, … (#123)
   reprintWords, // A card's printing history: is:reprint, firstprint, unique and paperart (#125)
+  newPrintingWords, // A card's printing history: new:rarity, art, artist, flavor and frame (#126)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

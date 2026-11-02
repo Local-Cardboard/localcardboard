@@ -385,11 +385,14 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   paperprints: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   papersets: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   illustrations: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  // New printings (#126): Scryfall finds nothing for new!=art and new>art, and ignores
+  // a pattern ("Unknown regular expression keyword “new”"; Nov 2, 2026).
   new: {
     values: {
-      ...listed("rarity art artist flavor frame", { ticket: 42 }),
+      ...listed("rarity art artist flavor frame", { built: true }),
       language: { noData: ALL_LANGUAGES },
     },
+    comparisons: EQUALS,
   },
   // `in:` also takes a set code, set type, game or rarity.
   in: { values: languages, otherValues: true, ticket: 42 },

@@ -1,6 +1,5 @@
 import { sql } from "drizzle-orm";
-import { cardPrinting } from "@/db/schema";
-import { cardsWhose, setCount } from "./card-printings";
+import { cardsWhose, reprint, setCount } from "./card-printings";
 import type { WordGroup } from "./word-group";
 
 // Reprints and first prints (#125), as Scryfall answers them (research note §2,
@@ -21,8 +20,3 @@ export const reprintWords: WordGroup = {
     paperart: () => sql`true`,
   },
 };
-
-// Scryfall's own flag on the printing (`reprint`), not worked out from dates: mostly
-// every printing in the set the card first came out in is new (tle 74 and 171) and the
-// rest are reprints, though some promos beside that set are new too (pone 169s).
-const reprint = sql`(${cardPrinting.data}->>'reprint')::boolean`;
