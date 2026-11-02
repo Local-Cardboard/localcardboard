@@ -209,9 +209,11 @@ async function withTermsChecked(
     } else if (term.word === "kw" && !(await isKnown(db, keywordKnown(term)))) {
       problems.set(term, { kind: "unknown", reason: `unknown keyword "${term.value}"` });
     } else {
-      const check = groupChecks[term.word]?.(term, context);
-      if (check && !(await isKnown(db, check.known))) {
-        problems.set(term, { kind: "unknown", reason: await reasonText(db, check.reason) });
+      const checks = [groupChecks[term.word]?.(term, context) ?? []].flat();
+      for (const check of checks) {
+        if (await isKnown(db, check.known)) continue;
+        problems.set(term, { kind: "unknown", reason: check.reason });
+        break;
       }
     }
   }
@@ -233,12 +235,6 @@ async function withTermsChecked(
 async function isKnown(db: Db, known: SQL): Promise<boolean> {
   const [row] = await rows<{ known: boolean }>(db, sql`SELECT ${known} AS known`);
   return row?.known === true;
-}
-
-async function reasonText(db: Db, reason: string | SQL): Promise<string> {
-  if (typeof reason === "string") return reason;
-  const [row] = await rows<{ reason: string }>(db, sql`SELECT ${reason} AS reason`);
-  return row?.reason ?? "";
 }
 
 // What PostgreSQL finds wrong with a pattern, if anything. In a transaction of its

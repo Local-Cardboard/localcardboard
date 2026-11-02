@@ -12,8 +12,12 @@ export interface WordGroup {
   // not its alias `story`). has:x is is:x, and not:x is a negated is:x, so one
   // condition answers all three.
   isWords?: Record<string, (term: Term, context: SearchContext) => SQL>;
-  // Checks only the database can make of a word's value, before it is searched.
-  checks?: Record<string, (term: Term, context: SearchContext) => ValueCheck | undefined>;
+  // Checks only the database can make of a word's value, before it is searched. A list
+  // is made in order, and the first that fails gives the reason.
+  checks?: Record<
+    string,
+    (term: Term, context: SearchContext) => ValueCheck | ValueCheck[] | undefined
+  >;
   // A copy word's two conditions (the fitting copy rule, copies.ts), and a copy is:
   // word's, by its value as for isWords. The words module marks each such word or
   // value `kind: "copy"`.
@@ -48,8 +52,8 @@ export interface SearchContext {
 }
 
 // The SQL that is true when the term's value is known, and the reason to give when it
-// isn't: text, or SQL giving the text when the reason depends on the database.
+// isn't.
 export interface ValueCheck {
   known: SQL;
-  reason: string | SQL;
+  reason: string;
 }

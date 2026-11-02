@@ -45,10 +45,10 @@ export function parseHiddenTagFile(data: unknown): HiddenTag[] {
   throw new Error(`the hidden tag file is invalid:\n${lines.join("\n")}`);
 }
 
-let fileIds: string[] | undefined;
+let cachedFileIds: string[] | undefined;
 
 // The IDs data/hidden-tags.json hides, checked the first time they are asked for.
 export function hiddenTagIds(): string[] {
-  fileIds ??= parseHiddenTagFile(hiddenTagFile).map((entry) => entry.id);
-  return fileIds;
+  cachedFileIds ??= parseHiddenTagFile(hiddenTagFile).map((entry) => entry.id);
+  return cachedFileIds;
 }

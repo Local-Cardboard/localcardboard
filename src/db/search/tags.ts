@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { cardPrinting, tag, tagging } from "@/db/schema";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import type { Term } from "@/lib/search/reader";
@@ -28,6 +29,9 @@ function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
       AND ${tagging.tagId} IN (${searched}))`;
 }
 
+// A printing whose picture a tag searched tags, in artTagCondition.
+const tagged = alias(cardPrinting, "tagged");
+
 // `art:squirrel` (and `atag:`, `arttag:`) finds the printings whose pictures the tags it
 // searches tag, through their illustration IDs, a two-faced printing's on either face
 // (research note §6), so only the printings with such a picture. The tagged printings
@@ -37,8 +41,8 @@ function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
 function artTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("art", term, hiddenTags);
   return sql`${cardPrinting.scryfallId} IN (
-    SELECT tagged.scryfall_id FROM ${cardPrinting} AS tagged,
-      unnest(tagged.illustration_ids) AS picture (id)
+    SELECT ${tagged.scryfallId} FROM ${cardPrinting} AS tagged,
+      unnest(${tagged.illustrationIds}) AS picture (id)
     WHERE picture.id IN (SELECT ${tagging.illustrationId} FROM ${tagging}
       WHERE ${tagging.tagId} IN (${searched})))`;
 }
@@ -65,7 +69,7 @@ function searchedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]):
 // or alias the same as the value once both are squashed, as Scryfall matches tag names
 // (research note scryfall-tags.md §8). Hidden tags are left out (#122), so of tags that
 // share a name only the others are searched.
-function namedTags(kind: TagKind, term: Term, hiddenTags: readonly string[] = []): SQL {
+function namedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]): SQL {
   const value = squashed(sql`${term.value}::text`);
   const name = squashed(sql`name`);
   const shown = notHidden(tag.id, hiddenTags);
@@ -98,16 +102,17 @@ function squashed(name: SQL): SQL {
 // gives none (docs/agents/search-words.md step 2). A tag we have with no taggings
 // finds nothing, with no warning. A name whose every tag is hidden is ignored with a
 // warning too, saying so (#122; decision 63); one that also names a tag not hidden
-// searches that one, with no warning.
-function tagCheck(kind: TagKind, term: Term, hiddenTags: readonly string[]): ValueCheck {
-  const unknown = `no ${kind} tag is named "${term.value}"`;
-  const known = sql`EXISTS (${namedTags(kind, term, hiddenTags)})`;
-  if (hiddenTags.length === 0) return { known, reason: unknown };
-
-  const hidden = `the ${kind} tag "${term.value}" is hidden`;
-  const named = sql`EXISTS (${namedTags(kind, term)})`;
-  return {
-    known,
-    reason: sql`CASE WHEN ${named} THEN ${hidden}::text ELSE ${unknown}::text END`,
-  };
+// searches that one, with no warning. The checks are made in order: any tag of that
+// name, then one not hidden.
+function tagCheck(kind: TagKind, term: Term, hiddenTags: readonly string[]): ValueCheck[] {
+  return [
+    {
+      known: sql`EXISTS (${namedTags(kind, term, [])})`,
+      reason: `no ${kind} tag is named "${term.value}"`,
+    },
+    {
+      known: sql`EXISTS (${namedTags(kind, term, hiddenTags)})`,
+      reason: `the ${kind} tag "${term.value}" is hidden`,
+    },
+  ];
 }

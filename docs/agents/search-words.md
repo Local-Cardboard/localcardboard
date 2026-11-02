@@ -28,6 +28,7 @@ Each group of words a ticket builds gets its own files, named for what the words
 
 - **Conditions:** `src/db/search/<group>.ts` exports a `WordGroup` (`src/db/search/word-group.ts`): each word's condition, and any `checks` only the database can make of a value, such as `date:`'s set code. `src/db/search/dates.ts` is a small example.
 - **`is:` words:** a group answers its `is:` words in `isWords`, keyed by the value as `isValues` in `words.ts` lists it (`spotlight`, not its alias `story`). `has:x` is `is:x` and `not:x` is a negated `is:x`, so the one condition answers all three. Mark the value `built` in `isValues`; `test/search-word-tickets.test.ts` checks that exactly one group answers each built `is:` word. `src/db/search/content-warnings.ts` is the smallest example.
+- **Search context:** conditions, `isWords` and `checks` receive a `SearchContext` (`word-group.ts`) beside the term: what the search request gives besides its text, today the hidden tag IDs (`hiddenTags`, decision 63). A `checks` entry may return a list, made in order; the first that fails gives the warning (`tags.ts`).
 - **Routing:** one line in `WORD_GROUPS` in `engine.ts`, which routes each word to its group's `conditions` and each `is:` word to its group's `isWords`.
 - **Tests:** `test/search-<group>.test.ts`. A group searching the set fixtures calls `searchSetData()` from `test/search-set-data.ts` for its database and helpers.
 

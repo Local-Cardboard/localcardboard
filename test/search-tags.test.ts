@@ -306,19 +306,7 @@ describe("art tag names", () => {
         taggings: [{ illustration_id: taggedId("art", "Adarkar Wastes", searchLines) }],
       });
     const fake = fakeScryfallTags({ art_tags: [heartwood("heartwood", "heartwood")] });
-    const load = async () => {
-      const result = await importTagFile({
-        kind: "art",
-        db: database.db,
-        client: createScryfallClient({
-          fetch: fake.fetch,
-          sleep: async () => {},
-          minApiIntervalMs: 0,
-        }),
-        stageRows: testStager(database),
-      });
-      expect(result.status).toBe("succeeded");
-    };
+    const load = () => importArtTags(fake);
     await load();
     expect(await names("art:heartwood")).toEqual(["Adarkar Wastes"]);
 
@@ -328,7 +316,46 @@ describe("art tag names", () => {
     expect(await names("art:heartwood-location")).toEqual(["Adarkar Wastes"]);
     await expectIgnored("art:heartwood", 'no art tag is named "heartwood"');
   });
+
+  it("finds a tagging whatever its weight or annotation", async () => {
+    // Scryfall's search ignores weights, weak taggings included (research note
+    // scryfall-tags.md §8); the tag import keeps neither (decision 72). The art tag
+    // file loaded through the tag import, its taggings as Scryfall writes them.
+    await resetTags(database);
+    const detail = JSON.stringify({
+      object: "tag",
+      id: syntheticId(9108),
+      label: "background-detail",
+      slug: "background-detail",
+      type: "illustration",
+      description: null,
+      parent_ids: [],
+      child_ids: [],
+      aliases: [],
+      taggings: [
+        { illustration_id: taggedId("art", "Adarkar Wastes", searchLines), weight: "weak" },
+        {
+          illustration_id: taggedId("art", "Sprouting Thrinax", searchLines),
+          weight: "median",
+          annotation: "The squirrel.",
+        },
+      ],
+    });
+    await importArtTags(fakeScryfallTags({ art_tags: [detail] }));
+    expect(await names("art:background-detail")).toEqual(["Adarkar Wastes", "Sprouting Thrinax"]);
+  });
 });
+
+// Loads the fake's art tag file through the tag import, as the nightly run does.
+async function importArtTags(fake: ReturnType<typeof fakeScryfallTags>) {
+  const result = await importTagFile({
+    kind: "art",
+    db: database.db,
+    client: createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 }),
+    stageRows: testStager(database),
+  });
+  expect(result.status).toBe("succeeded");
+}
 
 // Hidden tags (#122; decision 63): a tag listed by ID in data/hidden-tags.json is
 // switched off. The search takes the list beside the text, so these tests hide fixture

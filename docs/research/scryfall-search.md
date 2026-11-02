@@ -718,7 +718,7 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 | `otag:zzz-no-such-tag`; `t:pest or otag:zzz-no-such-tag` | 0, no warning; 8 | ignored, with a warning; 8 |
 | `otag!=blood-artist-ability`, `otag>…`, `otag<…` | 0, no warning | ignored, with a warning |
 | `otag:/dethrone/` | ignored: "Unknown regular expression keyword “otag”" | ignored |
-| `otag:sacrifice-matters`, `otag:fetchland` | 136, 56 (child tags included) | 0, 20 (direct taggings only, until #119; see "Child tags") |
+| `otag:sacrifice-matters`, `otag:fetchland` | 136, 56 (child tags included; 129, 55 with `game:paper`, see "Child tags") | 129, 55 (child tags included, #119; see "Child tags") |
 
 - **What we do (#117):** `otag:`, `function:` and `oracletag:` (`src/db/search/tags.ts`; decision 57) find the cards a function tag with that exact slug tags, through their oracle IDs, so every printing of the card; a tagging of a card we hold no printing of finds nothing. `-otag:` finds every other card. Names, child tags (`otag:sacrifice-matters`) and hidden tags follow in #119–#122. `otag:` takes `:` and `=` only, and no pattern. **Not followed:** a tag name we don't have is ignored with a warning, where Scryfall finds nothing and gives none (decision 57; `docs/agents/search-words.md` step 2), and so are `otag!=`, `otag>` and `otag<`, which Scryfall answers with nothing. A known tag with no taggings finds nothing, with no warning, as on Scryfall.
 
