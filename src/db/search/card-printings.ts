@@ -35,6 +35,11 @@ export function cardsWhose(test: SQL): SQL {
 // in a set, so leaving them in would find the same cards.
 export const setCount = sql`count(DISTINCT ${cardPrinting.setCode}) FILTER (WHERE NOT ${cardPrinting.variation})`;
 
+// One artwork a printing, its front face's for a two-faced one; none when it has no art.
+// illustrations counts these (print-counts.ts), and new:art and new:artist compare them
+// (new-printings.ts).
+export const frontArt = sql`${cardPrinting.illustrationIds}[1]`;
+
 // Scryfall's own flag on the printing (`reprint`), not worked out from dates: mostly
 // every printing in the set the card first came out in is new (tle 74 and 171) and the
 // rest are reprints, though some promos beside that set are new too (pone 169s).

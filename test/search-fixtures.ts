@@ -772,8 +772,8 @@ export const firstPrintLines: string[] = jsonLines("test/fixtures/search/first-p
 // (Nov 2, 2026): each a card's first artwork printed more than once the same day, where
 // Scryfall's choice of the first goes by its reprint flag, then the collector number:
 // - Spellbook Vendor, new in woe 31 and woe 327, and a reprint in pwoe 31p and 31s;
-// - Nissa, Worldsoul Speaker, new in drc 13 and drc 29, and its art-series card
-//   (adft 31), which Scryfall never counts new;
+// - Nissa, Worldsoul Speaker, new in drc 13 and drc 29, and its art-series
+//   printing (adft 31), which Scryfall never counts new;
 // - Storm Crow in por 69 and its variation por 69d, both reprints;
 // - Shelob, Child of Ungoliant, new in ltr 230, ltr 374 and the promo pltr 230s, where
 //   Scryfall's first at its rarity is another than its first with its art;

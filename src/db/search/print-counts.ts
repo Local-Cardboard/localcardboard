@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
-import { cardsWhose, setCount } from "./card-printings";
+import { cardsWhose, frontArt, setCount } from "./card-printings";
 import { operator } from "./compare";
 import type { WordGroup } from "./word-group";
 
@@ -25,11 +25,11 @@ export const printCountWords: WordGroup = {
 const counted = sql`NOT ${cardPrinting.variation}`;
 const printCount = sql`count(*) FILTER (WHERE ${counted})`;
 
-// One artwork a printing, its front face's for a two-faced one: Scryfall's
-// !"Legion's Landing" illustrations=1, though one printing's back has art of its own.
-// A variation's art counts (!"Reality Ripple" illustrations=2), and a printing with no
-// art adds none (!"Whiteout" illustrations=1; Nov 2, 2026).
-const illustrationCount = sql`count(DISTINCT ${cardPrinting.illustrationIds}[1])`;
+// The front face's artwork, one a printing: Scryfall's !"Legion's Landing"
+// illustrations=1, though one printing's back has art of its own. A variation's art
+// counts (!"Reality Ripple" illustrations=2), and a printing with no art adds none
+// (!"Whiteout" illustrations=1; Nov 2, 2026).
+const illustrationCount = sql`count(DISTINCT ${frontArt})`;
 
 function countIs(count: SQL, term: Term): SQL {
   return cardsWhose(sql`${count} ${operator(term.comparison)} ${term.value}::numeric`);

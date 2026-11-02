@@ -1,7 +1,8 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
+import type { Term } from "@/lib/search/reader";
 import { canonicalValue } from "@/lib/search/words";
-import { card, reprint, searchable } from "./card-printings";
+import { card, frontArt, reprint, searchable } from "./card-printings";
 import { layoutIn } from "./layout-lookup";
 import type { WordGroup } from "./word-group";
 
@@ -12,25 +13,27 @@ import type { WordGroup } from "./word-group";
 // new:language is ignored for lack of data (words.ts).
 export const newPrintingWords: WordGroup = {
   conditions: {
-    new: (term) => isNew[canonicalValue(term.word, term.value) as NewValue](),
+    new: newCondition,
   },
 };
 
-type NewValue = "rarity" | "art" | "artist" | "flavor" | "frame";
+// The words module passes only the values listed for new: (words.ts) that it searches.
+function newCondition(term: Term): SQL {
+  const makeCondition = isNew[canonicalValue(term.word, term.value) ?? ""];
+  if (!makeCondition) throw new Error(`search has no condition for new:${term.value}`);
+  return makeCondition();
+}
 
-const isNew: Record<NewValue, () => SQL> = {
+const isNew: Record<string, () => SQL> = {
   rarity: () => firstWith(sql`${cardPrinting.rarity}`, NEW_FIRST),
-  art: () => firstWith(art),
+  art: () => firstWith(frontArt),
   // Not the first printing by each artist: Scryfall's guide gives `new:art -new:artist`
   // as new art by the same artist, and !"Shivan Dragon" new:artist finds 52 of its 54
   // printings, reprints of old art among them (Nov 2, 2026).
-  artist: () => sql`(NOT ${firstWith(art)} OR ${firstWith(artist)})`,
+  artist: () => sql`(NOT ${firstWith(frontArt)} OR ${firstWith(artist)})`,
   flavor: () => firstWith(flavor),
   frame: () => firstWith(sql`${cardPrinting.frame}`),
 };
-
-// One artwork a printing, its front face's, as illustrations counts it (print-counts.ts).
-const art = sql`${cardPrinting.illustrationIds}[1]`;
 
 // Who drew it, as a: reads it (every face's artist, folded); none when no artist is named.
 const artist = sql`NULLIF(${cardPrinting.foldedArtist}, '')`;
@@ -67,9 +70,9 @@ function frontFlavor(): SQL {
     ELSE ${cardPrinting.faceFlavorText}[1] END`;
 }
 
-// An art-series card or a card front (layout:art_series, layout:front_card) is never
-// new on Scryfall, at anything (Nov 2, 2026).
-const pictureCard = layoutIn(["art_series", "front_card"]);
+// An art-series printing or a card front (layout:art_series, layout:front_card) is
+// never new on Scryfall, at anything (Nov 2, 2026).
+const picturePrinting = layoutIn(["art_series", "front_card"]);
 
 // True of each card's first printing with each `value` (never a missing one), by
 // `order`, which picks it as Scryfall does from the inner query's columns: BY_DATE
@@ -84,7 +87,7 @@ function firstWith(value: SQL, order: SQL = BY_DATE): SQL {
         ${cardPrinting.releasedAt} AS released, ${reprint} AS reprint,
         ${cardPrinting.promo} AS promo, ${cardPrinting.variation} AS variation,
         substring(${cardPrinting.collectorNumber} FROM '[0-9]+')::int AS number
-      FROM ${cardPrinting} WHERE ${searchable} AND NOT ${pictureCard} OFFSET 0
+      FROM ${cardPrinting} WHERE ${searchable} AND NOT ${picturePrinting} OFFSET 0
     ) AS printing
     WHERE value IS NOT NULL
     ORDER BY card, value, ${order})) IS TRUE`;
