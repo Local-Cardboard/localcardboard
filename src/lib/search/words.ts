@@ -394,8 +394,10 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     },
     comparisons: EQUALS,
   },
-  // `in:` also takes a set code, set type, game or rarity.
-  in: { values: languages, otherValues: true, ticket: 42 },
+  // in: (#124): a set code or name, set type, game or rarity, or a language, which we
+  // can't answer. Scryfall finds nothing for in!=lea, and ignores a pattern ("Unknown
+  // regular expression keyword “in”"; Nov 2, 2026).
+  in: { values: languages, otherValues: true, built: true, comparisons: EQUALS },
   // `not:x` is a negated `is:x`.
   is: { aliases: ["has", "not"], values: isValues, comparisons: [":"] },
   // Tags

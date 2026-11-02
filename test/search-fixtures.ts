@@ -743,6 +743,12 @@ export function historyId(set: string, number: string): string {
   return found.id;
 }
 
+// The 16 sets of historyLines' printings, from Scryfall's set list as our import stored
+// it (Nov 2, 2026), for in: (#124). Their set types: core (lea, 5ed, 7ed, 8ed, m15,
+// fdn), memorabilia (ced, cei), from_the_vault (drb), box (slc, sld), expansion (xln,
+// ice, leg), promo (pxtc) and masters (mb2).
+export const historySetLines: string[] = jsonLines("test/fixtures/search/history-sets.jsonl");
+
 // 7 more real printings for the first-print words (#125), beside historyLines, taken
 // from the local full-card database as our import stored it (Nov 2, 2026). Scryfall's
 // reprint flag, not the release date, says which is new:

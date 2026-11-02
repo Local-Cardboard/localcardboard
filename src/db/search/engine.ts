@@ -34,6 +34,7 @@ import { newPrintingWords } from "./new-printings";
 import { pictureWords } from "./picture";
 import { priceWords } from "./prices";
 import { printCountWords } from "./print-counts";
+import { printedInWords } from "./printed-in";
 import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { reprintWords } from "./reprints";
@@ -391,6 +392,7 @@ export const WORD_GROUPS: WordGroup[] = [
   shopWords, // Copy words: our own shop: (#110)
   tagWords, // Tags: otag: (#117), art: (#118), names, child and hidden tags (#119–#122)
   printCountWords, // A card's printing history: prints, sets, illustrations, … (#123)
+  printedInWords, // A card's printing history: in: (#124)
   reprintWords, // A card's printing history: is:reprint, firstprint, unique and paperart (#125)
   newPrintingWords, // A card's printing history: new:rarity, art, artist, flavor and frame (#126)
 ];
