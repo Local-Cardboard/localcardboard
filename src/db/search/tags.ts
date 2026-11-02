@@ -23,9 +23,18 @@ function functionTagCondition(term: Term): SQL {
       AND ${tagging.tagId} IN (${searchedTags("function", term)}))`;
 }
 
-// The IDs of the tags a term searches: those it names.
+// The IDs of the tags a term searches: those it names and every tag under them, down
+// to the deepest level, as Scryfall's search does (#119; research note §4 and §8). A
+// tag reached through two parents is listed once, and UNION, which drops a tag already
+// listed, ends the walk on a loop, which Scryfall's files don't hold. Child tags are of
+// their parent's kind, so this serves function and art tags alike.
 function searchedTags(kind: TagKind, term: Term): SQL {
-  return namedTags(kind, term);
+  return sql`WITH RECURSIVE searched_tag (id) AS (
+      ${namedTags(kind, term)}
+      UNION
+      SELECT unnest(${tag.childIds}) FROM ${tag} JOIN searched_tag ON ${tag.id} = searched_tag.id
+    )
+    SELECT id FROM searched_tag`;
 }
 
 // The IDs of the tags of `kind` the term's value names (#120): those with a slug, label
