@@ -13,8 +13,8 @@ export interface SearchShop extends FoundShop {
 }
 
 // `result_shop`: one row per result (a card, with unique:prints a printing, or with
-// unique:art an artwork: the engine's RESULT_KEYS) and counted shop with a fitting copy (a pair that passes the
-// search), with the lowest shop price among those copies.
+// unique:art an artwork: the engine's RESULT_KEYS) and counted shop with a fitting copy
+// (a pair that passes the search), with the lowest shop price among those copies.
 export function resultShops(): SQL {
   return sql`result_shop AS (
     SELECT result, slug, name, distance_miles, min(shop_price) AS lowest_shop_price
@@ -27,7 +27,8 @@ export function resultShops(): SQL {
 // result_shop once for IN, while for EXISTS it picks by its row estimates, and a search
 // such as is:default, whose many conditions it guesses match 1 printing, then scanned the
 // shops once per printing (97 s, not 1.6). Neither side is ever null, so it answers as
-// EXISTS.
+// EXISTS. Postgres hashes it only for a key it can hash: not a row, which unique:art's
+// key once was (#48 review).
 export function inStock(result: SQL): SQL {
   return sql`${result} IN (SELECT result_shop.result FROM result_shop)`;
 }

@@ -587,8 +587,10 @@ const RESULT_KEYS: Record<string, SQL> = {
   // with one picture on both faces from a one-faced one with that picture; whatever the
   // card, as two cards sharing a picture are one result; and every printing with no art
   // is one result, an empty list (research note §2, "unique:art"). Never null, so `IN`
-  // finds it.
-  art: sql`(${cardPrinting.illustrationIds}, ${backRepeatsFront})`,
+  // finds it. As one text, `{id,id}false`, not a row of the two: Postgres can't hash a
+  // row for inStock's IN, and looked up each artwork's shops one by one instead
+  // (game:paper unique:art past the 5-second limit with shops' stock, 1.5 s as text).
+  art: sql`${cardPrinting.illustrationIds}::text || ${backRepeatsFront}::text`,
 };
 
 function resultKey(unique: string): SQL {

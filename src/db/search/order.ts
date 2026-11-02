@@ -35,6 +35,9 @@ const NULLS: Record<Missing, Record<Direction, SQL>> = {
   highest: { asc: NULLS_LAST, desc: NULLS_FIRST },
 };
 
+// order:rarity's place for the printing's rarity, common first (#142).
+const printingRarityPlace = rarityPlace(sql`${cardPrinting.rarity}`);
+
 // What an order reads of each matching printing besides its name, date, set and number,
 // worked out once as `matching` is built: the mana value, the front face's for a
 // reversible card, whose sides each have their own; and the others below, each with its
@@ -47,8 +50,7 @@ export const orderColumns: SQL = sql.join(
     sql`${frontStat(cardPrinting.facePower)} AS power`,
     sql`${frontStat(cardPrinting.faceToughness)} AS toughness`,
     sql`${cardPrinting.edhrecRank} AS edhrec_rank`,
-    // order:rarity's place for the printing's rarity, common first (#142).
-    sql`${rarityPlace(sql`${cardPrinting.rarity}`)} AS rarity_place`,
+    sql`${printingRarityPlace} AS rarity_place`,
     // order:artist's artist, folded (#142).
     sql`${cardPrinting.foldedArtist} AS folded_artist`,
   ],
@@ -82,7 +84,7 @@ const ORDERS: Record<string, Order> = {
   // reversed with it. Scryfall's order of sets there has no rule we could find (soc 3
   // before sos 159, but stx 322 before pstx 148s).
   released: {
-    keys: [sql`released_at`, sql`set_code`, COLLECTOR_NUMBER, sql`collector_number`],
+    keys: [sql`released_at`, sql`set_code COLLATE "C"`, COLLECTOR_NUMBER, sql`collector_number`],
     auto: "desc",
   },
   // A card with no power or toughness counts as below every one, and one with no EDHREC

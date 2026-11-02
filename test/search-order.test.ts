@@ -53,6 +53,13 @@ describe("order:cmc", () => {
   it("sorts by mana value, lowest first, ties in name order", async () => {
     expect(await names("t:instant order:cmc")).toEqual(BY_MANA_VALUE);
   });
+
+  it("takes mv and manavalue for cmc, as Scryfall does", async () => {
+    // Scryfall: t:pest order:mv, order:MV and order:manavalue as order:cmc (Nov 2, 2026).
+    for (const text of ["order:mv", "order:MV", "order:manavalue"]) {
+      expect(await names(`t:instant ${text}`), text).toEqual(BY_MANA_VALUE);
+    }
+  });
 });
 
 describe("order:released", () => {
