@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { search } from "@/db/search/engine";
 import { createScryfallClient } from "@/lib/scryfall/client";
+import type { TagKind } from "@/lib/scryfall/shapes";
 import { importTagFile } from "@/lib/scryfall/tag-import";
 import { resetTags, testStager } from "./db";
 import { database, everyPrinting, expectIgnored, find, names, searchData } from "./search-data";
@@ -325,5 +327,82 @@ describe("art tag names", () => {
     await load();
     expect(await names("art:heartwood-location")).toEqual(["Adarkar Wastes"]);
     await expectIgnored("art:heartwood", 'no art tag is named "heartwood"');
+  });
+});
+
+// Hidden tags (#122; decision 63): a tag listed by ID in data/hidden-tags.json is
+// switched off. The search takes the list beside the text, so these tests hide fixture
+// tags without that file, which starts empty (hidden-tag-file.test.ts).
+describe("hidden tags", () => {
+  const tagId = (kind: TagKind, slug: string) => {
+    const found = testTags.find((tag) => tag.kind === kind && tag.slug === slug);
+    if (!found) throw new Error(`no ${kind} test tag ${slug}`);
+    return found.id;
+  };
+  const findHiding = async (text: string, hiddenTags: string[]) => {
+    const result = await search(database.db, { text: `${text} include:unstocked`, hiddenTags });
+    if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+    return result;
+  };
+  const namesHiding = async (text: string, hiddenTags: string[]) =>
+    (await findHiding(text, hiddenTags)).cards.map((card) => card.name);
+
+  it("ignores a hidden tag with a warning, and runs the rest of the search", async () => {
+    const hidden = [
+      { text: "art:mammal", id: tagId("art", "mammal"), reason: 'the art tag "mammal" is hidden' },
+      {
+        text: "otag:burn",
+        id: tagId("function", "burn"),
+        reason: 'the function tag "burn" is hidden',
+      },
+    ];
+    for (const { text, id, reason } of hidden) {
+      const result = await findHiding(`!"Wasteland" ${text}`, [id]);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Wasteland"]);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+    }
+  });
+
+  it("hides a tag by every name, and only that tag, not one of the other kind", async () => {
+    const chipmunk = await findHiding('!"Wasteland" art:chipmunk', [tagId("art", "squirrel")]);
+    expect(chipmunk.warnings).toEqual([
+      { text: "art:chipmunk", kind: "unknown", reason: 'the art tag "chipmunk" is hidden' },
+    ]);
+    expect(await namesHiding("otag:burn", [tagId("art", "burn")])).toContain("Shock");
+  });
+
+  it("drops a hidden child tag's own cards, but still reaches the tags under it", async () => {
+    // mammal tags Ulvenwald Abomination's picture; squirrel, under it, Sprouting Thrinax's.
+    const mammal = [tagId("art", "mammal")];
+    expect(await namesHiding("art:animal", mammal)).toEqual(["Sprouting Thrinax"]);
+    expect(await namesHiding("art:squirrel", mammal)).toEqual(["Sprouting Thrinax"]);
+    expect((await findHiding("art:animal", mammal)).warnings).toEqual([]);
+  });
+
+  it("leaves out the hidden tags of a shared name, warning only when all are hidden", async () => {
+    const sundial = tagId("art", "sundial");
+    for (const text of ["art:sundial", "art:sun-dial"]) {
+      const result = await findHiding(text, [sundial]);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Azorius Signet"]);
+      expect(result.warnings, text).toEqual([]);
+    }
+    const both = await findHiding('!"Wasteland" art:sundial', [sundial, tagId("art", "sun-dial")]);
+    expect(both.cards.map((card) => card.name)).toEqual(["Wasteland"]);
+    expect(both.warnings).toEqual([
+      { text: "art:sundial", kind: "unknown", reason: 'the art tag "sundial" is hidden' },
+    ]);
+  });
+
+  it("keeps a hidden child tag's cards with a minus sign", async () => {
+    const every = await names("-is:contentwarning");
+    expect(await namesHiding("-art:animal", [tagId("art", "mammal")])).toEqual(
+      every.filter((name) => name !== "Sprouting Thrinax"),
+    );
   });
 });

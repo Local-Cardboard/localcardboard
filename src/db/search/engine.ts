@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { rows, type Db } from "@/db/query";
 import { lookUpShops, shopsOutside, type FoundShop } from "@/db/shops";
+import { hiddenTagIds } from "@/lib/hidden-tag-file";
 import { postgresPattern } from "@/lib/search/patterns";
 import {
   readSearch,
@@ -49,7 +50,7 @@ import {
   typeCondition,
 } from "./text";
 import { typeRuleWords } from "./type-rules";
-import { NEEDS_A_COPY, type CopyCondition, type WordGroup } from "./word-group";
+import { NEEDS_A_COPY, type CopyCondition, type SearchContext, type WordGroup } from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
 // #35). It reads only our own database, never Scryfall (decision 58). By default it
@@ -68,6 +69,9 @@ export interface SearchRequest {
   // From 1.
   page?: number;
   pageSize?: number;
+  // The IDs of the tags to switch off (decision 63): data/hidden-tags.json's unless
+  // given, so a test can hide its own fixture tags.
+  hiddenTags?: readonly string[];
 }
 
 export interface SearchCard {
@@ -126,6 +130,7 @@ export const TIME_LIMIT_MS = 5_000;
 
 export async function search(db: Db, request: SearchRequest): Promise<SearchResult> {
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE } = request;
+  const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds() };
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
   }
@@ -137,7 +142,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!unchecked.ok) {
     return { ok: false, refusal: "too-long", message: unchecked.message, warnings: [] };
   }
-  const reading = await withTermsChecked(db, unchecked);
+  const reading = await withTermsChecked(db, unchecked, context);
   const warnings = warningsFor(reading, await shopWarnings(db, reading, area));
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
@@ -168,8 +173,10 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   try {
     const extras = includeExtras ? sql`true` : extrasCondition(filter);
     const fitting = {
-      printing: sql`${condition(filter, "printing")} AND ${extras}`,
-      pair: hasCopyWord(filter) ? sql`${condition(filter, "pair")} AND ${extras}` : undefined,
+      printing: sql`${condition(filter, "printing", context)} AND ${extras}`,
+      pair: hasCopyWord(filter)
+        ? sql`${condition(filter, "pair", context)} AND ${extras}`
+        : undefined,
       area,
     };
     const found = await findCards(db, { fitting, includeUnstocked, page, pageSize });
@@ -188,7 +195,11 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
 //   says "Unknown keyword “fly”" (both Oct 30, 2026);
 // - a value the database doesn't know, such as a date's set code (a word group's
 //   checks).
-async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchReading> {
+async function withTermsChecked(
+  db: Db,
+  reading: SearchReading,
+  context: SearchContext,
+): Promise<SearchReading> {
   const problems = new Map<Term, Exclude<Treatment, { kind: "searched" }>>();
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
@@ -198,9 +209,9 @@ async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchR
     } else if (term.word === "kw" && !(await isKnown(db, keywordKnown(term)))) {
       problems.set(term, { kind: "unknown", reason: `unknown keyword "${term.value}"` });
     } else {
-      const check = groupChecks[term.word]?.(term);
+      const check = groupChecks[term.word]?.(term, context);
       if (check && !(await isKnown(db, check.known))) {
-        problems.set(term, { kind: "unknown", reason: check.reason });
+        problems.set(term, { kind: "unknown", reason: await reasonText(db, check.reason) });
       }
     }
   }
@@ -222,6 +233,12 @@ async function withTermsChecked(db: Db, reading: SearchReading): Promise<SearchR
 async function isKnown(db: Db, known: SQL): Promise<boolean> {
   const [row] = await rows<{ known: boolean }>(db, sql`SELECT ${known} AS known`);
   return row?.known === true;
+}
+
+async function reasonText(db: Db, reason: string | SQL): Promise<string> {
+  if (typeof reason === "string") return reason;
+  const [row] = await rows<{ reason: string }>(db, sql`SELECT ${reason} AS reason`);
+  return row?.reason ?? "";
 }
 
 // What PostgreSQL finds wrong with a pattern, if anything. In a transaction of its
@@ -334,14 +351,15 @@ function withoutIgnored(part: Part | null): Part | null {
 type Side = keyof CopyCondition;
 
 // Whether a pair, or a printing, matches the part.
-function condition(part: Part, side: Side): SQL {
-  const test = part.type === "term" ? termCondition(part, side) : groupCondition(part, side);
+function condition(part: Part, side: Side, context: SearchContext): SQL {
+  const test =
+    part.type === "term" ? termCondition(part, side, context) : groupCondition(part, side, context);
   return part.negated ? sql`NOT (${test})` : test;
 }
 
 // Whether a pair, or a printing, matches every part of a group, or any one for `or`.
-function groupCondition(group: Group, side: Side): SQL {
-  const tests = group.parts.map((part) => condition(part, side));
+function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
+  const tests = group.parts.map((part) => condition(part, side, context));
   const join = group.join === "or" ? sql` OR ` : sql` AND `;
   return sql`(${sql.join(tests, join)})`;
 }
@@ -372,7 +390,7 @@ export const WORD_GROUPS: WordGroup[] = [
   languageWords, // Copy words: lang: (#108)
   priceWords, // Copy words: the prices, usd and shopprice (#109)
   shopWords, // Copy words: our own shop: (#110)
-  tagWords, // Function tags: otag: (#117)
+  tagWords, // Tags: otag: (#117), art: (#118), names, child and hidden tags (#119–#122)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list
@@ -417,7 +435,7 @@ function copySide(copyCondition: CopyCondition, side: Side): SQL {
   return test === NEEDS_A_COPY ? sql`NULL::boolean` : test;
 }
 
-function termCondition(term: Term, side: Side): SQL {
+function termCondition(term: Term, side: Side, context: SearchContext): SQL {
   // A number word's value with a plus sign: the words module ignored it with : or =,
   // and with any other comparison it finds nothing, as on Scryfall.
   if (isPlusSignedNumber(term.word, term.value)) return sql`false`;
@@ -436,7 +454,7 @@ function termCondition(term: Term, side: Side): SQL {
   if (term.word === "kw") return keywordCondition(term);
   if (term.word === "ft") return flavourTextCondition(term);
   const makeCondition = groupEntry(term, groupConditions, groupIsWords);
-  if (makeCondition) return makeCondition(term);
+  if (makeCondition) return makeCondition(term, context);
   throw new Error(`search has no condition for ${term.typed}:${term.value}`);
 }
 

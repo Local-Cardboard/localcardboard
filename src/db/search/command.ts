@@ -7,6 +7,7 @@
 //   npm run search -- --place 36.154,-95.9928 --miles 10 'bolt include:unstocked'
 //   npm run search -- --each 'is:bear' '-is:bear' 'not:vanilla'
 //   npm run search -- --every-word
+//   npm run search -- --hide 963f4924-4857-4831-9fd5-1f44f8f6e3fd 'art:squirrel'
 //
 // Quote the search so the shell passes it as it is; separate words are joined with
 // spaces. A search may start with a minus. --page picks a page of results, from 1.
@@ -18,8 +19,10 @@
 // f:commander, …: about 240 searches, a minute and a half) on the full card database,
 // and marks each that is refused for taking too long or comes near the 5-second limit;
 // run it when a change touches what every search runs (the engine, extras, stock). A
-// refused search, or with --every-word a slow one, exits with 1. The development
-// database has stock only after `npm run dev-stock`.
+// refused search, or with --every-word a slow one, exits with 1. --hide, once for each
+// tag ID, hides those tags instead of data/hidden-tags.json's, to try a tag hidden
+// before listing it there (decision 63). The development database has stock only
+// after `npm run dev-stock`.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import type { Area } from "@/db/geography";
@@ -124,9 +127,11 @@ const { values, positionals } = parseArgs({
     miles: { type: "string" },
     each: { type: "boolean", default: false },
     "every-word": { type: "boolean", default: false },
+    hide: { type: "string", multiple: true },
   },
 });
 const texts = positionals.map((text) => text.trim());
+const hiddenTags = values.hide;
 
 try {
   const area = readArea(values.place, values.miles);
@@ -139,7 +144,7 @@ try {
       let refused = 0;
       for (const text of searches) {
         const started = performance.now();
-        const result = await search(db, { text, area, page });
+        const result = await search(db, { text, area, page, hiddenTags });
         const ms = performance.now() - started;
         console.log(describeBriefly(text, result, ms));
         if (isSlow(result, ms)) slow += 1;
@@ -150,7 +155,7 @@ try {
       }
       if (refused > 0 || (values["every-word"] && slow > 0)) process.exitCode = 1;
     } else {
-      const result = await search(db, { text: texts.join(" "), area, page });
+      const result = await search(db, { text: texts.join(" "), area, page, hiddenTags });
       console.log(describe(result).join("\n"));
       if (!result.ok) process.exitCode = 1;
     }

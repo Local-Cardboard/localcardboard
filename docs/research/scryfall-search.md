@@ -780,6 +780,17 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 
 - **What we do (#120):** a tag is found by its slug, its label or any alias, of its own kind only (`namedTags`, `src/db/search/tags.ts`; decision 57). Both the name and the searched value are lower-cased, split into letters and accents (Unicode NFD) and stripped of everything but letters and digits, letters in any alphabet, so `doppelgänger` and `doppel-ganger` are both `doppelganger` and `絶対領域` stays as it is; the whole name must match, not part of it. The comparison runs in the `pg_c_utf8` collation, so PGlite (C locale) and Postgres (en_US) give the same answers. **Not followed:** a value that names no tag of its kind, or has no letters or digits, is ignored with a warning, as in #117.
 
+**Hidden tags** (#122; Scryfall measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`, ours with an area that holds no shop and, under "Ours, hidden", `npm run search -- --hide` for `squirrel` (`963f4924-…`, 148 taggings of its own, 9 children) and `sundial` (`dce46046-…`), which Scryfall doesn't hide):
+
+| Search | Scryfall (`game:paper`) | Ours | Ours, hidden |
+|---|---|---|---|
+| `art:squirrel`, `art:chipmunk` (its alias) | 188 each | 188 each | ignored: "the art tag "squirrel" is hidden" (and "chipmunk") |
+| `t:pest or art:squirrel` | not measured | not measured | 8, the Pests, `art:squirrel` ignored |
+| `art:animal` (squirrel is a child); `-art:animal` | 9,724; 25,335 | 9,725; 25,336 | 9,686; 25,379 (squirrel's own pictures drop out, its children's stay) |
+| `art:sundial`, `art:sun-dial` (two tags, one name) | 8 each | 8 each | 1 each (`sun-dial`'s card), no warning |
+
+- **What we do (#122; decision 63):** `data/hidden-tags.json` lists the tags switched off, each by its Scryfall tag ID with a one-line reason, checked when first read (`src/lib/hidden-tag-file.ts`); it starts empty, as Scryfall names no tag apps should hide (`docs/research/scryfall-tags.md` §7 asks only that apps can). The search takes the list beside its text (`hiddenTags`, defaulting to the file's), so tests and `npm run search -- --hide` hide tags without the file. A hidden tag loses its names: a search naming only hidden tags is ignored with the warning "the art tag "squirrel" is hidden", and of tags sharing a name only the others are searched, with no warning. It loses its own taggings when a broader tag is searched, but the tags under it still count (`searchedTags` walks through it), so `art:animal` still reaches squirrel's children. **Not followed:** Scryfall hides nothing; this is ours, as Scryfall asks.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
