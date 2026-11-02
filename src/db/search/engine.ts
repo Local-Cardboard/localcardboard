@@ -6,6 +6,7 @@ import { hiddenTagIds } from "@/lib/hidden-tag-file";
 import { postgresPattern } from "@/lib/search/patterns";
 import {
   readSearch,
+  SHORTHANDS,
   type Group,
   type Part,
   type SearchReading,
@@ -113,7 +114,7 @@ export function isKeptWarning({ kind }: SearchWarning): boolean {
   return KEPT_TERM_WARNINGS.some((kept) => kept === kind);
 }
 
-export type Refusal = "too-long" | "empty" | "all-ignored" | "include-in-brackets" | "timed-out";
+export type Refusal = "too-long" | "empty" | "all-ignored" | "option-in-brackets" | "timed-out";
 
 export type SearchResult =
   | {
@@ -159,11 +160,14 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     warnings,
   });
 
-  // Scryfall refuses an include: word inside brackets, whatever its value or minus sign:
-  // "Display options may not be specified inside parentheses." (Oct 31, 2026; Ronny,
-  // Oct 31: copy Scryfall).
-  if (reading.terms.some((term) => term.word === "include" && isBracketed(reading, term))) {
-    return refuse("include-in-brackets", "include: may not be used inside brackets.");
+  // A display option inside brackets refuses the whole search, as on Scryfall.
+  const bracketedOption = reading.terms.find(
+    (term) => REFUSED_IN_BRACKETS.includes(term.word) && isBracketed(reading, term),
+  );
+  if (bracketedOption) {
+    const { typed } = bracketedOption;
+    const named = SHORTHANDS.has(typed) ? typed : `${typed.toLowerCase()}:`;
+    return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
   }
   const includeUnstocked = includes(reading.root, "unstocked").some((term) => !term.negated);
   // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026).
@@ -310,6 +314,12 @@ function warningsFor(reading: SearchReading, kept: PlacedWarning[]): SearchWarni
   }
   return found.sort((a, b) => a.start - b.start).map(({ warning }) => warning);
 }
+
+// Scryfall's display options, which it refuses inside brackets whatever their value or
+// minus sign, by an alias or shorthand too (`sort:`, `++`): "Display options may not be
+// specified inside parentheses." (include: Oct 31, the rest Nov 2, 2026; Ronny, Oct 31:
+// copy Scryfall). Not cheapest:, which Scryfall searches there.
+const REFUSED_IN_BRACKETS = ["include", "order", "direction", "prefer", "unique", "display"];
 
 function isBracketed(reading: SearchReading, term: Term): boolean {
   return reading.brackets.some(
