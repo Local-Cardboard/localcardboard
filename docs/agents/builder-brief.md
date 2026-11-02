@@ -4,7 +4,7 @@ For a helper that builds one ticket in its own worktree during `/implement-spec`
 
 ## Start
 
-1. Read the ticket: `gh issue view <n> --json title,body`. Then read CLAUDE.md and `CLAUDE.local.md` in the main folder (`/home/lcb-claude/localcardboard`); worktrees don't have the second, and both bind you.
+1. Read the ticket and its comments: `gh issue view <n> --comments`. A comment can change what the ticket asks for. Then read CLAUDE.md and `CLAUDE.local.md` in the main folder (`/home/lcb-claude/localcardboard`); worktrees don't have the second, and both bind you.
 2. Your worktree may start on old `main`. Run `git merge-base --is-ancestor <integration branch> HEAD`. If it exits non-zero, run `git reset --hard <integration branch>`. Then make your own branch.
 
 ## Commands in a worktree
