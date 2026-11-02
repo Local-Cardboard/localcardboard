@@ -20,7 +20,7 @@ For several database lookups, put the SQL in one file and run `psql -d localcard
 
 - Call the Skill tool with `mattpocock-skills:tdd`. A search word follows `docs/agents/search-words.md` step by step.
 - **Databases:** run tests against a throwaway database named for your worktree (`createdb`, then `dropdb` when done) with `PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///<that db>`, and on PGlite (no `DATABASE_URL`) only your ticket's test files (`npm test -- test/<file>`): a full PGlite run takes about 12 GB of memory, so two at once can run the server out, and the orchestrator runs it once builders are idle. `localcardboard` is read-only for you (`npm run search`, psql lookups); never point tests at it.
-- **Side by side:** another builder works on a different part at the same time. Keep each addition (group file, `WORD_GROUPS` line, `words.ts` entries, fixtures, research-note block) in its own block, so merges keep both sides.
+- **Side by side:** another builder works on a different part at the same time, sharing the scratchpad folder, so keep your scratch files in a subfolder named for your ticket (`t<n>/`). Keep each addition (group file, `WORD_GROUPS` line, `words.ts` entries, fixtures, research-note block) in its own block, so merges keep both sides.
 - **Checks:** `npm run lint`, `npm run typecheck` and `npm test` pass. A search marked SLOW or refused by `npm run search -- --every-word` is rerun alone, with no tests running, before anything is built because of it (tests running alongside pushed `f:legacy` from 1.5 s to 3.0 s, Nov 2); report both runs. A test that times out or passes only on a rerun gets fixed (a per-test timeout, say) or reported plainly.
 
 ## Finish
