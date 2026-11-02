@@ -742,3 +742,14 @@ export function historyId(set: string, number: string): string {
   if (!found) throw new Error(`no history fixture printing ${set} ${number}`);
   return found.id;
 }
+
+// 7 more real printings for the first-print words (#125), beside historyLines, taken
+// from the local full-card database as our import stored it (Nov 2, 2026). Scryfall's
+// reprint flag, not the release date, says which is new:
+// - Aang, Airbending Master, printed twice in one set the same day (tle 74 and 171),
+//   both new;
+// - Abhorrent Overlord, its prerelease promo (pths 75★, Sep 21, 2013) a reprint though
+//   six days older than the new one (ths 75);
+// - Trophy Mage, new in aer 48 and a reprint in paer 48 the same day (Jan 20, 2017),
+//   then in ddu 42.
+export const firstPrintLines: string[] = jsonLines("test/fixtures/search/first-prints.jsonl");

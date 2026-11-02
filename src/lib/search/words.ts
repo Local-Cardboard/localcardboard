@@ -292,7 +292,8 @@ const isValues: Record<string, ValueSpec> = {
     { ticket: 44 },
   ),
   // A card's printing history.
-  ...listed("reprint unique/onlyprint firstprint paperart", { ticket: 42 }),
+  // Reprints and first prints (#125): research note §2, "Reprints and first prints".
+  ...listed("reprint unique/onlyprint firstprint paperart", { built: true }),
   englishart: { noData: ALL_LANGUAGES },
   // Finishes (#107): copy words, which test the copy a shop has (decision 65).
   ...listed("foil nonfoil etched/etch", { kind: "copy", built: true }),

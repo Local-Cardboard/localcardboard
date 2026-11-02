@@ -814,6 +814,26 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
   - `illustrations=1` finds 234 cards Scryfall's doesn't, whose other art is on digital printings alone (Grim Monolith, Doc Ock's Tentacles), and misses 1 it finds: Scryfall counts 1 for Nine-Lives Familiar, though its paper printings carry two (fdn 66 and fdn 321), and `illustrations=2` doesn't find it. Not explained.
   - `papersets=1` finds 2 cards Scryfall's doesn't: Oracle of the Alpha, as above (its Arena-only mbc 64 is in a paper set; `!"Oracle of the Alpha" papersets=2` finds it), and Sticker sheet, which our search shows without `include:extras` and Scryfall's doesn't (`!"Sticker sheet"` finds 1 card here and none there): a difference in what counts as an extra, not in the count. Every one of Scryfall's 17,057 is ours too.
 
+**Reprints and first prints** (#125; all measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`, in cards unless they say printings (`--unique prints`); ours from the full card database, loaded from Scryfall's Nov 2 card file):
+
+| Search | Scryfall (`game:paper`) | Ours |
+|---|---|---|
+| `is:reprint`, `has:reprint`, `-is:firstprint` | 16,075 (56,834 printings) | 16,076 |
+| `not:reprint`, `-is:reprint`, `is:firstprint` | 33,346 (43,078 printings) | 33,347 |
+| `is:firstprint is:reprint`; `not:reprint -is:firstprint` | 0; 0 printings | 0 |
+| `is:unique`, `is:onlyprint` | 15,708 (20,015 printings) | 17,059 |
+| `-is:unique` | 17,649 | 16,299 |
+| `is:unique paperprints>1` | 2,994 | 3,218 |
+| `-is:unique paperprints=1` | 1,120 | 0 |
+| `is:paperart` | 33,357 (99,912 printings; 108,778 with `--all-games`) | 33,358 |
+| `-is:paperart` | 0 (0 with `--all-games` and `--extras`) | 0 |
+
+- **`is:firstprint` is exactly `not:reprint`**, both ways, in paper (43,078 printings each, none in one and not the other) and with `--all-games --extras` (49,598 each). It reads Scryfall's `reprint` flag on the printing, not the card's release dates, so a tie between printings released the same day is whatever the flag says: `!"Trophy Mage" is:firstprint` finds aer 48 alone, though paer 48 came out the same day (Jan 20, 2017) and is a reprint; `!"Abhorrent Overlord" is:firstprint` finds ths 75 alone, its prerelease promo pths 75★ six days older and a reprint; `!"Aang, Airbending Master" is:firstprint` finds both its tle printings (74 and 171, the same day); `!"Leyline Axe" is:firstprint --extras` finds 5, its four fdn printings and the art-series afdn 49, all the same day, but not pfdn 129s. In our card file 7,179 cards have more than one new printing, 491 have a reprint older than their first new printing, and 29 have no new printing at all (Steam Vents // Steam Vents, ecl 348; the Jumpstart theme cards), so `is:firstprint` finds no printing of those; `!"Shivan Dragon" is:firstprint` finds lea 174.
+- **`is:unique` is exactly `sets=1`**, both ways (`is:unique sets>1` and `-is:unique sets=1` give 0 cards; with `--all-games --extras`, 25,695 printings each): a card printed in one set alone, however many times in it (`!"Aang, Airbending Master" is:unique` finds its 2 tle printings; `!"Brine Hag" is:unique` finds it, `!Whiteout is:unique` doesn't). Scryfall's `sets` counts digital sets, so `papersets=1 -is:unique` gives 1,349 cards and `-is:unique paperprints=1` 1,120 (Acid Rain, Adarkar Sentinel: each printed once in paper, in leg and ice, and again in a digital set we don't load).
+- **`is:paperart` finds every printing**, digital ones too (`is:digital is:paperart` gives all 8,866 digital printings, `-is:digital is:paperart` all 99,912 paper ones), and one with no art (`!Whiteout is:paperart` finds both its printings, mb2 77 having no art); `-is:paperart` and `not:paperart` find nothing, with `--all-games --extras` too.
+- None takes a value; `has:` and `not:` work as for every `is:` word.
+- **What we do (#125):** all of the above, in `src/db/search/reprints.ts`: `is:reprint` reads the printing's `reprint` flag and `is:firstprint` is its opposite; `is:unique` is `sets=1` (`setCount` and `cardsWhose` in `card-printings.ts`, from the printings search reads: never a content-warning or missing one, so a card whose other set's printing is missing becomes unique); `is:paperart` is true of every printing, as all ours are paper printings (decision 31). **Not followed:** Scryfall's `is:unique` counts digital sets, which we don't load, so ours finds 1,351 more cards (as `sets=1` does, "Print counts"). The other counts differ by the 1 card `game:paper` itself does (33,358 here to 33,357; "Print counts", Sticker sheet). Timing on the full card database: `is:reprint` and `is:firstprint` 1.7–1.9 s each (the flag is read from the stored card object; no column holds it), `is:unique` 0.6 s, `is:paperart` 1.2 s; `npm run search -- --every-word`: 249 searches, 0 slow, 0 refused.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
@@ -909,8 +929,8 @@ Scryfall has no single list of these words. The tables join the guide [syn], the
 | Words (aliases) | What Scryfall says | From card fields? |
 |---|---|---|
 | `reprint` | reprints; `not:reprint` = new in its set [syn-reprints] | Yes: `reprint` |
-| `unique` (form: `onlyprint`), `firstprint` | printed exactly once; the first printing [adv] | Computed across all printings |
-| `englishart`, `paperart` | art that has been printed in English, or in paper [adv] | Computed across printings; English needs the All Cards file |
+| `unique` (form: `onlyprint`), `firstprint` | printed exactly once; the first printing [adv] | `unique`: computed across all printings, measured as exactly `sets=1`; `firstprint`: yes, measured as exactly `not:reprint` (§2, "Reprints and first prints") |
+| `englishart`, `paperart` | art that has been printed in English, or in paper [adv] | `englishart`: computed across printings, needs the All Cards file; `paperart`: measured as every printing (§2, "Reprints and first prints") |
 | `spikey` | "cards that have ever been banned or restricted" [adv] | No: the card object has only today's `legalities` |
 
 **Fields that are present ("has" words)**

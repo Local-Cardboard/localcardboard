@@ -35,6 +35,7 @@ import { priceWords } from "./prices";
 import { printCountWords } from "./print-counts";
 import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
+import { reprintWords } from "./reprints";
 import { setKindWords } from "./set-kinds";
 import { setWords } from "./sets";
 import { shopWords } from "./shops";
@@ -389,6 +390,7 @@ export const WORD_GROUPS: WordGroup[] = [
   shopWords, // Copy words: our own shop: (#110)
   tagWords, // Tags: otag: (#117), art: (#118), names, child and hidden tags (#119–#122)
   printCountWords, // A card's printing history: prints, sets, illustrations, … (#123)
+  reprintWords, // A card's printing history: is:reprint, firstprint, unique and paperart (#125)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list
