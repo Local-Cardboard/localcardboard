@@ -225,7 +225,7 @@ describe("include:extras", () => {
     for (const text of texts) {
       expect(await search(database.db, { text }), text).toMatchObject({
         ok: false,
-        refusal: "include-in-brackets",
+        refusal: "option-in-brackets",
         message: "include: may not be used inside brackets.",
       });
     }
