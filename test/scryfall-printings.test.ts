@@ -343,7 +343,8 @@ describe("processPrintingLine", () => {
     );
     expect(odd({ all_parts: [{ ...part, component: 7 }] })).toMatch(/^all_parts\.0\.component: /);
     // The flags are read as true or false.
-    for (const flag of ["game_changer", "reserved", "booster", "promo", "story_spotlight"]) {
+    const flags = ["game_changer", "reserved", "booster", "promo", "story_spotlight", "reprint"];
+    for (const flag of flags) {
       expect(odd({ [flag]: true }), flag).toBe("printing");
       expect(odd({ [flag]: undefined }), flag).toBe("printing");
       expect(odd({ [flag]: "yes" }), flag).toMatch(new RegExp(`^${flag}: `));

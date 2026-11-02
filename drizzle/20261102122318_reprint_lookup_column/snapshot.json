@@ -1,0 +1,50 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "490ada68-82ba-46c4-806f-d5f3e4f87e83",
+  "prevIds": [
+    "49f62734-aac4-4042-83a2-bb2f8cfe42db"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "reprint"
+      ],
+      "writes": [
+        "s|col|public.card_printing.reprint",
+        "n|col|public.card_printing.reprint",
+        "e|col|public.card_printing.reprint"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "reprint",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "COALESCE((data->>'reprint')::boolean, false)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

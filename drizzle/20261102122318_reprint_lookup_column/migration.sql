@@ -1,0 +1,1 @@
+ALTER TABLE "card_printing" ADD COLUMN "reprint" boolean GENERATED ALWAYS AS (COALESCE((data->>'reprint')::boolean, false)) STORED;

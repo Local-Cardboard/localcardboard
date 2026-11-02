@@ -39,5 +39,5 @@ export const setCount = sql`count(DISTINCT ${cardPrinting.setCode}) FILTER (WHER
 // every printing in the set the card first came out in is new (tle 74 and 171) and the
 // rest are reprints, though some promos beside that set are new too (pone 169s).
 // is:reprint reads it (reprints.ts), and the new: words break a same-day tie with it
-// (new-printings.ts). Read from the stored card object, as no column holds it.
-export const reprint = sql`(${cardPrinting.data}->>'reprint')::boolean`;
+// (new-printings.ts).
+export const reprint = sql`${cardPrinting.reprint}`;

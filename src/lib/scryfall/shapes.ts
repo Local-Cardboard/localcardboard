@@ -138,6 +138,7 @@ export const printingShape = z
     booster: z.boolean().nullish(),
     promo: z.boolean().nullish(),
     story_spotlight: z.boolean().nullish(),
+    reprint: z.boolean().nullish(),
     promo_types: z.array(z.string()).nullish(),
     // The picture flag columns read these as true or false.
     full_art: z.boolean().nullish(),

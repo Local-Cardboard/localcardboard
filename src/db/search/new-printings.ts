@@ -72,54 +72,34 @@ function frontFlavor(): SQL {
 const pictureCard = layoutIn(["art_series", "front_card"]);
 
 // True of each card's first printing with each `value` (never a missing one), by
-// `order`: BY_DATE unless it says otherwise. Worked out once for the search, as
-// cardsWhose is (card-printings.ts), and `IS TRUE` for the same reason. The innermost
-// query works out each printing's value once (`OFFSET 0` keeps Postgres from working
-// it out again to test it: new:flavor's took 1.2 s, now 0.8 s) and keeps its stored
-// card object, under the table's own name, so `reprint` reads the flag from it.
-function firstWith(value: SQL, order: Order = BY_DATE): SQL {
-  const flag = order.everyFlag
-    ? reprint
-    : sql`CASE WHEN count(*) OVER (PARTITION BY card, value, released) > 1
-          AND min(released) OVER (PARTITION BY card, value) = released
-        THEN ${reprint} END`;
+// `order`, which picks it as Scryfall does from the inner query's columns: BY_DATE
+// unless it says otherwise. Worked out once for the search, as
+// cardsWhose is (card-printings.ts), and `IS TRUE` for the same reason. The inner query
+// works out each printing's value once (`OFFSET 0` keeps Postgres from working it out
+// again to test it: new:flavor's took 1.2 s, now 0.8 s).
+function firstWith(value: SQL, order: SQL = BY_DATE): SQL {
   return sql`(${cardPrinting.scryfallId} IN (
     SELECT DISTINCT ON (card, value) id FROM (
-      SELECT card, value, id, released, promo, variation, number, ${flag} AS reprint
-      FROM (
-        SELECT ${card} AS card, ${value} AS value, ${cardPrinting.scryfallId} AS id,
-          ${cardPrinting.releasedAt} AS released, ${cardPrinting.promo} AS promo,
-          ${cardPrinting.variation} AS variation, ${cardPrinting.data} AS data,
-          substring(${cardPrinting.collectorNumber} FROM '[0-9]+')::int AS number
-        FROM ${cardPrinting} WHERE ${searchable} AND NOT ${pictureCard} OFFSET 0
-      ) AS ${cardPrinting}
-      WHERE value IS NOT NULL
+      SELECT ${card} AS card, ${value} AS value, ${cardPrinting.scryfallId} AS id,
+        ${cardPrinting.releasedAt} AS released, ${reprint} AS reprint,
+        ${cardPrinting.promo} AS promo, ${cardPrinting.variation} AS variation,
+        substring(${cardPrinting.collectorNumber} FROM '[0-9]+')::int AS number
+      FROM ${cardPrinting} WHERE ${searchable} AND NOT ${pictureCard} OFFSET 0
     ) AS printing
-    ORDER BY card, value, ${order.by})) IS TRUE`;
-}
-
-// Which of a card's printings with a value counts first, as Scryfall picks it: `by`
-// orders them (each name a column of firstWith's), and `everyFlag` says whether that
-// order reads every printing's reprint flag, or only a same-day tie's.
-interface Order {
-  by: SQL;
-  everyFlag: boolean;
+    WHERE value IS NOT NULL
+    ORDER BY card, value, ${order})) IS TRUE`;
 }
 
 // The oldest by release date, for every new: word but new:rarity. Of those out the same
 // day, Scryfall counts one first and mostly (98% of 10,212 such artworks; Nov 2, 2026)
 // the one this order puts first: new in its set by its reprint flag (woe 31 before pwoe
 // 31s), then by the number in its collector number (drc 13 before drc 29), then not a
-// variation (por 69 before 69d), then by Scryfall ID. The flag is read only for a tie
-// on the first day, as reading it from every stored card object takes twice as long.
-const BY_DATE: Order = { by: sql`released, reprint, number, variation, id`, everyFlag: false };
+// variation (por 69 before 69d), then by Scryfall ID.
+const BY_DATE = sql`released, reprint, number, variation, id`;
 
 // The new printing first, whatever its date, for new:rarity, which Scryfall's guide
 // calls reprints "printed at a new rarity for the first time": !"Diregraf Ghoul"
 // new:rarity finds isd 97, not pisd 97, out six days before it. Then the oldest, and of
 // those out the same day not a promo (ltr 230 before pltr 230s), then as BY_DATE: 99.5%
 // of 7,248 such ties (Nov 2, 2026).
-const NEW_FIRST: Order = {
-  by: sql`reprint, released, promo, number, variation, id`,
-  everyFlag: true,
-};
+const NEW_FIRST = sql`reprint, released, promo, number, variation, id`;

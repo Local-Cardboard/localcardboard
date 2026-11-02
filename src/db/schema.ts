@@ -521,6 +521,9 @@ export const cardPrinting = pgTable(
     booster: boolean("booster").notNull().generatedAlwaysAs(flag("booster")),
     promo: boolean("promo").notNull().generatedAlwaysAs(flag("promo")),
     storySpotlight: boolean("story_spotlight").notNull().generatedAlwaysAs(flag("story_spotlight")),
+    // Scryfall's reprint flag (#42 review), for is:reprint and the new: words
+    // (card-printings.ts): reading it from every stored card object took a second.
+    reprint: boolean("reprint").notNull().generatedAlwaysAs(flag("reprint")),
     // Scryfall's list of its kinds of promo (prerelease, playtest, universesbeyond, …);
     // empty when it has none.
     promoTypes: jsonb("promo_types")

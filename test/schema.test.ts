@@ -114,6 +114,7 @@ describe("the printing lookup columns", () => {
         booster: schema.cardPrinting.booster,
         promo: schema.cardPrinting.promo,
         storySpotlight: schema.cardPrinting.storySpotlight,
+        reprint: schema.cardPrinting.reprint,
         promoTypes: schema.cardPrinting.promoTypes,
         fullArt: schema.cardPrinting.fullArt,
         highresImage: schema.cardPrinting.highresImage,
@@ -130,6 +131,7 @@ describe("the printing lookup columns", () => {
       booster: false,
       promo: false,
       storySpotlight: false,
+      reprint: false,
       promoTypes: [],
       fullArt: false,
       highresImage: true,
@@ -148,7 +150,7 @@ describe("the printing lookup columns", () => {
         layout: "normal",
         promoTypes: ["godzillaseries", "boosterfun"],
       },
-      { ...none, printing: "mid 47", layout: "transform", booster: true },
+      { ...none, printing: "mid 47", layout: "transform", booster: true, reprint: true },
       {
         ...none,
         printing: "mir 87†",
@@ -163,6 +165,7 @@ describe("the printing lookup columns", () => {
         printing: "p07 6",
         layout: "normal",
         promo: true,
+        reprint: true,
         promoTypes: ["playerrewards"],
         fullArt: true,
         textless: true,
@@ -179,13 +182,14 @@ describe("the printing lookup columns", () => {
         printing: "pmei 2020-8",
         layout: "modal_dfc",
         promo: true,
+        reprint: true,
         promoTypes: ["mediainsert"],
       },
       // A reprint: its related cards list the first printing's ID, so its name finds its
       // entry.
-      { ...none, printing: "sld 1336b", layout: "meld", meldRole: "meld_result" },
+      { ...none, printing: "sld 1336b", layout: "meld", meldRole: "meld_result", reprint: true },
       { ...none, printing: "tfra 16", layout: "emblem" },
-      { ...none, printing: "tfrc 3", layout: "token" },
+      { ...none, printing: "tfrc 3", layout: "token", reprint: true },
       { ...none, printing: "unf 230a", layout: "normal", booster: true },
       { ...none, printing: "unk MZ05a", layout: "normal", promoTypes: ["playtest"] },
       {
@@ -391,13 +395,13 @@ describe("the printing lookup columns", () => {
     ]);
   });
 
-  // Gaea's Cradle has three of the flags and a high-resolution image; without all ten
+  // Gaea's Cradle has three of the flags and a high-resolution image; without all eleven
   // flags, each reads false.
   it("reads a flag Scryfall leaves out as false", async () => {
     const cradle = criteriaLines.find((line) => line.includes('"name": "Gaea\'s Cradle"'));
     const withoutFlags = JSON.parse(cradle!) as Record<string, unknown>;
     const flagFields = [
-      ...["game_changer", "reserved", "booster", "promo", "story_spotlight"],
+      ...["game_changer", "reserved", "booster", "promo", "story_spotlight", "reprint"],
       ...["full_art", "highres_image", "textless", "oversized", "variation"],
     ];
     for (const flag of flagFields) {
@@ -412,6 +416,7 @@ describe("the printing lookup columns", () => {
         booster: schema.cardPrinting.booster,
         promo: schema.cardPrinting.promo,
         storySpotlight: schema.cardPrinting.storySpotlight,
+        reprint: schema.cardPrinting.reprint,
         fullArt: schema.cardPrinting.fullArt,
         highresImage: schema.cardPrinting.highresImage,
         textless: schema.cardPrinting.textless,
@@ -425,6 +430,7 @@ describe("the printing lookup columns", () => {
       booster: false,
       promo: false,
       storySpotlight: false,
+      reprint: false,
       fullArt: false,
       highresImage: false,
       textless: false,
