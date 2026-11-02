@@ -117,6 +117,149 @@ describe("order:released", () => {
   });
 });
 
+// order:rarity, order:set and order:artist (#142; research note §2, "order:rarity,
+// order:set and order:artist"). The fixture instants' shown printings: A Good Day to Die
+// trk 111 common (Monztre), Abrupt Decay otp 34 rare (Sean Murray), Emeritus of Conflict
+// sos 113 mythic (Alix Branwyn), Ethereal Haze chk 9 common (Chris Appelhans), Fire // Ice
+// dmr 215 uncommon (David Martin & Franz Vohwinkel), Lightning Bolt m11 149 common
+// (Christopher Moeller; lea 161 by Christopher Rush), Shock m21 159 common (Jon Foster).
+describe("order:rarity", () => {
+  const BY_RARITY = [
+    EMERITUS,
+    "Abrupt Decay",
+    "Fire // Ice",
+    "A Good Day to Die",
+    "Ethereal Haze",
+    "Lightning Bolt",
+    "Shock",
+  ];
+
+  it("sorts by rarity, highest first, ties in name order in either direction", async () => {
+    // Scryfall: t:pest order:rarity lists the mythics Blex and Gorma first, then Blech
+    // (rare), and with direction:asc the commons first, A to Z, and Blex and Gorma last,
+    // still A to Z (Nov 2, 2026).
+    expect(await names("t:instant order:rarity")).toEqual(BY_RARITY);
+    expect(await names("t:instant order:rarity direction:asc")).toEqual([
+      "A Good Day to Die",
+      "Ethereal Haze",
+      "Lightning Bolt",
+      "Shock",
+      "Fire // Ice",
+      "Abrupt Decay",
+      EMERITUS,
+    ]);
+  });
+
+  it("puts special between rare and mythic, and bonus above mythic", async () => {
+    // Scryfall: !"Akroma, Angel of Wrath" unique:prints order:rarity lists the mythics,
+    // then tsb 1 (special), then lgn 1 (rare) (Nov 2, 2026); bonus is above mythic in r>'s
+    // order (Oct 30, 2026). Made up: Shock as special in zzz, Abrupt Decay as bonus in zzy.
+    await loadPrintings(database, [
+      editedLine(searchLine("Shock"), 3, { set: "zzz", rarity: "special" }),
+      editedLine(searchLine("Abrupt Decay"), 4, { set: "zzy", rarity: "bonus" }),
+    ]);
+    expect(
+      await printings(
+        `(!Shock or !"Abrupt Decay" or !"Emeritus of Conflict") unique:prints order:rarity`,
+      ),
+    ).toEqual([
+      "Abrupt Decay zzy s4",
+      `${EMERITUS} sos 113`,
+      "Shock zzz s3",
+      "Abrupt Decay otp 34",
+      "Shock m21 159",
+    ]);
+  });
+});
+
+describe("order:set", () => {
+  const BY_SET = [
+    "Ethereal Haze", // chk
+    "Fire // Ice", // dmr
+    "Lightning Bolt", // m11
+    "Shock", // m21
+    "Abrupt Decay", // otp
+    EMERITUS, // sos
+    "A Good Day to Die", // trk
+  ];
+
+  it("sorts by the shown printing's set code, A to Z", async () => {
+    // Scryfall: t:pest order:set lists mbs, mom, soc, sos, stx: by code, not release
+    // date or name, and the same with direction:asc (Nov 2, 2026).
+    expect(await names("t:instant order:set")).toEqual(BY_SET);
+    expect(await names("t:instant order:set direction:asc")).toEqual(BY_SET);
+    expect(await names("t:instant order:set direction:desc")).toEqual([...BY_SET].reverse());
+  });
+
+  it("sorts a set's printings by the digits of their collector number, in the direction", async () => {
+    // Scryfall: !"Lightning Bolt" unique:prints order:set lists sld IFIYW-2 and IFIYW-7
+    // before sld 83, 1638 before 1638★, and plst E01-54, CLB-187, PF19-1, A25-141, as
+    // 154, 187, 191 and 25141; and all of it reversed with direction:desc (Nov 2, 2026).
+    // Made up: Shock in zzz at these numbers.
+    const numbers = ["PF19-1", "9★", "CLB-187", "E01-54", "9"];
+    await loadPrintings(
+      database,
+      numbers.map((number, n) =>
+        editedLine(searchLine("Shock"), 10 + n, { set: "zzz", collector_number: number }),
+      ),
+    );
+    const inOrder = ["9", "9★", "E01-54", "CLB-187", "PF19-1"].map((n) => `Shock zzz ${n}`);
+    expect(await printings("!Shock s:zzz unique:prints order:set")).toEqual(inOrder);
+    expect(await printings("!Shock s:zzz unique:prints order:set direction:desc")).toEqual(
+      [...inOrder].reverse(),
+    );
+  });
+});
+
+describe("order:artist", () => {
+  const BY_ARTIST = [
+    EMERITUS, // Alix Branwyn
+    "Ethereal Haze", // Chris Appelhans
+    "Lightning Bolt", // Christopher Moeller
+    "Fire // Ice", // David Martin & Franz Vohwinkel
+    "Shock", // Jon Foster
+    "A Good Day to Die", // Monztre
+    "Abrupt Decay", // Sean Murray
+  ];
+
+  it("sorts by the shown printing's artist, A to Z", async () => {
+    // Scryfall: t:pest order:artist lists Brian Valeza, Eelis Kyttanen, Ekaterina Burmak
+    // and on, by first name, and the reverse with direction:desc (Nov 2, 2026).
+    expect(await names("t:instant order:artist")).toEqual(BY_ARTIST);
+    expect(await names("t:instant order:artist direction:desc")).toEqual([...BY_ARTIST].reverse());
+  });
+
+  it("ignores capitals, accents, spaces and punctuation, reads every face's artist, and puts no artist first", async () => {
+    // Scryfall (Nov 2, 2026), with unique:prints: Alan Pollack before Al Davidson,
+    // Ângelo Bortolini before Anna Steinbauer, jD between Ilse Gort and Mark Zug, rk post
+    // between Mark Zug and Stephanie Cheung; a:"clint lockwood" lists his own printings,
+    // then those he drew with Eddie Mendoza, Josu Hernaiz and Viko Menezes (the whole
+    // artist, not the front face's alone); Swamp sld 256, with no artist, comes first,
+    // and last with direction:desc; Pest Mascot and Shopkeeper's Bane, both by Filipe
+    // Pagliuso, A to Z in either direction. Made up: Shock in zzz by each of these.
+    const artists = ["Al Davidson", "Alan Pollack", "Ângelo Bortolini", "jD", "David Martin", ""];
+    await loadPrintings(
+      database,
+      artists.map((artist, n) =>
+        editedLine(searchLine("Shock"), 20 + n, { set: "zzz", artist, collector_number: `${n}` }),
+      ),
+    );
+    const byArtist = [
+      "Shock zzz 5", // no artist
+      "Shock zzz 1", // Alan Pollack
+      "Shock zzz 0", // Al Davidson
+      "Shock zzz 2", // Ângelo Bortolini
+      "Shock zzz 4", // David Martin
+      "Fire // Ice dmr 215", // David Martin & Franz Vohwinkel
+      "Shock zzz 3", // jD
+      "Shock m21 159", // Jon Foster
+    ];
+    const text = "(!Shock or !Fire) unique:prints order:artist";
+    expect(await printings(text)).toEqual(byArtist);
+    expect(await printings(`${text} direction:desc`)).toEqual([...byArtist].reverse());
+  });
+});
+
 describe("direction:", () => {
   it("reverses the name order, with order:name or alone", async () => {
     const reversed = [...BY_NAME].reverse();
