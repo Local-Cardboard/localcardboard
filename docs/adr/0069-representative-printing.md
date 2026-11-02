@@ -5,7 +5,7 @@ date: Oct 29, 2026
 
 # How a card's representative printing is picked
 
-A card's representative printing comes from its printings that match the search, narrowed to those a shop has a fitting copy of when there are any. `prefer:` picks when the search has it; otherwise the newest released printing with an ordinary frame (Scryfall's `is:default`), else the newest released; English first, unreleased previews only if nothing else matches. We don't try to match Scryfall's own pick
+A card's representative printing comes from its printings that match the search, narrowed to those a shop has a fitting copy of when there are any. `prefer:` picks when the search has it; otherwise the newest released printing with an ordinary frame (Scryfall's `is:default`), else the newest released; English first, unreleased previews only if nothing else matches. `prefer:oldest` and `prefer:newest` go by release date alone, whatever the language, and `newest` takes an unreleased preview too, as Scryfall's do (measured Nov 2, 2026, #136; an overnight guess for Ronny to confirm). We don't try to match Scryfall's own pick
 
 **Why:** nothing recorded says why we don't try to match Scryfall's own pick.
 
