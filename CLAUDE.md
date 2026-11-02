@@ -24,6 +24,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 ## Workflow
 
 - One milestone per branch, through a PR that Ronny reviews, approves and merges.
+- Size each ticket to one behaviour, about 300 changed lines with tests. Base the estimate on a similar past commit's size (`git log --shortstat`), not a guess.
 - Work on the branch the shared folder is on; switch it only when Ronny names the branch. Put side branches in a git worktree.
 - `/implement-spec`: the milestone's branch is the integration branch, and the run opens no PR; the milestone's one PR comes after its last ticket. Point each builder at `docs/agents/builder-brief.md`, and add only what's particular to its ticket.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
