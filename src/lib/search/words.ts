@@ -453,7 +453,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       // By Penny Dreadful rank (pd) and preview date (#146): research note §2,
       // "order:penny and order:spoiled".
       ...listed("penny/pd spoiled", { built: true }),
-      ...listed(`usd color imageupdated shopprice`, { ticket: 48 }),
+      ...listed(`usd color shopprice`, { ticket: 48 }),
+      // imageupdated isn't listed (#147): Scryfall's syntax guide names it, but its search
+      // ignores it, "Unknown order choice" (Nov 2, 2026), so it is unknown here too.
       eur: { noData: NO_EUROS },
       tix: { noData: NO_TIX },
       review: { noData: "it's Scryfall's own order for reviewing sets, which it doesn't publish" },
