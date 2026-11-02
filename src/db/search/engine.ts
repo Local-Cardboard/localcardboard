@@ -65,8 +65,8 @@ import { NEEDS_A_COPY, type CopyCondition, type SearchContext, type WordGroup } 
 // search names them or says include:extras (decision 59, extras.ts). A copy word (a
 // finish, a language, a price or a shop) must fit one copy at such a shop, with the
 // rest of the search (the fitting copy rule, copies.ts). Each card is shown by one of
-// its matching printings, picked by decision 69's rules (representative.ts); still to
-// come: picking among those with a fitting copy (#134), and prefer: (#136).
+// its matching printings, one a shop has a fitting copy of when there is one, picked by
+// decision 69's rules (representative.ts); still to come: prefer: (#136).
 
 export interface SearchRequest {
   text: string;
@@ -86,8 +86,9 @@ export interface SearchCard {
   oracleId: string | null;
   name: string;
   // The representative printing (decision 69, representative.ts): of the card's matching
-  // printings, the newest released is:default one, else the newest released; English
-  // first; an unreleased preview only when nothing else matches.
+  // printings, those a shop has a fitting copy of when there are any; of those, the
+  // newest released is:default one, else the newest released; English first; an
+  // unreleased preview only when nothing else matches.
   printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
   // False only for a card shown by include:unstocked.
   inStock: boolean;
