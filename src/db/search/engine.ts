@@ -161,9 +161,13 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     warnings,
   });
 
-  // A display option inside brackets refuses the whole search, as on Scryfall.
+  // A display option inside brackets refuses the whole search, as on Scryfall; typed
+  // with another comparison than :, Scryfall doesn't read it as one (Nov 2, 2026).
   const bracketedOption = reading.terms.find(
-    (term) => REFUSED_IN_BRACKETS.includes(term.word) && isBracketed(reading, term),
+    (term) =>
+      REFUSED_IN_BRACKETS.includes(term.word) &&
+      term.comparison === ":" &&
+      isBracketed(reading, term),
   );
   if (bracketedOption) {
     const { typed } = bracketedOption;
@@ -214,7 +218,7 @@ async function withTermsChecked(
   reading: SearchReading,
   context: SearchContext,
 ): Promise<SearchReading> {
-  const problems = new Map<Term, Exclude<Treatment, { kind: "searched" }>>();
+  const problems = new Map<Term, IgnoredTreatment>();
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
     if (term.form === "regex") {
@@ -238,7 +242,7 @@ async function withTermsChecked(
 // (Nov 2, 2026): here the ones before it are ignored with one (#136).
 function withOnePreference(reading: SearchReading): SearchReading {
   const preferences = reading.terms.filter(isSearchedPreference);
-  const replaced = new Map<Term, Exclude<Treatment, { kind: "searched" }>>(
+  const replaced = new Map<Term, IgnoredTreatment>(
     preferences
       .slice(0, -1)
       .map((term) => [term, { kind: "replaced", reason: "a later prefer: replaces it" }]),
@@ -246,10 +250,13 @@ function withOnePreference(reading: SearchReading): SearchReading {
   return withTreatments(reading, replaced);
 }
 
+// How a term search leaves out is treated.
+type IgnoredTreatment = Exclude<Treatment, { kind: "searched" }>;
+
 // The reading with these terms treated another way.
 function withTreatments(
   reading: SearchReading,
-  treatments: Map<Term, Exclude<Treatment, { kind: "searched" }>>,
+  treatments: Map<Term, IgnoredTreatment>,
 ): SearchReading {
   if (treatments.size === 0) return reading;
 

@@ -61,6 +61,23 @@ describe("display options inside brackets", () => {
     }
   });
 
+  it("aren't refused when typed with another comparison than :", async () => {
+    // Scryfall reads `prefer=oldest` as no display option: inside brackets as outside it
+    // ignores it, "Unknown keyword “prefer”", and finds nothing for `prefer>oldest` and
+    // `direction!=asc` (Nov 2, 2026). Ours ignores each with a warning.
+    for (const option of [
+      "(prefer=oldest)",
+      "(order=name)",
+      "(prefer>oldest)",
+      "(direction!=asc)",
+    ]) {
+      const result = await search(database.db, {
+        text: `!"Lightning Bolt" ${option} include:unstocked`,
+      });
+      expect(result, option).toMatchObject({ ok: true, warnings: [{ text: option }] });
+    }
+  });
+
   it("leave cheapest: alone, which Scryfall searches inside brackets", async () => {
     // Scryfall finds the 8 Pests for `t:pest (cheapest:usd)` (Nov 2, 2026). Ours isn't
     // built yet, so it's ignored with its warning, inside brackets as outside.

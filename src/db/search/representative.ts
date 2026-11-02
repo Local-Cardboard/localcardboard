@@ -25,7 +25,7 @@ export const representativeColumns: SQL = sql`(${defaultPrinting}) IS TRUE AS is
 
 // An in-stock card by a printing a counted shop has a fitting copy of (#134): one in a
 // passing pair (copies.ts's `fitting`, so inside the search area when there is one). A
-// card with none is picked by the steps after it alone. First whatever prefer: says.
+// card with none is picked by the steps after it alone. First, whatever prefer: says.
 // IN, not EXISTS, so Postgres hashes `fitting` once (as stock.ts's inStock); its
 // scryfall_id is never null.
 const FITTING_COPY_FIRST = sql`scryfall_id NOT IN (SELECT fitting.scryfall_id FROM fitting)`;
