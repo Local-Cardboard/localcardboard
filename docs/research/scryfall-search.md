@@ -704,6 +704,24 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 
 - **What we do (#110):** `shop:` is a copy word (`src/db/search/shops.ts`; decisions 68 and 74), under the fitting copy rule (under "Finishes"): a card counts only through copies at the shops it names, so `shop:planar-games-tulsa is:foil` needs a foil copy at that shop, and `-shop:` and `or` work pair by pair. A card with no fitting copy never matches `shop:`, with a minus sign or without (Ronny, Nov 1, 2026), so `-shop:planar-games-tulsa include:unstocked` lists only cards with a copy at another counted shop; another part of an `or` can still find such a card (`-shop:x or t:goblin` finds unstocked goblins through `t:goblin`). The shop lookup (`lookUpShops`, `src/db/shops.ts`, which M5's as-you-type list will use) finds the listed shops whose slug is the text or whose name holds it, ignoring case; the text is plain text, not a pattern. A text may name several shops (`shop:games`); copies at any of them count. With a search area, only shops inside it count. Two warnings keep the term in the search, unlike an ignored word's: a text naming no listed shop says so (`shop:nowhere t:goblin` finds nothing, `shop:nowhere or t:goblin` the goblins), and one naming listed shops only outside the area gives each one's distance. A text naming a shop inside the area gets no warning, though it may name others outside it. `shop:` takes `:` and `=` only, and no pattern, as `lang:`.
 
+**Function tags by slug** (#117; all measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`, ours with an area that holds no shop; tags loaded from Scryfall's Nov 1 Oracle Tags file. More of Scryfall's tag answers are in `docs/research/scryfall-tags.md` §8):
+
+| Search | Scryfall | Ours |
+|---|---|---|
+| `game:paper` | 33,357 | 33,358 |
+| `otag:pseudo-dethrone` (and `function:`, `oracletag:`, `otag=`) | 12 each | 12 each |
+| `otag:blood-artist-ability game:paper` | 38 | 38 |
+| `-otag:blood-artist-ability game:paper` | 33,319 | 33,320 |
+| `otag:brainstorm game:paper`, `otag:synergy-sacrifice-self game:paper` | 16, 13 | 16, 13 |
+| `otag:pseudo-dethrone or otag:brainstorm` | 28 | 28 |
+| `otag:typal-eye` (no taggings, no children) | 0, no warning | 0, no warning |
+| `otag:zzz-no-such-tag`; `t:pest or otag:zzz-no-such-tag` | 0, no warning; 8 | ignored, with a warning; 8 |
+| `otag!=blood-artist-ability`, `otag>…`, `otag<…` | 0, no warning | ignored, with a warning |
+| `otag:/dethrone/` | ignored: "Unknown regular expression keyword “otag”" | ignored |
+| `otag:sacrifice-matters`, `otag:fetchland` | 136, 56 (child tags included) | 0, 20 (direct taggings only, until #119) |
+
+- **What we do (#117):** `otag:`, `function:` and `oracletag:` (`src/db/search/tags.ts`; decision 57) find the cards a function tag with that exact slug tags, through their oracle IDs, so every printing of the card; a tagging of a card we hold no printing of finds nothing. `-otag:` finds every other card. Names, child tags (`otag:sacrifice-matters`) and hidden tags follow in #119–#122. `otag:` takes `:` and `=` only, and no pattern. **Not followed:** a tag name we don't have is ignored with a warning, where Scryfall finds nothing and gives none (decision 57; `docs/agents/search-words.md` step 2), and so are `otag!=`, `otag>` and `otag<`, which Scryfall answers with nothing. A known tag with no taggings finds nothing, with no warning, as on Scryfall.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

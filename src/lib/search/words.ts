@@ -395,7 +395,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   is: { aliases: ["has", "not"], values: isValues, comparisons: [":"] },
   // Tags
   art: { aliases: ["atag", "arttag"], ticket: 46 },
-  function: { aliases: ["otag", "oracletag"], ticket: 46 },
+  // Function tags (#117): Scryfall finds nothing for otag!=, otag> and otag<, and
+  // ignores a pattern ("Unknown regular expression keyword “otag”"; Nov 2, 2026).
+  function: { aliases: ["otag", "oracletag"], built: true, comparisons: EQUALS },
   // Copy words (the fitting copy rule, docs/agents/search-words.md), our own `shop:` and
   // `shopprice` among them (decision 68); the finishes are is: words. Languages (#108):
   // Scryfall's lang: finds nothing with any other comparison (lang!=ja, lang>ja) and

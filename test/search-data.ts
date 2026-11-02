@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { search } from "@/db/search/engine";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
-import { loadPrintings, loadSets } from "./search-fixtures";
+import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDatabase } from "./db";
+import { loadPrintings, loadSets, loadTags, type TestTag } from "./search-fixtures";
 
 // What the search word test files share: their fixture sets and printings, and the
 // ways to search them. A test file calls searchData() once, at its top.
@@ -19,6 +19,8 @@ export function searchData(fixtures: {
   // Scryfall's set lines, when the test file needs its sets.
   sets?: string[];
   printings: string[];
+  // Tags tagging those printings, when the test file needs them.
+  tags?: TestTag[];
   control: string;
 }): void {
   control = fixtures.control;
@@ -35,6 +37,10 @@ export function searchData(fixtures: {
     await resetScryfall(database);
     if (fixtures.sets) await loadSets(database, fixtures.sets);
     await loadPrintings(database, fixtures.printings);
+    if (fixtures.tags) {
+      await resetTags(database);
+      await loadTags(database, fixtures.tags, fixtures.printings);
+    }
   });
 
   afterAll(async () => {

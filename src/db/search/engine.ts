@@ -36,6 +36,7 @@ import { rarityWords } from "./rarity";
 import { setKindWords } from "./set-kinds";
 import { setWords } from "./sets";
 import { shopWords } from "./shops";
+import { tagWords } from "./tags";
 import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
 import { manaValueCondition, statCondition } from "./stats";
@@ -371,6 +372,7 @@ export const WORD_GROUPS: WordGroup[] = [
   languageWords, // Copy words: lang: (#108)
   priceWords, // Copy words: the prices, usd and shopprice (#109)
   shopWords, // Copy words: our own shop: (#110)
+  tagWords, // Function tags: otag: (#117)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

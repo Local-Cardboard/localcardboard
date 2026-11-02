@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import type { Finish } from "@/db/schema";
 import { CURRENCY, PROVIDER } from "@/lib/mtgjson/csv";
 import { processPrintingLine } from "@/lib/scryfall/printings";
-import { setShape } from "@/lib/scryfall/shapes";
+import { setShape, type TagKind } from "@/lib/scryfall/shapes";
 import type { TestDatabase } from "./db";
 import { testShop } from "./fixtures";
 import { fixtureTypeCatalogs, syntheticId } from "./scryfall-fixtures";
@@ -491,4 +491,176 @@ export async function loadPrices(database: TestDatabase, prices: TestMarketPrice
       '2026-11-01'
     FROM (VALUES ${values}) AS line (scryfall_id, finish, price)`,
   );
+}
+
+// A small tag tree for the tag words (#117–#122; decisions 57 and 63), tagging
+// searchLines' printings. Made up, with Scryfall's own slugs, labels and aliases where a
+// later ticket searches one. Each tag is its own entry, so a ticket can add tags or
+// taggings without touching the others'. A tagging is a card's name in searchLines (its
+// oracle ID for a function tag; for an art tag its picture, `#1` for its back face's),
+// or an ID we hold no printing of, as the tag files carry (decision 72).
+export interface TestTag {
+  id: string;
+  kind: TagKind;
+  slug: string;
+  // The slug, as most of Scryfall's labels are, unless given.
+  label?: string;
+  aliases?: string[];
+  // The broader tags of the same kind, by slug; the child tags follow from these.
+  parents?: string[];
+  taggings?: string[];
+}
+
+// An oracle ID no printing in the fixtures has.
+export const UNHELD_ORACLE_ID = "11111111-1111-4111-8111-111111111111";
+
+export const testTags: TestTag[] = [
+  // Function tags. A three-level chain, each level tagged: removal > burn > flashback-burn.
+  { id: syntheticId(9001), kind: "function", slug: "removal", taggings: ["Abrupt Decay"] },
+  {
+    id: syntheticId(9002),
+    kind: "function",
+    slug: "burn",
+    parents: ["removal"],
+    // Lightning Bolt's two printings, and not Emeritus of Conflict // Lightning Bolt, a
+    // card of its own with a face of that name.
+    taggings: ["Lightning Bolt", "Shock", "Fire // Ice", UNHELD_ORACLE_ID],
+  },
+  {
+    id: syntheticId(9003),
+    kind: "function",
+    slug: "flashback-burn",
+    parents: ["burn"],
+    taggings: ["Firebolt"],
+  },
+  // A parent with no taggings of its own, as on Scryfall (Scryfall's IDs).
+  {
+    id: "22aee825-b6ba-4175-8056-5f88fce1205a",
+    kind: "function",
+    slug: "sacrifice-matters",
+    label: "sacrifice matters",
+    aliases: ["synergy-sacrifice", "thank you for your sacrifice"],
+  },
+  {
+    id: "af82f37d-a37d-4363-8c1c-6be4fbe1830f",
+    kind: "function",
+    slug: "synergy-sacrifice-self",
+    parents: ["sacrifice-matters"],
+    taggings: ["Westvale Abbey // Ormendahl, Profane Prince"],
+  },
+  // No taggings and no children.
+  { id: syntheticId(9004), kind: "function", slug: "typal-eye" },
+
+  // Art tags. animal > mammal > squirrel, animal untagged, as on Scryfall.
+  { id: syntheticId(9101), kind: "art", slug: "animal" },
+  {
+    id: syntheticId(9102),
+    kind: "art",
+    slug: "mammal",
+    parents: ["animal"],
+    taggings: ["Ulvenwald Captive // Ulvenwald Abomination#1"],
+  },
+  {
+    id: syntheticId(9103),
+    kind: "art",
+    slug: "squirrel",
+    aliases: ["chipmunk"],
+    parents: ["mammal"],
+    taggings: ["Sprouting Thrinax"],
+  },
+  // A slug a function tag has too.
+  { id: syntheticId(9104), kind: "art", slug: "burn", taggings: ["Boltwing Marauder"] },
+  {
+    id: "c75bcfff-b06a-4a73-92d0-c425f0546696",
+    kind: "art",
+    slug: "doppelganger",
+    label: "doppelgänger",
+    taggings: ["Glint-Eye Nephilim"],
+  },
+  {
+    id: "4b766a07-b141-4cf0-a853-129e9a828d32",
+    kind: "art",
+    slug: "zettai-ryoiki",
+    aliases: ["絶対領域"],
+    taggings: ["Agent Venom"],
+  },
+  // Two tags whose names are the same once hyphens are dropped.
+  { id: syntheticId(9105), kind: "art", slug: "sundial", taggings: ["Aether Vial"] },
+  { id: syntheticId(9106), kind: "art", slug: "sun-dial", taggings: ["Azorius Signet"] },
+  // heartwood on Scryfall until Oct 28, 2026.
+  {
+    id: syntheticId(9107),
+    kind: "art",
+    slug: "heartwood-location",
+    label: "heartwood (location)",
+    taggings: ["Adarkar Wastes"],
+  },
+  // No taggings and no children (Scryfall's ID).
+  { id: "4798a711-5c1a-458d-9211-055207e5d0fe", kind: "art", slug: "zircon" },
+];
+
+// Loads tags and their taggings as the tag import keeps them, each tagging found in
+// `lines`.
+export async function loadTags(
+  database: TestDatabase,
+  tags: TestTag[],
+  lines: string[],
+): Promise<void> {
+  const idOf = (slug: string, kind: TagKind) => {
+    const found = tags.find((tag) => tag.slug === slug && tag.kind === kind);
+    if (!found) throw new Error(`no test ${kind} tag ${slug}`);
+    return found.id;
+  };
+  const tagRows = tags.map((tag) => {
+    const parentIds = (tag.parents ?? []).map((slug) => idOf(slug, tag.kind));
+    const childIds = tags
+      .filter((child) => child.kind === tag.kind && child.parents?.includes(tag.slug))
+      .map((child) => child.id);
+    return sql`(${tag.id}::uuid, ${tag.kind}, ${tag.slug}, ${tag.label ?? tag.slug},
+      ${arrayLiteral(tag.aliases ?? [])}::text[], ${arrayLiteral(parentIds)}::uuid[],
+      ${arrayLiteral(childIds)}::uuid[])`;
+  });
+  await database.rows(
+    sql`INSERT INTO tag (id, kind, slug, label, aliases, parent_ids, child_ids)
+      VALUES ${sql.join(tagRows, sql`, `)}`,
+  );
+  const taggingRows = tags.flatMap((tag) =>
+    (tag.taggings ?? []).map((target) => {
+      const id = taggedId(tag.kind, target, lines);
+      return tag.kind === "function"
+        ? sql`(${tag.id}::uuid, ${id}::uuid, NULL::uuid)`
+        : sql`(${tag.id}::uuid, NULL::uuid, ${id}::uuid)`;
+    }),
+  );
+  await database.rows(
+    sql`INSERT INTO tagging (tag_id, oracle_id, illustration_id)
+      VALUES ${sql.join(taggingRows, sql`, `)}`,
+  );
+}
+
+// A list as a Postgres array literal, for the tag table's array columns.
+function arrayLiteral(list: string[]): string {
+  return `{${list.map((item) => JSON.stringify(item)).join(",")}}`;
+}
+
+// The oracle or illustration ID a test tagging names.
+function taggedId(kind: TagKind, target: string, lines: string[]): string {
+  if (/^[0-9a-f-]{36}$/.test(target)) return target;
+  const [name, face] = target.split("#");
+  const found = lines
+    .map((line) => JSON.parse(line) as TaggedPrinting)
+    .find((printing) => printing.name === name);
+  if (!found) throw new Error(`no fixture printing of ${name}`);
+  const front = found.illustration_id ?? found.card_faces?.[0]?.illustration_id;
+  const picture = face === undefined ? front : found.card_faces?.[Number(face)]?.illustration_id;
+  const id = kind === "function" ? found.oracle_id : picture;
+  if (!id) throw new Error(`no ${kind} tagging target in ${target}`);
+  return id;
+}
+
+interface TaggedPrinting {
+  name: string;
+  oracle_id?: string;
+  illustration_id?: string;
+  card_faces?: { illustration_id?: string }[];
 }
