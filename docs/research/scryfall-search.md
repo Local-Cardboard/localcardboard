@@ -749,13 +749,19 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 | `art:azcanta`, `--unique prints` | 4 printings | 4 printings |
 | `art:pterodon` (4 of 5 taggings weak) | 5 | 5 |
 | `(art:squirrel or art:pterodon)`, `(art:pterodon or otag:brainstorm)` | 191, 21 | 191, 21 |
-| `art:sundial` (`sun-dial` has the same squashed name) | 8 | 7 (direct slug only, until #120) |
+| `art:sundial`, `art:sun-dial` (two tags, one squashed name) | 8 each | 8 each (by name, #120) |
+| `art:chipmunk` (alias of `squirrel`) | 188 | 188 |
+| `art:"kolaghan's clan"` (alias), `art:kolaghanclan` | 46 each | 46 each |
+| `art:doppelgänger`, `art:doppelganger` (label `doppelgänger`) | 103 each | 103 each |
+| `art:絶対領域` (alias of `zettai-ryoiki`) | 226 | 226 |
+| `art:brainstorm` (a slug both kinds use) | 2 | 2 |
+| `art:heartwood` (old slug), `art:pseudo-dethrone` (a function tag) | 0, no warning | ignored, with a warning |
 | `art:zircon` (no taggings, no children) | 0, no warning | 0, no warning |
 | `art:zzz-no-such-tag` | 0, no warning | ignored, with a warning |
 | `art!=squirrel`, `art>squirrel`, `art<squirrel` | 0, no warning | ignored, with a warning |
 | `art:/squirrel/` | ignored: "Unknown regular expression keyword “art”" | ignored |
 
-- **What we do (#118):** `art:`, `atag:` and `arttag:` (`src/db/search/tags.ts`; decision 57) find the printings whose pictures an art tag with that exact slug, or a tag under it, tags: a printing's own illustration ID or any face's (`illustration_ids`, #116), so `art:azcanta` finds Search for Azcanta through its back face, and only the printings with that picture, not the card's others. `-art:squirrel` finds every printing without such a picture, so a card with a squirrel picture on one printing and another picture on the next is found both ways, as on Scryfall (33,214 is more than 33,357 less 188). The tagged printings are found once for the whole search, not printing by printing (over 5 seconds for `art:squirrel` that way; about 1.2 seconds now). Names and squashed names (`art:sun-dial`, `art:chipmunk`) follow in #120. **Not followed**, as for `otag:`: a tag name we don't have, and `art!=`, `art>` and `art<`, are ignored with a warning, where Scryfall finds nothing and gives none. `-art:squirrel`, `art:animal` and `-art:animal` each find one card more than Scryfall, as `game:paper` itself does (33,358 to 33,357); not checked card by card.
+- **What we do (#118):** `art:`, `atag:` and `arttag:` (`src/db/search/tags.ts`; decision 57) find the printings whose pictures an art tag with that exact slug, or a tag under it, tags: a printing's own illustration ID or any face's (`illustration_ids`, #116), so `art:azcanta` finds Search for Azcanta through its back face, and only the printings with that picture, not the card's others. `-art:squirrel` finds every printing without such a picture, so a card with a squirrel picture on one printing and another picture on the next is found both ways, as on Scryfall (33,214 is more than 33,357 less 188). The tagged printings are found once for the whole search, not printing by printing (over 5 seconds for `art:squirrel` that way; about 1.2 seconds now). Tags are found by name as for `otag:` (`namedTags`, #120; see "Tag names"), so `art:chipmunk` and `art:"kolaghan's clan"` work, and `art:sundial` searches both `sundial` and `sun-dial`. **Not followed**, as for `otag:`: a tag name we don't have, and `art!=`, `art>` and `art<`, are ignored with a warning, where Scryfall finds nothing and gives none. `-art:squirrel`, `art:animal` and `-art:animal` each find one card more than Scryfall, as `game:paper` itself does (33,358 to 33,357); not checked card by card.
 
 **Tag names** (#120; all measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`; the art-tag names are in `docs/research/scryfall-tags.md` §8):
 
@@ -769,7 +775,7 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 | `otag:"dethrone effect" or otag:"blood artist ability"` | 52 (2 not in paper, as above) | 50 |
 | `otag:pseudo-dethron` (part of a name) | 0, no warning | ignored, with a warning |
 | `otag:"-"` (no letters) | 0, no warning | ignored, with a warning |
-| `otag:doppelganger`, `otag:絶対領域` (art-tag names); `art:doppelganger`, `art:pseudo-dethrone` | 0, 0; 104, 0 | ignored, with a warning (`art:` follows in #118) |
+| `otag:doppelganger`, `otag:絶対領域` (art-tag names); `art:doppelganger`, `art:pseudo-dethrone` | 0, 0; 104, 0 | ignored, with a warning; 103 (`game:paper`, as Scryfall's; #118), ignored, with a warning |
 
 - **What we do (#120):** a tag is found by its slug, its label or any alias, of its own kind only (`namedTags`, `src/db/search/tags.ts`; decision 57). Both the name and the searched value are lower-cased, split into letters and accents (Unicode NFD) and stripped of everything but letters and digits, letters in any alphabet, so `doppelgänger` and `doppel-ganger` are both `doppelganger` and `絶対領域` stays as it is; the whole name must match, not part of it. The comparison runs in the `pg_c_utf8` collation, so PGlite (C locale) and Postgres (en_US) give the same answers. **Not followed:** a value that names no tag of its kind, or has no letters or digits, is ignored with a warning, as in #117.
 

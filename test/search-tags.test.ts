@@ -226,3 +226,58 @@ describe("art", () => {
     await expectIgnored("art:/squirrel/", "art: takes no pattern");
   });
 });
+
+// Art tag names (#120, searched with art: once #118 built it): as for otag:, a tag is
+// found by its slug, label or alias, squashed (research note scryfall-tags.md §8).
+describe("art tag names", () => {
+  it("finds a tag by an alias with an apostrophe, however it is spelled", async () => {
+    // Scryfall: art:"kolaghan's clan", art:kolaghans-clan, art:kolaghan-s-clan and
+    // art:kolaghanclan find 46 cards each (Nov 1, 2026).
+    for (const text of [
+      `art:"kolaghan's clan"`,
+      "art:kolaghans-clan",
+      "art:kolaghan-s-clan",
+      "art:kolaghanclan",
+      "art:kolaghan-clan",
+    ]) {
+      expect(await names(text), text).toEqual(["Boltwing Marauder"]);
+    }
+  });
+
+  it("finds a tag by its accented label, with or without the accent", async () => {
+    // Scryfall: art:doppelgänger and art:doppelganger find 104 cards each (Nov 1, 2026).
+    for (const text of ["art:doppelganger", "art:doppelgänger", "art:Doppel-Ganger"]) {
+      expect(await names(text), text).toEqual(["Glint-Eye Nephilim"]);
+    }
+  });
+
+  it("finds a tag by an alias in another alphabet", async () => {
+    // Scryfall: art:絶対領域 finds 227 cards, as art:zettai-ryoiki (Nov 1, 2026).
+    expect(await names("art:絶対領域")).toEqual(["Agent Venom"]);
+  });
+
+  it("finds an alias's tag with its child tags", async () => {
+    // Scryfall: art:chipmunk finds 199 cards, as art:squirrel (Nov 1, 2026).
+    expect(await names("art:chipmunk")).toEqual(["Sprouting Thrinax"]);
+  });
+
+  it("finds both tags whose names squash the same", async () => {
+    // Scryfall: art:sundial and art:sun-dial find 8 cards each (Nov 1, 2026).
+    for (const text of ["art:sundial", "art:sun-dial"]) {
+      expect(await names(text), text).toEqual(["Aether Vial", "Azorius Signet"]);
+    }
+  });
+
+  it("finds only the art tag of a name both kinds use", async () => {
+    // Scryfall: otag:brainstorm finds 16 cards, art:brainstorm 2 (Nov 1, 2026).
+    expect(await names("art:burn")).toEqual(["Boltwing Marauder"]);
+    expect(await names("otag:burn")).not.toContain("Boltwing Marauder");
+  });
+
+  it("ignores a function tag's name and an old slug, with a warning", async () => {
+    // Scryfall: art:pseudo-dethrone and art:heartwood find nothing (Nov 1–2, 2026).
+    await expectIgnored("art:charm", 'no art tag is named "charm"');
+    await expectIgnored('art:"modal-1/3"', 'no art tag is named "modal-1/3"');
+    await expectIgnored("art:heartwood", 'no art tag is named "heartwood"');
+  });
+});

@@ -645,7 +645,15 @@ export const testTags: TestTag[] = [
 
   // For art tags (#118): one of a card's two pictures, Lightning Bolt lea's, the first
   // of its printings in searchLines, and not m11's.
-  { id: syntheticId(9301), kind: "art", slug: "lightning-bolt-art", taggings: ["Lightning Bolt"] },
+  { id: syntheticId(9401), kind: "art", slug: "lightning-bolt-art", taggings: ["Lightning Bolt"] },
+  // An alias with an apostrophe, as on Scryfall (made-up ID).
+  {
+    id: syntheticId(9402),
+    kind: "art",
+    slug: "kolaghan-clan",
+    aliases: ["kolaghan's clan"],
+    taggings: ["Boltwing Marauder"],
+  },
 ];
 
 // Loads tags and their taggings as the tag import keeps them, each tagging found in
