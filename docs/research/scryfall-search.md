@@ -757,6 +757,22 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 
 - **What we do (#118):** `art:`, `atag:` and `arttag:` (`src/db/search/tags.ts`; decision 57) find the printings whose pictures an art tag with that exact slug, or a tag under it, tags: a printing's own illustration ID or any face's (`illustration_ids`, #116), so `art:azcanta` finds Search for Azcanta through its back face, and only the printings with that picture, not the card's others. `-art:squirrel` finds every printing without such a picture, so a card with a squirrel picture on one printing and another picture on the next is found both ways, as on Scryfall (33,214 is more than 33,357 less 188). The tagged printings are found once for the whole search, not printing by printing (over 5 seconds for `art:squirrel` that way; about 1.2 seconds now). Names and squashed names (`art:sun-dial`, `art:chipmunk`) follow in #120. **Not followed**, as for `otag:`: a tag name we don't have, and `art!=`, `art>` and `art<`, are ignored with a warning, where Scryfall finds nothing and gives none. `-art:squirrel`, `art:animal` and `-art:animal` each find one card more than Scryfall, as `game:paper` itself does (33,358 to 33,357); not checked card by card.
 
+**Tag names** (#120; all measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`; the art-tag names are in `docs/research/scryfall-tags.md` §8):
+
+| Search | Scryfall | Ours |
+|---|---|---|
+| `otag:"dethrone effect"` (alias), `otag:Pseudo_Dethrone`, `otag:pseudodethrone`, `otag:"pseudo dethrone"` | 12 each | 12 each |
+| `otag:"Blood Artist Ability"` (label), `otag:bloodartistability` | 40 each (38 with `game:paper`, as above) | 38 each |
+| `otag:"modal-1/3"` (alias of `charm`), `otag:modal13`, `otag:charm` | 115 each | 114 each (child tags included, #119; Scryfall leaves `game:paper` off) |
+| `otag:SacrificeMatters`, `otag:"sacrifice matters"`, `otag:"thank you for your sacrifice"` | 136 each (129 with `game:paper`, see "Child tags") | 129 each (child tags included, #119) |
+| `-otag:"dethrone effect" game:paper` | 33,345 | 33,346 |
+| `otag:"dethrone effect" or otag:"blood artist ability"` | 52 (2 not in paper, as above) | 50 |
+| `otag:pseudo-dethron` (part of a name) | 0, no warning | ignored, with a warning |
+| `otag:"-"` (no letters) | 0, no warning | ignored, with a warning |
+| `otag:doppelganger`, `otag:絶対領域` (art-tag names); `art:doppelganger`, `art:pseudo-dethrone` | 0, 0; 104, 0 | ignored, with a warning (`art:` follows in #118) |
+
+- **What we do (#120):** a tag is found by its slug, its label or any alias, of its own kind only (`namedTags`, `src/db/search/tags.ts`; decision 57). Both the name and the searched value are lower-cased, split into letters and accents (Unicode NFD) and stripped of everything but letters and digits, letters in any alphabet, so `doppelgänger` and `doppel-ganger` are both `doppelganger` and `絶対領域` stays as it is; the whole name must match, not part of it. The comparison runs in the `pg_c_utf8` collation, so PGlite (C locale) and Postgres (en_US) give the same answers. **Not followed:** a value that names no tag of its kind, or has no letters or digits, is ignored with a warning, as in #117.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

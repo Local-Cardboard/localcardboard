@@ -53,9 +53,22 @@ function searchedTags(kind: TagKind, term: Term): SQL {
     SELECT id FROM searched_tag`;
 }
 
-// The IDs of the tags of `kind` the term's value names: the one with that slug.
+// The IDs of the tags of `kind` the term's value names (#120): those with a slug, label
+// or alias the same as the value once both are squashed, as Scryfall matches tag names
+// (research note scryfall-tags.md §8).
 function namedTags(kind: TagKind, term: Term): SQL {
-  return sql`SELECT ${tag.id} FROM ${tag} WHERE ${tag.kind} = ${kind} AND ${tag.slug} = ${term.value}`;
+  return sql`SELECT ${tag.id} FROM ${tag}
+    WHERE ${tag.kind} = ${kind}
+      AND ${squashed(sql`${term.value}::text`)} IN (
+        SELECT ${squashed(sql`name`)} FROM unnest(ARRAY[${tag.slug}, ${tag.label}] || ${tag.aliases}) AS name)`;
+}
+
+// A name lower-cased, its accents dropped and everything but letters and digits removed,
+// letters in any alphabet: "Doppelgänger" and "doppel-ganger" are both "doppelganger",
+// and 絶対領域 stays as it is. pg_c_utf8 gives every database Unicode's letters and case,
+// whatever its locale (PGlite's is C), and NFD splits each accent off its letter.
+function squashed(name: SQL): SQL {
+  return sql`regexp_replace(lower(normalize(${name} COLLATE pg_c_utf8, NFD)), '[^[:alnum:]]', '', 'g')`;
 }
 
 // A tag name we don't have is ignored with a warning, where Scryfall finds nothing and
