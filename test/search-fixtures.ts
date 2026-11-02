@@ -632,14 +632,6 @@ export const testTags: TestTag[] = [
   // Two tags whose names are the same once hyphens are dropped.
   { id: syntheticId(9105), kind: "art", slug: "sundial", taggings: ["Aether Vial"] },
   { id: syntheticId(9106), kind: "art", slug: "sun-dial", taggings: ["Azorius Signet"] },
-  // heartwood on Scryfall until Oct 28, 2026.
-  {
-    id: syntheticId(9107),
-    kind: "art",
-    slug: "heartwood-location",
-    label: "heartwood (location)",
-    taggings: ["Adarkar Wastes"],
-  },
   // No taggings and no children (Scryfall's ID).
   { id: "4798a711-5c1a-458d-9211-055207e5d0fe", kind: "art", slug: "zircon" },
 
@@ -701,7 +693,7 @@ function arrayLiteral(list: string[]): string {
 }
 
 // The oracle or illustration ID a test tagging names.
-function taggedId(kind: TagKind, target: string, lines: string[]): string {
+export function taggedId(kind: TagKind, target: string, lines: string[]): string {
   if (/^[0-9a-f-]{36}$/.test(target)) return target;
   const [name, face] = target.split("#");
   const found = lines

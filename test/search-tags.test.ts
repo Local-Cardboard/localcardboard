@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { everyPrinting, expectIgnored, find, names, searchData } from "./search-data";
-import { searchLines, testTags } from "./search-fixtures";
+import { createScryfallClient } from "@/lib/scryfall/client";
+import { importTagFile } from "@/lib/scryfall/tag-import";
+import { resetTags, testStager } from "./db";
+import { database, everyPrinting, expectIgnored, find, names, searchData } from "./search-data";
+import { searchLines, taggedId, testTags } from "./search-fixtures";
+import { syntheticId } from "./scryfall-fixtures";
+import { fakeScryfallTags } from "./tag-fixtures";
 
 // Function tags (#117; decisions 57 and 63), as Scryfall matches them (research notes
 // scryfall-tags.md §8 and scryfall-search.md §2): a tag found by its slug finds the
@@ -274,10 +279,51 @@ describe("art tag names", () => {
     expect(await names("otag:burn")).not.toContain("Boltwing Marauder");
   });
 
-  it("ignores a function tag's name and an old slug, with a warning", async () => {
-    // Scryfall: art:pseudo-dethrone and art:heartwood find nothing (Nov 1–2, 2026).
+  it("ignores a function tag's name, with a warning", async () => {
+    // Scryfall: art:pseudo-dethrone finds nothing (Nov 2, 2026).
     await expectIgnored("art:charm", 'no art tag is named "charm"');
     await expectIgnored('art:"modal-1/3"', 'no art tag is named "modal-1/3"');
+  });
+
+  it("forgets a tag's old slug once the tag import renames it", async () => {
+    // Scryfall: art:heartwood finds nothing since its tag became heartwood-location on
+    // Oct 28, 2026 (Nov 1, 2026). The art tag file loaded through the tag import, then
+    // a day later with the tag renamed, its ID kept.
+    await resetTags(database);
+    const heartwood = (slug: string, label: string) =>
+      JSON.stringify({
+        object: "tag",
+        id: syntheticId(9107),
+        label,
+        slug,
+        type: "illustration",
+        description: null,
+        parent_ids: [],
+        child_ids: [],
+        aliases: [],
+        taggings: [{ illustration_id: taggedId("art", "Adarkar Wastes", searchLines) }],
+      });
+    const fake = fakeScryfallTags({ art_tags: [heartwood("heartwood", "heartwood")] });
+    const load = async () => {
+      const result = await importTagFile({
+        kind: "art",
+        db: database.db,
+        client: createScryfallClient({
+          fetch: fake.fetch,
+          sleep: async () => {},
+          minApiIntervalMs: 0,
+        }),
+        stageRows: testStager(database),
+      });
+      expect(result.status).toBe("succeeded");
+    };
+    await load();
+    expect(await names("art:heartwood")).toEqual(["Adarkar Wastes"]);
+
+    fake.state.art_tags = [heartwood("heartwood-location", "heartwood (location)")];
+    fake.state.updatedAt = "2026-10-29T21:00:39.000+00:00";
+    await load();
+    expect(await names("art:heartwood-location")).toEqual(["Adarkar Wastes"]);
     await expectIgnored("art:heartwood", 'no art tag is named "heartwood"');
   });
 });
