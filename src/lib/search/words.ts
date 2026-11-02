@@ -589,13 +589,18 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
 
 // Every built value from a word's list, as a search of its own (`is:default`,
 // `f:commander`), for `npm run search -- --every-word`, which times each one alone on
-// the full card database. Options such as include: aren't searches on their own.
+// the full card database. An option isn't a search on its own, so each option value
+// goes on the broadest search, with every printing and every shop's stock in play:
+// `unique:art` timed out there while a narrow search stayed fast (#139).
 export function everyBuiltListedValue(): string[] {
-  return Object.entries(searchWords).flatMap(([word, spec]) =>
-    spec.kind === "option"
-      ? []
-      : Object.entries(spec.values ?? {})
-          .filter(([, value]) => value.built && !value.noData)
-          .map(([value]) => `${word}:${value}`),
+  const searches = Object.entries(searchWords).flatMap(([word, spec]) =>
+    Object.entries(spec.values ?? {})
+      .filter(([, value]) => value.built && !value.noData)
+      .map(([value]) =>
+        spec.kind === "option" ? `${BROADEST} ${word}:${value}` : `${word}:${value}`,
+      ),
   );
+  return [...new Set(searches)];
 }
+
+const BROADEST = "game:paper include:unstocked";

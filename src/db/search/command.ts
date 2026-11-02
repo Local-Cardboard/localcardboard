@@ -16,13 +16,14 @@
 // each: its time, its count or refusal, how many terms it ignored, and how many match
 // nothing. Pass several searches to one --each call instead of looping over the
 // command. --every-word runs every built value of a listed word alone (is:default,
-// f:commander, …: about 240 searches, a minute and a half) on the full card database,
-// and marks each that is refused for taking too long or comes near the 5-second limit;
-// run it when a change touches what every search runs (the engine, extras, stock). A
-// refused search, or with --every-word a slow one, exits with 1. --hide, once for each
-// tag ID, hides those tags instead of data/hidden-tags.json's, to try a tag hidden
-// before listing it there (decision 63). The development database has stock only
-// after `npm run dev-stock`.
+// f:commander, …), and each built option value on `game:paper include:unstocked`
+// (unique:art, order:cmc, …): about 280 searches, two and a half minutes, on the full
+// card database, and marks each that is refused for taking too long or comes near the
+// 5-second limit; run it when a change touches what every search runs (the engine,
+// extras, stock, display options). A refused search, or with --every-word a slow one,
+// exits with 1. --hide, once for each tag ID, hides those tags instead of
+// data/hidden-tags.json's, to try a tag hidden before listing it there (decision 63).
+// The development database has stock only after `npm run dev-stock`.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import type { Area } from "@/db/geography";

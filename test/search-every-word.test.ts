@@ -9,10 +9,21 @@ describe("everyBuiltListedValue", () => {
     expect(new Set(searches).size).toBe(searches.length);
   });
 
-  it("leaves out unbuilt values, values our data can't answer, and options", () => {
+  it("leaves out unbuilt values and values our data can't answer", () => {
     // is:commander waits on #44.
     expect(searches).not.toContain("is:commander");
     expect(searches).not.toContain("is:resource");
-    expect(searches.filter((search) => search.startsWith("include:"))).toEqual([]);
+    expect(searches.some((search) => search.endsWith("cheapest:eur"))).toBe(false);
+  });
+
+  it("puts each built option value on the broadest search, as options aren't searches alone", () => {
+    expect(searches).toEqual(
+      expect.arrayContaining([
+        "game:paper include:unstocked unique:art",
+        "game:paper include:unstocked order:released",
+        "game:paper include:unstocked include:extras",
+      ]),
+    );
+    expect(searches.filter((search) => search.startsWith("unique:"))).toEqual([]);
   });
 });
