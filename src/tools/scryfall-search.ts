@@ -9,6 +9,9 @@
 //   npm run scryfall:search -- --unique prints 't:pest' count printings (or art)
 //   npm run scryfall:search -- --extras 't:pest'        include extras, as include:extras does
 //   npm run scryfall:search -- 't:pest' '-t:creature'  a query may start with a minus
+//   npm run scryfall:search -- --all-games 't:pest'     digital cards too
+// Each query searches paper cards only (game:paper added), as our database holds only
+// paper printings, unless it names game: itself or --all-games is given.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -27,6 +30,7 @@ const { values, positionals } = parseArgs({
     names: { type: "string", default: "5" },
     unique: { type: "string" },
     extras: { type: "boolean", default: false },
+    "all-games": { type: "boolean", default: false },
   },
 });
 
@@ -37,7 +41,10 @@ if (unique !== undefined && unique !== "cards" && unique !== "art" && unique !==
 const shown = Number(values.names);
 if (positionals.length === 0) throw new Error("give at least one query");
 
-for (const query of positionals.map((positional) => positional.trim())) {
+const inPaper = (query: string) =>
+  values["all-games"] || /(^|[\s(-])game[:=]/i.test(query) ? query : `(${query}) game:paper`;
+
+for (const query of positionals.map((positional) => inPaper(positional.trim()))) {
   await waitForTurn(stamp, GAP_BETWEEN_RUNS_MS);
   const answer = await searchScryfall(query, { unique, includeExtras: values.extras });
   console.log(`${query}\n  ${answer.total} ${answer.total === 1 ? "card" : "cards"}`);
