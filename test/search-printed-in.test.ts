@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { database, expectIgnored, find, names, printings, searchData } from "./search-data";
 import {
+  fixturePrinting,
+  HAG,
   historyId,
   historyLines,
   historySetLines,
+  LANDING,
   loadPrintings,
   loadSets,
   markMissing,
   planechaseLines,
   planechaseSetLines,
+  SHIVAN,
+  WHITEOUT,
 } from "./search-fixtures";
 
 // in: (#124), the cards that ever had a printing in a set, set type, game or rarity,
@@ -18,12 +23,8 @@ import {
 // Landing in xln (on Arena) and pxtc (a promo set); Whiteout in ice (uncommon) and mb2
 // (a masters set, common); Brine Hag in leg alone (uncommon, paper only).
 
-searchData({ sets: historySetLines, printings: historyLines, control: "Brine Hag" });
+searchData({ sets: historySetLines, printings: historyLines, control: HAG });
 
-const SHIVAN = "Shivan Dragon";
-const LANDING = "Legion's Landing // Adanto, the First Fort";
-const WHITEOUT = "Whiteout";
-const HAG = "Brine Hag";
 const EVERY_LANGUAGE = "it needs Scryfall's card file in every language, which we don't load";
 
 describe("in: with a set", () => {
@@ -113,11 +114,11 @@ describe("in: with a rarity", () => {
     // (mgb), box sets too, are found (Nov 2, 2026).
     const kept = ["ced 175", "cei 175", "drb 13", "slc 1993", "sld 2759", "sld 7180"];
     const shivanRares = historyLines
-      .map((line) => JSON.parse(line) as { name: string; set: string; collector_number: string })
+      .map(fixturePrinting)
       .filter((printing) => printing.name === SHIVAN && printing.set !== "fdn")
       .filter((printing) => !kept.includes(`${printing.set} ${printing.collector_number}`));
     await markMissing(database, [
-      ...shivanRares.map((printing) => historyId(printing.set, printing.collector_number)),
+      ...shivanRares.map((printing) => printing.id),
       historyId("xln", "22"),
     ]);
     expect(await names("in:rare")).toEqual([SHIVAN]);

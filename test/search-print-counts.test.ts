@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { database, expectIgnored, names, searchData } from "./search-data";
-import { historyId, historyLines, markMissing } from "./search-fixtures";
+import {
+  HAG,
+  historyId,
+  historyLines,
+  LANDING,
+  markMissing,
+  SHIVAN,
+  WHITEOUT,
+} from "./search-fixtures";
 
 // The print-count words, prints, sets, paperprints, papersets and illustrations (#123),
 // as Scryfall counts a card's printings (research note §2, "Print counts"). Each count
@@ -8,12 +16,7 @@ import { historyId, historyLines, markMissing } from "./search-fixtures";
 // printings in 11 sets, one a variation, with 6 artworks; Legion's Landing 2 printings
 // sharing a front face's art; Whiteout 2, one with no art; Brine Hag 1.
 
-searchData({ printings: historyLines, control: "Brine Hag" });
-
-const SHIVAN = "Shivan Dragon";
-const LANDING = "Legion's Landing // Adanto, the First Fort";
-const WHITEOUT = "Whiteout";
-const HAG = "Brine Hag";
+searchData({ printings: historyLines, control: HAG });
 
 describe("prints and paperprints", () => {
   it("count a card's printings, whatever else the search matches", async () => {

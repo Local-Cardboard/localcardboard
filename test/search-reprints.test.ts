@@ -1,27 +1,29 @@
 import { describe, expect, it } from "vitest";
 import { database, everyPrinting, names, searchData } from "./search-data";
-import { firstPrintLines, historyId, historyLines, markMissing } from "./search-fixtures";
+import {
+  firstPrintLines,
+  HAG,
+  historyId,
+  historyLines,
+  LANDING,
+  markMissing,
+  SHIVAN,
+  shown,
+  WHITEOUT,
+} from "./search-fixtures";
 
 // is:reprint, is:firstprint, is:unique and is:paperart (#125), as Scryfall answers them
 // (research note §2, "Reprints and first prints"). The fixtures are the history test
 // card's (historyLines) and firstPrintLines; has:x is is:x, and not:x is -is:x.
 
 const lines = [...historyLines, ...firstPrintLines];
-searchData({ printings: lines, control: "Brine Hag" });
+searchData({ printings: lines, control: HAG });
 
-const SHIVAN = "Shivan Dragon";
-const LANDING = "Legion's Landing // Adanto, the First Fort";
-const WHITEOUT = "Whiteout";
-const HAG = "Brine Hag";
 const AANG = "Aang, Airbending Master";
 const OVERLORD = "Abhorrent Overlord";
 const TROPHY = "Trophy Mage";
 const EVERY_CARD = [AANG, OVERLORD, HAG, LANDING, SHIVAN, TROPHY, WHITEOUT];
 
-const shown = (line: string) => {
-  const printing = JSON.parse(line) as { name: string; set: string; collector_number: string };
-  return `${printing.name} ${printing.set} ${printing.collector_number}`;
-};
 const EVERY_PRINTING = lines.map(shown).sort();
 
 // The printings Scryfall marks new in their set (`reprint` false).

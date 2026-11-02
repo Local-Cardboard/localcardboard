@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { everyPrinting, expectIgnored, find, names, others, searchData } from "./search-data";
-import { firstPrintLines, historyLines, newPrintingLines } from "./search-fixtures";
+import {
+  firstPrintLines,
+  HAG,
+  historyLines,
+  LANDING,
+  newPrintingLines,
+  SHIVAN,
+  shown,
+  WHITEOUT,
+} from "./search-fixtures";
 
 // The new: words (#126): the printings that were a card's first at a rarity, with an
 // artwork, by an artist, with a flavour text or in a frame, as Scryfall answers them
@@ -10,19 +19,11 @@ import { firstPrintLines, historyLines, newPrintingLines } from "./search-fixtur
 
 searchData({
   printings: [...historyLines, ...firstPrintLines, ...newPrintingLines],
-  control: "Brine Hag",
+  control: HAG,
 });
 
-const SHIVAN = "Shivan Dragon";
-const LANDING = "Legion's Landing // Adanto, the First Fort";
-const WHITEOUT = "Whiteout";
-const HAG = "Brine Hag";
 const SHELOB = "Shelob, Child of Ungoliant";
 
-const shown = (line: string) => {
-  const printing = JSON.parse(line) as { name: string; set: string; collector_number: string };
-  return `${printing.name} ${printing.set} ${printing.collector_number}`;
-};
 const EVERY_PRINTING = historyLines.map(shown).sort();
 
 // The history fixture printings the search finds, as "name set number", sorted.

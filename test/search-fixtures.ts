@@ -734,10 +734,33 @@ interface TaggedPrinting {
 // and Brine Hag, printed once (leg 49).
 export const historyLines: string[] = jsonLines("test/fixtures/search/history.jsonl");
 
+// The history cards' names, as search shows them.
+export const SHIVAN = "Shivan Dragon";
+export const LANDING = "Legion's Landing // Adanto, the First Fort";
+export const WHITEOUT = "Whiteout";
+export const HAG = "Brine Hag";
+
+// What the history tests read of a fixture line.
+interface FixturePrinting {
+  id: string;
+  name: string;
+  set: string;
+  collector_number: string;
+}
+
+export const fixturePrinting = (line: string) => JSON.parse(line) as FixturePrinting;
+
+// A fixture line's printing as "name set number", as everyPrinting (search-data.ts)
+// gives it.
+export function shown(line: string): string {
+  const printing = fixturePrinting(line);
+  return `${printing.name} ${printing.set} ${printing.collector_number}`;
+}
+
 // The Scryfall ID of the history fixture printing in `set` at collector number `number`.
 export function historyId(set: string, number: string): string {
   const found = historyLines
-    .map((line) => JSON.parse(line) as { id: string; set: string; collector_number: string })
+    .map(fixturePrinting)
     .find((printing) => printing.set === set && printing.collector_number === number);
   if (!found) throw new Error(`no history fixture printing ${set} ${number}`);
   return found.id;
