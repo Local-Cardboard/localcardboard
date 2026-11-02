@@ -4,6 +4,7 @@ import { cardPrinting } from "@/db/schema";
 import { countedShops } from "@/db/shops";
 import { stockSummary } from "@/db/stock";
 import { card, searchable } from "./card-printings";
+import { representativeColumns } from "./representative";
 
 // The fitting copy rule (decisions 65, 68 and 74; spec #35, "The fitting copy rule").
 // The whole search is tested against each pair of a printing and one of its copies:
@@ -39,10 +40,11 @@ const printingColumns = sql`${cardPrinting.scryfallId} AS scryfall_id,
   ${cardPrinting.oracleId} AS oracle_id, ${cardPrinting.name} AS name,
   ${cardPrinting.foldedName} AS folded_name, ${cardPrinting.setCode} AS set_code,
   ${cardPrinting.collectorNumber} AS collector_number,
-  ${cardPrinting.releasedAt} AS released_at, ${card} AS card`;
+  ${cardPrinting.releasedAt} AS released_at, ${card} AS card, ${representativeColumns}`;
 
 // The statement's first two parts:
-// - `matching`: the printings that stand for a card, one row each with its `card`: those
+// - `matching`: the printings that can stand for a card, one row each with its `card` and
+//   what the representative printing's pick reads (representative.ts): those
 //   in a passing pair, and those the search matches on their own, which is all a card
 //   with no fitting copy has;
 // - `fitting`: one row per passing pair, with its card, printing, counted shop (id,

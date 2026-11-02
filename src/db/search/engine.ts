@@ -38,6 +38,7 @@ import { printedInWords } from "./printed-in";
 import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { reprintWords } from "./reprints";
+import { representativeOrder } from "./representative";
 import { setKindWords } from "./set-kinds";
 import { setWords } from "./sets";
 import { shopWords } from "./shops";
@@ -62,8 +63,9 @@ import { NEEDS_A_COPY, type CopyCondition, type SearchContext, type WordGroup } 
 // the search area when there is one (decision 74), and leaves out extras unless the
 // search names them or says include:extras (decision 59, extras.ts). A copy word (a
 // finish, a language, a price or a shop) must fit one copy at such a shop, with the
-// rest of the search (the fitting copy rule, copies.ts). Still to come: decision 69's
-// representative printing (#48).
+// rest of the search (the fitting copy rule, copies.ts). Each card is shown by one of
+// its matching printings, picked by decision 69's rules (representative.ts); still to
+// come: picking among those with a fitting copy (#134), and prefer: (#136).
 
 export interface SearchRequest {
   text: string;
@@ -82,7 +84,9 @@ export interface SearchCard {
   // Null only for a reversible card whose sides are different cards (decision 47).
   oracleId: string | null;
   name: string;
-  // The representative printing: the newest released one, until #48 brings decision 69's.
+  // The representative printing (decision 69, representative.ts): of the card's matching
+  // printings, the newest released is:default one, else the newest released; English
+  // first; an unreleased preview only when nothing else matches.
   printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
   // False only for a card shown by include:unstocked.
   inStock: boolean;
@@ -497,11 +501,11 @@ async function findCards(
       sql`
         WITH ${matchingAndFitting(fitting)},
         ${cardShops()},
-        -- One printing per card: the newest released, else the newest preview.
+        -- One printing per card: its representative printing (representative.ts).
         cards AS (
           SELECT DISTINCT ON (card) *, ${inStock(sql`matching.card`)} AS in_stock
           FROM matching
-          ORDER BY card, released_at > current_date, released_at DESC, set_code, collector_number
+          ORDER BY card, ${representativeOrder}
         ),
         kept AS (
           SELECT * FROM cards WHERE in_stock OR ${includeUnstocked}
