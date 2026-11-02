@@ -4,7 +4,7 @@ For a helper that builds one ticket in its own worktree during `/implement-spec`
 
 ## Start
 
-1. Read the ticket and its comments: `gh issue view <n> --comments`. A comment can change what the ticket asks for. Then read CLAUDE.md and `CLAUDE.local.md` in the main folder (`/home/lcb-claude/localcardboard`); worktrees don't have the second, and both bind you.
+1. Read the ticket and its comments: `gh issue view <n> --json title,body,comments` (`--comments` alone prints nothing for a ticket with none). A comment can change what the ticket asks for. Then read CLAUDE.md and `CLAUDE.local.md` in the main folder (`/home/lcb-claude/localcardboard`); worktrees don't have the second, and both bind you.
 2. Your worktree may start on old `main`. Run `git merge-base --is-ancestor <integration branch> HEAD`. If it exits non-zero, run `git reset --hard <integration branch>`. Then make your own branch.
 
 ## Commands in a worktree
@@ -19,9 +19,9 @@ For several database lookups, put the SQL in one file and run `psql -d localcard
 ## Build
 
 - Call the Skill tool with `mattpocock-skills:tdd`. A search word follows `docs/agents/search-words.md` step by step.
-- **Databases:** run tests against a throwaway database named for your worktree (`createdb`, then `dropdb` when done) with `PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///<that db>`, and once on PGlite (no `DATABASE_URL`). `localcardboard` is read-only for you (`npm run search`, psql lookups); never point tests at it.
+- **Databases:** run tests against a throwaway database named for your worktree (`createdb`, then `dropdb` when done) with `PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///<that db>`, and on PGlite (no `DATABASE_URL`) only your ticket's test files (`npm test -- test/<file>`): a full PGlite run takes about 12 GB of memory, so two at once can run the server out, and the orchestrator runs it once builders are idle. `localcardboard` is read-only for you (`npm run search`, psql lookups); never point tests at it.
 - **Side by side:** another builder works on a different part at the same time. Keep each addition (group file, `WORD_GROUPS` line, `words.ts` entries, fixtures, research-note block) in its own block, so merges keep both sides.
-- **Checks:** `npm run lint`, `npm run typecheck` and `npm test` pass. A test that times out or passes only on a rerun gets fixed (a per-test timeout, say) or reported plainly.
+- **Checks:** `npm run lint`, `npm run typecheck` and `npm test` pass. A search marked SLOW or refused by `npm run search -- --every-word` is rerun alone, with no tests running, before anything is built because of it (tests running alongside pushed `f:legacy` from 1.5 s to 3.0 s, Nov 2); report both runs. A test that times out or passes only on a rerun gets fixed (a per-test timeout, say) or reported plainly.
 
 ## Finish
 
