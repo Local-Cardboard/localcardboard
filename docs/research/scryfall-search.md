@@ -722,6 +722,22 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 
 - **What we do (#117):** `otag:`, `function:` and `oracletag:` (`src/db/search/tags.ts`; decision 57) find the cards a function tag with that exact slug tags, through their oracle IDs, so every printing of the card; a tagging of a card we hold no printing of finds nothing. `-otag:` finds every other card. Names, child tags (`otag:sacrifice-matters`) and hidden tags follow in #119–#122. `otag:` takes `:` and `=` only, and no pattern. **Not followed:** a tag name we don't have is ignored with a warning, where Scryfall finds nothing and gives none (decision 57; `docs/agents/search-words.md` step 2), and so are `otag!=`, `otag>` and `otag<`, which Scryfall answers with nothing. A known tag with no taggings finds nothing, with no warning, as on Scryfall.
 
+**Tag names** (#120; all measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`; the art-tag names are in `docs/research/scryfall-tags.md` §8):
+
+| Search | Scryfall | Ours |
+|---|---|---|
+| `otag:"dethrone effect"` (alias), `otag:Pseudo_Dethrone`, `otag:pseudodethrone`, `otag:"pseudo dethrone"` | 12 each | 12 each |
+| `otag:"Blood Artist Ability"` (label), `otag:bloodartistability` | 40 each (38 with `game:paper`, as above) | 38 each |
+| `otag:"modal-1/3"` (alias of `charm`), `otag:modal13`, `otag:charm` | 115 each | 51 each (direct taggings only, until #119) |
+| `otag:SacrificeMatters`, `otag:"sacrifice matters"`, `otag:"thank you for your sacrifice"` | 136 each | 0, no warning (no direct taggings, until #119) |
+| `-otag:"dethrone effect" game:paper` | 33,345 | 33,346 |
+| `otag:"dethrone effect" or otag:"blood artist ability"` | 52 (2 not in paper, as above) | 50 |
+| `otag:pseudo-dethron` (part of a name) | 0, no warning | ignored, with a warning |
+| `otag:"-"` (no letters) | 0, no warning | ignored, with a warning |
+| `otag:doppelganger`, `otag:絶対領域` (art-tag names); `art:doppelganger`, `art:pseudo-dethrone` | 0, 0; 104, 0 | ignored, with a warning (`art:` follows in #118) |
+
+- **What we do (#120):** a tag is found by its slug, its label or any alias, of its own kind only (`namedTags`, `src/db/search/tags.ts`; decision 57). Both the name and the searched value are lower-cased, split into letters and accents (Unicode NFD) and stripped of everything but letters and digits, letters in any alphabet, so `doppelgänger` and `doppel-ganger` are both `doppelganger` and `絶対領域` stays as it is; the whole name must match, not part of it. The comparison runs in the `pg_c_utf8` collation, so PGlite (C locale) and Postgres (en_US) give the same answers. **Not followed:** a value that names no tag of its kind, or has no letters or digits, is ignored with a warning, as in #117.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

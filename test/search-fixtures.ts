@@ -550,6 +550,23 @@ export const testTags: TestTag[] = [
   },
   // No taggings and no children.
   { id: syntheticId(9004), kind: "function", slug: "typal-eye" },
+  // Tag names (#120): Scryfall's charm, with its alias modal-1/3, and a made-up tag with
+  // an accented label and a non-Latin alias, which no function tag on Scryfall has.
+  {
+    id: "661d86a1-780b-49a1-8f2b-bb1222f61bba",
+    kind: "function",
+    slug: "charm",
+    aliases: ["modal-1/3"],
+    taggings: ["Fire // Ice"],
+  },
+  {
+    id: syntheticId(9201),
+    kind: "function",
+    slug: "ninjutsu-matters",
+    label: "ninjútsu matters",
+    aliases: ["忍術"],
+    taggings: ["Agents of HYDRA"],
+  },
 
   // Art tags. animal > mammal > squirrel, animal untagged, as on Scryfall.
   { id: syntheticId(9101), kind: "art", slug: "animal" },

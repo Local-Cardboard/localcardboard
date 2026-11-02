@@ -61,3 +61,54 @@ describe("otag", () => {
     await expectIgnored("otag:/burn/", "function: takes no pattern");
   });
 });
+
+// Tag names (#120): a tag is found by its slug, label or any alias, compared after
+// lower-casing, dropping accents and removing everything but letters and digits.
+describe("tag names", () => {
+  it("finds a tag by its slug, label or alias, without capitals, accents or punctuation", async () => {
+    // Scryfall: otag:"modal-1/3", otag:modal13 and otag:charm find 115 cards each;
+    // otag:"dethrone effect", otag:Pseudo_Dethrone and otag:pseudodethrone 12 each
+    // (Nov 2, 2026).
+    for (const text of ["otag:charm", 'otag:"modal-1/3"', "otag:modal13", "otag:CHARM"]) {
+      expect(await names(text), text).toEqual(["Fire // Ice"]);
+    }
+    for (const text of [
+      "otag:ninjutsu-matters",
+      'otag:"ninjútsu matters"',
+      "otag:NinjutsuMatters",
+      "otag:ninjutsu_matters",
+      "otag:忍術",
+    ]) {
+      expect(await names(text), text).toEqual(["Agents of HYDRA"]);
+    }
+  });
+
+  it("finds a tag by its label or alias even with no taggings of its own", async () => {
+    // Scryfall: otag:SacrificeMatters, otag:"sacrifice matters" and otag:"thank you for
+    // your sacrifice" find 136 cards each (Nov 2, 2026), all through its child tags.
+    for (const text of [
+      'otag:"sacrifice matters"',
+      "otag:SacrificeMatters",
+      'otag:"thank you for your sacrifice"',
+      "otag:synergy_sacrifice",
+    ]) {
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+  });
+
+  it("matches the whole name, not part of it", async () => {
+    // Scryfall: otag:pseudo-dethron finds nothing (Nov 2, 2026).
+    await expectIgnored("otag:charms", 'no function tag is named "charms"');
+    await expectIgnored("otag:modal", 'no function tag is named "modal"');
+    await expectIgnored('otag:"-"', 'no function tag is named "-"');
+  });
+
+  it("finds no art tag by its name", async () => {
+    // Scryfall: otag:doppelganger and otag:絶対領域 find nothing, art:doppelganger 104
+    // cards (Nov 2, 2026).
+    await expectIgnored("otag:doppelganger", 'no function tag is named "doppelganger"');
+    await expectIgnored("otag:doppelgänger", 'no function tag is named "doppelgänger"');
+    await expectIgnored("otag:絶対領域", 'no function tag is named "絶対領域"');
+    await expectIgnored("otag:chipmunk", 'no function tag is named "chipmunk"');
+  });
+});
