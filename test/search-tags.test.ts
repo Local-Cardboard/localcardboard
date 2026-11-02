@@ -10,9 +10,15 @@ searchData({ printings: searchLines, tags: testTags, control: "Wasteland" });
 
 describe("otag", () => {
   it("finds the cards a function tag tags, on every printing", async () => {
-    expect(await names("otag:burn")).toEqual(["Fire // Ice", "Lightning Bolt", "Shock"]);
+    expect(await names("otag:burn")).toEqual([
+      "Firebolt",
+      "Fire // Ice",
+      "Lightning Bolt",
+      "Shock",
+    ]);
     expect(await everyPrinting("otag:burn")).toEqual([
       "Fire // Ice dmr 215",
+      "Firebolt mh1 122",
       "Lightning Bolt lea 161",
       "Lightning Bolt m11 149",
       "Shock m21 159",
@@ -23,14 +29,18 @@ describe("otag", () => {
     // Scryfall: otag:, function:, oracletag: and otag= each find 12 cards for
     // pseudo-dethrone (Nov 2, 2026).
     for (const text of ["function:burn", "oracletag:burn", "otag=burn", "OTAG:burn"]) {
-      expect(await names(text), text).toEqual(["Fire // Ice", "Lightning Bolt", "Shock"]);
+      expect(await names(text), text).toEqual([
+        "Firebolt",
+        "Fire // Ice",
+        "Lightning Bolt",
+        "Shock",
+      ]);
     }
   });
 
   it("finds only the tags it names, not the art tag of that slug", async () => {
-    // Abrupt Decay is tagged removal, burn's parent; Boltwing Marauder art:burn.
-    expect(await names("otag:flashback-burn")).toEqual(["Firebolt"]);
-    expect(await names("otag:removal")).toEqual(["Abrupt Decay"]);
+    // Boltwing Marauder is tagged art:burn.
+    expect(await names("otag:burn")).not.toContain("Boltwing Marauder");
   });
 
   it("ignores a tag name we don't have, with a warning", async () => {
@@ -49,7 +59,7 @@ describe("otag", () => {
 
   it("finds every other card with a minus sign", async () => {
     const every = await names("-is:contentwarning");
-    const burn = ["Fire // Ice", "Lightning Bolt", "Shock"];
+    const burn = ["Firebolt", "Fire // Ice", "Lightning Bolt", "Shock"];
     expect(await names("-otag:burn")).toEqual(every.filter((name) => !burn.includes(name)));
     expect(await names("-otag:typal-eye")).toEqual(every);
   });
@@ -59,5 +69,41 @@ describe("otag", () => {
     // is ignored, "Unknown regular expression keyword “otag”" (Nov 2, 2026).
     await expectIgnored("otag!=burn", 'function: takes only ":", "="');
     await expectIgnored("otag:/burn/", "function: takes no pattern");
+  });
+});
+
+// Child tags (#119; research note scryfall-tags.md §4 and §8): searching a tag finds
+// the cards of every tag under it too, down to the deepest level. Taggings keep no
+// weight or annotation (decision 72; import-tags.test.ts), so neither changes results.
+describe("otag with child tags", () => {
+  it("finds the cards of the tags under it, down to the deepest level", async () => {
+    // Scryfall: otag:tutor-enchantment finds 37 cards, its 16 direct taggings and its
+    // descendants' over 3 levels (Nov 1, 2026).
+    expect(await names("otag:removal")).toEqual([
+      "Abrupt Decay",
+      "Firebolt",
+      "Fire // Ice",
+      "Lightning Bolt",
+      "Shock",
+    ]);
+    expect(await names("otag:flashback-burn")).toEqual(["Firebolt"]);
+  });
+
+  it("finds its children's cards for a tag with no taggings of its own", async () => {
+    // Scryfall: otag:sacrifice-matters finds 136 cards, none tagged directly (Nov 1, 2026).
+    expect(await names("otag:sacrifice-matters")).toEqual([
+      "Westvale Abbey // Ormendahl, Profane Prince",
+    ]);
+  });
+
+  it("counts a card once when two paths reach its tag", async () => {
+    expect(await everyPrinting("otag:two-paths")).toEqual(["Shock m21 159"]);
+  });
+
+  it("finishes on a loop in the tag tree", async () => {
+    // Scryfall's files hold no loops (research note §4), but a bad night's file must
+    // not hang the search.
+    expect(await names("otag:loop-a")).toEqual(["Aether Vial", "Azorius Signet"]);
+    expect(await names("otag:loop-b")).toEqual(["Aether Vial", "Azorius Signet"]);
   });
 });

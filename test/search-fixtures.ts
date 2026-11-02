@@ -551,6 +551,34 @@ export const testTags: TestTag[] = [
   // No taggings and no children.
   { id: syntheticId(9004), kind: "function", slug: "typal-eye" },
 
+  // For child tags (#119). Two paths from two-paths down to one tag, as a tag on
+  // Scryfall can have up to 10 parents (research note scryfall-tags.md §4).
+  { id: syntheticId(9201), kind: "function", slug: "two-paths" },
+  { id: syntheticId(9202), kind: "function", slug: "two-paths-left", parents: ["two-paths"] },
+  { id: syntheticId(9203), kind: "function", slug: "two-paths-right", parents: ["two-paths"] },
+  {
+    id: syntheticId(9204),
+    kind: "function",
+    slug: "two-paths-bottom",
+    parents: ["two-paths-left", "two-paths-right"],
+    taggings: ["Shock"],
+  },
+  // A loop, which Scryfall's files don't hold: each is the other's parent.
+  {
+    id: syntheticId(9205),
+    kind: "function",
+    slug: "loop-a",
+    parents: ["loop-b"],
+    taggings: ["Aether Vial"],
+  },
+  {
+    id: syntheticId(9206),
+    kind: "function",
+    slug: "loop-b",
+    parents: ["loop-a"],
+    taggings: ["Azorius Signet"],
+  },
+
   // Art tags. animal > mammal > squirrel, animal untagged, as on Scryfall.
   { id: syntheticId(9101), kind: "art", slug: "animal" },
   {

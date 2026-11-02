@@ -718,9 +718,24 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 | `otag:zzz-no-such-tag`; `t:pest or otag:zzz-no-such-tag` | 0, no warning; 8 | ignored, with a warning; 8 |
 | `otag!=blood-artist-ability`, `otag>…`, `otag<…` | 0, no warning | ignored, with a warning |
 | `otag:/dethrone/` | ignored: "Unknown regular expression keyword “otag”" | ignored |
-| `otag:sacrifice-matters`, `otag:fetchland` | 136, 56 (child tags included) | 0, 20 (direct taggings only, until #119) |
+| `otag:sacrifice-matters`, `otag:fetchland` | 136, 56 (child tags included) | 0, 20 (direct taggings only, until #119; see "Child tags") |
 
 - **What we do (#117):** `otag:`, `function:` and `oracletag:` (`src/db/search/tags.ts`; decision 57) find the cards a function tag with that exact slug tags, through their oracle IDs, so every printing of the card; a tagging of a card we hold no printing of finds nothing. `-otag:` finds every other card. Names, child tags (`otag:sacrifice-matters`) and hidden tags follow in #119–#122. `otag:` takes `:` and `=` only, and no pattern. **Not followed:** a tag name we don't have is ignored with a warning, where Scryfall finds nothing and gives none (decision 57; `docs/agents/search-words.md` step 2), and so are `otag!=`, `otag>` and `otag<`, which Scryfall answers with nothing. A known tag with no taggings finds nothing, with no warning, as on Scryfall.
+
+**Child tags** (#119; all measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`, ours with an area that holds no shop; tags loaded from Scryfall's Nov 1 Oracle Tags file):
+
+| Search | Scryfall (`game:paper`) | Ours |
+|---|---|---|
+| `otag:sacrifice-matters` (no taggings of its own; 3 children) | 129 | 129 |
+| `-otag:sacrifice-matters` | 33,228 | 33,229 |
+| `otag:fetchland` (7 descendants) | 55 | 55 |
+| `otag:painland` (4 descendants) | 52 | 52 |
+| `otag:tutor-enchantment` (descendants over 3 levels) | 37 | 37 |
+| `otag:death-trigger` (11 descendants) | 1,571 | 1,571 |
+| `otag:removal`; with `year>=2026` | 6,377; 843 | 6,378; 844 |
+| `otag:blood-artist-ability`, `otag:typal-eye` | 38, 0 | 38, 0 |
+
+- **What we do (#119):** a tag search finds the cards of the tags it names and of every tag under them, down to the deepest level (`searchedTags` in `src/db/search/tags.ts`, walking `child_ids`; decision 57), so `otag:sacrifice-matters`, which tags nothing itself, finds its children's cards. A tag reached through two parents counts once, and a loop in the tag tree, which Scryfall's files don't hold (`docs/research/scryfall-tags.md` §4), ends the walk instead of hanging it. Weights and annotations aren't kept (decision 72), so they change nothing, as on Scryfall, where weak taggings count. The walk takes the tag kind, so art tags (#118) use it unchanged. The one card more on `-otag:sacrifice-matters` and `otag:removal` is `game:paper`'s, in 2026's printings (under "Finishes").
 
 **Multi-face cards** (all measured):
 
