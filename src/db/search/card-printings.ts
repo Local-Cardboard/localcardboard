@@ -28,3 +28,9 @@ export function cardsWhose(test: SQL): SQL {
   return sql`(${card} IN (
     SELECT ${card} FROM ${cardPrinting} WHERE ${searchable} GROUP BY 1 HAVING ${test})) IS TRUE`;
 }
+
+// How many sets the card was printed in, an aggregate for cardsWhose: sets and papersets
+// (print-counts.ts) compare it, and is:unique is sets=1 (reprints.ts). Variations are
+// left out, as Scryfall leaves them out of prints, though no card has a variation alone
+// in a set, so leaving them in would find the same cards.
+export const setCount = sql`count(DISTINCT ${cardPrinting.setCode}) FILTER (WHERE NOT ${cardPrinting.variation})`;

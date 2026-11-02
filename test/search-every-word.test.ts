@@ -10,8 +10,8 @@ describe("everyBuiltListedValue", () => {
   });
 
   it("leaves out unbuilt values, values our data can't answer, and options", () => {
-    // is:reprint waits on #42.
-    expect(searches).not.toContain("is:reprint");
+    // is:commander waits on #44.
+    expect(searches).not.toContain("is:commander");
     expect(searches).not.toContain("is:resource");
     expect(searches.filter((search) => search.startsWith("include:"))).toEqual([]);
   });
