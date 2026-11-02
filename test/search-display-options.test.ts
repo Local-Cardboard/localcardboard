@@ -91,7 +91,7 @@ describe("display options inside brackets", () => {
   });
 
   it("outside brackets change nothing: an unbuilt option is ignored with its warning", async () => {
-    for (const option of ["order:usd", "-order:usd", "unique:art", "prefer:usd-low"]) {
+    for (const option of ["order:usd", "-order:usd", "prefer:usd-low"]) {
       const result = await search(database.db, {
         text: `!"Lightning Bolt" ${option} include:unstocked`,
       });
