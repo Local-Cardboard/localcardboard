@@ -1,0 +1,87 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "de0bf3b7-d4d6-486a-ab8a-4b1962b13ade",
+  "prevIds": [
+    "5f18b506-87e5-4070-bcd9-9991759e024e"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "penny_rank"
+      ],
+      "writes": [
+        "s|col|public.card_printing.penny_rank",
+        "n|col|public.card_printing.penny_rank",
+        "e|col|public.card_printing.penny_rank"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "previewed_at"
+      ],
+      "writes": [
+        "s|col|public.card_printing.previewed_at",
+        "n|col|public.card_printing.previewed_at",
+        "e|col|public.card_printing.previewed_at"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "penny_rank",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "(data->>'penny_rank')::integer",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "previewed_at",
+        "type": "date",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "make_date(split_part(data->'preview'->>'previewed_at', '-', 1)::int,\n  split_part(data->'preview'->>'previewed_at', '-', 2)::int,\n  split_part(data->'preview'->>'previewed_at', '-', 3)::int)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

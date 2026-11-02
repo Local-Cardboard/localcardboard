@@ -479,3 +479,65 @@ describe("order:power, order:toughness and order:edhrec", () => {
     await expectIgnored("order:edhrecrank", 'unknown value "edhrecrank" for order:');
   });
 });
+
+// order:penny and order:spoiled (#146; research note §2, "order:penny and
+// order:spoiled"). The fixture instants' Penny Dreadful ranks: Abrupt Decay 120, Fire //
+// Ice 401, Shock 1249, Ethereal Haze 4338; A Good Day to Die, Emeritus of Conflict and
+// Lightning Bolt have none. None of them has a preview date.
+describe("order:penny", () => {
+  const RANKED = ["Abrupt Decay", "Fire // Ice", "Shock", "Ethereal Haze"];
+  const UNRANKED = ["A Good Day to Die", EMERITUS, "Lightning Bolt"];
+
+  it("sorts by Penny Dreadful rank, lowest first, a card with none above every rank", async () => {
+    // Scryfall: t:pest order:penny lists Signal Pest (364), Blech (7610), Blex (8210),
+    // Teacher's Pest (9524), then the unranked Gorma, Overgrown Pest, Pest Mascot and
+    // Shopkeeper's Bane, A to Z; direction:desc the unranked first, still A to Z, then
+    // Teacher's Pest to Signal Pest (Nov 2, 2026).
+    expect(await names("t:instant order:penny")).toEqual([...RANKED, ...UNRANKED]);
+    expect(await names("t:instant order:penny direction:asc")).toEqual([...RANKED, ...UNRANKED]);
+    expect(await names("t:instant order:penny direction:desc")).toEqual([
+      ...UNRANKED,
+      ...[...RANKED].reverse(),
+    ]);
+  });
+
+  it("takes pd for penny, as Scryfall does", async () => {
+    // Scryfall: order:pd and order:PENNY as order:penny; order:pennyrank is unknown (Nov
+    // 2, 2026).
+    expect(await names("t:instant order:pd")).toEqual([...RANKED, ...UNRANKED]);
+    expect(await names("t:instant order:PENNY")).toEqual([...RANKED, ...UNRANKED]);
+    await expectIgnored("order:pennyrank", 'unknown value "pennyrank" for order:');
+  });
+});
+
+describe("order:spoiled", () => {
+  it("sorts a printing with no preview date by its release date, newest first", async () => {
+    // Scryfall's own date for a printing with no preview date isn't published; its order
+    // follows the release date closely (Nov 2, 2026).
+    expect(await names("t:instant order:spoiled")).toEqual(NEWEST_FIRST);
+    expect(await names("t:instant order:spoiled direction:asc")).toEqual(
+      [...NEWEST_FIRST].reverse(),
+    );
+  });
+
+  it("sorts a previewed printing by its preview date", async () => {
+    // Scryfall: !"Lightning Bolt" unique:prints order:spoiled lists sld 1743 (previewed
+    // 2024-10-18, released 2024-11-04) before sld 1822 (released 2024-10-14), and sos 332
+    // (previewed 2026-04-03) after sos 113 (released 2026-04-24) (Nov 2, 2026). Made up:
+    // Shock in zzz, released 2026 and previewed in 2019, and in zzy, released 2019-01-01.
+    const preview = {
+      source: "Wizards",
+      source_uri: "https://x.test/",
+      previewed_at: "2019-05-01",
+    };
+    await loadPrintings(database, [
+      editedLine(searchLine("Shock"), 30, { set: "zzz", released_at: "2026-01-01", preview }),
+      editedLine(searchLine("Shock"), 31, { set: "zzy", released_at: "2019-01-01" }),
+    ]);
+    const bySpoiled = ["Shock m21 159", "Shock zzz s30", "Shock zzy s31"];
+    expect(await printings("!Shock unique:prints order:spoiled")).toEqual(bySpoiled);
+    expect(await printings("!Shock unique:prints order:spoiled direction:asc")).toEqual(
+      [...bySpoiled].reverse(),
+    );
+  });
+});

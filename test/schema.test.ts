@@ -439,6 +439,33 @@ describe("the printing lookup columns", () => {
     };
     expect(flags).toEqual([allFalse]);
   });
+
+  // For order:penny and order:spoiled (#146): Shock m21 has a Penny Dreadful rank and no
+  // preview; a made-up Shock was previewed and has no rank.
+  it("hold each printing's Penny Dreadful rank and preview date, null when it has none (decision 52)", async () => {
+    await resetScryfall(database);
+    const preview = {
+      source: "Wizards of the Coast",
+      source_uri: "https://magic.wizards.com/",
+      previewed_at: "2020-06-19",
+    };
+    await loadPrintings(database, [
+      searchLine("Shock"),
+      editedLine(searchLine("Shock"), 1, { set: "zzz", penny_rank: undefined, preview }),
+    ]);
+    const printings = await database.db
+      .select({
+        set: schema.cardPrinting.setCode,
+        pennyRank: schema.cardPrinting.pennyRank,
+        previewedAt: schema.cardPrinting.previewedAt,
+      })
+      .from(schema.cardPrinting)
+      .orderBy(schema.cardPrinting.setCode);
+    expect(printings).toEqual([
+      { set: "m21", pennyRank: 1249, previewedAt: null },
+      { set: "zzz", pennyRank: null, previewedAt: "2020-06-19" },
+    ]);
+  });
 });
 
 describe("the stock table", () => {

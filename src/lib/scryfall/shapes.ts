@@ -110,6 +110,10 @@ export const printingShape = z
     // The rarity and EDHREC rank lookup columns read these as text and as an integer.
     rarity: z.string().min(1),
     edhrec_rank: z.int32().nullish(),
+    // The penny rank and preview date lookup columns read these as an integer and as a
+    // day (#146).
+    penny_rank: z.int32().nullish(),
+    preview: z.looseObject({ previewed_at: date.nullish() }).nullish(),
     finishes: z.array(z.string()),
     // The legalities and games lookup columns keep these as Scryfall's own JSON: each
     // format's legality ("legal", "banned", …) and the games the printing is in.
