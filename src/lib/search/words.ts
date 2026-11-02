@@ -450,7 +450,10 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       // By rarity, set code and artist (#142): research note §2, "order:rarity,
       // order:set and order:artist".
       ...listed("rarity set artist", { built: true }),
-      ...listed(`usd color spoiled penny imageupdated shopprice`, { ticket: 48 }),
+      // By Penny Dreadful rank (pd) and preview date (#146): research note §2,
+      // "order:penny and order:spoiled".
+      ...listed("penny/pd spoiled", { built: true }),
+      ...listed(`usd color imageupdated shopprice`, { ticket: 48 }),
       eur: { noData: NO_EUROS },
       tix: { noData: NO_TIX },
       review: { noData: "it's Scryfall's own order for reviewing sets, which it doesn't publish" },

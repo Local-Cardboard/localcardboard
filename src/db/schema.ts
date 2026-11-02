@@ -92,9 +92,13 @@ type ScryfallObject = Record<string, unknown>;
 // column it adds or changes; test/schema.test.ts names any it missed.
 
 // `::date` isn't allowed in a generated column; make_date is. Null stays null.
-const releasedAt = sql`make_date(split_part(data->>'released_at', '-', 1)::int,
-  split_part(data->>'released_at', '-', 2)::int,
-  split_part(data->>'released_at', '-', 3)::int)`;
+function isoDate(field: string): SQL {
+  const value = sql.raw(field);
+  return sql`make_date(split_part(${value}, '-', 1)::int,
+  split_part(${value}, '-', 2)::int,
+  split_part(${value}, '-', 3)::int)`;
+}
+const releasedAt = isoDate("data->>'released_at'");
 
 // A true-or-false field of the stored object; false when Scryfall leaves it out.
 function flag(field: string): SQL {
@@ -448,6 +452,13 @@ export const cardPrinting = pgTable(
       .generatedAlwaysAs(sql`data->>'rarity'`),
     // Null for a card EDHREC doesn't rank, a basic land among them.
     edhrecRank: integer("edhrec_rank").generatedAlwaysAs(sql`(data->>'edhrec_rank')::integer`),
+    // For order:penny and order:spoiled (#146): its card's place in the Penny Dreadful
+    // ranking, null for a card with none, and the day Scryfall says it was previewed, null
+    // for most printings.
+    pennyRank: integer("penny_rank").generatedAlwaysAs(sql`(data->>'penny_rank')::integer`),
+    previewedAt: date("previewed_at", { mode: "string" }).generatedAlwaysAs(
+      isoDate("data->'preview'->>'previewed_at'"),
+    ),
     // Scryfall's own list: no built-in function turns it into a text[].
     finishes: jsonb()
       .$type<string[]>()

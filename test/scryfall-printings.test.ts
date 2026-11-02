@@ -274,6 +274,27 @@ describe("processPrintingLine", () => {
     expect(odd({ edhrec_rank: 2_147_483_648 })).toMatch(/^edhrec_rank: /);
   });
 
+  it("turns away a Penny Dreadful rank or preview date the lookup columns can't read", () => {
+    // The penny rank column is an integer, null for a card with none (#146).
+    expect(odd({ penny_rank: undefined })).toBe("printing");
+    expect(odd({ penny_rank: 364 })).toBe("printing");
+    expect(odd({ penny_rank: 1.5 })).toMatch(/^penny_rank: /);
+    expect(odd({ penny_rank: "364" })).toMatch(/^penny_rank: /);
+    expect(odd({ penny_rank: 2_147_483_648 })).toMatch(/^penny_rank: /);
+    // The preview date column reads the preview's date as a day; most printings have no
+    // preview.
+    const preview = (previewed_at: unknown) => ({
+      preview: { source: "Wizards of the Coast", source_uri: "https://x.test/", previewed_at },
+    });
+    expect(odd({ preview: undefined })).toBe("printing");
+    expect(odd(preview("2020-06-19"))).toBe("printing");
+    expect(odd({ preview: { source: "Wizards of the Coast" } })).toBe("printing");
+    expect(odd(preview("2020-13-45"))).toMatch(/^preview\.previewed_at: /);
+    expect(odd(preview("0000-01-01"))).toMatch(/^preview\.previewed_at: /);
+    expect(odd(preview(20200619))).toMatch(/^preview\.previewed_at: /);
+    expect(odd({ preview: "2020-06-19" })).toMatch(/^preview: /);
+  });
+
   it("turns away an artist or artist IDs the lookup columns can't read", () => {
     // The artist column folds text; a printing may name no artist.
     expect(odd({ artist: "John Avon & David Martin" })).toBe("printing");

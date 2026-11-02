@@ -53,6 +53,10 @@ export const orderColumns: SQL = sql.join(
     sql`${printingRarityPlace} AS rarity_place`,
     // order:artist's artist, folded (#142).
     sql`${cardPrinting.foldedArtist} AS folded_artist`,
+    // order:penny's rank, and order:spoiled's date: the preview date, else the release
+    // date, as Scryfall's own date isn't published (#146).
+    sql`${cardPrinting.pennyRank} AS penny_rank`,
+    sql`COALESCE(${cardPrinting.previewedAt}, ${cardPrinting.releasedAt}) AS spoiled_at`,
   ],
   sql`, `,
 );
@@ -107,6 +111,11 @@ const ORDERS: Record<string, Order> = {
   // Pollack before Al Davidson, Ângelo before Anna, jD between Ilse and Mark); a printing
   // with no artist first, and last with direction:desc, as Scryfall's are (#142).
   artist: { keys: [sql`folded_artist COLLATE "C"`], auto: "asc" },
+  // Lowest Penny Dreadful rank first, a card with none above every rank, as order:edhrec;
+  // newest preview date first, a printing with none by its release date, then name order
+  // as for every order (#146).
+  penny: { keys: [sql`penny_rank`], auto: "asc", missing: "highest" },
+  spoiled: { keys: [sql`spoiled_at`], auto: "desc" },
 };
 
 // The order for the search's order: and direction: values (canonical), if any: the
