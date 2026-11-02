@@ -458,11 +458,11 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       // Each built value's pick is in PREFERENCES (src/db/search/representative.ts).
       // By date (#136): research note §2, "prefer:oldest, newest and best".
       ...listed("best oldest newest", { built: true }),
-      ...listed(
-        `usd-low/usdlow usd-high/usdhigh promo default
-         atypical/nondefault universesbeyond/ub notuniversesbeyond/notub`,
-        { ticket: 48 },
-      ),
+      // By kind of printing (#137): research note §2, "prefer: by kind of printing".
+      ...listed(`promo default atypical/nondefault universesbeyond/ub notuniversesbeyond/notub`, {
+        built: true,
+      }),
+      ...listed("usd-low/usdlow usd-high/usdhigh", { ticket: 48 }),
       ...listed("eur-low/eurlow eur-high/eurhigh", { noData: NO_EUROS }),
       ...listed("tix-low/tixlow tix-high/tixhigh", { noData: NO_TIX }),
     },

@@ -1,21 +1,24 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { defaultPrinting } from "./default-printing";
+import { universesBeyond } from "./promo-types";
 
 // Which printing stands for each card (decision 69; #133, #134): from the card's
 // printings that match the search (copies.ts's `matching`), narrowed to those a counted
 // shop has a fitting copy of when there are any, the newest released printing that is
 // is:default, else the newest released; English first; unreleased previews only when
-// nothing else matches; or, after the fitting copy step, as prefer: says (#136). We
+// nothing else matches; or, after the fitting copy step, as prefer: says (#136, #137). We
 // don't try to match Scryfall's own pick, which isn't documented (research note §3,
 // "Which printing stands for a card"). Not a word group: the engine's `cards` part
 // orders each card's matching printings by representativeOrder and keeps the first.
 
 // What the pick reads of each matching printing besides its date, set and number,
 // worked out once as `matching` is built: whether it is:default (null counts as not, as
-// in a search), and whether it's English.
+// in a search), whether it's English, and the kinds prefer: can put first (#137): is:promo
+// and is:ub.
 export const representativeColumns: SQL = sql`(${defaultPrinting}) IS TRUE AS is_default,
-  ${cardPrinting.lang} = 'en' AS english`;
+  ${cardPrinting.lang} = 'en' AS english, ${cardPrinting.promo} AS promo,
+  ${universesBeyond} AS universes_beyond`;
 
 // The pick, one step a line, over `matching`'s columns: the first printing in this order
 // stands for its card. A later step only settles what the steps above it leave tied.
@@ -44,15 +47,26 @@ const DEFAULT_STEPS: SQL[] = [
   sql`collector_number`,
 ];
 
+// By the date alone, whatever the language or frame, the newest to an unreleased preview
+// too, as Scryfall's oldest and newest do (research note §2, "prefer:oldest, newest and
+// best").
+const OLDEST = [sql`released_at`, ...SAME_DAY];
+const NEWEST = [sql`released_at DESC`, ...SAME_DAY];
+
 // The steps after the fitting copy one for each built prefer: value (words.ts), in place
-// of the default steps. A value may put a step of its own in front of the default ones
-// instead (`[promoFirst, ...DEFAULT_STEPS]`). oldest and newest go by the date alone,
-// whatever the language or frame, newest to an unreleased preview too, as Scryfall's do
-// (research note §2, "prefer:oldest, newest and best").
+// of the default steps. A kind of printing comes first, so a card with none of that kind
+// matching is picked by the steps after it alone; then promo and atypical go by the date
+// as newest does, and default and ub and notub by the default pick, as Scryfall's do
+// (#137; research note §2, "prefer: by kind of printing").
 const PREFERENCES: Record<string, SQL[]> = {
   best: DEFAULT_STEPS,
-  oldest: [sql`released_at`, ...SAME_DAY],
-  newest: [sql`released_at DESC`, ...SAME_DAY],
+  oldest: OLDEST,
+  newest: NEWEST,
+  promo: [sql`NOT promo`, ...NEWEST],
+  default: [sql`NOT is_default`, ...DEFAULT_STEPS],
+  atypical: [sql`is_default`, ...NEWEST],
+  universesbeyond: [sql`NOT universes_beyond`, ...DEFAULT_STEPS],
+  notuniversesbeyond: [sql`universes_beyond`, ...DEFAULT_STEPS],
 };
 
 // The order the engine's `cards` part keeps the first printing of, for the search's

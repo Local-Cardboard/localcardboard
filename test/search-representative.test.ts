@@ -278,3 +278,116 @@ describe("prefer:", () => {
     }
   });
 });
+
+// prefer: by kind of printing (#137; research note §2, "prefer: by kind of printing"):
+// a card is shown by a matching printing of that kind when it has one, else by the
+// default pick. Among several, promo and atypical go by the date alone, as newest does;
+// default, ub and notub by the default pick, as Scryfall's do (Nov 2, 2026).
+describe("prefer: by kind of printing", () => {
+  const promo = { promo: true };
+  const ub = { promo_types: ["universesbeyond"] };
+
+  it("promo shows each card by its newest matching promo, whatever the language or frame", async () => {
+    // As Scryfall shows Lightning Bolt by pw26 5 (atypical), not its default jgp 1, and
+    // Wrath of God by its Japanese pmei 2025-3 (Nov 2, 2026).
+    await loadPrintings(database, [
+      bolt(1, "zza", "2015-01-01", promo),
+      bolt(2, "zzb", "2016-01-01", { ...promo, ...borderless, ...japanese }),
+    ]);
+    expect(await shownBolt("prefer:promo")).toEqual(["zzb s2"]);
+    expect(await shownBolt("-s:zzb prefer:promo")).toEqual(["zza s1"]);
+    // An unreleased preview too, as Scryfall shows Solemn Simulacrum by pw26 19.
+    await loadPrintings(database, [bolt(3, "zzc", "2099-01-01", promo)]);
+    expect(await shownBolt("prefer:promo")).toEqual(["zzc s3"]);
+  });
+
+  it("promo shows a card with no matching promo by the default pick", async () => {
+    await loadPrintings(database, [bolt(1, "zza", "2015-01-01", promo)]);
+    expect(await shownBolt("-is:promo prefer:promo")).toEqual(["m11 149"]);
+    expect(await shownBolt("s:lea prefer:promo")).toEqual(["lea 161"]);
+  });
+
+  it("atypical (nondefault) shows each card by its newest matching atypical printing, whatever the language", async () => {
+    // As Scryfall shows The Eternal Wanderer by its Japanese pw26 4 and Phyrexian Tower
+    // by its unreleased preview sds 29 (Nov 2, 2026).
+    await loadPrintings(database, [
+      bolt(1, "zza", "2015-01-01", borderless),
+      bolt(2, "zzb", "2016-01-01", { ...borderless, ...japanese }),
+    ]);
+    expect(await shownBolt("prefer:atypical")).toEqual(["zzb s2"]);
+    expect(await shownBolt("prefer:nondefault")).toEqual(["zzb s2"]);
+    expect(await shownBolt("-s:zzb prefer:atypical")).toEqual(["zza s1"]);
+    await loadPrintings(database, [bolt(3, "zzc", "2099-01-01", borderless)]);
+    expect(await shownBolt("prefer:atypical")).toEqual(["zzc s3"]);
+    // None atypical: the default pick.
+    expect(await shownBolt("is:default prefer:atypical")).toEqual(["m11 149"]);
+  });
+
+  it("default shows each card by a matching default printing, picked as the default pick", async () => {
+    // As Scryfall shows Lightning Bolt by msc 806, as without prefer:, not by its newest
+    // default printing, plst CLB-187 (Nov 2, 2026).
+    await loadPrintings(database, [
+      bolt(1, "zza", "2021-01-01", borderless),
+      bolt(2, "zzb", "2020-01-01", japanese),
+      bolt(3, "zzc", "2099-01-01"),
+    ]);
+    // Without prefer:, English comes before default.
+    expect(await shownBolt("year>2015")).toEqual(["zza s1"]);
+    // With it, default comes first, then the default pick: released, then English.
+    expect(await shownBolt("year>2015 prefer:default")).toEqual(["zzb s2"]);
+    expect(await shownBolt("prefer:default")).toEqual(["m11 149"]);
+    // None default: the default pick.
+    expect(await shownBolt("s:zza prefer:default")).toEqual(["zza s1"]);
+  });
+
+  it("ub (universesbeyond) shows each card by a matching Universes Beyond printing, picked as the default pick", async () => {
+    // As Scryfall shows Lightning Bolt by msc 806, not its newer borderless slc 83 (Nov
+    // 2, 2026).
+    await loadPrintings(database, [
+      bolt(1, "zza", "2020-01-01", ub),
+      bolt(2, "zzb", "2021-01-01", { ...ub, ...borderless }),
+    ]);
+    expect(await shownBolt("prefer:ub")).toEqual(["zza s1"]);
+    expect(await shownBolt("prefer:universesbeyond")).toEqual(["zza s1"]);
+    expect(await shownBolt("-s:zza prefer:ub")).toEqual(["zzb s2"]);
+    // None Universes Beyond: the default pick.
+    expect(await shownBolt("-is:ub prefer:ub")).toEqual(["m11 149"]);
+  });
+
+  it("notub (notuniversesbeyond) shows each card by a matching printing that isn't Universes Beyond", async () => {
+    await loadPrintings(database, [bolt(1, "zza", "2020-01-01", ub)]);
+    expect(await shownBolt("")).toEqual(["zza s1"]);
+    expect(await shownBolt("prefer:notub")).toEqual(["m11 149"]);
+    expect(await shownBolt("prefer:notuniversesbeyond")).toEqual(["m11 149"]);
+    // None that isn't: the default pick, as Scryfall shows Aang, Air Nomad by tle 210.
+    expect(await shownBolt("s:zza prefer:notub")).toEqual(["zza s1"]);
+  });
+
+  it("with a shop's copy, is still a printing a shop has", async () => {
+    await loadShops(database.db, testShops);
+    await loadPrintings(database, [bolt(1, "zza", "2020-01-01", { ...promo, ...ub })]);
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "lea") },
+    ]);
+    for (const value of ["promo", "default", "atypical", "ub", "notub"]) {
+      expect(await shownBolt(`prefer:${value}`), value).toEqual(["lea 161"]);
+    }
+  });
+
+  it("changes which printing is shown, never which cards are found or the counts", async () => {
+    await loadShops(database.db, testShops);
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
+    const cards = async (text: string) => {
+      const result = await search(database.db, { text });
+      if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+      const { total, leftOut } = result;
+      return { names: result.cards.map((card) => card.name), total, leftOut };
+    };
+    for (const text of ["t:instant", "t:instant include:unstocked"]) {
+      const without = await cards(text);
+      for (const value of ["promo", "default", "atypical", "ub", "notub"]) {
+        expect(await cards(`${text} prefer:${value}`), `${text} prefer:${value}`).toEqual(without);
+      }
+    }
+  });
+});
