@@ -162,6 +162,62 @@ describe("extras", () => {
     expect(await names(`!Lhurgoyf st:token`)).toEqual([]);
   });
 
+  it("show for watermark and artist words, whatever their value, negated too", async () => {
+    // Scryfall: wm:herospath gives 22 cards, 1 with -is:extra; -wm:orzhov t:dragon 467
+    // and wm:nothing or t:pest 11, t:dragon's 428 and t:pest's 8 with extras (#159).
+    // t:goblin -a:zzzzq and t:goblin or a:zzzzq give 576, t:goblin's 547 with extras
+    // (#162). t:pest or wm=zzzzq and or a=zzzzq give 23 printings, t:pest's 14 with
+    // extras; t:pest or wm!=orzhov and or a>avon, which both sides ignore, 14 (Nov 3).
+    // Lhurgoyf's one fixture printing is a memorabilia one.
+    for (const word of ["wm", "watermark", "a", "artist"]) {
+      expect(await names(`!Lhurgoyf -${word}:zzzzq`), word).toEqual(["Lhurgoyf"]);
+      expect(await names(`!Lhurgoyf or ${word}=zzzzq`), word).toEqual(["Lhurgoyf"]);
+      expect(await names(`!Lhurgoyf or ${word}!=zzzzq`), word).toEqual([]);
+    }
+  });
+
+  it("show for a name: pattern, negated too, but not a plain name or another pattern", async () => {
+    // Scryfall: t:goblin name:/./, t:goblin -name:/^zzzzq$/ and t:goblin or
+    // name:/^zzzzq$/ give 576, t:goblin's 547 with extras; name:bird 26 and !bird none,
+    // as without the name word, and t:goblin o:/./ 538, ft:/./ 418 and t:/./ 547 (#160).
+    expect(await names("!Lhurgoyf name:/./")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf -name:/^zzzzq$/")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf or name:/^zzzzq$/")).toEqual(["Lhurgoyf"]);
+    for (const text of ["name:lhur", "-name:zzzzq", "o:/./ or -o:/./", "t:/./"]) {
+      expect(await names(`!Lhurgoyf ${text}`), text).toEqual([]);
+    }
+    expect(await names("!Lhurgoyf or /zzzzq/")).toEqual([]);
+  });
+
+  it("show for five has: words, but not the other field words", async () => {
+    // Scryfall: has:flavorname 524, has:related 6,673, has:back 1,423, has:tcgplayer
+    // 35,226 and has:cardmarket 34,761, against 521, 5,695, 173, 33,323 and 33,328
+    // with -is:extra; t:goblin -has:flavorname 576. has:flavor, artist, lights,
+    // multiverseid, arenaid, mtgoid, illustration, printedtext, localizedname,
+    // indicator, stamp and artists>=1 give the same with -is:extra (#159, #162, #163).
+    for (const word of ["flavorname", "related", "back", "tcgplayer", "cardmarket", "watermark"]) {
+      expect(await names(`!Lhurgoyf (has:${word} or not:${word})`), word).toEqual(["Lhurgoyf"]);
+      expect(await names(`!Lhurgoyf (is:${word} or -is:${word})`), word).toEqual(["Lhurgoyf"]);
+    }
+    const others = [
+      "flavor",
+      "artist",
+      "lights",
+      "multiverseid",
+      "arenaid",
+      "mtgoid",
+      "illustration",
+      "printedtext",
+      "localizedname",
+      "indicator",
+      "stamp",
+    ];
+    for (const word of others) {
+      expect(await names(`!Lhurgoyf (has:${word} or not:${word})`), word).toEqual([]);
+    }
+    expect(await names("!Lhurgoyf artists>=1")).toEqual([]);
+  });
+
   it("show with border:silver, but not when negated", async () => {
     // Scryfall: t:goblin or border:silver finds every extra Goblin; t:goblin
     // -border:silver and border:black don't (Oct 30, 2026).
