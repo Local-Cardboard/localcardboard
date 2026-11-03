@@ -1,0 +1,82 @@
+[
+  {
+    "nickname": "fetchland",
+    "tag": "cycle-fetchland",
+    "names": [
+      "Arid Mesa",
+      "Bloodstained Mire",
+      "Flooded Strand",
+      "Marsh Flats",
+      "Misty Rainforest",
+      "Polluted Delta",
+      "Scalding Tarn",
+      "Verdant Catacombs",
+      "Windswept Heath",
+      "Wooded Foothills"
+    ]
+  },
+  {
+    "nickname": "dual",
+    "tag": "cycle-abu-dual-land",
+    "names": [
+      "Badlands",
+      "Bayou",
+      "Plateau",
+      "Savannah",
+      "Scrubland",
+      "Taiga",
+      "Tropical Island",
+      "Tundra",
+      "Underground Sea",
+      "Volcanic Island"
+    ]
+  },
+  {
+    "nickname": "shockland",
+    "tag": "cycle-rav-shockland",
+    "names": [
+      "Blood Crypt",
+      "Breeding Pool",
+      "Godless Shrine",
+      "Hallowed Fountain",
+      "Overgrown Tomb",
+      "Sacred Foundry",
+      "Steam Vents",
+      "Stomping Ground",
+      "Temple Garden",
+      "Watery Grave"
+    ]
+  },
+  {
+    "nickname": "checkland",
+    "tag": "cycle-checkland",
+    "names": [
+      "Clifftop Retreat",
+      "Dragonskull Summit",
+      "Drowned Catacomb",
+      "Glacial Fortress",
+      "Hinterland Harbor",
+      "Isolated Chapel",
+      "Rootbound Crag",
+      "Sulfur Falls",
+      "Sunpetal Grove",
+      "Woodland Cemetery"
+    ]
+  },
+  {
+    "nickname": "painland",
+    "tag": "cycle-painland",
+    "names": [
+      "Adarkar Wastes",
+      "Battlefield Forge",
+      "Brushland",
+      "Caves of Koilos",
+      "Karplusan Forest",
+      "Llanowar Wastes",
+      "Shivan Reef",
+      "Sulfurous Springs",
+      "Underground River",
+      "Yavimaya Coast"
+    ]
+  }
+]

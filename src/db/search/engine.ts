@@ -30,6 +30,7 @@ import { fieldWords } from "./fields";
 import { finishWords } from "./finishes";
 import { flagWords } from "./flags";
 import { formatWords } from "./formats";
+import { landListWords } from "./land-lists";
 import { languageWords } from "./languages";
 import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
@@ -488,6 +489,7 @@ export const WORD_GROUPS: WordGroup[] = [
   reprintWords, // A card's printing history: is:reprint, firstprint, unique and paperart (#125)
   newPrintingWords, // A card's printing history: new:rarity, art, artist, flavor and frame (#126)
   cheapestWords, // A card's cheapest printing: cheapest:usd (#144)
+  landListWords, // Land nicknames, lists of card names: is:fetchland, dual, shockland, … (#127)
   commanderRoleWords, // Commander roles: is:commander, brawler, duelcommander, … (#130)
 ];
 

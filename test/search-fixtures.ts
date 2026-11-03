@@ -821,3 +821,12 @@ export const firstPrintLines: string[] = jsonLines("test/fixtures/search/first-p
 //   speaker's name in 4ed 314 where drk 101 has a space, and Jade Seedstones // Jadeheart
 //   Attendant (lci 195), with flavour text on its back face alone.
 export const newPrintingLines: string[] = jsonLines("test/fixtures/search/new-printings.jsonl");
+
+// 8 real printings for the land nicknames (#127), taken from the local full-card
+// database as our import stored it (Nov 2, 2026): Scalding Tarn (fetchland) in zen 223
+// and mh2 254; Steam Vents (shockland) in gpt 164, and its reversible Lorwyn Eclipsed
+// printing (ecl 348), named "Steam Vents // Steam Vents", which Scryfall's is:shockland
+// finds too; Underground Sea (dual) in lea 285; Sulfur Falls (checkland) in isd 248;
+// Shivan Reef (painland) in apc 142; and Tundra Wolves (leg 40), on no list, though its
+// name starts with a dual's.
+export const landListLines: string[] = jsonLines("test/fixtures/search/land-lists.jsonl");

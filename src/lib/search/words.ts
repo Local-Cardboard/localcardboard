@@ -286,13 +286,16 @@ const isValues: Record<string, ValueSpec> = {
   ...listed("commander brawler/brawlcommander duelcommander oathbreaker partner", {
     built: true,
   }),
+  // Land nicknames (#127, part of #44): lists of card names in data/land-lists.json
+  // (decision 64; research note §2, "Land nicknames").
+  ...listed("fetchland dual shockland checkland painland", { built: true }),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `
     frenchvanilla modal etb manland companion scryfallpreview ff fbb fwb extra
     bikeland/cycleland/bicycleland bondland/crowdland/bbdland/battlebondland bounceland/karoo
-    canopyland/canland checkland creatureland dual fastland fetchland filterland gainland
-    painland pathway scryland surveilland shadowland/snarl shockland slowland storageland
+    canopyland/canland creatureland fastland filterland gainland
+    pathway scryland surveilland shadowland/snarl slowland storageland
     tangoland/battleland tricycleland/trikeland/triome triland
   `,
     { ticket: 44 },

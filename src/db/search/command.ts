@@ -20,9 +20,12 @@
 // (unique:art, order:cmc, …): about 280 searches, two and a half minutes, on the full
 // card database, and marks each that is refused for taking too long or comes near the
 // 5-second limit; run it when a change touches what every search runs (the engine,
-// extras, stock, display options). A refused search, or with --every-word a slow one,
-// exits with 1. --hide, once for each tag ID, hides those tags instead of
-// data/hidden-tags.json's, to try a tag hidden before listing it there (decision 63).
+// extras, stock, display options). It also names each card on a land list
+// (data/land-lists.json) that matches no card, a typo or a renamed card, which the
+// test cards are too few to catch. A refused search, or with --every-word a slow one
+// or a land list name matching no card, exits with 1. --hide, once for each tag ID,
+// hides those tags instead of data/hidden-tags.json's, to try a tag hidden before
+// listing it there (decision 63).
 // The development database has stock only after `npm run dev-stock`.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
@@ -37,6 +40,7 @@ import {
   type SearchResult,
   type SearchWarning,
 } from "./engine";
+import { landNamesMatchingNoCard } from "./land-lists";
 
 // A search past this share of the time limit is marked slow: a little more load on
 // the server would stop it.
@@ -151,10 +155,17 @@ try {
         if (isSlow(result, ms)) slow += 1;
         if (!result.ok) refused += 1;
       }
+      let unmatched = 0;
       if (values["every-word"]) {
         console.log(`${searches.length} searches: ${slow} slow, ${refused} refused`);
+        const missing = await landNamesMatchingNoCard(db);
+        for (const { nickname, name } of missing) {
+          console.log(`is:${nickname} lists "${name}", which matches no card`);
+        }
+        unmatched = missing.length;
+        console.log(`land lists: ${unmatched} names matching no card`);
       }
-      if (refused > 0 || (values["every-word"] && slow > 0)) process.exitCode = 1;
+      if (refused > 0 || (values["every-word"] && slow + unmatched > 0)) process.exitCode = 1;
     } else {
       const result = await search(db, { text: texts.join(" "), area, page, hiddenTags });
       console.log(describe(result).join("\n"));
