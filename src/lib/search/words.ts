@@ -456,7 +456,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       // By colour, then colourless cards and lands by colour identity (#143): research
       // note §2, "order:color". Scryfall doesn't know colors, colour or ci there.
       ...listed("color", { built: true }),
-      ...listed(`usd shopprice`, { ticket: 48 }),
+      // By market price, and our own shopprice, the lowest fitting shop price (#145):
+      // research note §2, "order:usd and order:shopprice".
+      ...listed("usd shopprice", { built: true }),
       // imageupdated isn't listed (#147): Scryfall's syntax guide names it, but its search
       // ignores it, "Unknown order choice" (Nov 2, 2026), so it is unknown here too.
       eur: { noData: NO_EUROS },
@@ -485,7 +487,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       ...listed(`promo default atypical/nondefault universesbeyond/ub notuniversesbeyond/notub`, {
         built: true,
       }),
-      ...listed("usd-low/usdlow usd-high/usdhigh", { ticket: 48 }),
+      // By market price (#144): research note §2, "prefer:usd-low, usd-high and
+      // cheapest:usd".
+      ...listed("usd-low/usdlow usd-high/usdhigh", { built: true }),
       ...listed("eur-low/eurlow eur-high/eurhigh", { noData: NO_EUROS }),
       ...listed("tix-low/tixlow tix-high/tixhigh", { noData: NO_TIX }),
     },
@@ -504,9 +508,13 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       ...listed("art/arts", { built: true }),
     },
   },
+  // A test of the printing on Scryfall, not a display option: its card's cheapest
+  // printing (#144; research note §2, "prefer:usd-low, usd-high and cheapest:usd").
+  // Scryfall takes cheapest=usd as cheapest:usd and finds nothing for cheapest>usd,
+  // with no warning (Nov 2, 2026).
   cheapest: {
-    kind: "option",
-    values: { usd: { ticket: 48 }, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },
+    comparisons: EQUALS,
+    values: { usd: { built: true }, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },
   },
   include: {
     kind: "option",
