@@ -13,12 +13,13 @@ How a session works with Greptile, the outside code reviewer. The rules and thei
 
 1. **Open it at the milestone's first push**, as a draft: `gh pr create --draft --label build --milestone "<milestone>"`. Never mark it ready. Its body fills in as the build goes, and is finished after the last ticket ("Your decision, Ronny" and the rest).
 2. **Before merging the next ticket**, deal with the review of the last push:
-   - `gh pr checks <n>` shows Greptile's check. Still pending: carry on, and read it at the next stop. Don't wait for it.
+   - `gh pr checks <n>` shows the check "Greptile Review". Still pending: carry on, and read it at the next stop. Don't wait for it.
+   - Greptile keeps one summary comment per PR (it starts `<!-- greptile_summary -->`) and edits it after every review: its footer reads "Reviews (n) · Last reviewed commit: …". A review that finds nothing new posts no new GitHub review and no new comment, so tell whether the last push was reviewed from that footer, not by counting reviews.
    - Read what it posted: `gh api --paginate 'repos/healingpro/localcardboard/pulls/<n>/comments?per_page=100'` for comments on lines, the same with `issues/<n>/comments` for its summary. Without `--paginate`, `gh api` returns only the first page, and a build PR's later comments go unread. Keep those whose `user.login` is `greptile-apps[bot]` and which you haven't dealt with.
    - **A real problem:** fix it in a commit naming the comment, then reply in its thread with the commit.
    - **Wrong, or not worth fixing:** reply in its thread with the reason (`gh api repos/healingpro/localcardboard/pulls/<n>/comments/<id>/replies -f body=…`). Greptile learns from replies, so give the real reason; don't brush a comment off without one.
    - **List each comment you turned down** for Ronny, with its link and your reason: in the build PR's body under "Greptile comments turned down", and wherever the run records its guesses.
-3. **Before Ronny marks it ready**, once the last ticket is merged and its review dealt with, comment `@greptileai review this at apex`, wait for the review (it can take a while on a big PR), and deal with it as in step 2. If no review has started 15 minutes later, Greptile may be ignoring requests from our bot account: say so to Ronny, who types the same comment.
+3. **Before Ronny marks it ready**, once the last ticket is merged and its review dealt with, comment `@greptileai review this at apex`, wait for the review (it can take a while on a big PR), and deal with it as in step 2. Greptile puts 👀 on the request when it starts and 👍 when it is done. If neither appears within 15 minutes, say so to Ronny, who types the same comment (on PR #170, Nov 3, it obeyed our bot's request).
 4. **When Ronny asks for leftover credits to be used**, post the same Apex comment again, as many times as he says.
 
 ## Side PRs

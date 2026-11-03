@@ -4,6 +4,14 @@ Checked on 2026-11-03 (about 16:30–17:30 UTC) against Context7's copy of Grept
 
 **Since then:** later the same day Ronny decided how we use Greptile, in [decision 78](../adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md): every push to the draft build PR is reviewed at Plus, not the single review this note recommends. Where the two differ, decision 78 wins.
 
+**Seen after setup (Nov 3, Greptile's dashboard and [PR #170][pr170]),** settling some "docs don't say" items below:
+
+- Greptile reviews a PR opened as a draft by `lcb-claude-ronny[bot]`, again after a push, and obeys `@greptileai review this at apex` posted by that bot (👀 on the request when it starts, 👍 when done).
+- A review that finds nothing new posts no new GitHub review: Greptile edits its one summary comment, whose footer counts the reviews and names the last commit reviewed. Its check is called "Greptile Review"; each of the three reviews of this ~400-line PR took about 3 minutes.
+- Credits come in batches with end dates, and the billing page warns before one ends: on Nov 3 it showed 542 credits, "43 credits expire on Nov 5, 2026". It doesn't say when the rest end. Its info note says only that manual purchases don't count toward the monthly spend limit.
+- The dashboard's status check has a "Required confidence to pass" setting, 0 to 5. At 0, "The check never fails on confidence."
+- The dashboard labels TREX "Beta", though the changelog calls it generally available since Oct 16.
+
 ## Summary for Ronny
 
 Greptile is a robot reviewer. Once it is installed on our GitHub repository, it reads a pull request (a PR, the bundle of changes Claude sends you to approve), compares it with the rest of our code, and leaves comments on GitHub the way a human reviewer would: a summary at the top and notes on particular lines. It runs on Greptile's own computers, so it costs us no GitHub Actions minutes.
@@ -270,6 +278,7 @@ What each option changes in our docs and process:
 - **Whether `excludeAuthors` is dashboard-only.** The docs contradict themselves: [billing][billing] shows it in `greptile.json`, while a troubleshooting note on [controlling nitpickiness][nitpick] says "This is dashboard-only, not available in greptile.json".
 
 [ctx7]: https://context7.com/websites/greptile
+[pr170]: https://github.com/healingpro/localcardboard/pull/170
 [intro]: https://www.greptile.com/docs/introduction
 [graph]: https://www.greptile.com/docs/how-greptile-works/graph-based-codebase-context
 [kb]: https://www.greptile.com/docs/how-greptile-works/knowledge-bases
