@@ -1,7 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
+import { bitsOf } from "@/lib/search/colours";
 import { rarityPlace } from "./rarities";
 import { defaultPickOrder } from "./representative";
+import { frontTypeLine, LAND } from "./type-line";
 
 // The order results are shown in (decisions 70 and 73; #140): Scryfall's name order, or
 // as order: and direction: say (research note §2, "order: and direction:"). Not a word
@@ -38,6 +40,33 @@ const NULLS: Record<Missing, Record<Direction, SQL>> = {
 // order:rarity's place for the printing's rarity, common first (#142).
 const printingRarityPlace = rarityPlace(sql`${cardPrinting.rarity}`);
 
+// order:color (#143), as Scryfall sorts (research note §2, "order:color"): first the
+// cards whose front face isn't a land, by their colours (the front face's for a
+// two-faced card), then the colourless ones by their colour identity, then the lands by
+// their colour identity, a green land among them (Dryad Arbor). Each by its colours'
+// place in Scryfall's order of colours: one, two, three and four colours, each in the
+// guilds', shards' and wedges' usual order, then all five, then colourless; a constant
+// list of bits (src/lib/search/colours.ts), from 1 for white.
+const COLOUR_ORDER = [
+  ..."W U B R G WU UB BR RG GW WB UR BG RW GU".split(" "),
+  ..."WUB UBR BRG RGW GWU WBG URW BGU RWB GUR".split(" "),
+  ..."WUBR UBRG BRGW RGWU GWUB WUBRG".split(" "),
+].map(bitsOf);
+const colourOrder = sql.raw(`ARRAY[${[...COLOUR_ORDER, 0].join(", ")}]`);
+const placeOf = (bits: SQL) => sql`array_position(${colourOrder}, (${bits})::int)`;
+const frontColours = sql`${cardPrinting.faceColors}[1]`;
+const identityPlace = placeOf(sql`${cardPrinting.colorIdentity}`);
+// The plain LIKE first passes over most printings, about twice as fast as the pattern
+// alone, which every search pays for, as it works out every order's columns.
+const isLand = sql`(${frontTypeLine} LIKE '%Land%' AND ${frontTypeLine} ~* ${LAND})`;
+// From 1 for a white card to 96 for a colourless land: the lands' places after the
+// colourless cards', theirs after the coloured cards'.
+const COLOURS = COLOUR_ORDER.length + 1;
+const frontPlace = placeOf(frontColours);
+const colourPlace = sql`CASE WHEN ${isLand} THEN ${2 * COLOURS} + ${identityPlace}
+  WHEN ${frontColours} <> 0 THEN ${frontPlace}
+  ELSE ${COLOURS} + ${identityPlace} END`;
+
 // What an order reads of each matching printing besides its name, date, set and number,
 // worked out once as `matching` is built: the mana value, the front face's for a
 // reversible card, whose sides each have their own; and the others below, each with its
@@ -57,6 +86,8 @@ export const orderColumns: SQL = sql.join(
     // date, as Scryfall's own date isn't published (#146).
     sql`${cardPrinting.pennyRank} AS penny_rank`,
     sql`COALESCE(${cardPrinting.previewedAt}, ${cardPrinting.releasedAt}) AS spoiled_at`,
+    // order:color's place (#143).
+    sql`${colourPlace} AS colour_place`,
   ],
   sql`, `,
 );
@@ -116,6 +147,9 @@ const ORDERS: Record<string, Order> = {
   // as for every order (#146).
   penny: { keys: [sql`penny_rank`], auto: "asc", missing: "highest" },
   spoiled: { keys: [sql`spoiled_at`], auto: "desc" },
+  // White first, the colourless lands last, and the exact reverse with direction:desc,
+  // ties in name order either way (#143).
+  color: { keys: [sql`colour_place`], auto: "asc" },
 };
 
 // The order for the search's order: and direction: values (canonical), if any: the

@@ -17,7 +17,7 @@ export type ColourValue =
   // m or multicolor: two colours or more.
   | { kind: "multicolour" };
 
-const bitsOf = (letters: string): number =>
+export const bitsOf = (letters: string): number =>
   [...letters].reduce((bits, letter) => bits | COLOUR_BITS[letter as keyof typeof COLOUR_BITS], 0);
 
 // Colour names and the names of colour groups (Scryfall's colour guide): guilds,

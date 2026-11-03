@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { database, expectIgnored, find, names, printings, searchData } from "./search-data";
 import { editedLine, loadPrintings, searchLine, searchLines, statsLines } from "./search-fixtures";
+import { syntheticId } from "./scryfall-fixtures";
 
 // order: and direction: (#140; research note §2, "order: and direction:"): order:name,
 // order:cmc and order:released, in Scryfall's direction for each unless direction: says
@@ -550,5 +551,100 @@ describe("order:spoiled", () => {
 describe("order:imageupdated", () => {
   it("is ignored with a warning, as Scryfall's search ignores it", async () => {
     await expectIgnored("order:imageupdated", 'unknown value "imageupdated" for order:');
+  });
+});
+
+// order:color (#143; research note §2, "order:color"). The fixture cards in Scryfall's
+// colour order: cards that aren't lands by their colours, white, blue, black, red,
+// green, then two colours (Boltwing Marauder BR, Fire // Ice UR, Abrupt Decay BG), three
+// (Sprouting Thrinax BRG) and four (Glint-Eye Nephilim UBRG); then colourless cards
+// that aren't lands by their colour identity (Azorius Signet WU, Aether Vial); then the
+// lands by their colour identity (Westvale Abbey B, Adarkar Wastes WU, Wasteland).
+describe("order:color", () => {
+  const BY_PLACE = [
+    ["Ethereal Haze"], // W
+    [
+      "Agents of HYDRA",
+      "Agent Venom",
+      "A Good Day to Die",
+      "Lim-Dûl's Hex",
+      "Lim-Dûl the Necromancer",
+    ], // B
+    [EMERITUS, "Firebolt", "Lightning Bolt", "Shock"], // R
+    // G by the front face: Ulvenwald Captive's back is colourless.
+    ["Invasion of Zendikar // Awakened Skyclave", "Ulvenwald Captive // Ulvenwald Abomination"],
+    ["Boltwing Marauder"], // BR
+    ["Fire // Ice"], // UR
+    ["Abrupt Decay"], // BG
+    ["Sprouting Thrinax"], // BRG
+    ["Glint-Eye Nephilim"], // UBRG
+    ["Azorius Signet"], // colourless, colour identity WU
+    ["Aether Vial"], // colourless
+    ["Westvale Abbey // Ormendahl, Profane Prince"], // a land, colour identity B
+    ["Adarkar Wastes"], // a land, colour identity WU
+    ["Wasteland"], // a land, colourless
+  ];
+  const EVERY_CARD = "(t:instant or -t:instant)";
+
+  it("sorts cards by colour, then colourless cards and lands by colour identity, ties in name order", async () => {
+    // Scryfall (Nov 2, 2026): Swords to Plowshares, Counterspell, Dark Ritual, Lightning
+    // Bolt, Llanowar Elves; then two colours WU, UB, BR, RG, GW, WB, UR, BG, RW, GU, three
+    // WUB, UBR, BRG, RGW, GWU, WBG, URW, BGU, RWB, GUR, four WUBR, UBRG, BRGW, RGWU, GWUB,
+    // then five; then colourless cards by colour identity (Mox Pearl, Mox Jet, Bosh and
+    // Mox Ruby, Azorius Signet, Golos, Memnite, Sol Ring); then lands the same way
+    // (Plains, Swamp, Westvale Abbey, Dryad Arbor, Forest, Hallowed Fountain, Command
+    // Tower). Ties A to Z; a two-faced card by its front face (Archangel Avacyn, W // R,
+    // among the white cards; Akoum Warrior, a red creature with a land back, among the
+    // red).
+    expect(await names(`${EVERY_CARD} order:color`)).toEqual(BY_PLACE.flat());
+    expect(await names(`${EVERY_CARD} order:color direction:asc`)).toEqual(BY_PLACE.flat());
+  });
+
+  it("reverses with direction:desc, ties still in name order", async () => {
+    // Scryfall: game:paper order:color direction:desc starts with the colourless lands, A
+    // to Z (Abstergo Entertainment, Abundant Countryside, Access Tunnel), and ends with
+    // the white cards (Nov 2, 2026).
+    expect(await names(`${EVERY_CARD} order:color direction:desc`)).toEqual(
+      [...BY_PLACE].reverse().flat(),
+    );
+  });
+
+  it("puts a coloured land among the lands, and a coloured card by its colours, whatever its colour identity", async () => {
+    // Scryfall: Dryad Arbor, a green land, sorts with Forest among the lands, after the
+    // colourless cards; Mosswood Dreadknight, green with a black adventure (colour
+    // identity BG), among the green cards (Nov 2, 2026). Made up: Shock as a red land
+    // creature, and Firebolt with colour identity BR.
+    await loadPrintings(database, [
+      editedLine(searchLine("Shock"), 40, {
+        name: "Red Land",
+        oracle_id: syntheticId(240),
+        set: "zzz",
+        type_line: "Land Creature — Mountain Goblin",
+      }),
+      editedLine(searchLine("Firebolt"), 41, {
+        name: "Wide Firebolt",
+        oracle_id: syntheticId(241),
+        set: "zzy",
+        color_identity: ["B", "R"],
+      }),
+    ]);
+    const text = `(!Shock or !"Red Land" or !"Wide Firebolt" or !Wasteland or !"Aether Vial" or !"Boltwing Marauder") order:color`;
+    expect(await names(text)).toEqual([
+      "Shock",
+      "Wide Firebolt",
+      "Boltwing Marauder",
+      "Aether Vial",
+      "Red Land",
+      "Wasteland",
+    ]);
+  });
+
+  it("is written color, in any capitals, as on Scryfall", async () => {
+    // Scryfall: order:COLOR is order:color; order:colors, order:colour, order:ci and
+    // order:identity are unknown (Nov 2, 2026).
+    expect(await names(`${EVERY_CARD} order:COLOR`)).toEqual(BY_PLACE.flat());
+    await expectIgnored("order:colour", 'unknown value "colour" for order:');
+    await expectIgnored("order:colors", 'unknown value "colors" for order:');
+    await expectIgnored("order:ci", 'unknown value "ci" for order:');
   });
 });
