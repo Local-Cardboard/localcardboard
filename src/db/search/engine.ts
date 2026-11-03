@@ -17,6 +17,7 @@ import { isStat } from "@/lib/search/stats";
 import { canonicalValue, isPlusSignedNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
 import { card } from "./card-printings";
+import { cardShapeWords } from "./card-shapes";
 import { cheapestWords } from "./cheapest";
 import { colourCondition } from "./colours";
 import { commanderRoleWords } from "./commander-roles";
@@ -491,6 +492,7 @@ export const WORD_GROUPS: WordGroup[] = [
   cheapestWords, // A card's cheapest printing: cheapest:usd (#144)
   landListWords, // Land nicknames, lists of card names: is:fetchland, dual, shockland, … (#127)
   commanderRoleWords, // Commander roles: is:commander, brawler, duelcommander, … (#130)
+  cardShapeWords, // Card shapes: is:frenchvanilla, modal, etb and companion (#131)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

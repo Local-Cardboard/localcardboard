@@ -12,8 +12,8 @@ describe("everyBuiltListedValue", () => {
   });
 
   it("leaves out unbuilt values and values our data can't answer", () => {
-    // is:frenchvanilla waits on #44.
-    expect(searches).not.toContain("is:frenchvanilla");
+    // is:extra waits on #44.
+    expect(searches).not.toContain("is:extra");
     expect(searches).not.toContain("is:resource");
     expect(searches.some((search) => search.endsWith("cheapest:eur"))).toBe(false);
   });

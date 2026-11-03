@@ -292,14 +292,17 @@ const isValues: Record<string, ValueSpec> = {
     `
     fetchland dual shockland checkland painland
     bikeland/cycleland/bicycleland bondland/crowdland/bbdland/battlebondland bounceland/karoo
-    canopyland/canland creatureland fastland filterland gainland
+    canopyland/canland creatureland/manland fastland filterland gainland
   `,
     { built: true },
   ),
+  // Card shapes (#131, part of #44): rules written from card fields (decision 64;
+  // research note §2, "Card shapes").
+  ...listed("frenchvanilla modal etb companion", { built: true }),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `
-    frenchvanilla modal etb manland companion scryfallpreview ff fbb fwb extra
+    scryfallpreview ff fbb fwb extra
     pathway scryland surveilland shadowland/snarl slowland storageland
     tangoland/battleland tricycleland/trikeland/triome triland
   `,

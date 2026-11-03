@@ -19,7 +19,8 @@ const SLOUGH = "Canyon Slough";
 const CANOPY = "Horizon Canopy";
 const KAROO = "Karoo";
 const SUITE = "Luxury Suite";
-const EVERY_CARD = [SLOUGH, CANOPY, KAROO, SUITE, TARN, REEF, VENTS, FALLS, WOLVES, SEA];
+const VAULT = "Mutavault";
+const EVERY_CARD = [SLOUGH, CANOPY, KAROO, SUITE, VAULT, TARN, REEF, VENTS, FALLS, WOLVES, SEA];
 
 describe("the land nicknames", () => {
   it("each find the cards on their list", async () => {
@@ -57,6 +58,11 @@ describe("the land nicknames", () => {
     }
     for (const word of ["canopyland", "canland"]) {
       expect(await names(`is:${word}`)).toEqual([CANOPY]);
+    }
+    // Scryfall: is:manland gives is:creatureland's 50 cards, and each without the other
+    // none (Nov 2, 2026; #131).
+    for (const word of ["creatureland", "manland"]) {
+      expect(await names(`is:${word}`)).toEqual([VAULT]);
     }
   });
 

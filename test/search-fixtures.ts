@@ -236,6 +236,23 @@ export const statManaRuleLines: string[] = jsonLines("test/fixtures/search/stat-
 // Fearless Rebel). And two cards that can't lead a deck: Grizzly Bears and Black Lotus.
 export const commanderRoleLines: string[] = jsonLines("test/fixtures/search/commander-roles.jsonl");
 
+// 21 real printings for the card-shape words (#131), taken from the local full-card
+// database as our import stored it (Scryfall's Nov 2, 2026 file). French vanilla:
+// keyword lines alone, one going on after a comma (Abbey Gargoyles), one with a cost
+// after its keyword and a comma (Igneous Pouncer), one with an em dash (Bloodbraid
+// Challenger); and creatures that aren't: a line starting with a keyword's longer
+// phrase (Black Knight's protection from white), a number after the keyword (Arcbound
+// Worker), a semicolon (Bayou Dragonfly), a line of reminder text alone (Boros
+// Recruit), an activated keyword (Geyser Leaper, Yue, the Moon Spirit), Plot (Djinn of
+// Fool's Fall), other rules text (Mulldrifter) and none (Grizzly Bears); and two
+// double-faced tokens with a face with no rules text, the back (Soldier // Soldier, tgk1
+// 2) and the front (Goblin // Soldier, tgk1 4). Modal: a
+// Charm, a Spree card and a Season, and Blackmail, which chooses one of some cards.
+// Enters: in rules text (Mulldrifter) and in reminder text alone (Accomplished
+// Automaton, Arcbound Worker). Companion: Lurrus of the Dream-Den, and a Doctor's
+// companion (Ace, Fearless Rebel).
+export const cardShapeLines: string[] = jsonLines("test/fixtures/search/card-shapes.jsonl");
+
 // 6 real printings for the lists and flags (#89), taken from the local full-card
 // database as our import stored it (Oct 30, 2026): a Game Changer (Ad Nauseam ala 63),
 // a Reserved List card (Abeyance wth 1), both in boosters; a Story Spotlight in
@@ -828,5 +845,6 @@ export const newPrintingLines: string[] = jsonLines("test/fixtures/search/new-pr
 // printing (ecl 348), named "Steam Vents // Steam Vents", which Scryfall's is:shockland
 // finds too; Underground Sea (dual) in lea 285; Sulfur Falls (checkland) in isd 248;
 // Shivan Reef (painland) in apc 142; and Tundra Wolves (leg 40), on no list, though its
-// name starts with a dual's.
+// name starts with a dual's. #128 added one card for each of four more lists, and #131
+// Mutavault (m14 228), a creatureland, for is:manland, its alias.
 export const landListLines: string[] = jsonLines("test/fixtures/search/land-lists.jsonl");
