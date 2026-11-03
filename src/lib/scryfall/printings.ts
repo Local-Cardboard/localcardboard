@@ -11,12 +11,23 @@ export interface StagedPrinting {
   json: string;
 }
 
+// What prints, sets and is:unique read of a printing the import skips as not in paper
+// (decision 31's note), as Scryfall counts those too (research note §2, "Print
+// counts"). The oracle ID is missing only on a reversible card.
+export interface DigitalPrinting {
+  id: string;
+  oracleId: string | null;
+  set: string;
+  variation: boolean;
+}
+
 // A printing that fails the shape check (e.g. a fresh spoiler still being entered)
 // is an odd record (decision 39).
 export type PrintingLineResult =
   | { kind: "printing"; printing: StagedPrinting; hasTcgplayerProductId: boolean; set: string }
-  // A digital-only printing's keywords are kept for kw: (research note §2).
-  | { kind: "digital"; keywords: string[] }
+  // A digital-only printing's keywords are kept for kw: (research note §2), and what the
+  // print counts read of it (#166).
+  | { kind: "digital"; keywords: string[]; printing: DigitalPrinting }
   | { kind: "odd"; odd: Omit<OddRecord, "file"> };
 
 // One line of the bulk file: check its shape, skip it if no shop could stock it,
@@ -44,7 +55,16 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
 
   const printing = result.data;
   if (printing.digital || !printing.games.includes("paper")) {
-    return { kind: "digital", keywords: printing.keywords };
+    return {
+      kind: "digital",
+      keywords: printing.keywords,
+      printing: {
+        id: printing.id,
+        oracleId: printing.oracle_id ?? null,
+        set: printing.set,
+        variation: printing.variation ?? false,
+      },
+    };
   }
 
   // Scryfall's prices go stale within a day and ours come from MTGJSON; the
@@ -70,6 +90,8 @@ export class PrintingTally {
   setCodes = new Set<string>();
   // The keywords of the digital-only printings skipped; the kept ones carry their own.
   digitalKeywords = new Set<string>();
+  // The digital-only printings skipped, for the print counts.
+  digitalPrintings: DigitalPrinting[] = [];
 
   summary() {
     return {
@@ -103,6 +125,7 @@ export async function* readPrintings(
     if (result.kind === "digital") {
       tally.digitalSkipped += 1;
       for (const keyword of result.keywords) tally.digitalKeywords.add(keyword);
+      tally.digitalPrintings.push(result.printing);
     } else if (result.kind === "odd") {
       tally.oddRecords.push({ file, ...result.odd });
       checkOddLimit(tally.oddRecords);

@@ -661,6 +661,23 @@ export const cardKeyword = pgTable(
   (table) => [index("card_keyword_folded_idx").on(table.folded)],
 );
 
+// The printings the Scryfall import skips as not in paper (decision 31): digital-only
+// ones, and a preview no game lists yet. Never shown or searched; prints, sets and
+// is:unique count them, as Scryfall's do, and paperprints and papersets those in a set
+// of card_set (research note §2, "Print counts"; #166). Each run that reads the card
+// file rebuilds them, keeping an odd one's row as it was (decision 39).
+export const digitalPrinting = pgTable(
+  "digital_printing",
+  {
+    scryfallId: uuid("scryfall_id").primaryKey(),
+    // Missing only on a reversible card, which then stands for itself, as in card_printing.
+    oracleId: uuid("oracle_id"),
+    setCode: text("set_code").notNull(),
+    variation: boolean().notNull(),
+  },
+  (table) => [index("digital_printing_oracle_id_idx").on(table.oracleId)],
+);
+
 // The types in Scryfall's type catalogs (/catalog/card-types, supertypes, creature-types
 // and the rest), which t: matches only whole: t:land doesn't find a Lander, t:legend
 // finds Legendary (research note §2, "t: and the types Scryfall knows"). Each run of

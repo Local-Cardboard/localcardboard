@@ -1,11 +1,11 @@
 import { and, inArray, isNull, sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
 import type { TypeCatalogs } from "@/lib/scryfall/api";
-import type { ReadingCounts } from "@/lib/scryfall/printings";
+import type { DigitalPrinting, ReadingCounts } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BrakeError, brakeMessage } from "./import-run";
 import { count, countChanged, type Db } from "./query";
-import { cardKeyword, cardPrinting, cardType, importRun } from "./schema";
+import { cardKeyword, cardPrinting, cardType, digitalPrinting, importRun } from "./schema";
 import { insertRows, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
@@ -84,6 +84,9 @@ export interface ScryfallCounts extends Partial<ReadingCounts> {
   brakeOverridden?: MissingOverride[];
   // How many keywords kw: knows after the run; left out when the card file was unchanged.
   keywords?: number;
+  // How many digital-only printings the print counts know after the run; left out when
+  // the card file was unchanged.
+  digitalPrintings?: number;
   // How many types t: knows from each of Scryfall's type catalogs after the run.
   types: Record<string, number>;
 }
@@ -137,6 +140,10 @@ export interface ApplyOptions {
   // The keywords of the digital-only printings the card file listed; the kept
   // printings' keywords are read from the staging table.
   digitalKeywords: string[];
+  // The digital-only printings the card file listed, and the IDs of its odd records,
+  // whose stored digital-only printings stay as they were.
+  digitalPrintings: DigitalPrinting[];
+  oddIds: string[];
   // This run's type catalogs, by name: they replace the stored ones whatever the card
   // file did.
   typeCatalogs: TypeCatalogs;
@@ -177,7 +184,10 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
       symbols: await merge(SYMBOL_TABLE),
       printings: options.loadPrintings ? await merge(PRINTING_TABLE) : null,
       ...(options.loadPrintings
-        ? { keywords: await rebuildKeywords(tx, options.digitalKeywords) }
+        ? {
+            keywords: await rebuildKeywords(tx, options.digitalKeywords),
+            digitalPrintings: await rebuildDigitalPrintings(tx, options),
+          }
         : {}),
       types: await replaceTypes(tx, options.typeCatalogs),
       ...options.run.reading,
@@ -254,6 +264,30 @@ async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<numbe
       SELECT jsonb_array_elements_text(${digital}::text::jsonb)
       RETURNING 1`,
   );
+}
+
+// Replaces the digital-only printings the print counts read with this run's, but an odd
+// record's, which stays as it was (decision 39). Like a keyword, none is shown and
+// nothing points at one, so one the card file no longer lists, or that reached paper, is
+// deleted, not marked missing.
+async function rebuildDigitalPrintings(
+  db: Db,
+  options: Pick<ApplyOptions, "digitalPrintings" | "oddIds">,
+): Promise<number> {
+  const odd = JSON.stringify(options.oddIds);
+  await db.execute(
+    sql`DELETE FROM ${digitalPrinting} WHERE ${digitalPrinting.scryfallId}::text NOT IN (
+      SELECT jsonb_array_elements_text(${odd}::text::jsonb))`,
+  );
+  const rows = JSON.stringify(options.digitalPrintings);
+  await db.execute(
+    sql`INSERT INTO ${digitalPrinting} (scryfall_id, oracle_id, set_code, variation)
+      SELECT id, "oracleId", "set", variation
+      FROM jsonb_to_recordset(${rows}::text::jsonb)
+        AS x(id uuid, "oracleId" uuid, "set" text, variation boolean)
+      ON CONFLICT (scryfall_id) DO NOTHING`,
+  );
+  return count(db, `SELECT count(*) AS n FROM digital_printing`);
 }
 
 // Replaces the types t: knows with this run's type catalogs, and counts each catalog's.

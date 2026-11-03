@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { database, expectIgnored, names, searchData } from "./search-data";
 import {
+  ACID_RAIN,
+  digitalHistoryLines,
+  digitalHistorySetLines,
   HAG,
+  HATEBLADE,
+  historyDigitalPrintings,
   historyId,
   historyLines,
   LANDING,
@@ -13,53 +18,80 @@ import {
 // The print-count words, prints, sets, paperprints, papersets and illustrations (#123),
 // as Scryfall counts a card's printings (research note §2, "Print counts"). Each count
 // is worked out by hand from the history fixtures (historyLines): Shivan Dragon has 14
-// printings in 11 sets, one a variation, with 6 artworks; Legion's Landing 2 printings
-// sharing a front face's art; Whiteout 2, one with no art; Brine Hag 1.
+// paper printings in 11 sets, one a variation, with 6 artworks, and 4 digital-only ones
+// in 3 sets more; Legion's Landing 2 printings sharing a front face's art; Whiteout 2,
+// one with no art, and 1 digital-only in a set more; Brine Hag 1, and a digital-only
+// variation. And (#166) Mardu Hateblade, 1 paper printing and 1 digital-only in its set,
+// ktk, a paper set; Acid Rain, 1 paper printing and 1 digital-only in a digital set.
 
-searchData({ printings: historyLines, control: HAG });
+searchData({
+  sets: digitalHistorySetLines,
+  printings: [...historyLines, ...digitalHistoryLines],
+  digitalPrintings: historyDigitalPrintings,
+  control: HAG,
+});
 
 describe("prints and paperprints", () => {
   it("count a card's printings, whatever else the search matches", async () => {
-    // Scryfall: !"Shivan Dragon" paperprints=49 and !"Lightning Bolt" paperprints=69,
-    // each its printings but variations; !"Whiteout" paperprints=2 (Nov 2, 2026).
-    for (const word of ["prints", "paperprints"]) {
-      expect(await names(`${word}=13`), word).toEqual([SHIVAN]);
-      expect(await names(`${word}:13`), word).toEqual([SHIVAN]);
-      expect(await names(`${word}>2`), word).toEqual([SHIVAN]);
-      expect(await names(`${word}>=2`), word).toEqual([LANDING, SHIVAN, WHITEOUT]);
-      expect(await names(`${word}<2`), word).toEqual([HAG]);
-      expect(await names(`${word}<=2`), word).toEqual([HAG, LANDING, WHITEOUT]);
-      expect(await names(`${word}!=2`), word).toEqual([HAG, SHIVAN]);
-      expect(await names(`${word}>1.5 ${word}<2.5`), word).toEqual([LANDING, WHITEOUT]);
-      // One printing of Shivan Dragon is enough to find it.
-      expect(await names(`${word}=13 s:lea`), word).toEqual([SHIVAN]);
-    }
+    // Scryfall: !"Shivan Dragon" prints=53 and paperprints=49, and !"Lightning Bolt"
+    // paperprints=69, each its printings but variations; !"Whiteout" prints=3 and
+    // paperprints=2 (Nov 2, 2026).
+    expect(await names("prints=17")).toEqual([SHIVAN]);
+    expect(await names("prints:17")).toEqual([SHIVAN]);
+    expect(await names("paperprints=13")).toEqual([SHIVAN]);
+    expect(await names("paperprints:13")).toEqual([SHIVAN]);
+    expect(await names("prints>3")).toEqual([SHIVAN]);
+    expect(await names("prints>=3")).toEqual([SHIVAN, WHITEOUT]);
+    expect(await names("paperprints>=3")).toEqual([SHIVAN]);
+    expect(await names("prints<2")).toEqual([HAG]);
+    expect(await names("prints<=2")).toEqual([ACID_RAIN, HAG, LANDING, HATEBLADE]);
+    expect(await names("prints!=2")).toEqual([HAG, SHIVAN, WHITEOUT]);
+    expect(await names("paperprints>1.5 paperprints<2.5")).toEqual([LANDING, HATEBLADE, WHITEOUT]);
+    // One printing of Shivan Dragon is enough to find it.
+    expect(await names("prints=17 s:lea")).toEqual([SHIVAN]);
+    expect(await names("paperprints=13 s:lea")).toEqual([SHIVAN]);
+  });
+
+  it("count digital-only printings in prints, and in paperprints those in a paper set", async () => {
+    // Scryfall: !"Acid Rain" prints=2 and paperprints=1, its me4 36 on Magic Online
+    // alone; !"Mardu Hateblade" paperprints=2, its ktk 16y on Arena alone but in Khans
+    // of Tarkir (Nov 2, 2026).
+    expect(await names("prints=2")).toEqual([ACID_RAIN, LANDING, HATEBLADE]);
+    expect(await names("paperprints=2")).toEqual([LANDING, HATEBLADE, WHITEOUT]);
+    expect(await names("paperprints=1")).toEqual([ACID_RAIN, HAG]);
   });
 
   it("leave out variations and missing printings", async () => {
     // Scryfall: !"Shivan Dragon" paperprints=49 though it lists 50 paper printings,
     // 5ed 267† a variation; !"Reality Ripple" paperprints=1, with a variation of its
-    // own (Nov 2, 2026). A printing Scryfall no longer lists isn't searched (decision 77).
-    expect(await names("prints=14")).toEqual([]);
+    // own; !"Grafted Identity" prints=6 and !Vizzerdrix prints=6, each with digital-only
+    // variations as well (Nov 2, 2026). A printing Scryfall no longer lists isn't
+    // searched (decision 77).
+    expect(await names("prints=18")).toEqual([]);
+    expect(await names('!"Brine Hag" prints=1')).toEqual([HAG]);
     await markMissing(database, [historyId("sld", "7180")]);
-    expect(await names("prints=12")).toEqual([SHIVAN]);
+    expect(await names("prints=16")).toEqual([SHIVAN]);
+    expect(await names("paperprints=12")).toEqual([SHIVAN]);
   });
 
   it("means not with a minus sign", async () => {
     expect(await names("-prints>1")).toEqual([HAG]);
-    expect(await names("-paperprints=2")).toEqual([HAG, SHIVAN]);
+    expect(await names("-paperprints=2")).toEqual([ACID_RAIN, HAG, SHIVAN]);
   });
 });
 
 describe("sets and papersets", () => {
-  it("count the sets a card was printed in", async () => {
-    // Scryfall: !"Sol Ring" papersets=72 and !"Lightning Bolt" papersets=42 (Nov 2, 2026).
-    for (const word of ["sets", "papersets"]) {
-      expect(await names(`${word}=11`), word).toEqual([SHIVAN]);
-      expect(await names(`${word}<11`), word).toEqual([HAG, LANDING, WHITEOUT]);
-      expect(await names(`${word}=1`), word).toEqual([HAG]);
-      expect(await names(`-${word}=1`), word).toEqual([LANDING, SHIVAN, WHITEOUT]);
-    }
+  it("count the sets a card was printed in, sets digital ones too", async () => {
+    // Scryfall: !"Shivan Dragon" sets=41 and papersets=38, !"Acid Rain" sets=2,
+    // !"Mardu Hateblade" sets=1, !"Sol Ring" papersets=72 and !"Lightning Bolt"
+    // papersets=42 (Nov 2, 2026).
+    expect(await names("sets=14")).toEqual([SHIVAN]);
+    expect(await names("papersets=11")).toEqual([SHIVAN]);
+    expect(await names("sets<11")).toEqual([ACID_RAIN, HAG, LANDING, HATEBLADE, WHITEOUT]);
+    expect(await names("sets=1")).toEqual([HAG, HATEBLADE]);
+    expect(await names("papersets=1")).toEqual([ACID_RAIN, HAG, HATEBLADE]);
+    expect(await names("-sets=1")).toEqual([ACID_RAIN, LANDING, SHIVAN, WHITEOUT]);
+    expect(await names("-papersets=1")).toEqual([LANDING, SHIVAN, WHITEOUT]);
   });
 });
 
@@ -69,7 +101,7 @@ describe("illustrations", () => {
     // its variation's art its own (Nov 2, 2026).
     expect(await names("illustrations=6")).toEqual([SHIVAN]);
     expect(await names("illustrations>1")).toEqual([SHIVAN]);
-    expect(await names("illustrations=1")).toEqual([HAG, LANDING, WHITEOUT]);
+    expect(await names("illustrations=1")).toEqual([ACID_RAIN, HAG, LANDING, HATEBLADE, WHITEOUT]);
     expect(await names("-illustrations=1")).toEqual([SHIVAN]);
   });
 
@@ -98,9 +130,16 @@ describe("every print-count word", () => {
   it("splits a value where its number ends", async () => {
     // Scryfall: !"Signal Pest" pow=0e finds it, and pow=0q doesn't; prints, sets,
     // paperprints, papersets and illustrations split the same way (Oct 30, 2026).
+    // The cards counted once whose name holds an "e": not Acid Rain.
+    const once: Record<string, string[]> = {
+      prints: [HAG],
+      sets: [HAG, HATEBLADE],
+      paperprints: [HAG],
+      papersets: [HAG, HATEBLADE],
+      illustrations: [HAG, LANDING, HATEBLADE, WHITEOUT],
+    };
     for (const word of WORDS) {
-      const once = word === "illustrations" ? [HAG, LANDING, WHITEOUT] : [HAG];
-      expect(await names(`${word}=1e`), word).toEqual(once);
+      expect(await names(`${word}=1e`), word).toEqual(once[word]);
       expect(await names(`${word}=1q`), word).toEqual([]);
     }
   });
