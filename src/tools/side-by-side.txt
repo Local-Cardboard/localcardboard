@@ -87,3 +87,26 @@ e17 date>=blb date<dsk
 e18 t:pest year<=2021
 e19 t:pest date=stx
 e20 !"Voldaren Bloodcaster" ft:/doves/
+
+# #154 (15g): the last word groups, one or two searches each, each testing the group's
+# own rule: has: fields, default printings, the copy words Scryfall also has (finishes,
+# lang:, usd), tags, printing history and unique:. Where docs/research/scryfall-search.md
+# §2 measured one, it's reused. g14 holds unique:art in the search itself, with game:paper
+# beside it, as Scryfall's --unique art option shows no extras where the word does.
+# prefer: and order: change no count, so they're compared by their first names in the
+# research note instead.
+g01 has:flavorname
+g02 has:related
+g03 is:default
+g04 --extras --unique prints is:atypical
+g05 is:etched -is:foil
+g06 lang:ph
+g07 lang:ja
+g08 usd>1000
+g09 otag:"dethrone effect"
+g10 art:chipmunk
+g11 paperprints=1
+g12 in:lea
+g13 is:reprint
+g14 t:pest unique:art game:paper
+g15 --unique prints t:creature
