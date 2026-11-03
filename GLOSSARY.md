@@ -35,7 +35,7 @@ A printing with a whole card on each side, usually the same card with different 
 _Avoid_: double-faced card (one card with two faces, a different thing)
 
 **Extras**:
-Cards outside a normal deck: tokens, emblems, art-series cards and the like (Scryfall's word). They have printings and stock lines like any other card.
+Cards Scryfall leaves out of results unless a search names them: tokens, emblems, art-series cards, planes and phenomena, schemes, vanguards, memorabilia, helper cards typed Card, and playtest, holiday, HasCon and Heroes of the Realm cards and The List's Unfinity cards (Scryfall's word). Un-set cards are not extras. They have printings and stock lines like any other card.
 
 **Content warning**:
 Scryfall's flag on a printing it advises against using, e.g. the printings of the seven cards Wizards removed from play in 2020 over racist depictions.
@@ -119,8 +119,11 @@ _Avoid_: TCGplayer ID on its own (a set has a TCGplayer number too)
 Scryfall's search language, e.g. `id<=bg t:creature o:dies`, as our search understands it.
 
 **Search word**:
-One part of the search syntax that tests one thing about a card, e.g. `t:creature` or `usd<5`.
+The label that says what a term tests, e.g. `t` in `t:creature` or `usd` in `usd<5`. For `is:`, `has:` and `not:`, the word includes what follows the colon: `is:foil` and `is:fetchland` are two different search words.
 _Avoid_: keyword (in Magic, a keyword is an ability like flying)
+
+**Term**:
+One part of the search syntax that tests one thing about a card: a search word, a comparison and a value, e.g. `t:creature` or `usd<5`.
 
 **Advanced search**:
 The popup form that writes search syntax into the search bar, and fills itself in from the bar.
@@ -142,6 +145,17 @@ _Avoid_: illustration tag, function tag (describes what the card does instead)
 
 **Child tag**:
 A narrower tag filed under a broader one, e.g. blood-artist-ability under death-trigger. Searching for a tag also finds the cards of its child tags.
+
+**Tagging**:
+One link between a tag and what it describes: a card, for a function tag, or an artwork, for an art tag.
+_Avoid_: tag (the label itself), card tag
+
+**Tag name**:
+Any name a tag answers to in search: its short name, its display name or one of its other names. Names can change; the tag's Scryfall ID doesn't.
+_Avoid_: slug (a shop's permanent short name), label
+
+**Hidden tag**:
+A tag switched off by us. Its own name and taggings stop counting; the child tags under it still count.
 
 **Nickname**:
 A search word for a named group of cards that Scryfall doesn't define publicly, e.g. `is:fetchland` or `is:commander`.
@@ -170,4 +184,4 @@ A record in a source file that doesn't look right. It is skipped and listed; a f
 An import's stop when a run would remove or drop too much at once: nothing changes until a person checks and reruns it.
 
 **Missing**:
-A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted.
+A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted, but search never shows a missing printing.

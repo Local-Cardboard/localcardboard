@@ -1,32 +1,81 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { isDeepStrictEqual } from "node:util";
 import { weekdays, type ShopEntry } from "@/lib/shop-file";
-import { pointSql, type LatLng } from "./geography";
+import { inArea, milesBetween, type Area, type LatLng } from "./geography";
 import { shop, shopWeeklyEvent } from "./schema";
 
 type Db = PgAsyncDatabase<PgQueryResultHKT>;
 type ShopRow = typeof shop.$inferSelect;
 
-const METRES_PER_MILE = 1609.344;
-
 export type NearbyShop = ShopRow & { distanceMiles: number };
 
 // Listed shops within `miles` of `point`, nearest first.
 export async function shopsNear(db: Db, point: LatLng, miles: number): Promise<NearbyShop[]> {
-  const origin = pointSql(point);
-  const distance = sql<number>`ST_Distance(${shop.location}, ${origin})`.mapWith(Number);
-  const rows = await db
-    .select({ shop, distanceMetres: distance })
+  const distance = milesBetween(shop.location, point).mapWith(Number);
+  return (
+    await db
+      .select({ shop, distanceMiles: distance })
+      .from(shop)
+      .where(and(eq(shop.listed, true), inArea(shop.location, { place: point, miles })))
+      .orderBy(distance, asc(shop.slug))
+  ).map((row) => ({ ...row.shop, distanceMiles: row.distanceMiles }));
+}
+
+// The shops that count for a search, as a subquery: every listed shop, or only those
+// inside the area when there is one (decision 74). Columns: id, slug, name, and
+// distance_miles, null without an area.
+export function countedShops(area: Area | undefined): SQL {
+  const distance = area ? milesBetween(shop.location, area.place) : sql`NULL::double precision`;
+  return sql`(
+    SELECT ${shop.id} AS id, ${shop.slug} AS slug, ${shop.name} AS name, ${distance} AS distance_miles
+    FROM ${shop}
+    WHERE ${shop.listed}${area ? sql` AND ${inArea(shop.location, area)}` : sql``}
+  )`;
+}
+
+// The shop lookup (#110; decisions 68 and 74), behind search's shop: and M5's
+// as-you-type list: listed shops whose slug is the text or whose name holds it,
+// ignoring case. The text is plain text, never a pattern.
+export function shopNamed(text: string): SQL {
+  const lower = text.toLowerCase();
+  return sql`${shop.listed} AND (lower(${shop.slug}) = ${lower} OR strpos(lower(${shop.name}), ${lower}) > 0)`;
+}
+
+export interface FoundShop {
+  slug: string;
+  name: string;
+  // Only when there's a search area.
+  distanceMiles?: number;
+}
+
+// The shops the text names inside the search area, nearest first, or every listed
+// shop it names, by slug, without one.
+export function lookUpShops(db: Db, text: string, area?: Area): Promise<FoundShop[]> {
+  return namedShops(db, text, area, area && inArea(shop.location, area));
+}
+
+// The listed shops the text names outside the search area, nearest first: why a
+// shop: term matches nothing (decision 74).
+export function shopsOutside(db: Db, text: string, area: Area): Promise<FoundShop[]> {
+  return namedShops(db, text, area, sql`NOT ${inArea(shop.location, area)}`);
+}
+
+async function namedShops(
+  db: Db,
+  text: string,
+  area: Area | undefined,
+  where: SQL | undefined,
+): Promise<FoundShop[]> {
+  const distance = area && milesBetween(shop.location, area.place).mapWith(Number);
+  const found = await db
+    .select({ slug: shop.slug, name: shop.name, distanceMiles: distance ?? sql<null>`NULL` })
     .from(shop)
-    .where(
-      and(
-        eq(shop.listed, true),
-        sql`ST_DWithin(${shop.location}, ${origin}, ${miles * METRES_PER_MILE}::double precision)`,
-      ),
-    )
-    .orderBy(distance, asc(shop.slug));
-  return rows.map((row) => ({ ...row.shop, distanceMiles: row.distanceMetres / METRES_PER_MILE }));
+    .where(and(shopNamed(text), where))
+    .orderBy(...(distance ? [distance] : []), asc(shop.slug));
+  return found.map(({ distanceMiles, ...named }) =>
+    distanceMiles === null ? named : { ...named, distanceMiles },
+  );
 }
 
 export interface LoadSummary {

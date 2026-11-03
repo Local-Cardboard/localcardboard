@@ -1,0 +1,57 @@
+import { sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { cardPrinting, cardSet } from "@/db/schema";
+import type { Term } from "@/lib/search/reader";
+import { inList } from "./compare";
+import { setNicknameOf, squashed } from "./set-nicknames";
+
+// What the set words (sets.ts) and the block and set group words (blocks.ts) share:
+// finding the sets tied to the set a term names, by its code, its name, its name
+// squashed or a nickname, whatever its capitals. And what the kinds-of-set words (set-kinds.ts), is:default
+// (default.ts) and the extras hidden by default (extras.ts) share: a printing's set
+// type. Set fields come from the set table (decision 52).
+
+// The set the term names, and a set tied to it.
+export const named = alias(cardSet, "named");
+export const member = alias(cardSet, "member");
+
+// The printings whose set is a `member` that `related` ties to the set `term` names.
+export function setsOf(term: Term, related: SQL): SQL {
+  return sql`${cardPrinting.setCode} IN (SELECT ${member.code} FROM ${cardSet} AS member JOIN ${cardSet} AS named
+    ON ${isNamed(named, term.value)}
+    WHERE ${related})`;
+}
+
+// True when the set table lists a set `value` names.
+export function aSetNamed(value: string): SQL {
+  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${isNamed(cardSet, value)})`;
+}
+
+// A set's name squashed: lower-cased, without its spaces and the marks Scryfall drops
+// from it, `&`, `'`, `,`, `-`, `.`, `/` and `:`, but with its brackets and `×`
+// (s:duskmournhouseofhorror finds dsk, s:urlconventionpromos purl, and
+// s:"thelist(unfinityfoiledition)" ulst, but s:thelistunfinityfoiledition nothing;
+// Nov 3, 2026).
+const squashedName = (set: typeof cardSet | typeof named): SQL =>
+  sql`regexp_replace(lower(${set.name}), '[ &'',./:-]', '', 'g')`;
+
+// True of a `set` (the set table, or `named`) that `value` names by its code or its
+// whole name, whatever its capitals, by its name squashed, or by one of Scryfall's set
+// nicknames (#167; set-nicknames.ts).
+function isNamed(set: typeof cardSet | typeof named, value: string): SQL {
+  const squashedValue = squashed(value);
+  const byName = sql`${set.code} = lower(${value}) OR lower(${set.name}) = lower(${value})
+    OR ${squashedName(set)} = ${squashedValue}`;
+  const nicknamed = setNicknameOf(value);
+  return nicknamed === undefined
+    ? sql`(${byName})`
+    : sql`(${byName} OR ${set.code} = ${nicknamed})`;
+}
+
+// The printings whose set has one of these set types. A printing whose set the set
+// table doesn't list has none.
+export function setTypeIs(...setTypes: string[]): SQL {
+  const setTypeList = inList(setTypes);
+  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${cardPrinting.setCode}
+    AND ${cardSet.setType} IN (${setTypeList}))`;
+}

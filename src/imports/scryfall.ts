@@ -1,4 +1,9 @@
 // Loads Scryfall's printings, sets and symbols into the database. Run nightly (M6).
+// Digital-only printings are read and skipped (decision 31), but every printing's
+// keywords, theirs too, are kept for kw: to tell a known keyword from an unknown one,
+// and each one's set and variation flag for prints, sets and is:unique to count.
+// Every run, an unchanged card file's included, also replaces the types t: knows with
+// Scryfall's type catalogs.
 //   npm run import:scryfall                    normal run; skips a card file no newer than the last
 //   npm run import:scryfall -- --force         load the card file anyway
 //   npm run import:scryfall -- --allow-missing let one run past the safety brake,
@@ -26,6 +31,7 @@ await runImportCommand("import:scryfall", {
     for (const odd of report.oddRecords) console.log(`    ${describeOdd(odd)}`);
     console.log(`  sets           ${report.sets} (digital-only left out)`);
     console.log(`  symbols        ${report.symbols}`);
+    console.log(`  types          ${describeTypes(report.types)}`);
     console.log(
       `  sets not listed ${report.setsNotListed.length}${report.setsNotListed.length ? `: ${report.setsNotListed.join(", ")}` : ""}`,
     );
@@ -40,6 +46,11 @@ await runImportCommand("import:scryfall", {
     );
     console.log(`  sets       ${describe(counts.sets)}`);
     console.log(`  symbols    ${describe(counts.symbols)}`);
+    console.log(`  types      ${describeTypes(counts.types)}`);
+    if (counts.keywords !== undefined) console.log(`  keywords   ${counts.keywords} known to kw:`);
+    if (counts.digitalKept !== undefined) {
+      console.log(`  digital    ${counts.digitalKept} digital-only kept for the print counts`);
+    }
     if (counts.printings) {
       console.log(
         `  ${counts.lines} lines, ${counts.digitalSkipped} digital-only skipped, ` +
@@ -60,4 +71,11 @@ function describe(counts: TableCounts): string {
     `${counts.added} added, ${counts.changed} changed, ` +
     `${counts.markedMissing} marked missing, ${counts.returned} came back`
   );
+}
+
+// "561 known to t: (card-types 19, supertypes 7, …)"
+function describeTypes(types: Record<string, number>): string {
+  const total = Object.values(types).reduce((sum, n) => sum + n, 0);
+  const each = Object.entries(types).map(([name, n]) => `${name} ${n}`);
+  return `${total} known to t: (${each.join(", ")})`;
 }

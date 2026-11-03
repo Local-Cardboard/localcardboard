@@ -1,6 +1,6 @@
 {
   "name": "localcardboard",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,15 +12,20 @@
     "start": "next start",
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "format": "prettier --write .",
+    "prepare": "simple-git-hooks",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "import:scryfall": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/scryfall.ts",
     "import:prices": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/prices.ts",
+    "import:tags": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/tags.ts",
     "import:stock": "tsx src/imports/stock.ts",
     "import:shops": "tsx src/imports/shops.ts",
-    "scryfall:search": "tsx src/tools/scryfall-search.ts"
+    "search": "tsx src/db/search/command.ts",
+    "dev-stock": "tsx src/db/search/dev-stock.ts",
+    "scryfall:search": "tsx src/tools/scryfall-search.ts",
+    "side-by-side": "tsx src/tools/side-by-side.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",
@@ -40,7 +45,9 @@
     "eslint": "10.13.0",
     "eslint-config-next": "16.4.3",
     "eslint-config-prettier": "10.1.8",
+    "lint-staged": "17.6.0",
     "prettier": "3.9.10",
+    "simple-git-hooks": "2.14.0",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.0.5"
@@ -48,5 +55,12 @@
   "allowScripts": {
     "esbuild": false,
     "unrs-resolver": false
+  },
+  "simple-git-hooks": {
+    "pre-commit": "npx lint-staged"
+  },
+  "lint-staged": {
+    "*": "prettier --check --ignore-unknown",
+    "*.{ts,tsx,js,mjs}": "eslint --max-warnings 0 --no-warn-ignored"
   }
 }

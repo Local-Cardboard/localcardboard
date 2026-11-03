@@ -16,3 +16,5 @@ Every search word our data can answer works at launch. Words we have no data for
 - “because Cardmarket and Cardhoarder prices aren't loaded.” ([comment on issue #12](https://github.com/healingpro/localcardboard/issues/12#issuecomment-6483207206))
 - “`cube:` can't be supported: Scryfall doesn't publish its cube lists.” ([comment on issue #12](https://github.com/healingpro/localcardboard/issues/12#issuecomment-6480358921))
 - “`review` is Scryfall's own order” ([`docs/research/scryfall-search.md`, “6. Data each search word needs”](https://github.com/healingpro/localcardboard/blob/136b21d/docs/research/scryfall-search.md#6-data-each-search-word-needs))
+
+**Note (Oct 30, 2026):** `kw:` with a keyword Scryfall doesn't know (`kw:fly`) is ignored the same way, with an "unknown keyword" warning. Search knows a keyword from `card_keyword`, which the Scryfall import fills with the keywords of every printing it reads, digital-only ones included, as Scryfall counts those (decision 31's note; [issue #64](https://github.com/healingpro/localcardboard/issues/64)).

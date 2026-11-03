@@ -29,16 +29,16 @@ const url = "https://api.scryfall.com/bulk-data/default_cards";
 
 describe("Scryfall client", () => {
   it("names the app, its version and a contact in the User-Agent", () => {
-    expect(appVersion).toBe("0.3.1");
+    expect(appVersion).toBe("0.4.0");
     expect(userAgent).toBe(
-      "LocalCardboard/0.3.1 (+https://localcardboard.com; contact@localcardboard.com)",
+      "LocalCardboard/0.4.0 (+https://localcardboard.com; contact@localcardboard.com)",
     );
   });
 
   it("sends our User-Agent and the right Accept header to the API and the file host", async () => {
     const fake = fakeScryfall();
     const client = createScryfallClient({ fetch: fake.fetch, minApiIntervalMs: 0 });
-    const listing = await fetchBulkListing(client);
+    const listing = await fetchBulkListing(client, "default_cards");
     const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
     try {
       await client.download(listing.jsonl_download_uri, join(dir, "f.gz"), {
@@ -233,7 +233,7 @@ describe("Scryfall client", () => {
         }),
     ]);
     const client = createScryfallClient({ fetch, minApiIntervalMs: 0 });
-    await expect(fetchBulkListing(client)).rejects.toThrow(
+    await expect(fetchBulkListing(client, "default_cards")).rejects.toThrow(
       /^Scryfall bulk listing: jsonl_download_uri: /,
     );
   });

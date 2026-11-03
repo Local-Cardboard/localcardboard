@@ -1,42 +1,58 @@
 // Shows what Scryfall's own search answers, to check our search against it. Use this
 // instead of curl: it sends our User-Agent and Accept header and keeps Scryfall's
-// rate limit, even across runs and side-by-side sessions.
+// rate limit, even across runs and side-by-side sessions. It runs about one search a
+// second, so 60 searches take a minute and 1,000 take about 17: try values from
+// Scryfall's syntax guide before sweeping every possible one.
 //   npm run scryfall:search -- 't:pest'                 total, warnings, first 5 names
 //   npm run scryfall:search -- 't:pest' 'o:"~ dies"'    several queries, spaced out
 //   npm run scryfall:search -- --names 20 't:pest'      show more names (0 for none)
 //   npm run scryfall:search -- --unique prints 't:pest' count printings (or art)
 //   npm run scryfall:search -- --extras 't:pest'        include extras, as include:extras does
-import { homedir } from "node:os";
-import { join } from "node:path";
+//   npm run scryfall:search -- 't:pest' '-t:creature'  a query may start with a minus
+//   npm run scryfall:search -- --all-games 't:pest'     digital cards too
+//   npm run scryfall:search -- --printings 't:pest'     each card's printing: set, number,
+//                                                       release date and language
+// Each query searches paper cards only (game:paper added), as our database holds only
+// paper printings, unless it names game: itself or --all-games is given. game:paper is
+// added with the query in brackets, where Scryfall refuses a display option (prefer:,
+// order:, unique: and so on), so a query with one names game:paper itself:
+//   npm run scryfall:search -- --printings 't:pest prefer:oldest game:paper'
 import { parseArgs } from "node:util";
-import { searchScryfall, waitForTurn } from "@/lib/scryfall/search";
-
-// Between runs, a wider gap than the 2 searches a second Scryfall allows, so two
-// sessions probing at once stay inside it.
-const GAP_BETWEEN_RUNS_MS = 1000;
-const stamp = join(homedir(), ".cache", "localcardboard", "scryfall-last-search");
+import { commandArgs } from "@/lib/command-args";
+import {
+  GAP_BETWEEN_RUNS_MS,
+  inPaper,
+  readUnique,
+  SEARCH_STAMP,
+  searchScryfall,
+  waitForTurn,
+} from "@/lib/scryfall/search";
 
 const { values, positionals } = parseArgs({
+  args: commandArgs(),
   allowPositionals: true,
   options: {
     names: { type: "string", default: "5" },
     unique: { type: "string" },
     extras: { type: "boolean", default: false },
+    printings: { type: "boolean", default: false },
+    "all-games": { type: "boolean", default: false },
   },
 });
 
-const unique = values.unique;
-if (unique !== undefined && unique !== "cards" && unique !== "art" && unique !== "prints") {
-  throw new Error(`--unique takes cards, art or prints, not ${unique}`);
-}
+const unique = values.unique === undefined ? undefined : readUnique(values.unique);
 const shown = Number(values.names);
 if (positionals.length === 0) throw new Error("give at least one query");
 
-for (const query of positionals) {
-  await waitForTurn(stamp, GAP_BETWEEN_RUNS_MS);
+const queries = positionals.map((positional) => positional.trim());
+for (const query of values["all-games"] ? queries : queries.map(inPaper)) {
+  await waitForTurn(SEARCH_STAMP, GAP_BETWEEN_RUNS_MS);
   const answer = await searchScryfall(query, { unique, includeExtras: values.extras });
   console.log(`${query}\n  ${answer.total} ${answer.total === 1 ? "card" : "cards"}`);
   for (const warning of answer.warnings) console.log(`  warning: ${warning}`);
   if (answer.details) console.log(`  ${answer.details}`);
-  for (const name of answer.names.slice(0, shown)) console.log(`  ${name}`);
+  answer.names.slice(0, shown).forEach((name, index) => {
+    const printing = values.printings ? `  ${answer.printings[index]}` : "";
+    console.log(`  ${name}${printing}`);
+  });
 }

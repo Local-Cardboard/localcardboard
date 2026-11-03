@@ -1,10 +1,11 @@
 import { and, inArray, isNull, sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
-import type { ReadingCounts } from "@/lib/scryfall/printings";
+import type { TypeCatalogs } from "@/lib/scryfall/api";
+import type { DigitalPrinting, ReadingCounts } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
-import { BrakeError } from "./import-run";
+import { BrakeError, brakeMessage } from "./import-run";
 import { count, countChanged, type Db } from "./query";
-import { cardPrinting, importRun } from "./schema";
+import { cardKeyword, cardPrinting, cardType, digitalPrinting, importRun } from "./schema";
 import { insertRows, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
@@ -81,6 +82,13 @@ export interface ScryfallCounts extends Partial<ReadingCounts> {
   symbols: TableCounts;
   // Tables where --allow-missing let a large removal through.
   brakeOverridden?: MissingOverride[];
+  // How many keywords kw: knows after the run; left out when the card file was unchanged.
+  keywords?: number;
+  // How many digital-only printings the print counts know after the run; left out when
+  // the card file was unchanged.
+  digitalKept?: number;
+  // How many types t: knows from each of Scryfall's type catalogs after the run.
+  types: Record<string, number>;
 }
 
 // The brake trips when a run would mark more than 1% of a table's rows missing,
@@ -114,10 +122,14 @@ export async function stageSymbols(db: Db, symbols: ScryfallSymbol[]): Promise<v
 export async function keepSkippedPrintings(db: Db, oddRecords: OddRecord[]): Promise<void> {
   const ids = oddRecords.flatMap((odd) => (odd.id ? [odd.id] : []));
   if (ids.length === 0) return;
+  const skippedAndPresent = and(
+    isNull(cardPrinting.missingSince),
+    inArray(cardPrinting.scryfallId, ids),
+  );
   await db.execute(sql`
     INSERT INTO ${sql.identifier(SCRYFALL_STAGING.printings.name)} (key, data)
     SELECT ${cardPrinting.scryfallId}, ${cardPrinting.data} FROM ${cardPrinting}
-    WHERE ${and(isNull(cardPrinting.missingSince), inArray(cardPrinting.scryfallId, ids))}
+    WHERE ${skippedAndPresent}
     ON CONFLICT (key) DO NOTHING`);
 }
 
@@ -125,6 +137,16 @@ export interface ApplyOptions {
   // False when the card file was unchanged: card_printing is left alone.
   loadPrintings: boolean;
   allowMissing: boolean;
+  // The keywords of the digital-only printings the card file listed; the kept
+  // printings' keywords are read from the staging table.
+  digitalKeywords: string[];
+  // The digital-only printings the card file listed, and the IDs of its odd records,
+  // whose stored digital-only printings stay as they were.
+  digitalPrintings: DigitalPrinting[];
+  oddIds: string[];
+  // This run's type catalogs, by name: they replace the stored ones whatever the card
+  // file did.
+  typeCatalogs: TypeCatalogs;
   run: {
     startedAt: Date;
     fileUri: string;
@@ -143,13 +165,9 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
     const merge = async (spec: TableSpec) => {
       const counts = await mergeTable(tx, spec);
       if (tooManyMissing(counts.markedMissing, counts.present)) {
-        const share = ((counts.markedMissing / counts.present) * 100).toFixed(1);
         if (!options.allowMissing) {
-          throw new BrakeError(
-            `safety brake: ${counts.markedMissing} of ${counts.present} ${spec.label} (${share}%) ` +
-              `would be marked missing, so nothing was changed. If Scryfall really removed them, ` +
-              `rerun with --allow-missing.`,
-          );
+          const share = { part: counts.markedMissing, stored: counts.present, what: spec.label };
+          throw new BrakeError(brakeMessage([share], "marked missing"));
         }
         brakeOverridden.push({
           table: spec.target,
@@ -165,6 +183,13 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
       sets: await merge(SET_TABLE),
       symbols: await merge(SYMBOL_TABLE),
       printings: options.loadPrintings ? await merge(PRINTING_TABLE) : null,
+      ...(options.loadPrintings
+        ? {
+            keywords: await rebuildKeywords(tx, options.digitalKeywords),
+            digitalKept: await rebuildDigitalPrintings(tx, options),
+          }
+        : {}),
+      types: await replaceTypes(tx, options.typeCatalogs),
       ...options.run.reading,
       ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
     };
@@ -221,4 +246,62 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
   );
 
   return { added, changed, markedMissing, returned, present };
+}
+
+// Replaces the keywords kw: knows with those of this run's card file: every staged
+// printing's (a skipped odd one's stored keywords included), and the digital-only
+// ones'. A keyword is no printing, and nothing points at one, so a keyword no printing
+// lists any more is deleted, not marked missing as decision 33 has printings.
+async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<number> {
+  const staging = sql.identifier(SCRYFALL_STAGING.printings.name);
+  const digital = JSON.stringify(digitalKeywords);
+  await db.delete(cardKeyword);
+  return countChanged(
+    db,
+    sql`INSERT INTO ${cardKeyword} (keyword)
+      SELECT jsonb_array_elements_text(data->'keywords') FROM ${staging}
+      UNION
+      SELECT jsonb_array_elements_text(${digital}::text::jsonb)
+      RETURNING 1`,
+  );
+}
+
+// Replaces the digital-only printings the print counts read with this run's, but an odd
+// record's, which stays as it was (decision 39). Like a keyword, none is shown and
+// nothing points at one, so one the card file no longer lists, or that reached paper, is
+// deleted, not marked missing. The rows go in as one jsonb parameter, as rebuildKeywords'
+// digital keywords do, not through a staging table (staging.ts): about 9,200 rows, near
+// 1 MB of JSON, far below what decision 35's memory cap guards against.
+async function rebuildDigitalPrintings(
+  db: Db,
+  options: Pick<ApplyOptions, "digitalPrintings" | "oddIds">,
+): Promise<number> {
+  const odd = JSON.stringify(options.oddIds);
+  await db.execute(
+    sql`DELETE FROM ${digitalPrinting} WHERE ${digitalPrinting.scryfallId}::text NOT IN (
+      SELECT jsonb_array_elements_text(${odd}::text::jsonb))`,
+  );
+  const rows = JSON.stringify(options.digitalPrintings);
+  await db.execute(
+    sql`INSERT INTO ${digitalPrinting} (scryfall_id, oracle_id, set_code, variation)
+      SELECT id, "oracleId", "set", variation
+      FROM jsonb_to_recordset(${rows}::text::jsonb)
+        AS x(id uuid, "oracleId" uuid, "set" text, variation boolean)
+      ON CONFLICT (scryfall_id) DO NOTHING`,
+  );
+  return count(db, sql`SELECT count(*) AS n FROM ${digitalPrinting}`);
+}
+
+// Replaces the types t: knows with this run's type catalogs, and counts each catalog's.
+// Like a keyword, a type is no printing and nothing points at one, so a type Scryfall
+// drops is deleted, not marked missing as decision 33 has printings.
+async function replaceTypes(db: Db, catalogs: TypeCatalogs): Promise<Record<string, number>> {
+  await db.delete(cardType);
+  const rows = Object.entries(catalogs).flatMap(([catalog, types]) =>
+    types.map((type) => ({ catalog, type })),
+  );
+  const inserted = await db.insert(cardType).values(rows).returning({ catalog: cardType.catalog });
+  const counts: Record<string, number> = {};
+  for (const { catalog } of inserted) counts[catalog] = (counts[catalog] ?? 0) + 1;
+  return counts;
 }

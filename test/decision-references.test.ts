@@ -24,6 +24,25 @@ describe("decision citations", () => {
     expect(new Set(adrNumbers).size).toBe(adrNumbers.length);
   });
 
+  // The layout docs/agents/domain.md describes, so a hand-written ADR keeps it.
+  it("lays every ADR out the same way", () => {
+    const layout = new RegExp(
+      [
+        "^---\\n",
+        "status: (accepted|withdrawn|superseded by \\d{4})\\n",
+        "date: [A-Z][a-z]{2} (\\d{1,2}, )?\\d{4}\\n",
+        "---\\n\\n",
+        "# .+\\n\\n",
+        "[^\\n]+\\n\\n",
+        "\\*\\*Why:\\*\\*( |\\n\\n- )",
+      ].join(""),
+    );
+    const misfits = adrFiles.filter(
+      (name) => !layout.test(readFileSync(join("docs/adr", name), "utf8")),
+    );
+    expect(misfits).toEqual([]);
+  });
+
   it("names only decisions that have an ADR file", () => {
     const citations: string[] = [];
     const missing: string[] = [];

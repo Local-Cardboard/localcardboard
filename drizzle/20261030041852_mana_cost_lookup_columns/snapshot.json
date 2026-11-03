@@ -1,0 +1,87 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "be949763-fa59-4fc7-a259-7e0ee7c29193",
+  "prevIds": [
+    "b55b3474-d55e-4f18-ad1e-86458d52b1fe"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_mana_cost"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_mana_cost",
+        "n|col|public.card_printing.face_mana_cost",
+        "e|col|public.card_printing.face_mana_cost"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "permanent_mana_cost"
+      ],
+      "writes": [
+        "s|col|public.card_printing.permanent_mana_cost",
+        "n|col|public.card_printing.permanent_mana_cost",
+        "e|col|public.card_printing.permanent_mana_cost"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_mana_cost",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "CASE WHEN jsonb_path_exists(data, '$.card_faces[*] ? (@.mana_cost != \"\").mana_cost') THEN jsonb_path_query_array(data, '$.card_faces[*] ? (@.mana_cost != \"\").mana_cost')\n    WHEN jsonb_path_exists(data, '$ ? (!exists(@.card_faces) && @.mana_cost != \"\").mana_cost') THEN jsonb_path_query_array(data, '$ ? (!exists(@.card_faces) && @.mana_cost != \"\").mana_cost')\n    ELSE '[\"\"]'::jsonb END",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "permanent_mana_cost",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "CASE WHEN jsonb_path_exists(data, '$.card_faces[*] ? (@.mana_cost != \"\" && @.type_line like_regex \"^[^—]*(Artifact|Battle|Creature|Enchantment|Land|Planeswalker)\").mana_cost') THEN jsonb_path_query_array(data, '$.card_faces[*] ? (@.mana_cost != \"\" && @.type_line like_regex \"^[^—]*(Artifact|Battle|Creature|Enchantment|Land|Planeswalker)\").mana_cost')\n    WHEN jsonb_path_exists(data, '$ ? (!exists(@.card_faces) && @.mana_cost != \"\" && @.type_line like_regex \"^[^—]*(Artifact|Battle|Creature|Enchantment|Land|Planeswalker)\").mana_cost') THEN jsonb_path_query_array(data, '$ ? (!exists(@.card_faces) && @.mana_cost != \"\" && @.type_line like_regex \"^[^—]*(Artifact|Battle|Creature|Enchantment|Land|Planeswalker)\").mana_cost')\n    ELSE '[\"\"]'::jsonb END",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

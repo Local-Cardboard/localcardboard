@@ -1,0 +1,35 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "90ef197b-83fb-46a4-bc47-79416306bf71",
+  "prevIds": [
+    "a9e0d91e-2bde-4aa2-8ab2-9ddcb28d371b"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_defense"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_defense",
+        "n|col|public.card_printing.face_defense",
+        "e|col|public.card_printing.face_defense"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"face_defense\"]"
+    }
+  ]
+}

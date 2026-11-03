@@ -1,0 +1,168 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "fe508334-57ea-45b9-99a8-8116df58628e",
+  "prevIds": [
+    "6470ed36-5f5c-4c1d-942a-4b87023644c9"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "watermarks"
+      ],
+      "writes": [
+        "s|col|public.card_printing.watermarks",
+        "n|col|public.card_printing.watermarks",
+        "e|col|public.card_printing.watermarks"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "border_color"
+      ],
+      "writes": [
+        "s|col|public.card_printing.border_color",
+        "n|col|public.card_printing.border_color",
+        "e|col|public.card_printing.border_color"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "security_stamp"
+      ],
+      "writes": [
+        "s|col|public.card_printing.security_stamp",
+        "n|col|public.card_printing.security_stamp",
+        "e|col|public.card_printing.security_stamp"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_watermarks_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_watermarks_idx",
+        "n|idx|public.card_printing_watermarks_idx",
+        "e|idx|public.card_printing_watermarks_idx",
+        "n|rel|public.card_printing_watermarks_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.watermarks"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "watermarks",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "array_remove(ARRAY[lower(data->>'watermark'), lower(data->'card_faces'->0->>'watermark'),\n    lower(data->'card_faces'->1->>'watermark'), lower(data->'card_faces'->2->>'watermark'),\n    lower(data->'card_faces'->3->>'watermark'), lower(data->'card_faces'->4->>'watermark')], NULL)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "border_color",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "data->>'border_color'",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "security_stamp",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "data->>'security_stamp'",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_watermarks_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "watermarks",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

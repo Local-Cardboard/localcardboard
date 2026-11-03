@@ -9,6 +9,7 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres, { type Sql } from "postgres";
 import { copyRows, insertRows, type RowStager } from "@/db/staging";
+import { TAG_FILES } from "@/lib/scryfall/tags";
 
 const migrationsFolder = "./drizzle";
 
@@ -65,12 +66,27 @@ export function testStager(database: TestDatabase): RowStager {
 
 // Empties the shop tables, for tests that load their own shops.
 export async function resetShops(database: TestDatabase): Promise<void> {
-  await database.rows(sql`TRUNCATE shop_weekly_event, shop RESTART IDENTITY`);
+  await database.rows(sql`TRUNCATE stock_line, shop_weekly_event, shop RESTART IDENTITY`);
 }
 
-// Empties the Scryfall tables, the prices that point at them, and the run log.
+// Empties the stock table.
+export async function resetStock(database: TestDatabase): Promise<void> {
+  await database.rows(sql`TRUNCATE stock_line`);
+}
+
+// Empties the Scryfall tables, the prices and stock that point at them, and the run log.
 export async function resetScryfall(database: TestDatabase): Promise<void> {
   await database.rows(
-    sql`TRUNCATE card_price, card_printing, card_set, card_symbol, import_run RESTART IDENTITY`,
+    sql`TRUNCATE stock_line, card_price, card_printing, card_set, card_symbol, card_keyword, digital_printing, card_type, import_run RESTART IDENTITY`,
   );
+}
+
+// Empties the tag tables and the tag imports' runs.
+export async function resetTags(database: TestDatabase): Promise<void> {
+  const sources = sql.join(
+    Object.values(TAG_FILES).map(({ source }) => sql`${source}`),
+    sql`, `,
+  );
+  await database.rows(sql`TRUNCATE tagging, tag`);
+  await database.rows(sql`DELETE FROM import_run WHERE source IN (${sources})`);
 }

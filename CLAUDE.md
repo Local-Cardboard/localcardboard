@@ -24,7 +24,9 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 ## Workflow
 
 - One milestone per branch, through a PR that Ronny reviews, approves and merges.
+- Size each ticket to one behaviour, about 300 changed lines with tests. Base the estimate on a similar past commit's size (`git log --shortstat`), not a guess.
 - Work on the branch the shared folder is on; switch it only when Ronny names the branch. Put side branches in a git worktree.
+- `/implement-spec`: the milestone's branch is the integration branch, and a daytime run opens no PR; the milestone's one PR comes after its last ticket. Point each builder at `docs/agents/builder-brief.md`, and add only what's particular to its ticket. Overnight runs, one session per group of at most five sub-tickets, the last opening the build PR as a draft: `docs/agents/implement-spec-run.md`.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
 - If a change touches more than one container (web, database, imports), say so up front.
 - Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month.
@@ -44,7 +46,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 
 - Plain SQL-shaped queries through Drizzle.
 - Keep Postgres closed to the internet; the app and imports connect locally.
-- Read library and framework docs through the Context7 tools, Scryfall's API docs included (`/websites/scryfall_api`); use web search only for what Context7 doesn't cover. Confirm Scryfall's rules, numbers and dates on scryfall.com itself with curl, sending our User-Agent and an Accept header: scryfall.com refuses WebFetch. Check what Scryfall's search answers with `npm run scryfall:search`, which keeps its rate limit across sessions; read its usage comment first.
+- Read library and framework docs through the Context7 tools, Scryfall's API docs included (`/websites/scryfall_api`); use web search only for what Context7 doesn't cover. Confirm Scryfall's rules, numbers and dates on scryfall.com itself with curl, sending our User-Agent and an Accept header: scryfall.com refuses WebFetch. Check what Scryfall's search answers with `npm run scryfall:search`, which keeps its rate limit across sessions; read its usage comment (`src/tools/scryfall-search.ts`) first. Building a search word: `docs/agents/search-words.md`.
 - Next.js: before writing Next.js code, read the relevant guide in `node_modules/next/dist/docs/`. It ships with the installed version, so it beats Context7 and memory; this Next.js has breaking changes from older versions.
 
 ## Agent skills

@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { customType } from "drizzle-orm/pg-core";
 
 export interface LatLng {
@@ -12,6 +12,24 @@ export const geographyPoint = customType<{ data: LatLng; driverData: string }>({
   toDriver: (value) => pointSql(value),
   fromDriver: (value) => parseEwkbPoint(value),
 });
+
+export const METRES_PER_MILE = 1609.344;
+
+// A place and a straight-line distance in miles around it.
+export interface Area {
+  place: LatLng;
+  miles: number;
+}
+
+// The straight-line distance in miles from a geography column to a point.
+export function milesBetween(column: unknown, point: LatLng): SQL<number> {
+  return sql<number>`(ST_Distance(${column}, ${pointSql(point)}) / ${METRES_PER_MILE})`;
+}
+
+// Whether a geography column lies within the area.
+export function inArea(column: unknown, { place, miles }: Area): SQL {
+  return sql`ST_DWithin(${column}, ${pointSql(place)}, ${miles * METRES_PER_MILE}::double precision)`;
+}
 
 export function pointSql({ lat, lng }: LatLng) {
   return sql`ST_SetSRID(ST_MakePoint(${lng}::double precision, ${lat}::double precision), 4326)::geography`;

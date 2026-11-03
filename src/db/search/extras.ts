@@ -1,0 +1,164 @@
+import { sql, type SQL } from "drizzle-orm";
+import { cardPrinting, cardSet } from "@/db/schema";
+import type { Part, Term } from "@/lib/search/reader";
+import { canonicalValue } from "@/lib/search/words";
+import { blockCondition, setGroupCondition } from "./blocks";
+import { inList } from "./compare";
+import { funnyPrinting } from "./joke-printings";
+import { layoutIn, token } from "./layout-lookup";
+import { setTypeIs } from "./set-lookup";
+import { setCodeCondition } from "./sets";
+
+// Extras are left out of results unless the search names them, as on Scryfall (decision
+// 59; research note §2, "Extras", measured Oct 30, 2026), or says include:extras, which
+// the engine reads (#99).
+
+// The layouts of emblems, art-series cards, planes and phenomena, schemes and
+// vanguards. Tokens are is:token's (layout-lookup.ts): Mechtitan's reversible Secret
+// Lair printing (sld 1969) is hidden.
+const extraLayout = layoutIn(["emblem", "art_series", "planar", "scheme", "vanguard"]);
+
+// The Un-sets, whose joke cards Scryfall shows: Unglued, Unhinged, Unstable,
+// Unsanctioned, Unfinity, Unfinity's sticker sheets and Ponies: The Galloping. Its
+// other funny sets (playtest cards, Happy Holidays, Heroes of the Realm, HasCon, The
+// List's Unfinity cards) are hidden; no field we hold sets the two apart.
+const UN_SETS = inList(["ugl", "unh", "ust", "und", "unf", "sunf", "ptg"]);
+
+// A set whose every printing is an extra.
+const inExtraSet = setTypeIs("memorabilia", "token", "minigame");
+const inFunnySet = setTypeIs("funny");
+
+// A Dungeon (its own type, not a Dungeon Master) is shown, though its set is a token
+// or memorabilia one (tafr, oafr) and Undercity's layout is a double-faced token's.
+const dungeon = sql`${cardPrinting.typeLine} ~ '^[^—]*\\mDungeon\\M'`;
+
+// A helper card typed Card alone, such as Secret Lair's Storm Counter (sld 2422).
+const helperCard = sql`${cardPrinting.typeLine} ~ '(^|// )Card( |$)'`;
+
+// A sticker sheet outside the Un-sets, such as Secret Lair's Sticker sheet (sld
+// 335–339), typed Stickers alone as a helper card is typed Card (#158). Unfinity's
+// (sunf) are shown; Enhancement Stickers (thp3) is hidden by its memorabilia set.
+const stickerSheet = sql`${cardPrinting.typeLine} ~ '(^|// )Stickers( |$)'`;
+
+// A joke printing outside the Un-sets is hidden, unless it is silver-bordered and not
+// a promo: the Secret Lair Ponies show, the joke promos (Rules Lawyer j17, Booster
+// Tutor pal04) and Blacker Lotus's Secret Lair printing don't.
+const jokeElsewhere = sql`${funnyPrinting}
+  AND NOT (${cardPrinting.borderColor} = 'silver' AND NOT ${cardPrinting.promo})`;
+
+// Whether a printing is an extra, left out unless the search names extras. Never null:
+// a reversible card has no oracle ID for funnyPrinting to read.
+export const extraPrinting: SQL = sql`COALESCE(NOT (${dungeon}) AND (
+  ${token}
+  OR ${extraLayout}
+  OR ${helperCard}
+  OR ${inExtraSet}
+  OR (${cardPrinting.setCode} NOT IN (${UN_SETS}) AND (${inFunnySet} OR ${jokeElsewhere} OR ${stickerSheet}))),
+  false)`;
+
+// The type words that show extras: t:token, emblem, plane, phenomenon, scheme, vanguard
+// and card, whatever their capitals, but not negated, as a pattern, or as part of a
+// type (t:tok and t:"token creature" don't).
+const EXTRA_TYPES = new Set([
+  "token",
+  "emblem",
+  "plane",
+  "phenomenon",
+  "scheme",
+  "vanguard",
+  "card",
+]);
+
+// The is: words that show extras, negated too (-is:token shows them), but for is:funny,
+// which shows them only unnegated. is:doublesided is is:dfc on Scryfall. is:extra finds
+// them, and -is:fbb shows them though is:fbb finds none (#132). Six field words do too,
+// as has: and not: (has:watermark, not:related), though the other field words don't
+// (has:flavor, has:artist; #159, #163).
+const EXTRA_IS_WORDS = new Set([
+  "token",
+  "artseries",
+  "planar",
+  "dfc",
+  "doublesided",
+  "oversized",
+  "playtest",
+  "extra",
+  "fbb",
+  "watermark",
+  "flavorname",
+  "related",
+  "back",
+  "tcgplayer",
+  "cardmarket",
+]);
+
+// The words that show extras whatever their value, negated too: watermarks and artists
+// (wm:nothing, -a:zzzzq; #159, #162). artists>=1 doesn't.
+const EXTRA_WORDS = new Set(["wm", "a"]);
+
+// The set words that show extras when the set they name has an extra printing (s:hho,
+// b:dmu, -s:tdmu), negated too: s: by its code alone (s:"Happy Holidays" doesn't), b: and
+// g: by any name (namedSetShows).
+const SET_WORDS: Record<string, (term: Term) => SQL> = {
+  s: setCodeCondition,
+  b: blockCondition,
+  g: setGroupCondition,
+};
+
+// The condition that leaves extras out of the part's results, unless the part names
+// them. One term that names them anywhere shows them for the whole search, as on
+// Scryfall (t:pest (t:token or t:creature) finds the playtest Pest too).
+export function extrasCondition(part: Part): SQL {
+  const shows = showingTerms(part, false);
+  if (shows === true) return sql`true`;
+  const shown = [sql`NOT ${extraPrinting}`, ...shows];
+  return sql`(${sql.join(shown, sql` OR `)})`;
+}
+
+// true when a term shows extras whatever the database holds; else the conditions, one
+// a set word, under which a term shows them.
+function showingTerms(part: Part, negated: boolean): true | SQL[] {
+  const isNegated = negated !== part.negated;
+  if (part.type === "term") return termShows(part, isNegated);
+  const found: SQL[] = [];
+  for (const inner of part.parts) {
+    const shows = showingTerms(inner, isNegated);
+    if (shows === true) return true;
+    found.push(...shows);
+  }
+  return found;
+}
+
+function termShows(term: Term, negated: boolean): true | SQL[] {
+  const value = term.value.toLowerCase();
+  const plain = term.form !== "regex";
+  if (term.word === "t" && plain && !negated && EXTRA_TYPES.has(value)) return true;
+  if (term.word === "border" && !negated && value === "silver") return true;
+  if (EXTRA_WORDS.has(term.word)) return true;
+  // A name: pattern, negated too, but not a plain name, an exact one or another word's
+  // pattern (name:/./ does, name:bird, !bird and o:/./ don't; #160).
+  if (term.word === "name" && term.form === "regex") return true;
+  if (term.word === "is") {
+    const isValue = canonicalValue("is", term.value);
+    if (isValue === "funny" && !negated) return true;
+    if (isValue !== undefined && EXTRA_IS_WORDS.has(isValue)) return true;
+  }
+  const setCondition = SET_WORDS[term.word];
+  if (setCondition && plain) return [namedSetShows(term, setCondition(term))];
+  return [];
+}
+
+// Whether the set the term names has an extra printing among those the term matches:
+// for s:, a set it names by its code, the set table's or a printing's when the set
+// table doesn't list it; for b: and g:, by any name. Scryfall's s:sld gives 1,827
+// cards, s:secretlair and s:"secret lair drop" 1,793 (1,827 with extras); b:sld,
+// b:secretlair and b:"secret lair drop" 1,827; g:sld, g:secretlair and g:"secret lair
+// drop" 1,941 (Nov 3, 2026; #167).
+function namedSetShows(term: Term, matches: SQL): SQL {
+  const hasExtra = sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
+  if (term.word !== "s") return hasExtra;
+  const code = sql`lower(${term.value})`;
+  const byCode = sql`(EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${code})
+    OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = ${code}))`;
+  return sql`(${byCode} AND ${hasExtra})`;
+}

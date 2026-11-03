@@ -1,0 +1,87 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "c0ef59e1-2fd0-4a6e-8997-a1e788de3327",
+  "prevIds": [
+    "189ed3e9-97fe-4744-8652-82324b522534"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_tilde_oracle_text"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_tilde_oracle_text",
+        "n|col|public.card_printing.face_tilde_oracle_text",
+        "e|col|public.card_printing.face_tilde_oracle_text"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_tilde_full_oracle_text"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_tilde_full_oracle_text",
+        "n|col|public.card_printing.face_tilde_full_oracle_text",
+        "e|col|public.card_printing.face_tilde_full_oracle_text"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_tilde_oracle_text",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "CASE WHEN data ? 'card_faces' THEN array_remove(ARRAY[regexp_replace(regexp_replace(regexp_replace(data->'card_faces'->0->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g'), '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->'card_faces'->0->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->'card_faces'->0->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->'card_faces'->0->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->'card_faces'->0->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi'), regexp_replace(regexp_replace(regexp_replace(data->'card_faces'->1->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g'), '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->'card_faces'->1->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->'card_faces'->1->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->'card_faces'->1->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->'card_faces'->1->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi'), regexp_replace(regexp_replace(regexp_replace(data->'card_faces'->2->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g'), '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->'card_faces'->2->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->'card_faces'->2->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->'card_faces'->2->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->'card_faces'->2->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi'), regexp_replace(regexp_replace(regexp_replace(data->'card_faces'->3->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g'), '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->'card_faces'->3->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->'card_faces'->3->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->'card_faces'->3->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->'card_faces'->3->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi'), regexp_replace(regexp_replace(regexp_replace(data->'card_faces'->4->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g'), '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->'card_faces'->4->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->'card_faces'->4->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->'card_faces'->4->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->'card_faces'->4->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi')], NULL)\n    ELSE ARRAY[regexp_replace(regexp_replace(regexp_replace(data->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g'), '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi')] END",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_tilde_full_oracle_text",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "CASE WHEN data ? 'card_faces' THEN array_remove(ARRAY[regexp_replace(regexp_replace(data->'card_faces'->0->>'oracle_text', '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->'card_faces'->0->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->'card_faces'->0->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->'card_faces'->0->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->'card_faces'->0->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi'), regexp_replace(regexp_replace(data->'card_faces'->1->>'oracle_text', '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->'card_faces'->1->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->'card_faces'->1->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->'card_faces'->1->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->'card_faces'->1->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi'), regexp_replace(regexp_replace(data->'card_faces'->2->>'oracle_text', '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->'card_faces'->2->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->'card_faces'->2->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->'card_faces'->2->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->'card_faces'->2->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi'), regexp_replace(regexp_replace(data->'card_faces'->3->>'oracle_text', '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->'card_faces'->3->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->'card_faces'->3->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->'card_faces'->3->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->'card_faces'->3->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi'), regexp_replace(regexp_replace(data->'card_faces'->4->>'oracle_text', '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->'card_faces'->4->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->'card_faces'->4->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->'card_faces'->4->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->'card_faces'->4->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi')], NULL)\n    ELSE ARRAY[regexp_replace(regexp_replace(data->>'oracle_text', '(?<![[:alnum:]])(?:~' || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN data->>'name' ~ '[.!]' THEN '' ELSE '|' || regexp_replace(data->>'name', '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || CASE WHEN regexp_replace(data->>'name', '(?:, | of | the ).*$', '') ~ '[.!]' THEN '' ELSE '|' || regexp_replace(regexp_replace(data->>'name', '(?:, | of | the ).*$', ''), '[^[:alnum:][:space:]]', '\\\\\\&', 'g') END || ')(?![[:alnum:]])', '~', 'g'), '\\mthis (?:creature|land|artifact|enchantment|battle|spell|card|permanent|token|aura|equipment|vehicle|saga|siege|class|case|mount|attraction|contraption|spacecraft|planet|dungeon)\\M', '~', 'gi')] END",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

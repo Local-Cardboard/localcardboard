@@ -1,0 +1,97 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "21012bd5-ec2a-457c-8dd7-79f48e1c2e64",
+  "prevIds": [
+    "90ef197b-83fb-46a4-bc47-79416306bf71"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "type_line"
+      ],
+      "writes": [
+        "s|col|public.card_printing.type_line",
+        "n|col|public.card_printing.type_line",
+        "e|col|public.card_printing.type_line"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_type_line_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_type_line_idx",
+        "n|idx|public.card_printing_type_line_idx",
+        "e|idx|public.card_printing_type_line_idx",
+        "n|rel|public.card_printing_type_line_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.type_line"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "type_line",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "COALESCE(data->>'type_line',\n          (data->'card_faces'->0->>'type_line') || ' // ' || (data->'card_faces'->1->>'type_line'))",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_type_line_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "type_line",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": {
+              "name": "gin_trgm_ops",
+              "default": false
+            }
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

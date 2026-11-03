@@ -1,0 +1,118 @@
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { search } from "@/db/search/engine";
+import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDatabase } from "./db";
+import type { DigitalPrinting } from "@/lib/scryfall/printings";
+import {
+  loadDigitalPrintings,
+  loadPrintings,
+  loadSets,
+  loadTags,
+  type TestTag,
+} from "./search-fixtures";
+
+// What the search word test files share: their fixture sets and printings, and the
+// ways to search them. A test file calls searchData() once, at its top.
+
+// The test file's database, from its beforeAll on.
+export let database: TestDatabase;
+
+// The fixture card expectIgnored finds alongside the word it ignores.
+let control: string;
+
+// The fixture printings, for everyPrinting.
+let fixturePrintings: { set: string; collector_number: string }[];
+
+export function searchData(fixtures: {
+  // Scryfall's set lines, when the test file needs its sets.
+  sets?: string[];
+  printings: string[];
+  // Tags tagging those printings, when the test file needs them.
+  tags?: TestTag[];
+  // Digital-only printings, as the Scryfall import keeps them for the print counts.
+  digitalPrintings?: DigitalPrinting[];
+  control: string;
+}): void {
+  control = fixtures.control;
+  fixturePrintings = fixtures.printings.map(
+    (line) => JSON.parse(line) as { set: string; collector_number: string },
+  );
+
+  beforeAll(async () => {
+    database = await openTestDatabase();
+  });
+
+  beforeEach(async () => {
+    await resetShops(database);
+    await resetScryfall(database);
+    if (fixtures.sets) await loadSets(database, fixtures.sets);
+    await loadPrintings(database, fixtures.printings);
+    if (fixtures.digitalPrintings) await loadDigitalPrintings(database, fixtures.digitalPrintings);
+    if (fixtures.tags) {
+      await resetTags(database);
+      await loadTags(database, fixtures.tags, fixtures.printings);
+    }
+  });
+
+  afterAll(async () => {
+    await database.close();
+  });
+}
+
+// These tests load no stock, so they search every card (decision 60).
+export async function find(text: string) {
+  const result = await search(database.db, { text: `${text} include:unstocked` });
+  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+  return result;
+}
+
+export const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
+
+// The card and the printing that represents it, as "name set number": the newest of its
+// matching printings.
+export const printings = async (text: string) =>
+  (await find(text)).cards.map(
+    (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
+  );
+
+// Every fixture printing `text` finds, as "name set number", sorted: a search shows one
+// printing a card, so this searches for each fixture printing in turn.
+export async function everyPrinting(text: string): Promise<string[]> {
+  const found = await Promise.all(
+    fixturePrintings.map((printing) =>
+      printings(`(${text}) s:${printing.set} cn:"${printing.collector_number}"`),
+    ),
+  );
+  return found.flat().sort();
+}
+
+// Every fixture card, by name, as `search` finds them (names, or namesWithExtras): the
+// test file's fixtures have `count` cards, none with a content warning.
+export async function everyCard(
+  count: number,
+  search: (text: string) => Promise<string[]> = names,
+): Promise<string[]> {
+  const all = await search("-is:contentwarning");
+  expect(all).toHaveLength(count);
+  return all;
+}
+
+// The cards or printings in `every` but those `left` out.
+export const others = (every: string[], ...left: string[]) =>
+  every.filter((item) => !left.includes(item));
+
+// The search with the extras shown that it would leave out (#98), for tests that search
+// tokens, art-series cards and the like along with other cards, as Scryfall's numbers
+// with --extras do.
+export const withExtras = (text: string) => `${text} include:extras`;
+
+export const namesWithExtras = async (text: string) => names(withExtras(text));
+
+// Ignored with the warning, while the rest of the search (`!"<control card>"`) runs.
+export async function expectIgnored(text: string, reason: string) {
+  const result = await find(`!"${control}" ${text}`);
+  expect(
+    result.cards.map((card) => card.name),
+    text,
+  ).toEqual([control]);
+  expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+}

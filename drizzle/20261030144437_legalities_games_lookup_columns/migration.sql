@@ -1,0 +1,2 @@
+ALTER TABLE "card_printing" ADD COLUMN "legalities" jsonb GENERATED ALWAYS AS (data->'legalities') STORED;--> statement-breakpoint
+ALTER TABLE "card_printing" ADD COLUMN "games" jsonb GENERATED ALWAYS AS (data->'games') STORED;

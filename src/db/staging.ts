@@ -82,13 +82,10 @@ export const insertRows: RowStager = async (db, table, rows) => {
   let batch: StagingRow[] = [];
   const flush = async () => {
     if (batch.length === 0) return;
-    const values = batch.map(
-      (row) =>
-        sql`(${sql.join(
-          row.map((value, i) => sql`${String(value)}${casts[i]}`),
-          sql`, `,
-        )})`,
-    );
+    const values = batch.map((row) => {
+      const cells = row.map((value, i) => sql`${String(value)}${casts[i]}`);
+      return sql`(${sql.join(cells, sql`, `)})`;
+    });
     await db.execute(
       sql`INSERT INTO ${sql.identifier(table.name)} (${names}) VALUES ${sql.join(values, sql`, `)}`,
     );

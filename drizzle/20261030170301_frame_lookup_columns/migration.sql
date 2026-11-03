@@ -1,0 +1,2 @@
+ALTER TABLE "card_printing" ADD COLUMN "frame" text GENERATED ALWAYS AS (data->>'frame') STORED;--> statement-breakpoint
+ALTER TABLE "card_printing" ADD COLUMN "frame_effects" jsonb GENERATED ALWAYS AS (COALESCE(data->'frame_effects', '[]'::jsonb)) STORED;

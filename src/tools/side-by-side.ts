@@ -1,0 +1,70 @@
+// Runs the test searches listed in src/tools/side-by-side.txt on the database
+// DATABASE_URL names and through Scryfall's search, and prints each with our count
+// beside Scryfall's (decision 67). Run it on the full card database on a day its cards,
+// prices and tags were imported, so both sides count the same day's cards; the
+// results and their explanations go in docs/research/search-vs-scryfall.md.
+//   PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run side-by-side
+//   ... npm run side-by-side -- --only q01,q02     just these labels, such as one ticket's block
+//
+// It prints the run's date, then one line a search: its label, the search as listed,
+// our count, Scryfall's, and ours less Scryfall's; then, indented, what our search
+// ignored or found matching nothing, and Scryfall's warnings and details. Our side runs
+// the search as `npm run search -- --each` does, with include:unstocked and an area
+// holding no shop (--place 0,0 --miles 1), so it counts printings alone as Scryfall
+// does, and with include:extras and unique: when the line gives Scryfall --extras or
+// --unique. But --unique art doesn't count like for like: Scryfall's --unique art
+// option shows no extras, while its word unique:art does and ours always does (decision
+// 59), so a line wanting one result per artwork writes `unique:art game:paper` in the
+// search instead (g14, #154). Scryfall's side is `npm run scryfall:search`'s: our
+// User-Agent, paper cards only (game:paper added unless the search names game:), one
+// search a second, sharing its rate-limit stamp with other runs. About one search a
+// second, so 100 take about two minutes. A line's search may not hold a display option
+// (unique:, order:, prefer: …) unless it names game: itself, as
+// `npm run scryfall:search` says. Never run in CI (decision 21).
+import { readFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import { getDb } from "@/db/client";
+import { search } from "@/db/search/engine";
+import { readSearchList, runSideBySide } from "@/db/search/side-by-side";
+import {
+  GAP_BETWEEN_RUNS_MS,
+  SEARCH_STAMP,
+  searchScryfall,
+  waitForTurn,
+} from "@/lib/scryfall/search";
+
+// The area `npm run search -- --place 0,0 --miles 1` searches: no shop in it, so a card
+// is found through its printings only.
+const NO_SHOP_AREA = { place: { lat: 0, lng: 0 }, miles: 1 };
+
+const { values } = parseArgs({ options: { only: { type: "string" } } });
+
+try {
+  const listed = readSearchList(
+    await readFile(new URL("./side-by-side.txt", import.meta.url), "utf8"),
+  );
+  const only = values.only?.split(",").map((label) => label.trim());
+  const unknown = only?.filter((label) => !listed.some((entry) => entry.label === label));
+  if (unknown?.length) throw new Error(`--only names ${unknown.join(", ")}, not on the list`);
+  const searches = only ? listed.filter(({ label }) => only.includes(label)) : listed;
+
+  const db = getDb();
+  try {
+    await runSideBySide(
+      searches,
+      {
+        ours: (text) => search(db, { text, area: NO_SHOP_AREA }),
+        scryfall: async (query, options) => {
+          await waitForTurn(SEARCH_STAMP, GAP_BETWEEN_RUNS_MS);
+          return searchScryfall(query, options);
+        },
+      },
+      (line) => console.log(line),
+    );
+  } finally {
+    await db.$client.end();
+  }
+} catch (error) {
+  console.error(`side-by-side: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}

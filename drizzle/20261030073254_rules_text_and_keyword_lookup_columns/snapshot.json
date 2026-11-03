@@ -1,0 +1,171 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "41874bfc-bf1c-4b18-a302-78f1faeb4048",
+  "prevIds": [
+    "c575aaaf-3187-4cc7-b19e-5498e831dbb1"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_oracle_text"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_oracle_text",
+        "n|col|public.card_printing.face_oracle_text",
+        "e|col|public.card_printing.face_oracle_text"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_full_oracle_text"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_full_oracle_text",
+        "n|col|public.card_printing.face_full_oracle_text",
+        "e|col|public.card_printing.face_full_oracle_text"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "folded_keywords"
+      ],
+      "writes": [
+        "s|col|public.card_printing.folded_keywords",
+        "n|col|public.card_printing.folded_keywords",
+        "e|col|public.card_printing.folded_keywords"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_folded_keywords_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_folded_keywords_idx",
+        "n|idx|public.card_printing_folded_keywords_idx",
+        "e|idx|public.card_printing_folded_keywords_idx",
+        "n|rel|public.card_printing_folded_keywords_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.folded_keywords"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_oracle_text",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "CASE WHEN data ? 'card_faces' THEN array_remove(ARRAY[regexp_replace(data->'card_faces'->0->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g'), regexp_replace(data->'card_faces'->1->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g'), regexp_replace(data->'card_faces'->2->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g'), regexp_replace(data->'card_faces'->3->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g'), regexp_replace(data->'card_faces'->4->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g')], NULL)\n    ELSE ARRAY[regexp_replace(data->>'oracle_text', ' ?\\((?:[^()]|\\([^()]*\\))*\\)', '', 'g')] END",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_full_oracle_text",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "CASE WHEN data ? 'card_faces' THEN array_remove(ARRAY[data->'card_faces'->0->>'oracle_text', data->'card_faces'->1->>'oracle_text', data->'card_faces'->2->>'oracle_text', data->'card_faces'->3->>'oracle_text', data->'card_faces'->4->>'oracle_text'], NULL)\n    ELSE ARRAY[data->>'oracle_text'] END",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "folded_keywords",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "'|' || regexp_replace(regexp_replace(lower(regexp_replace(normalize(regexp_replace(data->>'keywords', '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')),\n          '\", \"', '|', 'g'), '[^a-z0-9|]', '', 'g') || '|'",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_folded_keywords_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "folded_keywords",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": {
+              "name": "gin_trgm_ops",
+              "default": false
+            }
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "30fbbab2-4734-412e-9f17-d4ec893e3d59",
+  "prevIds": [
+    "f027b255-ef32-4164-bba0-431082e6dd7c"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "illustration_ids"
+      ],
+      "writes": [
+        "s|col|public.card_printing.illustration_ids",
+        "n|col|public.card_printing.illustration_ids",
+        "e|col|public.card_printing.illustration_ids"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "illustration_ids",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "array_remove(ARRAY[(data->>'illustration_id')::uuid, CASE WHEN array_position(ARRAY[(data->>'illustration_id')::uuid], (data->'card_faces'->0->>'illustration_id')::uuid) IS NULL THEN (data->'card_faces'->0->>'illustration_id')::uuid END, CASE WHEN array_position(ARRAY[(data->>'illustration_id')::uuid, (data->'card_faces'->0->>'illustration_id')::uuid], (data->'card_faces'->1->>'illustration_id')::uuid) IS NULL THEN (data->'card_faces'->1->>'illustration_id')::uuid END, CASE WHEN array_position(ARRAY[(data->>'illustration_id')::uuid, (data->'card_faces'->0->>'illustration_id')::uuid, (data->'card_faces'->1->>'illustration_id')::uuid], (data->'card_faces'->2->>'illustration_id')::uuid) IS NULL THEN (data->'card_faces'->2->>'illustration_id')::uuid END, CASE WHEN array_position(ARRAY[(data->>'illustration_id')::uuid, (data->'card_faces'->0->>'illustration_id')::uuid, (data->'card_faces'->1->>'illustration_id')::uuid, (data->'card_faces'->2->>'illustration_id')::uuid], (data->'card_faces'->3->>'illustration_id')::uuid) IS NULL THEN (data->'card_faces'->3->>'illustration_id')::uuid END, CASE WHEN array_position(ARRAY[(data->>'illustration_id')::uuid, (data->'card_faces'->0->>'illustration_id')::uuid, (data->'card_faces'->1->>'illustration_id')::uuid, (data->'card_faces'->2->>'illustration_id')::uuid, (data->'card_faces'->3->>'illustration_id')::uuid], (data->'card_faces'->4->>'illustration_id')::uuid) IS NULL THEN (data->'card_faces'->4->>'illustration_id')::uuid END], NULL)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

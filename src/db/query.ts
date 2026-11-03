@@ -9,6 +9,15 @@ export async function rows<T>(db: Db, query: SQL): Promise<T[]> {
   return Array.isArray(result) ? (result as T[]) : (result as { rows: T[] }).rows;
 }
 
+// Runs `work` in a transaction whose statements each stop past `ms`, for this
+// transaction only, so imports keep their own limits.
+export function withTimeLimit<T>(db: Db, ms: number, work: (tx: Db) => Promise<T>): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT set_config('statement_timeout', ${String(ms)}, true)`);
+    return work(tx);
+  });
+}
+
 // Runs a query whose one row has a count `n`.
 export async function count(db: Db, query: SQL | string): Promise<number> {
   const [row] = await rows<{ n: number | string }>(

@@ -1,0 +1,131 @@
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { foldName } from "@/db/fold";
+import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
+import { postgresPattern } from "@/lib/search/patterns";
+import type { Term } from "@/lib/search/reader";
+import { hasType } from "./type-line";
+
+// The type line and text words, as Scryfall matches them (research note §1.3, §2 and
+// §6). `t:` matches the whole type line across faces, so `!"Westvale Abbey"
+// t:legendary` matches its back. A negated face-level word rejects a card if any face
+// matches (`!"Westvale Abbey" -t:creature` matches nothing): the engine's NOT around a
+// test that is true when any face matches gives exactly that, so each test here is
+// "some face matches", never "every face".
+
+// `t:legend` finds Legendary: a word or quoted phrase matches inside the type line,
+// whatever its capitals, " // " and "—" included (Scryfall: t:"creature — elf" finds
+// 644 cards, t:"creature elf" none; Oct 30, 2026). Type lines hold only ASCII and
+// "—", so nothing is folded. A run of spaces counts as one, as on Scryfall
+// (t:"legendary  creature" finds 3,617 cards, as t:"legendary creature" does). A
+// pattern runs over that same line (q12: `!"Westvale Abbey" t:/land.*creature/`
+// matches).
+//
+// But a word or phrase that names a type Scryfall knows matches only that whole type:
+// t:land doesn't find a Lander, t:bat no Battle, t:human no Inhuman (Scryfall: t:land
+// gives 1,262 cards, t:lan 1,709; Oct 31, 2026; #101). Such a type is also one a
+// card's rules text gives it: t:rogue finds Tajuru Paragon, "~ is also a Cleric,
+// Rogue, Warrior, and Wizard." (#102). The known types are those in Scryfall's type
+// catalogs, which each run of the Scryfall import stores in card_type, so a new set's
+// types are known the night it comes out; the search reads them there and never asks
+// Scryfall (decision 58; #106).
+export function typeCondition(term: Term): SQL {
+  const inside = textMatches(cardPrinting.typeLine, term);
+  if (term.form === "regex") return inside;
+  // Whatever its capitals and however many spaces it has: t:"time  lord" is Time Lord.
+  const type = term.value.replace(/\s+/g, " ").trim().toLowerCase();
+  const types = type === URZA ? [type, ...FOUND_BY_URZA] : [type];
+  // With card_type empty (before the first import), no type is known, so t: matches
+  // inside longer words, as before #101.
+  const known = sql`EXISTS (SELECT 1 FROM ${cardType} WHERE ${cardType.lowered} = ${type})`;
+  return sql`(CASE WHEN ${known} THEN ${hasType(types)} ELSE ${inside} END)`;
+}
+
+// Scryfall's one known type that finds others too: t:urza finds Urza's lands and the
+// Urzan Automaton token, though t:"urza's" and t:urzan find only their own (Oct 31,
+// 2026).
+const URZA = "urza";
+const FOUND_BY_URZA = ["urza's", "urzan"];
+
+// `o:` and `fo:` match a word or quoted phrase inside one face's rules text, whatever
+// its capitals, punctuation and accents as written (Scryfall: o:"flying haste" finds
+// nothing, o:khârn finds Khârn the Betrayer and o:kharn nothing; Oct 30, 2026). A run
+// of spaces counts as one, as on Scryfall (o:"draw  a card" finds what o:"draw a card"
+// does). `o:` reads the text without reminder text, `fo:` with it. A pattern runs
+// over one face at a time too, so it can't run from one face into the other (q38:
+// `!"Westvale Abbey" o:/token(.|\n)*indestructible/` matches nothing).
+export function rulesTextCondition(term: Term): SQL {
+  return someFaceMatches(rulesTextFaces(term), term);
+}
+
+// The faces' rules text an `o:` or `fo:` word, phrase or pattern reads. One holding ~
+// reads the text with the card itself written ~ (its name, the part of its name
+// before a comma, "of" or "the", or "this creature" and the like; research note §2,
+// q16 and q39, and the schema's withCardAsTilde), so `o:"~ enters tapped"` finds
+// "Alirios enters tapped" and "This land enters tapped", and `o:/^~ deals/` finds
+// "Shock deals 2 damage": in a pattern ~ is a plain character, matched as written.
+function rulesTextFaces(term: Term) {
+  const tilde = term.value.includes("~");
+  if (term.word === "fo") {
+    return tilde ? cardPrinting.faceTildeFullOracleText : cardPrinting.faceFullOracleText;
+  }
+  return tilde ? cardPrinting.faceTildeOracleText : cardPrinting.faceOracleText;
+}
+
+// `ft:` matches a word or quoted phrase inside one face's flavour text, by the same
+// rules as `o:` (Scryfall: ft:"weddings? how quaint" finds Voldaren Bloodcaster,
+// whose back face has it, ft:"weddings how quaint" and ft:"lim-dul" nothing; Oct 30,
+// 2026). A pattern reads the front face's flavour text only, as Scryfall's does
+// (Oct 30, 2026: !"Westvale Abbey" ft:/griselbrand/, !"Voldaren Bloodcaster"
+// ft:/doves/ and !"Reckless Waif" ft:/purse/ find nothing, though ft:griselbrand,
+// ft:doves and ft:purse find them by their backs). An adventure card's flavour text
+// is on its first face. A card without flavour text has nothing to match, so -ft:
+// keeps it.
+export function flavourTextCondition(term: Term): SQL {
+  if (term.form !== "regex") return someFaceMatches(cardPrinting.faceFlavorText, term);
+  const firstFace = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
+  const wholeCard = sql`${cardPrinting.data}->>'flavor_text'`;
+  const front = sql`coalesce(${firstFace}, ${wholeCard})`;
+  const match = textMatches(front, term);
+  return sql`(${front} IS NOT NULL AND ${match})`;
+}
+
+// True when one face's text, from a column holding each face's text, matches the
+// term.
+function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
+  const match = textMatches(sql`face.text`, term);
+  return sql`EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE ${match})`;
+}
+
+// True when the text matches the term: a pattern runs over it as written, and a word
+// or phrase matches inside it, whatever its capitals, a run of spaces counting as one.
+function textMatches(text: SQLWrapper, term: Term): SQL {
+  if (term.form === "regex") {
+    const pattern = postgresPattern(term.value);
+    return sql`${text} ~ ${pattern}`;
+  }
+  const inside = `%${likeEscaped(term.value.replace(/\s+/g, " "))}%`;
+  return sql`${text} ILIKE ${inside}`;
+}
+
+// `kw:` matches a whole keyword ability, ignoring capitals, accents, spaces and
+// marks, as the folded keywords column holds them (Scryfall: kw:firststrike finds
+// First strike). The engine first drops, with a warning, a keyword no printing lists
+// (keywordKnown), so kw:first never gets here.
+export function keywordCondition(term: Term): SQL {
+  const folded = foldName(sql`${term.value}::text`);
+  return sql`(${folded} <> '' AND ${cardPrinting.foldedKeywords} LIKE '%|' || ${folded} || '|%')`;
+}
+
+// Whether the term's keyword is one Scryfall knows: one some printing in its card
+// file lists, digital-only printings included (research note §2). kw:specialize is
+// known though no paper card has it, so it finds nothing; kw:fly is unknown.
+export function keywordKnown(term: Term): SQL {
+  const folded = foldName(sql`${term.value}::text`);
+  return sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`;
+}
+
+// Text matched as written, with LIKE's own marks (% and _) taken literally, as
+// Scryfall takes them (t:% finds nothing).
+function likeEscaped(text: string): string {
+  return text.replace(/[\\%_]/g, "\\$&");
+}

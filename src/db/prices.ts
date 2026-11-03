@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { CURRENCY, PROVIDER, type MtgjsonTally, type SkippedPrice } from "@/lib/mtgjson/csv";
 import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
 import { logRun } from "./import-run";
@@ -178,4 +178,23 @@ export async function applyPrices(db: Db, options: ApplyPricesOptions): Promise<
 // MTGJSON dates its builds by day; import_run stores that as midnight UTC.
 export function mtgjsonDate(date: string): Date {
   return new Date(`${date}T00:00:00Z`);
+}
+
+// TCGplayer's market price for the printing in one finish (decision 65's `usd` on a
+// copy): null when there is none.
+export function marketPrice(scryfallId: SQLWrapper, finish: SQLWrapper): SQL {
+  return sql`(SELECT price FROM card_price
+    WHERE scryfall_id = ${scryfallId} AND provider = ${PROVIDER} AND finish = ${finish})`;
+}
+
+// The order Scryfall's `usd` reads a printing's prices in: the nonfoil price, else the
+// foil, else the etched (measured Nov 1, 2026; research note §2, "Prices").
+const PRINTING_PRICE_ORDER: readonly Finish[] = ["nonfoil", "foil", "etched"];
+
+// The printing's one market price, as Scryfall's `usd` reads it for a printing: null
+// when it has none.
+export function printingMarketPrice(scryfallId: SQLWrapper): SQL {
+  const inOrder = PRINTING_PRICE_ORDER.map((finish) => marketPrice(scryfallId, sql`${finish}`));
+  const prices = sql.join(inOrder, sql`, `);
+  return sql`COALESCE(${prices})`;
 }

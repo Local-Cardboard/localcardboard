@@ -1,0 +1,638 @@
+// Every search word in Scryfall's search syntax, with its aliases (research note
+// docs/research/scryfall-search.md, §1 and §4), plus our own (decisions 68 and 73),
+// and how search treats each today. A word our data can't answer is ignored with
+// its reason, and the rest of the search runs (decision 56). Every other word is
+// ignored as "not built yet", and names the M8 ticket that builds it (`ticket: 42`), so
+// a ticket finds its own words with one search. Building a word replaces its ticket
+// with `built`; docs/agents/search-words.md has the steps and the pieces to reuse.
+import { readColours, readProducedMana } from "./colours";
+import { readDate } from "./dates";
+import { readLanguage } from "./languages";
+import { readDevotion, readManaCost } from "./mana";
+import { problemOf, type Read } from "./read";
+import { isStat, NUMBER, PLUS_SIGNED, readManaValue, readStatValue, STAT_WORDS } from "./stats";
+import type { Comparison, Term } from "./reader";
+
+// What a search word tests: the printing, a copy a shop has (the fitting copy rule,
+// decisions 65 and 68), or neither: an option for how results are shown.
+export type WordKind = "printing" | "copy" | "option";
+
+// "invalid" is a pattern PostgreSQL can't read, which only search can find out.
+// "replaced" is an option a later one of the same word replaces (prefer:).
+export type Treatment =
+  | { kind: "searched" }
+  | { kind: "no-data" | "not-built" | "unknown" | "invalid" | "replaced"; reason: string };
+
+export interface ValueSpec {
+  aliases?: string[];
+  kind?: WordKind;
+  // Why our data can't answer it.
+  noData?: string;
+  built?: boolean;
+  // The ticket that builds it, until it is built.
+  ticket?: number;
+}
+
+interface WordSpec extends ValueSpec {
+  // The values it takes, when they come from a list. Any other value is unknown,
+  // unless the word also takes values from outside the list.
+  values?: Record<string, ValueSpec>;
+  otherValues?: boolean;
+  // The comparisons it takes, when it doesn't take them all.
+  comparisons?: Comparison[];
+  // Whether it takes a pattern between slashes. A word that doesn't, built or not,
+  // ignores one, as Scryfall does: "Unknown regular expression keyword “cn”", and
+  // “is” for is:, not: and has: (Oct 30, 2026).
+  patterns?: boolean;
+  // Whether it compares numbers. Scryfall's number words take no plus sign: with : or =
+  // they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other comparison
+  // `pow>=+0` finds nothing, with no warning (Oct 30, 2026; research note §2).
+  comparesNumbers?: boolean;
+  // What's wrong with a value it can't take, when its values follow a rule.
+  valueProblem?: (value: string, comparison: Comparison) => string | undefined;
+}
+
+// What's wrong with a value, by how a word reads its values.
+function valueProblemOf(
+  reader: (value: string, comparison: Comparison) => Read<unknown>,
+): WordSpec["valueProblem"] {
+  return (value, comparison) => problemOf(reader(value, comparison));
+}
+
+// The comparisons of a word that takes only : and =.
+const EQUALS: Comparison[] = [":", "="];
+
+const statWords = Object.fromEntries(
+  Object.keys(STAT_WORDS)
+    .filter(isStat)
+    .map((stat): [string, WordSpec] => [
+      stat,
+      {
+        aliases: [...STAT_WORDS[stat]],
+        built: true,
+        comparesNumbers: true,
+        valueProblem: valueProblemOf((value) => readStatValue(value, stat)),
+      },
+    ]),
+);
+
+// The type line and text words, with their aliases. Scryfall gives t=pest the same 8
+// cards as t:pest, and nothing sensible for the other comparisons (Oct 30, 2026); so
+// too o=, fo=, kw= and ft=.
+const textWords = Object.fromEntries(
+  Object.entries({
+    t: "type",
+    o: "oracle",
+    fo: "fulloracle",
+    kw: "keyword",
+    ft: "flavor",
+  }).map(([word, alias]): [string, WordSpec] => [
+    word,
+    { aliases: [alias], built: true, comparisons: EQUALS, patterns: word !== "kw" },
+  ]),
+);
+
+const NO_FIELD = "Scryfall's card data has no field for it";
+const ALL_LANGUAGES = "it needs Scryfall's card file in every language, which we don't load";
+const NO_EUROS = "we load no euro prices";
+const NO_TIX = "we load no Magic Online ticket prices";
+
+// Values written as a list: "transform/tdfc meld" is `transform`, alias `tdfc`, and `meld`.
+function listed(list: string, spec: ValueSpec = {}): Record<string, ValueSpec> {
+  return Object.fromEntries(
+    list
+      .trim()
+      .split(/\s+/)
+      .map((entry) => {
+        const [value, ...aliases] = entry.split("/");
+        return [value!, aliases.length > 0 ? { ...spec, aliases } : spec];
+      }),
+  );
+}
+
+// Scryfall's card languages (https://scryfall.com/docs/api/languages, Oct 29, 2026):
+// the code, the code printed on cards where it differs, and the name.
+const languages = listed(
+  `en/english es/sp/spanish fr/french de/german it/italian pt/portuguese ja/jp/japanese
+   ko/kr/korean ru/russian zhs/cs/simplifiedchinese zht/ct/traditionalchinese he/hebrew
+   la/latin grc/ag/ancientgreek ar/arabic sa/sanskrit ph/phyrexian qya/quenya dw/dwarvish
+   tlh/kl/klingon`,
+  { noData: ALL_LANGUAGES },
+);
+
+// Scryfall's set types (https://scryfall.com/docs/api/sets, Oct 30, 2026), each also
+// without its underscores: Scryfall's st:dueldeck finds what st:duel_deck does.
+const setTypes = listed(
+  `core expansion masters eternal alchemy masterpiece arsenal from_the_vault/fromthevault
+   spellbook premium_deck/premiumdeck duel_deck/dueldeck draft_innovation/draftinnovation
+   treasure_chest/treasurechest commander planechase archenemy vanguard funny starter box
+   promo token memorabilia minigame`,
+  { built: true },
+);
+
+// Scryfall's rarities, each also by its letter (r:m is r:mythic; Oct 30, 2026).
+const rarities = listed("common/c uncommon/u rare/r special/s mythic/m bonus/b", { built: true });
+
+// Scryfall ignores `edhrec:abc` and `artists:abc`, and takes a decimal (`edhrec<1.5`
+// finds Sol Ring; Oct 30, 2026).
+function numberProblem(value: string): string | undefined {
+  return NUMBER.test(value) ? undefined : `"${value}" isn't a number`;
+}
+
+// The formats in Scryfall's card data (its legalities), each with the shortcuts
+// Scryfall's f:, banned: and restricted: still take (measured Oct 30, 2026; research
+// note §2): f:edh is f:commander, f:1 f:vintage. Any other is unknown: "Unknown game
+// format “extended”".
+const formats = listed(
+  `standard/s/t2/type2/2 future/f/fut historic/h timeless/t/tl/time/timel
+   gladiator/gl/glad pioneer/pi/pio/pion/e/ex modern/m legacy/l/t1.5/type1.5/1.5
+   pauper/p/pau vintage/v/1/t1/type1/ch penny/pd commander/edh/c oathbreaker/ob/ok/oath
+   standardbrawl/sb brawl/b/br/hb/historicbrawl competitivebrawl/cb/cbr/cbrawl
+   alchemy/a/al paupercommander/pdh/pedh duel/dc/d/duelc/duelcommander
+   oldschool/os/9394/oldschool9394 premodern/pre/pm predh/prdh tlr`,
+  { built: true },
+);
+
+// Scryfall's games: our data holds only paper printings (decision 31), so game:astral
+// and game:sega, which Scryfall knows, find nothing.
+const games = listed("paper arena mtgo astral sega", { built: true });
+
+// Scryfall's security stamps, as its card data names them (research note §2): it
+// ignores any other, with "Unknown security stamp “star”" (Oct 30, 2026). Only digital
+// printings carry the Arena one, and we keep none (decision 31), so stamp:arena finds
+// nothing.
+const securityStamps = listed("oval triangle acorn circle heart arena", { built: true });
+
+// Scryfall's frame editions, with the other names its frame: takes for them (research
+// note §2): frame:classic is frame:1997, frame:modern frame:2003, frame:m15 frame:2015.
+// Any other value is unknown: "Unknown frame “2020”" (Oct 30, 2026).
+const frameEditions = listed("1993 1997/classic 2003/modern 2015/m15 future", {
+  built: true,
+});
+
+// The frame eras Scryfall's frame: takes, and the editions each stands for: frame:old
+// (or frame:retro) and frame:new (Oct 30, 2026).
+const frameEras: Record<string, ValueSpec & { editions: string[] }> = {
+  old: { aliases: ["retro"], built: true, editions: ["1993", "1997"] },
+  new: { built: true, editions: ["2003", "2015", "future"] },
+};
+
+// The frame effects Scryfall's frame: takes: every one in its card data but fullart,
+// which it ignores with "Unknown frame “fullart”"; and frame:legend for legendary,
+// frame:extended for extendedart, frame:nyx and frame:nyxtouched for enchantment (Oct
+// 30, 2026).
+const frameEffects = listed(
+  `legendary/legend inverted extendedart/extended showcase enchantment/nyxtouched/nyx
+   etched sunmoondfc devoid tombstone snow lesson colorshifted compasslanddfc companion
+   fandfc miracle mooneldrazidfc spree convertdfc originpwdfc draft shatteredglass
+   upsidedowndfc waxingandwaningmoondfc`,
+  { built: true },
+);
+
+// The frame editions a frame: value means, by any name Scryfall takes for it: its own
+// edition, or every edition of its era. A frame effect means none, so undefined.
+export function frameEditionsOf(value: string): string[] | undefined {
+  const frame = canonicalValue("frame", value) ?? value;
+  if (Object.hasOwn(frameEditions, frame)) return [frame];
+  return Object.hasOwn(frameEras, frame) ? frameEras[frame]!.editions : undefined;
+}
+
+// Scryfall: "You must provide a valid v4 UUID." (Oct 30, 2026).
+const ORACLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Scryfall: "Invalid date “2021-13”" (Oct 30, 2026). A value not written like a date
+// may be a set code, which only the database can check.
+function dateProblem(value: string): string | undefined {
+  return readDate(value) === "invalid" ? `"${value}" isn't a date` : undefined;
+}
+
+function oracleIdProblem(value: string): string | undefined {
+  return ORACLE_ID.test(value) ? undefined : `"${value}" isn't an oracle ID`;
+}
+
+// The is:, has: and not: words (the research note's §4 tables), grouped by the
+// ticket that builds them.
+const isValues: Record<string, ValueSpec> = {
+  // Layouts (#85): each matches the printing's layout, and is:token a Token type line
+  // too.
+  ...listed(
+    `split flip transform/tdfc meld leveler adventure class prepare augmentation/augment
+     reversible token artseries planar`,
+    { built: true },
+  ),
+  // Faces and meld pieces (#86): two-faced layouts, and a printing's own part in a meld.
+  ...listed(`mdfc/modaldfc dfc doublesided meldpart meldresult`, { built: true }),
+  // Words that follow the type line (#87, part of #43): research note §2, "Spells,
+  // permanents, historic, party and outlaw".
+  ...listed("spell permanent historic party outlaw", { built: true }),
+  // Words that read a card's stats and mana symbols (#88, part of #43): research note
+  // §2, "Bears, vanilla, hybrid and Phyrexian".
+  ...listed("bear vanilla hybrid/splitmana phyrexian/phyrexia", { built: true }),
+  // Kinds of set (#90): the printing's set type, and is:funny Scryfall's joke cards.
+  ...listed(`alchemy masterpiece memorabilia funny`, { built: true }),
+  // ID numbers and pictures (#96): each matches a printing that has the field, on the
+  // card or on a face.
+  ...listed(
+    `indicator/ci watermark multiverseid/multiverse arenaid mtgoid tcgplayer cardmarket
+     illustration`,
+    { built: true },
+  ),
+  // Ronny, Oct 31: ignored, as Scryfall's search knows about twice the resource IDs its
+  // card data publishes (research note §2, "ID numbers and pictures").
+  resource: {
+    noData: "we can't answer it: our card data lacks about half the resource IDs Scryfall knows",
+  },
+  // Text and parts (#97): each matches a printing that has the field, on the card or on
+  // a face; is:related every printing of a card with related cards.
+  ...listed(`artist flavor flavorname localizedname printedtext related back lights stamp`, {
+    built: true,
+  }),
+  // Lists and flags (#89, part of #43): research note §2, "Lists and flags". Scryfall
+  // ignores is:online: "Checking if cards are “online” is not supported" (Oct 30, 2026).
+  ...listed("gamechanger reserved booster promo spotlight/story digital", { built: true }),
+  // Kinds of promo (#91, part of #43): research note §2, "Kinds of promo". Scryfall
+  // also takes each without its underscore (is:judgegift, Oct 30, 2026).
+  ...listed(
+    `prerelease release buyabox giftbox gameday fnm judge_gift/judgegift league
+     arena_league/arenaleague player_rewards/playerrewards media_insert/mediainsert instore
+     convention set_promo/setpromo intro_pack/intropack
+     planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
+     datestamped stamped playtest`,
+    { built: true },
+  ),
+  // Universes Beyond and the special foils (#92, part of #43): research note §2,
+  // "Universes Beyond and special foils". Scryfall takes is:ub and is:notub too (Oct
+  // 30, 2026), as prefer: does.
+  ...listed(
+    `universesbeyond/ub notuniversesbeyond/notub glossy surgefoil galaxyfoil fracturefoil`,
+    { built: true },
+  ),
+  // The picture (#93): each reads the printing's flag in Scryfall's card data.
+  ...listed(`full/fullart hires/highres textless oversized variation`, { built: true }),
+  // Frame and border (#94): the frame edition, a frame effect, or the border colour
+  // (research note §2, "Frame and border is: words"). Scryfall ignores is:inverted:
+  // "Checking if cards are “inverted” is not supported" (Oct 30, 2026).
+  ...listed(
+    `new old modern future colorshifted tombstone showcase extended/extendedart
+     futureshifted timeshifted borderless`,
+    { built: true },
+  ),
+  // Default and atypical printings (#95, part of #43): research note §2, "Default and
+  // atypical printings". is:atypical is exactly -is:default.
+  ...listed(
+    `default/typical/normal/traditional/baseline atypical/nondefault/abnormal/nontraditional`,
+    { built: true },
+  ),
+  // Commander roles (#130, part of #44): rules written from card fields (decision 64;
+  // research note §2, "Commander roles").
+  ...listed("commander brawler/brawlcommander duelcommander oathbreaker partner", {
+    built: true,
+  }),
+  // Land nicknames (#127, #128 and #129, part of #44): lists of card names in
+  // data/land-lists.json (decision 64; research note §2, "Land nicknames").
+  ...listed(
+    `
+    fetchland dual shockland checkland painland
+    bikeland/cycleland/bicycleland bondland/crowdland/bbdland/battlebondland bounceland/karoo
+    canopyland/canland creatureland/manland fastland filterland gainland
+    pathway scryland surveilland shadowland/snarl slowland storageland
+    tangoland/battleland tricycleland/trikeland/triome triland
+  `,
+    { built: true },
+  ),
+  // Card shapes (#131, part of #44): rules written from card fields (decision 64;
+  // research note §2, "Card shapes").
+  ...listed("frenchvanilla modal etb companion", { built: true }),
+  // Printing nicknames (#132, part of #44): rules written from card fields (decision
+  // 64; research note §2, "Printing nicknames"). is:fwb is Revised's printings in other
+  // languages, which our English card file doesn't hold.
+  ...listed("scryfallpreview ff fbb extra", { built: true }),
+  fwb: { noData: ALL_LANGUAGES },
+  // A card's printing history.
+  // Reprints and first prints (#125): research note §2, "Reprints and first prints".
+  ...listed("reprint unique/onlyprint firstprint paperart", { built: true }),
+  englishart: { noData: ALL_LANGUAGES },
+  // Finishes (#107): copy words, which test the copy a shop has (decision 65).
+  ...listed("foil nonfoil etched/etch", { kind: "copy", built: true }),
+  ...listed(
+    `artistmisprint invitational covered worthy spellbook conjureonly oddframe translucent
+     newinpauper rebalanced`,
+    { noData: NO_FIELD },
+  ),
+  spikey: { noData: "Scryfall's card data has only today's bans and restrictions" },
+  // Search leaves out every printing with a content warning, so this matches nothing
+  // (decision 49).
+  contentwarning: { built: true },
+};
+
+export const searchWords: Readonly<Record<string, WordSpec>> = {
+  // Plain words, quoted phrases and `!` exact names are name words too.
+  name: { built: true, comparisons: [":"], patterns: true },
+  // Colours, mana and stats (#38, built in three parts: #55, #56 and #57)
+  c: { aliases: ["color", "colors"], built: true, valueProblem: valueProblemOf(readColours) },
+  id: { aliases: ["identity"], built: true, valueProblem: valueProblemOf(readColours) },
+  m: { aliases: ["mana"], built: true, valueProblem: valueProblemOf(readManaCost) },
+  mv: {
+    aliases: ["manavalue", "cmc"],
+    built: true,
+    comparesNumbers: true,
+    valueProblem: valueProblemOf(readManaValue),
+  },
+  devotion: { built: true, valueProblem: valueProblemOf(readDevotion) },
+  produces: { built: true, valueProblem: valueProblemOf(readProducedMana) },
+  // pow, tou, pt and loy
+  ...statWords,
+  // Types and text (#39, built in six parts: #63 to #68): t, o, fo, kw and ft
+  ...textWords,
+  // Sets, rarity, formats and dates (#40, built in five parts: #70 to #74), one
+  // part at a time. Sets, collector numbers, set types and oracle IDs (#70): Scryfall
+  // finds nothing for s, st and oracleid with any other comparison (Oct 30, 2026).
+  s: { aliases: ["e", "set", "edition"], built: true, comparisons: EQUALS },
+  cn: { aliases: ["number"], built: true },
+  st: { values: setTypes, built: true, comparisons: EQUALS },
+  oracleid: { built: true, comparisons: EQUALS, valueProblem: oracleIdProblem },
+
+  // Blocks and set groups (#71): Scryfall finds nothing for b and g with any other
+  // comparison (Oct 30, 2026).
+  b: { aliases: ["block"], built: true, comparisons: EQUALS },
+  g: { aliases: ["group"], built: true, comparisons: EQUALS },
+
+  // Rarity and EDHREC rank (#72)
+  r: { aliases: ["rarity"], values: rarities, built: true },
+  edhrec: {
+    aliases: ["edhrecrank"],
+    built: true,
+    comparesNumbers: true,
+    valueProblem: numberProblem,
+  },
+
+  // Formats and games (#73): Scryfall finds nothing for these with any other
+  // comparison (f!=modern, game>arena; Oct 30, 2026).
+  f: { aliases: ["format"], values: formats, built: true, comparisons: EQUALS },
+  banned: { values: formats, built: true, comparisons: EQUALS },
+  restricted: { values: formats, built: true, comparisons: EQUALS },
+  game: { values: games, built: true, comparisons: EQUALS },
+
+  // Dates (#74)
+  year: { built: true, comparesNumbers: true },
+  date: { built: true, valueProblem: dateProblem },
+
+  // Who drew a printing and how it looks (#41, built in three parts from #78). Artists
+  // (#78): Scryfall finds nothing for a with any other comparison (a>avon; Oct 30,
+  // 2026), and ignores artists:abc.
+  a: { aliases: ["artist"], built: true, comparisons: EQUALS },
+  artists: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  // Watermarks, borders and stamps (#79): Scryfall finds nothing for these with any
+  // other comparison (wm!=orzhov, border>black, stamp!=oval; Oct 30, 2026).
+  wm: { aliases: ["watermark"], built: true, comparisons: EQUALS },
+  // Scryfall finds nothing for an unknown border, with no warning (border:pink).
+  border: { built: true, comparisons: EQUALS },
+  // Frames (#80): Scryfall finds nothing for frame with any other comparison
+  // (frame!=2015, frame>2003; Oct 30, 2026).
+  frame: {
+    values: { ...frameEditions, ...frameEras, ...frameEffects },
+    built: true,
+    comparisons: EQUALS,
+  },
+  stamp: { values: securityStamps, built: true, comparisons: EQUALS },
+  // A card's printing history (#42, built in parts from #123). Print counts (#123):
+  // Scryfall ignores prints:abc ("Unknown keyword “prints”"; Nov 2, 2026).
+  prints: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  sets: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  paperprints: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  papersets: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  illustrations: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  // New printings (#126): Scryfall finds nothing for new!=art and new>art, and ignores
+  // a pattern ("Unknown regular expression keyword “new”"; Nov 2, 2026).
+  new: {
+    values: {
+      ...listed("rarity art artist flavor frame", { built: true }),
+      language: { noData: ALL_LANGUAGES },
+    },
+    comparisons: EQUALS,
+  },
+  // in: (#124): a set code or name, set type, game or rarity, or a language, which we
+  // can't answer. Scryfall finds nothing for in!=lea, and ignores a pattern ("Unknown
+  // regular expression keyword “in”"). It reads in>rare and in<rare as a name holding
+  // "inrare", as the plain word inrare is: 1 card, Shinra Reinforcements (and in>lea
+  // Jurin, Leading the Charge; Nov 2, 2026). We ignore them, with a warning.
+  in: { values: languages, otherValues: true, built: true, comparisons: EQUALS },
+  // `not:x` is a negated `is:x`. Scryfall reads is=partner as is:partner (#130; Ronny,
+  // Nov 2, 2026: match it), and finds nothing for is!=, is> and is<.
+  is: { aliases: ["has", "not"], values: isValues, comparisons: EQUALS },
+  // Tags
+  // Art tags (#118): as function tags, Scryfall finds nothing for art!=, art> and
+  // art<, and ignores a pattern ("Unknown regular expression keyword “art”"; Nov 2, 2026).
+  art: { aliases: ["atag", "arttag"], built: true, comparisons: EQUALS },
+  // Function tags (#117): Scryfall finds nothing for otag!=, otag> and otag<, and
+  // ignores a pattern ("Unknown regular expression keyword “otag”"; Nov 2, 2026).
+  function: { aliases: ["otag", "oracletag"], built: true, comparisons: EQUALS },
+  // Copy words (the fitting copy rule, docs/agents/search-words.md), our own `shop:` and
+  // `shopprice` among them (decision 68); the finishes are is: words. Languages (#108):
+  // Scryfall's lang: finds nothing with any other comparison (lang!=ja, lang>ja) and
+  // ignores a pattern ("Unknown regular expression keyword “lang”"; Nov 1, 2026).
+  lang: {
+    aliases: ["language"],
+    kind: "copy",
+    built: true,
+    comparisons: EQUALS,
+    valueProblem: valueProblemOf(readLanguage),
+  },
+  // Prices (#109): usd is TCGplayer's market price, shopprice the shop's price for its copy.
+  usd: { kind: "copy", built: true, comparesNumbers: true, valueProblem: numberProblem },
+  shopprice: { kind: "copy", built: true, comparesNumbers: true, valueProblem: numberProblem },
+  // Shops (#110): our own, a shop's slug or part of its name, as `shop:okc` or
+  // `shop:"gaming hoard"`.
+  shop: { kind: "copy", built: true, comparisons: EQUALS },
+  // No data for these
+  cube: { noData: "Scryfall doesn't publish its cube lists" },
+  eur: { noData: NO_EUROS },
+  tix: { noData: NO_TIX },
+  // Options
+  order: {
+    aliases: ["sort"],
+    kind: "option",
+    // Scryfall ignores order=cmc ("Unknown keyword “order”") and finds nothing for
+    // order>cmc, with no warning (Nov 2, 2026).
+    comparisons: [":"],
+    values: {
+      // By name, mana value and release date (#140): research note §2, "order: and
+      // direction:". Each built value's keys are in ORDERS (src/db/search/order.ts).
+      // Scryfall takes order:mv and order:manavalue as order:cmc (Nov 2, 2026).
+      ...listed("name cmc/mv/manavalue released", { built: true }),
+      // By power (pow), toughness (tou) and EDHREC rank (#141): research note §2,
+      // "order:power, order:toughness and order:edhrec".
+      ...listed("power/pow toughness/tou edhrec", { built: true }),
+      // By rarity, set code and artist (#142): research note §2, "order:rarity,
+      // order:set and order:artist".
+      ...listed("rarity set artist", { built: true }),
+      // By Penny Dreadful rank (pd) and preview date (#146): research note §2,
+      // "order:penny and order:spoiled".
+      ...listed("penny/pd spoiled", { built: true }),
+      // By colour, then colourless cards and lands by colour identity (#143): research
+      // note §2, "order:color". Scryfall doesn't know colors, colour or ci there.
+      ...listed("color", { built: true }),
+      // By market price, and our own shopprice, the lowest fitting shop price (#145):
+      // research note §2, "order:usd and order:shopprice".
+      ...listed("usd shopprice", { built: true }),
+      // imageupdated isn't listed (#147): Scryfall's syntax guide names it, but its search
+      // ignores it, "Unknown order choice" (Nov 2, 2026), so it is unknown here too.
+      eur: { noData: NO_EUROS },
+      tix: { noData: NO_TIX },
+      review: { noData: "it's Scryfall's own order for reviewing sets, which it doesn't publish" },
+    },
+  },
+  // dir: is Scryfall's alias, and direction=desc is ignored there as order=cmc is (#140).
+  direction: {
+    aliases: ["dir"],
+    kind: "option",
+    comparisons: [":"],
+    values: listed("asc desc", { built: true }),
+  },
+  prefer: {
+    kind: "option",
+    // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”") and finds nothing for
+    // prefer>oldest, with no warning (Nov 2, 2026).
+    comparisons: [":"],
+    values: {
+      // `best`, the form's default, is no preference: as if `prefer:` were left out.
+      // Each built value's pick is in PREFERENCES (src/db/search/representative.ts).
+      // By date (#136): research note §2, "prefer:oldest, newest and best".
+      ...listed("best oldest newest", { built: true }),
+      // By kind of printing (#137): research note §2, "prefer: by kind of printing".
+      ...listed(`promo default atypical/nondefault universesbeyond/ub notuniversesbeyond/notub`, {
+        built: true,
+      }),
+      // By market price (#144): research note §2, "prefer:usd-low, usd-high and
+      // cheapest:usd".
+      ...listed("usd-low/usdlow usd-high/usdhigh", { built: true }),
+      ...listed("eur-low/eurlow eur-high/eurhigh", { noData: NO_EUROS }),
+      ...listed("tix-low/tixlow tix-high/tixhigh", { noData: NO_TIX }),
+    },
+  },
+  unique: {
+    kind: "option",
+    // Scryfall ignores unique=prints ("Unknown keyword “unique”") and finds nothing for
+    // unique>prints, with no warning (Nov 2, 2026).
+    comparisons: [":"],
+    values: {
+      // One result per card, the default, or per printing (#138): research note §2,
+      // "unique:prints". Each value's results are keyed in RESULT_KEYS
+      // (src/db/search/engine.ts).
+      ...listed("cards prints/printings", { built: true }),
+      // Per artwork (#139): research note §2, "unique:art".
+      ...listed("art/arts", { built: true }),
+    },
+  },
+  // A test of the printing on Scryfall, not a display option: its card's cheapest
+  // printing (#144; research note §2, "prefer:usd-low, usd-high and cheapest:usd").
+  // Scryfall takes cheapest=usd as cheapest:usd and finds nothing for cheapest>usd,
+  // with no warning (Nov 2, 2026).
+  cheapest: {
+    comparisons: EQUALS,
+    values: { usd: { built: true }, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },
+  },
+  include: {
+    kind: "option",
+    // include:extras (#99) can't be negated: -include:extras is include:extras, as on
+    // Scryfall.
+    values: { extras: { built: true, aliases: ["extra"] }, unstocked: { built: true } },
+  },
+  display: { kind: "option", noData: "it only changes the layout of Scryfall's own pages" },
+};
+
+// Every spelling, lower-cased, mapped to its canonical word, or value within a word.
+function spellings(table: Record<string, ValueSpec>): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const [name, spec] of Object.entries(table)) {
+    for (const spelling of [name, ...(spec.aliases ?? [])]) map.set(spelling.toLowerCase(), name);
+  }
+  return map;
+}
+
+const wordSpellings = spellings(searchWords);
+const valueSpellings = new Map(
+  Object.entries(searchWords).map(([word, spec]) => [word, spellings(spec.values ?? {})]),
+);
+
+// The canonical search word for a word as typed (`type` gives `t`), if there is one.
+export function canonicalWord(typed: string): string | undefined {
+  return wordSpellings.get(typed.toLowerCase());
+}
+
+// The listed value of `word` that `typed` spells (`edh` gives `commander` for f:),
+// if there is one.
+export function canonicalValue(word: string, typed: string): string | undefined {
+  return valueSpellings.get(word)?.get(typed.toLowerCase());
+}
+
+// The table's own entry only, so `constructor:` isn't taken for a search word.
+function wordSpec(word: string): WordSpec | undefined {
+  return Object.hasOwn(searchWords, word) ? searchWords[word] : undefined;
+}
+
+function listedValue(word: string, value: string): ValueSpec | undefined {
+  const canonical = valueSpellings.get(word)?.get(value.toLowerCase());
+  return canonical === undefined ? undefined : wordSpec(word)?.values?.[canonical];
+}
+
+const SEARCHED: Treatment = { kind: "searched" };
+const NOT_BUILT: Treatment = { kind: "not-built", reason: "not built yet" };
+
+function treatment(spec: ValueSpec): Treatment {
+  if (spec.noData) return { kind: "no-data", reason: spec.noData };
+  return spec.built ? SEARCHED : NOT_BUILT;
+}
+
+// A number word's value with a plus sign, as +1, which Scryfall takes as no number: the
+// search condition for it, with a comparison other than : or =, finds nothing.
+export function isPlusSignedNumber(word: string, value: string): boolean {
+  return wordSpec(word)?.comparesNumbers === true && PLUS_SIGNED.test(value);
+}
+
+// How search treats a term, from its canonical search word (or the word as typed
+// when there is none), comparison, value and how the value was written.
+export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "form">): Treatment {
+  const { word, comparison, value } = term;
+  const spec = wordSpec(word);
+  if (!spec) return { kind: "unknown", reason: `unknown search word "${word}"` };
+  if (spec.noData) return treatment(spec);
+  if (spec.comparisons && !spec.comparisons.includes(comparison)) {
+    return {
+      kind: "unknown",
+      reason: `${word}: takes only ${spec.comparisons.map((c) => `"${c}"`).join(", ")}`,
+    };
+  }
+  if (term.form === "regex" && !spec.patterns) {
+    return { kind: "unknown", reason: `${word}: takes no pattern` };
+  }
+  if (isPlusSignedNumber(word, value)) {
+    if (comparison !== ":" && comparison !== "=") return treatment(spec);
+    return { kind: "unknown", reason: `${word}: "${value}" has a plus sign` };
+  }
+  const problem = spec.valueProblem?.(value, comparison);
+  if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };
+  if (!spec.values) return treatment(spec);
+  const valueSpec = listedValue(word, value);
+  if (valueSpec) return treatment(valueSpec);
+  if (spec.otherValues) return treatment(spec);
+  return { kind: "unknown", reason: `unknown value "${value}" for ${word}:` };
+}
+
+// Every built value from a word's list, as a search of its own (`is:default`,
+// `f:commander`), for `npm run search -- --every-word`, which times each one alone on
+// the full card database. An option isn't a search on its own, so each option value
+// goes on the broadest search, with every printing and every shop's stock in play:
+// `unique:art` timed out there while a narrow search stayed fast (#139).
+export function everyBuiltListedValue(): string[] {
+  const searches = Object.entries(searchWords).flatMap(([word, spec]) =>
+    Object.entries(spec.values ?? {})
+      .filter(([, value]) => value.built && !value.noData)
+      .map(([value]) =>
+        spec.kind === "option" ? `${BROADEST} ${word}:${value}` : `${word}:${value}`,
+      ),
+  );
+  return [...new Set(searches)];
+}
+
+const BROADEST = "game:paper include:unstocked";

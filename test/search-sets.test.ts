@@ -1,0 +1,286 @@
+import { describe, expect, it } from "vitest";
+import { SET_NICKNAMES, squashed } from "@/db/search/set-nicknames";
+import {
+  editedLine,
+  loadPrintings,
+  loadSets,
+  markMissing,
+  setListLines,
+  setsLines,
+} from "./search-fixtures";
+import {
+  EMERITUS,
+  database,
+  expectIgnored,
+  find,
+  names,
+  printings,
+  searchSetData,
+} from "./search-set-data";
+
+// Sets, collector numbers, set types and oracle IDs (#70), as Scryfall matches them
+// (research note §1.6, §1.14 and §2). Each expected list is worked out by hand from
+// the fixture printings' Scryfall data.
+
+searchSetData();
+
+describe("s (set)", () => {
+  it("finds printings in that set, by any of its spellings, whatever its capitals", async () => {
+    expect(await printings("s:10e")).toEqual(["Cloud Sprite 10e 75"]);
+    expect(await printings("e:ROE")).toEqual(["Pestilence Demon roe 124"]);
+    expect(await printings("set:proe")).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await printings("edition=pecl")).toEqual(["Bloom Tender pecl 166p"]);
+    expect(await names("s:ecl or s:ecc")).toEqual(["Bloom Tender", "Sol Ring"]);
+  });
+
+  it("takes a set's whole name too, whatever its capitals", async () => {
+    // Scryfall: s:zendikar gives zen's 269 printings, e:"rise of the eldrazi" roe's
+    // 248, and s:zendi nothing (Oct 30, 2026).
+    expect(await printings('e:"rise of the eldrazi"')).toEqual(["Pestilence Demon roe 124"]);
+    expect(await printings('set="Tenth Edition"')).toEqual(["Cloud Sprite 10e 75"]);
+    expect(await names("s:zendi")).toEqual([]);
+  });
+
+  it("finds nothing for a set code no printing has", async () => {
+    // Scryfall: `t:pest or s:zzz` finds the 8 Pests, with no warning (Oct 30, 2026).
+    expect(await names("s:zzz")).toEqual([]);
+    expect((await find("s:zzz")).warnings).toEqual([]);
+  });
+
+  it("is rejected by a minus sign", async () => {
+    expect(await names('"pestilence demon" -s:roe')).toEqual(["Pestilence Demon"]);
+    expect(await printings('"pestilence demon" -s:proe')).toEqual(["Pestilence Demon roe 124"]);
+  });
+
+  it("takes only : and =, and no pattern", async () => {
+    await expectIgnored("s>roe", 's: takes only ":", "="');
+    await expectIgnored("set!=roe", 's: takes only ":", "="');
+    await expectIgnored("s:/ro/", "s: takes no pattern");
+  });
+});
+
+describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
+  it("takes a nickname Scryfall's s: takes for the set, by any set word", async () => {
+    // Scryfall: s:tenth, e:TENTH and set:"tenth" give 10e's 368 cards, as s:10e does,
+    // and s:10th nothing (Nov 3, 2026; src/db/search/set-nicknames.ts).
+    for (const text of ["s:tenth", "e:TENTH", 'set:"tenth"', "edition=Tenth"]) {
+      expect(await printings(text), text).toEqual(["Cloud Sprite 10e 75"]);
+    }
+    expect(await names("s:10th")).toEqual([]);
+  });
+
+  it("reads a nickname or name without its spaces, hyphens, underscores, dots, commas and apostrophes", async () => {
+    // Scryfall: s:khansoftarkir and s:"urzas saga" find the set, as do
+    // s:Time.Spiral, s:time_spiral, s:"time-spiral", s:"al-pha" and s:"alpha,"; but
+    // s:"al:pha", s:"al/pha" and s:"Alpha!" find nothing (Nov 3, 2026).
+    for (const text of [
+      "s:riseoftheeldrazi",
+      's:"rise-of-the eldrazi"',
+      "s:Rise_of_the.Eldrazi",
+      's:"rise of the eldrazi,"',
+      `s:"rise of the'eldrazi"`,
+    ]) {
+      expect(await names(text), text).toEqual(["Pestilence Demon"]);
+    }
+    expect(await names('s:"ten-th"')).toEqual(["Cloud Sprite"]);
+    expect(await names('s:"rise:of the eldrazi"')).toEqual([]);
+    expect(await names('s:"tenth!"')).toEqual([]);
+  });
+
+  it("drops a typed curly apostrophe too", async () => {
+    // Scryfall: s:"urza’s saga" and s:"urza’ssaga" give usg's 335 cards (Nov 3, 2026).
+    expect(await names('s:"rise of the’eldrazi"')).toEqual(["Pestilence Demon"]);
+  });
+
+  it("squashes a set's name without its slashes and ampersands, but not its brackets", async () => {
+    // Scryfall: s:urlconventionpromos finds purl (URL/Convention Promos), as
+    // s:summermagicedgar and s:globalseriesjiangyanggumuyanling find sum and gs1; but
+    // s:thelistunfinityfoiledition finds nothing and s:"thelist(unfinityfoiledition)"
+    // finds ulst, as s:"magic×duelmasterspromos" alone finds pmda. A slash typed in
+    // the value stays: s:"url/conventionpromos" finds nothing (Nov 3, 2026). The
+    // fixture's purl and ulst have no printing here, so in: shows which it knows.
+    for (const text of ["in:urlconventionpromos", 'in:"thelist(unfinityfoiledition)"']) {
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    const reason = (value: string) =>
+      `in: "${value}" isn't a set, set type, game, rarity or language`;
+    await expectIgnored('in:"url/conventionpromos"', reason("url/conventionpromos"));
+    await expectIgnored("in:thelistunfinityfoiledition", reason("thelistunfinityfoiledition"));
+  });
+
+  it("lists each nickname once, as setNicknameOf reads a value", () => {
+    const nicknames = Object.values(SET_NICKNAMES).flat();
+    expect(nicknames.filter((nickname) => squashed(nickname) !== nickname)).toEqual([]);
+    expect(new Set(nicknames).size).toBe(nicknames.length);
+  });
+});
+
+describe("cn (collector number)", () => {
+  it("matches a number by the digits in the collector number", async () => {
+    // Scryfall: s:unh cn=104 finds 104 and 104★, s:atq cn=84 finds 84a to 84d, and
+    // s:prwk cn=06 finds A06 (Oct 30, 2026).
+    expect(await printings("cn:75")).toEqual(["Cloud Sprite 10e 75"]);
+    expect(await names("s:10e cn=75")).toEqual(["Cloud Sprite"]);
+    expect(await printings("s:proe number:124")).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await printings("cn=113")).toEqual([`${EMERITUS} psos 113p`]);
+    expect(await printings("cn:233")).toEqual(["Plains zen 233a"]);
+    expect(await printings("s:pecl cn:0166")).toEqual(["Bloom Tender pecl 166p"]);
+  });
+
+  it("takes ranges, comparing those numbers", async () => {
+    // Scryfall: s:unh cn>=120 cn<=125 finds 11 printings, 121★ to 125★ among them, and
+    // s:unh cn>125 cn<127 only 126 (Oct 30, 2026).
+    expect(await names("cn>=124 cn<=166")).toEqual(["Bloom Tender", "Pestilence Demon"]);
+    expect(await printings("s:proe cn>123 cn<125")).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await names("cn>166")).toEqual(["Plains"]);
+    expect(await names("cn>2 cn<75")).toEqual(["Jace, the Mind Sculptor", "Sol Ring"]);
+    expect(await names("s:10e cn<75")).toEqual([]);
+    expect(await names("s:10e cn!=75")).toEqual([]);
+    expect(await printings("s:proe cn!=75")).toEqual(["Pestilence Demon proe 124★"]);
+  });
+
+  it("joins every digit into one number, and counts no digits as 0", async () => {
+    // Scryfall: s:pjsc cn=20251 finds 2025-1, and !"Viscera Seer" s:sld cn>=0 finds VS
+    // (Oct 30, 2026).
+    const [plains] = setsLines.filter((line) => line.includes('"name": "Plains"'));
+    await loadPrintings(database, [
+      editedLine(plains!, 1, { collector_number: "2025-1" }),
+      editedLine(plains!, 2, { collector_number: "VS" }),
+    ]);
+    expect(await printings("s:zen cn=20251")).toEqual(["Plains zen 2025-1"]);
+    expect(await printings("s:zen cn=2025")).toEqual([]);
+    expect(await printings("s:zen cn<1")).toEqual(["Plains zen VS"]);
+  });
+
+  it("compares a number with a minus sign or decimals, but not a plus sign", async () => {
+    // Scryfall: s:unh cn>1.5 cn<4 finds 2, 2★ and 3, s:unh cn=5.0 finds 5, s:unh cn>-1
+    // and cn>.5 the whole set, and s:unh cn=+5 and cn>+5 nothing (Oct 30, 2026).
+    expect(await printings("s:proe cn>123.5 cn<124.5")).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await names("s:10e cn=75.0")).toEqual(["Cloud Sprite"]);
+    expect(await names("s:10e cn>-1")).toEqual(["Cloud Sprite"]);
+    expect(await names("s:10e cn>.5")).toEqual(["Cloud Sprite"]);
+    expect(await names("s:10e cn=-75")).toEqual([]);
+    for (const text of ["s:10e cn=+75", "s:10e cn>+5"]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
+  it("matches anything but a number as the whole collector number, ignoring capitals", async () => {
+    // Scryfall: s:unh cn:"104★" finds 104★ alone, s:pbro cn:"105S" finds 105s, and
+    // s:prwk cn:a10 finds A10 (Oct 30, 2026).
+    expect(await printings('cn:"75★"')).toEqual(["Cloud Sprite 10e 75★"]);
+    expect(await printings('cn="166P"')).toEqual(["Bloom Tender pecl 166p"]);
+    expect(await printings('cn:"166"')).toEqual(["Bloom Tender ecl 166"]);
+    expect(await printings('cn:"233A"')).toEqual(["Plains zen 233a"]);
+    expect(await names('cn:"233b"')).toEqual([]);
+  });
+
+  it("reads the letters after a plain number as a name word, unless it has its own minus sign", async () => {
+    // Scryfall: s:atq cn:84a finds 84a to 84d (all Urza's Power Plant), s:atq cn:84b
+    // and s:unh cn:104★ find nothing, and s:atq -cn:84a leaves out 84a alone (Oct 30,
+    // 2026).
+    expect(await printings("cn:233A")).toEqual(["Plains zen 233a"]);
+    expect(await names("cn:124e")).toEqual(["Pestilence Demon"]);
+    expect(await names("cn:166p")).toEqual([]);
+    expect(await names("cn:75★")).toEqual([]);
+    expect(await printings("s:10e -cn:75★")).toEqual(["Cloud Sprite 10e 75"]);
+  });
+
+  it("finds nothing for any other comparison with anything but a number", async () => {
+    // Scryfall: s:unh cn>="104", s:unh cn!="104★" and s:unh cn>abc find nothing, with
+    // no warning (Oct 30, 2026).
+    for (const text of ['cn>"124"', "cn>abc", 'cn!="75★"', 'cn<="233a"']) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
+  it("takes no pattern", async () => {
+    await expectIgnored("cn:/1/", "cn: takes no pattern");
+  });
+});
+
+describe("st (set type)", () => {
+  it("finds printings whose set has that set type", async () => {
+    expect(await names("st:core")).toEqual(["Cloud Sprite"]);
+    expect(await names("st:expansion")).toEqual([
+      "Bloom Tender",
+      "Jace, the Mind Sculptor",
+      "Pestilence Demon",
+      "Plains",
+    ]);
+    expect(await printings("st=PROMO")).toEqual([
+      "Bloom Tender pecl 166p",
+      `${EMERITUS} psos 113p`,
+      "Pestilence Demon proe 124★",
+    ]);
+    expect(await names("st:commander")).toEqual(["Sol Ring"]);
+    // A token set's printings are extras, which st: doesn't show (#98): Scryfall's
+    // st:token gives 5 printings, its Dungeons, and 3,008 with extras (Oct 30, 2026).
+    expect(await names("st:token")).toEqual([]);
+    expect(await names("st:token t:token")).toEqual(["Elemental", "Elk"]);
+    expect(await printings('"pestilence demon" -st:promo')).toEqual(["Pestilence Demon roe 124"]);
+  });
+
+  it("takes a set type with or without its underscores", async () => {
+    // Scryfall: st:dueldeck and st:duel_deck each find 1,315 cards (Oct 30, 2026).
+    await loadSets(database, [
+      JSON.stringify({
+        ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
+        id: "00000000-0000-4000-8000-0000000000dd",
+        code: "tdd",
+        set_type: "duel_deck",
+      }),
+    ]);
+    const [cloudSprite] = setsLines.filter((line) => line.includes('"name": "Cloud Sprite"'));
+    await loadPrintings(database, [editedLine(cloudSprite!, 1, { set: "tdd" })]);
+    expect(await printings("st:duel_deck")).toEqual(["Cloud Sprite tdd s1"]);
+    expect(await printings("st:dueldeck")).toEqual(["Cloud Sprite tdd s1"]);
+    expect(await names("st:draftinnovation")).toEqual([]);
+  });
+
+  it("ignores a set type Scryfall doesn't have, with a warning", async () => {
+    // Scryfall: `st:zzz` warns "Unknown set type “zzz”" (Oct 30, 2026).
+    await expectIgnored("st:zzz", 'unknown value "zzz" for st:');
+  });
+
+  it("takes only : and =, and no pattern", async () => {
+    await expectIgnored("st>core", 'st: takes only ":", "="');
+    await expectIgnored("st:/core/", "st: takes no pattern");
+  });
+});
+
+describe("oracleid", () => {
+  const PESTILENCE_DEMON = "2572add6-c0b1-44bd-8713-1e94e3fe69d6";
+
+  it("finds the card with that oracle ID, whatever its capitals", async () => {
+    expect(await names(`oracleid:${PESTILENCE_DEMON}`)).toEqual(["Pestilence Demon"]);
+    expect(await names(`oracleid=${PESTILENCE_DEMON.toUpperCase()}`)).toEqual(["Pestilence Demon"]);
+    expect(await names("oracleid:00000000-0000-4000-8000-000000000000")).toEqual([]);
+  });
+
+  it("ignores a value that isn't an oracle ID, with a warning", async () => {
+    // Scryfall: `oracleid:abc` warns "You must provide a valid v4 UUID." (Oct 30, 2026).
+    await expectIgnored("oracleid:abc", 'oracleid: "abc" isn\'t an oracle ID');
+    await expectIgnored(`oracleid!=${PESTILENCE_DEMON}`, 'oracleid: takes only ":", "="');
+  });
+});
+
+describe("a missing printing (decision 77)", () => {
+  // The fixture printing in `set` at `number`.
+  const idAt = (set: string, number: string) =>
+    setsLines
+      .map((line) => JSON.parse(line) as { id: string; set: string; collector_number: string })
+      .find((printing) => printing.set === set && printing.collector_number === number)!.id;
+
+  it("matches no search, even one naming its set and collector number", async () => {
+    await markMissing(database, [idAt("roe", "124"), idAt("10e", "75")]);
+    expect(await printings("s:roe cn:124")).toEqual([]);
+    expect(await printings("s:roe")).toEqual([]);
+    // Cloud Sprite's other 10e printing, 75★, is still listed.
+    expect(await printings("s:10e cn:75")).toEqual(["Cloud Sprite 10e 75★"]);
+  });
+});

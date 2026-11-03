@@ -1,0 +1,2 @@
+ALTER TABLE "card_printing" DROP COLUMN "meld_role";--> statement-breakpoint
+ALTER TABLE "card_printing" ADD COLUMN "meld_role" text GENERATED ALWAYS AS (jsonb_path_query_first(data, '$.all_parts[*] ? (@.name == $name && (@.component == "meld_part" || @.component == "meld_result")).component', jsonb_object(ARRAY['name', data->>'name'])) #>> '{}') STORED;

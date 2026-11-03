@@ -1,0 +1,175 @@
+import { readFile } from "node:fs/promises";
+import { describe, expect, it } from "vitest";
+import type { SearchResult } from "@/db/search/engine";
+import { readSearchList, runSideBySide } from "@/db/search/side-by-side";
+import { userAgent } from "@/lib/http-client";
+import { searchScryfall } from "@/lib/scryfall/search";
+
+describe("readSearchList", () => {
+  it("reads each line's label, Scryfall's options and search, skipping comments and blank lines", () => {
+    const list = [
+      "# #148 (15a): measured searches",
+      "q01 id<=bg t:pest",
+      "",
+      "q26 --extras t:pest",
+      'q20   --unique prints  !"Lightning Bolt"  ',
+      'q09 -t:goblin or o:"~  dies"',
+    ].join("\n");
+
+    expect(readSearchList(list)).toEqual([
+      { label: "q01", query: "id<=bg t:pest", includeExtras: false },
+      { label: "q26", query: "t:pest", includeExtras: true },
+      { label: "q20", query: '!"Lightning Bolt"', unique: "prints", includeExtras: false },
+      { label: "q09", query: '-t:goblin or o:"~  dies"', includeExtras: false },
+    ]);
+  });
+
+  it.each([
+    ["q01", "line 1 has a label but no search"],
+    ["q01 --names 5 t:pest", "line 1: --names isn't an option"],
+    ["q01 --unique all t:pest", "line 1: --unique takes cards, art or prints, not all"],
+    ["q01 t:pest\nq01 t:elf", "line 2: q01 is listed twice"],
+  ])("refuses %j", (list, message) => {
+    expect(() => readSearchList(list)).toThrow(message);
+  });
+
+  it("reads the list in the repository", async () => {
+    const list = await readFile(new URL("../src/tools/side-by-side.txt", import.meta.url), "utf8");
+
+    const labels = readSearchList(list).map(({ label }) => label);
+
+    expect(labels.slice(0, 3)).toEqual(["q01", "q02", "q03"]);
+  });
+});
+
+function found(total: number, warnings: SearchResult["warnings"] = []): SearchResult {
+  return { ok: true, cards: [], total, leftOut: 0, page: 1, pageSize: 175, warnings };
+}
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+// A made-up Scryfall: each query's answer, by the query it is sent.
+function madeUpScryfall(answers: Record<string, () => Response>) {
+  const sent: { query: string; url: URL; headers: Record<string, string> }[] = [];
+  const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const query = url.searchParams.get("q")!;
+    sent.push({ query, url, headers: init?.headers as Record<string, string> });
+    return answers[query]!();
+  };
+  const scryfall = (query: string, options: Parameters<typeof searchScryfall>[1]) =>
+    searchScryfall(query, { ...options, fetch, sleep: async () => {} });
+  return { scryfall, sent };
+}
+
+const cardList = (total: number) => () => json({ object: "list", total_cards: total, data: [] });
+
+describe("runSideBySide", () => {
+  it("prints each search with our count, Scryfall's and the difference, counted like for like", async () => {
+    const searches = readSearchList(
+      ["q01 id<=bg t:pest", "q02 otag:death-trigger", "q26 --extras --unique prints t:pest"].join(
+        "\n",
+      ),
+    );
+    const ourCounts: Record<string, number> = {
+      "id<=bg t:pest include:unstocked": 8,
+      "otag:death-trigger include:unstocked": 1605,
+      "t:pest include:unstocked include:extras unique:prints": 17,
+    };
+    const asked: string[] = [];
+    const ours = async (text: string) => (asked.push(text), found(ourCounts[text]!));
+    const { scryfall, sent } = madeUpScryfall({
+      "(id<=bg t:pest) game:paper": cardList(8),
+      "(otag:death-trigger) game:paper": cardList(1611),
+      "(t:pest) game:paper": cardList(15),
+    });
+    const printed: string[] = [];
+
+    await runSideBySide(
+      searches,
+      { ours, scryfall },
+      (line) => printed.push(line),
+      new Date(2026, 10, 2, 21, 5),
+    );
+
+    expect(printed).toEqual([
+      "Run on 2026-11-02 21:05 (this machine's time)",
+      "label  search                               ours  Scryfall  difference",
+      "q01    id<=bg t:pest                           8         8           0",
+      "q02    otag:death-trigger                  1,605     1,611          -6",
+      "q26    --extras --unique prints t:pest        17        15          +2",
+      "3 searches: 1 the same, 2 different, 0 refused",
+    ]);
+    expect(asked).toEqual(Object.keys(ourCounts));
+    expect(sent[2]!.url.searchParams.get("include_extras")).toBe("true");
+    expect(sent[2]!.url.searchParams.get("unique")).toBe("prints");
+    expect(sent[0]!.headers["User-Agent"]).toBe(userAgent);
+  });
+
+  it("leaves Scryfall's search alone when it names game: itself", async () => {
+    const { scryfall, sent } = madeUpScryfall({ "t:pest game:arena": cardList(3) });
+
+    await runSideBySide(
+      readSearchList("q01 t:pest game:arena"),
+      { ours: async () => found(0), scryfall },
+      () => {},
+    );
+
+    expect(sent.map(({ query }) => query)).toEqual(["t:pest game:arena"]);
+  });
+
+  it("shows a refusal on either side with no difference, and what each side ignored or warned about", async () => {
+    const { scryfall } = madeUpScryfall({
+      "(foo:bar) game:paper": () =>
+        json(
+          {
+            object: "error",
+            status: 400,
+            details: "All of your terms were ignored.",
+            warnings: ["Unknown keyword “foo”"],
+          },
+          400,
+        ),
+      "(t:pest def=3) game:paper": () =>
+        json(
+          {
+            object: "error",
+            status: 404,
+            details: "Your query didn't match any cards.",
+            warnings: ["Unknown keyword “def”"],
+          },
+          404,
+        ),
+    });
+    const ignored = { text: "def=3", kind: "unknown", reason: "not a search word" } as const;
+    const ours = async (text: string): Promise<SearchResult> =>
+      text.startsWith("foo:bar")
+        ? { ok: false, refusal: "all-ignored", message: "Every term was ignored.", warnings: [] }
+        : found(0, [ignored]);
+    const printed: string[] = [];
+
+    await runSideBySide(
+      readSearchList("q17 foo:bar\nq42 t:pest def=3"),
+      { ours, scryfall },
+      (line) => printed.push(line),
+      new Date(2026, 10, 2, 9, 0),
+    );
+
+    expect(printed.slice(2)).toEqual([
+      "q17    foo:bar        refused   refused",
+      "       ours refused (all-ignored): Every term was ignored.",
+      "       Scryfall warned: Unknown keyword “foo”",
+      "       Scryfall: All of your terms were ignored.",
+      "q42    t:pest def=3         0         0           0",
+      "       ours ignored: def=3 (not a search word)",
+      "       Scryfall warned: Unknown keyword “def”",
+      "       Scryfall: Your query didn't match any cards.",
+      "2 searches: 1 the same, 0 different, 1 refused",
+    ]);
+  });
+});

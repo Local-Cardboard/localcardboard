@@ -1,0 +1,63 @@
+import { sql, type SQL } from "drizzle-orm";
+import type { FoundShop } from "@/db/shops";
+
+// What stock adds to a search (decisions 60 and 74): which counted shops have a fitting
+// copy of each matching card, or with unique:prints of each matching printing (#138), or
+// with unique:art of each matching artwork (#139). Pieces of the engine's one statement,
+// after the fitting copy rule's `matching` and `fitting` (copies.ts).
+
+// A shop with a fitting copy of the card.
+export interface SearchShop extends FoundShop {
+  // The lowest price among its fitting copies; null when none has one.
+  lowestShopPrice: string | null;
+}
+
+// `result_shop`: one row per result (a card, with unique:prints a printing, or with
+// unique:art an artwork: the engine's RESULT_KEYS) and counted shop with a fitting copy
+// (a pair that passes the search), with the lowest shop price among those copies.
+export function resultShops(): SQL {
+  return sql`result_shop AS (
+    SELECT result, slug, name, distance_miles, min(shop_price) AS lowest_shop_price
+    FROM fitting
+    GROUP BY result, shop_id, slug, name, distance_miles
+  )`;
+}
+
+// Whether `result` has a row in result_shop. IN, not EXISTS: Postgres always hashes
+// result_shop once for IN, while for EXISTS it picks by its row estimates, and a search
+// such as is:default, whose many conditions it guesses match 1 printing, then scanned the
+// shops once per printing (97 s, not 1.6). Neither side is ever null, so it answers as
+// EXISTS. Postgres hashes it only for a key it can hash: not a row, which unique:art's
+// key once was (#48 review).
+export function inStock(result: SQL): SQL {
+  return sql`${result} IN (SELECT result_shop.result FROM result_shop)`;
+}
+
+// Each result's lowest fitting shop price, the lowest of its shops' (decision 68), as
+// `lowestShopPrice`, joined after a part with the result as `result`: fitting copies
+// only, at counted shops in the search area. Null for a result with no fitting copy, or
+// none with a shop price. A join, not a lookup per result, so Postgres reads
+// result_shop once (order:shopprice, #145).
+export function joinLowestShopPrice(result: SQL): SQL {
+  return sql`LEFT JOIN (
+      SELECT result, min(lowest_shop_price) AS price FROM result_shop GROUP BY result
+    ) AS lowest_shop ON lowest_shop.result = ${result}`;
+}
+export const lowestShopPrice = sql`lowest_shop.price`;
+
+// The result's shops as JSON text, nearest first when there's an area, else by slug.
+export function shopsJson(result: SQL): SQL {
+  return sql`(
+    SELECT COALESCE(json_agg(json_build_object(
+        'slug', slug, 'name', name, 'distanceMiles', distance_miles,
+        'lowestShopPrice', lowest_shop_price::text
+      ) ORDER BY distance_miles, slug), '[]')::text
+    FROM result_shop WHERE result_shop.result = ${result}
+  )`;
+}
+
+export function readShops(json: string): SearchShop[] {
+  return (JSON.parse(json) as (SearchShop & { distanceMiles: number | null })[]).map(
+    ({ distanceMiles, ...shop }) => (distanceMiles === null ? shop : { ...shop, distanceMiles }),
+  );
+}

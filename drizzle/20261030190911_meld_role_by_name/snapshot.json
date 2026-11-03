@@ -1,0 +1,42 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "32938804-6315-4000-bc99-c819ecbe2b9a",
+  "prevIds": [
+    "a02d2965-f368-4b63-b034-c173388e6f2d"
+  ],
+  "footprints": [
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "meld_role"
+      ],
+      "writes": [
+        "s|col|public.card_printing.meld_role",
+        "n|col|public.card_printing.meld_role",
+        "e|col|public.card_printing.meld_role"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "0cc9abf378c0a57e"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"meld_role\"]",
+      "set": {
+        "generated": {
+          "as": "jsonb_path_query_first(data, '$.all_parts[*] ? (@.name == $name && (@.component == \"meld_part\" || @.component == \"meld_result\")).component', jsonb_object(ARRAY['name', data->>'name'])) #>> '{}'",
+          "type": "stored"
+        }
+      }
+    }
+  ]
+}

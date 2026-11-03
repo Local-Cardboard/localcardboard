@@ -2,6 +2,8 @@ import { parseOrThrow } from "@/lib/parse";
 import type { ScryfallClient } from "./client";
 import {
   bulkListingShape,
+  type BulkFileType,
+  catalogShape,
   listPageShape,
   setShape,
   symbolShape,
@@ -13,10 +15,15 @@ import {
 
 const API = "https://api.scryfall.com";
 
-// Where today's Default Cards file is, how big it is and when it was made.
-export async function fetchBulkListing(client: ScryfallClient): Promise<BulkListing> {
-  const value = await client.getJson(`${API}/bulk-data/default_cards`);
-  return parseOrThrow(bulkListingShape, value, "Scryfall bulk listing");
+// Where today's bulk file of this type (Default Cards, Oracle Tags, Art Tags) is, how
+// big it is and when it was made.
+export async function fetchBulkListing(
+  client: ScryfallClient,
+  type: BulkFileType,
+): Promise<BulkListing> {
+  const value = await client.getJson(`${API}/bulk-data/${type}`);
+  const what = `Scryfall bulk listing${type === "default_cards" ? "" : ` for ${type}`}`;
+  return parseOrThrow(bulkListingShape(type), value, what);
 }
 
 // Every set, digital-only sets left out. Any set that doesn't look as expected
@@ -35,6 +42,41 @@ export async function fetchSymbols(client: ScryfallClient): Promise<ScryfallSymb
   return symbols.map((value, index) =>
     parseOrThrow(symbolShape, value, `Scryfall symbol list: ${label(value, index)}`),
   );
+}
+
+// Scryfall's type catalogs, by name: every type it knows (its catalog docs, checked
+// Nov 1, 2026). t: matches one of these only whole (research note §2).
+export const TYPE_CATALOGS = [
+  "card-types",
+  "supertypes",
+  "artifact-types",
+  "battle-types",
+  "creature-types",
+  "enchantment-types",
+  "land-types",
+  "planeswalker-types",
+  "spell-types",
+] as const;
+export type TypeCatalogName = (typeof TYPE_CATALOGS)[number];
+
+// Each type catalog's types, by catalog name.
+export type TypeCatalogs = Record<TypeCatalogName, string[]>;
+
+// Each type catalog's types. A catalog that is empty, lists a type twice or doesn't
+// look as expected fails the run, as the set list does: like it, the catalogs have
+// no room for odd entries (decision 39).
+export async function fetchTypeCatalogs(client: ScryfallClient): Promise<TypeCatalogs> {
+  const catalogs: Partial<TypeCatalogs> = {};
+  for (const name of TYPE_CATALOGS) {
+    const value = await client.getJson(`${API}/catalog/${name}`);
+    catalogs[name] = parseOrThrow(catalogShape, value, `Scryfall type catalog ${name}`).data;
+  }
+  return catalogs as TypeCatalogs;
+}
+
+// How many types each catalog holds.
+export function typeCounts(catalogs: TypeCatalogs): Record<string, number> {
+  return Object.fromEntries(Object.entries(catalogs).map(([name, types]) => [name, types.length]));
 }
 
 async function fetchList(client: ScryfallClient, url: string, what: string): Promise<unknown[]> {

@@ -1,0 +1,198 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "1b2b7e6a-e855-4f02-9e00-474bf16f41c3",
+  "prevIds": [
+    "0189cc0f-3b47-4cbf-87c4-36de0ce95a9c"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_mana_value"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_mana_value",
+        "n|col|public.card_printing.face_mana_value",
+        "e|col|public.card_printing.face_mana_value"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_power"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_power",
+        "n|col|public.card_printing.face_power",
+        "e|col|public.card_printing.face_power"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_toughness"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_toughness",
+        "n|col|public.card_printing.face_toughness",
+        "e|col|public.card_printing.face_toughness"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_loyalty"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_loyalty",
+        "n|col|public.card_printing.face_loyalty",
+        "e|col|public.card_printing.face_loyalty"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "face_defense"
+      ],
+      "writes": [
+        "s|col|public.card_printing.face_defense",
+        "n|col|public.card_printing.face_defense",
+        "e|col|public.card_printing.face_defense"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_mana_value",
+        "type": "numeric",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "CASE WHEN data ? 'cmc' THEN ARRAY[(data->>'cmc')::numeric]\n          ELSE ARRAY[(data->'card_faces'->0->>'cmc')::numeric, (data->'card_faces'->1->>'cmc')::numeric] END",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_power",
+        "type": "numeric",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "ARRAY[CASE WHEN data->>'power' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->>'power', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->>'power', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->>'power', '*X?²', ''), '[+-]$', ''))::numeric END, CASE WHEN data->'card_faces'->0->>'power' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->'card_faces'->0->>'power', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->'card_faces'->0->>'power', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->'card_faces'->0->>'power', '*X?²', ''), '[+-]$', ''))::numeric END,\n    CASE WHEN data->'card_faces'->1->>'power' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->'card_faces'->1->>'power', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->'card_faces'->1->>'power', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->'card_faces'->1->>'power', '*X?²', ''), '[+-]$', ''))::numeric END]",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_toughness",
+        "type": "numeric",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "ARRAY[CASE WHEN data->>'toughness' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->>'toughness', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->>'toughness', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->>'toughness', '*X?²', ''), '[+-]$', ''))::numeric END, CASE WHEN data->'card_faces'->0->>'toughness' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->'card_faces'->0->>'toughness', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->'card_faces'->0->>'toughness', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->'card_faces'->0->>'toughness', '*X?²', ''), '[+-]$', ''))::numeric END,\n    CASE WHEN data->'card_faces'->1->>'toughness' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->'card_faces'->1->>'toughness', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->'card_faces'->1->>'toughness', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->'card_faces'->1->>'toughness', '*X?²', ''), '[+-]$', ''))::numeric END]",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_loyalty",
+        "type": "numeric",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "ARRAY[CASE WHEN data->>'loyalty' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->>'loyalty', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->>'loyalty', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->>'loyalty', '*X?²', ''), '[+-]$', ''))::numeric END, CASE WHEN data->'card_faces'->0->>'loyalty' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->'card_faces'->0->>'loyalty', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->'card_faces'->0->>'loyalty', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->'card_faces'->0->>'loyalty', '*X?²', ''), '[+-]$', ''))::numeric END,\n    CASE WHEN data->'card_faces'->1->>'loyalty' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->'card_faces'->1->>'loyalty', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->'card_faces'->1->>'loyalty', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->'card_faces'->1->>'loyalty', '*X?²', ''), '[+-]$', ''))::numeric END]",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "face_defense",
+        "type": "numeric",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "ARRAY[CASE WHEN data->>'defense' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->>'defense', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->>'defense', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->>'defense', '*X?²', ''), '[+-]$', ''))::numeric END, CASE WHEN data->'card_faces'->0->>'defense' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->'card_faces'->0->>'defense', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->'card_faces'->0->>'defense', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->'card_faces'->0->>'defense', '*X?²', ''), '[+-]$', ''))::numeric END,\n    CASE WHEN data->'card_faces'->1->>'defense' = '∞' THEN 'Infinity'::numeric\n    WHEN regexp_replace(translate(data->'card_faces'->1->>'defense', '*X?²', ''), '[+-]$', '') = '' THEN 0\n    WHEN regexp_replace(translate(data->'card_faces'->1->>'defense', '*X?²', ''), '[+-]$', '') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN (regexp_replace(translate(data->'card_faces'->1->>'defense', '*X?²', ''), '[+-]$', ''))::numeric END]",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

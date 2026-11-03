@@ -1,0 +1,162 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "aac82009-62ef-4557-ae09-16c9bbdec64c",
+  "prevIds": [
+    "de0bf3b7-d4d6-486a-ab8a-4b1962b13ade"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "digital_printing"
+      ],
+      "writes": [
+        "s|tbl|public.digital_printing",
+        "n|tbl|public.digital_printing",
+        "e|tbl|public.digital_printing",
+        "n|rel|public.digital_printing",
+        "n|type|public.digital_printing",
+        "n|rel|public.digital_printing_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "digital_printing",
+        "digital_printing_oracle_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.digital_printing_oracle_id_idx",
+        "n|idx|public.digital_printing_oracle_id_idx",
+        "e|idx|public.digital_printing_oracle_id_idx",
+        "n|rel|public.digital_printing_oracle_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.digital_printing",
+        "n|sch|public",
+        "n|col|public.digital_printing.oracle_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "digital_printing",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "digital_printing",
+        "name": "scryfall_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "digital_printing",
+        "name": "oracle_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "digital_printing",
+        "name": "set_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "digital_printing",
+        "name": "variation",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "digital_printing",
+        "name": "digital_printing_oracle_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "oracle_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "digital_printing",
+        "name": "digital_printing_pkey",
+        "columns": [
+          "scryfall_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

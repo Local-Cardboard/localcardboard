@@ -9,8 +9,8 @@ For the Standards reviewer in `/code-review`, at review time. Each rule is a jud
   - `src/db/staging.ts`: temporary staging tables, filled by `COPY` on real Postgres and by inserts on PGlite
   - `checkOddLimit` and `describeOdd` in `src/lib/odd-records.ts`: one limit of 10 odd records, one message
   - `parseOrThrow` in `src/lib/parse.ts`: shape checks
-  - `src/db/import-run.ts`: the run log (`logRun`), the last load (`newestLoadedFileDate`, `lastSucceededCount`) and `BrakeError`
-  - `createHttpClient` in `src/lib/http-client.ts`: our User-Agent, retries and checked downloads
+  - `src/db/import-run.ts`: the run log (`logRun`, and `logFailedRun` for a failed run), the last load (`newestLoadedFileDate`, `lastSucceededCount`), `BrakeError` and `brakeMessage`
+  - `createHttpClient` in `src/lib/http-client.ts`: our User-Agent, retries and checked downloads; `withDownloadFolder` beside it, a folder to download into that is removed after
 
   Flag an import that writes its own version of any of these.
 
@@ -21,3 +21,7 @@ For the Standards reviewer in `/code-review`, at review time. Each rule is a jud
 ## Names
 
 - **Code speaks the glossary.** `docs/agents/domain.md` asks every output to use `GLOSSARY.md`'s terms, and that includes names in code, tests and comments. Flag a new name that uses a word the glossary lists under _Avoid_, such as "card" for one printing (issues #21 and #30 renamed the old ones). Scryfall's and MTGJSON's own field names stay as they are, and so does the `card_` at the front of the catalogue tables (`card_printing`, `card_set`, `card_symbol`, `card_price`), which reads as "a card's" (agreed Oct 29, 2026; PR #34).
+
+## Layout
+
+- **Name a piece before putting it inside a query.** Build a sub-expression, such as a list of values or a calculated column, as a named value first, then use that name inside the SQL or template literal. Prettier can only break a nested call in awkward places; if it splits a line badly, pull out a value rather than working around the formatter. `npm run lint` catches a call nested inside a call in a `sql` template; other nesting is the reviewer's call. (Agreed Oct 29, 2026; #37.)

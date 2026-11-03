@@ -1,0 +1,338 @@
+import { LEADING_NUMBER } from "./stats";
+import { canonicalWord, treatTerm, type Treatment } from "./words";
+
+// Reads search text into parts: terms, joined into groups by "and" and "or", each
+// remembering the stretch of text it came from, so the writer can change one part
+// and leave the player's own typing alone (decisions 61 and 73). As on Scryfall,
+// spaces mean "and", which binds tighter than "or", and a minus sign negates.
+
+export type Comparison = ":" | "=" | "!=" | "<" | "<=" | ">" | ">=";
+
+// How a value was written: as it is, in quotes, or as a pattern between slashes.
+export type ValueForm = "plain" | "quoted" | "regex";
+
+// A stretch of the search text, from `start` up to but not including `end`.
+export interface Span {
+  start: number;
+  end: number;
+}
+
+export interface Term {
+  type: "term";
+  // The canonical search word (`t` for `type:`), or the word as typed when we don't
+  // know it. Plain words, quoted phrases and exact names are `name`.
+  word: string;
+  // The word as typed: "" for a plain word, quoted phrase or exact name.
+  typed: string;
+  comparison: Comparison;
+  // Without its quotes or slashes. A pattern keeps its escapes, such as `\/`.
+  value: string;
+  form: ValueForm;
+  // `!` before a name: the whole name, not a part of it.
+  exact: boolean;
+  negated: boolean;
+  span: Span;
+  treatment: Treatment;
+}
+
+export type Join = "and" | "or";
+
+export interface Group {
+  type: "group";
+  join: Join;
+  parts: Part[];
+  negated: boolean;
+  span: Span;
+}
+
+export type Part = Term | Group;
+
+// A stretch the reader couldn't make sense of, such as a stray bracket, and why.
+export interface Skipped {
+  text: string;
+  span: Span;
+  reason: string;
+}
+
+export interface SearchReading {
+  ok: true;
+  text: string;
+  // Null when the text holds no term at all.
+  root: Part | null;
+  // Every term, in the order of the text.
+  terms: Term[];
+  skipped: Skipped[];
+  // The stretch of each bracketed part, from its minus sign or opening bracket to its
+  // closing one.
+  brackets: Span[];
+  // What the text leaves open at its end, as the characters that would close it:
+  // a quote, brackets, or both.
+  unclosed: string;
+}
+
+export interface TooLong {
+  ok: false;
+  reason: "too-long";
+  message: string;
+}
+
+// Scryfall's limit for a search (decision 71), in characters.
+export const MAX_SEARCH_CHARACTERS = 1000;
+
+export function readSearch(text: string): SearchReading | TooLong {
+  const characters = [...text].length;
+  if (characters > MAX_SEARCH_CHARACTERS) {
+    return {
+      ok: false,
+      reason: "too-long",
+      message: `A search can be up to ${MAX_SEARCH_CHARACTERS.toLocaleString("en-US")} characters; this one has ${characters.toLocaleString("en-US")}.`,
+    };
+  }
+  return readAnyLength(text);
+}
+
+// The reader without the length limit, for the writer.
+export function readAnyLength(text: string): SearchReading {
+  const reader = new Reader(text);
+  const root = reader.level(0);
+  const terms: Term[] = [];
+  const collect = (part: Part | null) => {
+    if (part?.type === "term") terms.push(part);
+    else part?.parts.forEach(collect);
+  };
+  collect(root);
+  return {
+    ok: true,
+    text,
+    root,
+    terms,
+    skipped: reader.skipped.sort((a, b) => a.span.start - b.span.start),
+    brackets: reader.brackets,
+    unclosed: (reader.openQuote ? '"' : "") + ")".repeat(reader.openBrackets),
+  };
+}
+
+// A search word and its comparison, e.g. `usd>=`. Search words are letters only.
+const SEARCH_WORD = /^([A-Za-z_]+)(!=|<=|>=|:|=|<|>)/;
+// "or" and "and" as words of their own, not the start of a longer word.
+const CONNECTOR = /^(or|and)(?=[\s()]|$)/i;
+// `++` and `@@`, Scryfall's old spellings of unique:prints and unique:art, typed alone.
+const SHORTHAND = /^(\+\+|@@)(?=[\s()]|$)/;
+export const SHORTHANDS = new Map([
+  ["++", "prints"],
+  ["@@", "art"],
+]);
+const SPACE = /\s/;
+
+// The words whose plain value Scryfall's reader cuts off where its number ends, reading
+// what follows as more search text: `cn:84a` is `cn:84 a`, and `pow=0-1` is `pow=0 -1`.
+// Scryfall keeps every other word's value whole (`s:10e`, `date=2011e`, `m:3ww`), and
+// a number word's after its own minus sign (`-cn:84a`). Measured Oct 30, 2026 (research
+// note §2, "Sets, collector numbers, set types and oracle IDs").
+const SPLIT_WORDS = new Set([
+  ...["mv", "pow", "tou", "pt", "loy", "cn", "year", "edhrec", "usd", "eur", "tix"],
+  ...["prints", "sets", "paperprints", "papersets", "illustrations", "artists"],
+  // Ours, split as usd is (#109).
+  "shopprice",
+]);
+
+// `not:x` is `-is:x`, so the word itself negates the term.
+export function isNegatingWord(typed: string): boolean {
+  return typed.toLowerCase() === "not";
+}
+
+type Item = Part | { connector: Join; span: Span };
+
+class Reader {
+  pos = 0;
+  skipped: Skipped[] = [];
+  brackets: Span[] = [];
+  openQuote = false;
+  openBrackets = 0;
+
+  constructor(private readonly text: string) {}
+
+  // Parts up to the end of the text, or the `)` that closes the current bracket.
+  level(depth: number): Part | null {
+    const items: Item[] = [];
+    for (;;) {
+      this.skipSpaces();
+      if (this.pos >= this.text.length) break;
+      if (this.text[this.pos] === ")") {
+        if (depth > 0) break;
+        this.skip(this.pos, this.pos + 1, "has no opening bracket");
+        this.pos += 1;
+        continue;
+      }
+      const connector = CONNECTOR.exec(this.text.slice(this.pos));
+      if (connector) {
+        const span = { start: this.pos, end: this.pos + connector[0].length };
+        items.push({ connector: connector[1]!.toLowerCase() as Join, span });
+        this.pos = span.end;
+        continue;
+      }
+      const part = this.unary(depth);
+      if (part) items.push(part);
+    }
+    return this.combine(items);
+  }
+
+  // "or" splits the items into alternatives; within one, parts are joined by "and".
+  // A connector with nothing on one side is skipped.
+  private combine(items: Item[]): Part | null {
+    const alternatives: Part[][] = [];
+    let current: Part[] = [];
+    let lastOr: Span | undefined;
+    let pendingAnd: Span | undefined;
+    const dangling = (span: Span) => this.skip(span.start, span.end, "has nothing on one side");
+
+    for (const item of items) {
+      if (!("connector" in item)) {
+        current.push(item);
+        pendingAnd = undefined;
+      } else if (item.connector === "and") {
+        if (current.length === 0 || pendingAnd) dangling(item.span);
+        else pendingAnd = item.span;
+      } else {
+        if (pendingAnd) dangling(pendingAnd);
+        pendingAnd = undefined;
+        if (current.length === 0) {
+          dangling(item.span);
+        } else {
+          alternatives.push(current);
+          current = [];
+          lastOr = item.span;
+        }
+      }
+    }
+    if (pendingAnd) dangling(pendingAnd);
+    if (current.length > 0) alternatives.push(current);
+    else if (lastOr) dangling(lastOr);
+
+    return group(
+      "or",
+      alternatives.map((parts) => group("and", parts)!),
+    );
+  }
+
+  // A part, with the minus sign before it.
+  private unary(depth: number): Part | null {
+    const start = this.pos;
+    let negated = false;
+    if (this.text[this.pos] === "-") {
+      const next = this.text[this.pos + 1];
+      if (next === undefined || next === ")" || SPACE.test(next)) {
+        this.skip(start, start + 1, "has nothing after it");
+        this.pos += 1;
+        return null;
+      }
+      negated = true;
+      this.pos += 1;
+    }
+    if (this.text[this.pos] !== "(") return this.term(start, negated);
+
+    this.pos += 1;
+    const inner = this.level(depth + 1);
+    if (this.text[this.pos] === ")") this.pos += 1;
+    else this.openBrackets += 1;
+    if (!inner) {
+      this.skip(start, this.pos, "has nothing inside");
+      return null;
+    }
+    // The brackets and the minus sign belong to the part's stretch of text.
+    const span = { start, end: this.pos };
+    this.brackets.push(span);
+    return { ...inner, negated: inner.negated !== negated, span };
+  }
+
+  private term(start: number, negated: boolean): Term | null {
+    const rest = this.text.slice(this.pos);
+    const make = (fields: Omit<Term, "type" | "span" | "treatment">): Term => ({
+      type: "term",
+      ...fields,
+      span: { start, end: this.pos },
+      treatment: treatTerm(fields),
+    });
+
+    if (rest.startsWith("!")) {
+      this.pos += 1;
+      const { value, form } = this.value(false);
+      if (value === "") return this.skip(start, this.pos, "has no name after it");
+      const name = { word: "name", typed: "", comparison: ":" as const, value, form };
+      return make({ ...name, exact: true, negated });
+    }
+
+    const shorthand = SHORTHAND.exec(rest);
+    if (shorthand) {
+      const typed = shorthand[1]!;
+      this.pos += typed.length;
+      const value = SHORTHANDS.get(typed)!;
+      const unique = { word: "unique", typed, comparison: ":" as const, value };
+      return make({ ...unique, form: "plain", exact: false, negated });
+    }
+
+    const keyed = SEARCH_WORD.exec(rest);
+    if (keyed) {
+      const typed = keyed[1]!;
+      this.pos += keyed[0].length;
+      const read = this.value(true);
+      if (read.value === "") return this.skip(start, this.pos, "has no value");
+      const word = canonicalWord(typed) ?? typed.toLowerCase();
+      const { form } = read;
+      const number = LEADING_NUMBER.exec(read.value)?.[0];
+      const splits = form === "plain" && !negated && SPLIT_WORDS.has(word) && number;
+      // Step back to where the number ends, so the rest is read as the next part.
+      if (splits) this.pos -= read.value.length - number.length;
+      const value = splits ? number : read.value;
+      const flipped = isNegatingWord(typed) ? !negated : negated;
+      const comparison = keyed[2] as Comparison;
+      return make({ word, typed, comparison, value, form, exact: false, negated: flipped });
+    }
+
+    const { value, form } = this.value(false);
+    if (value === "") return this.skip(start, this.pos, "is empty");
+    return make({ word: "name", typed: "", comparison: ":", value, form, exact: false, negated });
+  }
+
+  // A value: in quotes, a pattern between slashes (where `patterns` allows one), or
+  // everything up to the next space or bracket.
+  private value(patterns: boolean): { value: string; form: ValueForm } {
+    const { text } = this;
+    if (text[this.pos] === '"') {
+      const close = text.indexOf('"', this.pos + 1);
+      const end = close === -1 ? text.length : close;
+      const value = text.slice(this.pos + 1, end);
+      if (close === -1) this.openQuote = true;
+      this.pos = close === -1 ? end : close + 1;
+      return { value, form: "quoted" };
+    }
+    if (patterns && text[this.pos] === "/") {
+      // `\` escapes the next character, so `\/` doesn't end the pattern.
+      for (let i = this.pos + 1; i < text.length; i += text[i] === "\\" ? 2 : 1) {
+        if (text[i] !== "/") continue;
+        const value = text.slice(this.pos + 1, i);
+        this.pos = i + 1;
+        return { value, form: "regex" };
+      }
+    }
+    const start = this.pos;
+    while (this.pos < text.length && !/[\s()]/.test(text[this.pos]!)) this.pos += 1;
+    return { value: text.slice(start, this.pos), form: "plain" };
+  }
+
+  private skipSpaces(): void {
+    while (this.pos < this.text.length && SPACE.test(this.text[this.pos]!)) this.pos += 1;
+  }
+
+  private skip(start: number, end: number, reason: string): null {
+    this.skipped.push({ text: this.text.slice(start, end), span: { start, end }, reason });
+    return null;
+  }
+}
+
+// Parts joined into a group; a single part stands alone, and none makes nothing.
+function group(join: Join, parts: Part[]): Part | null {
+  if (parts.length <= 1) return parts[0] ?? null;
+  const span = { start: parts[0]!.span.start, end: parts.at(-1)!.span.end };
+  return { type: "group", join, parts, negated: false, span };
+}
