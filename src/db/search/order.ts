@@ -4,19 +4,20 @@ import { cardPrinting } from "@/db/schema";
 import { bitsOf } from "@/lib/search/colours";
 import { rarityPlace } from "./rarities";
 import { defaultPickOrder } from "./representative";
+import { joinLowestShopPrice, lowestShopPrice } from "./stock";
 import { frontTypeLine, LAND } from "./type-line";
 
 // The order results are shown in (decisions 70 and 73; #140): Scryfall's name order, or
 // as order: and direction: say (research note §2, "order: and direction:"). Not a word
-// group: the engine sorts its `results` part, every result before the page is cut, by
+// group: the engine sorts its `kept` part, every result kept before the page is cut, by
 // resultOrder. With unique:prints each printing sorts by its own values; otherwise by
 // the values of the printing shown for the card.
 
 export type Direction = "asc" | "desc";
 
 interface Order {
-  // What results sort by, first to last, over the columns of the engine's `results`
-  // part: `matching`'s (copies.ts), orderColumns' among them.
+  // What results sort by, first to last, over the columns of the engine's `kept` part:
+  // `matching`'s (copies.ts), orderColumns' among them, and the order's lookup's.
   keys: SQL[];
   // The direction without direction:, Scryfall's `auto`.
   auto: Direction;
@@ -24,14 +25,14 @@ interface Order {
   // order says otherwise.
   missing?: Missing;
   // What the order looks up for each result kept, not for each matching printing, so
-  // only a search sorting by it pays for it (#145).
+  // only a search sorting by it pays for it (#145; order:color's, #48 review).
   lookup?: Lookup;
   // The prefer: value each card is shown by when the search has none (#145).
   pick?: string;
 }
 
-// A column of the engine's `kept` part, over `results`' columns, and any join it needs
-// after `FROM results`.
+// A column of the engine's `kept` part, over `results`' columns and those of any join it
+// needs after `FROM results`.
 interface Lookup {
   column: SQL;
   join?: SQL;
@@ -65,12 +66,14 @@ const COLOUR_ORDER = [
   ..."WUB UBR BRG RGW GWU WBG URW BGU RWB GUR".split(" "),
   ..."WUBR UBRG BRGW RGWU GWUB WUBRG".split(" "),
 ].map(bitsOf);
-const colourOrder = sql.raw(`ARRAY[${[...COLOUR_ORDER, 0].join(", ")}]`);
+// The colours' bits in that order, then colourless (0), as a list for SQL's ARRAY.
+const colourBitsInOrder = [...COLOUR_ORDER, 0].join(", ");
+const colourOrder = sql.raw(`ARRAY[${colourBitsInOrder}]`);
 const placeOf = (bits: SQL) => sql`array_position(${colourOrder}, (${bits})::int)`;
 const frontColours = sql`${cardPrinting.faceColors}[1]`;
 const identityPlace = placeOf(sql`${cardPrinting.colorIdentity}`);
 // The plain LIKE first passes over most printings, about twice as fast as the pattern
-// alone, which every search pays for, as it works out every order's columns.
+// alone.
 const isLand = sql`(${frontTypeLine} LIKE '%Land%' AND ${frontTypeLine} ~* ${LAND})`;
 // From 1 for a white card to 96 for a colourless land: the lands' places after the
 // colourless cards', theirs after the coloured cards'.
@@ -79,6 +82,13 @@ const frontPlace = placeOf(frontColours);
 const colourPlace = sql`CASE WHEN ${isLand} THEN ${2 * COLOURS} + ${identityPlace}
   WHEN ${frontColours} <> 0 THEN ${frontPlace}
   ELSE ${COLOURS} + ${identityPlace} END`;
+
+// order:color's place for the result's printing, the shown printing's, or each
+// printing's own with unique:prints, read from card_printing as `matching` reads it.
+const COLOUR_PLACE: Lookup = {
+  column: sql`${colourPlace} AS colour_place`,
+  join: sql`JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = results.scryfall_id`,
+};
 
 // What an order reads of each matching printing besides its name, date, set and number,
 // worked out once as `matching` is built: the mana value, the front face's for a
@@ -99,8 +109,6 @@ export const orderColumns: SQL = sql.join(
     // date, as Scryfall's own date isn't published (#146).
     sql`${cardPrinting.pennyRank} AS penny_rank`,
     sql`COALESCE(${cardPrinting.previewedAt}, ${cardPrinting.releasedAt}) AS spoiled_at`,
-    // order:color's place (#143).
-    sql`${colourPlace} AS colour_place`,
   ],
   sql`, `,
 );
@@ -123,7 +131,7 @@ const COLLECTOR_NUMBER = sql`substring(collector_number FROM '[0-9]+')::numeric`
 // CLB-187 and PF19-1, 191: Scryfall's order:set, #142); null for one with none.
 const COLLECTOR_DIGITS = sql`nullif(regexp_replace(collector_number, '[^0-9]', '', 'g'), '')::numeric`;
 
-// order:usd's price: the result's printing's one market price, as `usd` reads it
+// order:usd's market price: the result's printing's one market price, as `usd` reads it
 // (nonfoil, else foil, else etched), the shown printing's, or each printing's own with
 // unique:prints (#145). `results.` keeps the lookup's own scryfall_id from shadowing the
 // printing's.
@@ -131,16 +139,11 @@ const MARKET_PRICE: Lookup = {
   column: sql`${printingMarketPrice(sql`results.scryfall_id`)} AS market_price`,
 };
 
-// order:shopprice's price: the result's lowest fitting shop price, the lowest of its
-// shops' (decision 68; #145), as the shops listed for it show them (stock.ts's
-// result_shop): fitting copies only, at counted shops in the search area. Null for a
-// result with no fitting copy, or none with a shop price. A join, not a lookup per
-// result, so Postgres reads result_shop once.
+// order:shopprice's shop price: the result's lowest fitting shop price, the lowest of
+// its shops' (decision 68; #145), as the shops listed for it show them (stock.ts).
 const LOWEST_SHOP_PRICE: Lookup = {
-  column: sql`lowest.shop_price AS lowest_shop_price`,
-  join: sql`LEFT JOIN (
-      SELECT result, min(lowest_shop_price) AS shop_price FROM result_shop GROUP BY result
-    ) AS lowest ON lowest.result = results.result`,
+  column: sql`${lowestShopPrice} AS lowest_shop_price`,
+  join: joinLowestShopPrice(sql`results.result`),
 };
 
 // Each built order: value (words.ts).
@@ -182,9 +185,9 @@ const ORDERS: Record<string, Order> = {
   spoiled: { keys: [sql`spoiled_at`], auto: "desc" },
   // White first, the colourless lands last, and the exact reverse with direction:desc,
   // ties in name order either way (#143).
-  color: { keys: [sql`colour_place`], auto: "asc" },
-  // Dearest first, a result with no price below every price, and each card shown by its
-  // cheapest printing unless prefer: says otherwise, as Scryfall's are (#145).
+  color: { keys: [sql`colour_place`], auto: "asc", lookup: COLOUR_PLACE },
+  // Dearest market price first, a result with none below every one, and each card shown
+  // by its cheapest printing unless prefer: says otherwise, as Scryfall's are (#145).
   usd: {
     keys: [sql`market_price`],
     auto: "desc",

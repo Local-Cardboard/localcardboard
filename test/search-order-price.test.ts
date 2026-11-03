@@ -13,7 +13,7 @@ import {
 
 // order:usd and order:shopprice (#145; research note §2, "order:usd and
 // order:shopprice"). order:usd sorts by the shown printing's market price as `usd` reads
-// it, dearest first, a result with none below every price, as Scryfall's does; without a
+// it, dearest first, a result with none below every one, as Scryfall's does; without a
 // prefer:, each card is shown by its cheapest printing, as Scryfall shows it. Our own
 // order:shopprice (decision 68) sorts by the result's lowest fitting shop price,
 // cheapest first, a result with none last in either direction. The fixture instants

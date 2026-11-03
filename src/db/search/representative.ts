@@ -60,10 +60,10 @@ const NEWEST = [sql`released_at DESC`, ...SAME_DAY];
 
 // By the printing's one market price, as usd reads it (nonfoil, else foil, else etched),
 // the cheapest or the dearest first, as Scryfall's usd-low and usd-high do; one with no
-// price after every priced one, and equal prices by the default pick (#144; research
-// note §2, "prefer:usd-low, usd-high and cheapest:usd"). Looked up only for these, not
-// worked out in `matching` for every search; `matching.` keeps the lookup's own
-// scryfall_id from shadowing the printing's.
+// market price after every one with one, and equal ones by the default pick (#144;
+// research note §2, "prefer:usd-low, usd-high and cheapest:usd"). Looked up only for
+// these, not worked out in `matching` for every search; `matching.` keeps the lookup's
+// own scryfall_id from shadowing the printing's.
 const marketPrice = printingMarketPrice(sql`matching.scryfall_id`);
 const BY_PRICE: Record<string, SQL[]> = {
   "usd-low": [sql`${marketPrice} ASC NULLS LAST`, ...DEFAULT_STEPS],

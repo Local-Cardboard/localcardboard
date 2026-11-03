@@ -33,6 +33,18 @@ export function inStock(result: SQL): SQL {
   return sql`${result} IN (SELECT result_shop.result FROM result_shop)`;
 }
 
+// Each result's lowest fitting shop price, the lowest of its shops' (decision 68), as
+// `lowestShopPrice`, joined after a part with the result as `result`: fitting copies
+// only, at counted shops in the search area. Null for a result with no fitting copy, or
+// none with a shop price. A join, not a lookup per result, so Postgres reads
+// result_shop once (order:shopprice, #145).
+export function joinLowestShopPrice(result: SQL): SQL {
+  return sql`LEFT JOIN (
+      SELECT result, min(lowest_shop_price) AS price FROM result_shop GROUP BY result
+    ) AS lowest_shop ON lowest_shop.result = ${result}`;
+}
+export const lowestShopPrice = sql`lowest_shop.price`;
+
 // The result's shops as JSON text, nearest first when there's an area, else by slug.
 export function shopsJson(result: SQL): SQL {
   return sql`(
