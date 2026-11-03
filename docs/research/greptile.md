@@ -2,6 +2,8 @@
 
 Checked on 2026-11-03 (about 16:30–17:30 UTC) against Context7's copy of Greptile's docs ([`/websites/greptile`][ctx7]), about 70 focused queries. Context7 gives no scrape date; the newest dated item in it is the changelog entry of 2026-10-21 ("Separate Filters and Tier Rules", [changelog][changelog]), and it mentions TREX going generally available on 2026-10-16 and self-hosted release `202609.10`, so the copy is no older than 2026-10-21. Where the docs had nothing after at least three phrasings, two greptile.com pages were read with WebFetch: [Pricing][pricing] and [Security][security], each marked "greptile.com page, not in the docs scrape". WebFetch returns a summary rather than the raw page, so the quotes from those two pages are as that tool gave them (see "Not verified"). Our own numbers were measured on GitHub the same day with `gh` (31 PRs, their commits, and the CI runs they started; §2). Nothing was installed, signed up for or configured. Nothing here is a decision.
 
+**Since then:** later the same day Ronny decided how we use Greptile, in [decision 78](../adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md): every push to the draft build PR is reviewed at Plus, not the single review this note recommends. Where the two differ, decision 78 wins.
+
 ## Summary for Ronny
 
 Greptile is a robot reviewer. Once it is installed on our GitHub repository, it reads a pull request (a PR, the bundle of changes Claude sends you to approve), compares it with the rest of our code, and leaves comments on GitHub the way a human reviewer would: a summary at the top and notes on particular lines. It runs on Greptile's own computers, so it costs us no GitHub Actions minutes.

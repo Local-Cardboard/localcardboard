@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [healingpro/localcardboard](https://github.com/healingpro/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) are merged. M8 (search) is planned: spec #35, tickets #36–#50. GitHub Issues and milestones track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Oct 30, 2026 (the decision log became one ADR file per decision, in [`adr/`](adr/), and §7's rejected options moved into those files) |
+| **Last updated** | Nov 3, 2026 (Greptile reviews every push to the draft build PR, decision 78) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -157,6 +157,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 **Delivery**
 
 - Private GitHub repository. Claude works one milestone at a time on its own branch; Ronny reviews and approves before merge.
+- Greptile, an outside code reviewer, reviews every push to the milestone's draft build PR and to side PRs ([decision 78](adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md)).
 - GitHub Actions runs tests, builds the site, and deploys to Vultr, keeping memory-heavy Next.js builds off the 4 GB server.
 
 ## 7. Alternatives considered
