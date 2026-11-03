@@ -17,7 +17,8 @@ const previewLink = sql`${cardPrinting.data}->'preview'->>'source_uri'`;
 const FINAL_FANTASY_GAME = "^ff[ivx]+$";
 
 // The foreign black-bordered sets of 1994 and 1995: Revised's (fbb), Fourth Edition's
-// (4bb), Renaissance, Rinascimento and Chronicles' Japanese printing (bchr).
+// (4bb), Renaissance, Rinascimento and Chronicles' Japanese printing (bchr). Scryfall's
+// is:fbb is every printing of these five sets and no other, so it names them.
 const FOREIGN_BLACK_BORDER_SETS = inList(["fbb", "4bb", "ren", "rin", "bchr"]);
 
 export const printingNicknameWords: WordGroup = {

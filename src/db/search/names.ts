@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { foldName, unaccentedLower } from "@/db/fold";
-import { rows, type Db } from "@/db/query";
+import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Part, Term } from "@/lib/search/reader";
@@ -34,8 +34,9 @@ function typedNameWords(part: Part): Term[] {
   if (part.type === "group") {
     return part.join === "and" && !part.negated ? part.parts.flatMap(typedNameWords) : [];
   }
-  const plain = part.word === "name" && part.typed === "" && !part.exact;
-  return plain && part.form !== "regex" && !part.negated ? [part] : [];
+  // Typed with no word before it, as `name:` is.
+  const bare = part.word === "name" && part.typed === "";
+  return bare && !part.exact && part.form !== "regex" && !part.negated ? [part] : [];
 }
 
 // A suggestion is at least this similar to the name words, by pg_trgm's similarity of
@@ -67,14 +68,16 @@ export async function suggestedName(db: Db, search: Part, shown: SQL): Promise<s
   const spaced = unaccentedLower(typed);
   const folded = foldName(typed);
   const face = sql`face`;
-  const score = sql`similarity(${spaced}, ${unaccentedLower(face)})`;
+  const spacedFace = unaccentedLower(face);
+  const foldedFace = foldName(face);
+  const score = sql`similarity(${spaced}, ${spacedFace})`;
   const faces = sql`unnest(string_to_array(${cardPrinting.name}, ' // ') || ${cardPrinting.name})`;
   const wordsMatch = sql.join(words.map(nameCondition), sql` AND `);
-  const timeLimit = String(SUGGESTION_TIME_LIMIT_MS);
   const lookupSimilarity = String(LOOKUP_WORD_SIMILARITY);
-  return db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT set_config('statement_timeout', ${timeLimit}, true),
-      set_config('pg_trgm.word_similarity_threshold', ${lookupSimilarity}, true)`);
+  return withTimeLimit(db, SUGGESTION_TIME_LIMIT_MS, async (tx) => {
+    await tx.execute(
+      sql`SELECT set_config('pg_trgm.word_similarity_threshold', ${lookupSimilarity}, true)`,
+    );
     const [best] = await rows<{ name: string }>(
       tx,
       sql`
@@ -87,7 +90,7 @@ export async function suggestedName(db: Db, search: Part, shown: SQL): Promise<s
         WHERE score >= ${SUGGESTION_SIMILARITY}
           AND NOT EXISTS (
             SELECT FROM ${cardPrinting} WHERE ${searchable} AND ${shown} AND ${wordsMatch})
-        ORDER BY score DESC, ${foldName(face)}, face
+        ORDER BY score DESC, ${foldedFace}, face
         LIMIT 1`,
     );
     return best?.name;

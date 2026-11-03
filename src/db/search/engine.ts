@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
-import { rows, type Db } from "@/db/query";
+import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { lookUpShops, shopsOutside, type FoundShop } from "@/db/shops";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
@@ -646,10 +646,8 @@ async function findCards(
   db: Db,
   { fitting, includeUnstocked, preference, order, page, pageSize }: FindOptions,
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
-  return db.transaction(async (tx) => {
-    // For this transaction only, so imports keep their own limits. One statement finds
-    // the page and the total, so the limit covers the whole search.
-    await tx.execute(sql`SELECT set_config('statement_timeout', ${String(TIME_LIMIT_MS)}, true)`);
+  // One statement finds the page and the total, so the limit covers the whole search.
+  return withTimeLimit(db, TIME_LIMIT_MS, async (tx) => {
     const found = await rows<PageRow>(
       tx,
       sql`

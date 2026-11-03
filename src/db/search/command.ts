@@ -113,8 +113,9 @@ function isSlow(result: SearchResult, ms: number): boolean {
 // many terms it ignored.
 function describeBriefly(text: string, result: SearchResult, ms: number): string {
   const seconds = `${(ms / 1000).toFixed(2)} s`;
+  const suggestion = result.ok && result.didYouMean ? ` (did you mean ${result.didYouMean}?)` : "";
   const answer = result.ok
-    ? `${result.total} ${result.total === 1 ? "card" : "cards"}${result.didYouMean ? ` (did you mean ${result.didYouMean}?)` : ""}`
+    ? `${result.total} ${result.total === 1 ? "card" : "cards"}${suggestion}`
     : `refused (${result.refusal})`;
   const [kept, ignored] = keptAndIgnored(result.warnings);
   const notes = [
