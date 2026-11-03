@@ -1,0 +1,19 @@
+---
+status: accepted
+date: Nov 3, 2026
+---
+
+# Greptile reviews every push to the draft build PR
+
+Greptile, an outside code reviewer, reviews our PRs on its startup program's 500 credits a month, planned as about 500 to spend each month since nobody knows yet whether unused credits carry over. A milestone's build PR opens as a draft at the milestone's first push, labelled `build`, instead of after its last ticket, so Greptile reviews each ticket's work as it lands: every push at Plus (3 credits), and once at Apex (10), on request, just before Ronny marks it ready. Side PRs are reviewed at Base (1), on opening and on each push. The session building the milestone reads Greptile's comments on the last push before it merges the next ticket, fixes the real ones and answers the rest with a reason, and every comment it turns down is listed for Ronny. CI is unchanged: it still runs once, when Ronny marks the PR ready, and Greptile's status check is never required to merge. Greptile never spends money: automatic recharge is off, and when credits run out reviews pause until the next month. Credits left about a week before renewal go to extra Apex reviews of the open build PR. TREX, Greptile's click-through testing, waits for an M5 ticket, once the site has screens and Ronny has drawn its flows on paper. How a session does each step is in [`docs/agents/greptile.md`](../agents/greptile.md); the settings are in `.greptile/` and on Greptile's dashboard.
+
+**Why:** agreed with Ronny in a grilling on Nov 3, 2026, after the research note [`docs/research/greptile.md`](../research/greptile.md). His reasons, in his words: he wants the credits "as close to 0 remaining at the end of the period, otherwise they will go to waste", and every push to the big PRs reviewed, "since we aren't running CI on them greptile would stop the gaps". Before this, nobody outside the build session read a milestone's work until it was finished, often 30,000 lines at once. The figures behind the levels, from M8 (about 130 pushes): every push at Base would cost about 130 credits, at Plus 390, at Apex 1,300 (research note, §2).
+
+**Considered options:**
+
+- Rejected: one review of the build PR once it is finished (the research note's recommendation). It leaves most of the 500 unused and sees only the finished 30,000 lines.
+- Rejected: Apex on every push. An M8-sized milestone would use a month's credits halfway through.
+- Rejected: Auto, which picks the level from the PR's size. A build PR grows to thousands of lines, so it would pick Apex almost every time.
+- Rejected: waiting for each review before the next ticket. At 3 to 5 minutes or more each, it adds hours to a night's build. Handling everything only at the end loses the point of reviewing each push.
+- Rejected: running CI on drafts. It costs Actions minutes against decision 21's $0 budget; builders already run the tests on the development machine before each merge.
+- Rejected: auto-approve and letting Greptile rewrite the PR description. `main` needs one approval and doesn't say whose, and the description holds "Your decision, Ronny".

@@ -1,0 +1,20 @@
+{
+  "files": [
+    {
+      "path": "CLAUDE.md",
+      "description": "Project rules; its Hard rules section is what the code must obey"
+    },
+    {
+      "path": "CODING_STANDARDS.md",
+      "description": "Coding standards our own code review checks"
+    },
+    {
+      "path": "GLOSSARY.md",
+      "description": "Domain vocabulary: the words code, tests and docs should use"
+    },
+    {
+      "path": "docs/architecture.md",
+      "description": "System design; links the decisions (docs/adr/) each area follows"
+    }
+  ]
+}
