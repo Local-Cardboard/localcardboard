@@ -16,6 +16,8 @@ The worktree guard refuses any command it can't check stays inside your worktree
 
 For several database lookups, put the SQL in one file and run `psql -d localcardboard -f <file>`.
 
+Run every command in the foreground and wait for it there, a long one with Bash's `timeout` up to 600000. Your turn runs until your report: a backgrounded command or Monitor can end it, leaving you idle until someone writes to you.
+
 ## Build
 
 - Call the Skill tool with `mattpocock-skills:tdd`. A search word follows `docs/agents/search-words.md` step by step.
