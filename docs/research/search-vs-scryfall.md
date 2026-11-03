@@ -47,7 +47,7 @@ Run at 21:40 Chicago time, on the same files as #148's block (Default Cards `def
 
 | # | Search | Ours | Scryfall | Difference |
 |---|---|---|---|---|
-| q04 | `art:animal` | 9,725 | 9,724 | +1: Sticker sheet, #158 |
+| q04 | `art:animal` | 9,724 | 9,724 | 0 (+1, Sticker sheet, before #158's fix) |
 | q05 | `id<=bg otag:blood-artist-ability` | 32 | 32 | 0 |
 | q06 | `bolt` | 40 | 40 | 0 |
 | q07 | `limdul` | 8 | 8 | 0 |
@@ -66,9 +66,9 @@ Run at 21:40 Chicago time, on the same files as #148's block (Default Cards `def
 | bBC | `t:pest otag:death-trigger` | 2 | 2 | 0 |
 | bABC | `id<=bg t:pest otag:death-trigger` | 2 | 2 | 0 |
 
-14 of the 15 new searches match, and the rules they test hold on both sides: q09 and q11 give the same count, as "and" binds tighter than "or"; q07 and q08 ignore the hyphen and the accent of Lim-Dûl; q12–q14 match Westvale Abbey's back face (Ormendahl) for its type line and power, and `-t:creature` rejects the card because one face is a creature. q14 finds no card on either side, and Scryfall says so in its warning.
+All 15 new searches match since #158's fix (14 at first), and the rules they test hold on both sides: q09 and q11 give the same count, as "and" binds tighter than "or"; q07 and q08 ignore the hyphen and the accent of Lim-Dûl; q12–q14 match Westvale Abbey's back face (Ormendahl) for its type line and power, and `-t:creature` rejects the card because one face is a creature. q14 finds no card on either side, and Scryfall says so in its warning.
 
-**q04, one card more: Sticker sheet (#158).** Secret Lair's Sticker sheet (sld 335–339, typed `Stickers`) has art tagged `black-cat`, `kitten` and `fish`, all under `animal`, and our search shows it where Scryfall counts it as an extra. Without it the two sides agree: `art:animal -!"Sticker sheet"` gives 9,724 on both. It's the same card #150 found behind q28 (`id:bg`), a bug in what our search counts as an extra, so it isn't fixed here. Found by splitting the search: by year, 2025 gave 1,027 here and 1,026 there; with extras both gave 1,193, so the card was an extra on one side only; by rarity and colour, the colourless commons were 44 and 43, and Sticker sheet was the one name Scryfall's list lacked. With extras, ours is 10,959 and Scryfall's 10,961: Jihad and Pradesh Gypsies, whose every printing carries a content warning, which our search never shows (decision 49).
+**q04, one card more: Sticker sheet (#158, fixed).** Rerun on both sides at 23:43 Chicago time, Nov 2, once #158 counted Sticker sheet as an extra (`npm run side-by-side -- --only q04,q28,q29,g03,i14`, same files, User-Agent `LocalCardboard/0.4.0`): 9,724 on each. Before it: Secret Lair's Sticker sheet (sld 335–339, typed `Stickers`) has art tagged `black-cat`, `kitten` and `fish`, all under `animal`, and our search shows it where Scryfall counts it as an extra. Without it the two sides agree: `art:animal -!"Sticker sheet"` gives 9,724 on both. It's the same card #150 found behind q28 (`id:bg`), a bug in what our search counts as an extra, so #149 didn't fix it. Found by splitting the search: by year, 2025 gave 1,027 here and 1,026 there; with extras both gave 1,193, so the card was an extra on one side only; by rarity and colour, the colourless commons were 44 and 43, and Sticker sheet was the one name Scryfall's list lacked. With extras, ours is 10,959 and Scryfall's 10,961: Jihad and Pradesh Gypsies, whose every printing carries a content warning, which our search never shows (decision 49).
 
 Two differences that cancel out of the card count, seen on the way: our `art:animal year=2026` gives 1,371 and Scryfall's 1,370, as Diplomatic Relations' variation eoe 177† (released 2026-03-21) is one of the variations Scryfall hides unless asked (`docs/research/scryfall-search.md`, "Kinds of set"; `e:eoe year=2026` 1 here, none there). The card itself counts on both sides through eoe 177. And Scryfall's `e:` shows extras for a set here as there: every 2025 set compared alone, tokens' and art series' too, gave the same count on both sides.
 
@@ -95,7 +95,7 @@ Run at 21:40 Chicago time on the same full card database and files as #148's blo
 | q25 | `t:creature mv=3 -is:digital` | 4,640 | 4,640 | 0 |
 | q26 | `t:pest include:extras game:paper` | 11 | 11 | 0 |
 | q27 | `t:pest t:token` | 2 | 2 | 0 |
-| q28 | `id:bg` | 13,177 | 13,176 | +1, our bug: #158 |
+| q28 | `id:bg` | 13,176 | 13,176 | 0 (+1, our bug, before #158's fix) |
 
 Twelve match, q18 is refused on both sides, and q28 differs by one card, a bug in our search.
 
@@ -103,7 +103,7 @@ Twelve match, q18 is refused on both sides, and q28 differs by one card, a bug i
 
 **q18.** Both sides refuse the search: ours because its one search word was ignored (`a:` takes no pattern), Scryfall with HTTP 400, "All of your terms were ignored" (`--all-games`, and curl). The command adds `game:paper` to Scryfall's side, which leaves Scryfall a term to keep, so it counts every paper card (33,357) and warns that it ignored `a:`; the run line shows "refused" beside 33,357. With `game:paper` on both sides, ours counts 33,358: the one card more is q28's.
 
-**q28: Secret Lair's Sticker sheet (#158).** Ours finds one colourless card more: Sticker sheet (sld 335–339, typed `Stickers`). Scryfall counts it as an extra: `!"Sticker sheet"` finds it only with `include:extras`, and `is:extra e:sld unique:prints` gives 74 printings to our 69, the five Sticker sheet printings. Our extras rule (`src/db/search/extras.ts`) hides the stickers of the memorabilia set (Enhancement Stickers, thp3) and shows Unfinity's (sunf), but nothing hides Secret Lair's. Without it both sides agree: `id:bg -!"Sticker sheet"` gives 13,176 on each, and `game:paper -!"Sticker sheet"` 33,357. Not fixed here.
+**q28: Secret Lair's Sticker sheet (#158, fixed).** Rerun on both sides at 23:43 Chicago time, Nov 2, once #158 counted Sticker sheet as an extra (`npm run side-by-side -- --only q04,q28,q29,g03,i14`, same files, User-Agent `LocalCardboard/0.4.0`): 13,176 on each, and `is:extra e:sld unique:prints` 74 on each. Before it: Ours finds one colourless card more: Sticker sheet (sld 335–339, typed `Stickers`). Scryfall counts it as an extra: `!"Sticker sheet"` finds it only with `include:extras`, and `is:extra e:sld unique:prints` gives 74 printings to our 69, the five Sticker sheet printings. Our extras rule (`src/db/search/extras.ts`) hides the stickers of the memorabilia set (Enhancement Stickers, thp3) and shows Unfinity's (sunf), but nothing hides Secret Lair's. Without it both sides agree: `id:bg -!"Sticker sheet"` gives 13,176 on each, and `game:paper -!"Sticker sheet"` 33,357. Not fixed in #150.
 
 **The printing that stands for each card.** The counts match, but the printing shown often differs, as decision 69 expects: q19 shows Lightning Bolt by plst CLB-187 on ours, msc 806 on Scryfall; q21 by jgp 1 and leb 162; q22 by fdc 163 and msc 806.
 
@@ -117,7 +117,7 @@ Run at 21:56 Chicago time on the same full card database and files as #148's blo
 
 | # | Search | Ours | Scryfall | Difference |
 |---|---|---|---|---|
-| q29 | `id<=bg` | 13,177 | 13,176 | +1, our bug: #158 |
+| q29 | `id<=bg` | 13,176 | 13,176 | 0 (+1, our bug, before #158's fix) |
 | q30 | `is:fetchland` | 10 | 10 | 0 |
 | q31 | `is:watermark` | 4,586 | 4,642 | −56, our bug: #159 |
 | q32 | `has:watermark` | 4,586 | 4,642 | −56, our bug: #159 |
@@ -132,11 +132,11 @@ Run at 21:56 Chicago time on the same full card database and files as #148's blo
 | q41 | `t:battle def>=5 dir:desc game:paper` | 36, ignoring `def>=5` with a warning | 0, no warning | +36: `def`, by design |
 | q42 | `t:battle def>=5` | 36, ignoring `def>=5` with a warning | 0, no warning | +36: `def`, by design |
 
-Nine match; q29 differs by #158's one card, q31 and q32 by a bug in our search (#159), and q41 and q42 by `def`, which we don't build.
+Nine match, ten since #158's fix: q29 differed by its one card; q31 and q32 by a bug in our search (#159), and q41 and q42 by `def`, which we don't build.
 
 **How the list writes q41.** Its `dir:desc` is a display word (`dir:` is `direction:`, research note §2, "order: and direction:"), so the list names `game:paper` in the search, as #150's block says for q20 and q26: listed as the note wrote it, Scryfall refuses it ("Display options may not be specified inside parentheses").
 
-**q29: Secret Lair's Sticker sheet (#158).** The same card as in q28 (`id:bg`, #150's block): `id<=bg -!"Sticker sheet"` gives 13,176 on each side. `id<=bg` and `id:bg` give the same count on both sides, as the 2018 post says (this is also Beledros criterion A, #149).
+**q29: Secret Lair's Sticker sheet (#158, fixed).** Rerun on both sides at 23:43 Chicago time, Nov 2, once #158 counted Sticker sheet as an extra (`npm run side-by-side -- --only q04,q28,q29,g03,i14`, same files, User-Agent `LocalCardboard/0.4.0`): 13,176 on each. Before it: The same card as in q28 (`id:bg`, #150's block): `id<=bg -!"Sticker sheet"` gives 13,176 on each side. `id<=bg` and `id:bg` give the same count on both sides, as the 2018 post says (this is also Beledros criterion A, #149).
 
 **q31 and q32: watermark words show extras on Scryfall (#159).** The 56 cards more on Scryfall are all extras: Scryfall's `is:watermark -is:extra` gives our 4,586, and ours with `include:extras` gives Scryfall's 4,642. On Scryfall a watermark word shows extras for the whole search, as `t:token` does, and our extras rule (`src/db/search/extras.ts`) doesn't count it among those words. Each `wm:` value run on both sides: 16 give Scryfall more and none give us more; the most are `wm:herospath`, ours 1 (Hall of Triumph, pjou 162) to 22 (adding the 21 Hero's Path cards of thp1–thp3, memorabilia sets), `wm:set` 514 to 521 and `wm:selesnya` 109 to 115, and `wm:nerf`, `wm:"d&d"` and `wm:transformers` find nothing on ours, whose cards are in funny sets we hide (Nerf War, Sword of Dungeons & Dragons and its Dragon token, and Grimlock, HasCon 2017; Optimus Prime, 2018 Heroes of the Realm). It holds negated too: `-is:watermark t:dragon` gives 410 on ours and 449 on Scryfall (410 with `-is:extra`), and with a watermark that matches nothing: `wm:nothing or t:pest` gives 8 and 11. Other has: words don't: `has:indicator` (361) and `has:stamp` (11,541) are the same with and without `-is:extra`. #96 measured `has:watermark` with `--extras`, before extras were left out (decision 59), so it didn't show. Not fixed here.
 
@@ -234,7 +234,7 @@ Both sides ran at 22:25 Chicago time, Nov 2 (g14 rewritten and rerun on both sid
 |---|---|---|---|---|---|
 | g01 | has: fields: a printed field | `has:flavorname` | 521 | 524 | −3, our bug: #163 |
 | g02 | has: fields: on any printing of the card | `has:related` | 5,527 | 6,673 | −1,146: #163 (978) and related cards Scryfall's data doesn't publish (168) |
-| g03 | Default printings: cards | `is:default` | 33,001 | 33,000 | +1, our bug: #158 |
+| g03 | Default printings: cards | `is:default` | 33,000 | 33,000 | 0 (+1, our bug, before #158's fix) |
 | g04 | Default printings: printings, extras too | `--extras --unique prints is:atypical` | 31,456 | 31,495 | −39: 44 unpublished leftovers, less 5 variations |
 | g05 | Finishes | `is:etched -is:foil` | 881 | 881 | 0 |
 | g06 | Languages: a printed language | `lang:ph` | 33 | 33 | 0 |
@@ -248,11 +248,11 @@ Both sides ran at 22:25 Chicago time, Nov 2 (g14 rewritten and rerun on both sid
 | g14 | unique: by artwork | `t:pest unique:art game:paper` | 15 | 15 | 0 |
 | g15 | unique: by printing | `--unique prints t:creature` | 48,468 | 48,422 | +46: variations |
 
-Six of the 15 match. Of the nine that differ, g01, g02 and g03 are bugs in our search (#163, a new issue, and #158), and the rest are rules we follow by design or gaps in the data.
+Six of the 15 match, seven since #158's fix. Of the nine that differed, g01, g02 and g03 are bugs in our search (#163, a new issue, and #158, which fixed g03), and the rest are rules we follow by design or gaps in the data.
 
 **g01 and g02: five has: words show extras on Scryfall (#163, new).** On Scryfall `has:flavorname`, `has:related` (`not:related` too), `has:back`, `has:tcgplayer` and `has:cardmarket` show extras for the whole search, as the watermark words do (#159), and our extras rule (`src/db/search/extras.ts`) doesn't count them among the words that show them. Scryfall's `has:flavorname -is:extra` gives our 521, and ours with `include:extras` its 524: the three are the Food, Marit Lage and Myr tokens. `has:back` gives 173 here and 1,423 there (173 with `-is:extra`), `has:tcgplayer` 33,324 and 35,226 (33,323), `has:cardmarket` 33,329 and 34,761 (33,328): the one card more here is Sticker sheet (#158). It holds negated: `t:goblin -has:flavorname` and `-has:back` give `t:goblin`'s 547 here and its 576 with extras there. The other field words don't: `has:flavor`, `has:artist`, `has:lights`, `has:multiverseid`, `has:arenaid`, `has:mtgoid`, `has:illustration`, `has:printedtext` and `has:localizedname` give the same with and without `-is:extra` on Scryfall. `has:related` also misses 168 cards with extras on both sides (ours 6,505 with `include:extras`, Scryfall 6,673; Scryfall's `-is:extra` 5,695 to our 5,527): Scryfall's search knows related cards its card data doesn't publish, as `docs/research/scryfall-search.md` §2 ("Text and parts") found on Oct 30 (6,399 and 6,567, also 168 apart). Not fixed here.
 
-**g03: Secret Lair's Sticker sheet (#158).** `is:default -!"Sticker sheet"` gives 33,000 on both sides.
+**g03: Secret Lair's Sticker sheet (#158, fixed).** Rerun on both sides at 23:43 Chicago time, Nov 2, once #158 counted Sticker sheet as an extra (`npm run side-by-side -- --only q04,q28,q29,g03,i14`, same files, User-Agent `LocalCardboard/0.4.0`): 33,000 on each. Before it: `is:default -!"Sticker sheet"` gives 33,000 on both sides.
 
 **g04: the unpublished leftovers.** Scryfall's 31,495 atypical printings are the 44 Secret Lair printings no field in the card data tells apart (§2, "Default and atypical printings, recounted", Nov 1: 31,495 and 31,451 then too) more than ours without variations: our `is:atypical -is:variation` gives 31,451. Ours shows 5 atypical variations Scryfall hides unless asked (`is:atypical is:variation` gives 5 on both sides), so 31,456.
 
@@ -341,9 +341,9 @@ Both sides ran at 22:42 Chicago time, Nov 2: ours on the same files as #148's bl
 | i11 | Printing nicknames: a Final Fantasy printing | `is:ff` | 741 | 741 | 0 |
 | i12 | Printing nicknames: foreign black-bordered | `is:fbb` | 532 | 534 | −2: content warnings (decision 49) |
 | i13 | Printing nicknames: foreign white-bordered | `is:fwb` | refused, ignoring `is:fwb` | 295 | no data: printings in other languages (decision 56) |
-| i14 | Printing nicknames: an extra | `is:extra` | 6,022 | 6,030 | −8, our bug: #158 (Sticker sheet, 1); and content warnings (7, decision 49) |
+| i14 | Printing nicknames: an extra | `is:extra` | 6,023 | 6,030 | −7: content warnings (decision 49); −8 before #158's fix, Sticker sheet the eighth |
 
-Seven of the 14 match, and `is:fwb` has no data behind it here. Of the six that differ, only i14's Sticker sheet is a bug in our search (#158, already filed); the rest are lists Scryfall's card data doesn't carry, one card each way against a rule, and content warnings. No new issue.
+Seven of the 14 match, and `is:fwb` has no data behind it here. Of the six that differ, only i14's Sticker sheet was a bug in our search (#158, since fixed: i14 now differs by the content warnings alone); the rest are lists Scryfall's card data doesn't carry, one card each way against a rule, and content warnings. No new issue.
 
 **i02, nine cards more: Brawl's list (§2, "Commander roles").** Scryfall leaves out nine cards legal in Brawl that no field in its card data marks, as if from a list of cards that can't be the commander there: Ragavan, Nimble Pilferer; Light-Paws, Emperor's Voice; Old Stickfingers; Rusko, Clockmaker; Spider-Man 2099; Yuriko, the Tiger's Shadow; Ajani, Nacatl Pariah; Tamiyo, Inquisitive Student; and Wrenn and Six. Today `f:brawl` finds all nine on Scryfall and `is:brawler` none of them; ours without the nine gives Scryfall's 2,306.
 
@@ -355,7 +355,7 @@ Seven of the 14 match, and `is:fwb` has no data behind it here. Of the six that 
 
 **i12 and i14: content warnings (decision 49).** Our search never shows a printing with a content warning, and on Scryfall `is:fbb` and `is:extra` show them: `is:fbb is:contentwarning` gives Crusade and Pradesh Gypsies, and `is:fbb -is:contentwarning` our 532. `is:extra -is:contentwarning` gives 6,023 there, so the seven cards (Cleanse, Crusade, Imprison, Invoke Prejudice, Jihad, Pradesh Gypsies and Stone-Throwing Devils) are seven of i14's eight.
 
-**i14's eighth: Secret Lair's Sticker sheet (#158).** Scryfall's `is:extra !"Sticker sheet"` finds it, ours doesn't, and `is:extra -is:contentwarning -!"Sticker sheet"` gives 6,022 there to our 6,022 with `-!"Sticker sheet"`. It's the card #149–#154 found, which our extras rule doesn't count as an extra. §2 ("Printing nicknames") put this one card down to "a card `is:funny` misses", naming the sticker sheet and Baldur's Gate Wilderness as such cards; it is Sticker sheet alone: Scryfall's `is:extra is:funny -!"Sticker sheet"` gives our 938. §2 is now corrected (Nov 2). Not fixed here.
+**i14's eighth: Secret Lair's Sticker sheet (#158, fixed).** Rerun on both sides at 23:43 Chicago time, Nov 2, once #158 counted Sticker sheet as an extra (`npm run side-by-side -- --only q04,q28,q29,g03,i14`, same files, User-Agent `LocalCardboard/0.4.0`): 6,023 here, 6,030 there, the seven content warnings. Before it: Scryfall's `is:extra !"Sticker sheet"` finds it, ours doesn't, and `is:extra -is:contentwarning -!"Sticker sheet"` gives 6,022 there to our 6,022 with `-!"Sticker sheet"`. It's the card #149–#154 found, which our extras rule doesn't count as an extra. §2 ("Printing nicknames") put this one card down to "a card `is:funny` misses", naming the sticker sheet and Baldur's Gate Wilderness as such cards; it is Sticker sheet alone: Scryfall's `is:extra is:funny -!"Sticker sheet"` gives our 938. §2 is now corrected (Nov 2). Not fixed in #156.
 
 **i13: `is:fwb`.** It finds Revised's printings in German, French and Italian (295 cards; `is:fwb -s:3ed` finds nothing on Scryfall today), and Scryfall's English card file, which we load, holds only Revised's English ones. So ours ignores it with a warning and, with nothing else in the search, refuses it (decision 56).
 

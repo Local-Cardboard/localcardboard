@@ -35,6 +35,11 @@ const dungeon = sql`${cardPrinting.typeLine} ~ '^[^—]*\\mDungeon\\M'`;
 // A helper card typed Card alone, such as Secret Lair's Storm Counter (sld 2422).
 const helperCard = sql`${cardPrinting.typeLine} ~ '(^|// )Card( |$)'`;
 
+// A sticker sheet outside the Un-sets, such as Secret Lair's Sticker sheet (sld
+// 335–339), typed Stickers alone as a helper card is typed Card (#158). Unfinity's
+// (sunf) are shown; Enhancement Stickers (thp3) is hidden by its memorabilia set.
+const stickerSheet = sql`${cardPrinting.typeLine} ~ '(^|// )Stickers( |$)'`;
+
 // A joke printing outside the Un-sets is hidden, unless it is silver-bordered and not
 // a promo: the Secret Lair Ponies show, the joke promos (Rules Lawyer j17, Booster
 // Tutor pal04) and Blacker Lotus's Secret Lair printing don't.
@@ -48,7 +53,7 @@ export const extraPrinting: SQL = sql`COALESCE(NOT (${dungeon}) AND (
   OR ${extraLayout}
   OR ${helperCard}
   OR ${inExtraSet}
-  OR (${cardPrinting.setCode} NOT IN (${UN_SETS}) AND (${inFunnySet} OR ${jokeElsewhere}))),
+  OR (${cardPrinting.setCode} NOT IN (${UN_SETS}) AND (${inFunnySet} OR ${jokeElsewhere} OR ${stickerSheet}))),
   false)`;
 
 // The type words that show extras: t:token, emblem, plane, phenomenon, scheme, vanguard
