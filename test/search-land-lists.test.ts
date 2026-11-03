@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { landNamesMatchingNoCard } from "@/db/search/land-lists";
+import { database, everyPrinting, names, searchData } from "./search-data";
+import { landListLines } from "./search-fixtures";
+
+// The land nicknames (#127): lists of card names in data/land-lists.json (decision 64),
+// as Scryfall answers them (research note §2, "Land nicknames"). has:x is is:x, and
+// not:x is -is:x.
+
+const WOLVES = "Tundra Wolves";
+searchData({ printings: landListLines, control: WOLVES });
+
+const REEF = "Shivan Reef";
+const SEA = "Underground Sea";
+const FALLS = "Sulfur Falls";
+const TARN = "Scalding Tarn";
+const VENTS = "Steam Vents";
+const EVERY_CARD = [TARN, REEF, VENTS, FALLS, WOLVES, SEA];
+
+describe("the land nicknames", () => {
+  it("each find the cards on their list", async () => {
+    // Scryfall: is:fetchland, is:dual, is:shockland, is:checkland and is:painland give
+    // 10 cards each, the cycle tags' cards (Nov 2, 2026).
+    expect(await names("is:fetchland")).toEqual([TARN]);
+    expect(await names("is:dual")).toEqual([SEA]);
+    expect(await names("is:shockland")).toEqual([VENTS]);
+    expect(await names("is:checkland")).toEqual([FALLS]);
+    expect(await names("is:painland")).toEqual([REEF]);
+  });
+
+  it("find a card through every one of its printings, its reversible one too", async () => {
+    // Scryfall: is:shockland s:ecl finds both Steam Vents ecl 267 and the reversible
+    // Steam Vents // Steam Vents ecl 348 (Nov 2, 2026).
+    expect(await everyPrinting("is:fetchland")).toEqual([`${TARN} mh2 254`, `${TARN} zen 223`]);
+    expect(await everyPrinting("is:shockland")).toEqual([
+      `${VENTS} // ${VENTS} ecl 348`,
+      `${VENTS} gpt 164`,
+    ]);
+  });
+
+  it("take has: and not: as is: words do", async () => {
+    // Scryfall: has:fetchland gives is:fetchland's 10 cards, and not:fetchland and
+    // -is:fetchland every other card (Nov 2, 2026).
+    expect(await names("has:dual")).toEqual([SEA]);
+    const others = EVERY_CARD.filter((card) => card !== SEA);
+    expect(await names("not:dual")).toEqual(others);
+    expect(await names("-is:dual")).toEqual(others);
+  });
+});
+
+describe("landNamesMatchingNoCard", () => {
+  it("names each listed card the database doesn't have, by its full name", async () => {
+    const lists = [
+      { nickname: "dual", names: [SEA, "Tundra"] },
+      { nickname: "shockland", names: [VENTS, "Steam Vent"] },
+    ];
+    expect(await landNamesMatchingNoCard(database.db, lists)).toEqual([
+      { nickname: "dual", name: "Tundra" },
+      { nickname: "shockland", name: "Steam Vent" },
+    ]);
+  });
+
+  it("finds every name a list holds", async () => {
+    const lists = [{ nickname: "checkland", names: [FALLS] }];
+    expect(await landNamesMatchingNoCard(database.db, lists)).toEqual([]);
+  });
+});

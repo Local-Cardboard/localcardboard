@@ -16,6 +16,9 @@ describe("word group files", () => {
     // and b: words themselves which sets a term names (#98).
     ["extras.ts <- sets.ts", "the s: condition"],
     ["extras.ts <- blocks.ts", "the b: condition"],
+    // The search command's --every-word checks every land list name against the full
+    // card database (#127).
+    ["command.ts <- land-lists.ts", "the land list name check"],
   ]);
 
   it("are found", () => {
