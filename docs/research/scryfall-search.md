@@ -1125,6 +1125,30 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - No value or pattern: `has:` and `not:` work as for every `is:` word.
 - **What we do (#127):** all of the above. The lists are in `data/land-lists.json`, one entry each: the nickname (the `is:` word's own value, not an alias), the cycle tag it was first filled from, and the card names, checked when the file is read (`src/lib/land-list-file.ts`). `src/db/search/land-lists.ts` finds the printings of the cards whose full name is on the list, by the card (its oracle ID), so the reversible printings come too. `npm run search -- --every-word` names each listed card no searchable printing has, and fails then: a typo or a renamed card. **Not followed:** `is:fetch` and other values Scryfall doesn't know are ignored as unknown values. `not:fetchland` differs by the 1 card `game:paper` itself does ("Print counts", Sticker sheet). Timing on the full card database: each word 0.45 s, `not:fetchland` 1.5 s; `npm run search -- --every-word`: 291 searches, 0 slow, 0 refused, 0 land list names matching no card.
 
+Eight more land nicknames (#128; measured Nov 2, 2026, as above):
+
+| Search | Scryfall (`game:paper`) | Ours |
+|---|---|---|
+| `is:bikeland`, `is:cycleland`, `is:bicycleland` | 10 (129 printings; 129 with extras) | 10 (129; 129) |
+| `is:bondland`, `is:crowdland`, `is:bbdland`, `is:battlebondland` | 10 (73 printings; 73 with extras) | 10 (73; 73) |
+| `is:bounceland`, `is:karoo`, `has:karoo` | 17 (254 printings; 254 with extras) | 17 (254; 254) |
+| `is:canopyland`, `is:canland` | 6 (35 printings; 35 with extras) | 6 (35; 35) |
+| `is:creatureland` | 50 (308 printings); with extras 53 cards, 322 printings | 50 (308); 53, 322 |
+| `is:fastland` | 10 (76 printings; 76 with extras) | 10 (76; 76) |
+| `is:filterland` | 22 (261 printings; 265 with extras) | 22 (261; 265) |
+| `is:gainland` | 15 (244 printings; 244 with extras) | 15 (244; 244) |
+| `not:karoo`, `-is:bounceland` | 33,340 | 33,341 |
+| `is:bike`, `is:filter` | ignored: "Checking if cards are “bike” is not supported" | ignored: unknown value |
+
+- **Four lists are a cycle tag's cards:** `is:bikeland` is `cycle-dual-cycling-land` (Amonkhet's 5, through `cycle-akh-dual-cycling-land`, and 5 later ones), `is:bondland` `cycle-bondland` (`cycle-bbd-bond-land` and `cycle-cmr-bond-land`), `is:canopyland` `cycle-horizon-land`, `is:fastland` `cycle-fastland` (`cycle-som-fastland` and `cycle-kld-fastland`).
+- **Four follow Scryfall's cards, as no cycle tag holds them:**
+  - `is:bounceland`: Ravnica's 10 (`cycle-rav-bounceland`), Visions' 5 (`cycle-vis-karoo-land`), Arid Archway and Guildless Commons. The Oracle tag `bounceland`, which isn't a cycle tag, holds exactly these 17.
+  - `is:creatureland`: the Oracle tag `creatureland` (not a cycle tag; `cycle-dual-creatureland`, `cycle-ulg-creatureland` and `cycle-afr-creatureland` under it) less 5 cards Scryfall's list leaves out: Ba Sing Se, Hostile Hostel // Creeping Inn, Shifting Woodland, The Belligerent and Useless Island and Westvale Abbey // Ormendahl, Profane Prince. Our list holds 52 names: two are playtest cards Scryfall finds only with extras (The Goblin Sparring Grounds, unk RL01f, and The Magical City, New, unk RL01b). With extras, Scryfall's 53 cards are those 52 and the Mutavault token card (tecl 11), named as the land is, which ours finds by its name too. `is:manland` gives the same 50 cards (`is:manland -is:creatureland` and `is:creatureland -is:manland` find none), as the tag's aliases say (`man land`, `manland`).
+  - `is:filterland`: `cycle-hybrid-filterland` (Shadowmoor's and Eventide's 10), `cycle-ody-filterland` (Odyssey's 5 and Fallout's 5), Crystal Quarry and Cascading Cataracts. The Oracle tag `filterland` holds these 22 and 51 more cards that filter mana another way (Cabal Coffers, Nykthos, Shrine to Nyx, the Homelands trilands, the Time Spiral storage lands and others).
+  - `is:gainland`: Khans of Tarkir's 10 (`cycle-ktk-gainland`) and Zendikar's 5 refuges (`cycle-zen-refugeland`). Scryfall leaves out `cycle-msh-gainland` (the 10 Marvel ones) and `cycle-tmt-gainland` (the 5 Ninja Turtles ones), which the Oracle tag `gainland` holds beside them and 24 more.
+- Each alias finds what its word does; with extras, the memorabilia printings come too, as for #127's lists.
+- **What we do (#128):** all of the above, as for #127's lists: one entry each in `data/land-lists.json`, with `tag` for the four filled from a cycle tag and none for the four that follow Scryfall's cards. **Not followed:** `is:bike` and other values Scryfall doesn't know are ignored as unknown values; `not:karoo` differs by the 1 card `game:paper` itself does. Timing on the full card database: each word 0.45–0.56 s, `not:karoo` 1.6 s; `npm run search -- --every-word`: 299 searches, 0 slow, 0 refused, 0 land list names matching no card.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |

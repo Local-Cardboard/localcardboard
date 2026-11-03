@@ -281,16 +281,21 @@ const isValues: Record<string, ValueSpec> = {
     `default/typical/normal/traditional/baseline atypical/nondefault/abnormal/nontraditional`,
     { built: true },
   ),
-  // Land nicknames (#127, part of #44): lists of card names in data/land-lists.json
-  // (decision 64; research note §2, "Land nicknames").
-  ...listed("fetchland dual shockland checkland painland", { built: true }),
+  // Land nicknames (#127 and #128, part of #44): lists of card names in
+  // data/land-lists.json (decision 64; research note §2, "Land nicknames").
+  ...listed(
+    `
+    fetchland dual shockland checkland painland
+    bikeland/cycleland/bicycleland bondland/crowdland/bbdland/battlebondland bounceland/karoo
+    canopyland/canland creatureland fastland filterland gainland
+  `,
+    { built: true },
+  ),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `
     commander brawler/brawlcommander duelcommander oathbreaker partner
     frenchvanilla modal etb manland companion scryfallpreview ff fbb fwb extra
-    bikeland/cycleland/bicycleland bondland/crowdland/bbdland/battlebondland bounceland/karoo
-    canopyland/canland creatureland fastland filterland gainland
     pathway scryland surveilland shadowland/snarl slowland storageland
     tangoland/battleland tricycleland/trikeland/triome triland
   `,

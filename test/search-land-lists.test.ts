@@ -15,7 +15,11 @@ const SEA = "Underground Sea";
 const FALLS = "Sulfur Falls";
 const TARN = "Scalding Tarn";
 const VENTS = "Steam Vents";
-const EVERY_CARD = [TARN, REEF, VENTS, FALLS, WOLVES, SEA];
+const SLOUGH = "Canyon Slough";
+const CANOPY = "Horizon Canopy";
+const KAROO = "Karoo";
+const SUITE = "Luxury Suite";
+const EVERY_CARD = [SLOUGH, CANOPY, KAROO, SUITE, TARN, REEF, VENTS, FALLS, WOLVES, SEA];
 
 describe("the land nicknames", () => {
   it("each find the cards on their list", async () => {
@@ -36,6 +40,24 @@ describe("the land nicknames", () => {
       `${VENTS} // ${VENTS} ecl 348`,
       `${VENTS} gpt 164`,
     ]);
+  });
+
+  it("each find the cards on their list by every one of their aliases", async () => {
+    // Scryfall: is:bikeland, is:cycleland and is:bicycleland give 10 cards; is:bondland,
+    // is:crowdland, is:bbdland and is:battlebondland 10; is:bounceland and is:karoo 17;
+    // is:canopyland and is:canland 6 (Nov 2, 2026).
+    for (const word of ["bikeland", "cycleland", "bicycleland"]) {
+      expect(await names(`is:${word}`)).toEqual([SLOUGH]);
+    }
+    for (const word of ["bondland", "crowdland", "bbdland", "battlebondland"]) {
+      expect(await names(`is:${word}`)).toEqual([SUITE]);
+    }
+    for (const word of ["bounceland", "karoo"]) {
+      expect(await names(`is:${word}`)).toEqual([KAROO]);
+    }
+    for (const word of ["canopyland", "canland"]) {
+      expect(await names(`is:${word}`)).toEqual([CANOPY]);
+    }
   });
 
   it("take has: and not: as is: words do", async () => {
