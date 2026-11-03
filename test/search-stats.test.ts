@@ -2,7 +2,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { syntheticId } from "./scryfall-fixtures";
-import { editedLine, loadPrintings, searchLines, statsLines } from "./search-fixtures";
+import {
+  editedLine,
+  layoutLines,
+  loadPrintings,
+  lookLines,
+  searchLines,
+  statsLines,
+} from "./search-fixtures";
 
 // Mana value and stats (#56), as Scryfall matches them (research note §1.2, §1.4 and
 // §7). Each expected list is worked out by hand from the fixture printings' Scryfall
@@ -112,15 +119,17 @@ describe("pow, tou and pt (power, toughness and their total)", () => {
       INVASION,
       "Lim-Dûl the Necromancer",
     ]);
-    expect(await names("pt>=10")).toEqual([ULVENWALD, WESTVALE]);
+    expect(await names("pt>=9")).toEqual(["Boltwing Marauder"]);
     expect(await names("powtou:9")).toEqual(["Boltwing Marauder"]);
     expect(await names("pow<1")).toEqual(["Little Girl", "Tarmogoyf"]);
     expect(await names("pow<=1 tou!=1")).toEqual(["Little Girl", ULVENWALD]);
   });
 
-  it("compare with each other, on the same face", async () => {
-    expect(await names("pow>tou")).toEqual(["Boltwing Marauder", WESTVALE]);
+  it("compare with each other, any face's with any face's", async () => {
+    // Ulvenwald Captive is 1/2 with a 4/6 back: the back's 4 beats the front's 2.
+    expect(await names("pow>tou")).toEqual(["Boltwing Marauder", ULVENWALD, WESTVALE]);
     expect(await names("pow<toughness")).toEqual(["Agent Venom", "Tarmogoyf", ULVENWALD]);
+    expect(await names("tou<pow")).toEqual(await names("pow>tou"));
     expect(await names("pow=tou")).toEqual([
       "Agents of HYDRA",
       "Emeritus of Conflict // Lightning Bolt",
@@ -131,10 +140,79 @@ describe("pow, tou and pt (power, toughness and their total)", () => {
       NISSA_SEER,
       "Sprouting Thrinax",
     ]);
-    // Ulvenwald Captive is 1/2 with a 4/6 back: no face has a total of 6 and a
-    // toughness of 2.
+    // Nissa, Vastwood Seer is a 2/2 with a back of loyalty 3.
+    expect(await names("loy>pow")).toEqual([NISSA_SEER]);
+    expect(await names("pow<loy")).toEqual([NISSA_SEER]);
+  });
+});
+
+// Scryfall, Nov 2, 2026: !"Akki Lavarunner" (1/1, flipped 2/2) is found by pow>tou and
+// pow<tou, !"Nightmare Moon" (6/6, back 4/4) by pow>tou; pt=2 finds Akki Lavarunner and
+// pt=3 and pt=4 don't; Ulvenwald Captive's pt=3 finds it and pt=10 doesn't (research
+// note §2, "One stat against another").
+describe("cards with two faces, one stat against another", () => {
+  const AKKI = "Akki Lavarunner // Tok-Tok, Volcano Born";
+  const NIGHTMARE_MOON = "Nightmare Moon // Princess Luna";
+
+  beforeEach(async () => {
+    await loadPrintings(database, [
+      ...layoutLines.filter((line) => line.includes(`"name": "${AKKI}"`)),
+      ...lookLines.filter((line) => line.includes(`"name": "${NIGHTMARE_MOON}"`)),
+    ]);
+  });
+
+  it("match when one face's stat beats another face's", async () => {
+    expect(await names('!"Akki Lavarunner" pow>tou')).toEqual([AKKI]);
+    expect(await names('!"Akki Lavarunner" pow<tou')).toEqual([AKKI]);
+    expect(await names('!"Nightmare Moon" pow>tou')).toEqual([NIGHTMARE_MOON]);
+    expect(await names('!"Nightmare Moon" -pow>tou')).toEqual([]);
+  });
+
+  it("still compare a number with each face alone", async () => {
+    expect(await names('!"Akki Lavarunner" pow=2')).toEqual([AKKI]);
+    expect(await names('!"Akki Lavarunner" pow=3')).toEqual([]);
+  });
+
+  it("read pt as the front face's total, not added across faces", async () => {
+    expect(await names('!"Akki Lavarunner" pt=2')).toEqual([AKKI]);
+    expect(await names('!"Akki Lavarunner" pt=3')).toEqual([]);
+    expect(await names('!"Akki Lavarunner" pt=4')).toEqual([]);
+    expect(await names('!"Ulvenwald Captive" pt=3')).toEqual([ULVENWALD]);
+    expect(await names('!"Ulvenwald Captive" pt=10')).toEqual([]);
+    expect(await names('!"Westvale Abbey" pt>=0')).toEqual([]);
+    expect(await names('!"Invasion of Zendikar" pt>=0')).toEqual([]);
+  });
+
+  it("compare pt with any face's other stat", async () => {
+    // The front's total, 3, against the back's power, 4; Nissa's 4 against its back's
+    // loyalty, 3.
+    expect(await names('!"Ulvenwald Captive" pt<pow')).toEqual([ULVENWALD]);
+    expect(await names('!"Nissa, Vastwood Seer" pt>loy')).toEqual([NISSA_SEER]);
+    expect(await names('!"Akki Lavarunner" tou>pt')).toEqual([]);
+    // No front total: Westvale Abbey's 9/7 back gives it none.
+    expect(await names('!"Westvale Abbey" pt>pow')).toEqual([]);
+    // Ulvenwald Captive's total is 3, its toughnesses 2 and 6.
     expect(await names('!"Ulvenwald Captive" pt=tou')).toEqual([]);
-    expect(await names("pt>=pow")).toEqual(await names("pow>=0"));
+  });
+
+  it("ignore a stat compared with itself, with a warning", async () => {
+    // Scryfall: "Invalid expression “pow>pow” was ignored. The sides of your
+    // comparison must be different." (Nov 2, 2026), for pow>power and pt<powtou too.
+    for (const [text, word] of [
+      ["pow>pow", "pow"],
+      ["pow!=power", "pow"],
+      ["pt<powtou", "pt"],
+      ["-toughness=tou", "tou"],
+    ]) {
+      const result = await find(`!"Akki Lavarunner" ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual([AKKI]);
+      expect(result.warnings, text).toEqual([
+        { text, kind: "unknown", reason: `${word}: the two sides compare the same stat` },
+      ]);
+    }
   });
 });
 

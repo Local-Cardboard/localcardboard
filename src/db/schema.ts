@@ -217,7 +217,7 @@ function statNumber(text: string): SQL {
 const STAT_NUMBER = "'^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$'";
 
 // A stat of the card itself, then of its first two faces, as numbers: entry n is the
-// same face in each stat column, so pow>tou and pt compare one face's stats.
+// same face in each stat column, so pt can take the front face's two.
 function faceStats(field: string): SQL {
   const card = statNumber(`data->>'${field}'`);
   const front = statNumber(`data->'card_faces'->0->>'${field}'`);

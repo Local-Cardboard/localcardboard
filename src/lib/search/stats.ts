@@ -38,9 +38,13 @@ export type StatValue = { kind: "number"; number: string } | { kind: "stat"; sta
 
 export type ManaValue = { kind: "number"; number: string } | { kind: "even" | "odd" };
 
-export function readStatValue(typed: string): Read<StatValue> {
+// The value of a stat word, `word`: Scryfall ignores a stat compared with itself
+// (pow>power), as "The sides of your comparison must be different" (research note §2,
+// "One stat against another").
+export function readStatValue(typed: string, word: Stat): Read<StatValue> {
   if (NUMBER.test(typed)) return { ok: true, value: { kind: "number", number: typed } };
   const stat = statSpellings.get(typed.toLowerCase());
+  if (stat === word) return { ok: false, problem: "the two sides compare the same stat" };
   if (stat) return { ok: true, value: { kind: "stat", stat } };
   return { ok: false, problem: `"${typed}" isn't a number or a stat` };
 }
