@@ -134,3 +134,28 @@ g12 in:lea
 g13 is:reprint
 g14 t:pest unique:art game:paper
 g15 --unique prints t:creature
+
+# #155 (15h): the land nicknames, one search each, in data/land-lists.json's order.
+# is:fetchland, the first, is q30 (#151's block), so it isn't listed twice.
+# docs/research/scryfall-search.md §2, "Land nicknames", measured each on Nov 2.
+h01 is:dual
+h02 is:shockland
+h03 is:checkland
+h04 is:painland
+h05 is:bikeland
+h06 is:bondland
+h07 is:bounceland
+h08 is:canopyland
+h09 is:creatureland
+h10 is:fastland
+h11 is:filterland
+h12 is:gainland
+h13 is:pathway
+h14 is:scryland
+h15 is:surveilland
+h16 is:shadowland
+h17 is:slowland
+h18 is:storageland
+h19 is:tangoland
+h20 is:tricycleland
+h21 is:triland
