@@ -40,3 +40,38 @@ Run at 21:32 Chicago time on the full card database: Scryfall's Default Cards `d
 All three match. Both sides count child tags (q02: 597 direct taggings, 1,682 cards with the tag's 11 descendant tags in today's file; q03: no direct taggings, 140 cards with its 3 child tags) and leave out the hidden playtest cards, such as the Pest Bin Chicken in q01 (`docs/research/scryfall-search.md` §5.2 and §7).
 
 Scryfall's counts differ from the research note's Oct 28 ones (1,611 and 136) because those searches were sent without `game:paper`. Without it today, Scryfall gives 1,620 for q02 and 136 for q03 (`npm run scryfall:search -- --all-games`, Nov 2), so 49 and 7 of the cards are digital-only, which our database doesn't hold (decision 31). The other 9 in q02 came with five days' newer cards and taggings (the file's count for the tag and its descendants went from 1,677 to 1,682); not traced card by card. q01 has no digital-only Pest and gives 8 either way.
+
+### #150 (15c): q15–q28, Nov 2, 2026
+
+Run at 21:40 Chicago time on the same full card database and files as #148's block above. User-Agent `LocalCardboard/0.3.1`.
+
+| # | Search | Ours | Scryfall | Difference |
+|---|---|---|---|---|
+| q15 | `!"Ulvenwald Captive" c:c` | 1 | 1 | 0 |
+| q16 | `o:"~ enters tapped"` | 754 | 754 | 0 |
+| q17 | `t:pest foo:bar` | 8 | 8 | 0 |
+| q18 | `a:/^john avon$/` | refused | refused alone (33,357 with `game:paper`) | the same |
+| q19 | `!"Lightning Bolt"` | 2 | 2 | 0 |
+| q20 | `!"Lightning Bolt" unique:prints game:paper` | 64 | 64 | 0 |
+| q21 | `!"Lightning Bolt" usd>100` | 1 | 1 | 0 |
+| q22 | `!"Lightning Bolt" usd<1` | 1 | 1 | 0 |
+| q23 | `t:creature mv=3` | 4,640 | 4,640 | 0 |
+| q24 | `t:creature mv=3 -is:funny` | 4,569 | 4,569 | 0 |
+| q25 | `t:creature mv=3 -is:digital` | 4,640 | 4,640 | 0 |
+| q26 | `t:pest include:extras game:paper` | 11 | 11 | 0 |
+| q27 | `t:pest t:token` | 2 | 2 | 0 |
+| q28 | `id:bg` | 13,177 | 13,176 | +1, our bug: #158 |
+
+Twelve match, q18 is refused on both sides, and q28 differs by one card, a bug in our search.
+
+**How the list writes them.** q20's `unique:prints` and q26's `include:extras` stay in the search, as the research note wrote them, with `game:paper` named beside them: Scryfall refuses a display or include word inside the brackets the command would put `game:paper` around ("Display options may not be specified inside parentheses", 0 cards). Written instead as `--unique prints` and `--extras` options on the line, they give the same counts on both sides (64 and 11).
+
+**q18.** Both sides refuse the search: ours because its one search word was ignored (`a:` takes no pattern), Scryfall with HTTP 400, "All of your terms were ignored" (`--all-games`, and curl). The command adds `game:paper` to Scryfall's side, which leaves Scryfall a term to keep, so it counts every paper card (33,357) and warns that it ignored `a:`; the run line shows "refused" beside 33,357. With `game:paper` on both sides, ours counts 33,358: the one card more is q28's.
+
+**q28: Secret Lair's Sticker sheet (#158).** Ours finds one colourless card more: Sticker sheet (sld 335–339, typed `Stickers`). Scryfall counts it as an extra: `!"Sticker sheet"` finds it only with `include:extras`, and `is:extra e:sld unique:prints` gives 74 printings to our 69, the five Sticker sheet printings. Our extras rule (`src/db/search/extras.ts`) hides the stickers of the memorabilia set (Enhancement Stickers, thp3) and shows Unfinity's (sunf), but nothing hides Secret Lair's. Without it both sides agree: `id:bg -!"Sticker sheet"` gives 13,176 on each, and `game:paper -!"Sticker sheet"` 33,357. Not fixed here.
+
+**The printing that stands for each card.** The counts match, but the printing shown often differs, as decision 69 expects: q19 shows Lightning Bolt by plst CLB-187 on ours, msc 806 on Scryfall; q21 by jgp 1 and leb 162; q22 by fdc 163 and msc 806.
+
+**Prices (q21, q22).** Both sides count one card, but by printing (`unique:prints`) they differ for `usd<1`: ours 4 (fdc 163, msc 806, fca 40, clb 401), Scryfall 5, adding Summer Magic's (sum 162), whose TCGplayer price Scryfall gives as $0.10 (TCGplayer ID 211911; its euro price is €5,017.02). MTGJSON's build `5.3.0+20261102` gives us no price for that printing (no `card_price` row), so it matches neither `usd<1` nor `usd>100` on ours. Not traced in MTGJSON's file itself. For `usd>100` both give the same four printings (lea 161, leb 162, jgp 1, slp 37; ours $349.64 to $650.00).
+
+**Against the research note's Oct 29 counts.** Those were sent without `game:paper`. Without it today Scryfall gives q16 765, q20 71, q23 4,757, q24 4,686 and q28 13,400 (`--all-games`), so the digital-only cards our database doesn't hold (decision 31) are 11, 7 printings (me1 102, td0 A60 and B21, four prm), 117, 117 and 224. q25 is 4,640 with or without `game:paper`, as `-is:digital` leaves out the same 117 cards (the note's 4,634 was 4,751 less 117). The other changes from the note (q16 763 to 765, q23 4,751 to 4,757, q24 4,680 to 4,686, q28 13,375 to 13,400) came with five days' newer cards; not traced card by card. q24 still leaves out 71 funny cards, as on Oct 29. q15, q17, q19, q21, q22, q26 and q27 give the note's counts.
