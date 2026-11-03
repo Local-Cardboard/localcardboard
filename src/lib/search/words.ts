@@ -10,7 +10,7 @@ import { readDate } from "./dates";
 import { readLanguage } from "./languages";
 import { readDevotion, readManaCost } from "./mana";
 import { problemOf, type Read } from "./read";
-import { NUMBER, PLUS_SIGNED, readManaValue, readStatValue, STAT_WORDS } from "./stats";
+import { isStat, NUMBER, PLUS_SIGNED, readManaValue, readStatValue, STAT_WORDS } from "./stats";
 import type { Comparison, Term } from "./reader";
 
 // What a search word tests: the printing, a copy a shop has (the fitting copy rule,
@@ -63,15 +63,17 @@ function valueProblemOf(
 const EQUALS: Comparison[] = [":", "="];
 
 const statWords = Object.fromEntries(
-  Object.entries(STAT_WORDS).map(([stat, aliases]): [string, WordSpec] => [
-    stat,
-    {
-      aliases: [...aliases],
-      built: true,
-      comparesNumbers: true,
-      valueProblem: valueProblemOf(readStatValue),
-    },
-  ]),
+  Object.keys(STAT_WORDS)
+    .filter(isStat)
+    .map((stat): [string, WordSpec] => [
+      stat,
+      {
+        aliases: [...STAT_WORDS[stat]],
+        built: true,
+        comparesNumbers: true,
+        valueProblem: valueProblemOf((value) => readStatValue(value, stat)),
+      },
+    ]),
 );
 
 // The type line and text words, with their aliases. Scryfall gives t=pest the same 8
