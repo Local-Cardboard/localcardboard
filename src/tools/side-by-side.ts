@@ -12,12 +12,15 @@
 // the search as `npm run search -- --each` does, with include:unstocked and an area
 // holding no shop (--place 0,0 --miles 1), so it counts printings alone as Scryfall
 // does, and with include:extras and unique: when the line gives Scryfall --extras or
-// --unique. Scryfall's side is `npm run scryfall:search`'s: our User-Agent, paper cards
-// only (game:paper added unless the search names game:), one search a second, sharing
-// its rate-limit stamp with other runs. About one search a second, so 100 take about two
-// minutes. A line's search may not hold a display option (unique:, order:, prefer: …)
-// unless it names game: itself, as `npm run scryfall:search` says. Never run in CI
-// (decision 21).
+// --unique. But --unique art doesn't count like for like: Scryfall's --unique art
+// option shows no extras, while its word unique:art does and ours always does (decision
+// 59), so a line wanting one result per artwork writes `unique:art game:paper` in the
+// search instead (g14, #154). Scryfall's side is `npm run scryfall:search`'s: our
+// User-Agent, paper cards only (game:paper added unless the search names game:), one
+// search a second, sharing its rate-limit stamp with other runs. About one search a
+// second, so 100 take about two minutes. A line's search may not hold a display option
+// (unique:, order:, prefer: …) unless it names game: itself, as
+// `npm run scryfall:search` says. Never run in CI (decision 21).
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
