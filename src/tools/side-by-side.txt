@@ -29,3 +29,20 @@ bB t:pest
 bAC id<=bg otag:death-trigger
 bBC t:pest otag:death-trigger
 bABC id<=bg t:pest otag:death-trigger
+
+# #150 (15c): searches q15-q28 the search research note measured (§7). q20 and q26 hold a
+# display or include word in the search itself, so they name game:paper there too.
+q15 !"Ulvenwald Captive" c:c
+q16 o:"~ enters tapped"
+q17 t:pest foo:bar
+q18 a:/^john avon$/
+q19 !"Lightning Bolt"
+q20 !"Lightning Bolt" unique:prints game:paper
+q21 !"Lightning Bolt" usd>100
+q22 !"Lightning Bolt" usd<1
+q23 t:creature mv=3
+q24 t:creature mv=3 -is:funny
+q25 t:creature mv=3 -is:digital
+q26 t:pest include:extras game:paper
+q27 t:pest t:token
+q28 id:bg
