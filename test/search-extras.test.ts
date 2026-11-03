@@ -46,6 +46,7 @@ const EXTRAS = [
   "Sol, Advocate Eternal", // A Heroes of the Realm card (ph18)
   "Soldier", // A token
   "Spirit Sorcerer Token", // A token by its type line, normal
+  "Sticker sheet", // A sticker sheet outside the Un-sets (sld 335)
   "Storm Counter", // A helper card typed Card
   "Storm Crow", // A silver-bordered token (tust)
   "Tazeem", // A plane
@@ -118,6 +119,20 @@ describe("extras", () => {
         [...SHOWN, ...EXTRAS].sort(byName),
       );
     }
+  });
+
+  it("include a sticker sheet outside the Un-sets, but not Unfinity's", async () => {
+    // Scryfall: !"Sticker sheet" finds nothing, and its card with include:extras;
+    // t:stickers gives the 48 Unfinity sticker sheets (sunf) and t:stickers
+    // include:extras 50, Secret Lair's Sticker sheet among them (Nov 2, 2026, #158).
+    expect(await names(`!"Sticker sheet"`)).toEqual([]);
+    expect(await names(`!"Sticker sheet" include:extras`)).toEqual(["Sticker sheet"]);
+    expect(await names("t:stickers")).toEqual(["Ancestral Hot Dog Minotaur"]);
+    expect(await names("t:stickers include:extras")).toEqual([
+      "Ancestral Hot Dog Minotaur",
+      "Sticker sheet",
+    ]);
+    expect(await names("is:extra t:stickers")).toEqual(["Sticker sheet"]);
   });
 
   it("stay hidden when the type is negated, a pattern, or part of a type", async () => {
