@@ -1,6 +1,6 @@
 // Tries a search on the database DATABASE_URL names, until there's a search page
-// (decision 61), and prints the cards with their shops, the counts, anything search
-// ignored, and any shop: that matches nothing.
+// (decision 61), and prints the cards with their shops, the counts, any "did you mean"
+// name, anything search ignored, and any shop: that matches nothing.
 //
 //   npm run search -- '!"Lightning Bolt" or shock'
 //   npm run search -- --page 2 bolt
@@ -55,6 +55,7 @@ function describe(result: SearchResult): string[] {
     if (result.leftOut > 0) {
       lines.push(`${result.leftOut} more no shop has; add include:unstocked to see them`);
     }
+    if (result.didYouMean) lines.push(`Did you mean ${result.didYouMean}?`);
     const width = Math.max(0, ...result.cards.map((card) => card.name.length));
     for (const card of result.cards) {
       const { name, printing } = card;
@@ -113,7 +114,7 @@ function isSlow(result: SearchResult, ms: number): boolean {
 function describeBriefly(text: string, result: SearchResult, ms: number): string {
   const seconds = `${(ms / 1000).toFixed(2)} s`;
   const answer = result.ok
-    ? `${result.total} ${result.total === 1 ? "card" : "cards"}`
+    ? `${result.total} ${result.total === 1 ? "card" : "cards"}${result.didYouMean ? ` (did you mean ${result.didYouMean}?)` : ""}`
     : `refused (${result.refusal})`;
   const [kept, ignored] = keptAndIgnored(result.warnings);
   const notes = [

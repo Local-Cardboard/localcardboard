@@ -4,6 +4,7 @@ import { search, type SearchRequest } from "@/db/search/engine";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   editedLine,
+  extrasLines,
   loadPrintings,
   markMissing,
   printingId,
@@ -137,6 +138,83 @@ describe("searching names", () => {
       "Firebolt",
       "Lightning Bolt",
     ]);
+  });
+});
+
+// "Did you mean" (decision 61, #49): a name search that finds no card at all suggests
+// the closest card name, or one face's name.
+describe("did you mean", () => {
+  const suggestion = async (text: string) => {
+    const result = await search(database.db, { text });
+    return result.ok ? result.didYouMean : `refused (${result.refusal})`;
+  };
+
+  it("suggests the closest card name when a name search finds nothing, and searches as before", async () => {
+    const result = await search(database.db, { text: "lightening bolt" });
+    expect(result).toMatchObject({ ok: true, total: 0, leftOut: 0, cards: [] });
+    expect(result.ok && result.didYouMean).toBe("Lightning Bolt");
+    expect(await suggestion("bolt lightening")).toBe("Lightning Bolt");
+  });
+
+  it("suggests nothing when the search finds cards, or nothing is close", async () => {
+    expect(await suggestion("lightning bolt include:unstocked")).toBeUndefined();
+    expect(await suggestion("xqzvw")).toBeUndefined();
+  });
+
+  // Scryfall answers `lightening bolt t:instant` and `lightening -t:instant` with a
+  // suggestion too (Nov 2, 2026).
+  it("suggests a name beside other words, unless the name words alone find a card", async () => {
+    expect(await suggestion("lightening bolt t:instant")).toBe("Lightning Bolt");
+    expect(await suggestion("(lightening bolt) -t:creature")).toBe("Lightning Bolt");
+    expect(await suggestion("shock t:creature include:unstocked")).toBeUndefined();
+  });
+
+  it("suggests nothing for a card no counted shop has, as it isn't a typo", async () => {
+    // These tests load no stock: Shock is left out, not missing.
+    const shock = await search(database.db, { text: "shock" });
+    expect(shock).toMatchObject({ ok: true, total: 0, leftOut: 1 });
+    expect(shock.ok && shock.didYouMean).toBeUndefined();
+    expect(await suggestion("shockk")).toBe("Shock");
+  });
+
+  it("can suggest one face's name", async () => {
+    expect(await suggestion("emeritus of conflct")).toBe("Emeritus of Conflict");
+    expect(await suggestion("ormendahl profane prnce")).toBe("Ormendahl, Profane Prince");
+  });
+
+  // On Scryfall, name:lightening, !"lightening bolt" and `lightening or zzzzqx` get no
+  // suggestion (Nov 2, 2026).
+  it("reads only the plain words and phrases the whole search needs", async () => {
+    for (const text of [
+      "-lightening",
+      "lightening or zzzzqx",
+      "name:lightening",
+      '!"lightening bolt"',
+      "name:/lightening bolt/",
+      "-(lightening bolt)",
+    ]) {
+      expect(await suggestion(text), text).toBeUndefined();
+    }
+    expect(await suggestion('"lightening bolt"')).toBe("Lightning Bolt");
+  });
+
+  it("suggests beside an ignored word, but not for a refused search", async () => {
+    expect(await suggestion("lightening bolt cube:vintage")).toBe("Lightning Bolt");
+    expect(await suggestion("cube:vintage")).toBe("refused (all-ignored)");
+  });
+
+  it("never suggests a printing search leaves out", async () => {
+    // Invoke Prejudice's one printing has a content warning (decision 49).
+    expect(await suggestion("invoke prejudce")).toBeUndefined();
+    await markMissing(database, [printingId("Shock")]);
+    expect(await suggestion("shockk")).toBeUndefined();
+    // An extra, unless the search shows extras.
+    const scheme = extrasLines.find(
+      (line) => (JSON.parse(line) as { name: string }).name === "All in Good Time",
+    );
+    await loadPrintings(database, [scheme!]);
+    expect(await suggestion("all in god time")).toBeUndefined();
+    expect(await suggestion("all in god time include:extras")).toBe("All in Good Time");
   });
 });
 
