@@ -14,7 +14,7 @@ How a session works with Greptile, the outside code reviewer. The rules and thei
 1. **Open it at the milestone's first push**, as a draft: `gh pr create --draft --label build --milestone "<milestone>"`. Never mark it ready. Its body fills in as the build goes, and is finished after the last ticket ("Your decision, Ronny" and the rest).
 2. **Before merging the next ticket**, deal with the review of the last push:
    - `gh pr checks <n>` shows Greptile's check. Still pending: carry on, and read it at the next stop. Don't wait for it.
-   - Read what it posted: `gh api repos/healingpro/localcardboard/pulls/<n>/comments` for comments on lines, `…/issues/<n>/comments` for its summary. Keep those whose `user.login` is `greptile-apps[bot]` and which you haven't dealt with.
+   - Read what it posted: `gh api --paginate 'repos/healingpro/localcardboard/pulls/<n>/comments?per_page=100'` for comments on lines, the same with `issues/<n>/comments` for its summary. Without `--paginate`, `gh api` returns only the first page, and a build PR's later comments go unread. Keep those whose `user.login` is `greptile-apps[bot]` and which you haven't dealt with.
    - **A real problem:** fix it in a commit naming the comment, then reply in its thread with the commit.
    - **Wrong, or not worth fixing:** reply in its thread with the reason (`gh api repos/healingpro/localcardboard/pulls/<n>/comments/<id>/replies -f body=…`). Greptile learns from replies, so give the real reason; don't brush a comment off without one.
    - **List each comment you turned down** for Ronny, with its link and your reason: in the build PR's body under "Greptile comments turned down", and wherever the run records its guesses.
