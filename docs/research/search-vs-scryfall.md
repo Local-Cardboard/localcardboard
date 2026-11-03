@@ -289,6 +289,39 @@ Each search found the same number of cards on both sides, as without its `prefer
 - **g20: a day's collector numbers (#164, new).** The first five are released the same day, 2026-10-19, four of them in The List (plst). Scryfall orders them by every digit of the collector number as one number (J22-493 as 22493, before TDC-217), as its `order:set` does; ours by the first run of digits (J22-493 as 22, after ECL-161). On The List's 483 printings of that day (`s:plst date=2026-10-19 unique:prints order:released direction:asc`), none of Scryfall's first 175 is in the same place on ours, and all 175 are with our `order:set` key. Not fixed here.
 - **g21 and g23** sort and pick by price: Scryfall's prices and MTGJSON's put the eight Pests in the same order and pick the same dearest printings.
 
+### #155 (15h): the land nicknames, h01–h21, Nov 2, 2026
+
+Run at 22:35 Chicago time, on the same files as #148's block (Default Cards `default-cards-20261102220652`, Oracle Tags `oracle-tags-20261102220044`, Art Tags `art-tags-20261102220117`, MTGJSON prices `5.3.0+20261102`). User-Agent `LocalCardboard/0.3.1`. One search for each of the 22 nicknames in `data/land-lists.json`, in its order; `is:fetchland` is q30 (#151's block), so it isn't listed twice. Tickets 9a–9c (#127–#129) measured each on Nov 2 and explained each list against Scryfall's (`docs/research/scryfall-search.md` §2, "Land nicknames"): which are a cycle tag's cards, which follow Scryfall's cards where no cycle tag holds them, and the aliases.
+
+| # | Search | Ours | Scryfall | Difference |
+|---|---|---|---|---|
+| q30 | `is:fetchland` | 10 | 10 | 0 (q30) |
+| h01 | `is:dual` | 10 | 10 | 0 |
+| h02 | `is:shockland` | 10 | 10 | 0 |
+| h03 | `is:checkland` | 10 | 10 | 0 |
+| h04 | `is:painland` | 10 | 10 | 0 |
+| h05 | `is:bikeland` | 10 | 10 | 0 |
+| h06 | `is:bondland` | 10 | 10 | 0 |
+| h07 | `is:bounceland` | 17 | 17 | 0 |
+| h08 | `is:canopyland` | 6 | 6 | 0 |
+| h09 | `is:creatureland` | 50 | 50 | 0 |
+| h10 | `is:fastland` | 10 | 10 | 0 |
+| h11 | `is:filterland` | 22 | 22 | 0 |
+| h12 | `is:gainland` | 15 | 15 | 0 |
+| h13 | `is:pathway` | 10 | 10 | 0 |
+| h14 | `is:scryland` | 10 | 10 | 0 |
+| h15 | `is:surveilland` | 10 | 10 | 0 |
+| h16 | `is:shadowland` | 10 | 10 | 0 |
+| h17 | `is:slowland` | 10 | 10 | 0 |
+| h18 | `is:storageland` | 12 | 12 | 0 |
+| h19 | `is:tangoland` | 10 | 10 | 0 |
+| h20 | `is:tricycleland` | 10 | 10 | 0 |
+| h21 | `is:triland` | 10 | 10 | 0 |
+
+All 22 match, each the card count §2 measured, so no count has moved since 9a–9c.
+
+**By printing, as §2 measured.** Each nickname run again on both sides by printing (`--unique prints`, ours `unique:prints`), then with extras too: the 44 counts are §2's, on both sides. Without extras, ours and Scryfall's are the same for all 22 (from `is:canopyland`'s 35 to `is:creatureland`'s 308). With extras, 21 are the same and `is:triland` gives 181 on ours and 180 on Scryfall: Savage Lands fmsc 55, a memorabilia front card named as the land, which ours finds as a printing of a listed name and Scryfall's `is:triland` doesn't, as §2 says (#129, "Not followed"). It has its own oracle ID, so with extras it is one card more too (11 cards on ours, 10 on Scryfall's); without extras, h21's count, both sides hide it. `is:creatureland` with extras gives 53 cards and 322 printings on both sides, the Mutavault token card (tecl 11) among them (#128).
+
 ### #156 (15i): the rule nicknames, i01–i14, Nov 2, 2026
 
 Run at 22:42 Chicago time, on the same files as #148's block (Default Cards `default-cards-20261102220652`, Oracle Tags `oracle-tags-20261102220044`, Art Tags `art-tags-20261102220117`, MTGJSON prices `5.3.0+20261102`). User-Agent `LocalCardboard/0.3.1`. One search for each rule nickname: the commander roles (`src/db/search/commander-roles.ts`, #130), the card shapes (`card-shapes.ts`, #131) and the printing nicknames (`printing-nicknames.ts`, #132), 13 words, and `is:fwb`, which ours ignores, so 14 (the ticket said 15). No earlier block lists one. Each is a search `docs/research/scryfall-search.md` §2 measured earlier on Nov 2, on these same files ("Commander roles", "Card shapes", "Printing nicknames"), and each count is the one §2 gives, on both sides, so the reasons below are §2's, checked again today where a count differs.
