@@ -4,7 +4,7 @@ For an M8 ticket that builds Scryfall search words. The ticket says which words;
 
 ## Steps
 
-1. **Measure on Scryfall** with `npm run scryfall:search` (usage comment in `src/tools/scryfall-search.ts`). Measure each comparison, a bad value, a pattern (`/…/`), negation, and every value the ticket names. Look up each card you name in the `localcardboard` database first.
+1. **Measure on Scryfall** with `npm run scryfall:search` (usage comment in `src/tools/scryfall-search.ts`). Measure each comparison, a bad value, a pattern (`/…/`), negation, and every value the ticket names. A rule that drops or folds characters (a set name squashed) is measured for every kind of character the data holds, not just the examples' (#167 dropped every mark, though Scryfall keeps brackets; the review caught it). Look up each card you name in the `localcardboard` database first.
 2. **Record the measurements** in `docs/research/scryfall-search.md` §2, as a bold-titled block with the date (see "Rarity and EDHREC rank" there). Write what we do differently under "What we do" or "Not followed", with the reason. A value or comparison Scryfall silently answers with nothing (`s!=`, `lang!=ja`, `usd>abc`) is ignored here with a warning, and goes under "Not followed" (Ronny, Nov 1, 2026).
 3. **Write the tests first**, in the test file for the word group (`test/search-<group>.test.ts`), with fixtures from `test/search-fixtures.ts`.
 4. **Mark the words `built`** in `src/lib/search/words.ts`, and remove their entry from `ticketWords` in `test/search-words.ts`. `test/search-word-tickets.test.ts` fails until every built word has a condition.
