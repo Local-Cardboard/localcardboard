@@ -186,3 +186,42 @@ Run at 21:56 Chicago time, on the same files as #148's block (Default Cards `def
 **What the matches test.** e02's `=` means exactly red and green (368), where `c:rg` means at least; e03's `m` is two colours or more; e04 reads a braced Phyrexian symbol; e05's `=` means exactly white and blue; e07 reads a planeswalker's starting loyalty; e08 reads reminder text with a pattern; e10 compares collector numbers as numbers, finding 120–125 and 121★–125★; e11 takes a set type without its underscore; e12 takes one set's code for the whole Zendikar block, extras and all; e13 orders rarities, `r>rare r<mythic` being `r:special`'s 358; e14 a format; e15 the `edh` shortcut for commander; e16 a year; e17 two set codes as their release dates, Bloomburrow's (2024-08-02) up to Duskmourn's (2024-09-27). e18 and e19 give §2's Oct 30 counts (2 Pests by 2021; Blex by Strixhaven's date), and e20 finds nothing, as an `ft:` pattern reads only the front face while Voldaren Bloodcaster's doves are on its back (§2).
 
 **Against the research note's Oct 30 counts.** Those were sent without `game:paper`. Without it today (`--all-games`), Scryfall gives e03 4,691, e11 1,307, e02 381, e06 3,998 and e17 2,255, so the digital-only cards our database doesn't hold (decision 31) are 178, 59, 13, 79 and 41; e01, e04, e07, e09 and e16 give the same count either way. e03 and e11 are the note's Oct 30 counts exactly; e05, e08, e10, e12, e13, e14 and e15 give them with `game:paper`. Ours gave 1,264 for `st:dueldeck` on Oct 30 and gives 1,248 today; not traced.
+
+### #153 (15f): the next word groups, f01–f18, Nov 2, 2026
+
+Run at 22:23 Chicago time, on the same files as #148's block (Default Cards `default-cards-20261102220652`, Oracle Tags `oracle-tags-20261102220044`, Art Tags `art-tags-20261102220117`, MTGJSON prices `5.3.0+20261102`). User-Agent `LocalCardboard/0.3.1`. One or two searches for each group, each testing the group's own rule rather than repeating q01–q42 or e01–e20; each is one `docs/research/scryfall-search.md` §2 measured on Oct 30 or 31.
+
+| # | Group | Search | Ours | Scryfall | Difference |
+|---|---|---|---|---|---|
+| f01 | Artist: a name folded | `--unique prints a:grantwest` | 358 | 428 | −70: extras, our bug #162; and Remodel's other artist name |
+| f02 | Artist: how many | `--unique prints artists>=2` | 1,090 | 1,088 | +2: variations |
+| f03 | Watermark | `--unique prints wm:orzhov` | 179 | 182 | −3: extras, our bug #159; and a variation |
+| f04 | Border | `--unique prints border:white` | 5,135 | 5,133 | +2: variations |
+| f05 | Security stamp | `--unique prints stamp:triangle` | 6,450 | 6,446 | +4: variations |
+| f06 | Security stamp: an unknown one is ignored | `t:pest stamp:star` | 8, ignoring `stamp:star` | 8, ignoring `stamp:star` | 0 |
+| f07 | Frame: two frame words need both | `--unique prints frame:showcase frame:legendary` | 1,442 | 1,442 | 0 |
+| f08 | Frame: an era's name | `frame:old` | 7,284 | 7,284 | 0 |
+| f09 | Content warnings | `is:contentwarning` | 0 | 7 | −7: content warnings (decision 49) |
+| f10 | Layouts: a face's layout too | `is:adventure` | 153 | 153 | 0 |
+| f11 | Type rules | `is:outlaw` | 1,307 | 1,307 | 0 |
+| f12 | Stat rules | `is:bear` | 1,020 | 1,020 | 0 |
+| f13 | Mana rules | `is:phyrexian` | 73 | 73 | 0 |
+| f14 | Kinds of set | `is:masterpiece` | 900 | 900 | 0 |
+| f15 | Flags | `is:reserved` | 567 | 571 | −4: content warnings (decision 49) |
+| f16 | Kinds of promo: an alias | `is:pwdeck` | 180 | 180 | 0 |
+| f17 | The picture | `is:full` | 832 | 832 | 0 |
+| f18 | Special foils | `is:galaxyfoil` | 283 | 283 | 0 |
+
+11 of the 18 match. Of the seven that differ, f01 and f03 hold a bug in our search, each with its own issue, not fixed here; the rest are variations and content warnings, by design.
+
+**f01, 70 printings fewer: an artist word shows extras on Scryfall (#162).** Scryfall shows every extra when a search holds an `a:` word, anywhere, as it does for a watermark word (#159) and a `name:` pattern (#160): `t:goblin -a:zzzzq` and `t:goblin or a:zzzzq` each give 576, `t:goblin`'s count with extras (547 without), while ours gives 547. `artists` doesn't (`t:goblin artists>=1` 547 on both sides). Our extras rule (`src/db/search/extras.ts`) has no case for `a:`. With `include:extras` ours gives 427 printings, and Scryfall's `a:grantwest -is:extra` 143 cards to our 142: the one left is Remodel (unh 108), whose printing names its artist "Lars Grant-“Wild Wild”-West". Scryfall finds it by another name it keeps for the artist, which no printing of ours holds, a difference that stays (Ronny, Oct 30; research note §2, "Artists", as `a:"feed me"`). So the 70 are 69 extras (17 cards: Lars Grant-West's tokens, such as the Apes of tm3c, totc, ttsr and tc14) and Remodel. Seen on the way and not traced: `t:goblin a:a` gives 459 cards on Scryfall with `-is:extra` and 418 here. Scryfall's `a:a` and `a:ar` find Goblin Bully (por 131, Pete Venters), and `a:b` and `a:i` don't, so Scryfall matches it on something other than the artist name on the printing. That may be the other artist names it keeps.
+
+**f03, 3 printings fewer: watermark words show extras on Scryfall (#159).** Scryfall's 182 hold four Orzhov-marked tokens (Bat tgk2 3, Cleric tgk2 4, Spirit tgk2 2 and trna 10); its `wm:orzhov -is:extra` gives 178. Ours holds one printing Scryfall hides, the variation Shadow Lance (gpt 14★), so 178 + 1 = 179, and with `include:extras` 183.
+
+**f02, f04 and f05: variations.** Scryfall hides a variation unless the search asks for one (research note §2, "Kinds of set"), and our card file keeps them. `is:variation` names the same printings on both sides: f02's are Kuja, Genome Sorcerer's fin 399† and 544†; f04's Drudge Skeletons (4ed 107†, German) and Game of Chaos (5ed 232†); f05's Kuja's fin 232†, 399†, 497† and 544†. f07 has no variation (ours `frame:showcase frame:legendary is:variation unique:prints` 0), nor does f01.
+
+**f09 and f15, content warnings (decision 49).** Our search never shows a printing with a content warning, so `is:contentwarning` finds nothing. Scryfall finds the seven cards (Cleanse, Crusade, Imprison, Invoke Prejudice, Jihad, Pradesh Gypsies and Stone-Throwing Devils), as research note §2 measured. And Scryfall's `is:reserved` shows them, as `banned:` does (e15, #152's block): `is:reserved -is:contentwarning` gives our 567, `is:reserved is:contentwarning` gives Cleanse, Imprison, Invoke Prejudice and Jihad, and `!Jihad is:reserved` finds Jihad, which `!Jihad`, `!Jihad r:rare` and `!Jihad frame:old` don't. So f08 matches: `frame:old` leaves them out on both sides.
+
+**What the matches test.** f06: both sides ignore an unknown stamp with a warning ("Unknown security stamp “star”") and give the 8 Pests. f07: two frame words need both. f08: `old` is the 1993 and 1997 frames. f10: `is:adventure` reads a reversible card's face layouts, the three Omens among them. f11: `is:outlaw` takes an Assassin, Mercenary, Pirate, Rogue or Warlock, creature or not, or a changeling. f12: `is:bear` is power, toughness and mana value on the front face. f13: `is:phyrexian` reads a Phyrexian symbol in the mana cost or any rules text. f14: `is:masterpiece` reads the set type. f15: `is:reserved` reads the Reserved List flag. f16: `pwdeck` is `is:planeswalker_deck`'s alias. f17: `is:full` reads the full-art flag. f18: `is:galaxyfoil` reads the galaxy-foil promo type.
+
+**Against the research note's Oct 30 and 31 counts.** Those were taken without `game:paper`, some with extras. Without `game:paper` today (`--all-games`), Scryfall gives f01 463, f02 1,123, f03 186, f04 5,133, f05 6,446, f12 1,072, f13 73 and f15 571 (f11 1,359), the note's counts exactly. So the digital-only printings our database doesn't hold (decision 31) are 35 for f01, 35 for f02 and 4 for f03, 52 cards for f12 and 52 for f11; f04, f05, f13 and f15 have none. With the note's own options, Scryfall gives `frame:old` 7,402, `is:adventure` 159, `is:full` 964 and `is:galaxyfoil` 283 with `--extras` and `game:paper`, and `is:masterpiece` 900 and `is:pwdeck` 180 with `--extras -is:digital`: the note's counts. `frame:showcase frame:legendary -is:digital` with `--extras` gives 1,443 printings to the note's 1,372, from five days' newer cards; not traced card by card.
