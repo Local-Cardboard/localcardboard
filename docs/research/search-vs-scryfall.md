@@ -41,6 +41,41 @@ All three match. Both sides count child tags (q02: 597 direct taggings, 1,682 ca
 
 Scryfall's counts differ from the research note's Oct 28 ones (1,611 and 136) because those searches were sent without `game:paper`. Without it today, Scryfall gives 1,620 for q02 and 136 for q03 (`npm run scryfall:search -- --all-games`, Nov 2), so 49 and 7 of the cards are digital-only, which our database doesn't hold (decision 31). The other 9 in q02 came with five days' newer cards and taggings (the file's count for the tag and its descendants went from 1,677 to 1,682); not traced card by card. q01 has no digital-only Pest and gives 8 either way.
 
+### #149 (15b): q04–q14 and the Beledros Witherbloom searches, Nov 2, 2026
+
+Run at 21:40 Chicago time, on the same files as #148's block (Default Cards `default-cards-20261102220652`, Oracle Tags `oracle-tags-20261102220044`, Art Tags `art-tags-20261102220117`, MTGJSON prices `5.3.0+20261102`). User-Agent `LocalCardboard/0.3.1`. q04–q14 are written as `docs/research/scryfall-search.md` §7 writes them. The Beledros searches are spec #35's criteria, A `id<=bg`, B `t:pest` and C `otag:death-trigger`, alone and together (§5.6): AB is q01 and C is q02 (#148's block above), and A is q29 (#151's block), so they aren't listed twice.
+
+| # | Search | Ours | Scryfall | Difference |
+|---|---|---|---|---|
+| q04 | `art:animal` | 9,725 | 9,724 | +1: Sticker sheet, #158 |
+| q05 | `id<=bg otag:blood-artist-ability` | 32 | 32 | 0 |
+| q06 | `bolt` | 40 | 40 | 0 |
+| q07 | `limdul` | 8 | 8 | 0 |
+| q08 | `lim-dul` | 8 | 8 | 0 |
+| q09 | `t:goblin or t:elf c:r` | 585 | 585 | 0 |
+| q10 | `(t:goblin or t:elf) c:r` | 520 | 520 | 0 |
+| q11 | `t:goblin or (t:elf c:r)` | 585 | 585 | 0 |
+| q12 | `!"Westvale Abbey" t:/land.*creature/` | 1 | 1 | 0 |
+| q13 | `!"Westvale Abbey" pow=9` | 1 | 1 | 0 |
+| q14 | `!"Westvale Abbey" -t:creature` | 0 | 0 | 0 |
+| A | `id<=bg` | | | q29, in #151's block |
+| bB | `t:pest` | 8 | 8 | 0 |
+| C | `otag:death-trigger` | 1,571 | 1,571 | 0 (q02) |
+| AB | `id<=bg t:pest` | 8 | 8 | 0 (q01) |
+| bAC | `id<=bg otag:death-trigger` | 880 | 880 | 0 |
+| bBC | `t:pest otag:death-trigger` | 2 | 2 | 0 |
+| bABC | `id<=bg t:pest otag:death-trigger` | 2 | 2 | 0 |
+
+14 of the 15 new searches match, and the rules they test hold on both sides: q09 and q11 give the same count, as "and" binds tighter than "or"; q07 and q08 ignore the hyphen and the accent of Lim-Dûl; q12–q14 match Westvale Abbey's back face (Ormendahl) for its type line and power, and `-t:creature` rejects the card because one face is a creature. q14 finds no card on either side, and Scryfall says so in its warning.
+
+**q04, one card more: Sticker sheet (#158).** Secret Lair's Sticker sheet (sld 335–339, typed `Stickers`) has art tagged `black-cat`, `kitten` and `fish`, all under `animal`, and our search shows it where Scryfall counts it as an extra. Without it the two sides agree: `art:animal -!"Sticker sheet"` gives 9,724 on both. It's the same card #150 found behind q28 (`id:bg`), a bug in what our search counts as an extra, so it isn't fixed here. Found by splitting the search: by year, 2025 gave 1,027 here and 1,026 there; with extras both gave 1,193, so the card was an extra on one side only; by rarity and colour, the colourless commons were 44 and 43, and Sticker sheet was the one name Scryfall's list lacked. With extras, ours is 10,959 and Scryfall's 10,961: Jihad and Pradesh Gypsies, whose every printing carries a content warning, which our search never shows (decision 49).
+
+Two differences that cancel out of the card count, seen on the way: our `art:animal year=2026` gives 1,371 and Scryfall's 1,370, as Diplomatic Relations' variation eoe 177† (released 2026-03-21) is one of the variations Scryfall hides unless asked (`docs/research/scryfall-search.md`, "Kinds of set"; `e:eoe year=2026` 1 here, none there). The card itself counts on both sides through eoe 177. And Scryfall's `e:` shows extras for a set here as there: every 2025 set compared alone, tokens' and art series' too, gave the same count on both sides.
+
+**The Beledros searches.** All eight Pests fit black-green, so `t:pest` (bB) gives q01's 8. Two Pests carry a death trigger, Blex, Vexing Pest and Gorma, the Gullet (bBC and bABC, the same names on both sides); `docs/research/scryfall-search.md` §5.6 names only Gorma as A, B and C because it measured a narrower reward set, without `death-trigger-self`, where Blex's own tag sits.
+
+**Since Oct 29.** The research note's counts were taken without `game:paper`. Without it today (`npm run scryfall:search -- --all-games`), Scryfall gives q04 10,009, q05 33, q06 41, q09 600, q10 534, q11 600 and bAC 906, so those differences are digital-only cards our database doesn't hold (decision 31): 285 for q04, 15 for q09 and q11, 14 for q10, 26 for bAC, and one each for q05 (Terrors of the Track) and q06 (Crescendo Conductor // Boltwave). q05, q06, q09, q10 and q11 give §7's Oct 29 counts exactly without `game:paper`. q04 has 11 more there than on Oct 29 (10,009 against 9,998), from five days' newer cards and art taggings; not traced card by card. q07, q08, q12–q14 and the Pest searches have no digital-only card.
+
 ### #150 (15c): q15–q28, Nov 2, 2026
 
 Run at 21:40 Chicago time on the same full card database and files as #148's block above. User-Agent `LocalCardboard/0.3.1`.
