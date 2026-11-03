@@ -182,3 +182,27 @@ i11 is:ff
 i12 is:fbb
 i13 is:fwb
 i14 is:extra
+
+# #167 (16b): Scryfall's set nicknames and squashed set names, by s:, e:, b:, g: and in:
+# (src/db/search/set-nicknames.ts), whether they show a set's extras (s: by code alone,
+# b: and g: by any name), and two words that aren't nicknames. Measured in
+# docs/research/scryfall-search.md §2, "Set nicknames", on Nov 3.
+j01 s:alpha
+j02 s:beta
+j03 s:unlimited
+j04 s:revised
+j05 e:alpha
+j06 in:alpha
+j07 in:revised
+j08 b:alpha
+j09 g:alpha
+j10 s:ff
+j11 s:dar
+j12 s:"urzas saga"
+j13 s:khansoftarkir
+j14 s:secretlair
+j15 b:secretlair
+j16 g:"secret lair drop"
+j17 -s:alpha
+j18 s:10th
+j19 in:4th

@@ -364,3 +364,35 @@ Seven of the 14 match, and `is:fwb` has no data behind it here. Of the six that 
 **What the matches test.** i01 reads the front face's type line, rules text that says it can be your commander, and Commander's banned list; i04 a planeswalker in front, legal in Oathbreaker; i05 the pairing keywords, Backgrounds and Time Lord Doctors; i07 a line of modes on any face; i08 "enters" anywhere in the rules text, reminder text too; i09 the Companion keyword; i11 a promo type naming a Final Fantasy game; i12 the five foreign black-bordered sets.
 
 **Against §2's counts.** Every count above is §2's, taken earlier on Nov 2 on the same files with `game:paper`, so nothing moved since.
+
+### #167 (16b): the set nicknames, j01–j19, Nov 3, 2026
+
+Both sides ran at 02:05 Chicago time, Nov 3: ours on the full card database loaded from Default Cards `default-cards-20261102220652` (imported Nov 3, 12:05 AM), Scryfall's with User-Agent `LocalCardboard/0.4.0`. Searches for Scryfall's set nicknames (`src/db/search/set-nicknames.ts`) and squashed set names, by each set word, for the extras a set word shows by a nickname or name, and two words that aren't nicknames. `docs/research/scryfall-search.md` §2, "Set nicknames", measured each earlier on Nov 3, with the same counts.
+
+| # | Group | Search | Ours | Scryfall | Difference |
+|---|---|---|---|---|---|
+| j01 | Set nicknames: Alpha | `s:alpha` | 289 | 289 | 0 |
+| j02 | Set nicknames: Beta | `s:beta` | 291 | 291 | 0 |
+| j03 | Set nicknames: Unlimited | `s:unlimited` | 291 | 291 | 0 |
+| j04 | Set nicknames: Revised | `s:revised` | 295 | 295 | 0 |
+| j05 | Set nicknames: by e: | `e:alpha` | 289 | 289 | 0 |
+| j06 | Set nicknames: by in: | `in:alpha` | 289 | 289 | 0 |
+| j07 | Set nicknames: by in: | `in:revised` | 295 | 295 | 0 |
+| j08 | Set nicknames: by b: | `b:alpha` | 3,577 | 3,579 | −2: content warnings (decision 49) |
+| j09 | Set nicknames: by g: | `g:alpha` | 289 | 290 | −1: a content warning (decision 49) |
+| j10 | Set nicknames: a short one | `s:ff` | 312 | 312 | 0 |
+| j11 | Set nicknames: an Arena code | `s:dar` | 265 | 265 | 0 |
+| j12 | Squashed names: a mark dropped | `s:"urzas saga"` | 335 | 335 | 0 |
+| j13 | Squashed names: spaces dropped | `s:khansoftarkir` | 254 | 254 | 0 |
+| j14 | Extras: s: by a nickname hides them | `s:secretlair` | 1,793 | 1,793 | 0 |
+| j15 | Extras: b: by a nickname shows them | `b:secretlair` | 1,827 | 1,827 | 0 |
+| j16 | Extras: g: by a name shows them | `g:"secret lair drop"` | 1,941 | 1,941 | 0 |
+| j17 | Set nicknames: negated | `-s:alpha` | 33,357 | 33,357 | 0 |
+| j18 | Not a nickname | `s:10th` | 0 | 0 | 0 |
+| j19 | Not a nickname, by in: | `in:4th` | refused, ignoring `in:4th` | 0 | an unknown value warns here (step 2 of `docs/agents/search-words.md`) |
+
+**j08 and j09: content warnings.** A set word naming lea shows its content-warning cards on Scryfall, which we never show (decision 49): Crusade and Pradesh Gypsies (`b:alpha is:contentwarning` gives those two there, `g:alpha is:contentwarning` Crusade). `b:lea` and `g:lea` give the same counts on both sides as `b:alpha` and `g:alpha`, so the nickname reads the same set.
+
+**j14–j16: extras.** Scryfall's `s:` shows a set's extras when it names the set by code alone (`s:sld` 1,827, `s:secretlair` 1,793), while `b:` and `g:` show them by any name (`b:sld`, `b:secretlair` and `b:"secret lair drop"` 1,827; `g:` 1,941 each). Before #167 ours showed them for `b:` and `g:` by code alone (decision 59, changed Nov 3), so `b:"secret lair drop"` would have hidden them.
+
+**j19: `in:4th`.** `4th` isn't one of Scryfall's nicknames (`s:4th` finds nothing there), so it stays unknown: Scryfall finds nothing, and ours ignores it with a warning, as it does `in:zzz` (#124).

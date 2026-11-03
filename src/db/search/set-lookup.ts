@@ -3,6 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { cardPrinting, cardSet } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { inList } from "./compare";
+import { setNicknameOf, squashed } from "./set-nicknames";
 
 // What the set words (sets.ts) and the block and set group words (blocks.ts) share:
 // finding the sets tied to the set a term names, by its code or its name, whatever
@@ -27,9 +28,16 @@ export function aSetNamed(value: string): SQL {
 }
 
 // True of a `set` (the set table, or `named`) that `value` names by its code or its
-// whole name, whatever its capitals.
+// whole name, whatever its capitals, by its name squashed, or by one of Scryfall's set
+// nicknames (#167; set-nicknames.ts). A squashed name drops every mark and space
+// (Scryfall's s:duskmournhouseofhorror is dsk, Duskmourn: House of Horror; Nov 3, 2026).
 function isNamed(set: typeof cardSet | typeof named, value: string): SQL {
-  return sql`${set.code} = lower(${value}) OR lower(${set.name}) = lower(${value})`;
+  const byName = sql`${set.code} = lower(${value}) OR lower(${set.name}) = lower(${value})
+    OR regexp_replace(lower(${set.name}), '[^a-z0-9]', '', 'g') = ${squashed(value)}`;
+  const nicknamed = setNicknameOf(value);
+  return nicknamed === undefined
+    ? sql`(${byName})`
+    : sql`(${byName} OR ${set.code} = ${nicknamed})`;
 }
 
 // The printings whose set has one of these set types. A printing whose set the set

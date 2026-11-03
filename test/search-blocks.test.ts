@@ -35,6 +35,25 @@ describe("b (block)", () => {
     expect(await names('b:"core set"')).toEqual([]);
   });
 
+  it("takes Scryfall's set nicknames and a set's squashed name, as s: does (#167)", async () => {
+    // Scryfall: b:alpha and b:limitededitionalpha give b:lea's 3,579 cards, and
+    // b:"urzas saga" b:usg's 621 (Nov 3, 2026).
+    expect(await names("b:tenth")).toEqual(["Cloud Sprite"]);
+    expect(await names("b:riseoftheeldrazi")).toEqual([
+      "Jace, the Mind Sculptor",
+      "Pestilence Demon",
+      "Plains",
+    ]);
+  });
+
+  it("shows a set's extras by its name, as by its code (#167)", async () => {
+    // Scryfall: b:"secret lair drop" and b:secretlair give b:sld's 1,827 cards, extras
+    // among them, where s:"secret lair drop" gives 1,793 (Nov 3, 2026). b:tecc finds
+    // the Elemental token.
+    expect(await names('b:"Lorwyn Eclipsed Commander Tokens"')).toEqual(await names("b:tecc"));
+    expect(await names("b:tecc")).toContain("Elemental");
+  });
+
   it("finds a set in no block, with its parent but not its children", async () => {
     // Scryfall: b:ecl gives ecl's 408 printings alone, b:pecl 488 (pecl and ecl), and
     // b:tecc 189 (tecc and ecc, not the rest of ecc's Commander block) (Oct 30, 2026).
@@ -80,14 +99,17 @@ describe("g (set group)", () => {
     expect(await names("g:wwk")).toEqual(["Jace, the Mind Sculptor"]);
   });
 
-  it("takes a set's name too", async () => {
-    // Scryfall: g:"lorwyn eclipsed commander" gives g:ecc's 777 (Oct 30, 2026). A set
-    // named by its name doesn't show its extras, as a code does (#98), so the tokens
-    // need t:token.
-    expect(await names('g:"Lorwyn Eclipsed Commander"')).toEqual(await names("g:ecc -t:token"));
-    expect(await names('g:"Lorwyn Eclipsed Commander" t:token')).toEqual(
-      await names("g:ecc t:token"),
-    );
+  it("takes a set's name too, showing its extras as the code does", async () => {
+    // Scryfall: g:"lorwyn eclipsed commander" gives g:ecc's 777 (Oct 30, 2026), and
+    // g:"secret lair drop" and g:secretlair g:sld's 1,941, extras among them (Nov 3,
+    // 2026; #167).
+    expect(await names('g:"Lorwyn Eclipsed Commander"')).toEqual(await names("g:ecc"));
+    expect(await names('g:"Lorwyn Eclipsed Commander"')).toContain("Elemental");
+  });
+
+  it("takes Scryfall's set nicknames too (#167)", async () => {
+    // Scryfall: g:alpha gives g:lea's 290 cards, g:dar g:dom's 278 (Nov 3, 2026).
+    expect(await names("g:tenth")).toEqual(["Cloud Sprite"]);
   });
 
   it("finds nothing for a set the set list doesn't have", async () => {

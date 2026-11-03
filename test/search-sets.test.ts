@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SET_NICKNAMES, squashed } from "@/db/search/set-nicknames";
 import {
   editedLine,
   loadPrintings,
@@ -55,6 +56,41 @@ describe("s (set)", () => {
     await expectIgnored("s>roe", 's: takes only ":", "="');
     await expectIgnored("set!=roe", 's: takes only ":", "="');
     await expectIgnored("s:/ro/", "s: takes no pattern");
+  });
+});
+
+describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
+  it("takes a nickname Scryfall's s: takes for the set, by any set word", async () => {
+    // Scryfall: s:tenth, e:TENTH and set:"tenth" give 10e's 368 cards, as s:10e does,
+    // and s:10th nothing (Nov 3, 2026; src/db/search/set-nicknames.ts).
+    for (const text of ["s:tenth", "e:TENTH", 'set:"tenth"', "edition=Tenth"]) {
+      expect(await printings(text), text).toEqual(["Cloud Sprite 10e 75"]);
+    }
+    expect(await names("s:10th")).toEqual([]);
+  });
+
+  it("reads a nickname or name without its spaces, hyphens, underscores, dots, commas and apostrophes", async () => {
+    // Scryfall: s:khansoftarkir and s:"urzas saga" find the set, as do
+    // s:Time.Spiral, s:time_spiral, s:"time-spiral", s:"al-pha" and s:"alpha,"; but
+    // s:"al:pha", s:"al/pha" and s:"Alpha!" find nothing (Nov 3, 2026).
+    for (const text of [
+      "s:riseoftheeldrazi",
+      's:"rise-of-the eldrazi"',
+      "s:Rise_of_the.Eldrazi",
+      's:"rise of the eldrazi,"',
+      `s:"rise of the'eldrazi"`,
+    ]) {
+      expect(await names(text), text).toEqual(["Pestilence Demon"]);
+    }
+    expect(await names('s:"ten-th"')).toEqual(["Cloud Sprite"]);
+    expect(await names('s:"rise:of the eldrazi"')).toEqual([]);
+    expect(await names('s:"tenth!"')).toEqual([]);
+  });
+
+  it("lists each nickname once, as setNicknameOf reads a value", () => {
+    const nicknames = Object.values(SET_NICKNAMES).flat();
+    expect(nicknames.filter((nickname) => squashed(nickname) !== nickname)).toEqual([]);
+    expect(new Set(nicknames).size).toBe(nicknames.length);
   });
 });
 

@@ -181,6 +181,25 @@ describe("extras", () => {
     expect(await names("!Lhurgoyf or s:ugl")).toEqual(["Blacker Lotus"]);
     expect(await names(`s:"Happy Holidays"`)).toEqual([]);
   });
+
+  it("show for b: and g: naming a set with an extra by any name, but for s: by code alone (#167)", async () => {
+    // Scryfall: s:sld gives 1,827 cards and s:secretlair 1,793 (1,827 with extras);
+    // b:secretlair, b:"secret lair drop" and b:sld give 1,827, g:secretlair,
+    // g:"secret lair drop" and g:sld 1,941 (Nov 3, 2026).
+    const shownBySld = await names("s:sld");
+    expect(shownBySld).toContain("Storm Counter");
+    expect(await names("s:secretlair")).toEqual(await names("s:sld -is:extra"));
+    expect(await names("s:secretlair")).not.toContain("Storm Counter");
+    for (const text of [
+      "b:secretlair",
+      'b:"Secret Lair Drop"',
+      "g:secretlair",
+      "g:secret-lair-drop",
+    ]) {
+      expect(await names(text), text).toEqual(shownBySld);
+    }
+    expect(await names('!Lhurgoyf or b:"HasCon 2017"')).toEqual(["Dragon", "Lhurgoyf"]);
+  });
 });
 
 describe("include:extras", () => {

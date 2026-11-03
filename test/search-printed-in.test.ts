@@ -47,6 +47,15 @@ describe("in: with a set", () => {
     expect(await names("-in:lea")).toEqual([HAG, LANDING, WHITEOUT]);
   });
 
+  it("takes Scryfall's set nicknames and a set's squashed name, as s: does (#167)", async () => {
+    // Scryfall: in:alpha, in:a and in:"limited edition alpha" find in:lea's 289 cards,
+    // in:fe in:fem's 102, and in:timespiral in:tsp's 286 (Nov 3, 2026).
+    for (const text of ["in:alpha", "in:A", "in:limitededitionalpha", "in:fifth"]) {
+      expect(await names(text), text).toEqual([SHIVAN]);
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+  });
+
   it("leaves out missing printings", async () => {
     // A printing Scryfall no longer lists isn't searched (decision 77), so it isn't in
     // the card's history either (#123).
@@ -151,6 +160,9 @@ describe("in: with anything else", () => {
     await expectIgnored("in:zzz", reason("zzz"));
     await expectIgnored("in:r", reason("r"));
     await expectIgnored("in:zendi", reason("zendi"));
+    // Not one of Scryfall's set nicknames: s:alph and s:4th find nothing (Nov 3, 2026).
+    await expectIgnored("in:alph", reason("alph"));
+    await expectIgnored("in:4th", reason("4th"));
   });
 
   it("ignores a comparison other than : and =, and a pattern", async () => {

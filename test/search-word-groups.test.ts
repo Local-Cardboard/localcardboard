@@ -12,7 +12,7 @@ describe("word group files", () => {
 
   // Imports that cross groups on purpose, each with its reason.
   const allowed = new Map([
-    // Extras show when a search names their set by code, so extras.ts asks the s:
+    // Extras show when a search names their set (by code, for s:), so extras.ts asks the s:
     // and b: words themselves which sets a term names (#98).
     ["extras.ts <- sets.ts", "the s: condition"],
     ["extras.ts <- blocks.ts", "the b: condition"],

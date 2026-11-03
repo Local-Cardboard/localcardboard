@@ -84,8 +84,9 @@ const EXTRA_IS_WORDS = new Set([
   "fbb",
 ]);
 
-// The set words that show extras when the set they name by code has an extra printing
-// (s:hho, b:dmu, -s:tdmu), negated too; by name they don't (s:"Happy Holidays").
+// The set words that show extras when the set they name has an extra printing (s:hho,
+// b:dmu, -s:tdmu), negated too: s: by its code alone (s:"Happy Holidays" doesn't), b: and
+// g: by any name (namedSetShows).
 const SET_WORDS: Record<string, (term: Term) => SQL> = {
   s: setCodeCondition,
   b: blockCondition,
@@ -131,13 +132,17 @@ function termShows(term: Term, negated: boolean): true | SQL[] {
   return [];
 }
 
-// Whether the set the term names by its code has an extra printing among those the
-// term matches. A set code is the set table's, or a printing's when the set table
-// doesn't list it.
+// Whether the set the term names has an extra printing among those the term matches:
+// for s:, a set it names by its code, the set table's or a printing's when the set
+// table doesn't list it; for b: and g:, by any name. Scryfall's s:sld gives 1,827
+// cards, s:secretlair and s:"secret lair drop" 1,793 (1,827 with extras); b:sld,
+// b:secretlair and b:"secret lair drop" 1,827; g:sld, g:secretlair and g:"secret lair
+// drop" 1,941 (Nov 3, 2026; #167).
 function namedSetShows(term: Term, matches: SQL): SQL {
+  const hasExtra = sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
+  if (term.word !== "s") return hasExtra;
   const code = sql`lower(${term.value})`;
   const byCode = sql`(EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${code})
     OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = ${code}))`;
-  const hasExtra = sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
   return sql`(${byCode} AND ${hasExtra})`;
 }
