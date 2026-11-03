@@ -296,12 +296,18 @@ const isValues: Record<string, ValueSpec> = {
   `,
     { built: true },
   ),
-  // Nicknames: rules written from card fields, and lists of land names (decision 64).
+  // The last nine land nicknames (#129, part of #44), listed as the ones above.
+  ...listed(
+    `
+    pathway scryland surveilland shadowland/snarl slowland storageland
+    tangoland/battleland tricycleland/trikeland/triome triland
+  `,
+    { built: true },
+  ),
+  // Nicknames: rules written from card fields (decision 64).
   ...listed(
     `
     frenchvanilla modal etb manland companion scryfallpreview ff fbb fwb extra
-    pathway scryland surveilland shadowland/snarl slowland storageland
-    tangoland/battleland tricycleland/trikeland/triome triland
   `,
     { ticket: 44 },
   ),

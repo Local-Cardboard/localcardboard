@@ -828,5 +828,7 @@ export const newPrintingLines: string[] = jsonLines("test/fixtures/search/new-pr
 // printing (ecl 348), named "Steam Vents // Steam Vents", which Scryfall's is:shockland
 // finds too; Underground Sea (dual) in lea 285; Sulfur Falls (checkland) in isd 248;
 // Shivan Reef (painland) in apc 142; and Tundra Wolves (leg 40), on no list, though its
-// name starts with a dual's.
+// name starts with a dual's. #129 added Frostboil Snarl (shadowland, stx 265), Prairie
+// Stream (tangoland, bfz 241), Ketria Triome (tricycleland, iko 250) and Arcane Sanctum
+// (triland, ala 220), from the same database.
 export const landListLines: string[] = jsonLines("test/fixtures/search/land-lists.jsonl");

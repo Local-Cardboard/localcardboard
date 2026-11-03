@@ -19,7 +19,26 @@ const SLOUGH = "Canyon Slough";
 const CANOPY = "Horizon Canopy";
 const KAROO = "Karoo";
 const SUITE = "Luxury Suite";
-const EVERY_CARD = [SLOUGH, CANOPY, KAROO, SUITE, TARN, REEF, VENTS, FALLS, WOLVES, SEA];
+const SANCTUM = "Arcane Sanctum";
+const SNARL = "Frostboil Snarl";
+const TRIOME = "Ketria Triome";
+const STREAM = "Prairie Stream";
+const EVERY_CARD = [
+  SANCTUM,
+  SLOUGH,
+  SNARL,
+  CANOPY,
+  KAROO,
+  TRIOME,
+  SUITE,
+  STREAM,
+  TARN,
+  REEF,
+  VENTS,
+  FALLS,
+  WOLVES,
+  SEA,
+];
 
 describe("the land nicknames", () => {
   it("each find the cards on their list", async () => {
@@ -58,6 +77,22 @@ describe("the land nicknames", () => {
     for (const word of ["canopyland", "canland"]) {
       expect(await names(`is:${word}`)).toEqual([CANOPY]);
     }
+  });
+
+  it("find the last nine lists' cards by every one of their aliases", async () => {
+    // Scryfall: is:shadowland and is:snarl give 10 cards; is:tangoland and is:battleland
+    // 10; is:tricycleland, is:trikeland and is:triome 10; is:triland 10, the Shards and
+    // Khans three-colour taplands, not the triomes (Nov 2, 2026).
+    for (const word of ["shadowland", "snarl"]) {
+      expect(await names(`is:${word}`)).toEqual([SNARL]);
+    }
+    for (const word of ["tangoland", "battleland"]) {
+      expect(await names(`is:${word}`)).toEqual([STREAM]);
+    }
+    for (const word of ["tricycleland", "trikeland", "triome"]) {
+      expect(await names(`is:${word}`)).toEqual([TRIOME]);
+    }
+    expect(await names("is:triland")).toEqual([SANCTUM]);
   });
 
   it("take has: and not: as is: words do", async () => {
