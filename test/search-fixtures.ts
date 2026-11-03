@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import type { Finish } from "@/db/schema";
 import { CURRENCY, PROVIDER } from "@/lib/mtgjson/csv";
-import { processPrintingLine } from "@/lib/scryfall/printings";
+import { type DigitalPrinting, processPrintingLine } from "@/lib/scryfall/printings";
 import { setShape, type TagKind } from "@/lib/scryfall/shapes";
 import type { TestDatabase } from "./db";
 import { testShop } from "./fixtures";
@@ -821,6 +821,53 @@ export function historyId(set: string, number: string): string {
 // fdn), memorabilia (ced, cei), from_the_vault (drb), box (slc, sld), expansion (xln,
 // ice, leg), promo (pxtc) and masters (mb2).
 export const historySetLines: string[] = jsonLines("test/fixtures/search/history-sets.jsonl");
+
+// The print counts read digital-only printings too (#166), from what the Scryfall import
+// keeps of them. These are real ones, from Scryfall's card file (Nov 1, 2026), of the
+// history cards and 2 more: Shivan Dragon's 4 on Magic Online and Arena, in prm (twice),
+// me4 and j21, digital sets all; Whiteout's in me2; Mardu Hateblade's ktk 16y, on Arena
+// alone, in a paper set; and Acid Rain's in me4. Brine Hag's is made up, a variation
+// as Grafted Identity mid 57† is on Arena.
+const SHIVAN_ORACLE = "711eea87-0fa3-46e0-a42b-fa5a86455f04";
+export const historyDigitalPrintings: DigitalPrinting[] = [
+  ["175fbbe6-5cf5-48d1-a610-564c295dad8d", SHIVAN_ORACLE, "prm", false],
+  ["9130912c-5729-4fc6-8d68-1d94dd6ba009", SHIVAN_ORACLE, "prm", false],
+  ["40f32503-8400-4572-aa5c-43cd5c2eeab5", SHIVAN_ORACLE, "me4", false],
+  ["8f87a412-5f29-4e34-988c-682ef7ba533a", SHIVAN_ORACLE, "j21", false],
+  ["ee7bb29a-daf4-42d3-9404-c9f25d72a648", "9e8de3e1-1159-460f-99b7-1043e5814597", "me2", false],
+  ["1238755c-5272-45b5-b685-e4e36411b831", "acff2573-cf8a-4aee-96a3-28721a4128f6", "ktk", false],
+  ["13281377-6d16-4ed3-8aa6-c47d6eb783df", "6ae3c3a2-bd17-4fea-ae27-9d2d1eaf8cc0", "me4", false],
+  [syntheticId(166), "e0165326-f1a6-4fc0-94c1-4b33f24d36f5", "leg", true],
+].map(([id, oracleId, set, variation]) => ({ id, oracleId, set, variation }) as DigitalPrinting);
+
+// The paper printings of the 2 more cards (Mardu Hateblade ktk 16, Acid Rain leg 44),
+// and the ktk set, from the local full-card database as our import stored them (Nov 2,
+// 2026).
+export const digitalHistoryLines: string[] = jsonLines(
+  "test/fixtures/search/digital-history.jsonl",
+);
+export const digitalHistorySetLines: string[] = jsonLines(
+  "test/fixtures/search/digital-history-sets.jsonl",
+);
+export const HATEBLADE = "Mardu Hateblade";
+export const ACID_RAIN = "Acid Rain";
+
+// Loads digital-only printings as the Scryfall import keeps them.
+export async function loadDigitalPrintings(
+  database: TestDatabase,
+  printings: DigitalPrinting[],
+): Promise<void> {
+  const rows = sql.join(
+    printings.map(
+      (printing) =>
+        sql`(${printing.id}::uuid, ${printing.oracleId}::uuid, ${printing.set}, ${printing.variation})`,
+    ),
+    sql`, `,
+  );
+  await database.rows(
+    sql`INSERT INTO digital_printing (scryfall_id, oracle_id, set_code, variation) VALUES ${rows}`,
+  );
+}
 
 // 2 more real printings and their sets for in: (#42 review), beside historyLines, from
 // the local full-card database as our import stored it (Nov 2, 2026): Rotting Rats in

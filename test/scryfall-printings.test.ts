@@ -59,11 +59,33 @@ describe("processPrintingLine", () => {
     });
   });
 
-  it("skips digital-only printings and printings not available in paper, keeping their keywords", () => {
-    expect(processPrintingLine(line(ids.digital), 1)).toEqual({ kind: "digital", keywords: [] });
+  it("skips digital-only printings and printings not available in paper, keeping their keywords and what the print counts read", () => {
+    // Kemba's Outfitter yone 2, on Arena alone; Saru, Unthreatened trk 212, a preview
+    // no game lists yet.
+    expect(processPrintingLine(line(ids.digital), 1)).toEqual({
+      kind: "digital",
+      keywords: [],
+      printing: {
+        id: ids.digital,
+        oracleId: "cbf8d277-35b7-4047-b17e-677a73c874f2",
+        set: "yone",
+        variation: false,
+      },
+    });
     expect(processPrintingLine(line(ids.notInPaper), 1)).toEqual({
       kind: "digital",
       keywords: ["Flash"],
+      printing: {
+        id: ids.notInPaper,
+        oracleId: "b6a21e53-6f62-4874-b9cc-84ae177a0da6",
+        set: "trk",
+        variation: false,
+      },
+    });
+    // A variation says so (Grafted Identity mid 57†, on Arena alone).
+    const variation = { ...JSON.parse(line(ids.digital)), variation: true };
+    expect(processPrintingLine(JSON.stringify(variation), 1)).toMatchObject({
+      printing: { variation: true },
     });
   });
 

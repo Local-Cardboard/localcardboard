@@ -1,29 +1,30 @@
 import { sql, type SQL } from "drizzle-orm";
-import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
-import { cardsWhose, frontArt, setCount } from "./card-printings";
+import {
+  cardsWhose,
+  cardsWhoseEveryGame,
+  frontArt,
+  paperPrintCount,
+  paperSetCount,
+  printCount,
+  setCount,
+} from "./card-printings";
 import { operator } from "./compare";
 import type { WordGroup } from "./word-group";
 
 // The print counts (#123), as Scryfall counts a card's printings (research note §2,
 // "Print counts"): every printing of the card, whatever the rest of the search matches.
+// prints and sets count its digital-only printings too, and paperprints and papersets
+// those in a paper set (#166; the counts in card-printings.ts).
 export const printCountWords: WordGroup = {
   conditions: {
-    prints: (term) => countIs(printCount, term),
-    paperprints: (term) => countIs(printCount, term),
-    sets: (term) => countIs(setCount, term),
-    papersets: (term) => countIs(setCount, term),
-    illustrations: (term) => countIs(illustrationCount, term),
+    prints: (term) => cardsWhoseEveryGame(countIs(printCount, term)),
+    paperprints: (term) => cardsWhoseEveryGame(countIs(paperPrintCount, term)),
+    sets: (term) => cardsWhoseEveryGame(countIs(setCount, term)),
+    papersets: (term) => cardsWhoseEveryGame(countIs(paperSetCount, term)),
+    illustrations: (term) => cardsWhose(countIs(illustrationCount, term)),
   },
 };
-
-// Scryfall's prints and sets leave out variations (!"Shivan Dragon" paperprints=49,
-// though 50 paper printings are listed, 5ed 267† a variation; Nov 2, 2026). Our card
-// file holds only paper printings (decision 31), so prints counts what paperprints
-// does, and sets (setCount, card-printings.ts) what papersets does: Scryfall's prints
-// counts digital ones too (!"Lightning Bolt" prints>75, paperprints=69).
-const counted = sql`NOT ${cardPrinting.variation}`;
-const printCount = sql`count(*) FILTER (WHERE ${counted})`;
 
 // The front face's artwork, one a printing: Scryfall's !"Legion's Landing"
 // illustrations=1, though one printing's back has art of its own. A variation's art
@@ -32,5 +33,5 @@ const printCount = sql`count(*) FILTER (WHERE ${counted})`;
 const illustrationCount = sql`count(DISTINCT ${frontArt})`;
 
 function countIs(count: SQL, term: Term): SQL {
-  return cardsWhose(sql`${count} ${operator(term.comparison)} ${term.value}::numeric`);
+  return sql`${count} ${operator(term.comparison)} ${term.value}::numeric`;
 }

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { cardsWhose, reprint, setCount } from "./card-printings";
+import { cardsWhoseEveryGame, reprint, setCount } from "./card-printings";
 import type { WordGroup } from "./word-group";
 
 // Reprints and first prints (#125), as Scryfall answers them (research note §2,
@@ -13,8 +13,8 @@ export const reprintWords: WordGroup = {
     // it (paer 48) is not.
     firstprint: () => sql`NOT ${reprint}`,
     // Exactly sets=1 on Scryfall, both ways (Nov 2, 2026): printed in one set alone,
-    // however many times in it.
-    unique: () => cardsWhose(sql`${setCount} = 1`),
+    // however many times in it, digital sets counted (#166).
+    unique: () => cardsWhoseEveryGame(sql`${setCount} = 1`),
     // Every printing on Scryfall, digital ones and those with no art included, and
     // -is:paperart none (Nov 2, 2026). Ours are all paper printings (decision 31).
     paperart: () => sql`true`,

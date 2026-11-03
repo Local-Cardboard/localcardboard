@@ -73,6 +73,8 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
       loadPrintings,
       allowMissing: options.allowMissing ?? false,
       digitalKeywords: [...tally.digitalKeywords],
+      digitalPrintings: tally.digitalPrintings,
+      oddIds: tally.oddRecords.flatMap((odd) => (odd.id ? [odd.id] : [])),
       typeCatalogs,
       run: {
         startedAt,

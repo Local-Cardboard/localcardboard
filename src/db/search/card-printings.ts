@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, cardSet, digitalPrinting } from "@/db/schema";
 
 // A card's printings: what the words about a card's printing history read (#42, built
 // in parts from #123), the print counts (print-counts.ts), in:, is:reprint, is:unique,
@@ -29,11 +29,41 @@ export function cardsWhose(test: SQL): SQL {
     SELECT ${card} FROM ${cardPrinting} WHERE ${searchable} GROUP BY 1 HAVING ${test})) IS TRUE`;
 }
 
-// How many sets the card was printed in, an aggregate for cardsWhose: sets and papersets
-// (print-counts.ts) compare it, and is:unique is sets=1 (reprints.ts). Variations are
-// left out, as Scryfall leaves them out of prints, though no card has a variation alone
-// in a set, so leaving them in would find the same cards.
-export const setCount = sql`count(DISTINCT ${cardPrinting.setCode}) FILTER (WHERE NOT ${cardPrinting.variation})`;
+// A card's printings in every game, for the counts Scryfall takes over all of them (the
+// print counts and is:unique; #166): the printings search reads, and the digital-only
+// ones the Scryfall import keeps of those it skips, never shown or searched themselves
+// (decision 31's note). A printing is `paper` for paperprints and papersets when it is
+// one of ours or in a paper set, as card_set holds every set Scryfall lists but its
+// digital ones: Scryfall's !"Mardu Hateblade" paperprints=2 counts ktk 16y, on Arena
+// alone but in Khans of Tarkir (Nov 2, 2026).
+const everyGame = sql`(
+  SELECT ${card} AS card, ${cardPrinting.setCode} AS set_code,
+    ${cardPrinting.variation} AS variation, true AS paper
+  FROM ${cardPrinting} WHERE ${searchable}
+  UNION ALL
+  SELECT COALESCE(${digitalPrinting.oracleId}, ${digitalPrinting.scryfallId}),
+    ${digitalPrinting.setCode}, ${digitalPrinting.variation},
+    ${digitalPrinting.setCode} IN (SELECT ${cardSet.code} FROM ${cardSet} WHERE ${cardSet.missingSince} IS NULL)
+  FROM ${digitalPrinting}) AS every_game`;
+
+// As cardsWhose, over the card's printings in every game (everyGame), each read through
+// every_game's columns: card, set_code, variation and paper.
+export function cardsWhoseEveryGame(test: SQL): SQL {
+  return sql`(${card} IN (SELECT card FROM ${everyGame} GROUP BY 1 HAVING ${test})) IS TRUE`;
+}
+
+// How many printings, and how many sets, the card has in every game, or in paper alone:
+// aggregates for cardsWhoseEveryGame. prints, sets, paperprints and papersets compare
+// them (print-counts.ts), and is:unique is sets=1 (reprints.ts). Variations are left out,
+// digital-only ones too (!"Grafted Identity" prints=6, though mid 57† on Arena is a
+// seventh; Nov 2, 2026), though no card has a variation alone in a set, so leaving them
+// in would find the same cards by its sets.
+const counted = sql`NOT every_game.variation`;
+const inPaper = sql`${counted} AND every_game.paper`;
+export const printCount = sql`count(*) FILTER (WHERE ${counted})`;
+export const paperPrintCount = sql`count(*) FILTER (WHERE ${inPaper})`;
+export const setCount = sql`count(DISTINCT every_game.set_code) FILTER (WHERE ${counted})`;
+export const paperSetCount = sql`count(DISTINCT every_game.set_code) FILTER (WHERE ${inPaper})`;
 
 // One artwork a printing, its front face's for a two-faced one; none when it has no art.
 // illustrations counts these (print-counts.ts), and new:art and new:artist compare them

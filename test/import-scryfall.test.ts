@@ -1,6 +1,13 @@
 import { asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cardKeyword, cardPrinting, cardSet, cardSymbol, importRun } from "@/db/schema";
+import {
+  cardKeyword,
+  cardPrinting,
+  cardSet,
+  cardSymbol,
+  digitalPrinting,
+  importRun,
+} from "@/db/schema";
 import { tooManyMissing } from "@/db/scryfall";
 import { userAgent } from "@/lib/http-client";
 import { createScryfallClient } from "@/lib/scryfall/client";
@@ -59,6 +66,9 @@ const missingCount = async (table: typeof cardPrinting | typeof cardSymbol) =>
 
 const keywords = async () =>
   (await database.db.select().from(cardKeyword)).map((row) => row.keyword).sort();
+
+const digitalPrintings = () =>
+  database.db.select().from(digitalPrinting).orderBy(asc(digitalPrinting.scryfallId));
 
 // How many types t: knows from each of Scryfall's type catalogs, and one catalog's.
 const storedTypeCounts = async () =>
@@ -409,6 +419,44 @@ describe("importScryfall", () => {
     await run(fakeScryfall());
     await run(fakeScryfall());
     expect(await keywords()).toEqual(["Flash", "Flying", "Storm", "Transform", "Vigilance"]);
+  });
+
+  it("keeps what the print counts read of each digital-only printing, rebuilt from each run's card file", async () => {
+    // Kemba's Outfitter, on Arena alone, and Saru, a preview no game lists yet.
+    const result = await run(fakeScryfall());
+    expect(result.counts.digitalPrintings).toBe(2);
+    const kemba = {
+      scryfallId: ids.digital,
+      oracleId: "cbf8d277-35b7-4047-b17e-677a73c874f2",
+      setCode: "yone",
+      variation: false,
+    };
+    const saru = {
+      scryfallId: ids.notInPaper,
+      oracleId: "b6a21e53-6f62-4874-b9cc-84ae177a0da6",
+      setCode: "trk",
+      variation: false,
+    };
+    expect(await digitalPrintings()).toEqual([kemba, saru]);
+
+    // Saru reaches paper: it is a printing like any other, and no longer one of these.
+    const inPaper = JSON.stringify({ ...JSON.parse(line(ids.notInPaper)), games: ["paper"] });
+    const lines = fixtureLines.map((each) => (each.includes(ids.notInPaper) ? inPaper : each));
+    await run(fakeScryfall({ lines, updatedAt: "2026-10-29T09:05:49.381+00:00" }));
+    expect(await digitalPrintings()).toEqual([kemba]);
+    expect(await printing(ids.notInPaper)).toBeDefined();
+
+    // An unchanged card file leaves them alone.
+    await run(fakeScryfall({ lines, updatedAt: "2026-10-29T09:05:49.381+00:00" }));
+    expect(await digitalPrintings()).toEqual([kemba]);
+  });
+
+  it("keeps a digital-only printing that turns odd as it was, as it keeps an odd paper printing", async () => {
+    await run(fakeScryfall());
+    const odd = JSON.stringify({ ...JSON.parse(line(ids.digital)), set: "" });
+    const lines = fixtureLines.map((each) => (each.includes(ids.digital) ? odd : each));
+    await run(fakeScryfall({ lines, updatedAt: "2026-10-29T09:05:49.381+00:00" }));
+    expect((await digitalPrintings()).map((row) => row.setCode)).toEqual(["yone", "trk"]);
   });
 
   it("keeps Scryfall's type catalogs for t:, asked for as its other API requests are", async () => {
