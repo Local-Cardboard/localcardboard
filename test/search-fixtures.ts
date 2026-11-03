@@ -253,6 +253,22 @@ export const commanderRoleLines: string[] = jsonLines("test/fixtures/search/comm
 // companion (Ace, Fearless Rebel).
 export const cardShapeLines: string[] = jsonLines("test/fixtures/search/card-shapes.jsonl");
 
+// 15 real printings for the printing nicknames (#132), taken from the local full-card
+// database as our import stored it (Scryfall's Nov 2, 2026 file). Scryfall previews:
+// two Scryfall previewed, its link a Scryfall card page (Kraul Stinger war 165,
+// Archmage's Charm h1r 7), one Scryfall's Secret Lair page lists (Baleful Strix slz 209)
+// and one another site previewed (Snarespinner dmu 179). Final Fantasy: a Final Fantasy
+// card (Aerith Rescue Mission fin 5), a Secret Lair one (Lightning Bolt sld 1871), a
+// token (Bird tfin 16), and a prerelease promo with no Final Fantasy promo type (Cloud,
+// Midgar Mercenary pfin 10s). Foreign black borders: Fourth Edition's (Abomination 4bb
+// 117) and Rinascimento's (Abu Ja'far rin 1), and a German Fourth Edition card that
+// isn't one (El-Hajjâj 4ed 134†). Extras: the token, Rules Lawyer as a judge promo (j17
+// 9, an extra) and in its Un-set (ust 20, not one), and a Dungeon in a memorabilia set
+// (Dungeon of the Mad Mage oafr 20, not one). And Grizzly Bears (10e 268).
+export const printingNicknameLines: string[] = jsonLines(
+  "test/fixtures/search/printing-nicknames.jsonl",
+);
+
 // 6 real printings for the lists and flags (#89), taken from the local full-card
 // database as our import stored it (Oct 30, 2026): a Game Changer (Ad Nauseam ala 63),
 // a Reserved List card (Abeyance wth 1), both in boosters; a Story Spotlight in

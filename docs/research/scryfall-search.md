@@ -1232,6 +1232,39 @@ The last nine land nicknames (#129; measured Nov 2, 2026, as above):
 - None takes a value; `has:` and `not:` work as for every `is:` word; capitals don't matter. `is:manland` is `is:creatureland`'s alias (#128's "Eight more land nicknames"), not a rule.
 - **What we do (#131):** all of the above, in `src/db/search/card-shapes.ts`, each a rule from the card's type line, rules text with reminder text (`face_full_oracle_text`) and keywords (`folded_keywords`). **Not followed:** `is:frenchvanilla` finds Scavenger Regent, whose reversible printing (Scavenger Regent // Exude Toxin // Scavenger Regent, two creature sides, "Flying" and "Ward—Discard a card.") has no Adventure spell, where Scryfall reads the card's Adventure; with extras, `is:companion` misses The Companion of the Wilds (unk), a playtest card whose "Old Companion —" isn't in its keywords, and `is:etb` 1 card. `is=modal` and `is=companion` are ignored here, as `is=` is for every `is:` word. The printing counts differ as for every search ("Print counts": `kw:flying t:creature` gives 9,151 printings there, 9,161 here), and the `not:` counts by the 1 card `game:paper` itself does. Timing on the full card database: `is:frenchvanilla` 1.0 s, `not:frenchvanilla` 1.8 s, `is:modal` 0.4 s, `is:etb` 0.6 s, `is:companion` 0.1 s; `npm run search -- --every-word`: 308 searches, 0 slow, 0 refused, 0 land list names matching no card.
 
+**Printing nicknames** (#132; all measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`, in cards, ours with an area that holds no shop; ours from the full card database, loaded from Scryfall's Nov 2 card file):
+
+| Search | Scryfall (`game:paper`) | Ours |
+|---|---|---|
+| `is:scryfallpreview`, `has:scryfallpreview` | 6 (7 printings); with extras 7 printings | 4 (4) |
+| `not:scryfallpreview` | 33,356 | 33,357 |
+| `is:scryfallpreview s:slz` | 0 | 0 |
+| `is:ff`, `has:ff`, `is:FF` | 741 (1,194 printings) | 741 (1,199) |
+| `not:ff`; `not:ff t:dragon` (`t:dragon` 428) | 33,022; 426 | 33,023; 426 |
+| `is:ff s:fin`; `is:ff -s:fin`; `s:fin -is:ff`, `s:fic -is:ff`, `s:fca -is:ff` | 312; 445; 0 | 312; 445; 0 |
+| `is:ff s:pfin cn:10s`; `is:ff t:token`; `is:extra is:ff` | 0; 23; 26 | 0; 23; 26 |
+| `is:fbb`, `has:fbb` | 534 (1,001 printings) | 532 (997) |
+| `is:fbb s:fbb`, `s:4bb`, `s:ren`, `s:rin`, `s:bchr` (printings) | 307, 378, 122, 69, 125: every printing of each | the same, less 4 with a content warning |
+| `is:fbb -s:fbb -s:4bb -s:ren -s:rin -s:bchr`; `is:fbb lang:en` | 0; 0 | 0; 0 |
+| `not:fbb`, `-is:fbb`, `-has:fbb` | 38,402, every card with extras | 38,395, every card with extras |
+| `-is:fbb t:dragon` (`t:dragon` 428, with extras 467) | 467 | 467 |
+| `is:fwb` | 295 (917 printings: Revised in German, French and Italian) | ignored |
+| `not:fwb` | 33,357 | ignored |
+| `is:extra`, `has:extra`, `is:EXTRA` | 6,030 (10,847 printings), with or without extras | 6,022 (10,820) |
+| `not:extra`, `-is:extra`, with or without extras | 33,357 | 33,358 |
+| `is:extra t:token`; `is:extra -t:token`; `is:extra is:funny`; `is:extra st:memorabilia` | 837; 5,193; 939; 3,781 | 837; 5,185; 938; 3,780 |
+| `is:extra t:dungeon`; `is:extra s:plst`; `is:extra s:unk` | 1; 72; 521 | 1; 72; 521 |
+| `is:contentwarning`; `is:contentwarning -is:extra`; `is:extra -is:contentwarning` | 7; 0; 6,023 (10,822 printings) | none searched (decision 49); 6,022 (10,820) |
+| `is=extra` | 6,030 | ignored |
+
+- **`is:scryfallpreview`** finds 7 printings: Archmage's Charm (h1r 7), Dig Through Time (uma 50), Goblin Cratermaker (grn 103 and its List printing, plst GRN-103), Kraul Stinger (war 165), Snarespinner (war 176) and Whirlwind Denial (sta 23). Scryfall's card data names Scryfall as the preview source of 325 printings of 111 cards, 321 of them Secret Lair's slz, previewed in August 2026, which `is:scryfallpreview s:slz` doesn't find; the other 4 are the ones above whose preview link is a Scryfall card page. The other 3 (uma 50, grn 103, plst GRN-103) have no preview in the card data at all. So Scryfall's search reads a list of its own, not the card data's preview.
+- **`is:ff`** finds every printing with a promo type naming a Final Fantasy game (`ffi` to `ffxvi`): every printing of fin, fic and fca (`s:fin -is:ff` finds nothing), Secret Lair's Final Fantasy printings (Lightning Bolt sld 1871), the promos' (rfin, pmei, pf25, sch, pw25, ppro, pss5, pspl), and the tokens; not the fin prerelease promos, which carry none (Cloud, Midgar Mercenary pfin 10s). It doesn't show the tokens, which are extras (`is:extra is:ff` does).
+- **`is:fbb`** finds every printing of the five foreign black-bordered sets, fbb (Revised), 4bb (Fourth Edition), ren (Renaissance), rin (Rinascimento) and bchr (Chronicles in Japanese), and no other: not El-Hajjâj's German Fourth Edition printing (4ed 134†), black-bordered too. Negated, it shows every extra, as `-is:token` does: `not:fbb` is every card with extras.
+- **`is:fwb`** finds Revised's printings in German, French and Italian (`is:fwb -s:3ed` finds nothing; `s:3ed -lang:en` is the same 917 printings). Scryfall's English card file, which we load, holds only Revised's English printings.
+- **`is:extra`** finds the extras Scryfall hides by default, and shows them; negated, it finds the rest, with the extras still hidden (`not:extra` is the 33,357 cards a search shows with or without them). It finds Rules Lawyer by its judge promo (j17 9) and its Unfinity List printing, not its Unstable one, and no Dungeon but one (`is:extra t:dungeon`, 1). It finds the 7 cards with a content warning too (Cleanse, Crusade, …), so Scryfall counts them among the extras.
+- None takes a value; `has:` and `not:` work as for every `is:` word; capitals don't matter.
+- **What we do (#132):** `is:scryfallpreview`, `is:ff`, `is:fbb` and `is:extra`, in `src/db/search/printing-nicknames.ts`: Scryfall as the preview source with a Scryfall card page as the link; a promo type `ff` and a Roman numeral; the five set codes; and `extraPrinting`, the extras search hides (`src/db/search/extras.ts`, decision 59). `is:extra` and `is:fbb` show the extras, negated too, like `is:token` (`EXTRA_IS_WORDS` in `extras.ts`). `is:fwb` is ignored with a warning (decision 56): it needs Scryfall's card file in every language, as `lang:` and `is:englishart` do. **Not followed:** `is:scryfallpreview`'s 2 cards with no preview in the card data (Dig Through Time, Goblin Cratermaker), a list we can't read. `is:fbb` and `is:extra` miss the cards with a content warning, which search leaves out (decision 49): 2 for `is:fbb` (Crusade, Pradesh Gypsies), 7 for `is:extra`; `is:extra` misses 1 more, a card `is:funny` misses ("Kinds of set": the sticker sheet and Baldur's Gate Wilderness). `is=extra` is ignored here, as `is=` is for every `is:` word. The printing counts differ as for every search ("Print counts": `s:fin` gives 594 printings there, 598 here), and the `not:` counts by the 1 card `game:paper` itself does. Timing on the full card database: `is:scryfallpreview` 0.4 s (1.9 s before it read the preview date column first), `not:scryfallpreview` 1.1 s, `is:ff` 0.3 s, `not:ff` 1.0 s, `is:fbb` 0.01 s, `not:fbb` 0.5 s, `is:extra` 0.5 s, `not:extra` 0.9 s; `npm run search -- --every-word`: 321 searches, 0 slow, 0 refused, 0 land list names matching no card.
+
 **Multi-face cards** (all measured):
 
 | Search | Cards | What it shows |
@@ -1299,13 +1332,13 @@ Scryfall has no single list of these words. The tables join the guide [syn], the
 | `prerelease`, `release`, `buyabox`, `giftbox`, `gameday`, `fnm`, `judge_gift` (`judgegift`), `league`, `arena_league` (`arenaleague`), `player_rewards` (`playerrewards`), `media_insert` (`mediainsert`), `instore`, `convention`, `set_promo` (`setpromo`), `intro_pack` (`intropack`), `planeswalker_deck` (`planeswalkerdeck`, `pwdeck`), `starterdeck`, `startercollection`, `beginnerbox`, `datestamped`, `stamped`, `playtest` | Documented as kinds of promo [syn-sets], [adv], [b-default] | Yes: `promo_types` (measured values include `prerelease`, `release`, `buyabox`, `giftbox`, `gameday`, `fnm`, `judgegift`, `league`, `arenaleague`, `playerrewards`, `mediainsert`, `instore`, `convention`, `setpromo`, `intropack`, `planeswalkerdeck`, `starterdeck`, `startercollection`, `beginnerbox`, `datestamped`, `stamped`, `playtest`); the spellings differ from the search words, and Scryfall takes them as words too (§2, "Kinds of promo") |
 | `promo` | promotional prints | Yes: `promo` |
 | `spotlight` (form: `story`) | Story Spotlight | Yes: `story_spotlight` |
-| `scryfallpreview` | cards "Scryfall has had the honor of previewing" [syn-promos] | Partly: `preview.source`; rule not published |
+| `scryfallpreview` | cards "Scryfall has had the honor of previewing" [syn-promos] | Partly: `preview.source`; rule not published. Ours, and the 2 cards with no preview in the card data: §2, "Printing nicknames" |
 | `digital`, `alchemy` | digital-only prints; made for Alchemy [syn-promos]. An old blog post's `online` is ignored today (§2, "Lists and flags") | Yes: `digital`; Alchemy also from `set_type` `alchemy` |
 | `universesbeyond` (`ub`; form also `notuniversesbeyond`, `notub`) | Universes Beyond prints [syn-frame], [adv] | Yes: `promo_types` contains `universesbeyond` (12,320 printings) |
-| `ff` | "from Final Fantasy" [adv] | Partly: set codes and `promo_types` (`ffi` … `ffxvi`); rule not published |
+| `ff` | "from Final Fantasy" [adv] | Yes: `promo_types` (`ffi` … `ffxvi`); measured: §2, "Printing nicknames" |
 | `masterpiece` | Masterpiece Series [syn-short] | Yes: `set_type` `masterpiece` |
 | `funny` | Un-cards, holiday cards and other funny cards [syn-extras] | Partly: mostly `set_type` `funny`, but playtest cards from other set types match too (measured: Mystery Booster 2 and MagicFest 2026 cards in q33) |
-| `extra` | "Scryfall 'extras'" [adv], [b-review] | Partly: `layout`, `set_type`; rule not published |
+| `extra` | "Scryfall 'extras'" [adv], [b-review] | Partly: `layout`, `set_type`; rule not published. Ours is the extras search hides: §2, "Printing nicknames" |
 | `memorabilia`, `conjureonly` | used in an FAQ [faq-index] | `memorabilia`: `set_type`; `conjureonly`: no field |
 
 **Finish, frame and picture**
@@ -1320,7 +1353,7 @@ Scryfall has no single list of these words. The tables join the guide [syn], the
 | `default` (`typical`, `normal`, `traditional`, `baseline`); `atypical` (`nondefault`, `abnormal`, `nontraditional`) | Criteria published: traditional frame, nonfoil or traditional foil, black, white or silver border, no special frame treatment, not borderless, extended, full art or textless, and "not a handful of other things we don't have a word for" [b-default] | Partly: `frame`, `finishes`, `border_color`, `frame_effects`, `full_art`, `textless`, `promo_types`; the leftover list (`is:oddframe`) isn't published ; measured: 44 printings differ (§2, "Default and atypical printings, recounted") |
 | `surgefoil`, `galaxyfoil`, `fracturefoil`, `oddframe` | used in [b-default] | The foils: `promo_types`; `oddframe`: not published, and refused since Oct 31, 2026 (§2, "Odd frames") |
 | `translucent` | "a translucent card frame" [adv] | No: Scryfall answers it (7,948 paper printings, Nov 1, 2026), but no field in the card data matches its list (§2, "Translucent frames") |
-| `fbb`, `fwb` | foreign black or white border [adv] | Partly: `border_color`, `lang`, set; rule not published |
+| `fbb`, `fwb` | foreign black or white border [adv] | `fbb`: five set codes; `fwb`: Revised in other languages, which an English card file lacks (§2, "Printing nicknames") |
 
 **History of a card's printings**
 
@@ -1574,7 +1607,7 @@ Each item lists facts and options from above. Nothing is decided.
 - **`def` and `dir:`.** `def` is an unknown keyword on Scryfall: `t:battle def=3` finds every battle and warns "Unknown keyword “def”" (checked Oct 30, 2026), so we don't build it. Why `t:battle def>=5` matches nothing (q41, q42; still so on Oct 30, 2026) is not known. Because a 404 carries no warnings, whether `dir:` is a search word is also unknown; the guide documents `direction:`.
 - **Exactly which funny cards are hidden.** Measured set by set on Oct 30, 2026 (§2, "Extras"): the Un-sets and Ponies: The Galloping show, the other funny sets don't. Which field Scryfall reads to tell them apart isn't known; we keep a list of set codes.
 - **How Scryfall picks the representative printing** ("best"). Only the 91% agreement with Oracle Cards was measured.
-- **The exact rules behind many `is:` words** (`commander`, `modal`, `etb`, `manland`, `frenchvanilla`, `default`, `funny`, `extra`, `fbb`, `fwb`, `oddframe`, `ff`, `scryfallpreview`) and the meaning of `covered`, `worthy`, `invitational`, `artistmisprint`, `spellbook`, `englishart` and `paperart`. Scryfall gives one line each.
+- **The exact rules behind many `is:` words** (`commander`, `modal`, `etb`, `manland`, `frenchvanilla`, `default`, `funny`, `extra`, `oddframe`, `scryfallpreview`; `ff`, `fbb` and `fwb` were matched printing for printing, §2, "Printing nicknames") and the meaning of `covered`, `worthy`, `invitational`, `artistmisprint`, `spellbook`, `englishart` and `paperart`. Scryfall gives one line each.
 - **Whether tag weights or annotations affect search.** Not documented; not tested.
 - **The regex engine.** PostgreSQL is inferred (Scryfall's own FAQ, its wording, `\y` behaving as a word boundary); Scryfall doesn't say which engine runs searches.
 - **The `~` rule.** Measured word by word on Oct 30, 2026 (§2), but from searches, not from Scryfall's code: another short-name split or "this <word>" could still turn up.

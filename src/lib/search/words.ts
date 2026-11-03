@@ -301,13 +301,11 @@ const isValues: Record<string, ValueSpec> = {
   // Card shapes (#131, part of #44): rules written from card fields (decision 64;
   // research note §2, "Card shapes").
   ...listed("frenchvanilla modal etb companion", { built: true }),
-  // Nicknames: rules written from card fields (decision 64).
-  ...listed(
-    `
-    scryfallpreview ff fbb fwb extra
-  `,
-    { ticket: 44 },
-  ),
+  // Printing nicknames (#132, part of #44): rules written from card fields (decision
+  // 64; research note §2, "Printing nicknames"). is:fwb is Revised's printings in other
+  // languages, which our English card file doesn't hold.
+  ...listed("scryfallpreview ff fbb extra", { built: true }),
+  fwb: { noData: ALL_LANGUAGES },
   // A card's printing history.
   // Reprints and first prints (#125): research note §2, "Reprints and first prints".
   ...listed("reprint unique/onlyprint firstprint paperart", { built: true }),

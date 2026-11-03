@@ -42,6 +42,7 @@ import { pictureWords } from "./picture";
 import { priceWords } from "./prices";
 import { printCountWords } from "./print-counts";
 import { printedInWords } from "./printed-in";
+import { printingNicknameWords } from "./printing-nicknames";
 import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { reprintWords } from "./reprints";
@@ -493,6 +494,7 @@ export const WORD_GROUPS: WordGroup[] = [
   landListWords, // Land nicknames, lists of card names: is:fetchland, dual, shockland, … (#127)
   commanderRoleWords, // Commander roles: is:commander, brawler, duelcommander, … (#130)
   cardShapeWords, // Card shapes: is:frenchvanilla, modal, etb and companion (#131)
+  printingNicknameWords, // Printing nicknames: is:scryfallpreview, ff, fbb and extra (#132)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list

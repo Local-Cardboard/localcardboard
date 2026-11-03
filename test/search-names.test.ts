@@ -247,12 +247,12 @@ describe("search results", () => {
 
 describe("words search ignores", () => {
   it("come back as warnings naming each word and its reason, and the rest of the search runs", async () => {
-    const result = await find("bolt cube:vintage foo:bar is:extra )");
+    const result = await find("bolt cube:vintage foo:bar is:fwb )");
     expect(result.cards.map((card) => card.name)).toEqual(BOLTS);
     expect(result.warnings).toEqual([
       { text: "cube:vintage", kind: "no-data", reason: expect.stringMatching(/cube/) },
       { text: "foo:bar", kind: "unknown", reason: expect.stringMatching(/foo/) },
-      { text: "is:extra", kind: "not-built", reason: "not built yet" },
+      { text: "is:fwb", kind: "no-data", reason: expect.stringMatching(/every language/) },
       { text: ")", kind: "skipped", reason: expect.any(String) },
     ]);
   });
@@ -279,9 +279,9 @@ describe("words search ignores", () => {
   }, 30_000);
 
   it("refuse the search when every word is ignored", async () => {
-    const result = await search(database.db, { text: "cube:vintage -is:extra" });
+    const result = await search(database.db, { text: "cube:vintage -is:fwb" });
     expect(result).toMatchObject({ ok: false, refusal: "all-ignored" });
-    expect(result.warnings.map((warning) => warning.text)).toEqual(["cube:vintage", "-is:extra"]);
+    expect(result.warnings.map((warning) => warning.text)).toEqual(["cube:vintage", "-is:fwb"]);
   });
 });
 

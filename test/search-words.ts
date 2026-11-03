@@ -162,8 +162,7 @@ export const ticketWords: Record<number, string> = {
   // in: (#124) and new printings (#126) are built.
   // #44, split into #127 to #132: the first land nicknames (#127), eight more (#128)
   // and the commander roles (#130) are built, and the last nine land nicknames (#129)
-  // and the card shapes (#131) are built too.
-  44: `is:scryfallpreview is:ff is:fbb is:fwb is:extra`,
+  // and the card shapes (#131) are built too, and the printing nicknames (#132).
   // #46, split into #117 to #122: function tags (#117) and art tags (#118) by slug are
   // built.
   // #47, split into #107 to #110: the finishes (#107), languages (#108), prices (#109)

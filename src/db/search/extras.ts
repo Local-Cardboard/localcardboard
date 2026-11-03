@@ -65,7 +65,8 @@ const EXTRA_TYPES = new Set([
 ]);
 
 // The is: words that show extras, negated too (-is:token shows them), but for is:funny,
-// which shows them only unnegated. is:doublesided is is:dfc on Scryfall.
+// which shows them only unnegated. is:doublesided is is:dfc on Scryfall. is:extra finds
+// them, and -is:fbb shows them though is:fbb finds none (#132).
 const EXTRA_IS_WORDS = new Set([
   "token",
   "artseries",
@@ -74,6 +75,8 @@ const EXTRA_IS_WORDS = new Set([
   "doublesided",
   "oversized",
   "playtest",
+  "extra",
+  "fbb",
 ]);
 
 // The set words that show extras when the set they name by code has an extra printing
