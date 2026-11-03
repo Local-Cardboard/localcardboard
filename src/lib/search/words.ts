@@ -281,10 +281,14 @@ const isValues: Record<string, ValueSpec> = {
     `default/typical/normal/traditional/baseline atypical/nondefault/abnormal/nontraditional`,
     { built: true },
   ),
+  // Commander roles (#130, part of #44): rules written from card fields (decision 64;
+  // research note §2, "Commander roles").
+  ...listed("commander brawler/brawlcommander duelcommander oathbreaker partner", {
+    built: true,
+  }),
   // Nicknames: rules written from card fields, and lists of land names (decision 64).
   ...listed(
     `
-    commander brawler/brawlcommander duelcommander oathbreaker partner
     frenchvanilla modal etb manland companion scryfallpreview ff fbb fwb extra
     bikeland/cycleland/bicycleland bondland/crowdland/bbdland/battlebondland bounceland/karoo
     canopyland/canland checkland creatureland dual fastland fetchland filterland gainland

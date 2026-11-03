@@ -219,6 +219,23 @@ export const frameLines: string[] = jsonLines("test/fixtures/search/frames.jsonl
 // and not: Bloomburrow's paw print {P} (Season of Gathering).
 export const statManaRuleLines: string[] = jsonLines("test/fixtures/search/stat-mana-rules.jsonl");
 
+// 20 real printings for the commander-role words (#130), taken from the local full-card
+// database as our import stored it (Scryfall's Nov 2, 2026 file). Legendary creatures:
+// legal in every Commander format (Atraxa, Grand Unifier), banned in Commander and
+// Oathbreaker but not Brawl or Duel (Griselbrand), legal in none, from an Un-set
+// (Acornelia, Fashionable Filcher und 31); a meld piece (Bruna, the Fading Light) and a
+// meld result (Brisela, Voice of Nightmares). Planeswalkers: one that says it can be your
+// commander, not legal in Brawl (Daretti, Scrap Savant), one that doesn't (Teferi, Hero
+// of Dominaria), one that is a creature off the battlefield (Grist, the Hunger Tide), and
+// a transforming card with a legendary creature in front (Jace, Vryn's Prodigy). A
+// legendary Vehicle (Esika's Chariot) and a legendary Spacecraft with no power and
+// toughness (The Eternity Elevator). Partners: a Partner with pair (Pir, Imaginative
+// Rascal; Toothy, Imaginary Friend) and a nonlegendary Partner with card (Chakram
+// Slinger); a Background (Agent of the Iron Throne) and a card that chooses one (Wilson,
+// Refined Grizzly); a Time Lord Doctor (The First Doctor) and a Doctor's companion (Ace,
+// Fearless Rebel). And two cards that can't lead a deck: Grizzly Bears and Black Lotus.
+export const commanderRoleLines: string[] = jsonLines("test/fixtures/search/commander-roles.jsonl");
+
 // 6 real printings for the lists and flags (#89), taken from the local full-card
 // database as our import stored it (Oct 30, 2026): a Game Changer (Ad Nauseam ala 63),
 // a Reserved List card (Abeyance wth 1), both in boosters; a Story Spotlight in

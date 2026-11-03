@@ -19,6 +19,7 @@ import { blockWords } from "./blocks";
 import { card } from "./card-printings";
 import { cheapestWords } from "./cheapest";
 import { colourCondition } from "./colours";
+import { commanderRoleWords } from "./commander-roles";
 import { contentWarningWords } from "./content-warnings";
 import { matchingAndFitting, type FittingSearch } from "./copies";
 import { dateWords } from "./dates";
@@ -487,6 +488,7 @@ export const WORD_GROUPS: WordGroup[] = [
   reprintWords, // A card's printing history: is:reprint, firstprint, unique and paperart (#125)
   newPrintingWords, // A card's printing history: new:rarity, art, artist, flavor and frame (#126)
   cheapestWords, // A card's cheapest printing: cheapest:usd (#144)
+  commanderRoleWords, // Commander roles: is:commander, brawler, duelcommander, … (#130)
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list
