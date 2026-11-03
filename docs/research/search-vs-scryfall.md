@@ -225,3 +225,36 @@ Run at 22:23 Chicago time, on the same files as #148's block (Default Cards `def
 **What the matches test.** f06: both sides ignore an unknown stamp with a warning ("Unknown security stamp “star”") and give the 8 Pests. f07: two frame words need both. f08: `old` is the 1993 and 1997 frames. f10: `is:adventure` reads a reversible card's face layouts, the three Omens among them. f11: `is:outlaw` takes an Assassin, Mercenary, Pirate, Rogue or Warlock, creature or not, or a changeling. f12: `is:bear` is power, toughness and mana value on the front face. f13: `is:phyrexian` reads a Phyrexian symbol in the mana cost or any rules text. f14: `is:masterpiece` reads the set type. f15: `is:reserved` reads the Reserved List flag. f16: `pwdeck` is `is:planeswalker_deck`'s alias. f17: `is:full` reads the full-art flag. f18: `is:galaxyfoil` reads the galaxy-foil promo type.
 
 **Against the research note's Oct 30 and 31 counts.** Those were taken without `game:paper`, some with extras. Without `game:paper` today (`--all-games`), Scryfall gives f01 463, f02 1,123, f03 186, f04 5,133, f05 6,446, f12 1,072, f13 73 and f15 571 (f11 1,359), the note's counts exactly. So the digital-only printings our database doesn't hold (decision 31) are 35 for f01, 35 for f02 and 4 for f03, 52 cards for f12 and 52 for f11; f04, f05, f13 and f15 have none. With the note's own options, Scryfall gives `frame:old` 7,402, `is:adventure` 159, `is:full` 964 and `is:galaxyfoil` 283 with `--extras` and `game:paper`, and `is:masterpiece` 900 and `is:pwdeck` 180 with `--extras -is:digital`: the note's counts. `frame:showcase frame:legendary -is:digital` with `--extras` gives 1,443 printings to the note's 1,372, from five days' newer cards; not traced card by card.
+
+### #155 (15h): the land nicknames, h01–h21, Nov 2, 2026
+
+Run at 22:35 Chicago time, on the same files as #148's block (Default Cards `default-cards-20261102220652`, Oracle Tags `oracle-tags-20261102220044`, Art Tags `art-tags-20261102220117`, MTGJSON prices `5.3.0+20261102`). User-Agent `LocalCardboard/0.3.1`. One search for each of the 22 nicknames in `data/land-lists.json`, in its order; `is:fetchland` is q30 (#151's block), so it isn't listed twice. Tickets 9a–9c (#127–#129) measured each on Nov 2 and explained each list against Scryfall's (`docs/research/scryfall-search.md` §2, "Land nicknames"): which are a cycle tag's cards, which follow Scryfall's cards where no cycle tag holds them, and the aliases.
+
+| # | Search | Ours | Scryfall | Difference |
+|---|---|---|---|---|
+| q30 | `is:fetchland` | 10 | 10 | 0 (q30) |
+| h01 | `is:dual` | 10 | 10 | 0 |
+| h02 | `is:shockland` | 10 | 10 | 0 |
+| h03 | `is:checkland` | 10 | 10 | 0 |
+| h04 | `is:painland` | 10 | 10 | 0 |
+| h05 | `is:bikeland` | 10 | 10 | 0 |
+| h06 | `is:bondland` | 10 | 10 | 0 |
+| h07 | `is:bounceland` | 17 | 17 | 0 |
+| h08 | `is:canopyland` | 6 | 6 | 0 |
+| h09 | `is:creatureland` | 50 | 50 | 0 |
+| h10 | `is:fastland` | 10 | 10 | 0 |
+| h11 | `is:filterland` | 22 | 22 | 0 |
+| h12 | `is:gainland` | 15 | 15 | 0 |
+| h13 | `is:pathway` | 10 | 10 | 0 |
+| h14 | `is:scryland` | 10 | 10 | 0 |
+| h15 | `is:surveilland` | 10 | 10 | 0 |
+| h16 | `is:shadowland` | 10 | 10 | 0 |
+| h17 | `is:slowland` | 10 | 10 | 0 |
+| h18 | `is:storageland` | 12 | 12 | 0 |
+| h19 | `is:tangoland` | 10 | 10 | 0 |
+| h20 | `is:tricycleland` | 10 | 10 | 0 |
+| h21 | `is:triland` | 10 | 10 | 0 |
+
+All 22 match, each the card count §2 measured, so no count has moved since 9a–9c.
+
+**By printing, as §2 measured.** Each nickname run again on both sides by printing (`--unique prints`, ours `unique:prints`), then with extras too: the 44 counts are §2's, on both sides. Without extras, ours and Scryfall's are the same for all 22 (from `is:canopyland`'s 35 to `is:creatureland`'s 308). With extras, 21 are the same and `is:triland` gives 181 on ours and 180 on Scryfall: Savage Lands fmsc 55, a memorabilia front card named as the land, which ours finds as a printing of a listed name and Scryfall's `is:triland` doesn't, as §2 says (#129, "Not followed"). It has its own oracle ID, so with extras it is one card more too (11 cards on ours, 10 on Scryfall's); without extras, h21's count, both sides hide it. `is:creatureland` with extras gives 53 cards and 322 printings on both sides, the Mutavault token card (tecl 11) among them (#128).
