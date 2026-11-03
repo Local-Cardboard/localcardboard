@@ -111,6 +111,43 @@ Twelve match, q18 is refused on both sides, and q28 differs by one card, a bug i
 
 **Against the research note's Oct 29 counts.** Those were sent without `game:paper`. Without it today Scryfall gives q16 765, q20 71, q23 4,757, q24 4,686 and q28 13,400 (`--all-games`), so the digital-only cards our database doesn't hold (decision 31) are 11, 7 printings (me1 102, td0 A60 and B21, four prm), 117, 117 and 224. q25 is 4,640 with or without `game:paper`, as `-is:digital` leaves out the same 117 cards (the note's 4,634 was 4,751 less 117). The other changes from the note (q16 763 to 765, q23 4,751 to 4,757, q24 4,680 to 4,686, q28 13,375 to 13,400) came with five days' newer cards; not traced card by card. q24 still leaves out 71 funny cards, as on Oct 29. q15, q17, q19, q21, q22, q26 and q27 give the note's counts.
 
+### #151 (15d): q29–q42, Nov 2, 2026
+
+Run at 21:56 Chicago time on the same full card database and files as #148's block above. User-Agent `LocalCardboard/0.3.1`.
+
+| # | Search | Ours | Scryfall | Difference |
+|---|---|---|---|---|
+| q29 | `id<=bg` | 13,177 | 13,176 | +1, our bug: #158 |
+| q30 | `is:fetchland` | 10 | 10 | 0 |
+| q31 | `is:watermark` | 4,586 | 4,642 | −56, our bug: #159 |
+| q32 | `has:watermark` | 4,586 | 4,642 | −56, our bug: #159 |
+| q33 | `t:creature mv=3 is:funny` | 171 | 171 | 0 |
+| q34 | `o:/\ytrample\y/` | 1,651 | 1,651 | 0 |
+| q35 | `o:/\btrample\b/` | 1,651 | 1,651 | 0 |
+| q36 | `e:mkm cn:378 usd>0` | 1 | 1 | 0 |
+| q37 | `!"Fire // Ice" mv=2` | 0 | 0 | 0 |
+| q38 | `!"Westvale Abbey" o:/token(.\|\n)*indestructible/` | 0 | 0 | 0 |
+| q39 | `!"Edgar Markov" o:"whenever ~ attacks"` | 0 | 0 | 0 |
+| q40 | `o:/\yample\y/` | 0 | 0 | 0 |
+| q41 | `t:battle def>=5 dir:desc game:paper` | 36, ignoring `def>=5` with a warning | 0, no warning | +36: `def`, by design |
+| q42 | `t:battle def>=5` | 36, ignoring `def>=5` with a warning | 0, no warning | +36: `def`, by design |
+
+Nine match; q29 differs by #158's one card, q31 and q32 by a bug in our search (#159), and q41 and q42 by `def`, which we don't build.
+
+**How the list writes q41.** Its `dir:desc` is a display word (`dir:` is `direction:`, research note §2, "order: and direction:"), so the list names `game:paper` in the search, as #150's block says for q20 and q26: listed as the note wrote it, Scryfall refuses it ("Display options may not be specified inside parentheses").
+
+**q29: Secret Lair's Sticker sheet (#158).** The same card as in q28 (`id:bg`, #150's block): `id<=bg -!"Sticker sheet"` gives 13,176 on each side. `id<=bg` and `id:bg` give the same count on both sides, as the 2018 post says (this is also Beledros criterion A, #149).
+
+**q31 and q32: watermark words show extras on Scryfall (#159).** The 56 cards more on Scryfall are all extras: Scryfall's `is:watermark -is:extra` gives our 4,586, and ours with `include:extras` gives Scryfall's 4,642. On Scryfall a watermark word shows extras for the whole search, as `t:token` does, and our extras rule (`src/db/search/extras.ts`) doesn't count it among those words. Each `wm:` value run on both sides: 16 give Scryfall more and none give us more; the most are `wm:herospath`, ours 1 (Hall of Triumph, pjou 162) to 22 (adding the 21 Hero's Path cards of thp1–thp3, memorabilia sets), `wm:set` 514 to 521 and `wm:selesnya` 109 to 115, and `wm:nerf`, `wm:"d&d"` and `wm:transformers` find nothing on ours, whose cards are in funny sets we hide (Nerf War, Sword of Dungeons & Dragons and its Dragon token, and Grimlock, HasCon 2017; Optimus Prime, 2018 Heroes of the Realm). It holds negated too: `-is:watermark t:dragon` gives 410 on ours and 449 on Scryfall (410 with `-is:extra`), and with a watermark that matches nothing: `wm:nothing or t:pest` gives 8 and 11. Other has: words don't: `has:indicator` (361) and `has:stamp` (11,541) are the same with and without `-is:extra`. #96 measured `has:watermark` with `--extras`, before extras were left out (decision 59), so it didn't show. Not fixed here.
+
+**q36.** Both find Delney, Streetwise Lookout (mkm 378), a foil-only printing with no nonfoil price; ours reads its TCGplayer foil price, $65.81 today.
+
+**q37–q40.** Both find nothing, and on ours each without its last term finds its card (`!"Fire // Ice"`, `!"Westvale Abbey"`, `!"Edgar Markov"`, 1 each), so the term is what matches nothing: mana value is the whole card's, rules text is read a face at a time, `~` doesn't cover Edgar Markov's short name, and `\y` is a word boundary.
+
+**q41 and q42: `def`.** We don't build `def`, as Scryfall doesn't know it (Ronny, Oct 30). Ours ignores `def>=5` with the warning `unknown search word "def"` and gives the 36 battles. Scryfall gives 0 with no warning (HTTP 404), and so it does for any unknown word with a comparison other than `:` and `=`: `t:battle def>5`, `def<5`, `def<=5`, `def!=5`, `foo>=5` and `invasion>=5` each give 0, while `t:battle def=3` and `foo:5` give the 36 battles with "Unknown keyword". So the research note's open question (why `def>=5` matches nothing) is answered, and that note now says so (§2 and §1.4). Ours ignores an unknown word with a warning whatever its comparison, which is what we do wherever Scryfall silently answers nothing (Ronny, Nov 1; `docs/agents/search-words.md`, step 2). `dir:` is a known word on Scryfall: `t:battle dir:desc game:paper` gives the 36 with no warning, where `zzz:desc` warns.
+
+**Against the research note's Oct 29 counts.** Those were sent without `game:paper`. Without it today Scryfall gives q29 13,400, q31 and q32 4,701, and q34 and q35 1,680 (`--all-games`), so the digital-only cards our database doesn't hold (decision 31) are 224 (q28's), 59 and 29. The other changes from the note (q29 13,375 to 13,400, q34 1,679 to 1,680) came with five days' newer cards; not traced card by card. q30, q33 and q36–q42 give the note's counts.
+
 ### #152 (15e): the first word groups, e01–e17, Nov 2, 2026
 
 Run at 21:56 Chicago time, on the same files as #148's block (Default Cards `default-cards-20261102220652`, Oracle Tags `oracle-tags-20261102220044`, Art Tags `art-tags-20261102220117`, MTGJSON prices `5.3.0+20261102`). User-Agent `LocalCardboard/0.3.1`. One or two searches for each group, each testing the group's own rule rather than repeating q01–q42; where `docs/research/scryfall-search.md` §1 or §2 measured a search for a group on Oct 30, it is reused (e03, e05, e08, e10–e15).
