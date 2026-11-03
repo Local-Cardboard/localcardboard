@@ -274,7 +274,9 @@ describe("words search ignores", () => {
           (outcome === "empty" && /^(include|prefer|unique|order|sort|direction):/.test(text)),
       );
     }
-  });
+    // One search per word, twice for an is: word: past 5 s on PGlite once #44's
+    // nicknames were built (5.2 s, Nov 2).
+  }, 30_000);
 
   it("refuse the search when every word is ignored", async () => {
     const result = await search(database.db, { text: "cube:vintage -is:extra" });

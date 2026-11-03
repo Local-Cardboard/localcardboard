@@ -31,7 +31,7 @@ const landList = z.strictObject({
   }),
   tag: z
     .string()
-    .regex(/^cycle-[a-z0-9-]+$/, "must be a Scryfall cycle tag's slug")
+    .regex(/^cycle-[a-z0-9-]+$/, "must be a Scryfall cycle tag's short name")
     .optional(),
   names: z
     .array(cardName)

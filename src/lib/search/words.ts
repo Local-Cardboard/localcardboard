@@ -286,19 +286,13 @@ const isValues: Record<string, ValueSpec> = {
   ...listed("commander brawler/brawlcommander duelcommander oathbreaker partner", {
     built: true,
   }),
-  // Land nicknames (#127 and #128, part of #44): lists of card names in
+  // Land nicknames (#127, #128 and #129, part of #44): lists of card names in
   // data/land-lists.json (decision 64; research note §2, "Land nicknames").
   ...listed(
     `
     fetchland dual shockland checkland painland
     bikeland/cycleland/bicycleland bondland/crowdland/bbdland/battlebondland bounceland/karoo
     canopyland/canland creatureland/manland fastland filterland gainland
-  `,
-    { built: true },
-  ),
-  // The last nine land nicknames (#129, part of #44), listed as the ones above.
-  ...listed(
-    `
     pathway scryland surveilland shadowland/snarl slowland storageland
     tangoland/battleland tricycleland/trikeland/triome triland
   `,

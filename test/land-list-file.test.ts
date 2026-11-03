@@ -77,7 +77,7 @@ describe("parseLandListFile", () => {
     ).toThrow(/aliases/);
     expect(() =>
       parseLandListFile([{ nickname: "dual", tag: "fetchland", names: ["Tundra"] }]),
-    ).toThrow(/list 1: tag must be a Scryfall cycle tag's slug/);
+    ).toThrow(/list 1: tag must be a Scryfall cycle tag's short name/);
     expect(() => parseLandListFile({ dual: ["Tundra"] })).toThrow(/the land list file is invalid/);
   });
 });

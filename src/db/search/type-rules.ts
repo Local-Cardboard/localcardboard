@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
+import { hasKeyword } from "./keywords";
 import { tokenLayout } from "./layout-lookup";
 import { CREATURE, frontTypeLine, hasType, typeLineHas, wholeWords } from "./type-line";
 import type { WordGroup } from "./word-group";
@@ -45,7 +46,7 @@ const castTypeLine = sql`CASE WHEN ${cardPrinting.layout} = 'transform'
 const castFaces = sql`unnest(string_to_array(${castTypeLine}, ' // '))`;
 
 // A changeling is every creature type (keyword, kw:changeling).
-const changeling = sql`${cardPrinting.foldedKeywords} LIKE '%|changeling|%'`;
+const changeling = hasKeyword(["changeling"]);
 const creature = typeLineHas(CREATURE);
 // One of the types, as t: reads them: whole in the type line or given by the rules text
 // (Tajuru Paragon, "~ is also a Cleric, Rogue, Warrior, and Wizard.", is in a party and

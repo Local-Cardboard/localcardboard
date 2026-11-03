@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { foldName } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import { inList } from "./compare";
+import { hasKeyword } from "./keywords";
 import { CREATURE, LAND, typeLineHas } from "./type-line";
 import type { WordGroup } from "./word-group";
 
@@ -10,7 +11,7 @@ import type { WordGroup } from "./word-group";
 // "Card shapes"). Each reads every face's rules text with its reminder text, as
 // Scryfall's do.
 
-const rulesText = sql`array_to_string(${cardPrinting.faceFullOracleText}, E'\\n')`;
+const fullRulesText = sql`array_to_string(${cardPrinting.faceFullOracleText}, E'\\n')`;
 
 // A line that starts with a keyword ability: its name (the part read as the keyword),
 // then the line's end; a cost of mana symbols that ends the line or meets reminder
@@ -35,7 +36,7 @@ const frontHasRules = sql`btrim(COALESCE(${cardPrinting.faceFullOracleText}[1], 
 
 // A line of modes: a bullet, Spree's "+ {cost} —" or a paw-print cost (Season of
 // Gathering's "{P}{P} — …").
-const MODE_LINE = String.raw`(^|\n)(•|\+ \{|\{P\}+ —)`;
+const MODE_LINE = String.raw`(^|\n)(•|\+ \{|(\{P\})+ —)`;
 
 export const cardShapeWords: WordGroup = {
   isWords: {
@@ -51,11 +52,11 @@ export const cardShapeWords: WordGroup = {
         AND ${everyLineAKeyword})`,
     // Has modes to choose from: a line of modes on any face (MODE_LINE). "Choose one of
     // them" (Blackmail) isn't one.
-    modal: () => sql`${rulesText} ~ ${MODE_LINE}`,
+    modal: () => sql`${fullRulesText} ~ ${MODE_LINE}`,
     // Says "enters" somewhere in its rules text, reminder text included, as fo:enters
     // finds it: Fabricate's reminder text makes Accomplished Automaton one.
-    etb: () => sql`${rulesText} ILIKE '%enters%'`,
+    etb: () => sql`${fullRulesText} ILIKE '%enters%'`,
     // Has the Companion keyword (Lurrus of the Dream-Den), not Doctor's companion.
-    companion: () => sql`${cardPrinting.foldedKeywords} LIKE '%|companion|%'`,
+    companion: () => hasKeyword(["companion"]),
   },
 };

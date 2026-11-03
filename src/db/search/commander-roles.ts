@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
+import { hasKeyword } from "./keywords";
 import { BANNED, LEGAL, legalityIn } from "./legality";
 import { CREATURE, frontTypeLine, wholeWords } from "./type-line";
 import type { WordGroup } from "./word-group";
@@ -26,16 +27,8 @@ const CREATURE_OFF_BATTLEFIELD =
 const PAIRING_KEYWORDS = ["partner", "partnerwith", "chooseabackground", "doctorscompanion"];
 
 const front = (pattern: string): SQL => sql`${frontTypeLine} ~* ${pattern}`;
-const rulesText = (pattern: string): SQL =>
+const rulesTextMatches = (pattern: string): SQL =>
   sql`array_to_string(${cardPrinting.faceTildeOracleText}, E'\\n') ~* ${pattern}`;
-const hasKeyword = (keywords: string[]): SQL => {
-  const each = keywords.map((keyword) => {
-    const between = `%|${keyword}|%`;
-    return sql`${cardPrinting.foldedKeywords} LIKE ${between}`;
-  });
-  const anyOf = sql.join(each, sql` OR `);
-  return sql`(${anyOf})`;
-};
 // Legal in the format, or not banned there. A format missing from the card data counts
 // as neither legal nor banned, never null, so a negated word still finds the card.
 const legalIn = (format: string): SQL => sql`COALESCE(${legalityIn(format, LEGAL)}, false)`;
@@ -49,9 +42,9 @@ const legendary = front(LEGENDARY);
 // creature off the battlefield (Grist).
 const legendaryLeader = sql`(${legendary} AND (${front(CREATURE)}
   OR (${front(VEHICLE)} AND ${cardPrinting.facePower}[1] IS NOT NULL)
-  OR ${rulesText(CREATURE_OFF_BATTLEFIELD)}))`;
+  OR ${rulesTextMatches(CREATURE_OFF_BATTLEFIELD)}))`;
 // What can lead a Commander deck by itself: the above, or a card that says it can.
-const leader = sql`(${notMeldResult} AND (${legendaryLeader} OR ${rulesText(SAYS_COMMANDER)}))`;
+const leader = sql`(${notMeldResult} AND (${legendaryLeader} OR ${rulesTextMatches(SAYS_COMMANDER)}))`;
 const background = sql`(${legendary} AND ${front(BACKGROUND)})`;
 const planeswalker = sql`(${notMeldResult} AND ${front(PLANESWALKER)})`;
 
