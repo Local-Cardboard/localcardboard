@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { hasKeyword } from "./keywords";
-import { BANNED, LEGAL, legalityIn } from "./legality";
+import { BANNED, LEGAL, legalityIn, RESTRICTED } from "./legality";
 import { CREATURE, frontTypeLine, wholeWords } from "./type-line";
 import type { WordGroup } from "./word-group";
 
@@ -34,6 +34,12 @@ const rulesTextMatches = (pattern: string): SQL =>
 const legalIn = (format: string): SQL => sql`COALESCE(${legalityIn(format, LEGAL)}, false)`;
 const notBannedIn = (format: string): SQL =>
   sql`NOT COALESCE(${legalityIn(format, BANNED)}, false)`;
+// Banned as commander in the format, which the card data gives as restricted there
+// (Duel Commander's published list; Wizards' list for Competitive Brawl): Scryfall's
+// restricted:duel and restricted:competitivebrawl give exactly those lists' paper
+// cards (Nov 3, 2026).
+const notBannedAsCommanderIn = (format: string): SQL =>
+  sql`NOT COALESCE(${legalityIn(format, RESTRICTED)}, false)`;
 
 const notMeldResult = sql`${cardPrinting.meldRole} IS DISTINCT FROM 'meld_result'`;
 const legendary = front(LEGENDARY);
@@ -53,14 +59,17 @@ export const commanderRoleWords: WordGroup = {
     // Can be your commander: a leader or a Background, not banned in Commander. A card
     // legal nowhere still is one (an Un-card such as Acornelia, Fashionable Filcher).
     commander: () => sql`((${leader} OR ${background}) AND ${notBannedIn("commander")})`,
-    // Can be your Brawl commander: a leader or any planeswalker, legal in Brawl. Scryfall
-    // also leaves out 9 cards no field marks (research note §2), which we can't.
-    brawler: () => sql`((${leader} OR ${planeswalker}) AND ${legalIn("brawl")})`,
-    // Can be your Duel Commander commander: a leader, legal in Duel Commander. Not a
-    // Background unless it is also a creature (Faceless One). Scryfall also leaves out
-    // the 27 cards on Duel Commander's list of those banned as commander, which no field
-    // marks (research note §2).
-    duelcommander: () => sql`(${leader} AND ${legalIn("duel")})`,
+    // Can be your Brawl commander: a leader or any planeswalker, legal in Brawl, and not
+    // banned as commander in Competitive Brawl (Light-Paws, Emperor's Voice), as
+    // Scryfall applies that list to Brawl too.
+    brawler: () =>
+      sql`((${leader} OR ${planeswalker}) AND ${legalIn("brawl")}
+        AND ${notBannedAsCommanderIn("competitivebrawl")})`,
+    // Can be your Duel Commander commander: a leader, legal in Duel Commander and not
+    // banned as commander there (Edgar Markov). Not a Background unless it is also a
+    // creature (Faceless One).
+    duelcommander: () =>
+      sql`(${leader} AND ${legalIn("duel")} AND ${notBannedAsCommanderIn("duel")})`,
     // Can be your oathbreaker: a planeswalker in front, legal in Oathbreaker.
     oathbreaker: () => sql`(${planeswalker} AND ${legalIn("oathbreaker")})`,
     // Pairs with another commander: a legendary card with Partner, Partner with, Choose

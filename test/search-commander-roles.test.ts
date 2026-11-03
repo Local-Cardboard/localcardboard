@@ -11,6 +11,12 @@ searchData({ printings: commanderRoleLines, control: "Grizzly Bears" });
 
 const ACORNELIA = "Acornelia, Fashionable Filcher";
 const JACE = "Jace, Vryn's Prodigy // Jace, Telepath Unbound";
+// Banned as commander, which the card data gives as restricted: in Duel Commander
+// (Edgar Markov), in Competitive Brawl (Light-Paws, Emperor's Voice), and in both (Old
+// Stickfingers).
+const EDGAR = "Edgar Markov";
+const LIGHT_PAWS = "Light-Paws, Emperor's Voice";
+const STICKFINGERS = "Old Stickfingers";
 const EVERY_CARD = [
   "Ace, Fearless Rebel",
   ACORNELIA,
@@ -21,11 +27,14 @@ const EVERY_CARD = [
   "Bruna, the Fading Light",
   "Chakram Slinger",
   "Daretti, Scrap Savant",
+  EDGAR,
   "Esika's Chariot",
   "Griselbrand",
   "Grist, the Hunger Tide",
   "Grizzly Bears",
   JACE,
+  LIGHT_PAWS,
+  STICKFINGERS,
   "Pir, Imaginative Rascal",
   "Teferi, Hero of Dominaria",
   "The Eternity Elevator",
@@ -42,9 +51,12 @@ const COMMANDERS = [
   "Atraxa, Grand Unifier",
   "Bruna, the Fading Light",
   "Daretti, Scrap Savant",
+  EDGAR,
   "Esika's Chariot",
   "Grist, the Hunger Tide",
   JACE,
+  LIGHT_PAWS,
+  STICKFINGERS,
   "Pir, Imaginative Rascal",
   "The First Doctor",
   "Toothy, Imaginary Friend",
@@ -68,6 +80,7 @@ const DUEL_COMMANDERS = [
   "Griselbrand",
   "Grist, the Hunger Tide",
   JACE,
+  LIGHT_PAWS,
   "Pir, Imaginative Rascal",
   "The First Doctor",
   "Toothy, Imaginary Friend",
@@ -132,6 +145,17 @@ describe("is:brawler", () => {
     // Scryfall: is:brawlcommander gives is:brawler's 2,306 cards (Nov 2, 2026).
     expect(await names("is:brawlcommander")).toEqual(BRAWLERS);
   });
+
+  it("leaves out the cards banned as commander in Competitive Brawl", async () => {
+    // Scryfall: restricted:competitivebrawl gives the 11 paper cards on Wizards' list of
+    // those banned as commander there, and restricted:competitivebrawl is:brawler finds
+    // nothing, though 9 of them are legal in Brawl (Nov 3, 2026).
+    expect(await names("f:brawl is:commander")).toEqual(
+      expect.arrayContaining([LIGHT_PAWS, STICKFINGERS]),
+    );
+    expect(await names("is:brawler")).not.toContain(LIGHT_PAWS);
+    expect(await names("is:brawler")).not.toContain(STICKFINGERS);
+  });
 });
 
 describe("is:duelcommander", () => {
@@ -141,6 +165,17 @@ describe("is:duelcommander", () => {
     // cards banned in Commander and legal in Duel Commander, Griselbrand among them (Nov
     // 2, 2026).
     expect(await names("is:duelcommander")).toEqual(DUEL_COMMANDERS);
+  });
+
+  it("leaves out the cards banned as commander in Duel Commander", async () => {
+    // Scryfall: restricted:duel gives the 27 cards on Duel Commander's list of those
+    // banned as commander, and restricted:duel is:duelcommander finds nothing (Nov 3,
+    // 2026).
+    expect(await names("f:duel is:commander")).toEqual(
+      expect.arrayContaining([EDGAR, STICKFINGERS]),
+    );
+    expect(await names("is:duelcommander")).not.toContain(EDGAR);
+    expect(await names("is:duelcommander")).not.toContain(STICKFINGERS);
   });
 });
 

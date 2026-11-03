@@ -225,7 +225,7 @@ export const frameLines: string[] = jsonLines("test/fixtures/search/frames.jsonl
 // and not: Bloomburrow's paw print {P} (Season of Gathering).
 export const statManaRuleLines: string[] = jsonLines("test/fixtures/search/stat-mana-rules.jsonl");
 
-// 20 real printings for the commander-role words (#130), taken from the local full-card
+// 23 real printings for the commander-role words (#130), taken from the local full-card
 // database as our import stored it (Scryfall's Nov 2, 2026 file). Legendary creatures:
 // legal in every Commander format (Atraxa, Grand Unifier), banned in Commander and
 // Oathbreaker but not Brawl or Duel (Griselbrand), legal in none, from an Un-set
@@ -240,6 +240,9 @@ export const statManaRuleLines: string[] = jsonLines("test/fixtures/search/stat-
 // Slinger); a Background (Agent of the Iron Throne) and a card that chooses one (Wilson,
 // Refined Grizzly); a Time Lord Doctor (The First Doctor) and a Doctor's companion (Ace,
 // Fearless Rebel). And two cards that can't lead a deck: Grizzly Bears and Black Lotus.
+// Banned as commander, restricted in the card data (#168, from the Nov 2 card file
+// imported Nov 3): in Duel Commander (Edgar Markov c17 36), in Competitive Brawl
+// (Light-Paws, Emperor's Voice neo 25), and in both (Old Stickfingers mid 234).
 export const commanderRoleLines: string[] = jsonLines("test/fixtures/search/commander-roles.jsonl");
 
 // 21 real printings for the card-shape words (#131), taken from the local full-card
