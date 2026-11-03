@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
 import { bitsOf } from "@/lib/search/colours";
+import { COLLECTOR_NUMBER_ORDER } from "./collector-numbers";
 import { rarityPlace } from "./rarities";
 import { defaultPickOrder } from "./representative";
 import { joinLowestShopPrice, lowestShopPrice } from "./stock";
@@ -123,14 +124,6 @@ function frontStat(stats: typeof cardPrinting.facePower): SQL {
 // and capitals.
 const NAME = [sql`folded_name COLLATE "C"`, sql`name COLLATE "C"`];
 
-// A collector number's first run of digits, as a number (sta 42 before sta 105); null
-// for one with none.
-const COLLECTOR_NUMBER = sql`substring(collector_number FROM '[0-9]+')::numeric`;
-
-// A collector number's digits, all of them, as one number (plst E01-54 as 154, before
-// CLB-187 and PF19-1, 191: Scryfall's order:set, #142); null for one with none.
-const COLLECTOR_DIGITS = sql`nullif(regexp_replace(collector_number, '[^0-9]', '', 'g'), '')::numeric`;
-
 // order:usd's market price: the result's printing's one market price, as `usd` reads it
 // (nonfoil, else foil, else etched), the shown printing's, or each printing's own with
 // unique:prints (#145). `results.` keeps the lookup's own scryfall_id from shadowing the
@@ -150,12 +143,12 @@ const LOWEST_SHOP_PRICE: Lookup = {
 const ORDERS: Record<string, Order> = {
   name: { keys: NAME, auto: "asc" },
   cmc: { keys: [sql`mana_value`], auto: "asc" },
-  // Printings released the same day go by set code, then collector number, by its
-  // number first as Scryfall's do (slz 63, 184, 305), in the direction, as Scryfall's are
-  // reversed with it. Scryfall's order of sets there has no rule we could find (soc 3
-  // before sos 159, but stx 322 before pstx 148s).
+  // Printings released the same day go by set code, then collector number as order:set
+  // reads it (plst J22-493 as 22493, after TDC-217; #164), in the direction, as
+  // Scryfall's are reversed with it. Scryfall's order of sets there has no rule we could
+  // find (soc 3 before sos 159, but stx 322 before pstx 148s).
   released: {
-    keys: [sql`released_at`, sql`set_code COLLATE "C"`, COLLECTOR_NUMBER, sql`collector_number`],
+    keys: [sql`released_at`, sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER],
     auto: "desc",
   },
   // A card with no power or toughness counts as below every one, and one with no EDHREC
@@ -167,12 +160,10 @@ const ORDERS: Record<string, Order> = {
   // special, rare, uncommon, common (#142).
   rarity: { keys: [sql`rarity_place`], auto: "desc" },
   // By set code, A to Z, not by release date or name; a set's printings by their
-  // collector number's digits, then the number itself (sld 1638 before 1638★), all in
-  // the direction, as Scryfall's are reversed with it (#142).
-  set: {
-    keys: [sql`set_code COLLATE "C"`, COLLECTOR_DIGITS, sql`collector_number COLLATE "C"`],
-    auto: "asc",
-  },
+  // collector number (collector-numbers.ts: every digit as one number, plst E01-54 as 154
+  // before CLB-187 and PF19-1; then por 118† before 118s, sld 1638 before 1638★), all in
+  // the direction, as Scryfall's are reversed with it (#142, #164).
+  set: { keys: [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER], auto: "asc" },
   // By the printing's artist, every face's, as Scryfall names them in one ("Clint
   // Lockwood & Eddie Mendoza" after Clint Lockwood's own), folded as a name is (Alan
   // Pollack before Al Davidson, Ângelo before Anna, jD between Ilse and Mark); a printing

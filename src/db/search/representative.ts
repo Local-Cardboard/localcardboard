@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
+import { COLLECTOR_NUMBER_ORDER } from "./collector-numbers";
 import { defaultPrinting } from "./default-printing";
 import { universesBeyond } from "./promo-types";
 
@@ -31,9 +32,10 @@ export const representativeColumns: SQL = sql`(${defaultPrinting}) IS TRUE AS is
 // scryfall_id is never null.
 const FITTING_COPY_FIRST = sql`scryfall_id NOT IN (SELECT fitting.scryfall_id FROM fitting)`;
 
-// Printings released the same day: English, then is:default, then the same way every
-// time.
-const SAME_DAY = [sql`NOT english`, sql`NOT is_default`, sql`set_code`, sql`collector_number`];
+// Printings released the same day: English, then is:default, then by set code and, in
+// one set, by collector number as Scryfall orders them (slz 63, 184, 305; #164).
+const SET_AND_NUMBER = [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER];
+const SAME_DAY = [sql`NOT english`, sql`NOT is_default`, ...SET_AND_NUMBER];
 
 // Without prefer:, or with prefer:best.
 const DEFAULT_STEPS: SQL[] = [
@@ -44,8 +46,7 @@ const DEFAULT_STEPS: SQL[] = [
   sql`NOT english`,
   sql`NOT is_default`,
   sql`released_at DESC`,
-  sql`set_code`,
-  sql`collector_number`,
+  ...SET_AND_NUMBER,
 ];
 
 // The default pick's order, for the engine's order of one card's printings with

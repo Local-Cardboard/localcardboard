@@ -123,7 +123,82 @@ describe("order:released", () => {
       "Shock sos 20",
     ]);
   });
+
+  it("reads every digit of a same-day collector number as one number", async () => {
+    // Scryfall: t:goblin order:released prefer:newest lists the 2026-10-19 plst printings
+    // J22-493 (22493), TDC-217, ECL-161 (Nov 3, 2026; #164). Made up on that day in plst:
+    // Shock at J22-493, Abrupt Decay at TDC-217, Ethereal Haze at ECL-161.
+    await loadPrintings(database, [
+      editedLine(searchLine("Shock"), 5, plst("J22-493")),
+      editedLine(searchLine("Abrupt Decay"), 6, plst("TDC-217")),
+      editedLine(searchLine("Ethereal Haze"), 7, plst("ECL-161")),
+    ]);
+    const sameDay = `(!Shock or !"Abrupt Decay" or !"Ethereal Haze") order:released prefer:newest`;
+    expect(await printings(sameDay)).toEqual([
+      "Shock plst J22-493",
+      "Abrupt Decay plst TDC-217",
+      "Ethereal Haze plst ECL-161",
+    ]);
+    expect(await names(`${sameDay} direction:asc`)).toEqual([
+      "Ethereal Haze",
+      "Abrupt Decay",
+      "Shock",
+    ]);
+  });
 });
+
+// A made-up plst printing released 2026-10-19 at `number`.
+function plst(number: string): Record<string, unknown> {
+  return { set: "plst", collector_number: number, released_at: "2026-10-19" };
+}
+
+// One card's printings released the same day, in one set (#164): by the collector
+// number as a number, then the symbols Scryfall puts before letters (por 118† before
+// 118s), whatever the database's collation.
+describe("one card's same-day printings", () => {
+  it("come in collector number order with unique:prints", async () => {
+    // Scryfall: !"Lightning Bolt" unique:prints lists slz 63, 184, 305 (Nov 3, 2026).
+    // Made up: Shock in slz at 184, 305 and 63, released 2026-09-02.
+    await loadPrintings(database, [
+      editedLine(searchLine("Shock"), 8, slz("184")),
+      editedLine(searchLine("Shock"), 9, slz("305")),
+      editedLine(searchLine("Shock"), 10, slz("63")),
+    ]);
+    expect(await printings("!Shock unique:prints")).toEqual([
+      "Shock slz 63",
+      "Shock slz 184",
+      "Shock slz 305",
+      "Shock m21 159",
+    ]);
+  });
+
+  it("put a number's symbols before its letters, in every order", async () => {
+    // Scryfall: !Blaze s:por unique:prints lang:any, with order:set too, lists por 118,
+    // 118†, 118†s, 118s, and order:released the reverse (Nov 3, 2026); byte order would put
+    // 118s before 118†. Made up: Shock in slz at those four, released 2026-09-02.
+    await loadPrintings(database, [
+      editedLine(searchLine("Shock"), 11, slz("118s")),
+      editedLine(searchLine("Shock"), 12, slz("118†s")),
+      editedLine(searchLine("Shock"), 13, slz("118†")),
+      editedLine(searchLine("Shock"), 14, slz("118")),
+    ]);
+    const inOrder = ["Shock slz 118", "Shock slz 118†", "Shock slz 118†s", "Shock slz 118s"];
+    expect(await printings("!Shock unique:prints")).toEqual([...inOrder, "Shock m21 159"]);
+    expect(await printings("!Shock unique:prints order:set")).toEqual([
+      "Shock m21 159",
+      ...inOrder,
+    ]);
+    expect(await printings("!Shock unique:prints order:released")).toEqual([
+      ...[...inOrder].reverse(),
+      "Shock m21 159",
+    ]);
+  });
+});
+
+// A made-up slz printing released 2026-09-02 at `number`.
+function slz(number: string): Record<string, unknown> {
+  return { set: "slz", collector_number: number, released_at: "2026-09-02" };
+}
 
 // order:rarity, order:set and order:artist (#142; research note §2, "order:rarity,
 // order:set and order:artist"). The fixture instants' shown printings: A Good Day to Die
