@@ -160,12 +160,11 @@ export const ticketWords: Record<number, string> = {
   // #42, built in four parts from #123: print counts (#123) are built.
   // Reprint, unique, first print and paper art (#125) are built.
   // in: (#124) and new printings (#126) are built.
-  // #44, split into #127 to #132: the first land nicknames (#127) and eight more (#128)
-  // are built.
+  // #44, split into #127 to #132: the first land nicknames (#127), eight more (#128)
+  // and the commander roles (#130) are built.
   44: `is:pathway
        is:scryland is:surveilland is:shadowland is:slowland is:storageland
        is:tangoland is:tricycleland is:triland
-       is:commander is:brawler is:duelcommander is:oathbreaker is:partner
        is:frenchvanilla is:modal is:etb is:manland is:companion
        is:scryfallpreview is:ff is:fbb is:fwb is:extra`,
   // #46, split into #117 to #122: function tags (#117) and art tags (#118) by slug are
