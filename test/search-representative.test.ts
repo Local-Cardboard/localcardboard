@@ -8,6 +8,7 @@ import {
   loadPrintings,
   loadStock,
   printingId,
+  representativeLines,
   searchLine,
   searchLines,
   testShops,
@@ -90,6 +91,13 @@ describe("the representative printing", () => {
     expect(await shownBolt("")).toEqual(["zza s2"]);
     expect(await shownBolt("-cn:s2")).toEqual(["zza s3"]);
     expect(await shownBolt("s:zzb or s:m11")).toEqual(["zzb s1"]);
+  });
+
+  it("in one set, is the printing with the lowest collector number, read as a number", async () => {
+    // Scryfall shows !"Angelic Purge" by inr 9, not inr 333 (Nov 3, 2026; #164), where
+    // the numbers as text would put 333 first.
+    await loadPrintings(database, representativeLines);
+    expect(await printings('!"Angelic Purge"')).toEqual(["Angelic Purge inr 9"]);
   });
 });
 

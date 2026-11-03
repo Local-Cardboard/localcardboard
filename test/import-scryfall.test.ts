@@ -424,7 +424,7 @@ describe("importScryfall", () => {
   it("keeps what the print counts read of each digital-only printing, rebuilt from each run's card file", async () => {
     // Kemba's Outfitter, on Arena alone, and Saru, a preview no game lists yet.
     const result = await run(fakeScryfall());
-    expect(result.counts.digitalPrintings).toBe(2);
+    expect(result.counts.digitalKept).toBe(2);
     const kemba = {
       scryfallId: ids.digital,
       oracleId: "cbf8d277-35b7-4047-b17e-677a73c874f2",

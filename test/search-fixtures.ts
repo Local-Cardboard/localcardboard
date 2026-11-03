@@ -154,6 +154,12 @@ export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jso
 // Token, tmdd 8: "Token Enchantment Creature", normal).
 export const typeRuleLines: string[] = jsonLines("test/fixtures/search/type-rules.jsonl");
 
+// 2 more real printings for the representative printing's pick (#164), taken from the
+// local full-card database as our import stored them (Nov 3, 2026): Angelic Purge inr
+// 333 and inr 9, both English and is:default, released the same day, so only their
+// collector numbers tell them apart.
+export const representativeLines: string[] = jsonLines("test/fixtures/search/representative.jsonl");
+
 // 9 more real printings for how t: matches a type Scryfall knows (#101), searched with
 // searchLines and textLines and taken from the local full-card database as our import
 // stored it (Oct 31, 2026): types that start longer words, a Mount (Alacrian Jaguar,

@@ -36,14 +36,15 @@ export function cardsWhose(test: SQL): SQL {
 // one of ours or in a paper set, as card_set holds every set Scryfall lists but its
 // digital ones: Scryfall's !"Mardu Hateblade" paperprints=2 counts ktk 16y, on Arena
 // alone but in Khans of Tarkir (Nov 2, 2026).
+const paperSetCodes = sql`SELECT ${cardSet.code} FROM ${cardSet} WHERE ${cardSet.missingSince} IS NULL`;
+const inPaperSet = sql`${digitalPrinting.setCode} IN (${paperSetCodes})`;
+const digitalCard = sql`COALESCE(${digitalPrinting.oracleId}, ${digitalPrinting.scryfallId})`;
 const everyGame = sql`(
   SELECT ${card} AS card, ${cardPrinting.setCode} AS set_code,
     ${cardPrinting.variation} AS variation, true AS paper
   FROM ${cardPrinting} WHERE ${searchable}
   UNION ALL
-  SELECT COALESCE(${digitalPrinting.oracleId}, ${digitalPrinting.scryfallId}),
-    ${digitalPrinting.setCode}, ${digitalPrinting.variation},
-    ${digitalPrinting.setCode} IN (SELECT ${cardSet.code} FROM ${cardSet} WHERE ${cardSet.missingSince} IS NULL)
+  SELECT ${digitalCard}, ${digitalPrinting.setCode}, ${digitalPrinting.variation}, ${inPaperSet}
   FROM ${digitalPrinting}) AS every_game`;
 
 // As cardsWhose, over the card's printings in every game (everyGame), each read through

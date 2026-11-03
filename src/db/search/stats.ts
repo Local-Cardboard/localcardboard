@@ -4,6 +4,7 @@ import { readValue } from "@/lib/search/read";
 import type { Term } from "@/lib/search/reader";
 import { readManaValue, readStatValue, type Stat } from "@/lib/search/stats";
 import { operator } from "./compare";
+import { frontTotal } from "./front-stats";
 
 // The mana value and stats words, as Scryfall matches them (research note §1.2, §1.4,
 // §7, and §2 "One stat against another"): `mv` tests the whole card's mana value, so
@@ -27,17 +28,12 @@ export function statCondition(stat: Stat, term: Term): SQL {
 }
 
 // A stat's values on a card: power, toughness or loyalty for the card and each face,
-// or pt, one value, the front face's total (the card's own stats, else its first
-// face's); null where there is none.
+// or pt, one value, the front face's total (front-stats.ts); null where there is none.
 function statsOf(stat: Stat): SQL {
   if (stat === "pow") return sql`${cardPrinting.facePower}`;
   if (stat === "tou") return sql`${cardPrinting.faceToughness}`;
   if (stat === "loy") return sql`${cardPrinting.faceLoyalty}`;
-  return sql`ARRAY[${frontStat(cardPrinting.facePower)} + ${frontStat(cardPrinting.faceToughness)}]`;
-}
-
-function frontStat(stats: typeof cardPrinting.facePower): SQL {
-  return sql`COALESCE(${stats}[1], ${stats}[2])`;
+  return sql`ARRAY[${frontTotal}]`;
 }
 
 export function manaValueCondition(term: Term): SQL {

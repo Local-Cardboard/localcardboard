@@ -48,8 +48,8 @@ await runImportCommand("import:scryfall", {
     console.log(`  symbols    ${describe(counts.symbols)}`);
     console.log(`  types      ${describeTypes(counts.types)}`);
     if (counts.keywords !== undefined) console.log(`  keywords   ${counts.keywords} known to kw:`);
-    if (counts.digitalPrintings !== undefined) {
-      console.log(`  digital    ${counts.digitalPrintings} digital-only kept for the print counts`);
+    if (counts.digitalKept !== undefined) {
+      console.log(`  digital    ${counts.digitalKept} digital-only kept for the print counts`);
     }
     if (counts.printings) {
       console.log(

@@ -3,6 +3,7 @@ import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
 import { bitsOf } from "@/lib/search/colours";
 import { COLLECTOR_NUMBER_ORDER } from "./collector-numbers";
+import { frontStat } from "./front-stats";
 import { rarityPlace } from "./rarities";
 import { defaultPickOrder } from "./representative";
 import { joinLowestShopPrice, lowestShopPrice } from "./stock";
@@ -98,8 +99,8 @@ const COLOUR_PLACE: Lookup = {
 export const orderColumns: SQL = sql.join(
   [
     sql`${cardPrinting.faceManaValue}[1] AS mana_value`,
-    // order:power's and order:toughness's, the card's or its front face's, and
-    // order:edhrec's rank (#141).
+    // order:power's and order:toughness's, the card's or its front face's (front-stats.ts),
+    // and order:edhrec's rank (#141).
     sql`${frontStat(cardPrinting.facePower)} AS power`,
     sql`${frontStat(cardPrinting.faceToughness)} AS toughness`,
     sql`${cardPrinting.edhrecRank} AS edhrec_rank`,
@@ -113,12 +114,6 @@ export const orderColumns: SQL = sql.join(
   ],
   sql`, `,
 );
-
-// The card's power or toughness, else its front face's, as Scryfall sorts them: a card
-// with its stats on the back face alone (Westvale Abbey) has none (#141).
-function frontStat(stats: typeof cardPrinting.facePower): SQL {
-  return sql`COALESCE(${stats}[1], ${stats}[2])`;
-}
 
 // Scryfall's name order (decision 70): folded_name ignores spaces, punctuation, accents
 // and capitals.

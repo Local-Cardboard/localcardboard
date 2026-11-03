@@ -86,7 +86,7 @@ export interface ScryfallCounts extends Partial<ReadingCounts> {
   keywords?: number;
   // How many digital-only printings the print counts know after the run; left out when
   // the card file was unchanged.
-  digitalPrintings?: number;
+  digitalKept?: number;
   // How many types t: knows from each of Scryfall's type catalogs after the run.
   types: Record<string, number>;
 }
@@ -186,7 +186,7 @@ export async function applyStaged(db: Db, options: ApplyOptions): Promise<Scryfa
       ...(options.loadPrintings
         ? {
             keywords: await rebuildKeywords(tx, options.digitalKeywords),
-            digitalPrintings: await rebuildDigitalPrintings(tx, options),
+            digitalKept: await rebuildDigitalPrintings(tx, options),
           }
         : {}),
       types: await replaceTypes(tx, options.typeCatalogs),
@@ -269,7 +269,9 @@ async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<numbe
 // Replaces the digital-only printings the print counts read with this run's, but an odd
 // record's, which stays as it was (decision 39). Like a keyword, none is shown and
 // nothing points at one, so one the card file no longer lists, or that reached paper, is
-// deleted, not marked missing.
+// deleted, not marked missing. The rows go in as one jsonb parameter, as rebuildKeywords'
+// digital keywords do, not through a staging table (staging.ts): about 9,200 rows, near
+// 1 MB of JSON, far below what decision 35's memory cap guards against.
 async function rebuildDigitalPrintings(
   db: Db,
   options: Pick<ApplyOptions, "digitalPrintings" | "oddIds">,
@@ -287,7 +289,7 @@ async function rebuildDigitalPrintings(
         AS x(id uuid, "oracleId" uuid, "set" text, variation boolean)
       ON CONFLICT (scryfall_id) DO NOTHING`,
   );
-  return count(db, `SELECT count(*) AS n FROM digital_printing`);
+  return count(db, sql`SELECT count(*) AS n FROM ${digitalPrinting}`);
 }
 
 // Replaces the types t: knows with this run's type catalogs, and counts each catalog's.

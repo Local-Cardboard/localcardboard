@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
+import { frontStat } from "./front-stats";
 import { CREATURE, LAND, typeLineHas } from "./type-line";
 import type { WordGroup } from "./word-group";
 
@@ -7,8 +8,8 @@ import type { WordGroup } from "./word-group";
 // apply them (research note §2, "Bears, vanilla, hybrid and Phyrexian"; #88).
 
 // The front face's power and toughness: the card's own, or its first face's.
-const frontPower = sql`COALESCE(${cardPrinting.facePower}[1], ${cardPrinting.facePower}[2])`;
-const frontToughness = sql`COALESCE(${cardPrinting.faceToughness}[1], ${cardPrinting.faceToughness}[2])`;
+const frontPower = frontStat(cardPrinting.facePower);
+const frontToughness = frontStat(cardPrinting.faceToughness);
 const manaValue = sql`${cardPrinting.faceManaValue}[1]`;
 // The front face's mana cost (a card with one face has only its own).
 const frontCost = sql`(${cardPrinting.faceManaCost}->>0)`;
