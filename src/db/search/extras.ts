@@ -71,7 +71,9 @@ const EXTRA_TYPES = new Set([
 
 // The is: words that show extras, negated too (-is:token shows them), but for is:funny,
 // which shows them only unnegated. is:doublesided is is:dfc on Scryfall. is:extra finds
-// them, and -is:fbb shows them though is:fbb finds none (#132).
+// them, and -is:fbb shows them though is:fbb finds none (#132). Six field words do too,
+// as has: and not: (has:watermark, not:related), though the other field words don't
+// (has:flavor, has:artist; #159, #163).
 const EXTRA_IS_WORDS = new Set([
   "token",
   "artseries",
@@ -82,7 +84,17 @@ const EXTRA_IS_WORDS = new Set([
   "playtest",
   "extra",
   "fbb",
+  "watermark",
+  "flavorname",
+  "related",
+  "back",
+  "tcgplayer",
+  "cardmarket",
 ]);
+
+// The words that show extras whatever their value, negated too: watermarks and artists
+// (wm:nothing, -a:zzzzq; #159, #162). artists>=1 doesn't.
+const EXTRA_WORDS = new Set(["wm", "a"]);
 
 // The set words that show extras when the set they name by code has an extra printing
 // (s:hho, b:dmu, -s:tdmu), negated too; by name they don't (s:"Happy Holidays").
@@ -121,6 +133,10 @@ function termShows(term: Term, negated: boolean): true | SQL[] {
   const plain = term.form !== "regex";
   if (term.word === "t" && plain && !negated && EXTRA_TYPES.has(value)) return true;
   if (term.word === "border" && !negated && value === "silver") return true;
+  if (EXTRA_WORDS.has(term.word)) return true;
+  // A name: pattern, negated too, but not a plain name, an exact one or another word's
+  // pattern (name:/./ does, name:bird, !bird and o:/./ don't; #160).
+  if (term.word === "name" && term.form === "regex") return true;
   if (term.word === "is") {
     const isValue = canonicalValue("is", term.value);
     if (isValue === "funny" && !negated) return true;
