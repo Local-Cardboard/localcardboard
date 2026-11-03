@@ -42,7 +42,7 @@ import { printedInWords } from "./printed-in";
 import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { reprintWords } from "./reprints";
-import { resultOrder } from "./order";
+import { resultOrder, type ResultOrder } from "./order";
 import { representativeOrder } from "./representative";
 import { setKindWords } from "./set-kinds";
 import { setWords } from "./sets";
@@ -189,12 +189,13 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
   }
   const includeUnstocked = includes(reading.root, "unstocked").some((term) => !term.negated);
-  const preference = optionValue(reading, "prefer");
+  const order = resultOrder(optionValue(reading, "order"), optionValue(reading, "direction"));
+  // Without prefer:, as the order says (order:usd's cheapest printing, #145).
+  const preference = optionValue(reading, "prefer") ?? order.pick;
   const unique = optionValue(reading, "unique") ?? "cards";
   // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026), and
   // shows extras with unique:art too (Nov 2, 2026, #139).
   const includeExtras = includes(reading.root, "extras").length > 0 || unique === "art";
-  const order = resultOrder(optionValue(reading, "order"), optionValue(reading, "direction"));
   const filter = withoutIgnored(withoutOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
@@ -606,8 +607,8 @@ interface FindOptions {
   includeUnstocked: boolean;
   // The search's prefer: value, canonical (representative.ts).
   preference: string | undefined;
-  // The order results are shown in, over the columns of `results` (order.ts).
-  order: SQL;
+  // The order results are shown in, over the columns of `kept` (order.ts).
+  order: ResultOrder;
   page: number;
   pageSize: number;
 }
@@ -633,17 +634,19 @@ async function findCards(
           FROM matching
           ORDER BY result, ${representativeOrder(preference)}
         ),
+        -- With what the order looks up for each result (order.ts).
         kept AS (
-          SELECT * FROM results WHERE in_stock OR ${includeUnstocked}
+          SELECT ${order.columns} FROM results ${order.join}
+          WHERE results.in_stock OR ${includeUnstocked}
         ),
         shown AS (
           SELECT * FROM kept
-          ORDER BY ${order}
+          ORDER BY ${order.by}
           LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
         ),
         -- The page's place for each result, so the statement's last step keeps the order.
         placed AS (
-          SELECT *, row_number() OVER (ORDER BY ${order}) AS place FROM shown
+          SELECT *, row_number() OVER (ORDER BY ${order.by}) AS place FROM shown
         )
         -- The counts joined to the page, so a page past the last still has a row.
         SELECT counted.total, counted.left_out, placed.scryfall_id, placed.oracle_id,

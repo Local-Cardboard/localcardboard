@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
 import { rarityPlace } from "./rarities";
 import { defaultPickOrder } from "./representative";
@@ -20,6 +21,18 @@ interface Order {
   // Where a result without a value goes (#141): `last` in either direction, unless the
   // order says otherwise.
   missing?: Missing;
+  // What the order looks up for each result kept, not for each matching printing, so
+  // only a search sorting by it pays for it (#145).
+  lookup?: Lookup;
+  // The prefer: value each card is shown by when the search has none (#145).
+  pick?: string;
+}
+
+// A column of the engine's `kept` part, over `results`' columns, and any join it needs
+// after `FROM results`.
+interface Lookup {
+  column: SQL;
+  join?: SQL;
 }
 
 // Where a result without a value goes: last in either direction, below every value
@@ -79,6 +92,26 @@ const COLLECTOR_NUMBER = sql`substring(collector_number FROM '[0-9]+')::numeric`
 // CLB-187 and PF19-1, 191: Scryfall's order:set, #142); null for one with none.
 const COLLECTOR_DIGITS = sql`nullif(regexp_replace(collector_number, '[^0-9]', '', 'g'), '')::numeric`;
 
+// order:usd's price: the result's printing's one market price, as `usd` reads it
+// (nonfoil, else foil, else etched), the shown printing's, or each printing's own with
+// unique:prints (#145). `results.` keeps the lookup's own scryfall_id from shadowing the
+// printing's.
+const MARKET_PRICE: Lookup = {
+  column: sql`${printingMarketPrice(sql`results.scryfall_id`)} AS market_price`,
+};
+
+// order:shopprice's price: the result's lowest fitting shop price, the lowest of its
+// shops' (decision 68; #145), as the shops listed for it show them (stock.ts's
+// result_shop): fitting copies only, at counted shops in the search area. Null for a
+// result with no fitting copy, or none with a shop price. A join, not a lookup per
+// result, so Postgres reads result_shop once.
+const LOWEST_SHOP_PRICE: Lookup = {
+  column: sql`lowest.shop_price AS lowest_shop_price`,
+  join: sql`LEFT JOIN (
+      SELECT result, min(lowest_shop_price) AS shop_price FROM result_shop GROUP BY result
+    ) AS lowest ON lowest.result = results.result`,
+};
+
 // Each built order: value (words.ts).
 const ORDERS: Record<string, Order> = {
   name: { keys: NAME, auto: "asc" },
@@ -116,7 +149,30 @@ const ORDERS: Record<string, Order> = {
   // as for every order (#146).
   penny: { keys: [sql`penny_rank`], auto: "asc", missing: "highest" },
   spoiled: { keys: [sql`spoiled_at`], auto: "desc" },
+  // Dearest first, a result with no price below every price, and each card shown by its
+  // cheapest printing unless prefer: says otherwise, as Scryfall's are (#145).
+  usd: {
+    keys: [sql`market_price`],
+    auto: "desc",
+    missing: "lowest",
+    lookup: MARKET_PRICE,
+    pick: "usd-low",
+  },
+  // Our own (decision 68): cheapest first, a result with no fitting copy or no shop
+  // price last either way (#145).
+  shopprice: { keys: [sql`lowest_shop_price`], auto: "asc", lookup: LOWEST_SHOP_PRICE },
 };
+
+export interface ResultOrder {
+  // The engine's ORDER BY, over the columns of its `kept` part.
+  by: SQL;
+  // `kept`'s columns, `results`' and what the order looks up, and the join after
+  // `FROM results` that lookup needs, if any.
+  columns: SQL;
+  join: SQL;
+  // The prefer: value to show each card by when the search has none.
+  pick: string | undefined;
+}
 
 // The order for the search's order: and direction: values (canonical), if any: the
 // order's keys in its direction, then name order, A to Z whatever the direction, as
@@ -124,14 +180,21 @@ const ORDERS: Record<string, Order> = {
 // those a shop has first, then the default pick's order (representative.ts) whatever
 // prefer: says, as Scryfall lists one card's printings in its own pick's order (#138);
 // then the same way every time, so page 2 continues page 1.
-export function resultOrder(order = "name", direction?: string): SQL {
+export function resultOrder(order = "name", direction?: string): ResultOrder {
   const spec = Object.hasOwn(ORDERS, order) ? ORDERS[order] : undefined;
   if (!spec) throw new Error(`order:${order} has no order`);
   const way = direction === "desc" || direction === "asc" ? direction : spec.auto;
   const nulls = NULLS[spec.missing ?? "last"][way];
   const keys = spec.keys.map((key) => sql`${key} ${sql.raw(way)} ${nulls}`);
-  return sql.join(
+  const by = sql.join(
     [...keys, ...NAME, sql`card`, sql`NOT in_stock`, defaultPickOrder, sql`scryfall_id`],
     sql`, `,
   );
+  const { lookup } = spec;
+  return {
+    by,
+    columns: lookup ? sql`results.*, ${lookup.column}` : sql`results.*`,
+    join: lookup?.join ?? sql``,
+    pick: spec.pick,
+  };
 }

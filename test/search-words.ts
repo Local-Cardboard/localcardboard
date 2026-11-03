@@ -179,6 +179,6 @@ export const ticketWords: Record<number, string> = {
   // order:penny and spoiled (#146) are built.
   // order:imageupdated stays unknown, as on Scryfall (#147).
   // prefer:usd-low and usd-high, and cheapest:usd (#144) are built.
-  48: `order:usd order:color
-       order:shopprice`,
+  // order:usd and order:shopprice (#145) are built.
+  48: `order:color`,
 };

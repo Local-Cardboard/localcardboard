@@ -90,14 +90,16 @@ describe("display options inside brackets", () => {
     });
   });
 
-  it("outside brackets change nothing: an unbuilt option is ignored with its warning", async () => {
-    for (const option of ["order:usd", "-order:usd"]) {
+  it("outside brackets change nothing: an option we have no data for is ignored with its warning", async () => {
+    // order:eur, which stays ignored as order: values are built (this was order:usd until
+    // #145).
+    for (const option of ["order:eur", "-order:eur"]) {
       const result = await search(database.db, {
         text: `!"Lightning Bolt" ${option} include:unstocked`,
       });
       expect(result, option).toMatchObject({
         ok: true,
-        warnings: [{ text: option, kind: "not-built" }],
+        warnings: [{ text: option, kind: "no-data" }],
       });
       expect(await names(`(!"Abrupt Decay" or !"Azorius Signet") ${option}`), option).toEqual([
         "Abrupt Decay",
