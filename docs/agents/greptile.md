@@ -6,7 +6,7 @@ How a session works with Greptile, the outside code reviewer. The rules and thei
 
 - `.greptile/config.json`: review on opening and on every push, drafts included; "logic" and "syntax" comments only, strictness 2; no comments on generated files; a status check; no auto-approve; never rewrites the PR description.
 - `.greptile/files.json`: the files Greptile is handed as our rules.
-- Greptile's dashboard (Ronny's): a PR labelled `build` is reviewed at Plus, every other PR at Base; automatic recharge off. Sessions can't see the dashboard or the credit balance.
+- Greptile's dashboard (Ronny's): a PR labelled `build` is reviewed at Plus, every other PR at Base; no author filter; automatic recharge off. Its status check's "Required confidence to pass" is 0, so the check never fails on Greptile's opinion: it only says whether the review has finished. "Post Status Comments" is on, so a review that errors or is skipped (credits gone, a filter) leaves a comment saying so. Sessions can't see the dashboard or the credit balance.
 - Change a `.greptile/` file only through a PR that says why.
 
 ## The build PR
