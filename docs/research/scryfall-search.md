@@ -1034,8 +1034,8 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 
 | Search | Scryfall (`game:paper`) | Ours |
 |---|---|---|
-| `in:lea`; `-in:lea` | 289; 33,068 | 289; 33,069 |
-| `in:zendikar`, `in:m11`, `in:"Magic 2011"`; `in:ktk`; `in:ced`; `in:sld` | 234; 254; 291; 1,794 | 234; 254; 291; 1,795 |
+| `in:lea`; `-in:lea` | 289; 33,068 | 289; 33,068 (33,069 before #158's Sticker sheet fix; rerun Nov 2, 11:59 PM, both sides) |
+| `in:zendikar`, `in:m11`, `in:"Magic 2011"`; `in:ktk`; `in:ced`; `in:sld` | 234; 254; 291; 1,794 | 234; 254; 291; 1,794 (`in:sld` 1,795 before #158; rerun Nov 2, 11:59 PM, both sides) |
 | `in:core`; `in:expansion`; `in:commander`; `in:funny`; `in:from_the_vault` | 3,577; 25,034; 6,318; 794; 156 | 3,577; 25,034; 6,318; 794; 156 |
 | `in:masters`; `in:duel_deck`; `in:promo`; `in:starter`; `in:memorabilia` | 9,254; 1,307; 6,072; 802; 932 | 7,692; 1,248; 5,341; 612; 920 |
 | `in:box` | 5,635 | 3,037 |
