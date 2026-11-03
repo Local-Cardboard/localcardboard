@@ -88,6 +88,30 @@ e18 t:pest year<=2021
 e19 t:pest date=stx
 e20 !"Voldaren Bloodcaster" ft:/doves/
 
+# #153 (15f): the next word groups, one or two searches each, each testing the group's
+# own rule: how a printing looks (artist, watermark, border, stamp, frame), content
+# warnings, layouts, type rules, stat and mana rules, kinds of set, flags, kinds of
+# promo, the picture and the special foils. Each was measured in
+# docs/research/scryfall-search.md §2, and is reused from there.
+f01 --unique prints a:grantwest
+f02 --unique prints artists>=2
+f03 --unique prints wm:orzhov
+f04 --unique prints border:white
+f05 --unique prints stamp:triangle
+f06 t:pest stamp:star
+f07 --unique prints frame:showcase frame:legendary
+f08 frame:old
+f09 is:contentwarning
+f10 is:adventure
+f11 is:outlaw
+f12 is:bear
+f13 is:phyrexian
+f14 is:masterpiece
+f15 is:reserved
+f16 is:pwdeck
+f17 is:full
+f18 is:galaxyfoil
+
 # #154 (15g): the last word groups, one or two searches each, each testing the group's
 # own rule: has: fields, default printings, the copy words Scryfall also has (finishes,
 # lang:, usd), tags, printing history and unique:. Where docs/research/scryfall-search.md
