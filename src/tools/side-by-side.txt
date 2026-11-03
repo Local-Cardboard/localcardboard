@@ -10,3 +10,22 @@
 q01 id<=bg t:pest
 q02 otag:death-trigger
 q03 otag:sacrifice-matters
+
+# #149 (15b): the rest of q01-q14 (docs/research/scryfall-search.md §7), and the Beledros
+# Witherbloom searches of spec #35 (A id<=bg, B t:pest, C otag:death-trigger). AB is q01,
+# C is q02 and A is q29 (#151's block), so only the others are listed here.
+q04 art:animal
+q05 id<=bg otag:blood-artist-ability
+q06 bolt
+q07 limdul
+q08 lim-dul
+q09 t:goblin or t:elf c:r
+q10 (t:goblin or t:elf) c:r
+q11 t:goblin or (t:elf c:r)
+q12 !"Westvale Abbey" t:/land.*creature/
+q13 !"Westvale Abbey" pow=9
+q14 !"Westvale Abbey" -t:creature
+bB t:pest
+bAC id<=bg otag:death-trigger
+bBC t:pest otag:death-trigger
+bABC id<=bg t:pest otag:death-trigger
