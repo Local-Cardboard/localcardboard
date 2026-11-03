@@ -1149,6 +1149,29 @@ Eight more land nicknames (#128; measured Nov 2, 2026, as above):
 - Each alias finds what its word does; with extras, the memorabilia printings come too, as for #127's lists.
 - **What we do (#128):** all of the above, as for #127's lists: one entry each in `data/land-lists.json`, with `tag` for the four filled from a cycle tag and none for the four that follow Scryfall's cards. **Not followed:** `is:bike` and other values Scryfall doesn't know are ignored as unknown values; `not:karoo` differs by the 1 card `game:paper` itself does. Timing on the full card database: each word 0.45–0.56 s, `not:karoo` 1.6 s; `npm run search -- --every-word`: 304 searches (with #130's words), 0 slow, 0 refused, 0 land list names matching no card.
 
+The last nine land nicknames (#129; measured Nov 2, 2026, as above):
+
+| Search | Scryfall (`game:paper`) | Ours |
+|---|---|---|
+| `is:pathway`, `has:pathway` | 10 (50 printings; 50 with extras) | 10 (50; 50) |
+| `is:scryland` | 10 (279 printings; 279 with extras) | 10 (279; 279) |
+| `is:surveilland` | 10 (41 printings; 41 with extras) | 10 (41; 41) |
+| `is:shadowland`, `is:snarl` | 10 (191 printings; 191 with extras) | 10 (191; 191) |
+| `is:slowland` | 10 (128 printings; 128 with extras) | 10 (128; 128) |
+| `is:storageland` | 12 (41 printings; 41 with extras) | 12 (41; 41) |
+| `is:tangoland`, `is:battleland` | 10 (217 printings; 217 with extras) | 10 (217; 217) |
+| `is:tricycleland`, `is:trikeland`, `is:triome` | 10 (47 printings; 47 with extras) | 10 (47; 47) |
+| `is:triland` | 10 (180 printings; 180 with extras) | 10 (180; 181 with extras) |
+| `not:triland`; `-is:storageland` | 33,347; 33,345 | 33,348; 33,346 |
+| `is:storage`, `is:tri`, `is:scry`, `is:snarls`, `is:triomes` | ignored: "Checking if cards are “storage” is not supported" | ignored: unknown value |
+
+- **Seven lists are a cycle tag's cards:** `is:pathway` is `cycle-pathway` (`cycle-znr-pathway` and `cycle-khm-pathway`), `is:scryland` `cycle-block-ths-scry-land` (Theros block's 10 temples), `is:surveilland` `cycle-dual-surveil-land` (Murders at Karlov Manor's 10; Scryfall leaves out the 5 of `cycle-sos-surveil-dual` and the 5 of `cycle-spm-surveil-dual`), `is:shadowland` `cycle-reveal-land` (`cycle-soi-reveal-land` and `cycle-stx-reveal-land`), `is:slowland` `cycle-slowland` (`cycle-mid-slowland` and `cycle-vow-slowland`), `is:tangoland` `cycle-tangoland` (Battle for Zendikar's 5, through `cycle-bfz-tangoland`, and 5 later ones) and `is:triland` `cycle-triple-tapland` (`cycle-ala-shardland` and `cycle-ktk-wedgeland`, the Shards of Alara and Khans of Tarkir three-colour taplands). `cycle-triland`, the triple-tapland tag's parent, holds 35 cards: these 10, the 10 triomes, the Homelands trilands (`cycle-hml-triland`), Invasion's sac-lands (`cycle-inv-sacland`) and Planeshift's lairs (`cycle-pls-lair`). Scryfall's `is:triland` finds only the 10.
+- **Two follow Scryfall's cards, as no cycle tag holds them:**
+  - `is:storageland`: Fallen Empires' 5 (`cycle-fem-storage-land`), Time Spiral's 5 (`cycle-tsp-storage-land`), Crucible of the Spirit Dragon and Mage-Ring Network. The Oracle tag `storage-land`, which isn't a cycle tag, holds these 12 and 8 more: Mercadian Masques' 5 (`cycle-mmq-storage-land`), Throne of Makindi, City of Shadows and Mirrodin's Core.
+  - `is:tricycleland`: Ikoria's 5 triomes (`cycle-iko-triome`) and Streets of New Capenna's 5 (`cycle-snc-triland`). The tags `tricycle-land` (a child of `cycle-triland`, its slug not a cycle tag's, holding these 10 through those two child tags) and `triome` hold exactly these 10.
+- Each alias finds what its word does.
+- **What we do (#129):** all of the above, as for #127's lists: one entry each in `data/land-lists.json`, with `tag` for the seven filled from a cycle tag and none for `storageland` and `tricycleland`. **Not followed:** with extras, `is:triland` finds 1 printing more than Scryfall's: Savage Lands fmsc 55, a memorabilia front card (`layout:front_card`) named as the land, with its own oracle ID. Ours finds every printing of a listed name; Scryfall's `!"Savage Lands"` finds it too, but its `is:triland` doesn't, though its `is:creatureland` finds the Mutavault token card (tecl 11) named as that land (#128). No other front card is named as a listed land. `is:storage` and other values Scryfall doesn't know are ignored as unknown values; `not:triland` and `-is:storageland` differ by the 1 card `game:paper` itself does. Timing on the full card database: each word 0.44–0.51 s, `not:triland` 1.5 s; `npm run search -- --every-word`: 313 searches, 0 slow, 0 refused, 0 land list names matching no card.
+
 **Commander roles** (#130; all measured Nov 2, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`, in cards, ours with an area that holds no shop; ours from the full card database, loaded from Scryfall's Nov 2 card file):
 
 | Search | Scryfall (`game:paper`) | Ours |

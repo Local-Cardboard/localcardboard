@@ -264,5 +264,149 @@
       "Tranquil Cove",
       "Wind-Scarred Crag"
     ]
+  },
+  {
+    "nickname": "pathway",
+    "tag": "cycle-pathway",
+    "names": [
+      "Barkchannel Pathway // Tidechannel Pathway",
+      "Blightstep Pathway // Searstep Pathway",
+      "Branchloft Pathway // Boulderloft Pathway",
+      "Brightclimb Pathway // Grimclimb Pathway",
+      "Clearwater Pathway // Murkwater Pathway",
+      "Cragcrown Pathway // Timbercrown Pathway",
+      "Darkbore Pathway // Slitherbore Pathway",
+      "Hengegate Pathway // Mistgate Pathway",
+      "Needleverge Pathway // Pillarverge Pathway",
+      "Riverglide Pathway // Lavaglide Pathway"
+    ]
+  },
+  {
+    "nickname": "scryland",
+    "tag": "cycle-block-ths-scry-land",
+    "names": [
+      "Temple of Abandon",
+      "Temple of Deceit",
+      "Temple of Enlightenment",
+      "Temple of Epiphany",
+      "Temple of Malady",
+      "Temple of Malice",
+      "Temple of Mystery",
+      "Temple of Plenty",
+      "Temple of Silence",
+      "Temple of Triumph"
+    ]
+  },
+  {
+    "nickname": "surveilland",
+    "tag": "cycle-dual-surveil-land",
+    "names": [
+      "Commercial District",
+      "Elegant Parlor",
+      "Hedge Maze",
+      "Lush Portico",
+      "Meticulous Archive",
+      "Raucous Theater",
+      "Shadowy Backstreet",
+      "Thundering Falls",
+      "Undercity Sewers",
+      "Underground Mortuary"
+    ]
+  },
+  {
+    "nickname": "shadowland",
+    "tag": "cycle-reveal-land",
+    "names": [
+      "Choked Estuary",
+      "Foreboding Ruins",
+      "Fortified Village",
+      "Frostboil Snarl",
+      "Furycalm Snarl",
+      "Game Trail",
+      "Necroblossom Snarl",
+      "Port Town",
+      "Shineshadow Snarl",
+      "Vineglimmer Snarl"
+    ]
+  },
+  {
+    "nickname": "slowland",
+    "tag": "cycle-slowland",
+    "names": [
+      "Deathcap Glade",
+      "Deserted Beach",
+      "Dreamroot Cascade",
+      "Haunted Ridge",
+      "Overgrown Farmland",
+      "Rockfall Vale",
+      "Shattered Sanctum",
+      "Shipwreck Marsh",
+      "Stormcarved Coast",
+      "Sundown Pass"
+    ]
+  },
+  {
+    "nickname": "storageland",
+    "names": [
+      "Bottomless Vault",
+      "Calciform Pools",
+      "Crucible of the Spirit Dragon",
+      "Dreadship Reef",
+      "Dwarven Hold",
+      "Fungal Reaches",
+      "Hollow Trees",
+      "Icatian Store",
+      "Mage-Ring Network",
+      "Molten Slagheap",
+      "Saltcrusted Steppe",
+      "Sand Silos"
+    ]
+  },
+  {
+    "nickname": "tangoland",
+    "tag": "cycle-tangoland",
+    "names": [
+      "Canopy Vista",
+      "Cinder Glade",
+      "Eclipsed Steppe",
+      "Prairie Stream",
+      "Radiant Summit",
+      "Scorched Geyser",
+      "Smoldering Marsh",
+      "Sodden Verdure",
+      "Sunken Hollow",
+      "Vernal Fen"
+    ]
+  },
+  {
+    "nickname": "tricycleland",
+    "names": [
+      "Indatha Triome",
+      "Jetmir's Garden",
+      "Ketria Triome",
+      "Raffine's Tower",
+      "Raugrin Triome",
+      "Savai Triome",
+      "Spara's Headquarters",
+      "Xander's Lounge",
+      "Zagoth Triome",
+      "Ziatora's Proving Ground"
+    ]
+  },
+  {
+    "nickname": "triland",
+    "tag": "cycle-triple-tapland",
+    "names": [
+      "Arcane Sanctum",
+      "Crumbling Necropolis",
+      "Frontier Bivouac",
+      "Jungle Shrine",
+      "Mystic Monastery",
+      "Nomad Outpost",
+      "Opulent Palace",
+      "Sandsteppe Citadel",
+      "Savage Lands",
+      "Seaside Citadel"
+    ]
   }
 ]
