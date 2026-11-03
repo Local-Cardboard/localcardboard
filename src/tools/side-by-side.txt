@@ -27,3 +27,20 @@ q25 t:creature mv=3 -is:digital
 q26 t:pest include:extras game:paper
 q27 t:pest t:token
 q28 id:bg
+
+# #151 (15d): searches q29-q42 the search research note measured (§7). q41 holds a
+# display word (dir:) in the search itself, so it names game:paper there too.
+q29 id<=bg
+q30 is:fetchland
+q31 is:watermark
+q32 has:watermark
+q33 t:creature mv=3 is:funny
+q34 o:/\ytrample\y/
+q35 o:/\btrample\b/
+q36 e:mkm cn:378 usd>0
+q37 !"Fire // Ice" mv=2
+q38 !"Westvale Abbey" o:/token(.|\n)*indestructible/
+q39 !"Edgar Markov" o:"whenever ~ attacks"
+q40 o:/\yample\y/
+q41 t:battle def>=5 dir:desc game:paper
+q42 t:battle def>=5
