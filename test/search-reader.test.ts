@@ -354,6 +354,12 @@ describe("search words", () => {
     }
   });
 
+  it("reads is=, has= and not= as is:, has: and not:, as Scryfall does", () => {
+    for (const text of ["is=contentwarning", "has=contentwarning", "not=contentwarning"]) {
+      expect(only(text).treatment, text).toEqual({ kind: "searched" });
+    }
+  });
+
   it("searches names, exact names and is:contentwarning", () => {
     for (const text of ["bolt", '"lightning bolt"', "!fire", "name:bolt", "is:contentwarning"]) {
       expect(only(text).treatment, text).toEqual({ kind: "searched" });

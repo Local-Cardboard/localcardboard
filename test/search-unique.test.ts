@@ -366,7 +366,7 @@ describe("unique:art", () => {
     await loadPrintings(database, [artSeries]);
     expect(await shownBolts("unique:prints")).toEqual(["m11 149", "lea 161"]);
     expect(await shownBolts("unique:art")).toEqual(["zzd s4", "m11 149", "lea 161"]);
-    // A unique:art a later unique: replaces counts for nothing: it is ignored.
-    expect(await shownBolts("unique:art unique:prints")).toEqual(["m11 149", "lea 161"]);
+    // A unique:art a later unique: replaces still shows extras, as on Scryfall.
+    expect(await shownBolts("unique:art unique:prints")).toEqual(["zzd s4", "m11 149", "lea 161"]);
   });
 });

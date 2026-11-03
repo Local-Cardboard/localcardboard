@@ -200,8 +200,9 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   const preference = optionValue(reading, "prefer") ?? order.pick;
   const unique = optionValue(reading, "unique") ?? "cards";
   // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026), and
-  // shows extras with unique:art too (Nov 2, 2026, #139).
-  const includeExtras = includes(reading.root, "extras").length > 0 || unique === "art";
+  // shows extras with unique:art too (Nov 2, 2026, #139), even one a later unique:
+  // replaces (Ronny, Nov 2: t:pest unique:art unique:prints gives 23 there).
+  const includeExtras = includes(reading.root, "extras").length > 0 || hasUniqueArt(reading);
   const filter = withoutIgnored(withoutOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
@@ -431,6 +432,17 @@ function includes(part: Part | null, value: string): Term[] {
 function optionValue(reading: SearchReading, word: string): string | undefined {
   const term = reading.terms.find((found) => isSearchedOption(found, word));
   return term && canonicalValue(word, term.value);
+}
+
+// Whether the search holds a unique:art, the one that counts or one a later unique:
+// replaces.
+function hasUniqueArt(reading: SearchReading): boolean {
+  return reading.terms.some(
+    (term) =>
+      term.word === "unique" &&
+      (term.treatment.kind === "searched" || term.treatment.kind === "replaced") &&
+      canonicalValue("unique", term.value) === "art",
+  );
 }
 
 function isSearchedOption(term: Term, word: string): boolean {

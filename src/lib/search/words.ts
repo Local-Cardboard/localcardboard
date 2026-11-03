@@ -415,8 +415,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // "inrare", as the plain word inrare is: 1 card, Shinra Reinforcements (and in>lea
   // Jurin, Leading the Charge; Nov 2, 2026). We ignore them, with a warning.
   in: { values: languages, otherValues: true, built: true, comparisons: EQUALS },
-  // `not:x` is a negated `is:x`.
-  is: { aliases: ["has", "not"], values: isValues, comparisons: [":"] },
+  // `not:x` is a negated `is:x`. Scryfall reads is=partner as is:partner (#130; Ronny,
+  // Nov 2, 2026: match it), and finds nothing for is!=, is> and is<.
+  is: { aliases: ["has", "not"], values: isValues, comparisons: EQUALS },
   // Tags
   // Art tags (#118): as function tags, Scryfall finds nothing for art!=, art> and
   // art<, and ignores a pattern ("Unknown regular expression keyword “art”"; Nov 2, 2026).
