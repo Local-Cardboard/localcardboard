@@ -46,3 +46,24 @@ q25 t:creature mv=3 -is:digital
 q26 t:pest include:extras game:paper
 q27 t:pest t:token
 q28 id:bg
+
+# #152 (15e): the first word groups, one or two searches each, each testing the group's
+# own rule: names, colours, mana, stats, rules and flavour text, sets, blocks, rarity,
+# formats and dates. Where docs/research/scryfall-search.md §1–§2 measured one, it's reused.
+e01 name:/^.{1,4}$/
+e02 c=rg
+e03 c:m
+e04 m:{R/P}
+e05 produces=wu
+e06 pow>tou
+e07 loy>=7
+e08 fo:/modular/
+e09 ft:urza
+e10 --unique prints s:unh cn>=120 cn<=125
+e11 st:dueldeck
+e12 --extras --unique prints b:wwk
+e13 --unique prints r>rare r<mythic
+e14 f:oldschool
+e15 banned:edh
+e16 year<=1994
+e17 date>=blb date<dsk

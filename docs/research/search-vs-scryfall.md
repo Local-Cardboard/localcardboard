@@ -110,3 +110,39 @@ Twelve match, q18 is refused on both sides, and q28 differs by one card, a bug i
 **Prices (q21, q22).** Both sides count one card, but by printing (`unique:prints`) they differ for `usd<1`: ours 4 (fdc 163, msc 806, fca 40, clb 401), Scryfall 5, adding Summer Magic's (sum 162), whose TCGplayer price Scryfall gives as $0.10 (TCGplayer ID 211911; its euro price is €5,017.02). MTGJSON's build `5.3.0+20261102` gives us no price for that printing (no `card_price` row), so it matches neither `usd<1` nor `usd>100` on ours. Not traced in MTGJSON's file itself. For `usd>100` both give the same four printings (lea 161, leb 162, jgp 1, slp 37; ours $349.64 to $650.00).
 
 **Against the research note's Oct 29 counts.** Those were sent without `game:paper`. Without it today Scryfall gives q16 765, q20 71, q23 4,757, q24 4,686 and q28 13,400 (`--all-games`), so the digital-only cards our database doesn't hold (decision 31) are 11, 7 printings (me1 102, td0 A60 and B21, four prm), 117, 117 and 224. q25 is 4,640 with or without `game:paper`, as `-is:digital` leaves out the same 117 cards (the note's 4,634 was 4,751 less 117). The other changes from the note (q16 763 to 765, q23 4,751 to 4,757, q24 4,680 to 4,686, q28 13,375 to 13,400) came with five days' newer cards; not traced card by card. q24 still leaves out 71 funny cards, as on Oct 29. q15, q17, q19, q21, q22, q26 and q27 give the note's counts.
+
+### #152 (15e): the first word groups, e01–e17, Nov 2, 2026
+
+Run at 21:56 Chicago time, on the same files as #148's block (Default Cards `default-cards-20261102220652`, Oracle Tags `oracle-tags-20261102220044`, Art Tags `art-tags-20261102220117`, MTGJSON prices `5.3.0+20261102`). User-Agent `LocalCardboard/0.3.1`. One or two searches for each group, each testing the group's own rule rather than repeating q01–q42; where `docs/research/scryfall-search.md` §1 or §2 measured a search for a group on Oct 30, it is reused (e03, e05, e08, e10–e15).
+
+| # | Group | Search | Ours | Scryfall | Difference |
+|---|---|---|---|---|---|
+| e01 | Names: a pattern | `name:/^.{1,4}$/` | 85 | 237 | −152, our bug: #160 |
+| e02 | Colours: exactly these | `c=rg` | 368 | 368 | 0 |
+| e03 | Colours: multicoloured | `c:m` | 4,513 | 4,513 | 0 |
+| e04 | Mana: a Phyrexian symbol | `m:{R/P}` | 6 | 6 | 0 |
+| e05 | Mana: what it produces | `produces=wu` | 51 | 51 | 0 |
+| e06 | Stats: one stat against another | `pow>tou` | 3,810 | 3,919 | −109, our bug: #161 |
+| e07 | Stats: loyalty | `loy>=7` | 11 | 11 | 0 |
+| e08 | Rules text with reminder text, a pattern | `fo:/modular/` | 25 | 25 | 0 |
+| e09 | Flavour text | `ft:urza` | 144 | 144 | 0 |
+| e10 | Sets: collector-number range | `--unique prints s:unh cn>=120 cn<=125` | 11 | 11 | 0 |
+| e11 | Sets: set type | `st:dueldeck` | 1,248 | 1,248 | 0 |
+| e12 | Blocks: by a set's code | `--extras --unique prints b:wwk` | 701 | 701 | 0 |
+| e13 | Rarity: between two | `--unique prints r>rare r<mythic` | 358 | 358 | 0 |
+| e14 | Formats: legal in | `f:oldschool` | 975 | 975 | 0 |
+| e15 | Formats: banned, by a shortcut | `banned:edh` | 76 | 83 | −7, content warnings (decision 49) |
+| e16 | Dates: a year | `year<=1994` | 981 | 981 | 0 |
+| e17 | Dates: between two sets' dates | `date>=blb date<dsk` | 2,214 | 2,214 | 0 |
+
+14 of the 17 match. Of the three that differ, e15 is the content-warning rule and e01 and e06 are bugs in our search, each with its own issue, not fixed here. Sticker sheet (#158) is in none of these searches: it is colourless, has no stats and is legal nowhere.
+
+**e01, 152 cards fewer: a `name:` pattern shows extras on Scryfall (#160).** Scryfall shows every extra when a search holds a `name:` pattern, anywhere: `t:goblin name:/./`, `t:goblin or name:/^zzzzq$/` and `t:goblin -name:/^zzzzq$/` each give 576 cards, `t:goblin`'s count with extras (547 without). A plain `name:` word doesn't (`name:bird` 26, 50 with extras; `!bird` 0, 13 with extras, while `name:/^bird$/` gives 13), and nor does a pattern on `o:`, `ft:` or `t:` (`t:goblin o:/./` 538, `ft:/./` 418, `t:/./` 547, the same on both sides). Our extras rule (`src/db/search/extras.ts`) has no case for `name:`. With `include:extras`, ours gives Scryfall's 237 (120 with `-t:token`), so the cards are the same and only the extras rule differs. The 152 are 117 tokens (Bird, Cat, Ooze, Rat, …) and 35 other extras, such as the Vanguard cards Gix, Karn, Lyna, Orim and Urza (pvan), the planes Bant, Naya and Shiv (opca) and Jumpstart's front cards Cats, Holy, Law and Raid (fj22).
+
+**e06, 109 cards fewer: Scryfall compares stats across a card's faces (#161).** Ours compares a face's power with the same face's toughness (`src/db/search/stats.ts`). Scryfall compares any face's power with any face's toughness. Akki Lavarunner // Tok-Tok, Volcano Born (1/1 and 2/2) has no face with more power than toughness, but Tok-Tok's 2 beats Akki's 1, and Scryfall finds it with `pow>tou` and with `pow<tou`; Nightmare Moon // Princess Luna (6/6 and 4/4) is found by its front's 6 beating its back's 4. All 109 are two-faced cards: by layout, `pow>tou is:transform -t:token` gives 85 here and 171 there, `is:mdfc -t:token` 10 and 23, `is:flip` 5 and 15; non-creatures (62), adventures (35) and meld cards (5) agree. On `localcardboard`, the cards matched across faces but not on one face are 87 transform, 13 modal double-faced and 10 flip cards (and 11 double-faced tokens, extras); less Grimlock, Dinobot Leader (h17), a HasCon card both sides hide, that's the 109, and Scryfall's 171 transform cards are ours under this rule, name for name. `pow<tou` (5,152 here, 5,251 there) and `pow=tou` (9,959 and 9,992) differ the same way. Seen on the way: `t:creature -pow>tou` gives 18,576 on Scryfall, every creature, as Scryfall drops a negated stat word, which we don't follow (`docs/research/scryfall-search.md` §2, "Not followed").
+
+**e15, 7 cards fewer: content warnings (decision 49).** The seven are Cleanse, Crusade, Imprison, Invoke Prejudice, Jihad, Pradesh Gypsies and Stone-Throwing Devils, which our search never shows: `banned:edh -is:contentwarning` gives Scryfall's 76, and `banned:edh is:contentwarning` these seven. The research note found the same on Oct 30 (83 and 76).
+
+**What the matches test.** e02's `=` means exactly red and green (368), where `c:rg` means at least; e03's `m` is two colours or more; e04 reads a braced Phyrexian symbol; e05's `=` means exactly white and blue; e07 reads a planeswalker's starting loyalty; e08 reads reminder text with a pattern; e10 compares collector numbers as numbers, finding 120–125 and 121★–125★; e11 takes a set type without its underscore; e12 takes one set's code for the whole Zendikar block, extras and all; e13 orders rarities, `r>rare r<mythic` being `r:special`'s 358; e14 a format; e15 the `edh` shortcut for commander; e16 a year; e17 two set codes as their release dates, Bloomburrow's (2024-08-02) up to Duskmourn's (2024-09-27).
+
+**Against the research note's Oct 30 counts.** Those were sent without `game:paper`. Without it today (`--all-games`), Scryfall gives e03 4,691, e11 1,307, e02 381, e06 3,998 and e17 2,255, so the digital-only cards our database doesn't hold (decision 31) are 178, 59, 13, 79 and 41; e01, e04, e07, e09 and e16 give the same count either way. e03 and e11 are the note's Oct 30 counts exactly; e05, e08, e10, e12, e13, e14 and e15 give them with `game:paper`. Ours gave 1,264 for `st:dueldeck` on Oct 30 and gives 1,248 today; not traced.
