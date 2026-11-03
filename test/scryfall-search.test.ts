@@ -128,6 +128,7 @@ describe("searchScryfall", () => {
       names: [],
       printings: [],
       details: "All of your terms were ignored.",
+      refused: true,
     });
   });
 

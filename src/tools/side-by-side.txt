@@ -1,0 +1,12 @@
+# The test searches `npm run side-by-side` runs on our side and Scryfall's (decision 67).
+# One a line: a label, then any of Scryfall's options as `npm run scryfall:search` takes
+# them (--extras, --unique prints, --unique art), then the search, as typed on Scryfall.
+# Our side counts the same way (include:extras, unique:). Lines starting with # are
+# comments. Each ticket adds its own block, headed by a comment naming it, at the end of
+# the file and with a blank line before it, so tickets built side by side merge cleanly.
+# Results and explanations: docs/research/search-vs-scryfall.md.
+
+# #148 (15a): searches the search research note measured (docs/research/scryfall-search.md §7)
+q01 id<=bg t:pest
+q02 otag:death-trigger
+q03 otag:sacrifice-matters

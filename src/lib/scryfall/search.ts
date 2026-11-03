@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseOrThrow } from "@/lib/parse";
 import { z } from "zod";
@@ -11,11 +12,31 @@ import { createScryfallClient } from "./client";
 // Scryfall limits searches to 2 a second.
 const SEARCH_GAP_MS = 500;
 
+// Between the commands' searches, kept across runs through this file, a wider gap than
+// the 2 a second Scryfall allows, so two sessions probing at once stay inside it.
+export const GAP_BETWEEN_RUNS_MS = 1000;
+export const SEARCH_STAMP = join(homedir(), ".cache", "localcardboard", "scryfall-last-search");
+
+export type Unique = "cards" | "art" | "prints";
+
 export interface SearchOptions {
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
-  unique?: "cards" | "art" | "prints";
+  unique?: Unique;
   includeExtras?: boolean;
+}
+
+export function readUnique(value: string | undefined): Unique {
+  if (value === "cards" || value === "art" || value === "prints") return value;
+  throw new Error(`--unique takes cards, art or prints, not ${value ?? "nothing"}`);
+}
+
+// Our database holds only paper printings (decision 31), so a query searches paper
+// cards only unless it names game: itself. game:paper is added with the query in
+// brackets, where Scryfall refuses a display option (prefer:, order:, unique: and so
+// on), so a query with one names game:paper itself.
+export function inPaper(query: string): string {
+  return /(^|[\s(-])game[:=]/i.test(query) ? query : `(${query}) game:paper`;
 }
 
 export interface SearchAnswer {
@@ -28,6 +49,8 @@ export interface SearchAnswer {
   printings: string[];
   // Why nothing matched, or why Scryfall refused the search.
   details?: string;
+  // Scryfall refused the search (every term ignored), rather than finding nothing.
+  refused?: true;
 }
 
 const answerShape = z.union([
@@ -76,6 +99,7 @@ export async function searchScryfall(
       names: [],
       printings: [],
       details: answer.details,
+      ...(answer.status === 400 && { refused: true }),
     };
   }
   return {

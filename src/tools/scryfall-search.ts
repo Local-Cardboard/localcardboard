@@ -17,16 +17,16 @@
 // added with the query in brackets, where Scryfall refuses a display option (prefer:,
 // order:, unique: and so on), so a query with one names game:paper itself:
 //   npm run scryfall:search -- --printings 't:pest prefer:oldest game:paper'
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { commandArgs } from "@/lib/command-args";
-import { searchScryfall, waitForTurn } from "@/lib/scryfall/search";
-
-// Between runs, a wider gap than the 2 searches a second Scryfall allows, so two
-// sessions probing at once stay inside it.
-const GAP_BETWEEN_RUNS_MS = 1000;
-const stamp = join(homedir(), ".cache", "localcardboard", "scryfall-last-search");
+import {
+  GAP_BETWEEN_RUNS_MS,
+  inPaper,
+  readUnique,
+  SEARCH_STAMP,
+  searchScryfall,
+  waitForTurn,
+} from "@/lib/scryfall/search";
 
 const { values, positionals } = parseArgs({
   args: commandArgs(),
@@ -40,18 +40,13 @@ const { values, positionals } = parseArgs({
   },
 });
 
-const unique = values.unique;
-if (unique !== undefined && unique !== "cards" && unique !== "art" && unique !== "prints") {
-  throw new Error(`--unique takes cards, art or prints, not ${unique}`);
-}
+const unique = values.unique === undefined ? undefined : readUnique(values.unique);
 const shown = Number(values.names);
 if (positionals.length === 0) throw new Error("give at least one query");
 
-const inPaper = (query: string) =>
-  values["all-games"] || /(^|[\s(-])game[:=]/i.test(query) ? query : `(${query}) game:paper`;
-
-for (const query of positionals.map((positional) => inPaper(positional.trim()))) {
-  await waitForTurn(stamp, GAP_BETWEEN_RUNS_MS);
+const queries = positionals.map((positional) => positional.trim());
+for (const query of values["all-games"] ? queries : queries.map(inPaper)) {
+  await waitForTurn(SEARCH_STAMP, GAP_BETWEEN_RUNS_MS);
   const answer = await searchScryfall(query, { unique, includeExtras: values.extras });
   console.log(`${query}\n  ${answer.total} ${answer.total === 1 ? "card" : "cards"}`);
   for (const warning of answer.warnings) console.log(`  warning: ${warning}`);
