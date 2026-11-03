@@ -12,9 +12,10 @@ export const blockWords: WordGroup = {
   },
 };
 
-// `b:` and `g:` name a set by its code or its name, whatever its capitals, as on
-// Scryfall (b:"rise of the eldrazi" works as b:roe; Oct 30, 2026). A set the set list
-// doesn't have finds nothing, with no warning (b:zzz and g:zzz on Scryfall).
+// `b:` and `g:` name a set by its code, its name, its name squashed or a nickname
+// (set-lookup.ts), whatever its capitals, as on Scryfall (b:"rise of the eldrazi" works
+// as b:roe; Oct 30, 2026). A set the set list doesn't have finds nothing, with no
+// warning (b:zzz and g:zzz on Scryfall).
 
 // `b:wwk` finds the printings of every set in Worldwake's block. A set in no block
 // stands for itself and its parent, but not its children, as on Scryfall (b:pecl finds

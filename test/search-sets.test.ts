@@ -87,6 +87,27 @@ describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
     expect(await names('s:"tenth!"')).toEqual([]);
   });
 
+  it("drops a typed curly apostrophe too", async () => {
+    // Scryfall: s:"urza’s saga" and s:"urza’ssaga" give usg's 335 cards (Nov 3, 2026).
+    expect(await names('s:"rise of the’eldrazi"')).toEqual(["Pestilence Demon"]);
+  });
+
+  it("squashes a set's name without its slashes and ampersands, but not its brackets", async () => {
+    // Scryfall: s:urlconventionpromos finds purl (URL/Convention Promos), as
+    // s:summermagicedgar and s:globalseriesjiangyanggumuyanling find sum and gs1; but
+    // s:thelistunfinityfoiledition finds nothing and s:"thelist(unfinityfoiledition)"
+    // finds ulst, as s:"magic×duelmasterspromos" alone finds pmda. A slash typed in
+    // the value stays: s:"url/conventionpromos" finds nothing (Nov 3, 2026). The
+    // fixture's purl and ulst have no printing here, so in: shows which it knows.
+    for (const text of ["in:urlconventionpromos", 'in:"thelist(unfinityfoiledition)"']) {
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    const reason = (value: string) =>
+      `in: "${value}" isn't a set, set type, game, rarity or language`;
+    await expectIgnored('in:"url/conventionpromos"', reason("url/conventionpromos"));
+    await expectIgnored("in:thelistunfinityfoiledition", reason("thelistunfinityfoiledition"));
+  });
+
   it("lists each nickname once, as setNicknameOf reads a value", () => {
     const nicknames = Object.values(SET_NICKNAMES).flat();
     expect(nicknames.filter((nickname) => squashed(nickname) !== nickname)).toEqual([]);

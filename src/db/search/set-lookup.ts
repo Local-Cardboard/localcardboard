@@ -6,8 +6,8 @@ import { inList } from "./compare";
 import { setNicknameOf, squashed } from "./set-nicknames";
 
 // What the set words (sets.ts) and the block and set group words (blocks.ts) share:
-// finding the sets tied to the set a term names, by its code or its name, whatever
-// its capitals. And what the kinds-of-set words (set-kinds.ts), is:default
+// finding the sets tied to the set a term names, by its code, its name, its name
+// squashed or a nickname, whatever its capitals. And what the kinds-of-set words (set-kinds.ts), is:default
 // (default.ts) and the extras hidden by default (extras.ts) share: a printing's set
 // type. Set fields come from the set table (decision 52).
 
@@ -27,13 +27,21 @@ export function aSetNamed(value: string): SQL {
   return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${isNamed(cardSet, value)})`;
 }
 
+// A set's name squashed: lower-cased, without its spaces and the marks Scryfall drops
+// from it, `&`, `'`, `,`, `-`, `.`, `/` and `:`, but with its brackets and `×`
+// (s:duskmournhouseofhorror finds dsk, s:urlconventionpromos purl, and
+// s:"thelist(unfinityfoiledition)" ulst, but s:thelistunfinityfoiledition nothing;
+// Nov 3, 2026).
+const squashedName = (set: typeof cardSet | typeof named): SQL =>
+  sql`regexp_replace(lower(${set.name}), '[ &'',./:-]', '', 'g')`;
+
 // True of a `set` (the set table, or `named`) that `value` names by its code or its
 // whole name, whatever its capitals, by its name squashed, or by one of Scryfall's set
-// nicknames (#167; set-nicknames.ts). A squashed name drops every mark and space
-// (Scryfall's s:duskmournhouseofhorror is dsk, Duskmourn: House of Horror; Nov 3, 2026).
+// nicknames (#167; set-nicknames.ts).
 function isNamed(set: typeof cardSet | typeof named, value: string): SQL {
+  const squashedValue = squashed(value);
   const byName = sql`${set.code} = lower(${value}) OR lower(${set.name}) = lower(${value})
-    OR regexp_replace(lower(${set.name}), '[^a-z0-9]', '', 'g') = ${squashed(value)}`;
+    OR ${squashedName(set)} = ${squashedValue}`;
   const nicknamed = setNicknameOf(value);
   return nicknamed === undefined
     ? sql`(${byName})`

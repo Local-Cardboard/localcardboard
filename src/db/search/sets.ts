@@ -19,8 +19,8 @@ export const setWords: WordGroup = {
 };
 
 // `s:m11` finds the printings in that set, whatever its capitals. It takes the set's
-// whole name too, as `b:` and `g:` do (Scryfall's s:zendikar finds zen's printings, and
-// s:zendi nothing). A set code no printing has finds nothing, with no warning, as on
+// whole name, its name squashed and Scryfall's nicknames too, as `b:` and `g:` do
+// (set-lookup.ts; Scryfall's s:zendikar finds zen's printings, and s:zendi nothing). A set code no printing has finds nothing, with no warning, as on
 // Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026).
 export function setCodeCondition(term: Term): SQL {
   const byName = setsOf(term, sql`${member.code} = ${named.code}`);

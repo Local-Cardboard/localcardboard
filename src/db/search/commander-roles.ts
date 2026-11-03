@@ -32,14 +32,14 @@ const rulesTextMatches = (pattern: string): SQL =>
 // Legal in the format, or not banned there. A format missing from the card data counts
 // as neither legal nor banned, never null, so a negated word still finds the card.
 const legalIn = (format: string): SQL => sql`COALESCE(${legalityIn(format, LEGAL)}, false)`;
-const notBannedIn = (format: string): SQL =>
-  sql`NOT COALESCE(${legalityIn(format, BANNED)}, false)`;
+const notMarkedIn = (format: string, statuses: string[]): SQL =>
+  sql`NOT COALESCE(${legalityIn(format, statuses)}, false)`;
+const notBannedIn = (format: string): SQL => notMarkedIn(format, BANNED);
 // Banned as commander in the format, which the card data gives as restricted there
 // (Duel Commander's published list; Wizards' list for Competitive Brawl): Scryfall's
 // restricted:duel and restricted:competitivebrawl give exactly those lists' paper
 // cards (Nov 3, 2026).
-const notBannedAsCommanderIn = (format: string): SQL =>
-  sql`NOT COALESCE(${legalityIn(format, RESTRICTED)}, false)`;
+const notBannedAsCommanderIn = (format: string): SQL => notMarkedIn(format, RESTRICTED);
 
 const notMeldResult = sql`${cardPrinting.meldRole} IS DISTINCT FROM 'meld_result'`;
 const legendary = front(LEGENDARY);

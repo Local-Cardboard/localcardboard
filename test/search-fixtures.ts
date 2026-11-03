@@ -66,10 +66,11 @@ export const textLines: string[] = jsonLines("test/fixtures/search/text.jsonl");
 //   Demon's proe printing, released Jul 30, 2010, while its set was released Apr 23.
 export const setsLines: string[] = jsonLines("test/fixtures/search/sets.jsonl");
 
-// 14 sets from Scryfall's set list as our import stored it (Oct 30, 2026): the 11 of
-// setsLines' printings, sos (psos' parent), and two with no printing here: pzen, the
-// Zendikar block's promos, and aecl, ecl's art series. Release dates differ from set
-// to set; ecl and its children share one.
+// 16 sets from Scryfall's set list as our import stored it (Oct 30, 2026): the 11 of
+// setsLines' printings, sos (psos' parent), and four with no printing here: pzen, the
+// Zendikar block's promos, aecl, ecl's art series, and (Nov 3) purl and ulst, whose
+// names hold a slash and brackets for squashed set names (#167). Release dates differ
+// from set to set; ecl and its children share one.
 export const setListLines: string[] = jsonLines("test/fixtures/search/set-list.jsonl");
 
 // 24 more real printings for the words on who drew a printing and how it looks (#41,
