@@ -41,7 +41,7 @@ try {
     await readFile(new URL("./side-by-side.txt", import.meta.url), "utf8"),
   );
   const only = values.only?.split(",").map((label) => label.trim());
-  const unknown = only?.filter((label) => !listed.some((search) => search.label === label));
+  const unknown = only?.filter((label) => !listed.some((entry) => entry.label === label));
   if (unknown?.length) throw new Error(`--only names ${unknown.join(", ")}, not on the list`);
   const searches = only ? listed.filter(({ label }) => only.includes(label)) : listed;
 

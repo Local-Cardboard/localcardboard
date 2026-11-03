@@ -62,7 +62,8 @@ export interface Sides {
 // area holding no shop), and counts the way the line's options make Scryfall count.
 function ourSearchText({ query, unique, includeExtras }: ListedSearch): string {
   const extras = includeExtras ? " include:extras" : "";
-  return `${query} include:unstocked${extras}${unique ? ` unique:${unique}` : ""}`;
+  const uniqueWord = unique ? ` unique:${unique}` : "";
+  return `${query} include:unstocked${extras}${uniqueWord}`;
 }
 
 // Runs each search on both sides and prints one line for it as it goes: label, search,
@@ -77,7 +78,15 @@ export async function runSideBySide(
   const width = Math.max("search".length, ...searches.map((listed) => shown(listed).length));
   const labelWidth = Math.max("label".length, ...searches.map(({ label }) => label.length));
   const row = (label: string, search: string, ours: string, theirs: string, difference: string) =>
-    `${label.padEnd(labelWidth)}  ${search.padEnd(width)}  ${ours.padStart(8)}  ${theirs.padStart(8)}  ${difference.padStart(10)}`.trimEnd();
+    [
+      label.padEnd(labelWidth),
+      search.padEnd(width),
+      ours.padStart(8),
+      theirs.padStart(8),
+      difference.padStart(10),
+    ]
+      .join("  ")
+      .trimEnd();
 
   print(`Run on ${localTime(ranAt)}`);
   print(row("label", "search", "ours", "Scryfall", "difference"));

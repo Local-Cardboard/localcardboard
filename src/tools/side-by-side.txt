@@ -84,3 +84,6 @@ e14 f:oldschool
 e15 banned:edh
 e16 year<=1994
 e17 date>=blb date<dsk
+e18 t:pest year<=2021
+e19 t:pest date=stx
+e20 !"Voldaren Bloodcaster" ft:/doves/

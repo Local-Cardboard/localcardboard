@@ -67,7 +67,7 @@ function madeUpScryfall(answers: Record<string, () => Response>) {
   return { scryfall, sent };
 }
 
-const list = (total: number) => () => json({ object: "list", total_cards: total, data: [] });
+const cardList = (total: number) => () => json({ object: "list", total_cards: total, data: [] });
 
 describe("runSideBySide", () => {
   it("prints each search with our count, Scryfall's and the difference, counted like for like", async () => {
@@ -84,9 +84,9 @@ describe("runSideBySide", () => {
     const asked: string[] = [];
     const ours = async (text: string) => (asked.push(text), found(ourCounts[text]!));
     const { scryfall, sent } = madeUpScryfall({
-      "(id<=bg t:pest) game:paper": list(8),
-      "(otag:death-trigger) game:paper": list(1611),
-      "(t:pest) game:paper": list(15),
+      "(id<=bg t:pest) game:paper": cardList(8),
+      "(otag:death-trigger) game:paper": cardList(1611),
+      "(t:pest) game:paper": cardList(15),
     });
     const printed: string[] = [];
 
@@ -112,7 +112,7 @@ describe("runSideBySide", () => {
   });
 
   it("leaves Scryfall's search alone when it names game: itself", async () => {
-    const { scryfall, sent } = madeUpScryfall({ "t:pest game:arena": list(3) });
+    const { scryfall, sent } = madeUpScryfall({ "t:pest game:arena": cardList(3) });
 
     await runSideBySide(
       readSearchList("q01 t:pest game:arena"),
