@@ -36,7 +36,7 @@ import { languageWords } from "./languages";
 import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
 import { manaCondition } from "./mana";
-import { nameCondition } from "./names";
+import { nameCondition, suggestedName } from "./names";
 import { newPrintingWords } from "./new-printings";
 import { pictureWords } from "./picture";
 import { priceWords } from "./prices";
@@ -146,6 +146,8 @@ export type SearchResult =
       page: number;
       pageSize: number;
       warnings: SearchWarning[];
+      // A name to suggest when a name search finds no card at all (names.ts, #49).
+      didYouMean?: string;
     }
   | { ok: false; refusal: Refusal; message: string; warnings: SearchWarning[] };
 
@@ -228,10 +230,29 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
       page,
       pageSize,
     });
-    return { ok: true, ...found, page, pageSize, warnings };
+    const didYouMean = foundNothing(found)
+      ? await suggestionIfInTime(db, filter, extras)
+      : undefined;
+    return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
     return refuse("timed-out", "This search took too long. Narrow your search and try again.");
+  }
+}
+
+// Whether the search matched no card at all: not one left out because no counted shop
+// has it, which is no typo.
+function foundNothing({ total, leftOut }: { total: number; leftOut: number }): boolean {
+  return total === 0 && leftOut === 0;
+}
+
+// "Did you mean" (#49): none, rather than a refusal, when the lookup takes too long.
+async function suggestionIfInTime(db: Db, filter: Part, shown: SQL): Promise<string | undefined> {
+  try {
+    return await suggestedName(db, filter, shown);
+  } catch (error) {
+    if (!isStatementTimeout(error)) throw error;
+    return undefined;
   }
 }
 
