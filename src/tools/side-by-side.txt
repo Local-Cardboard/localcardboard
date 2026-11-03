@@ -134,3 +134,23 @@ g12 in:lea
 g13 is:reprint
 g14 t:pest unique:art game:paper
 g15 --unique prints t:creature
+
+# #156 (15i): the rule nicknames, one search each: the commander roles, the card shapes
+# and the printing nicknames (src/db/search/commander-roles.ts, card-shapes.ts and
+# printing-nicknames.ts), and is:fwb, which ours ignores. Each was measured in
+# docs/research/scryfall-search.md §2 ("Commander roles", "Card shapes", "Printing
+# nicknames"), and is reused from there.
+i01 is:commander
+i02 is:brawler
+i03 is:duelcommander
+i04 is:oathbreaker
+i05 is:partner
+i06 is:frenchvanilla
+i07 is:modal
+i08 is:etb
+i09 is:companion
+i10 is:scryfallpreview
+i11 is:ff
+i12 is:fbb
+i13 is:fwb
+i14 is:extra

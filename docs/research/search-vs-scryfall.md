@@ -288,3 +288,44 @@ Each search found the same number of cards on both sides, as without its `prefer
 - **The printing shown (g16–g18, g22).** Without a `prefer:`, a card is shown by our default pick, not Scryfall's (decision 69), so ten printings differ in g16–g18, as #140–#142 found; these orders go by the card, so the names don't move. g22's `prefer:oldest` picks Blech and Blex by their release date, and of each card's printings released that day ours takes the default one (sos 176, stx 148) where Scryfall takes another (sos 298, stx 322), as §2 ("prefer:oldest, newest and best") says we don't follow.
 - **g20: a day's collector numbers (#164, new).** The first five are released the same day, 2026-10-19, four of them in The List (plst). Scryfall orders them by every digit of the collector number as one number (J22-493 as 22493, before TDC-217), as its `order:set` does; ours by the first run of digits (J22-493 as 22, after ECL-161). On The List's 483 printings of that day (`s:plst date=2026-10-19 unique:prints order:released direction:asc`), none of Scryfall's first 175 is in the same place on ours, and all 175 are with our `order:set` key. Not fixed here.
 - **g21 and g23** sort and pick by price: Scryfall's prices and MTGJSON's put the eight Pests in the same order and pick the same dearest printings.
+
+### #156 (15i): the rule nicknames, i01–i14, Nov 2, 2026
+
+Run at 22:42 Chicago time, on the same files as #148's block (Default Cards `default-cards-20261102220652`, Oracle Tags `oracle-tags-20261102220044`, Art Tags `art-tags-20261102220117`, MTGJSON prices `5.3.0+20261102`). User-Agent `LocalCardboard/0.3.1`. One search for each rule nickname: the commander roles (`src/db/search/commander-roles.ts`, #130), the card shapes (`card-shapes.ts`, #131) and the printing nicknames (`printing-nicknames.ts`, #132), 13 words, and `is:fwb`, which ours ignores, so 14 (the ticket said 15). No earlier block lists one. Each is a search `docs/research/scryfall-search.md` §2 measured earlier on Nov 2, on these same files ("Commander roles", "Card shapes", "Printing nicknames"), and each count is the one §2 gives, on both sides, so the reasons below are §2's, checked again today where a count differs.
+
+| # | Group | Search | Ours | Scryfall | Difference |
+|---|---|---|---|---|---|
+| i01 | Commander roles | `is:commander` | 3,809 | 3,809 | 0 |
+| i02 | Commander roles | `is:brawler` | 2,315 | 2,306 | +9: Scryfall's list of cards that can't be the commander in Brawl |
+| i03 | Commander roles | `is:duelcommander` | 3,465 | 3,439 | +26: Duel Commander's list of cards banned as commander (27), less The Eternity Elevator |
+| i04 | Commander roles | `is:oathbreaker` | 295 | 295 | 0 |
+| i05 | Commander roles | `is:partner` | 228 | 228 | 0 |
+| i06 | Card shapes | `is:frenchvanilla` | 1,090 | 1,089 | +1: Scavenger Regent |
+| i07 | Card shapes | `is:modal` | 820 | 820 | 0 |
+| i08 | Card shapes | `is:etb` | 7,780 | 7,780 | 0 |
+| i09 | Card shapes | `is:companion` | 10 | 10 | 0 |
+| i10 | Printing nicknames | `is:scryfallpreview` | 4 | 6 | −2: a preview list the card data doesn't carry |
+| i11 | Printing nicknames | `is:ff` | 741 | 741 | 0 |
+| i12 | Printing nicknames | `is:fbb` | 532 | 534 | −2: content warnings (decision 49) |
+| i13 | Printing nicknames | `is:fwb` | refused, ignoring `is:fwb` | 295 | no data: printings in other languages (decision 56) |
+| i14 | Printing nicknames | `is:extra` | 6,022 | 6,030 | −8: content warnings (7, decision 49) and Sticker sheet, our bug #158 |
+
+Seven of the 14 match, and `is:fwb` has no data behind it here. Of the six that differ, only i14's Sticker sheet is a bug in our search (#158, already filed); the rest are lists Scryfall's card data doesn't carry, one card each way against a rule, and content warnings. No new issue.
+
+**i02, nine cards more: Brawl's list (§2, "Commander roles").** Scryfall leaves out nine cards legal in Brawl that no field in its card data marks, as if from a list of cards that can't be the commander there: Ragavan, Nimble Pilferer; Light-Paws, Emperor's Voice; Old Stickfingers; Rusko, Clockmaker; Spider-Man 2099; Yuriko, the Tiger's Shadow; Ajani, Nacatl Pariah; Tamiyo, Inquisitive Student; and Wrenn and Six. Today `f:brawl` finds all nine on Scryfall and `is:brawler` none of them; ours without the nine gives Scryfall's 2,306.
+
+**i03, 26 cards more: Duel Commander's list (§2, "Commander roles").** Scryfall leaves out the 27 cards on Duel Commander's list of those banned as commander (Derevi, Empyrial Tactician; Edgar Markov; Geist of Saint Traft; …), which no field marks, and finds The Eternity Elevator, a Spacecraft with no power or toughness, which our rule leaves out as `is:commander` and `is:brawler` do on both sides (`is:duelcommander !"The Eternity Elevator"`: 1 there, 0 here). 3,439 − 1 + 27 = 3,465. The 27 weren't named again today.
+
+**i06, one card more: Scavenger Regent (§2, "Card shapes").** Its reversible printing has two creature sides, "Flying" and "Ward—Discard a card.", and no Adventure spell, where Scryfall reads the card's Adventure. `is:frenchvanilla -!"Scavenger Regent"` gives 1,089 here, and Scryfall's `is:frenchvanilla !"Scavenger Regent"` nothing.
+
+**i10, two cards fewer: Scryfall's own preview list (§2, "Printing nicknames").** Both sides find Archmage's Charm, Kraul Stinger, Snarespinner and Whirlwind Denial, whose card data names Scryfall as the preview source with a Scryfall card page as the link. Scryfall also finds Dig Through Time and Goblin Cratermaker, whose printings have no preview in the card data at all, so its search reads a list we can't.
+
+**i12 and i14: content warnings (decision 49).** Our search never shows a printing with a content warning, and on Scryfall `is:fbb` and `is:extra` show them: `is:fbb is:contentwarning` gives Crusade and Pradesh Gypsies, and `is:fbb -is:contentwarning` our 532. `is:extra -is:contentwarning` gives 6,023 there, so the seven cards (Cleanse, Crusade, Imprison, Invoke Prejudice, Jihad, Pradesh Gypsies and Stone-Throwing Devils) are seven of i14's eight.
+
+**i14's eighth: Secret Lair's Sticker sheet (#158).** Scryfall's `is:extra !"Sticker sheet"` finds it, ours doesn't, and `is:extra -is:contentwarning -!"Sticker sheet"` gives 6,022 there to our 6,022 with `-!"Sticker sheet"`. It's the card #149–#154 found, which our extras rule doesn't count as an extra; §2 put this one card down to "a card `is:funny` misses", and it is that card: Scryfall's `is:extra is:funny -!"Sticker sheet"` gives our 938. Not fixed here.
+
+**i13: `is:fwb`.** It finds Revised's printings in German, French and Italian (295 cards; `is:fwb -s:3ed` finds nothing on Scryfall today), and Scryfall's English card file, which we load, holds only Revised's English ones. So ours ignores it with a warning and, with nothing else in the search, refuses it (decision 56).
+
+**What the matches test.** i01 reads the front face's type line, rules text that says it can be your commander, and Commander's banned list; i04 a planeswalker in front, legal in Oathbreaker; i05 the pairing keywords, Backgrounds and Time Lord Doctors; i07 a line of modes on any face; i08 "enters" anywhere in the rules text, reminder text too; i09 the Companion keyword; i11 a promo type naming a Final Fantasy game; i12 the five foreign black-bordered sets.
+
+**Against §2's counts.** Every count above is §2's, taken earlier on Nov 2 on the same files with `game:paper`, so nothing moved since.
