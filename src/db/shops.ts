@@ -127,14 +127,15 @@ export async function shopSchedule(db: Db, slug: string): Promise<Schedule | und
   return fromStoredSchedule({ timeZone: found.timeZone, hours: found.hours, weeklyEvents });
 }
 
-export interface LoadSummary {
+// A type, not an interface, so it can be an import run's counts.
+export type LoadSummary = {
   added: string[];
   updated: string[];
   unchanged: number;
   // In the database but not in the file. Never deleted; hide them with listed: false.
   notInFile: string[];
   eventsWritten: number;
-}
+};
 
 // Writes the shop file to the database in one transaction. Shops are matched by slug;
 // only shops whose details or weekly events changed are written.

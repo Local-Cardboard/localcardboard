@@ -1,23 +1,32 @@
-import { asc, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { shop, shopWeeklyEvent } from "@/db/schema";
+import { importRun, shop, shopWeeklyEvent } from "@/db/schema";
 import { loadShops, shopSchedule } from "@/db/shops";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
+import { importShopFile, SHOP_FILE_SOURCE } from "@/lib/shop-import";
 import { openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { readShopFile, testShop } from "./fixtures";
 
 let database: TestDatabase;
+// Where the import run's tests write their shop files.
+let folder: string;
 
 beforeAll(async () => {
   database = await openTestDatabase();
+  folder = await mkdtemp(join(tmpdir(), "shop-import-"));
 });
 
 beforeEach(async () => {
   await resetShops(database);
+  await database.rows(sql`DELETE FROM import_run WHERE source = ${SHOP_FILE_SOURCE}`);
 });
 
 afterAll(async () => {
   await database.close();
+  await rm(folder, { recursive: true, force: true });
 });
 
 const withEvents: ShopEntry = testShop("game-night", {
@@ -154,11 +163,6 @@ describe("loadShops", () => {
     expect(await shops()).toEqual([]);
   });
 
-  it("writes nothing for an invalid file, because validation comes first", async () => {
-    expect(() => parseShopFile([{ ...testShop("bad"), state: "Oklahoma" }])).toThrow(/state/);
-    expect(await shops()).toEqual([]);
-  });
-
   it("stores the location as a PostGIS geography point", async () => {
     await loadShops(database.db, [testShop("plain")]);
     const rows = await database.rows<{ type: string; srid: number; lat: number; lng: number }>(sql`
@@ -168,6 +172,76 @@ describe("loadShops", () => {
     `);
     expect(rows.map((row) => ({ ...row, srid: Number(row.srid) }))).toEqual([
       { type: "POINT", srid: 4326, lat: 36.154, lng: -95.9928 },
+    ]);
+  });
+});
+
+describe("importShopFile", () => {
+  async function shopFile(name: string, entries: unknown): Promise<string> {
+    const path = join(folder, name);
+    await writeFile(path, JSON.stringify(entries));
+    return path;
+  }
+
+  const runs = () =>
+    database.db
+      .select()
+      .from(importRun)
+      .where(eq(importRun.source, SHOP_FILE_SOURCE))
+      .orderBy(asc(importRun.id));
+  const peakMemoryMb = expect.any(Number);
+
+  it("loads the shop file through the import run and logs one succeeded row with its counts", async () => {
+    const path = await shopFile("shops.json", [testShop("plain"), withEvents]);
+
+    const counts = {
+      shops: 2,
+      added: ["plain", "game-night"],
+      updated: [],
+      unchanged: 0,
+      notInFile: [],
+      eventsWritten: 2,
+      peakMemoryMb,
+    };
+    expect(await importShopFile(database.db, path)).toEqual({
+      status: "succeeded",
+      fileUri: path,
+      counts,
+    });
+    expect((await shops()).map((row) => row.slug)).toEqual(["game-night", "plain"]);
+    expect(await runs()).toMatchObject([
+      { status: "succeeded", fileUri: path, fileUpdatedAt: null, counts, error: null },
+    ]);
+  });
+
+  it("always loads the file, having no file date, and logs each run", async () => {
+    const path = await shopFile("shops.json", [testShop("plain")]);
+    await importShopFile(database.db, path);
+
+    expect(await importShopFile(database.db, path)).toMatchObject({
+      status: "succeeded",
+      counts: { added: [], unchanged: 1 },
+    });
+    expect(await runs()).toMatchObject([{ status: "succeeded" }, { status: "succeeded" }]);
+  });
+
+  it("logs a failed row and changes nothing when the file fails its check", async () => {
+    await importShopFile(database.db, await shopFile("shops.json", [testShop("plain")]));
+    const before = { shops: await shops(), events: await events() };
+
+    // The first shop's change is valid, but the second shop fails the check.
+    const bad = await shopFile("bad.json", [
+      testShop("plain", { phone: "(918) 555-0199" }),
+      { ...testShop("bad"), state: "Oklahoma" },
+    ]);
+    const outcome = await importShopFile(database.db, bad);
+
+    const error = expect.stringMatching(/^the shop file is invalid:\nshop 2 \(bad\): state/);
+    expect(outcome).toEqual({ status: "failed", fileUri: bad, error, counts: { peakMemoryMb } });
+    expect({ shops: await shops(), events: await events() }).toEqual(before);
+    expect(await runs()).toMatchObject([
+      { status: "succeeded" },
+      { status: "failed", fileUri: bad, counts: { peakMemoryMb }, error },
     ]);
   });
 });
