@@ -183,6 +183,24 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - `!` before a word or quoted phrase finds that exact name, still case-insensitive [syn-exact]. It matches a face's name too. Measured: `!"Lightning Bolt"` returned 2 cards, Lightning Bolt and *Emeritus of Conflict // Lightning Bolt*, a Secrets of Strixhaven card (2026) whose "prepared spell" half is called Lightning Bolt (q19).
 - Case: exact names and regexes are case-insensitive [syn-exact], [rx-flavor]. The guide says nothing about other words.
 
+**Did you mean** (#180; measured Nov 3, 2026, 22:28 Chicago time, on scryfall.com's search page, not the API, which has no suggestion: five `curl` requests to `https://scryfall.com/search?as=grid&extras=true&lang=any&order=name&q=…&unique=cards`, at least 1.2 seconds apart, with our User-Agent and `Accept: text/html`. A bare `?q=` answers HTTP 303 to that form; a search matching nothing answers HTTP 404 with the page. Each page's `search-info` paragraph is quoted below, `&amp;` written `&`):
+
+| Search | Scryfall's page | Ours (`npm run search`, full card database) |
+|---|---|---|
+| `lightening bolt t:instant` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant` |
+| `lightening t:instant bolt` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant` |
+| `insectile aberation` | `Did you mean: <a href="/search?as=grid&order=name&q=insectile+aberration">insectile aberration</a>` | Insectile Aberration, `insectile aberration` |
+| `Lightening Bolt t:instant` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant` |
+| `"lightening bolt"` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt">lightning bolt</a>` | Lightning Bolt, `lightning bolt` |
+
+- The link runs the search with the typed name words replaced and the rest kept: `t:instant` stays.
+- Name words split by other words are gathered into one name, written where the first name word was (`lightening t:instant bolt` gives `lightning bolt t:instant`). Not measured: whether Scryfall writes the name there or at the front of the search, as both agree when the first word is a name word; we write it where the first name word was.
+- A two-faced card's suggestion is the face's name alone (Insectile Aberration, the back of Delver of Secrets).
+- The name is written in small letters, in the link and its text, whatever capitals were typed.
+- A quoted name comes back as plain words, without its quotes.
+- Not measured: a suggested name that plain words would read as something else, such as Circle of Protection: Red (`protection:` would be a search word). We put it in quotes, so the link still finds the name.
+- What we do: `search()` returns `didYouMean` as `{ name, search }`, the name as the card spells it and the corrected search as Scryfall's link writes it (`didYouMean` in `src/db/search/names.ts`). The search area sits beside the text, so the corrected search never carries it (decision 74). The search command prints both: `Did you mean Lightning Bolt? Search: lightning bolt t:instant`.
+
 **Regular expressions** ([guide][syn-regex], [regex page][rx]).
 
 - `/…/` works with `t:`/`type:`, `o:`/`oracle:`, `ft:`/`flavor:` and `name:`. Measured: other words reject it, e.g. `a:/^john avon$/` gave "Unknown regular expression keyword “a”" (q18). `fo:` is not listed, but takes patterns too: `fo:/modular/` returned 25 cards (Oct 30, 2026). `is:`, `not:` and `has:` reject one too: `t:pest is:/spell/` gives the 8 Pests and "Unknown regular expression keyword “is”" (“not” and “has” for `not:/spell/` and `has:/watermark/`; Oct 30, 2026). **What we do (#40 review):** every word but these five ignores a pattern with the warning `<word>: takes no pattern`, built or not (`is:`, `not:` and `has:` all say `is:`).

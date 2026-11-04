@@ -39,7 +39,7 @@ import { languageWords } from "./languages";
 import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
 import { manaCondition } from "./mana";
-import { nameCondition, suggestedName } from "./names";
+import { didYouMean as suggestion, nameCondition, type DidYouMean } from "./names";
 import { newPrintingWords } from "./new-printings";
 import { pictureWords } from "./picture";
 import { priceWords } from "./prices";
@@ -137,6 +137,8 @@ export function isKeptWarning({ kind }: SearchWarning): boolean {
   return KEPT_TERM_WARNINGS.some((kept) => kept === kind);
 }
 
+export type { DidYouMean };
+
 export type Refusal = "too-long" | "empty" | "all-ignored" | "option-in-brackets" | "timed-out";
 
 export type SearchResult =
@@ -152,8 +154,9 @@ export type SearchResult =
       page: number;
       pageSize: number;
       warnings: SearchWarning[];
-      // A name to suggest when a name search finds no card at all (names.ts, #49).
-      didYouMean?: string;
+      // A name to suggest when a name search finds no card at all, and the corrected
+      // search its link runs (names.ts, #49, #180).
+      didYouMean?: DidYouMean;
     }
   | { ok: false; refusal: Refusal; message: string; warnings: SearchWarning[] };
 
@@ -228,7 +231,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
       pageSize,
     });
     const didYouMean = foundNothing(found)
-      ? await suggestionIfInTime(db, filter, extras)
+      ? await suggestionIfInTime(db, filter, extras, text)
       : undefined;
     return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
   } catch (error) {
@@ -244,9 +247,14 @@ function foundNothing({ total, leftOut }: { total: number; leftOut: number }): b
 }
 
 // "Did you mean" (#49): none, rather than a refusal, when the lookup takes too long.
-async function suggestionIfInTime(db: Db, filter: Part, shown: SQL): Promise<string | undefined> {
+async function suggestionIfInTime(
+  db: Db,
+  filter: Part,
+  shown: SQL,
+  text: string,
+): Promise<DidYouMean | undefined> {
   try {
-    return await suggestedName(db, filter, shown);
+    return await suggestion(db, filter, shown, text);
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
     return undefined;

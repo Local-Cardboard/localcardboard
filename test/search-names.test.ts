@@ -4,6 +4,7 @@ import { search, type SearchRequest } from "@/db/search/engine";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { placeAfter } from "./search-data";
 import {
+  criteriaLines,
   editedLine,
   extrasLines,
   loadPrintings,
@@ -11,6 +12,7 @@ import {
   printingId,
   searchLine,
   searchLines,
+  tulsaArea,
 } from "./search-fixtures";
 import { researchNoteIsWords, researchNoteWords } from "./search-words";
 
@@ -148,13 +150,13 @@ describe("searching names", () => {
 describe("did you mean", () => {
   const suggestion = async (text: string) => {
     const result = await search(database.db, { text });
-    return result.ok ? result.didYouMean : `refused (${result.refusal})`;
+    return result.ok ? result.didYouMean?.name : `refused (${result.refusal})`;
   };
 
   it("suggests the closest card name when a name search finds nothing, and searches as before", async () => {
     const result = await search(database.db, { text: "lightening bolt" });
     expect(result).toMatchObject({ ok: true, total: 0, leftOut: 0, cards: [] });
-    expect(result.ok && result.didYouMean).toBe("Lightning Bolt");
+    expect(result.ok && result.didYouMean?.name).toBe("Lightning Bolt");
     expect(await suggestion("bolt lightening")).toBe("Lightning Bolt");
   });
 
@@ -217,6 +219,74 @@ describe("did you mean", () => {
     await loadPrintings(database, [scheme!]);
     expect(await suggestion("all in god time")).toBeUndefined();
     expect(await suggestion("all in god time include:extras")).toBe("All in Good Time");
+  });
+
+  // The corrected search M5's link runs, as Scryfall's link writes it (#180; measured
+  // on scryfall.com Nov 3, 2026, research note §"Did you mean"): the typed name words
+  // replaced by the name in small letters, the rest of the search kept as typed.
+  describe("the corrected search", () => {
+    const corrected = async (text: string, options: Omit<SearchRequest, "text"> = {}) => {
+      const result = await search(database.db, { text, ...options });
+      if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+      return result.didYouMean;
+    };
+
+    it("replaces the name words and keeps the rest", async () => {
+      expect(await corrected("lightening bolt t:instant")).toEqual({
+        name: "Lightning Bolt",
+        search: "lightning bolt t:instant",
+      });
+      expect((await corrected("(lightening bolt) -t:creature"))?.search).toBe(
+        "(lightning bolt) -t:creature",
+      );
+    });
+
+    it("gathers name words split by other words where the first one was", async () => {
+      expect((await corrected("lightening t:instant bolt"))?.search).toBe(
+        "lightning bolt t:instant",
+      );
+    });
+
+    it("writes the name in small letters, whatever the capitals typed", async () => {
+      expect(await corrected("Lightening Bolt t:instant")).toEqual({
+        name: "Lightning Bolt",
+        search: "lightning bolt t:instant",
+      });
+    });
+
+    it("writes a quoted name as plain words", async () => {
+      expect((await corrected('"lightening bolt"'))?.search).toBe("lightning bolt");
+    });
+
+    it("writes one face's name for a two-faced card", async () => {
+      const delver = criteriaLines.find((line) =>
+        (JSON.parse(line) as { name: string }).name.startsWith("Delver of Secrets"),
+      );
+      await loadPrintings(database, [delver!]);
+      expect(await corrected("insectile aberation")).toEqual({
+        name: "Insectile Aberration",
+        search: "insectile aberration",
+      });
+    });
+
+    // Not measured on Scryfall: written as plain words, `protection:` would read as a
+    // search word, so the link would run another search.
+    it("quotes a name that plain words would read as something else", async () => {
+      const circle = editedLine(searchLine("Shock"), 7, {
+        name: "Circle of Protection: Red",
+        oracle_id: "5c7f4b2e-0d3a-4d8e-9a51-1f2b3c4d5e6f",
+      });
+      await loadPrintings(database, [circle]);
+      expect((await corrected('"circle of protecton: red"'))?.search).toBe(
+        '"circle of protection: red"',
+      );
+    });
+
+    it("never carries the search area (decision 74)", async () => {
+      expect((await corrected("lightening bolt", { area: tulsaArea }))?.search).toBe(
+        "lightning bolt",
+      );
+    });
   });
 });
 

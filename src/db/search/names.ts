@@ -3,7 +3,7 @@ import { foldName, unaccentedLower } from "@/db/fold";
 import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
-import type { Part, Term } from "@/lib/search/reader";
+import { readAnyLength, type Part, type Term } from "@/lib/search/reader";
 import { searchable } from "./card-printings";
 
 // Name words, as Scryfall matches them (research note §2). A plain word or a quoted
@@ -54,15 +54,34 @@ const LOOKUP_WORD_SIMILARITY = 0.3;
 // that has taken up to its own 5 seconds, so it gets one second of its own.
 const SUGGESTION_TIME_LIMIT_MS = 1_000;
 
+// A "did you mean": the name to suggest, and the corrected search its link runs.
+export interface DidYouMean {
+  name: string;
+  // The search text with the typed name words replaced and the rest kept as typed. It
+  // never carries the search area, which sits beside the text (decision 74).
+  search: string;
+}
+
 // The name or face name most like the search's typed name words, among the printings
-// `shown` allows, for a search that found no card at all; undefined without name words,
-// when no name comes close enough, or when the words alone match a printing `shown`
-// allows, as then the rest of the search found nothing, which no spelling fixes. A
-// card's faces are each a name, so `emeritus of conflct` gets Emeritus of Conflict.
-// Stopped past SUGGESTION_TIME_LIMIT_MS.
-export async function suggestedName(db: Db, search: Part, shown: SQL): Promise<string | undefined> {
+// `shown` allows, for a search that found no card at all, and `text`, the search
+// `search` was read from, corrected to it. Undefined without name words, when no name
+// comes close enough, or when the words alone match a printing `shown` allows, as then
+// the rest of the search found nothing, which no spelling fixes. A card's faces are
+// each a name, so `emeritus of conflct` gets Emeritus of Conflict. Stopped past
+// SUGGESTION_TIME_LIMIT_MS.
+export async function didYouMean(
+  db: Db,
+  search: Part,
+  shown: SQL,
+  text: string,
+): Promise<DidYouMean | undefined> {
   const words = typedNameWords(search);
   if (words.length === 0) return undefined;
+  const name = await suggestedName(db, words, shown);
+  return name === undefined ? undefined : { name, search: correctedSearch(text, words, name) };
+}
+
+async function suggestedName(db: Db, words: Term[], shown: SQL): Promise<string | undefined> {
   const typedWords = words.map((word) => word.value).join(" ");
   const typed = sql`${typedWords}::text`;
   const spaced = unaccentedLower(typed);
@@ -95,4 +114,44 @@ export async function suggestedName(db: Db, search: Part, shown: SQL): Promise<s
     );
     return best?.name;
   });
+}
+
+// The search with its typed name words replaced by `name`, as Scryfall's link writes it
+// (research note §2, "Did you mean"; measured Nov 3, 2026): the name where the first
+// name word was, and the other name words gone, so `lightening t:instant bolt` gives
+// `lightning bolt t:instant`. Everything else stays as typed.
+function correctedSearch(text: string, words: Term[], name: string): string {
+  const [first, ...others] = words.map((word) => word.span).sort((a, b) => a.start - b.start);
+  let corrected = text;
+  // From the end, so each span still points at its own stretch. A word goes with the
+  // spaces before it, or after it when none come before (just after a bracket).
+  for (const { start, end } of others.reverse()) {
+    const before = /\s*$/.exec(corrected.slice(0, start))![0].length;
+    const after = before > 0 ? 0 : /^\s*/.exec(corrected.slice(end))![0].length;
+    corrected = corrected.slice(0, start - before) + corrected.slice(end + after);
+  }
+  return corrected.slice(0, first!.start) + nameWords(name) + corrected.slice(first!.end);
+}
+
+// `name` as Scryfall's link spells it: in small letters, and as plain words even when
+// typed in quotes. In quotes when plain words would read as something else, such as
+// `protection:` in Circle of Protection: Red as a search word (not measured on
+// Scryfall).
+function nameWords(name: string): string {
+  const lower = name.toLowerCase();
+  const { root, skipped } = readAnyLength(lower);
+  const parts =
+    root?.type === "group" && root.join === "and" && !root.negated ? root.parts : [root];
+  const words = parts.flatMap((part) =>
+    part?.type === "term" && part.word === "name" && part.typed === "" && part.form === "plain"
+      ? !part.exact && !part.negated
+        ? [part.value]
+        : []
+      : [],
+  );
+  const plain =
+    skipped.length === 0 &&
+    words.length === parts.length &&
+    words.join(" ") === lower.split(/\s+/).join(" ");
+  return plain ? lower : `"${lower}"`;
 }
