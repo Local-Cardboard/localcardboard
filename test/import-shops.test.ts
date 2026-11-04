@@ -1,10 +1,10 @@
 import { asc, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { shop, shopWeeklyEvent } from "@/db/schema";
-import { loadShops } from "@/db/shops";
+import { loadShops, shopSchedule } from "@/db/shops";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { openTestDatabase, resetShops, type TestDatabase } from "./db";
-import { testShop } from "./fixtures";
+import { readShopFile, testShop } from "./fixtures";
 
 let database: TestDatabase;
 
@@ -70,21 +70,46 @@ describe("loadShops", () => {
       location: { lat: 36.154, lng: -95.9928 },
       inventoryRoute: "none",
       listed: true,
-      hours: null,
       scheduleCheckedOn: null,
     });
-    expect(gameNight?.hours).toEqual(withEvents.hours);
     expect(gameNight?.scheduleCheckedOn).toBe("2026-10-28");
-    expect(await events()).toMatchObject([
-      {
-        shopId: gameNight?.id,
-        dayOfWeek: 4,
-        startsAt: "18:00:00",
-        format: "commander",
-        name: null,
-      },
-      { dayOfWeek: 5, startsAt: "19:00:00", name: "Friday Night Magic", feeCents: 500 },
-    ]);
+  });
+
+  it("reads a listed shop's schedule back by slug as the file gave it", async () => {
+    await loadShops(database.db, [testShop("plain"), withEvents]);
+    expect(await shopSchedule(database.db, "game-night")).toEqual({
+      timeZone: "America/Chicago",
+      hours: withEvents.hours,
+      weeklyEvents: [
+        { day: "thu", startsAt: "18:00", format: "commander" },
+        {
+          day: "fri",
+          startsAt: "19:00",
+          format: "standard",
+          name: "Friday Night Magic",
+          feeCents: 500,
+        },
+      ],
+    });
+    // No hours and no weekly events: unknown hours, none listed.
+    expect(await shopSchedule(database.db, "plain")).toEqual({ timeZone: "America/Chicago" });
+  });
+
+  it("reads each listed shop in data/shops.json back as the file gives it", async () => {
+    const entries = parseShopFile(readShopFile());
+    await loadShops(database.db, entries);
+    for (const { slug, listed, timeZone, hours, weeklyEvents } of entries) {
+      const expected = listed
+        ? { timeZone, ...(hours && { hours }), ...(weeklyEvents?.length && { weeklyEvents }) }
+        : undefined;
+      expect(await shopSchedule(database.db, slug), slug).toEqual(expected);
+    }
+  });
+
+  it("reads back no schedule for a hidden shop or a slug not loaded", async () => {
+    await loadShops(database.db, [{ ...withEvents, listed: false }]);
+    expect(await shopSchedule(database.db, "game-night")).toBeUndefined();
+    expect(await shopSchedule(database.db, "nowhere")).toBeUndefined();
   });
 
   it("changes nothing when the same file is loaded twice", async () => {
@@ -107,8 +132,8 @@ describe("loadShops", () => {
     const [, plain] = await shops();
     expect(plain).toMatchObject({ phone: "(918) 555-0199", listed: false });
     expect(plain!.updatedAt.getTime()).toBeGreaterThanOrEqual(plain!.createdAt.getTime());
-    expect(await events()).toMatchObject([
-      { dayOfWeek: 3, startsAt: "18:30:00", format: "pauper" },
+    expect((await shopSchedule(database.db, "game-night"))?.weeklyEvents).toEqual([
+      { day: "wed", startsAt: "18:30", format: "pauper" },
     ]);
   });
 
@@ -117,7 +142,7 @@ describe("loadShops", () => {
     const summary = await loadShops(database.db, [testShop("plain")]);
     expect(summary.notInFile).toEqual(["game-night"]);
     expect((await shops()).map((row) => row.slug)).toEqual(["game-night", "plain"]);
-    expect(await events()).toHaveLength(2);
+    expect((await shopSchedule(database.db, "game-night"))?.weeklyEvents).toHaveLength(2);
   });
 
   it("writes nothing when one shop fails", async () => {
