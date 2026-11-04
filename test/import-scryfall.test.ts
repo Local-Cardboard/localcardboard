@@ -759,6 +759,93 @@ describe("failures", () => {
   });
 });
 
+// Scryfall's January 2027 image change (research note §6): pictures are shown from the
+// WebP links, so a printing that loses one is an odd record (decision 39).
+describe("picture links", () => {
+  type Pictures = Record<string, string>;
+  const bolt = JSON.parse(line(ids.bolt)) as { image_uris: Pictures };
+  const without = (pictures: Pictures, key: string) =>
+    Object.fromEntries(Object.entries(pictures).filter(([name]) => name !== key));
+
+  it("skips a printing missing its grid link as an odd record", async () => {
+    const result = await load(
+      fakeScryfall({
+        lines: [
+          ...fixtureLines,
+          syntheticPrinting(1, { image_uris: without(bolt.image_uris, "grid") }),
+        ],
+      }),
+    );
+    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS);
+    expect(result.counts.oddRecords).toMatchObject([
+      { id: syntheticId(1), problem: /^image_uris\.grid: / },
+    ]);
+  });
+
+  it("checks each face's picture links on a two-faced printing", async () => {
+    const transform = JSON.parse(line(ids.transform)) as {
+      card_faces: [{ image_uris: Pictures }, { image_uris: Pictures }];
+    };
+    const [front, back] = transform.card_faces;
+    const result = await load(
+      fakeScryfall({
+        lines: [
+          ...fixtureLines,
+          JSON.stringify({
+            ...transform,
+            id: syntheticId(1),
+            collector_number: "s1",
+            card_faces: [front, { ...back, image_uris: without(back.image_uris, "display") }],
+          }),
+        ],
+      }),
+    );
+    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS);
+    expect(result.counts.oddRecords).toMatchObject([
+      { id: syntheticId(1), problem: /^card_faces\.1\.image_uris\.display: / },
+    ]);
+  });
+
+  it("loads a printing with no picture links, on the card or on its faces", async () => {
+    // Like the 162 art series cards with no pictures yet (research note §2.4).
+    const artSeries = fixtureLines.find((each) => each.includes('"layout":"art_series"'))!;
+    const parsed = JSON.parse(artSeries) as { card_faces: object[] };
+    const result = await load(
+      fakeScryfall({
+        lines: [
+          ...fixtureLines,
+          syntheticPrinting(1, { image_uris: undefined }),
+          JSON.stringify({
+            ...parsed,
+            id: syntheticId(2),
+            collector_number: "s2",
+            card_faces: parsed.card_faces.map((face) => ({ ...face, image_uris: undefined })),
+          }),
+        ],
+      }),
+    );
+    expect(result.counts.oddRecords).toEqual([]);
+    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS + 2);
+  });
+
+  it("fails, changing nothing, when more than 10 printings lose a picture link", async () => {
+    const fake = fakeScryfall();
+    await load(fake);
+    fake.state.lines = [
+      ...fixtureLines.slice(1),
+      ...Array.from({ length: 11 }, (_, i) =>
+        syntheticPrinting(i + 1, { image_uris: without(bolt.image_uris, "thumb") }),
+      ),
+    ];
+
+    expect(await run(fake, { force: true })).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/more than 10 odd records.*image_uris\.thumb: /),
+    });
+    expect(await missingCount(cardPrinting)).toBe(0);
+  });
+});
+
 describe("--check", () => {
   const check = (fake: ReturnType<typeof fakeScryfall>) =>
     checkScryfall(
