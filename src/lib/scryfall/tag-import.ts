@@ -1,11 +1,5 @@
-import {
-  BrakeError,
-  errorMessage,
-  logFailedRun,
-  logRun,
-  newestLoadedFileDate,
-} from "@/db/import-run";
-import { createStaging, dropStaging, toRows, type ImportDb } from "@/db/staging";
+import { runImport, type ImportSource, type RunOutcome } from "@/db/import-run";
+import { toRows, type ImportDb } from "@/db/staging";
 import {
   applyTags,
   keepSkippedTags,
@@ -15,7 +9,7 @@ import {
 } from "@/db/tags";
 import { fetchBulkListing } from "./api";
 import type { ScryfallClient } from "./client";
-import { TAG_KINDS, type TagKind } from "./shapes";
+import { TAG_KINDS, type BulkListing, type TagKind } from "./shapes";
 import { downloadTagFile, readTags, TAG_FILES, TagTally } from "./tags";
 
 export interface TagImportOptions {
@@ -29,81 +23,49 @@ export interface TagImportOptions {
   allowMissing?: boolean;
 }
 
-export type TagImportResult =
-  | { status: "succeeded"; fileUri: string; counts: TagCounts }
-  | { status: "unchanged"; fileUri: string };
+// How one tag file's run ended.
+export type TagFileOutcome = RunOutcome<TagCounts>;
 
-// One tag file's load. A file no newer than the newest of its kind loaded is skipped,
-// before downloading it, and logged as unchanged. Otherwise the file streams from disk
-// into staging, then is applied in one transaction (decision 35): all of it or nothing,
-// the safety brake's stop included. A failed run is still logged in import_run, then
-// the error is thrown on (decision 34).
-export async function importTagFile(options: TagImportOptions): Promise<TagImportResult> {
-  const { kind, db, client } = options;
-  const { source } = TAG_FILES[kind];
-  const startedAt = new Date();
-  const tally = new TagTally();
-  let file: { uri: string; updatedAt: Date } | undefined;
-
-  try {
-    const listing = await fetchBulkListing(client, TAG_FILES[kind].bulkType);
-    const current = { uri: listing.jsonl_download_uri, updatedAt: new Date(listing.updated_at) };
-    file = current;
-
-    const newest = await newestLoadedFileDate(db, source);
-    if (!options.force && newest && current.updatedAt.getTime() <= newest.getTime()) {
-      await logRun(db, {
-        source,
-        status: "unchanged",
-        startedAt,
-        fileUri: current.uri,
-        fileUpdatedAt: current.updatedAt,
-        counts: {},
-      });
-      return { status: "unchanged", fileUri: current.uri };
-    }
-
-    const counts = await downloadTagFile(client, listing, async (path) => {
-      await createStaging(db, TAG_STAGING);
-      await db.stageRows(
-        TAG_STAGING.tags,
-        toRows(readTags(kind, path, tally), (tag) => [tag.id, JSON.stringify(tag)]),
-      );
-      for (const other of await tagsStoredAsOtherKind(db, kind)) {
-        tally.skipRead(other.id, `tag ID stored as ${TAG_FILES[other.kind].oneTag}`);
-      }
-      await keepSkippedTags(db, kind, tally.oddRecords);
-      return applyTags(db, {
-        kind,
-        allowMissing: options.allowMissing ?? false,
-        run: {
-          startedAt,
-          fileUri: current.uri,
-          fileUpdatedAt: current.updatedAt,
-          reading: tally.summary(),
-        },
-      });
-    });
-    return { status: "succeeded", fileUri: current.uri, counts };
-  } catch (error) {
-    const counts = {
-      ...(tally.lines > 0 ? tally.summary() : {}),
-      // A run the brake stopped logs the removals it would have made.
-      ...(error instanceof BrakeError ? error.counts : {}),
-    };
-    await logFailedRun(
-      db,
-      { source, startedAt, fileUri: file?.uri, fileUpdatedAt: file?.updatedAt, counts },
-      error,
-    );
-    throw error;
-  } finally {
-    await dropStaging(db, TAG_STAGING).catch(() => {});
-  }
+interface TagFile {
+  uri: string;
+  updatedAt: Date;
+  listing: BulkListing;
 }
 
-// How one file's run ended, when both files run: a failed one carries its message.
-export type TagFileOutcome = TagImportResult | { status: "failed"; error: string };
+// One tag file as a source of the import run. Its file is found in Scryfall's bulk-data
+// list, so a file no newer than the newest of its kind loaded is skipped before it is
+// downloaded. Reading streams it from disk into staging; saving applies it.
+function tagSource(kind: TagKind, client: ScryfallClient): ImportSource<TagFile, TagCounts> {
+  const tally = new TagTally();
+  return {
+    name: TAG_FILES[kind].source,
+    staging: TAG_STAGING,
+    find: async () => {
+      const listing = await fetchBulkListing(client, TAG_FILES[kind].bulkType);
+      return { uri: listing.jsonl_download_uri, updatedAt: new Date(listing.updated_at), listing };
+    },
+    read: (db, file) =>
+      downloadTagFile(client, file.listing, async (path) => {
+        await db.stageRows(
+          TAG_STAGING.tags,
+          toRows(readTags(kind, path, tally), (tag) => [tag.id, JSON.stringify(tag)]),
+        );
+        for (const other of await tagsStoredAsOtherKind(db, kind)) {
+          tally.skipRead(other.id, `tag ID stored as ${TAG_FILES[other.kind].oneTag}`);
+        }
+        await keepSkippedTags(db, kind, tally.oddRecords);
+      }),
+    save: (tx, _file, { allowMissing }) =>
+      applyTags(tx, { kind, allowMissing, reading: tally.summary() }),
+    readSoFar: () => (tally.lines > 0 ? tally.summary() : {}),
+  };
+}
+
+// One tag file's load, its own run (decision 72).
+export function importTagFile(options: TagImportOptions): Promise<TagFileOutcome> {
+  const { kind, db, client, ...flags } = options;
+  return runImport(db, tagSource(kind, client), flags);
+}
 
 // Both tag files, function tags first. Each is its own run, all or nothing with its own
 // run-log entry, so one failing leaves the other's load in place (decision 72).
@@ -111,12 +73,6 @@ export async function importTagFiles(
   options: Omit<TagImportOptions, "kind">,
 ): Promise<Record<TagKind, TagFileOutcome>> {
   const outcomes: Partial<Record<TagKind, TagFileOutcome>> = {};
-  for (const kind of TAG_KINDS) {
-    try {
-      outcomes[kind] = await importTagFile({ ...options, kind });
-    } catch (error) {
-      outcomes[kind] = { status: "failed", error: errorMessage(error) };
-    }
-  }
+  for (const kind of TAG_KINDS) outcomes[kind] = await importTagFile({ ...options, kind });
   return outcomes as Record<TagKind, TagFileOutcome>;
 }

@@ -1,6 +1,7 @@
 import { and, desc, eq, max } from "drizzle-orm";
 import type { Db } from "./query";
 import { importRun, importStatus } from "./schema";
+import { createStaging, dropStaging, type ImportDb, type StagingTable } from "./staging";
 
 // A run its safety brake stopped. Nothing was changed; a person checks the drop
 // is real, then reruns with --allow-missing. `counts` holds what the run would have
@@ -85,6 +86,101 @@ export async function logFailedRun(
   error: unknown,
 ): Promise<void> {
   await logRun(db, { ...run, status: "failed", error: errorMessage(error) });
+}
+
+// The file a source found to load. `updatedAt` is its date; a source with no file
+// date (the shop file) leaves it out.
+export interface SourceFile {
+  uri?: string;
+  updatedAt?: Date;
+}
+
+// One source of an import, as the import run drives it.
+export interface ImportSource<File extends SourceFile, Counts extends Record<string, unknown>> {
+  // The run log's name for it, e.g. "scryfall-function-tags".
+  name: string;
+  // The staging tables its reading fills.
+  staging: Readonly<Record<string, StagingTable>>;
+  // Finds today's file, before anything is downloaded.
+  find(): Promise<File>;
+  // Streams the file into staging.
+  read(db: ImportDb, file: File): Promise<void>;
+  // Saves the staged snapshot in the run's transaction, returning its counts.
+  save(tx: Db, file: File, flags: { allowMissing: boolean }): Promise<Counts>;
+  // What was read so far, for a failed run's row.
+  readSoFar(): Record<string, unknown>;
+}
+
+// Every row also records the run's peak memory so far (architecture §10, risk 4).
+type Logged<Counts> = Counts & { peakMemoryMb: number };
+
+// How a run ended. A failed one carries its message and what its row logged.
+export type RunOutcome<Counts extends Record<string, unknown>> =
+  | { status: "succeeded"; fileUri?: string; counts: Logged<Counts> }
+  | { status: "unchanged"; fileUri?: string; counts: Logged<object> }
+  | { status: "failed"; fileUri?: string; error: string; counts: Logged<Record<string, unknown>> };
+
+// The process's peak memory so far. maxRSS is in kilobytes.
+export function peakMemoryMb(): number {
+  return Math.round(process.resourceUsage().maxRSS / 1024);
+}
+
+function withPeakMemory<Counts extends object>(counts: Counts): Logged<Counts> {
+  return { ...counts, peakMemoryMb: peakMemoryMb() };
+}
+
+// Runs one source from start to finish. A file no newer than the newest loaded for
+// the source is skipped, before it is read, and logged as unchanged, unless `force`.
+// Otherwise the source reads its file into staging, then saves its snapshot in one
+// transaction with the success row (decision 35): all of it or nothing. A failed run
+// logs what was read so far and what a brake would have removed (decision 34). Every
+// row records peak memory. Returns one outcome; a failure is returned, not thrown.
+export async function runImport<File extends SourceFile, Counts extends Record<string, unknown>>(
+  db: ImportDb,
+  source: ImportSource<File, Counts>,
+  flags: { force?: boolean; allowMissing?: boolean } = {},
+): Promise<RunOutcome<Counts>> {
+  const startedAt = new Date();
+  let file: File | undefined;
+  const run = () => ({
+    source: source.name,
+    startedAt,
+    fileUri: file?.uri,
+    fileUpdatedAt: file?.updatedAt,
+  });
+
+  try {
+    const found = await source.find();
+    file = found;
+    // Only a newer file is loaded: a stale listing of an older one is skipped (decision 34).
+    const { updatedAt } = found;
+    const newest = updatedAt && !flags.force && (await newestLoadedFileDate(db, source.name));
+    if (updatedAt && newest && updatedAt.getTime() <= newest.getTime()) {
+      const counts = withPeakMemory({});
+      await logRun(db, { ...run(), status: "unchanged", counts });
+      return { status: "unchanged", fileUri: found.uri, counts };
+    }
+
+    await createStaging(db, source.staging);
+    await source.read(db, found);
+    const counts = await db.transaction(async (tx) => {
+      const saved = await source.save(tx, found, { allowMissing: flags.allowMissing ?? false });
+      const counts = withPeakMemory(saved);
+      await logRun(tx, { ...run(), status: "succeeded", counts });
+      return counts;
+    });
+    return { status: "succeeded", fileUri: found.uri, counts };
+  } catch (error) {
+    const counts = withPeakMemory({
+      ...source.readSoFar(),
+      // A run its brake stopped logs what it would have removed.
+      ...(error instanceof BrakeError ? error.counts : {}),
+    });
+    await logRun(db, { ...run(), status: "failed", counts, error: errorMessage(error) });
+    return { status: "failed", fileUri: file?.uri, error: errorMessage(error), counts };
+  } finally {
+    await dropStaging(db, source.staging).catch(() => {});
+  }
 }
 
 export async function logRun(db: Db, run: RunRecord): Promise<void> {

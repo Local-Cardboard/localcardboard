@@ -9,7 +9,7 @@ For the Standards reviewer in `/code-review`, at review time. Each rule is a jud
   - `src/db/staging.ts`: temporary staging tables, and the import connection (`ImportDb`), which carries its own way to stage rows: `COPY` on real Postgres, inserts on PGlite
   - `checkOddLimit` and `describeOdd` in `src/lib/odd-records.ts`: one limit of 10 odd records, one message
   - `parseOrThrow` in `src/lib/parse.ts`: shape checks
-  - `src/db/import-run.ts`: the run log (`logRun`, and `logFailedRun` for a failed run), the last load (`newestLoadedFileDate`, `lastSucceededCount`), `BrakeError` and `brakeMessage`
+  - the import run, `runImport` in `src/db/import-run.ts`: runs one source (`ImportSource`: find its file, read it into staging, save its snapshot) from start to finish, with the freshness check, staging, the one transaction, the run log's rows, failure rows and peak memory, and returns one outcome. Beside it: the run log's read side (`newestLoadedFileDate`, `lastSucceededCount`), `BrakeError` and `brakeMessage`, and `logRun` and `logFailedRun` for the imports not yet moved onto it
   - `createHttpClient` in `src/lib/http-client.ts`: our User-Agent, retries and checked downloads; `withDownloadFolder` beside it, a folder to download into that is removed after
 
   Flag an import that writes its own version of any of these.

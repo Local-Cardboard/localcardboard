@@ -1,10 +1,13 @@
 // Loads Scryfall's function tags and art tags (its Oracle Tags and Art Tags files) for
 // tag search. To run nightly (M6).
 //   npm run import:tags                    loads the function tag file, then the art tag
-//                                          file, each its own run: all or nothing, logged
-//                                          in import_run with its counts. A file no newer
-//                                          than the newest of its kind loaded is skipped
-//                                          and logged as unchanged. A run adds new tags and
+//                                          file, each its own import run: all or nothing,
+//                                          logged in import_run with its counts and peak
+//                                          memory; a failed run logs what it read so far
+//                                          and what its brake would have removed. A file
+//                                          no newer than the newest of its kind loaded is
+//                                          skipped before downloading and logged as
+//                                          unchanged. A run adds new tags and
 //                                          taggings, updates changed tags and deletes the
 //                                          ones no longer in its file; its safety brake
 //                                          stops it, changing nothing, when it would
@@ -25,6 +28,7 @@
 //                                          applies to both files, but a file already
 //                                          loaded is skipped, so on a same-day rerun it
 //                                          reaches only the one the brake stopped
+import { peakMemoryMb } from "@/db/import-run";
 import { describeOdd } from "@/lib/odd-records";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
@@ -52,8 +56,7 @@ await runImportCommand("import:tags", {
   run: async (db, flags) => {
     const outcomes = await importTagFiles({ db, client, ...flags });
     for (const kind of TAG_KINDS) printOutcome(kind, outcomes[kind]);
-    // maxRSS is in kilobytes.
-    console.log(`  peak memory ${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);
+    console.log(`  peak memory ${peakMemoryMb()} MB`);
 
     const failed = TAG_KINDS.filter((kind) => outcomes[kind].status === "failed");
     if (failed.length > 0) {
