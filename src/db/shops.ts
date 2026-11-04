@@ -2,7 +2,7 @@ import { asc, eq, sql, type SQL } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import { weekdays, type ShopEntry } from "@/lib/shop-file";
 import { inArea, milesBetween, type Area } from "./geography";
-import { rows, type Db } from "./query";
+import { jsonObject, rows, type Db } from "./query";
 import { shop, shopWeeklyEvent } from "./schema";
 
 // Which shops count (decisions 26 and 74; glossary, "counted shop"): listed shops,
@@ -15,6 +15,11 @@ export interface CountedShopFilter {
   name?: string;
 }
 
+// What a counted shop carries, for search results and pages. Each field's lookup sits
+// beside its place, here and nowhere else: adding one (an address, a last updated) is its
+// type in FoundShop and its lookup in foundShopFields. Search carries only each shop's ID
+// and looks these up for the shown page's shops alone, in the last step of its one
+// statement, as it does a result's display fields (shown-printings.ts; decision 71).
 export interface FoundShop {
   slug: string;
   name: string;
@@ -22,8 +27,28 @@ export interface FoundShop {
   distanceMiles?: number;
 }
 
-// The counted shops as a subquery, for search and the stock module. Columns: id, slug,
-// name, and distance_miles, null without an area.
+// A lookup for each field, read through shop, given the distance from the area's middle:
+// null without an area.
+function foundShopFields(distance: SQL): Record<keyof FoundShop, SQL> {
+  return { slug: sql`${shop.slug}`, name: sql`${shop.name}`, distanceMiles: distance };
+}
+
+// A found shop as countedShops' `found` column holds it, its distance null without an
+// area.
+export type FoundShopJson = Omit<FoundShop, "distanceMiles"> & { distanceMiles: number | null };
+
+// The found shop, with a distance only when there's an area.
+export function readFoundShop({ distanceMiles, ...found }: FoundShopJson): FoundShop {
+  return distanceMiles === null ? found : { ...found, distanceMiles };
+}
+
+// The order counted shops come in, over countedShops' columns: nearest first with an
+// area, else by slug.
+export const countedShopOrder: SQL = sql`distance_miles, slug`;
+
+// The counted shops as a subquery, for search and the stock module. Columns: id; slug and
+// distance_miles (null without an area), which countedShopOrder sorts by; and found, the
+// shop's fields as JSON (FoundShopJson).
 export function countedShops({ area, name }: CountedShopFilter = {}): SQL {
   return shopsWhere(area, area && inArea(shop.location, area), name);
 }
@@ -52,23 +77,21 @@ function shopsWhere(area: Area | undefined, where: SQL | undefined, name?: strin
       sql`(lower(${shop.slug}) = ${lower} OR strpos(lower(${shop.name}), ${lower}) > 0)`,
     );
   }
+  const found = jsonObject(foundShopFields(distance));
   return sql`(
-    SELECT ${shop.id} AS id, ${shop.slug} AS slug, ${shop.name} AS name, ${distance} AS distance_miles
+    SELECT ${shop.id} AS id, ${shop.slug} AS slug, ${distance} AS distance_miles,
+      ${found} AS found
     FROM ${shop}
     WHERE ${sql.join(conditions, sql` AND `)}
   )`;
 }
 
 async function listShops(db: Db, shops: SQL): Promise<FoundShop[]> {
-  const found = await rows<{ slug: string; name: string; distance_miles: number | null }>(
+  const found = await rows<{ found: string }>(
     db,
-    sql`SELECT slug, name, distance_miles FROM ${shops} AS listed ORDER BY distance_miles, slug`,
+    sql`SELECT found::text AS found FROM ${shops} AS listed ORDER BY ${countedShopOrder}`,
   );
-  return found.map(({ slug, name, distance_miles }) =>
-    distance_miles === null
-      ? { slug, name }
-      : { slug, name, distanceMiles: Number(distance_miles) },
-  );
+  return found.map((row) => readFoundShop(JSON.parse(row.found) as FoundShopJson));
 }
 
 export interface LoadSummary {

@@ -1,4 +1,4 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql, SQL } from "drizzle-orm";
 import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 
 export type Db = PgAsyncDatabase<PgQueryResultHKT>;
@@ -25,6 +25,15 @@ export async function count(db: Db, query: SQL | string): Promise<number> {
     typeof query === "string" ? sql.raw(query) : query,
   );
   return Number(row?.n ?? 0);
+}
+
+// Lookups as one JSON object, each key its place: a lookup, or an object of them.
+export function jsonObject(lookups: Record<string, unknown>): SQL {
+  const pairs = Object.entries(lookups).flatMap(([key, lookup]) => [
+    sql.raw(`'${key}'`),
+    lookup instanceof SQL ? lookup : jsonObject(lookup as Record<string, unknown>),
+  ]);
+  return sql`json_build_object(${sql.join(pairs, sql`, `)})`;
 }
 
 // Wraps a data-changing statement ending in RETURNING, so only a count comes

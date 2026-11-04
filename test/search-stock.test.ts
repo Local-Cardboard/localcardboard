@@ -7,7 +7,7 @@ import {
   readDatabaseFacts,
 } from "@/db/search/dev-stock";
 import { search, type SearchRequest } from "@/db/search/engine";
-import { loadShops } from "@/db/shops";
+import { listCountedShops, loadShops } from "@/db/shops";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import {
   downtownTulsa,
@@ -191,6 +191,21 @@ describe("the search area (decision 74)", () => {
     expect(result.cards.flatMap((card) => card.shops)).not.toContainEqual(
       expect.objectContaining({ distanceMiles: expect.anything() }),
     );
+  });
+
+  it("gives each shop as the counted shops give it, with its lowest shop price", async () => {
+    await loadStock(database, [
+      { shop: "test-midtown", scryfallId: printingId("Shock"), shopPrice: "0.40" },
+      { shop: "test-downtown", scryfallId: printingId("Shock") },
+    ]);
+    for (const area of [undefined, tulsa]) {
+      const [shock] = (await find("shock", { area })).cards;
+      const [downtown, midtown] = await listCountedShops(database.db, { area });
+      expect(shock?.shops).toEqual([
+        { ...downtown, lowestShopPrice: "1.00" },
+        { ...midtown, lowestShopPrice: "0.40" },
+      ]);
+    }
   });
 
   it("is never written into the search text", async () => {

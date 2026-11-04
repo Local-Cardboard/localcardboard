@@ -1,5 +1,5 @@
-import { sql, SQL, type SQLWrapper } from "drizzle-orm";
-import { type Db, rows } from "./query";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { type Db, jsonObject, rows } from "./query";
 import { cardPrinting } from "./schema";
 
 // Shown printings (spec #187, "The shown printings module"): which printings search and
@@ -52,15 +52,6 @@ const SHOWN_FIELDS: Lookups<ShownPrinting> = {
     releasedAt: sql`${cardPrinting.releasedAt}::text`,
   },
 };
-
-// The fields as one JSON object, its keys their places.
-function jsonObject(lookups: Record<string, unknown>): SQL {
-  const pairs = Object.entries(lookups).flatMap(([key, lookup]) => [
-    sql.raw(`'${key}'`),
-    lookup instanceof SQL ? lookup : jsonObject(lookup as Record<string, unknown>),
-  ]);
-  return sql`json_build_object(${sql.join(pairs, sql`, `)})`;
-}
 
 // The shown printing with this ID as JSON text, for readShownPrinting; null when there's
 // no such printing or it isn't shown, as on the one row a page past the last returns.

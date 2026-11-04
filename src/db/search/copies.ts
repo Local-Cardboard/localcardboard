@@ -51,11 +51,11 @@ const printingColumns = (result: SQL) => sql`${cardPrinting.scryfallId} AS scryf
 //   (representative.ts) and the orders sort by (order.ts): those
 //   in a passing pair, and those the search matches on their own, which is all a card
 //   with no fitting copy has;
-// - `fitting`: one row per passing pair, with its card, result, printing, counted shop
-//   (id, slug, name, distance_miles) and the copy's shop_price.
+// - `fitting`: one row per passing pair, with its card, result, printing, counted shop's
+//   ID and the copy's shop_price. The shown page's shops get their fields last (stock.ts's
+//   shopsJson).
 export function matchingAndFitting({ printing, pair, area, result }: FittingSearch): SQL {
-  const fittingColumns = sql`counted.id AS shop_id, counted.slug, counted.name,
-    counted.distance_miles, stock_copy.shop_price`;
+  const fittingColumns = sql`counted.id AS shop_id, stock_copy.shop_price`;
   // Without a copy word a pair passes when its printing does, so the pairs are the
   // matching printings' copies: one search of the printings, as before copy words.
   if (!pair) {

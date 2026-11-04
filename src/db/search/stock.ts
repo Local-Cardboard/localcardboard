@@ -1,5 +1,12 @@
 import { sql, type SQL } from "drizzle-orm";
-import type { FoundShop } from "@/db/shops";
+import type { Area } from "@/db/geography";
+import {
+  countedShopOrder,
+  countedShops,
+  readFoundShop,
+  type FoundShop,
+  type FoundShopJson,
+} from "@/db/shops";
 
 // What stock adds to a search (decisions 60 and 74): which counted shops have a fitting
 // copy of each matching card, or with unique:prints of each matching printing (#138), or
@@ -14,12 +21,13 @@ export interface SearchShop extends FoundShop {
 
 // `result_shop`: one row per result (a card, with unique:prints a printing, or with
 // unique:art an artwork: the engine's RESULT_KEYS) and counted shop with a fitting copy
-// (a pair that passes the search), with the lowest shop price among those copies.
+// (a pair that passes the search), by the shop's ID alone, with the lowest shop price
+// among those copies.
 export function resultShops(): SQL {
   return sql`result_shop AS (
-    SELECT result, slug, name, distance_miles, min(shop_price) AS lowest_shop_price
+    SELECT result, shop_id, min(shop_price) AS lowest_shop_price
     FROM fitting
-    GROUP BY result, shop_id, slug, name, distance_miles
+    GROUP BY result, shop_id
   )`;
 }
 
@@ -45,19 +53,21 @@ export function joinLowestShopPrice(result: SQL): SQL {
 }
 export const lowestShopPrice = sql`lowest_shop.price`;
 
-// The result's shops as JSON text, nearest first when there's an area, else by slug.
-export function shopsJson(result: SQL): SQL {
+// The result's shops as JSON text, for readShops, in the counted shops' order: each one's
+// fields (src/db/shops.ts), looked up by its ID in the statement's last step for the shown
+// page's results only, with its lowest shop price.
+export function shopsJson(result: SQL, area: Area | undefined): SQL {
   return sql`(
     SELECT COALESCE(json_agg(json_build_object(
-        'slug', slug, 'name', name, 'distanceMiles', distance_miles,
-        'lowestShopPrice', lowest_shop_price::text
-      ) ORDER BY distance_miles, slug), '[]')::text
-    FROM result_shop WHERE result_shop.result = ${result}
+        'shop', counted.found, 'lowestShopPrice', result_shop.lowest_shop_price::text
+      ) ORDER BY ${countedShopOrder}), '[]')::text
+    FROM result_shop
+    JOIN ${countedShops({ area })} AS counted ON counted.id = result_shop.shop_id
+    WHERE result_shop.result = ${result}
   )`;
 }
 
 export function readShops(json: string): SearchShop[] {
-  return (JSON.parse(json) as (SearchShop & { distanceMiles: number | null })[]).map(
-    ({ distanceMiles, ...shop }) => (distanceMiles === null ? shop : { ...shop, distanceMiles }),
-  );
+  const shops = JSON.parse(json) as { shop: FoundShopJson; lowestShopPrice: string | null }[];
+  return shops.map(({ shop, lowestShopPrice }) => ({ ...readFoundShop(shop), lowestShopPrice }));
 }

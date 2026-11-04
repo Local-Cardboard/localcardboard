@@ -599,11 +599,11 @@ async function findCards(
           SELECT *, row_number() OVER (ORDER BY ${order.by}) AS place FROM shown
         )
         -- The counts joined to the page, so a page past the last still has a row.
-        -- The display fields are looked up here, for the shown page only
-        -- (shown-printings.ts).
+        -- The display fields and the shops' fields are looked up here, for the shown page
+        -- only (shown-printings.ts, src/db/shops.ts).
         SELECT counted.total, counted.left_out,
           ${shownPrintingJson(sql`placed.scryfall_id`)} AS display, placed.in_stock,
-          ${shopsJson(sql`placed.result`)} AS shops
+          ${shopsJson(sql`placed.result`, fitting.area)} AS shops
         FROM (
           SELECT (SELECT count(*) FROM kept) AS total,
             (SELECT count(*) FROM results) - (SELECT count(*) FROM kept) AS left_out
