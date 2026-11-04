@@ -220,11 +220,11 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
 
   try {
     const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter);
+    const printing = condition(filter, "printing", context);
+    const pair = hasCopyWord(filter) ? condition(filter, "pair", context) : undefined;
     const fitting = {
-      printing: sql`${condition(filter, "printing", context)} AND ${extras}`,
-      pair: hasCopyWord(filter)
-        ? sql`${condition(filter, "pair", context)} AND ${extras}`
-        : undefined,
+      printing: sql`${printing} AND ${extras}`,
+      pair: pair && sql`${pair} AND ${extras}`,
       area,
       result: resultKey(displayOptions.unique),
     };
@@ -410,7 +410,8 @@ function condition(part: Part, side: Side, context: SearchContext): SQL {
 function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
   const tests = group.parts.map((part) => condition(part, side, context));
   const join = group.join === "or" ? sql` OR ` : sql` AND `;
-  return sql`(${sql.join(tests, join)})`;
+  const joined = sql.join(tests, join);
+  return sql`(${joined})`;
 }
 
 // The word groups, each in a file of its own (docs/agents/search-words.md). A new
@@ -570,19 +571,25 @@ async function findCards(
   { fitting, includeUnstocked, preference, order, page, pageSize }: FindOptions,
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   // One statement finds the page and the total, so the limit covers the whole search.
+  const matching = matchingAndFitting(fitting);
+  const shops = resultShops();
+  const inStockColumn = inStock(sql`matching.result`);
+  const representative = representativeOrder(preference);
+  const display = shownPrintingJson(sql`placed.scryfall_id`);
+  const shopsColumn = shopsJson(sql`placed.result`, fitting.area);
   return withTimeLimit(db, TIME_LIMIT_MS, async (tx) => {
     const found = await rows<PageRow>(
       tx,
       sql`
-        WITH ${matchingAndFitting(fitting)},
-        ${resultShops()},
+        WITH ${matching},
+        ${shops},
         -- One printing per result: a card's representative printing (representative.ts),
         -- or with unique:prints the printing itself, or with unique:art an artwork's
         -- printing picked the same way.
         results AS (
-          SELECT DISTINCT ON (result) *, ${inStock(sql`matching.result`)} AS in_stock
+          SELECT DISTINCT ON (result) *, ${inStockColumn} AS in_stock
           FROM matching
-          ORDER BY result, ${representativeOrder(preference)}
+          ORDER BY result, ${representative}
         ),
         -- With what the order looks up for each result (order.ts).
         kept AS (
@@ -602,8 +609,8 @@ async function findCards(
         -- The display fields and the shops' fields are looked up here, for the shown page
         -- only (shown-printings.ts, src/db/shops.ts).
         SELECT counted.total, counted.left_out,
-          ${shownPrintingJson(sql`placed.scryfall_id`)} AS display, placed.in_stock,
-          ${shopsJson(sql`placed.result`, fitting.area)} AS shops
+          ${display} AS display, placed.in_stock,
+          ${shopsColumn} AS shops
         FROM (
           SELECT (SELECT count(*) FROM kept) AS total,
             (SELECT count(*) FROM results) - (SELECT count(*) FROM kept) AS left_out

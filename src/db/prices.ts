@@ -57,6 +57,8 @@ export interface ApplyPricesOptions {
 // replaces a price with an older one. Any error rolls all of it back.
 export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<PriceCounts> {
   const date = sql`${options.date}::date`;
+  const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);
+  const stagedIds = sql.identifier(PRICE_STAGING.identifiers.name);
   // One row per printing and finish. A multi-face printing has one MTGJSON ID
   // per face, each with the same TCGplayer price, so faces are grouped together.
   // `?` asks whether the printing's finishes, Scryfall's JSON list, include it.
@@ -66,16 +68,16 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
            min(p.price) AS price, count(DISTINCT p.price) AS variants,
            string_agg(DISTINCT p.price::text, ', ' ORDER BY p.price::text) AS prices,
            min(p.line) AS line
-    FROM ${sql.identifier(PRICE_STAGING.prices.name)} p
-    JOIN ${sql.identifier(PRICE_STAGING.identifiers.name)} i ON i.uuid = p.uuid
+    FROM ${stagedPrices} p
+    JOIN ${stagedIds} i ON i.uuid = p.uuid
     JOIN card_printing c ON c.scryfall_id = i.scryfall_id
     GROUP BY c.scryfall_id, p.finish`);
 
   const notInCatalogue = await count(
     tx,
-    sql`SELECT count(*) AS n FROM ${sql.identifier(PRICE_STAGING.prices.name)} p
+    sql`SELECT count(*) AS n FROM ${stagedPrices} p
         WHERE NOT EXISTS (
-          SELECT 1 FROM ${sql.identifier(PRICE_STAGING.identifiers.name)} i
+          SELECT 1 FROM ${stagedIds} i
           JOIN card_printing c ON c.scryfall_id = i.scryfall_id
           WHERE i.uuid = p.uuid)`,
   );
@@ -133,13 +135,14 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
   const skipped = options.skippedPrices.map(
     ({ uuid, finish }) => sql`(${uuid}::uuid, ${finish}::text)`,
   );
+  const skippedList = sql.join(skipped, sql`, `);
   const notSkipped =
     skipped.length === 0
       ? sql``
       : sql`AND NOT EXISTS (
-          SELECT 1 FROM ${sql.identifier(PRICE_STAGING.identifiers.name)} i
+          SELECT 1 FROM ${stagedIds} i
           WHERE i.scryfall_id = t.scryfall_id
-            AND (i.uuid, t.finish) IN (${sql.join(skipped, sql`, `)}))`;
+            AND (i.uuid, t.finish) IN (${skippedList}))`;
   const keptFromBefore = await count(
     tx,
     sql`SELECT count(*) AS n FROM card_price t

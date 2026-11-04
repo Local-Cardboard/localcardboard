@@ -56,12 +56,13 @@ const printingColumns = (result: SQL) => sql`${cardPrinting.scryfallId} AS scryf
 //   shopsJson).
 export function matchingAndFitting({ printing, pair, area, result }: FittingSearch): SQL {
   const fittingColumns = sql`stock_copy.shop_id, stock_copy.shop_price`;
+  const matchingColumns = printingColumns(result);
   // Without a copy word a pair passes when its printing does, so the pairs are the
   // matching printings' copies: one search of the printings, as before copy words.
   if (!pair) {
     const matchingCopies = joinCopies(sql`matching.scryfall_id`, area);
     return sql`matching AS (
-      SELECT ${printingColumns(result)} FROM ${cardPrinting} WHERE ${isShown} AND (${printing})
+      SELECT ${matchingColumns} FROM ${cardPrinting} WHERE ${isShown} AND (${printing})
     ),
     fitting AS (
       SELECT matching.card, matching.result, matching.scryfall_id, ${fittingColumns}
@@ -78,7 +79,7 @@ export function matchingAndFitting({ printing, pair, area, result }: FittingSear
       WHERE ${isShown} AND (${pair})
     ),
     matching AS (
-      SELECT ${printingColumns(result)} FROM ${cardPrinting}
+      SELECT ${matchingColumns} FROM ${cardPrinting}
       WHERE ${isShown}
         AND ((${printing}) OR ${cardPrinting.scryfallId} IN (SELECT fitting.scryfall_id FROM fitting))
     )`;
@@ -87,5 +88,6 @@ export function matchingAndFitting({ printing, pair, area, result }: FittingSear
 // Each copy of the printing that counts, inside the search area when there is one, as
 // `stock_copy`.
 function joinCopies(printingId: SQL | typeof cardPrinting.scryfallId, area: Area | undefined): SQL {
-  return sql`JOIN ${stockSummary({ area })} AS stock_copy ON stock_copy.scryfall_id = ${printingId}`;
+  const copies = stockSummary({ area });
+  return sql`JOIN ${copies} AS stock_copy ON stock_copy.scryfall_id = ${printingId}`;
 }

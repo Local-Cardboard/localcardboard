@@ -87,16 +87,20 @@ function copyEscape(character: string): string {
 export async function insertRows(db: Db, table: StagingTable, rows: StagingRows): Promise<void> {
   const casts = Object.values(table.columns).map((type) => sql.raw(`::text::${type}`));
   const names = sql.raw(Object.keys(table.columns).join(", "));
+  const target = sql.identifier(table.name);
   let batch: StagingRow[] = [];
   const flush = async () => {
     if (batch.length === 0) return;
     const values = batch.map((row) => {
-      const cells = row.map((value, i) => sql`${String(value)}${casts[i]}`);
-      return sql`(${sql.join(cells, sql`, `)})`;
+      const cells = row.map((value, i) => {
+        const text = String(value);
+        return sql`${text}${casts[i]}`;
+      });
+      const cellList = sql.join(cells, sql`, `);
+      return sql`(${cellList})`;
     });
-    await db.execute(
-      sql`INSERT INTO ${sql.identifier(table.name)} (${names}) VALUES ${sql.join(values, sql`, `)}`,
-    );
+    const valueList = sql.join(values, sql`, `);
+    await db.execute(sql`INSERT INTO ${target} (${names}) VALUES ${valueList}`);
     batch = [];
   };
   for await (const row of rows) {

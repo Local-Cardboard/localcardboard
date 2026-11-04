@@ -31,7 +31,8 @@ const priced = marketPricesByFinish(CHEAPEST_PRICE_ORDER);
 // beside ice 15 and 8ed 13 (Nov 2, 2026). So a card with a market price only in
 // memorabilia sets has no lowest and isn't found, as on Scryfall: Black Lotus (ced 233,
 // 30a 228), Aswan Jaguar (pmic 1 alone), with include:extras too (#48 review).
-const notMemorabilia = sql`NOT ${setTypeIs("memorabilia")}`;
+const memorabilia = setTypeIs("memorabilia");
+const notMemorabilia = sql`NOT ${memorabilia}`;
 
 // Every card's cheapest printings, worked out once for the search: every printing at
 // the card's lowest market price, so a tie finds each (Scryfall: `t:goblin cheapest:usd` 545

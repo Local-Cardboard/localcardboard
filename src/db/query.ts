@@ -13,7 +13,8 @@ export async function rows<T>(db: Db, query: SQL): Promise<T[]> {
 // transaction only, so imports keep their own limits.
 export function withTimeLimit<T>(db: Db, ms: number, work: (tx: Db) => Promise<T>): Promise<T> {
   return db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT set_config('statement_timeout', ${String(ms)}, true)`);
+    const limit = String(ms);
+    await tx.execute(sql`SELECT set_config('statement_timeout', ${limit}, true)`);
     return work(tx);
   });
 }
@@ -33,7 +34,8 @@ export function jsonObject(lookups: Record<string, unknown>): SQL {
     sql.raw(`'${key}'`),
     lookup instanceof SQL ? lookup : jsonObject(lookup as Record<string, unknown>),
   ]);
-  return sql`json_build_object(${sql.join(pairs, sql`, `)})`;
+  const pairList = sql.join(pairs, sql`, `);
+  return sql`json_build_object(${pairList})`;
 }
 
 // Wraps a data-changing statement ending in RETURNING, so only a count comes

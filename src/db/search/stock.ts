@@ -57,12 +57,13 @@ export const lowestShopPrice = sql`lowest_shop.price`;
 // fields (src/db/shops.ts), looked up by its ID in the statement's last step for the shown
 // page's results only, with its lowest shop price.
 export function shopsJson(result: SQL, area: Area | undefined): SQL {
+  const counted = countedShops({ area });
   return sql`(
     SELECT COALESCE(json_agg(json_build_object(
         'shop', counted.found, 'lowestShopPrice', result_shop.lowest_shop_price::text
       ) ORDER BY ${countedShopOrder}), '[]')::text
     FROM result_shop
-    JOIN ${countedShops({ area })} AS counted ON counted.id = result_shop.shop_id
+    JOIN ${counted} AS counted ON counted.id = result_shop.shop_id
     WHERE result_shop.result = ${result}
   )`;
 }

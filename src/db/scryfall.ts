@@ -172,8 +172,9 @@ async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
     isNull(cardPrinting.missingSince),
     inArray(cardPrinting.scryfallId, oddIds),
   );
+  const staging = sql.identifier(SCRYFALL_STAGING.printings.name);
   await db.execute(sql`
-    INSERT INTO ${sql.identifier(SCRYFALL_STAGING.printings.name)} (key, data)
+    INSERT INTO ${staging} (key, data)
     SELECT ${cardPrinting.scryfallId}, ${cardPrinting.data} FROM ${cardPrinting}
     WHERE ${skippedAndPresent}
     ON CONFLICT (key) DO NOTHING`);

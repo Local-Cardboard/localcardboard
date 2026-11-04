@@ -25,8 +25,9 @@ export const shopWords: WordGroup = {
 // The copy is at a shop the text names; a card with no fitting copy never matches it,
 // with a minus sign or without.
 function shopCondition(term: Term): CopyCondition {
+  const named = countedShops({ name: term.value });
   return {
-    pair: sql`${copy.shopId} IN (SELECT named.id FROM ${countedShops({ name: term.value })} AS named)`,
+    pair: sql`${copy.shopId} IN (SELECT named.id FROM ${named} AS named)`,
     printing: NEEDS_A_COPY,
   };
 }

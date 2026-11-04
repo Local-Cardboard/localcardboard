@@ -25,7 +25,10 @@ function nameCondition(term: Term): SQL {
     return sql`${cardPrinting.name} ~ ${pattern}`;
   }
   const value = sql`${term.value}::text`;
-  if (term.exact) return sql`${cardPrinting.exactNames} @> ARRAY[${unaccentedLower(value)}]`;
+  if (term.exact) {
+    const folded = unaccentedLower(value);
+    return sql`${cardPrinting.exactNames} @> ARRAY[${folded}]`;
+  }
   // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds
   // Fire // Ice and Sword of Fire and Ice (#184). Any other word with no letters or
   // digits left matches none.
