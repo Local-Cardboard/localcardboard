@@ -11,9 +11,9 @@ import {
 import { SCRYFALL_STAGING, saveSnapshot, stagePrintings } from "@/db/scryfall";
 import { createStaging, dropStaging } from "@/db/staging";
 import { userAgent } from "@/lib/http-client";
-import type { TypeCatalogs } from "@/lib/scryfall/api";
+import { TYPE_CATALOGS, type TypeCatalogs } from "@/lib/scryfall/api";
 import { createScryfallClient } from "@/lib/scryfall/client";
-import { importScryfall, type ImportOptions } from "@/lib/scryfall/import";
+import { checkScryfall, importScryfall, type ImportOptions } from "@/lib/scryfall/import";
 import { PrintingTally, tallyPrintings } from "@/lib/scryfall/printings";
 import { setShape, symbolShape } from "@/lib/scryfall/shapes";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
@@ -756,5 +756,80 @@ describe("failures", () => {
     ).toBe(false);
     expect(await printings()).toEqual(before);
     expect(await sets()).toEqual(setsBefore);
+  });
+});
+
+describe("--check", () => {
+  const check = (fake: ReturnType<typeof fakeScryfall>) =>
+    checkScryfall(
+      createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 }),
+    );
+
+  it("reads Scryfall's files and reports what it read, writing nothing", async () => {
+    // Two printings in sets Scryfall doesn't list, and one odd record.
+    const fake = fakeScryfall({
+      lines: [
+        ...fixtureLines,
+        syntheticPrinting(1, { set: "zzz" }),
+        syntheticPrinting(2, { set: "aaa" }),
+        '{"id": 1}',
+      ],
+    });
+    const report = await check(fake);
+
+    expect(report).toMatchObject({
+      fileUri: "https://data.scryfall.io/default-cards/default-cards-2026-10-28.jsonl.gz",
+      fileUpdatedAt: "2026-10-28T09:05:49.381+00:00",
+      lines: 21,
+      kept: PAPER_PRINTINGS + 2,
+      digitalSkipped: 2,
+      withoutTcgplayerProductId: 2,
+      oddRecords: [
+        { file: "default-cards.jsonl", line: 21, problem: expect.stringMatching(/^id: /) },
+      ],
+      sets: PAPER_SETS,
+      symbols: SYMBOLS,
+      // Counted from Scryfall's own answers (Nov 1, 2026): 561 types.
+      types: {
+        "card-types": 19,
+        supertypes: 7,
+        "artifact-types": 21,
+        "battle-types": 1,
+        "creature-types": 377,
+        "enchantment-types": 13,
+        "land-types": 18,
+        "planeswalker-types": 99,
+        "spell-types": 6,
+      },
+      setsNotListed: ["aaa", "zzz"],
+    });
+    expect(report.compressedBytes).toBeGreaterThan(0);
+    expect(report.peakMemoryMb).toBeGreaterThan(0);
+    // Each of Scryfall's files asked for once, as the run asks for them (decision 36).
+    expect(fake.requests.map((request) => request.url)).toEqual([
+      "https://api.scryfall.com/bulk-data/default_cards",
+      "https://api.scryfall.com/sets",
+      "https://api.scryfall.com/symbology",
+      ...TYPE_CATALOGS.map((name) => `https://api.scryfall.com/catalog/${name}`),
+      report.fileUri,
+    ]);
+    for (const request of fake.requests) expect(request.userAgent).toBe(userAgent);
+    expect(await runs()).toEqual([]);
+    expect(await printings()).toEqual([]);
+  });
+
+  it("reads the card file as the run does", async () => {
+    const fake = fakeScryfall({ lines: [...fixtureLines, '{"id": 1}'] });
+    const report = await check(fake);
+    const { lines, kept, digitalSkipped, withoutTcgplayerProductId, oddRecords } = (
+      await load(fake)
+    ).counts;
+    expect({ lines, kept, digitalSkipped, withoutTcgplayerProductId, oddRecords }).toEqual({
+      lines: report.lines,
+      kept: report.kept,
+      digitalSkipped: report.digitalSkipped,
+      withoutTcgplayerProductId: report.withoutTcgplayerProductId,
+      oddRecords: report.oddRecords,
+    });
   });
 });

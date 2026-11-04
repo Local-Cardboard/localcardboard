@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { runImport, type ImportSource, type RunOutcome } from "@/db/import-run";
+import { peakMemoryMb, runImport, type ImportSource, type RunOutcome } from "@/db/import-run";
 import {
   saveSnapshot,
   SCRYFALL_SOURCE,
@@ -12,7 +12,7 @@ import type { ImportDb } from "@/db/staging";
 import { withDownloadFolder } from "@/lib/http-client";
 import { fetchBulkListing, fetchSets, fetchSymbols, fetchTypeCatalogs, typeCounts } from "./api";
 import type { ScryfallClient } from "./client";
-import { PrintingTally, readPrintings, type ReadingCounts } from "./printings";
+import { PrintingTally, readPrintings, type ReadingCounts, type StagedPrinting } from "./printings";
 import type { BulkListing } from "./shapes";
 
 export interface ImportOptions {
@@ -35,18 +35,16 @@ interface ScryfallFile extends Omit<ScryfallSnapshot, "cardFile"> {
   listing: BulkListing;
 }
 
-// Scryfall as a source of the import run. Its file is the Default Cards file, so one
-// no newer than the newest loaded is left undownloaded, but its sets, symbols and types
-// are still refreshed. Reading downloads the card file and streams its printings
-// through the tally into staging; saving takes the whole snapshot in one call.
-function scryfallSource(
-  client: ScryfallClient,
-): ImportSource<ScryfallFile, ScryfallCounts, ScryfallCounts> {
+// The Scryfall snapshot reader, the one place that reads Scryfall's files, for the run
+// and `--check` alike. `find` fetches the bulk-data listing, sets, card symbols and type
+// catalogs; `read` downloads the card file and hands its printings, streamed through the
+// tally, to `take`, which must read them all. M5's symbol copy downloads new or redrawn
+// symbols here (decision 48).
+function scryfallReader(client: ScryfallClient) {
   const tally = new PrintingTally();
   return {
-    name: SCRYFALL_SOURCE,
-    staging: SCRYFALL_STAGING,
-    find: async () => {
+    tally,
+    find: async (): Promise<ScryfallFile> => {
       const listing = await fetchBulkListing(client, "default_cards");
       return {
         uri: listing.jsonl_download_uri,
@@ -57,12 +55,29 @@ function scryfallSource(
         typeCatalogs: await fetchTypeCatalogs(client),
       };
     },
-    read: (db, file) =>
+    read: (file: ScryfallFile, take: (printings: AsyncIterable<StagedPrinting>) => Promise<void>) =>
       withDownloadFolder("scryfall", async (folder) => {
         const path = join(folder, "default-cards.jsonl.gz");
         await client.download(file.uri, path, { bytes: file.listing.compressed_size });
-        await stagePrintings(db, readPrintings(path, tally));
+        await take(readPrintings(path, tally));
       }),
+  };
+}
+
+// Scryfall as a source of the import run. Its file is the Default Cards file, so one
+// no newer than the newest loaded is left undownloaded, but its sets, symbols and types
+// are still refreshed. Reading streams the card file's printings into staging; saving
+// takes the whole snapshot in one call.
+function scryfallSource(
+  client: ScryfallClient,
+): ImportSource<ScryfallFile, ScryfallCounts, ScryfallCounts> {
+  const reader = scryfallReader(client);
+  const { tally } = reader;
+  return {
+    name: SCRYFALL_SOURCE,
+    staging: SCRYFALL_STAGING,
+    find: reader.find,
+    read: (db, file) => reader.read(file, (printings) => stagePrintings(db, printings)),
     save: (tx, file, flags) => saveSnapshot(tx, { ...file, cardFile: tally }, flags),
     saveUnchanged: (tx, file, flags) => saveSnapshot(tx, { ...file, cardFile: null }, flags),
     readSoFar: () => (tally.lines > 0 ? tally.summary() : {}),
@@ -89,29 +104,24 @@ export interface CheckReport extends ReadingCounts {
   peakMemoryMb: number;
 }
 
-// `--check`: every step against the real file except writing to the database.
+// `--check`: the run's own reader against the real file, its printings drained instead
+// of staged, and nothing written to the database.
 export async function checkScryfall(client: ScryfallClient): Promise<CheckReport> {
-  const listing = await fetchBulkListing(client, "default_cards");
-  const sets = await fetchSets(client);
-  const symbols = await fetchSymbols(client);
-  const typeCatalogs = await fetchTypeCatalogs(client);
-  const tally = new PrintingTally();
-  await withDownloadFolder("scryfall", async (folder) => {
-    const path = join(folder, "default-cards.jsonl.gz");
-    await client.download(listing.jsonl_download_uri, path, { bytes: listing.compressed_size });
-    for await (const printing of readPrintings(path, tally)) void printing;
+  const { tally, find, read } = scryfallReader(client);
+  const file = await find();
+  await read(file, async (printings) => {
+    for await (const printing of printings) void printing;
   });
-  const listed = new Set(sets.map((set) => set.code));
+  const listed = new Set(file.sets.map((set) => set.code));
   return {
-    fileUri: listing.jsonl_download_uri,
-    fileUpdatedAt: listing.updated_at,
-    compressedBytes: listing.compressed_size,
+    fileUri: file.uri,
+    fileUpdatedAt: file.listing.updated_at,
+    compressedBytes: file.listing.compressed_size,
     ...tally.summary(),
-    sets: sets.length,
-    symbols: symbols.length,
-    types: typeCounts(typeCatalogs),
+    sets: file.sets.length,
+    symbols: file.symbols.length,
+    types: typeCounts(file.typeCatalogs),
     setsNotListed: [...tally.setCodes].filter((code) => !listed.has(code)).sort(),
-    // maxRSS is in kilobytes.
-    peakMemoryMb: Math.round(process.resourceUsage().maxRSS / 1024),
+    peakMemoryMb: peakMemoryMb(),
   };
 }

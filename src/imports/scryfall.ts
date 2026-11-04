@@ -16,7 +16,9 @@
 //   npm run import:scryfall -- --force         load the card file anyway
 //   npm run import:scryfall -- --allow-missing let one run past the safety brake,
 //                                              after a person has checked the removals are real
-//   npm run import:scryfall -- --check         every step except the database
+//   npm run import:scryfall -- --check         reads Scryfall's files through the run's
+//                                              own reader and reports what it read;
+//                                              no database
 import { peakMemoryMb } from "@/db/import-run";
 import type { TableCounts } from "@/db/scryfall";
 import { describeOdd } from "@/lib/odd-records";
