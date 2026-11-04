@@ -264,6 +264,21 @@ class Reader {
       const typed = keyed[1]!;
       this.pos += keyed[0].length;
       const read = this.value(true);
+      // A word and a colon with nothing after them is a name word, as on Scryfall:
+      // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured Nov 4,
+      // 2026, #184). With another comparison Scryfall finds nothing, so it is skipped.
+      if (read.value === "" && read.form === "plain" && keyed[2] === ":") {
+        const value = keyed[0];
+        return make({
+          word: "name",
+          typed: "",
+          comparison: ":",
+          value,
+          form: "plain",
+          exact: false,
+          negated,
+        });
+      }
       if (read.value === "") return this.skip(start, this.pos, "has no value");
       const word = canonicalWord(typed) ?? typed.toLowerCase();
       const { form } = read;

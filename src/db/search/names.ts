@@ -26,10 +26,18 @@ function nameCondition(term: Term): SQL {
   }
   const value = sql`${term.value}::text`;
   if (term.exact) return sql`${cardPrinting.exactNames} @> ARRAY[${unaccentedLower(value)}]`;
-  // A word with no letters or digits left would match every name; it matches none.
+  // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds
+  // Fire // Ice and Sword of Fire and Ice (#184). Any other word with no letters or
+  // digits left matches none.
+  if (PUNCTUATION_ONLY.test(term.value)) return sql`TRUE`;
   const folded = foldName(value);
   return sql`(${folded} <> '' AND ${cardPrinting.foldedName} LIKE '%' || ${folded} || '%')`;
 }
+
+// Punctuation, as Scryfall drops it from a name word: ASCII marks and the three others
+// card names use (꞉ ® —). Measured Nov 4, 2026 with `goblin <mark>`: `// & , . ? ... %
+// ꞉ ® —` find every goblin; `★ ☆ † ×` find nothing, and so does `#`, which no name uses.
+const PUNCTUATION_ONLY = /^[!-"$-/:-@[-`{-~꞉®—]+$/;
 
 // "Did you mean" (decision 61, spec #35 user story 4). The search's typed name words:
 // plain words and quoted phrases, not `name:`, `!` or a pattern, as Scryfall offers one
@@ -168,13 +176,9 @@ function spelledForLink(name: string): string {
         !part.negated,
     )
     .map((term) => term.value);
-  // A word that folds to nothing (foldName), such as `//` in Fire // Ice, matches
-  // nothing as a plain word in our search, though it does on Scryfall's, whose link
-  // writes `fire // ice` (#184); until then such a name goes in quotes too.
   const plain =
     skipped.length === 0 &&
     words.length === parts.length &&
-    words.every((word) => /[a-z0-9æ]/.test(word.normalize("NFD"))) &&
     words.join(" ") === lower.split(/\s+/).join(" ");
   return plain ? lower : `"${lower}"`;
 }

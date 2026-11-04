@@ -199,8 +199,8 @@ Measured again Nov 4, 2026, from 00:10 Chicago time, the same way (ten requests,
 |---|---|---|
 | `t:instant lightening bolt` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant` |
 | `t:instant -t:creature lightening c:r bolt` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant+-t%3Acreature+c%3Ar">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant -t:creature c:r` |
-| `circle of protecton: red` | `Did you mean: <a href="/search?as=grid&order=name&q=circle+of+protection+red">circle of protection red</a>` | finds Circle of Protection: Red, so no suggestion (it ignores `protecton:`, with no value; #184). `"circle of protecton: red"`: Circle of Protection: Red, `circle of protection red` |
-| `"fire // icee"` | `Did you mean: <a href="/search?as=grid&order=name&q=fire+%2F%2F+ice">fire // ice</a>` | Fire // Ice, `"fire // ice"` (#184) |
+| `circle of protecton: red` | `Did you mean: <a href="/search?as=grid&order=name&q=circle+of+protection+red">circle of protection red</a>` | Circle of Protection: Red, `circle of protection red` (before #184 ours read `protecton:` as having no value, ignored it and found the card) |
+| `"fire // icee"` | `Did you mean: <a href="/search?as=grid&order=name&q=fire+%2F%2F+ice">fire // ice</a>` | Fire // Ice, `fire // ice` (quoted, `"fire // ice"`, before #184) |
 | `henzie toolbx torre` | `Did you mean: <a href="/search?as=grid&order=name&q=henzie+toolbox+torre">henzie toolbox torre</a>` | Henzie "Toolbox" Torre, `henzie toolbox torre` |
 | `(lightening bolt) -t:creature` | no "Did you mean" | none |
 | `t:instant (lightening bolt)` | no "Did you mean" | none |
@@ -216,7 +216,11 @@ Measured again Nov 4, 2026, from 00:10 Chicago time, the same way (ten requests,
 - The name is written in small letters, in the link and its text, whatever capitals were typed.
 - A quoted name comes back as plain words, without its quotes.
 - The name's own `"` and `:` are left out: Henzie "Toolbox" Torre gives `henzie toolbox torre`, and Circle of Protection: Red gives `circle of protection red`.
-- Scryfall writes Fire // Ice as `fire // ice`, which on Scryfall finds 4 cards, Fire // Ice among them. Ours finds none, since a name word with no letters matches nothing (#184), so until that is fixed we quote such a name (`"fire // ice"`), which finds the card.
+- Scryfall writes Fire // Ice as `fire // ice`, which on Scryfall finds 4 cards, Fire // Ice among them, and so does ours since #184.
+- **Name words of punctuation, and a word with a colon and no value (#184; measured Nov 4, 2026, `npm run scryfall:search` and ours on the full card database):**
+  - A plain name word of punctuation alone matches every name (ASCII marks and the three others card names use, `꞉ ® —`; `goblin %`, `goblin ꞉`, `goblin ®`, `goblin —` each find 259 cards on Scryfall, as `goblin` does). Other symbols match nothing on Scryfall and ours: `goblin ★`, `☆`, `†`, `×` find 0, and so does `goblin #` (no card name has a `#`), as does `cn:75★`, read as `cn:75 ★`. Examples: `fire // ice` and `fire & ice` each find 4 cards on Scryfall (Fire // Ice, Ghostfire Slice, Iceman and Firestar, Sword of Fire and Ice), and so does ours. `bolt //` finds the 40 cards `bolt` does. Before #184 ours matched no name with such a word.
+  - A word and a colon with nothing after them is a name word of the word itself: `protection: red` finds Circle of Protection: Red and Rune of Protection: Red on both sides; `goblin t:` counts as `goblin t` (Scryfall 122, ours 118); `goblin is:` as `goblin is` (12, 11); `goblin order:` and `goblin foo:` find nothing on either side; `goblin -foo:` finds every goblin. Before #184 ours ignored such a term with "has no value".
+  - With another comparison and no value, Scryfall finds nothing (`goblin t=`, `goblin pow>=`: 0 cards, no warning); ours still ignores the term with "has no value", as for other searches that would silently find nothing.
 - What we do: `search()` returns `didYouMean` as `{ name, search }`, the name as the card spells it and the corrected search as Scryfall's link writes it (`suggestCorrection` in `src/db/search/names.ts`). The search area sits beside the text, so the corrected search never carries it (decision 74). The search command prints both: `Did you mean Lightning Bolt? Search: lightning bolt t:instant`.
 
 **Regular expressions** ([guide][syn-regex], [regex page][rx]).

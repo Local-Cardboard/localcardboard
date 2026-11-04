@@ -57,6 +57,34 @@ describe("searching names", () => {
     expect(await names("bolt")).toEqual(BOLTS);
   });
 
+  // As on Scryfall, a word of punctuation alone matches every name: `fire // ice` finds
+  // Fire // Ice and every name with both words, while `★` and `#` match none (measured
+  // Nov 4, 2026, #184).
+  it("lets a word of punctuation alone match every name", async () => {
+    expect(await names("bolt //")).toEqual(BOLTS);
+    expect(await names("bolt &")).toEqual(BOLTS);
+    expect(await names("bolt —")).toEqual(BOLTS);
+    expect(await names("bolt ★")).toEqual([]);
+    expect(await names("bolt #")).toEqual([]);
+    expect(await names("lightning // bolt")).toEqual(
+      BOLTS.filter((name) => name.includes("Lightning")),
+    );
+  });
+
+  // As on Scryfall, `protection: red` is the name words `protection` and `red`, and
+  // `goblin t:` counts as `goblin t` (measured Nov 4, 2026, #184). With another
+  // comparison and no value Scryfall finds nothing, so ours still ignores it.
+  it("reads a word with a colon and no value as a name word", async () => {
+    expect(await names("lightning: bolt")).toEqual(await names("lightning bolt"));
+    expect(await names("bolt fire:")).toEqual(["Firebolt"]);
+    expect(await names("bolt -fire:")).toEqual(BOLTS.filter((name) => name !== "Firebolt"));
+    const equals = await find("bolt fire=");
+    expect(equals.cards.map((card) => card.name)).toEqual(BOLTS);
+    expect(equals.warnings).toEqual([
+      { text: "fire=", kind: "skipped", reason: "has no value", span: { start: 5, end: 10 } },
+    ]);
+  });
+
   // Old printings spell Aether with Æ, and players still type it.
   it("reads Æ as ae", async () => {
     expect(await names("æther")).toEqual(["Aether Vial"]);
@@ -312,15 +340,14 @@ describe("did you mean", () => {
       expect((await corrected("henzie toolbx torre"))?.search).toBe("henzie toolbox torre");
     });
 
-    // Scryfall's link writes `fire // ice`, but our search finds no card for `//` as a
-    // plain word (#184), so ours quotes the name until that is fixed.
-    it("quotes a name holding a word of punctuation alone", async () => {
+    // As Scryfall's link: `//` matches every name as a plain word (#184).
+    it("writes a name holding a word of punctuation alone as plain words", async () => {
       const fireIce = editedLine(searchLine("Shock"), 7, {
         name: "Fire // Ice",
         oracle_id: "8b2f3d4e-5c6a-4f7b-9d8e-0a1b2c3d4e5f",
       });
       await loadPrintings(database, [fireIce]);
-      expect((await corrected('"fire // icee"'))?.search).toBe('"fire // ice"');
+      expect((await corrected('"fire // icee"'))?.search).toBe("fire // ice");
     });
 
     it("never carries the search area (decision 74)", async () => {
