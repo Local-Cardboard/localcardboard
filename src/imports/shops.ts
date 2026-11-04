@@ -8,7 +8,8 @@
 //                                  but not in the file (left as it is), and peak memory
 //   npm run import:shops -- <file> loads another shop file the same way
 import { connectForImport } from "@/db/client";
-import { errorMessage, peakMemoryMb } from "@/db/import-run";
+import { peakMemoryMb } from "@/db/import-run";
+import { errorMessage } from "@/lib/error-message";
 import { importShopFile } from "@/lib/shop-import";
 
 const path = process.argv[2] ?? "data/shops.json";

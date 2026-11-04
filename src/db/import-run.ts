@@ -1,4 +1,5 @@
 import { and, desc, eq, max } from "drizzle-orm";
+import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
 import type { Db } from "./query";
 import { importRun, importStatus } from "./schema";
@@ -39,11 +40,6 @@ interface RunRecord {
   fileUpdatedAt?: Date;
   counts: Record<string, unknown>;
   error?: string;
-}
-
-// A thrown value's message, for the run log and the command's output.
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 // What a person can ask of a run on the command line.

@@ -21,6 +21,7 @@ import { marketPrice } from "@/db/prices";
 import { cardPrinting, type Finish, finishes, shop } from "@/db/schema";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
 import { getDatabaseUrl } from "@/lib/env";
+import { errorMessage } from "@/lib/error-message";
 
 const SOURCE = "made-up";
 
@@ -143,7 +144,7 @@ if (import.meta.main) {
   try {
     await main();
   } catch (error) {
-    console.error(`dev-stock: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`dev-stock: ${errorMessage(error)}`);
     process.exit(1);
   }
 }

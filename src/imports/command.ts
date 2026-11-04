@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { connectForImport } from "@/db/client";
 import type { ImportFlags } from "@/db/import-run";
+import { errorMessage } from "@/lib/error-message";
 
 // What every nightly import's command line shares. `--check` runs every step
 // except the database. Otherwise the job gets one database connection, closed at
@@ -32,7 +33,7 @@ export async function runImportCommand(
       await db.$client.end();
     }
   } catch (error) {
-    console.error(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`${name}: ${errorMessage(error)}`);
     process.exit(1);
   }
 }

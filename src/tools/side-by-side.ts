@@ -37,6 +37,7 @@ import {
   searchScryfall,
   waitForTurn,
 } from "@/lib/scryfall/search";
+import { errorMessage } from "@/lib/error-message";
 
 // The area `npm run search -- --place 0,0 --miles 1` searches: no shop in it, so a card
 // is found through its printings only.
@@ -75,6 +76,6 @@ try {
     await db.$client.end();
   }
 } catch (error) {
-  console.error(`side-by-side: ${error instanceof Error ? error.message : String(error)}`);
+  console.error(`side-by-side: ${errorMessage(error)}`);
   process.exit(1);
 }
