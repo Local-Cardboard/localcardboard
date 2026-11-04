@@ -23,6 +23,14 @@ export function cardKeyOf(oracleId: SQLWrapper, printingId: SQLWrapper): SQL {
 // The card a printing stands for, read through cardPrinting.
 export const cardKey = cardKeyOf(cardPrinting.oracleId, cardPrinting.scryfallId);
 
+// Whether a printing is one of the card with this key (cardKey), read through
+// cardPrinting: spelled out, not as cardKey = key, so Postgres finds them by the oracle
+// ID's index and the primary key rather than reading every printing.
+export function isOfCard(key: string): SQL {
+  return sql`(${cardPrinting.oracleId} = ${key}::uuid
+    OR (${cardPrinting.oracleId} IS NULL AND ${cardPrinting.scryfallId} = ${key}::uuid))`;
+}
+
 // What a shown printing carries: a search result's display fields (spec #174, "Search
 // results"), beside what search works out for it (whether it's in stock, its shops).
 // Each field's lookup sits beside its place, here and nowhere else: adding one (M5 picks

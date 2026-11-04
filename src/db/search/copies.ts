@@ -1,7 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { cardPrinting } from "@/db/schema";
-import { countedShops } from "@/db/shops";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { stockSummary } from "@/db/stock";
 import { orderColumns } from "./order";
@@ -16,8 +15,9 @@ import { representativeColumns } from "./representative";
 // alone, each copy word by its `printing` condition. Not a word group: every copy
 // word's group imports `copy` from here.
 
-// The copy in a pair: one in-stock line of the stock summary (decision 62) at a
-// counted shop. A copy word's `pair` condition reads these.
+// The copy in a pair: one line of the stock summary (decision 62), which holds only the
+// stock lines that count: in stock, at a counted shop, on a shown printing. A copy word's
+// `pair` condition reads these.
 export const copy = {
   scryfallId: sql`stock_copy.scryfall_id`,
   shopId: sql`stock_copy.shop_id`,
@@ -55,11 +55,11 @@ const printingColumns = (result: SQL) => sql`${cardPrinting.scryfallId} AS scryf
 //   ID and the copy's shop_price. The shown page's shops get their fields last (stock.ts's
 //   shopsJson).
 export function matchingAndFitting({ printing, pair, area, result }: FittingSearch): SQL {
-  const fittingColumns = sql`counted.id AS shop_id, stock_copy.shop_price`;
+  const fittingColumns = sql`stock_copy.shop_id, stock_copy.shop_price`;
   // Without a copy word a pair passes when its printing does, so the pairs are the
   // matching printings' copies: one search of the printings, as before copy words.
   if (!pair) {
-    const matchingCopies = joinShops(sql`matching.scryfall_id`, area);
+    const matchingCopies = joinCopies(sql`matching.scryfall_id`, area);
     return sql`matching AS (
       SELECT ${printingColumns(result)} FROM ${cardPrinting} WHERE ${isShown} AND (${printing})
     ),
@@ -69,7 +69,7 @@ export function matchingAndFitting({ printing, pair, area, result }: FittingSear
       ${matchingCopies}
     )`;
   }
-  const printingCopies = joinShops(cardPrinting.scryfallId, area);
+  const printingCopies = joinCopies(cardPrinting.scryfallId, area);
   return sql`fitting AS (
       SELECT ${cardKey} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
         ${fittingColumns}
@@ -84,8 +84,8 @@ export function matchingAndFitting({ printing, pair, area, result }: FittingSear
     )`;
 }
 
-// Each in-stock copy of the printing at a counted shop, as `stock_copy` and `counted`.
-function joinShops(printingId: SQL | typeof cardPrinting.scryfallId, area: Area | undefined): SQL {
-  return sql`JOIN ${stockSummary} AS stock_copy ON stock_copy.scryfall_id = ${printingId}
-    JOIN ${countedShops({ area })} AS counted ON counted.id = stock_copy.shop_id`;
+// Each copy of the printing that counts, inside the search area when there is one, as
+// `stock_copy`.
+function joinCopies(printingId: SQL | typeof cardPrinting.scryfallId, area: Area | undefined): SQL {
+  return sql`JOIN ${stockSummary({ area })} AS stock_copy ON stock_copy.scryfall_id = ${printingId}`;
 }

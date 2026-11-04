@@ -1,11 +1,29 @@
 import { sql, type SQL } from "drizzle-orm";
+import type { Area } from "./geography";
 import { type Db, rows } from "./query";
-import { type Condition, type Finish, shop, stockLine } from "./schema";
+import {
+  cardPrinting,
+  type Condition,
+  conditions,
+  type Finish,
+  finishes,
+  shop,
+  stockLine,
+} from "./schema";
+import {
+  countedShopOrder,
+  countedShops,
+  type FoundShop,
+  type FoundShopJson,
+  readFoundShop,
+} from "./shops";
+import { isOfCard, isShown } from "./shown-printings";
 
 // The stock module: the only code that names the stock table besides the schema
 // (decisions 7 and 62). Every stock line is written here, one shop's whole stock from
-// one source at a time, and search reads stock only through its summary, so a later
-// change to the table touches only this module.
+// one source at a time, and read here: search reads stock only through its summary, and
+// a card's page through cardStock, so a later change to the table touches only this
+// module, and the two never disagree about which lines count.
 
 // One stock line as a source gives it: what the shop has of one printing in one finish,
 // condition and language. A count, or when the source says only whether the shop has
@@ -89,15 +107,97 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
   });
 }
 
+// The stock lines that count (decisions 49, 60, 74 and 77): in stock, at a counted shop
+// (listed, inside the search area when there is one), on a shown printing. Both reads
+// take them from here: from stock_line, joined to the shop as `counted` (countedShops'
+// columns) and to its printing as cardPrinting.
+function countingLines(area: Area | undefined): SQL {
+  return sql`FROM ${stockLine}
+    JOIN ${countedShops({ area })} AS counted ON counted.id = ${stockLine.shopId}
+    JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = ${stockLine.scryfallId}
+    WHERE ${stockLine.inStock} AND ${isShown}`;
+}
+
 // The stock summary: the only way search reads stock (decision 62). A subquery of the
-// in-stock lines of listed shops, keyed by printing and shop, with each line's finish,
-// language and shop price.
+// stock lines that count, inside the search area when there is one, keyed by printing
+// and shop, with each line's finish, language and shop price.
 // Columns: scryfall_id, shop_id, finish, lang, shop_price.
-export const stockSummary: SQL = sql`(
-  SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
-    ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
-    ${stockLine.shopPrice} AS shop_price
-  FROM ${stockLine}
-  JOIN ${shop} ON ${shop.id} = ${stockLine.shopId}
-  WHERE ${stockLine.inStock} AND ${shop.listed}
-)`;
+export function stockSummary({ area }: { area?: Area } = {}): SQL {
+  return sql`(
+    SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
+      ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
+      ${stockLine.shopPrice} AS shop_price
+    ${countingLines(area)}
+  )`;
+}
+
+// One of a card's stock lines, for its page: every field, and the shop.
+export interface CardStockLine {
+  // The shown printing the line is of.
+  scryfallId: string;
+  finish: Finish;
+  condition: Condition;
+  lang: string;
+  // Null when the shop says only that it has the printing in stock.
+  quantity: number | null;
+  // Null when the shop gives no price.
+  shopPrice: string | null;
+  // When the latest stock from the shop that holds the line reached us (decision 80).
+  lastUpdated: Date;
+  shop: FoundShop;
+}
+
+// A column's place in a list, to sort by the list's order.
+function inListOrder(list: readonly string[], column: unknown): SQL {
+  const values = sql.join(
+    list.map((value) => sql`${value}`),
+    sql`, `,
+  );
+  return sql`array_position(ARRAY[${values}]::text[], ${column})`;
+}
+
+// The order of a card's stock lines: by shop in the counted shops' order (nearest first
+// with an area, else by slug), then by printing (set code and collector number), finish
+// in the schema's order, condition from best to worst, and language.
+const cardStockOrder = sql`${countedShopOrder}, ${cardPrinting.setCode},
+  ${cardPrinting.collectorNumber}, ${inListOrder(finishes, stockLine.finish)},
+  ${inListOrder(conditions, stockLine.condition)}, ${stockLine.lang}`;
+
+// The stock lines that count of the card with this key (decision 47): in stock, at a
+// counted shop, on its shown printings, in cardStockOrder.
+export async function cardStock(
+  db: Db,
+  cardKey: string,
+  { area }: { area?: Area } = {},
+): Promise<CardStockLine[]> {
+  const found = await rows<{
+    scryfall_id: string;
+    finish: Finish;
+    condition: Condition;
+    lang: string;
+    quantity: number | null;
+    shop_price: string | null;
+    last_updated: string;
+    shop: string;
+  }>(
+    db,
+    sql`SELECT ${stockLine.scryfallId}::text AS scryfall_id, ${stockLine.finish} AS finish,
+        ${stockLine.condition} AS condition, ${stockLine.lang} AS lang,
+        ${stockLine.quantity} AS quantity, ${stockLine.shopPrice}::text AS shop_price,
+        to_char(${stockLine.updatedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+          AS last_updated,
+        counted.found::text AS shop
+      ${countingLines(area)} AND ${isOfCard(cardKey)}
+      ORDER BY ${cardStockOrder}`,
+  );
+  return found.map((line) => ({
+    scryfallId: line.scryfall_id,
+    finish: line.finish,
+    condition: line.condition,
+    lang: line.lang,
+    quantity: line.quantity,
+    shopPrice: line.shop_price,
+    lastUpdated: new Date(line.last_updated),
+    shop: readFoundShop(JSON.parse(line.shop) as FoundShopJson),
+  }));
+}
