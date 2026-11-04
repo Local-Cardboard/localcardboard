@@ -40,6 +40,10 @@ Cards Scryfall leaves out of results unless a search names them: tokens, emblems
 **Content warning**:
 Scryfall's flag on a printing it advises against using, e.g. the printings of the seven cards Wizards removed from play in 2020 over racist depictions.
 
+**Shown printing**:
+A printing search and screens may show: one with no content warning that isn't missing.
+_Avoid_: searchable printing, visible printing
+
 **Set**:
 Printings released together under one Scryfall code, e.g. BLB. Token, promo and Commander-deck products count as sets of their own.
 _Avoid_: expansion, edition
@@ -81,6 +85,10 @@ _Avoid_: stock item, listing, inventory item
 **In stock**:
 A shop has a card, or one printing of it, in stock when it has a stock line for it with at least one copy, according to the latest stock the shop gave us.
 _Avoid_: available
+
+**Last updated**:
+When the latest stock a shop gave us that holds a stock line reached us. Every line in it shares that time, whether or not it changed.
+_Avoid_: last changed
 
 **Shop price**:
 What a shop asks for one copy on a stock line.
@@ -172,6 +180,10 @@ A shop's permanent short name: its common name plus city, e.g. `board-wipe-owass
 **Listed**:
 Whether a shop is shown on the site. Shops are hidden, never deleted.
 
+**Counted shop**:
+A listed shop inside the search area, or any listed shop when there is no search area: the only shops whose stock players are shown.
+_Avoid_: nearby shop
+
 **Weekly event**:
 A game night that repeats every week at the same time, e.g. Commander on Thursdays at 6 pm.
 
@@ -188,4 +200,8 @@ A record in a source file that doesn't look right. It is skipped and listed; a f
 An import's stop when a run would remove or drop too much at once: nothing changes until a person checks and reruns it.
 
 **Missing**:
-A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted, but search never shows a missing printing.
+A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted, but neither search nor screens show a missing printing.
+
+**Import run**:
+One run of one import for one source (the Scryfall card file, MTGJSON's prices, one tag file, the shop file, one shop's stock), recorded in the run log, skipped and failed runs too.
+_Avoid_: job (the command, which can hold several import runs), sync
