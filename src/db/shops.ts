@@ -69,7 +69,8 @@ export function listCountedShops(db: Db, filter: CountedShopFilter = {}): Promis
 // The listed shops the name names outside the search area, nearest first: why a shop:
 // term matches nothing (decision 74).
 export function shopsOutside(db: Db, name: string, area: Area): Promise<FoundShop[]> {
-  return listShops(db, shopsWhere(area, sql`NOT ${inArea(shop.location, area)}`, name));
+  const inside = inArea(shop.location, area);
+  return listShops(db, shopsWhere(area, sql`NOT ${inside}`, name));
 }
 
 // Listed shops meeting `where` and the name, with each one's distance from the area's
@@ -85,11 +86,12 @@ function shopsWhere(area: Area | undefined, where: SQL | undefined, name?: strin
     );
   }
   const found = jsonObject(foundShopFields(distance));
+  const matching = sql.join(conditions, sql` AND `);
   return sql`(
     SELECT ${shop.id} AS id, ${shop.slug} AS slug, ${distance} AS distance_miles,
       ${found} AS found
     FROM ${shop}
-    WHERE ${sql.join(conditions, sql` AND `)}
+    WHERE ${matching}
   )`;
 }
 

@@ -85,6 +85,8 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
     if (lines.length === 0) return 0;
     // One JSON parameter, as text, however many lines: PGlite and postgres.js both send
     // text unchanged (a jsonb parameter differs between them).
+    const arrivedAt = stock.arrivedAt.toISOString();
+    const linesJson = JSON.stringify(lines);
     const [written] = await rows<{ n: number | string }>(
       tx,
       sql`WITH written AS (
@@ -92,8 +94,8 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
           in_stock, shop_price, source, updated_at)
         SELECT ${found.id}, line.scryfall_id, line.finish, line.condition, line.lang,
           line.quantity, line.in_stock, line.shop_price, ${stock.source},
-          ${stock.arrivedAt.toISOString()}::timestamptz
-        FROM jsonb_to_recordset(${JSON.stringify(lines)}::text::jsonb) AS line (
+          ${arrivedAt}::timestamptz
+        FROM jsonb_to_recordset(${linesJson}::text::jsonb) AS line (
           scryfall_id uuid, finish text, condition text, lang text, quantity integer,
           in_stock boolean, shop_price numeric
         )
@@ -114,8 +116,9 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
 // take them from here: from stock_line, joined to the shop as `counted` (countedShops'
 // columns) and to its printing as cardPrinting.
 function countingLines(area: Area | undefined): SQL {
+  const counted = countedShops({ area });
   return sql`FROM ${stockLine}
-    JOIN ${countedShops({ area })} AS counted ON counted.id = ${stockLine.shopId}
+    JOIN ${counted} AS counted ON counted.id = ${stockLine.shopId}
     JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = ${stockLine.scryfallId}
     WHERE ${stockLine.inStock} AND ${isShown}`;
 }
@@ -125,11 +128,12 @@ function countingLines(area: Area | undefined): SQL {
 // and shop, with each line's finish, language and shop price.
 // Columns: scryfall_id, shop_id, finish, lang, shop_price.
 export function stockSummary({ area }: { area?: Area } = {}): SQL {
+  const lines = countingLines(area);
   return sql`(
     SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
       ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
       ${stockLine.shopPrice} AS shop_price
-    ${countingLines(area)}
+    ${lines}
   )`;
 }
 
@@ -161,9 +165,10 @@ function inListOrder(list: readonly string[], column: unknown): SQL {
 // The order of a card's stock lines: by shop in the counted shops' order (nearest first
 // with an area, else by slug), then by printing (set code and collector number), finish
 // in the schema's order, condition from best to worst, and language.
+const finishOrder = inListOrder(finishes, stockLine.finish);
+const conditionOrder = inListOrder(conditions, stockLine.condition);
 const cardStockOrder = sql`${countedShopOrder}, ${cardPrinting.setCode},
-  ${cardPrinting.collectorNumber}, ${inListOrder(finishes, stockLine.finish)},
-  ${inListOrder(conditions, stockLine.condition)}, ${stockLine.lang}`;
+  ${cardPrinting.collectorNumber}, ${finishOrder}, ${conditionOrder}, ${stockLine.lang}`;
 
 // The stock lines that count of the card with this key (decision 47): in stock, at a
 // counted shop, on its shown printings, in cardStockOrder.
@@ -172,6 +177,8 @@ export async function cardStock(
   cardKey: string,
   { area }: { area?: Area } = {},
 ): Promise<CardStockLine[]> {
+  const lines = countingLines(area);
+  const ofCard = isOfCard(cardKey);
   const found = await rows<{
     scryfall_id: string;
     finish: Finish;
@@ -189,7 +196,7 @@ export async function cardStock(
         to_char(${stockLine.updatedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
           AS last_updated,
         counted.found::text AS shop
-      ${countingLines(area)} AND ${isOfCard(cardKey)}
+      ${lines} AND ${ofCard}
       ORDER BY ${cardStockOrder}`,
   );
   return found.map((line) => ({

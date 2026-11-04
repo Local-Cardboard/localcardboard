@@ -61,11 +61,14 @@ const SHOWN_FIELDS: Lookups<ShownPrinting> = {
   },
 };
 
+// Every shown field of the printing as one JSON object.
+const shownFieldsJson = jsonObject(SHOWN_FIELDS);
+
 // The shown printing with this ID as JSON text, for readShownPrinting; null when there's
 // no such printing or it isn't shown, as on the one row a page past the last returns.
 export function shownPrintingJson(printingId: SQL): SQL {
   return sql`(
-    SELECT ${jsonObject(SHOWN_FIELDS)}::text
+    SELECT ${shownFieldsJson}::text
     FROM ${cardPrinting} WHERE ${cardPrinting.scryfallId} = ${printingId} AND ${isShown}
   )`;
 }
@@ -84,9 +87,10 @@ export async function shownPrintings(
     printingIds.map((id, place) => sql`(${id}::uuid, ${place}::integer)`),
     sql`, `,
   );
+  const shown = shownPrintingJson(sql`given.id`);
   const found = await rows<{ shown: string | null }>(
     db,
-    sql`SELECT ${shownPrintingJson(sql`given.id`)} AS shown
+    sql`SELECT ${shown} AS shown
       FROM (VALUES ${ids}) AS given(id, place) ORDER BY given.place`,
   );
   return found.flatMap(({ shown }) => (shown === null ? [] : [readShownPrinting(shown)]));
