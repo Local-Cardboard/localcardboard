@@ -2,7 +2,6 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
-import { lookUpShops, shopsOutside, type FoundShop } from "@/db/shops";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
 import { readDisplayOptions, withoutDisplayOptions } from "@/lib/search/display-options";
 import { postgresPattern } from "@/lib/search/patterns";
@@ -60,7 +59,14 @@ import { statWords } from "./stats";
 import { inStock, readShops, resultShops, shopsJson, type SearchShop } from "./stock";
 import { textWords } from "./text";
 import { typeRuleWords } from "./type-rules";
-import { NEEDS_A_COPY, type CopyCondition, type SearchContext, type WordGroup } from "./word-group";
+import {
+  KEPT_TERM_WARNINGS,
+  NEEDS_A_COPY,
+  type CopyCondition,
+  type KeptTermWarning,
+  type SearchContext,
+  type WordGroup,
+} from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
 // #35). It reads only our own database, never Scryfall (decision 58). By default it
@@ -120,10 +126,7 @@ export interface SearchWarning {
   span: Span;
 }
 
-// Why a term search kept matches nothing: a shop: naming no listed shop, or only shops
-// outside the search area (decision 74).
-const KEPT_TERM_WARNINGS = ["no-such-shop", "outside-area"] as const;
-export type KeptTermWarning = (typeof KEPT_TERM_WARNINGS)[number];
+export type { KeptTermWarning };
 
 // Whether the warning is about a term search kept, not one it left out.
 export function isKeptWarning({ kind }: SearchWarning): boolean {
@@ -162,7 +165,7 @@ export const TIME_LIMIT_MS = 5_000;
 
 export async function search(db: Db, request: SearchRequest): Promise<SearchResult> {
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE } = request;
-  const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds() };
+  const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds(), area };
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
   }
@@ -177,7 +180,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   // The display options in effect (display-options.ts).
   const options = readDisplayOptions(text);
   const reading = withReplaced(await withTermsChecked(db, unchecked, context), options.replaced);
-  const warnings = warningsFor(reading, await shopWarnings(db, reading, area));
+  const warnings = warningsFor(reading, await keptWarnings(db, reading, context));
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
     refusal,
@@ -339,37 +342,24 @@ async function patternProblem(db: Db, pattern: string): Promise<string | undefin
   }
 }
 
-// Each shop: term that matches nothing, and why (decision 74). Unlike an ignored term,
-// it stays in the search: shop:nowhere t:goblin finds nothing, and shop:nowhere or
-// t:goblin the goblins. A text naming a shop inside the area gets no warning, though it
-// may name others outside it.
-async function shopWarnings(
+// Each term that matches nothing though it stays in the search, and why: its word
+// group's kept warning (word-group.ts), such as shop:'s (decision 74). Unlike an
+// ignored term, shop:nowhere t:goblin finds nothing, and shop:nowhere or t:goblin the
+// goblins.
+async function keptWarnings(
   db: Db,
   reading: SearchReading,
-  area: Area | undefined,
+  context: SearchContext,
 ): Promise<SearchWarning[]> {
   const found: SearchWarning[] = [];
   for (const term of reading.terms) {
-    if (term.word !== "shop" || term.treatment.kind !== "searched") continue;
-    if ((await lookUpShops(db, term.value, area)).length > 0) continue;
+    if (term.treatment.kind !== "searched") continue;
+    const warning = await groupKeptWarnings[term.word]?.(db, term, context);
+    if (!warning) continue;
     const { span } = term;
-    const text = reading.text.slice(span.start, span.end);
-    const outside = area ? await shopsOutside(db, term.value, area) : [];
-    found.push(
-      area && outside.length > 0
-        ? { text, kind: "outside-area", reason: outsideReason(outside, area), span }
-        : { text, kind: "no-such-shop", reason: `no shop matches "${term.value}"`, span },
-    );
+    found.push({ text: reading.text.slice(span.start, span.end), ...warning, span });
   }
   return found;
-}
-
-// "Test OKC Collectibles is 97.8 miles away, outside the 10-mile search area".
-function outsideReason(shops: FoundShop[], area: Area): string {
-  const away = shops.map(
-    ({ name, distanceMiles = 0 }) => `${name} is ${distanceMiles.toFixed(1)} miles away`,
-  );
-  return `${away.join(", ")}, outside the ${Number(area.miles.toFixed(1))}-mile search area`;
 }
 
 // Every ignored term and skipped stretch, and the kept terms' warnings, in the order of
@@ -469,6 +459,7 @@ function fromEveryGroup<K extends keyof WordGroup>(kind: K): NonNullable<WordGro
 
 const groupConditions = fromEveryGroup("conditions");
 const groupChecks = fromEveryGroup("checks");
+const groupKeptWarnings = fromEveryGroup("keptWarnings");
 const groupIsWords = fromEveryGroup("isWords");
 const groupCopyConditions = fromEveryGroup("copyConditions");
 const groupCopyIsWords = fromEveryGroup("copyIsWords");

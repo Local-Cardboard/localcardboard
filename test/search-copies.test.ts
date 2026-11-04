@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { search, WORD_GROUPS, type SearchRequest } from "@/db/search/engine";
+import { search, type SearchRequest } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { searchWords } from "@/lib/search/words";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import {
   copyLines,
@@ -177,22 +176,5 @@ describe("a card's shops", () => {
       ["test-downtown", "0.25"],
       ["test-midtown", "0.30"],
     ]);
-  });
-});
-
-describe("copy words", () => {
-  // docs/agents/search-words.md, "Copy words": a word the words module marks as a copy
-  // word is answered by a group's copy conditions, and no other word is.
-  it("are answered by copy conditions, and only they are", () => {
-    const copyWords = Object.entries(searchWords).flatMap(([word, spec]) =>
-      spec.kind === "copy" && spec.built ? [word] : [],
-    );
-    const copyIsWords = Object.entries(searchWords.is?.values ?? {}).flatMap(([value, spec]) =>
-      spec.kind === "copy" && spec.built ? [value] : [],
-    );
-    const answered = (kind: "copyConditions" | "copyIsWords") =>
-      WORD_GROUPS.flatMap((group) => Object.keys(group[kind] ?? {})).toSorted();
-    expect(answered("copyConditions")).toEqual(copyWords.toSorted());
-    expect(answered("copyIsWords")).toEqual(copyIsWords.toSorted());
   });
 });
