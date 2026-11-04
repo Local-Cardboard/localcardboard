@@ -2,7 +2,7 @@
 
 Shows Magic players which local game shops have a card in stock, then sends them to the shop. Pilot: Tulsa.
 
-Before design or data-model work, read the ADRs your task cites (decision 49 is `docs/adr/0049-*.md`) and the `docs/architecture.md` sections they name; read the whole of `docs/architecture.md` only for new design. It holds the design, the trade-offs and the open questions. Ask Ronny before re-deciding any ADR, and update the ADR in the same PR whenever a decision changes.
+Before design or data-model work, read the ADRs your task cites (decision 49 is `docs/adr/0049-*.md`) and the `docs/architecture.md` sections they name; read the whole of `docs/architecture.md` only for new design. It holds the design, the trade-offs and the open questions. Ask Ronny before re-deciding an ADR about a feature, a cost or an outside rule; re-decide a technical one yourself, saying why in it. Update the ADR in the same PR whenever a decision changes.
 
 ## Stack
 
@@ -23,7 +23,8 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 
 ## Workflow
 
-- One milestone per branch, through a PR that Ronny merges.
+- Ronny decides features (what's added, and what players and shops see and do), costs, and how we follow outside rules (Scryfall's, MTGJSON's, Wizards', privacy). Decide everything else yourself: fix a bug and note it in the PR, and show technical choices as a short "Decided" list in the plan or PR, including any a skill says to check with the user. Ask a feature question the spec didn't settle when it comes up, and carry on with other tickets meanwhile.
+- One milestone per branch, through a PR that Ronny merges. Work of several tickets, upkeep included, gets a milestone of its own (decision 75).
 - Size each ticket to one behaviour, about 300 changed lines with tests. Base the estimate on a similar past commit's size (`git log --shortstat`), not a guess.
 - Work on the branch the shared folder is on; switch it only when Ronny names the branch. Put side branches in a git worktree.
 - `/implement-spec`: the milestone's branch is the integration branch. Its one PR opens as a draft, labelled `build`, at the milestone's first push, and Greptile reviews every push; handle its comments, on side PRs too, per `docs/agents/greptile.md`. Point each builder at `docs/agents/builder-brief.md`, and add only what's particular to its ticket.

@@ -33,4 +33,4 @@ Run every command in the foreground and wait for it there, a long one with Bash'
 - Run `git merge <integration branch>` at its tip, resolve any conflict keeping both sides, and rerun the checks.
 - Leave pushing, the integration branch and the ticket to the orchestrator.
 - A choice that changes what a decision or the spec says: edit the ADR in your commit, and quote the spec line to change in your report; the orchestrator edits the spec issue.
-- **Report, short:** branch and worktree path; commits; check results and any rerun; each word's count beside Scryfall's; anything Ronny must decide (a gap you couldn't explain, a ticket statement that turned out wrong).
+- **Report, short:** branch and worktree path; commits; check results and any rerun; each word's count beside Scryfall's; anything Ronny must decide (a feature, a cost or an outside rule the ticket didn't settle, such as a gap with Scryfall you couldn't explain); and each technical choice the ticket didn't make, as decided.
