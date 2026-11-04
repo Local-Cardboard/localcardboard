@@ -1,45 +1,18 @@
-import { and, asc, eq, sql, type SQL } from "drizzle-orm";
-import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { asc, eq, sql, type SQL } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import { weekdays, type ShopEntry } from "@/lib/shop-file";
-import { inArea, milesBetween, type Area, type LatLng } from "./geography";
+import { inArea, milesBetween, type Area } from "./geography";
+import { rows, type Db } from "./query";
 import { shop, shopWeeklyEvent } from "./schema";
 
-type Db = PgAsyncDatabase<PgQueryResultHKT>;
-type ShopRow = typeof shop.$inferSelect;
-
-export type NearbyShop = ShopRow & { distanceMiles: number };
-
-// Listed shops within `miles` of `point`, nearest first.
-export async function shopsNear(db: Db, point: LatLng, miles: number): Promise<NearbyShop[]> {
-  const distance = milesBetween(shop.location, point).mapWith(Number);
-  return (
-    await db
-      .select({ shop, distanceMiles: distance })
-      .from(shop)
-      .where(and(eq(shop.listed, true), inArea(shop.location, { place: point, miles })))
-      .orderBy(distance, asc(shop.slug))
-  ).map((row) => ({ ...row.shop, distanceMiles: row.distanceMiles }));
-}
-
-// The shops that count for a search, as a subquery: every listed shop, or only those
-// inside the area when there is one (decision 74). Columns: id, slug, name, and
-// distance_miles, null without an area.
-export function countedShops(area: Area | undefined): SQL {
-  const distance = area ? milesBetween(shop.location, area.place) : sql`NULL::double precision`;
-  return sql`(
-    SELECT ${shop.id} AS id, ${shop.slug} AS slug, ${shop.name} AS name, ${distance} AS distance_miles
-    FROM ${shop}
-    WHERE ${shop.listed}${area ? sql` AND ${inArea(shop.location, area)}` : sql``}
-  )`;
-}
-
-// The shop lookup (#110; decisions 68 and 74), behind search's shop: and M5's
-// as-you-type list: listed shops whose slug is the text or whose name holds it,
-// ignoring case. The text is plain text, never a pattern.
-export function shopNamed(text: string): SQL {
-  const lower = text.toLowerCase();
-  return sql`${shop.listed} AND (lower(${shop.slug}) = ${lower} OR strpos(lower(${shop.name}), ${lower}) > 0)`;
+// Which shops count (decisions 26 and 74; glossary, "counted shop"): listed shops,
+// inside the search area when there is one. A name narrows them as the shop lookup
+// does (#110; decisions 68 and 74), for search's shop: and M5's as-you-type list:
+// shops whose slug is the name or whose name holds it, ignoring case; the name is
+// plain text, never a pattern.
+export interface CountedShopFilter {
+  area?: Area;
+  name?: string;
 }
 
 export interface FoundShop {
@@ -49,32 +22,52 @@ export interface FoundShop {
   distanceMiles?: number;
 }
 
-// The shops the text names inside the search area, nearest first, or every listed
-// shop it names, by slug, without one.
-export function lookUpShops(db: Db, text: string, area?: Area): Promise<FoundShop[]> {
-  return namedShops(db, text, area, area && inArea(shop.location, area));
+// The counted shops as a subquery, for search and the stock module. Columns: id, slug,
+// name, and distance_miles, null without an area.
+export function countedShops({ area, name }: CountedShopFilter = {}): SQL {
+  return shopsWhere(area, area && inArea(shop.location, area), name);
 }
 
-// The listed shops the text names outside the search area, nearest first: why a
-// shop: term matches nothing (decision 74).
-export function shopsOutside(db: Db, text: string, area: Area): Promise<FoundShop[]> {
-  return namedShops(db, text, area, sql`NOT ${inArea(shop.location, area)}`);
+// The counted shops as a list, for the shop lookup and pages: nearest first with an
+// area, else by slug.
+export function listCountedShops(db: Db, filter: CountedShopFilter = {}): Promise<FoundShop[]> {
+  return listShops(db, countedShops(filter));
 }
 
-async function namedShops(
-  db: Db,
-  text: string,
-  area: Area | undefined,
-  where: SQL | undefined,
-): Promise<FoundShop[]> {
-  const distance = area && milesBetween(shop.location, area.place).mapWith(Number);
-  const found = await db
-    .select({ slug: shop.slug, name: shop.name, distanceMiles: distance ?? sql<null>`NULL` })
-    .from(shop)
-    .where(and(shopNamed(text), where))
-    .orderBy(...(distance ? [distance] : []), asc(shop.slug));
-  return found.map(({ distanceMiles, ...named }) =>
-    distanceMiles === null ? named : { ...named, distanceMiles },
+// The listed shops the name names outside the search area, nearest first: why a shop:
+// term matches nothing (decision 74).
+export function shopsOutside(db: Db, name: string, area: Area): Promise<FoundShop[]> {
+  return listShops(db, shopsWhere(area, sql`NOT ${inArea(shop.location, area)}`, name));
+}
+
+// Listed shops meeting `where` and the name, with each one's distance from the area's
+// middle when there's an area.
+function shopsWhere(area: Area | undefined, where: SQL | undefined, name?: string): SQL {
+  const distance = area ? milesBetween(shop.location, area.place) : sql`NULL::double precision`;
+  const conditions = [sql`${shop.listed}`];
+  if (where) conditions.push(where);
+  if (name !== undefined) {
+    const lower = name.toLowerCase();
+    conditions.push(
+      sql`(lower(${shop.slug}) = ${lower} OR strpos(lower(${shop.name}), ${lower}) > 0)`,
+    );
+  }
+  return sql`(
+    SELECT ${shop.id} AS id, ${shop.slug} AS slug, ${shop.name} AS name, ${distance} AS distance_miles
+    FROM ${shop}
+    WHERE ${sql.join(conditions, sql` AND `)}
+  )`;
+}
+
+async function listShops(db: Db, shops: SQL): Promise<FoundShop[]> {
+  const found = await rows<{ slug: string; name: string; distance_miles: number | null }>(
+    db,
+    sql`SELECT slug, name, distance_miles FROM ${shops} AS listed ORDER BY distance_miles, slug`,
+  );
+  return found.map(({ slug, name, distance_miles }) =>
+    distance_miles === null
+      ? { slug, name }
+      : { slug, name, distanceMiles: Number(distance_miles) },
   );
 }
 

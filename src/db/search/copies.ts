@@ -87,5 +87,5 @@ export function matchingAndFitting({ printing, pair, area, result }: FittingSear
 // Each in-stock copy of the printing at a counted shop, as `stock_copy` and `counted`.
 function joinShops(printingId: SQL | typeof cardPrinting.scryfallId, area: Area | undefined): SQL {
   return sql`JOIN ${stockSummary} AS stock_copy ON stock_copy.scryfall_id = ${printingId}
-    JOIN ${countedShops(area)} AS counted ON counted.id = stock_copy.shop_id`;
+    JOIN ${countedShops({ area })} AS counted ON counted.id = stock_copy.shop_id`;
 }

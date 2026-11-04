@@ -1,8 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import type { Db } from "@/db/query";
-import { shop } from "@/db/schema";
-import { lookUpShops, shopNamed, shopsOutside, type FoundShop } from "@/db/shops";
+import { countedShops, listCountedShops, shopsOutside, type FoundShop } from "@/db/shops";
 import type { Term } from "@/lib/search/reader";
 import { copy } from "./copies";
 import {
@@ -15,7 +14,7 @@ import {
 
 // shop: (#110), our own copy word (decision 68): shop:planar-games-tulsa (a slug) or
 // shop:"gaming hoard" (part of a name) finds what the shops it names have, through the
-// shop lookup (shopNamed, src/db/shops.ts). Every pair's shop is already counted, so a
+// counted shops with a name (src/db/shops.ts). Every pair's shop is already counted, so a
 // named shop outside the search area has no pair; its kept warning says so, as it does
 // of a text naming no shop (decision 74). Research note §2, "Shops".
 export const shopWords: WordGroup = {
@@ -27,7 +26,7 @@ export const shopWords: WordGroup = {
 // with a minus sign or without.
 function shopCondition(term: Term): CopyCondition {
   return {
-    pair: sql`${copy.shopId} IN (SELECT ${shop.id} FROM ${shop} WHERE ${shopNamed(term.value)})`,
+    pair: sql`${copy.shopId} IN (SELECT named.id FROM ${countedShops({ name: term.value })} AS named)`,
     printing: NEEDS_A_COPY,
   };
 }
@@ -40,7 +39,7 @@ async function shopWarning(
   term: Term,
   { area }: SearchContext,
 ): Promise<KeptWarning | undefined> {
-  if ((await lookUpShops(db, term.value, area)).length > 0) return undefined;
+  if ((await listCountedShops(db, { area, name: term.value })).length > 0) return undefined;
   const outside = area ? await shopsOutside(db, term.value, area) : [];
   return area && outside.length > 0
     ? { kind: "outside-area", reason: outsideReason(outside, area) }
