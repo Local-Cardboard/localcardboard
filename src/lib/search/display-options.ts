@@ -6,7 +6,7 @@ import {
   type Span,
   type Term,
 } from "./reader";
-import { canonicalValue, isDisplayOption } from "./words";
+import { canonicalValue, isDisplayOption, isSwitchOption } from "./words";
 
 // The display options in a search text (spec #174): the search words that change how
 // results are shown, not which cards match (GLOSSARY.md, "Display option"). Beside the
@@ -77,8 +77,14 @@ export function defaultDirection(order: string): Direction {
   return direction;
 }
 
+// The display options in a search text, for M5's controls in the browser.
 export function readDisplayOptions(text: string): DisplayOptions {
-  const reading = readAnyLength(text);
+  return displayOptionsOf(readAnyLength(text));
+}
+
+// The display options in a reading, for the search engine, which has read the text
+// already: its `replaced` and `bracketed` are the reading's own terms.
+export function displayOptionsOf(reading: SearchReading): DisplayOptions {
   // Each word's last term, the one that counts.
   const counted = new Map<string, Term>();
   for (const term of reading.terms.filter(lastOneCounts)) counted.set(term.word, term);
@@ -110,11 +116,11 @@ export function readDisplayOptions(text: string): DisplayOptions {
 }
 
 // Whether the term is a searched display option of which the last one counts: each but
-// include:, whose switches each count, wherever they sit, with a minus sign or without,
-// as on Scryfall (#136, #138, #140). An ignored one counts for nothing.
+// a switch option (include:), whose switches each count, wherever they sit, with a minus
+// sign or without, as on Scryfall (#136, #138, #140). An ignored one counts for nothing.
 function lastOneCounts(term: Term): boolean {
   return (
-    term.word !== "include" && isDisplayOption(term.word) && term.treatment.kind === "searched"
+    !isSwitchOption(term.word) && isDisplayOption(term.word) && term.treatment.kind === "searched"
   );
 }
 
@@ -172,8 +178,8 @@ export function setDisplayOption(text: string, word: string, value: string): str
 // `value` (the switch turned off), with a minus sign or without, along with the "or" or
 // spaces that joined each to its neighbours. Everything else stays as typed.
 export function clearDisplayOption(text: string, word: string, value?: string): string {
-  if (word === "include" && value === undefined) {
-    throw new Error("clearing include: needs the value to clear");
+  if (isSwitchOption(word) && value === undefined) {
+    throw new Error(`clearing ${word}: needs the value to clear`);
   }
   const canonical = value === undefined ? undefined : listedValue(word, value);
   const reading = readAnyLength(text);
@@ -191,10 +197,10 @@ function listedValue(word: string, value: string): string {
 }
 
 // Whether the term is one for the display option: any term of the word, typed with any
-// comparison; for include:, only those with the value.
+// comparison; for a switch option (include:), only those with the value.
 function isFor(term: Term, word: string, value: string | undefined): boolean {
   if (term.word !== word) return false;
-  if (word !== "include" || value === undefined) return true;
+  if (!isSwitchOption(word) || value === undefined) return true;
   return canonicalValue(word, term.value) === value;
 }
 

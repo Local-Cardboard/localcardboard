@@ -3,7 +3,7 @@ import type { Area } from "@/db/geography";
 import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
-import { readDisplayOptions, withoutDisplayOptions } from "@/lib/search/display-options";
+import { displayOptionsOf, withoutDisplayOptions } from "@/lib/search/display-options";
 import { postgresPattern } from "@/lib/search/patterns";
 import {
   readSearch,
@@ -37,7 +37,7 @@ import { languageWords } from "./languages";
 import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
 import { manaWords } from "./mana";
-import { didYouMean as suggestion, nameWords, type DidYouMean } from "./names";
+import { nameWords, suggestCorrection, type DidYouMean } from "./names";
 import { newPrintingWords } from "./new-printings";
 import { pictureWords } from "./picture";
 import { priceWords } from "./prices";
@@ -177,9 +177,14 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!unchecked.ok) {
     return { ok: false, refusal: "too-long", message: unchecked.message, warnings: [] };
   }
-  // The display options in effect (display-options.ts).
-  const options = readDisplayOptions(text);
-  const reading = withReplaced(await withTermsChecked(db, unchecked, context), options.replaced);
+  // The display options in effect (display-options.ts), from this same reading, so the
+  // terms they replace are its own.
+  const displayOptions = displayOptionsOf(unchecked);
+  const reading = await withTermsChecked(
+    db,
+    withReplaced(unchecked, displayOptions.replaced),
+    context,
+  );
   const warnings = warningsFor(reading, await keptWarnings(db, reading, context));
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
@@ -189,15 +194,15 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   });
 
   // A display option inside brackets refuses the whole search, as on Scryfall.
-  const [bracketedOption] = options.bracketed;
+  const [bracketedOption] = displayOptions.bracketed;
   if (bracketedOption) {
     const { typed } = bracketedOption;
     const named = SHORTHANDS.has(typed) ? typed : `${typed.toLowerCase()}:`;
     return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
   }
-  const order = resultOrder(options.order, options.direction);
+  const order = resultOrder(displayOptions.order, displayOptions.direction);
   // Without prefer:, as the order says (order:usd's cheapest printing, #145).
-  const preference = options.prefer ?? order.pick;
+  const preference = displayOptions.prefer ?? order.pick;
   const filter = withoutIgnored(withoutDisplayOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
@@ -209,18 +214,18 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!filter) return refuse("empty", "Type something to search for.");
 
   try {
-    const extras = options.extrasShown ? sql`true` : extrasCondition(filter);
+    const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter);
     const fitting = {
       printing: sql`${condition(filter, "printing", context)} AND ${extras}`,
       pair: hasCopyWord(filter)
         ? sql`${condition(filter, "pair", context)} AND ${extras}`
         : undefined,
       area,
-      result: resultKey(options.unique),
+      result: resultKey(displayOptions.unique),
     };
     const found = await findCards(db, {
       fitting,
-      includeUnstocked: options.unstockedShown,
+      includeUnstocked: displayOptions.unstockedShown,
       preference,
       order,
       page,
@@ -250,7 +255,7 @@ async function suggestionIfInTime(
   text: string,
 ): Promise<DidYouMean | undefined> {
   try {
-    return await suggestion(db, filter, shown, text);
+    return await suggestCorrection(db, filter, shown, text);
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
     return undefined;
@@ -287,15 +292,12 @@ async function withTermsChecked(
   return withTreatments(reading, problems);
 }
 
-// The reading with the display option terms a later one replaces ignored with a
-// warning (display-options.ts), where Scryfall ignores them with none (Nov 2, 2026).
-// Those terms come from the module's own reading of the same text, so each is found
-// here by where it starts.
+// The reading with the display option terms a later one replaces (the reading's own
+// terms, display-options.ts) ignored with a warning, where Scryfall ignores them with
+// none (Nov 2, 2026). Before the database checks, which then skip them.
 function withReplaced(reading: SearchReading, replaced: Term[]): SearchReading {
-  const starts = new Set(replaced.map((term) => term.span.start));
   const treatments = new Map<Term, IgnoredTreatment>();
-  for (const term of reading.terms) {
-    if (!starts.has(term.span.start)) continue;
+  for (const term of replaced) {
     treatments.set(term, { kind: "replaced", reason: `a later ${term.word}: replaces it` });
   }
   return withTreatments(reading, treatments);

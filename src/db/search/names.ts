@@ -75,7 +75,7 @@ export interface DidYouMean {
 // the rest of the search found nothing, which no spelling fixes. A card's faces are
 // each a name, so `emeritus of conflct` gets Emeritus of Conflict. Stopped past
 // SUGGESTION_TIME_LIMIT_MS.
-export async function didYouMean(
+export async function suggestCorrection(
   db: Db,
   search: Part,
   shown: SQL,
@@ -152,13 +152,17 @@ function spelledForLink(name: string): string {
   const { root, skipped } = readAnyLength(lower);
   const parts =
     root?.type === "group" && root.join === "and" && !root.negated ? root.parts : [root];
-  const words = parts.flatMap((part) =>
-    part?.type === "term" && part.word === "name" && part.typed === "" && part.form === "plain"
-      ? !part.exact && !part.negated
-        ? [part.value]
-        : []
-      : [],
-  );
+  const words = parts
+    .filter(
+      (part): part is Term =>
+        part?.type === "term" &&
+        part.word === "name" &&
+        part.typed === "" &&
+        part.form === "plain" &&
+        !part.exact &&
+        !part.negated,
+    )
+    .map((term) => term.value);
   // A word that folds to nothing (foldName), such as `//` in Fire // Ice, matches
   // nothing as a plain word, so such a name goes in quotes too.
   const plain =
