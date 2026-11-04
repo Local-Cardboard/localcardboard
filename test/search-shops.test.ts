@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { lookUpShops, loadShops } from "@/db/shops";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { placeAfter } from "./search-data";
 import {
   loadPrintings,
   loadStock,
@@ -158,13 +159,14 @@ describe("shop:", () => {
     for (const [text, reason] of [
       ["shop!=okc", 'shop: takes only ":", "="'],
       ["shop:/okc/", "shop: takes no pattern"],
-    ]) {
+    ] as const) {
       const result = await find(`shock ${text}`);
       expect(
         result.cards.map((card) => card.name),
         text,
       ).toEqual(["Shock"]);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+      const span = placeAfter("shock ", text);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
   });
 });
@@ -206,6 +208,7 @@ describe("a shop: that matches nothing", () => {
         text: "shop:okc",
         kind: "outside-area",
         reason: "Test OKC Collectibles is 97.8 miles away, outside the 10-mile search area",
+        span: { start: 10, end: 18 },
       },
     ]);
     // Without an area, every listed shop counts.

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { search } from "@/db/search/engine";
+import { search, type SearchWarning } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDatabase } from "./db";
 import type { DigitalPrinting } from "@/lib/scryfall/printings";
 import {
@@ -60,9 +60,18 @@ export function searchData(fixtures: {
 
 // These tests load no stock, so they search every card (decision 60).
 export async function find(text: string) {
-  const result = await search(database.db, { text: `${text} include:unstocked` });
+  const searched = `${text} include:unstocked`;
+  const result = await search(database.db, { text: searched });
+  expectPlaced(searched, result.warnings);
   if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
   return result;
+}
+
+// Each warning sits where its text is in the search text (#179).
+export function expectPlaced(text: string, warnings: SearchWarning[]): void {
+  for (const warning of warnings) {
+    expect(text.slice(warning.span.start, warning.span.end), text).toBe(warning.text);
+  }
 }
 
 export const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
@@ -109,10 +118,18 @@ export const namesWithExtras = async (text: string) => names(withExtras(text));
 
 // Ignored with the warning, while the rest of the search (`!"<control card>"`) runs.
 export async function expectIgnored(text: string, reason: string) {
-  const result = await find(`!"${control}" ${text}`);
+  const before = `!"${control}" `;
+  const result = await find(`${before}${text}`);
   expect(
     result.cards.map((card) => card.name),
     text,
   ).toEqual([control]);
-  expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+  const span = placeAfter(before, text);
+  expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
+}
+
+// Where `text` sits in a search text that starts with `before` and goes on with it: a
+// warning's place (#179).
+export function placeAfter(before: string, text: string) {
+  return { start: before.length, end: before.length + text.length };
 }

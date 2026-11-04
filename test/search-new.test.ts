@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { everyPrinting, expectIgnored, find, names, others, searchData } from "./search-data";
+import {
+  everyPrinting,
+  expectIgnored,
+  find,
+  names,
+  others,
+  placeAfter,
+  searchData,
+} from "./search-data";
 import {
   firstPrintLines,
   HAG,
@@ -159,6 +167,7 @@ describe("the new: words together", () => {
         text: "new:language",
         kind: "no-data",
         reason: "it needs Scryfall's card file in every language, which we don't load",
+        span: placeAfter(`!"${HAG}" `, "new:language"),
       },
     ]);
   });

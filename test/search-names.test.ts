@@ -2,6 +2,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { placeAfter } from "./search-data";
 import {
   editedLine,
   extrasLines,
@@ -104,6 +105,7 @@ describe("searching names", () => {
         text: "name:/bolt(/",
         kind: "invalid",
         reason: "invalid pattern: parentheses () not balanced",
+        span: { start: 0, end: 12 },
       },
     ]);
   });
@@ -306,7 +308,7 @@ describe("search results", () => {
         text,
       ).toEqual(["Shock"]);
       expect(result.warnings, text).toEqual([
-        { text, kind: "unknown", reason: "is: takes no pattern" },
+        { text, kind: "unknown", reason: "is: takes no pattern", span: placeAfter("shock ", text) },
       ]);
     }
   });
@@ -342,10 +344,25 @@ describe("words search ignores", () => {
     const result = await find("bolt cube:vintage foo:bar is:fwb )");
     expect(result.cards.map((card) => card.name)).toEqual(BOLTS);
     expect(result.warnings).toEqual([
-      { text: "cube:vintage", kind: "no-data", reason: expect.stringMatching(/cube/) },
-      { text: "foo:bar", kind: "unknown", reason: expect.stringMatching(/foo/) },
-      { text: "is:fwb", kind: "no-data", reason: expect.stringMatching(/every language/) },
-      { text: ")", kind: "skipped", reason: expect.any(String) },
+      {
+        text: "cube:vintage",
+        kind: "no-data",
+        reason: expect.stringMatching(/cube/),
+        span: { start: 5, end: 17 },
+      },
+      {
+        text: "foo:bar",
+        kind: "unknown",
+        reason: expect.stringMatching(/foo/),
+        span: { start: 18, end: 25 },
+      },
+      {
+        text: "is:fwb",
+        kind: "no-data",
+        reason: expect.stringMatching(/every language/),
+        span: { start: 26, end: 32 },
+      },
+      { text: ")", kind: "skipped", reason: expect.any(String), span: { start: 33, end: 34 } },
     ]);
   });
 

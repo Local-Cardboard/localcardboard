@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   everyCard,
   everyPrinting,
+  placeAfter,
   find,
   names,
   namesWithExtras,
@@ -102,7 +103,12 @@ describe("is:fwb", () => {
         text,
       ).toEqual(["Grizzly Bears"]);
       expect(result.warnings, text).toEqual([
-        { text, kind: "no-data", reason: expect.stringMatching(/every language/) },
+        {
+          text,
+          kind: "no-data",
+          reason: expect.stringMatching(/every language/),
+          span: placeAfter('!"Grizzly Bears" ', text),
+        },
       ]);
     }
   });

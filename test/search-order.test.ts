@@ -377,12 +377,22 @@ describe("order: and direction: as search words", () => {
     const result = await find("t:instant sort:name order:cmc");
     expect(result.cards.map((card) => card.name)).toEqual(BY_MANA_VALUE);
     expect(result.warnings).toEqual([
-      { text: "sort:name", kind: "replaced", reason: "a later order: replaces it" },
+      {
+        text: "sort:name",
+        kind: "replaced",
+        reason: "a later order: replaces it",
+        span: { start: 10, end: 19 },
+      },
     ]);
     const directions = await find("t:instant direction:asc direction:desc");
     expect(directions.cards.map((card) => card.name)).toEqual([...BY_NAME].reverse());
     expect(directions.warnings).toEqual([
-      { text: "direction:asc", kind: "replaced", reason: "a later direction: replaces it" },
+      {
+        text: "direction:asc",
+        kind: "replaced",
+        reason: "a later direction: replaces it",
+        span: { start: 10, end: 23 },
+      },
     ]);
   });
 

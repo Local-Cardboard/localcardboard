@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { placeAfter } from "./search-data";
 import { syntheticId } from "./scryfall-fixtures";
 import {
   editedLine,
@@ -143,13 +144,14 @@ describe("c: (colour)", () => {
       ["color:rc", "c: a card can't be both coloured and colourless"],
       ["produces:green", 'produces: unknown mana colour "e"'],
       ["id:/g/", "id: takes no pattern"],
-    ]) {
+    ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
         result.cards.map((card) => card.name),
         text,
       ).toEqual(["Shock"]);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+      const span = placeAfter("!shock ", text);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
   });
 });

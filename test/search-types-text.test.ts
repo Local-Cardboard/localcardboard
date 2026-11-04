@@ -159,13 +159,14 @@ describe("t: (type line)", () => {
       // PostgreSQL's own words for what's wrong, as on Scryfall (Oct 30, 2026).
       ["t:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
       ["type:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
-    ]) {
+    ] as const) {
       const result = await find(`${text} t:lizard`);
       expect(
         result.cards.map((card) => card.name),
         text,
       ).toEqual(["Sprouting Thrinax"]);
-      expect(result.warnings, text).toEqual([{ text, kind, reason }]);
+      const span = { start: 0, end: text.length };
+      expect(result.warnings, text).toEqual([{ text, kind, reason, span }]);
     }
   });
 });
@@ -581,7 +582,12 @@ describe("kw: (keyword abilities)", () => {
       ).toEqual(["Sprouting Thrinax"]);
       const value = text.slice(text.indexOf(":") + 1).replaceAll('"', "");
       expect(result.warnings, text).toEqual([
-        { text, kind: "unknown", reason: `unknown keyword "${value}"` },
+        {
+          text,
+          kind: "unknown",
+          reason: `unknown keyword "${value}"`,
+          span: { start: 0, end: text.length },
+        },
       ]);
     }
   });
@@ -725,13 +731,14 @@ describe("rules text, keyword and flavour text words", () => {
       ["flavor:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
       // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
       ["kw:/fly/", "unknown", "kw: takes no pattern"],
-    ]) {
+    ] as const) {
       const result = await find(`${text} t:lizard`);
       expect(
         result.cards.map((card) => card.name),
         text,
       ).toEqual(["Sprouting Thrinax"]);
-      expect(result.warnings, text).toEqual([{ text, kind, reason }]);
+      const span = { start: 0, end: text.length };
+      expect(result.warnings, text).toEqual([{ text, kind, reason, span }]);
     }
   });
 });

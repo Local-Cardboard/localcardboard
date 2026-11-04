@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { database, expectIgnored, find, names, printings, searchData } from "./search-data";
+import {
+  database,
+  expectIgnored,
+  find,
+  names,
+  placeAfter,
+  printings,
+  searchData,
+} from "./search-data";
 import {
   fixturePrinting,
   HAG,
@@ -148,7 +156,10 @@ describe("in: with anything else", () => {
         result.cards.map((card) => card.name),
         text,
       ).toEqual([HAG]);
-      expect(result.warnings, text).toEqual([{ text, kind: "no-data", reason: EVERY_LANGUAGE }]);
+      const span = placeAfter(`!"${HAG}" `, text);
+      expect(result.warnings, text).toEqual([
+        { text, kind: "no-data", reason: EVERY_LANGUAGE, span },
+      ]);
     }
   });
 

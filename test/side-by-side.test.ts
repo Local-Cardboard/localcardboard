@@ -146,7 +146,12 @@ describe("runSideBySide", () => {
           404,
         ),
     });
-    const ignored = { text: "def=3", kind: "unknown", reason: "not a search word" } as const;
+    const ignored = {
+      text: "def=3",
+      kind: "unknown",
+      reason: "not a search word",
+      span: { start: 7, end: 12 },
+    } as const;
     const ours = async (text: string): Promise<SearchResult> =>
       text.startsWith("foo:bar")
         ? { ok: false, refusal: "all-ignored", message: "Every term was ignored.", warnings: [] }

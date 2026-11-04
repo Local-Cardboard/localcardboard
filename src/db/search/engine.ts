@@ -12,6 +12,7 @@ import {
   type Group,
   type Part,
   type SearchReading,
+  type Span,
   type Term,
 } from "@/lib/search/reader";
 import { isStat } from "@/lib/search/stats";
@@ -116,9 +117,14 @@ export interface SearchCard extends DisplayFields {
 // A stretch of the search text that search left out, and why; or a term it kept that
 // matches nothing, and why (a KeptTermWarning).
 export interface SearchWarning {
+  // The stretch as typed: the search text cut at `span`.
   text: string;
   kind: Exclude<Treatment["kind"], "searched"> | "skipped" | KeptTermWarning;
   reason: string;
+  // Where the stretch sits in the search text, so the search page can mark it (#179). A
+  // term's takes in its minus sign, and the brackets of a term alone in them, which
+  // search leaves out with it (`-(kw:fly)`).
+  span: Span;
 }
 
 // Why a term search kept matches nothing: a shop: naming no listed shop, or only shops
@@ -335,12 +341,6 @@ async function patternProblem(db: Db, pattern: string): Promise<string | undefin
   }
 }
 
-// A warning, and where its text starts in the search text.
-interface PlacedWarning {
-  start: number;
-  warning: SearchWarning;
-}
-
 // Each shop: term that matches nothing, and why (decision 74). Unlike an ignored term,
 // it stays in the search: shop:nowhere t:goblin finds nothing, and shop:nowhere or
 // t:goblin the goblins. A text naming a shop inside the area gets no warning, though it
@@ -349,18 +349,19 @@ async function shopWarnings(
   db: Db,
   reading: SearchReading,
   area: Area | undefined,
-): Promise<PlacedWarning[]> {
-  const found: PlacedWarning[] = [];
+): Promise<SearchWarning[]> {
+  const found: SearchWarning[] = [];
   for (const term of reading.terms) {
     if (term.word !== "shop" || term.treatment.kind !== "searched") continue;
     if ((await lookUpShops(db, term.value, area)).length > 0) continue;
-    const text = reading.text.slice(term.span.start, term.span.end);
+    const { span } = term;
+    const text = reading.text.slice(span.start, span.end);
     const outside = area ? await shopsOutside(db, term.value, area) : [];
-    const warning: SearchWarning =
+    found.push(
       area && outside.length > 0
-        ? { text, kind: "outside-area", reason: outsideReason(outside, area) }
-        : { text, kind: "no-such-shop", reason: `no shop matches "${term.value}"` };
-    found.push({ start: term.span.start, warning });
+        ? { text, kind: "outside-area", reason: outsideReason(outside, area), span }
+        : { text, kind: "no-such-shop", reason: `no shop matches "${term.value}"`, span },
+    );
   }
   return found;
 }
@@ -375,17 +376,17 @@ function outsideReason(shops: FoundShop[], area: Area): string {
 
 // Every ignored term and skipped stretch, and the kept terms' warnings, in the order of
 // the text.
-function warningsFor(reading: SearchReading, kept: PlacedWarning[]): SearchWarning[] {
-  const found: PlacedWarning[] = [...kept];
+function warningsFor(reading: SearchReading, kept: SearchWarning[]): SearchWarning[] {
+  const found: SearchWarning[] = [...kept];
   for (const { span, treatment } of reading.terms) {
     if (treatment.kind === "searched") continue;
     const text = reading.text.slice(span.start, span.end);
-    found.push({ start: span.start, warning: { text, ...treatment } });
+    found.push({ text, ...treatment, span });
   }
   for (const { span, text, reason } of reading.skipped) {
-    found.push({ start: span.start, warning: { text, kind: "skipped", reason } });
+    found.push({ text, kind: "skipped", reason, span });
   }
-  return found.sort((a, b) => a.start - b.start).map(({ warning }) => warning);
+  return found.sort((a, b) => a.span.start - b.span.start);
 }
 
 // The part without its ignored terms; null when nothing is left. An ignored term

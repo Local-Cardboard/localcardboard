@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { database, everyCard, find, namesWithExtras as names, searchData } from "./search-data";
+import {
+  database,
+  everyCard,
+  find,
+  placeAfter,
+  namesWithExtras as names,
+  searchData,
+} from "./search-data";
 import { criteriaLines, loadPrintings, relatedLines } from "./search-fixtures";
 
 // The has: words for ID numbers and pictures (#96, part of #43), as Scryfall matches
@@ -99,7 +106,12 @@ describe("has:resource", () => {
         text,
       ).toEqual([CRADLE]);
       expect(result.warnings, text).toEqual([
-        { text, kind: "no-data", reason: expect.stringMatching(/^we can't answer it/) },
+        {
+          text,
+          kind: "no-data",
+          reason: expect.stringMatching(/^we can't answer it/),
+          span: placeAfter('!"Gaea\'s Cradle" ', text),
+        },
       ]);
     }
   });
