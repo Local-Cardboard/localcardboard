@@ -154,8 +154,8 @@ export const printingShape = z
     textless: z.boolean().nullish(),
     oversized: z.boolean().nullish(),
     variation: z.boolean().nullish(),
-    // On the card, or on each face of a two-picture card; a card with no pictures yet
-    // has neither.
+    // On the printing, or on each face of a two-picture printing; a printing with no
+    // pictures yet has neither.
     image_uris: pictureLinks.nullish(),
     // The present-fields column lists each of these the printing has, on the card or
     // on a face, and the card back column reads its back's ID. Each must be what

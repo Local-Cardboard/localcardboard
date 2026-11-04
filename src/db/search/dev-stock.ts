@@ -92,6 +92,7 @@ async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
         round(${price} * 1.1, 2)::text AS shop_price
       FROM ${shop}
       CROSS JOIN ${cardPrinting}
+      -- A stock choice, not shown-printings.ts's rule: stock may sit on content-warning printings.
       WHERE ${shop.listed} AND ${cardPrinting.missingSince} IS NULL
         AND ${finish} IN (${finishList})
         AND ${pick} % 20 = 0`,
