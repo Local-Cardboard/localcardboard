@@ -703,7 +703,8 @@ export const cardType = pgTable(
 
 export const importStatus = pgEnum("import_status", ["succeeded", "unchanged", "failed"]);
 
-// One row per run of any import job, including skipped and failed runs.
+// One row per import run (glossary), skipped and failed runs included; every row's
+// counts carry the run's peak memory (src/db/import-run.ts).
 export const importRun = pgTable(
   "import_run",
   {
@@ -790,6 +791,8 @@ export const stockLine = pgTable(
     shopPrice: numeric("shop_price", { precision: 10, scale: 2 }),
     // Which route or file the line came from.
     source: text().notNull(),
+    // The line's last updated (glossary): when the shop's latest stock holding it
+    // arrived, whether or not the line changed (decision 80).
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

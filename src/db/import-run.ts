@@ -31,7 +31,7 @@ export async function lastSucceededCount(
   return typeof value === "number" ? value : null;
 }
 
-export interface RunRecord {
+interface RunRecord {
   source: string;
   status: (typeof importStatus.enumValues)[number];
   startedAt: Date;
@@ -166,7 +166,7 @@ export async function runImport<
   }
 }
 
-export async function logRun(db: Db, run: RunRecord): Promise<void> {
+async function logRun(db: Db, run: RunRecord): Promise<void> {
   await db.insert(importRun).values({
     source: run.source,
     status: run.status,
