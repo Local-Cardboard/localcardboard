@@ -15,16 +15,14 @@ import {
   type PriceDropOverride,
 } from "@/db/prices";
 import type { Db } from "@/db/query";
-import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
+import { createStaging, dropStaging, toRows, type ImportDb } from "@/db/staging";
 import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
 import { MtgjsonTally, readIdentifiers, readPrices } from "./csv";
 import { downloadChecked, fetchMeta, FILES, type MtgjsonMeta } from "./files";
 
 export interface PriceImportOptions {
-  // Must be a single connection: staging uses temporary tables.
-  db: Db;
+  db: ImportDb;
   client: HttpClient;
-  stageRows: RowStager;
   // Load the files even if MTGJSON's date isn't newer than the last load's.
   force?: boolean;
   // Let a run past the brake, after a person has checked the drop is real.
@@ -72,14 +70,12 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
       const paths = await download(client, folder);
       await createStaging(db, PRICE_STAGING);
       for (const path of [paths.cardIdentifiers, paths.tokenIdentifiers]) {
-        await options.stageRows(
-          db,
+        await db.stageRows(
           PRICE_STAGING.identifiers,
           toRows(readIdentifiers(path, tally), (id) => [id.uuid, id.scryfallId]),
         );
       }
-      await options.stageRows(
-        db,
+      await db.stageRows(
         PRICE_STAGING.prices,
         toRows(readPrices(paths.prices, date, tally), (p) => [p.line, p.uuid, p.finish, p.price]),
       );

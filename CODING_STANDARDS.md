@@ -6,7 +6,7 @@ For the Standards reviewer in `/code-review`, at review time. Each rule is a jud
 
 - **Reuse the shared import code.** A new import builds on what the Scryfall and MTGJSON imports share (agreed Oct 28, 2026; PR #19):
   - `runImportCommand` in `src/imports/command.ts`: the command line (`--check`, `--force`, `--allow-missing`) and one database connection
-  - `src/db/staging.ts`: temporary staging tables, filled by `COPY` on real Postgres and by inserts on PGlite
+  - `src/db/staging.ts`: temporary staging tables, and the import connection (`ImportDb`), which carries its own way to stage rows: `COPY` on real Postgres, inserts on PGlite
   - `checkOddLimit` and `describeOdd` in `src/lib/odd-records.ts`: one limit of 10 odd records, one message
   - `parseOrThrow` in `src/lib/parse.ts`: shape checks
   - `src/db/import-run.ts`: the run log (`logRun`, and `logFailedRun` for a failed run), the last load (`newestLoadedFileDate`, `lastSucceededCount`), `BrakeError` and `brakeMessage`

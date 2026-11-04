@@ -5,7 +5,7 @@ import { createHttpClient, userAgent } from "@/lib/http-client";
 import { checkPrices, importPrices, type PriceImportOptions } from "@/lib/mtgjson/import";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
-import { openTestDatabase, resetScryfall, testStager, type TestDatabase } from "./db";
+import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   EXPECTED_PRICES,
   expectedPrices,
@@ -33,7 +33,6 @@ beforeAll(async () => {
       sleep: async () => {},
       minApiIntervalMs: 0,
     }),
-    stageRows: testStager(database),
   });
 });
 
@@ -53,7 +52,6 @@ function run(
   return importPrices({
     db: database.db,
     client: createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
-    stageRows: testStager(database),
     ...options,
   });
 }

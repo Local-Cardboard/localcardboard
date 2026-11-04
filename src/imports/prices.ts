@@ -4,7 +4,6 @@
 //   npm run import:prices -- --allow-missing let one run past the safety brake,
 //                                            after a person has checked the drop is real
 //   npm run import:prices -- --check         every step except the database
-import { copyRows } from "@/db/staging";
 import { createHttpClient } from "@/lib/http-client";
 import { checkPrices, importPrices } from "@/lib/mtgjson/import";
 import { describeOdd, type OddRecord } from "@/lib/odd-records";
@@ -30,7 +29,7 @@ await runImportCommand("import:prices", {
     console.log(`  peak memory      ${report.peakMemoryMb} MB`);
   },
   run: async (db, flags) => {
-    const result = await importPrices({ db, client, stageRows: copyRows(db.$client), ...flags });
+    const result = await importPrices({ db, client, ...flags });
     console.log(`import:prices: ${result.status}, MTGJSON build ${result.date}`);
     if (result.status !== "succeeded") return;
     const { counts } = result;

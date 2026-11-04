@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { logFailedRun, newestLoadedFileDate } from "@/db/import-run";
-import type { Db } from "@/db/query";
 import {
   applyStaged,
   keepSkippedPrintings,
@@ -10,17 +9,15 @@ import {
   stageSymbols,
   type ScryfallCounts,
 } from "@/db/scryfall";
-import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
+import { createStaging, dropStaging, toRows, type ImportDb } from "@/db/staging";
 import { withDownloadFolder } from "@/lib/http-client";
 import { fetchBulkListing, fetchSets, fetchSymbols, fetchTypeCatalogs, typeCounts } from "./api";
 import type { ScryfallClient } from "./client";
 import { PrintingTally, readPrintings, type ReadingCounts } from "./printings";
 
 export interface ImportOptions {
-  // Must be a single connection: staging uses temporary tables.
-  db: Db;
+  db: ImportDb;
   client: ScryfallClient;
-  stageRows: RowStager;
   // Load the card file even if it isn't newer than the newest one loaded.
   force?: boolean;
   // Let a run past the safety brake, after a person has checked the removals.
@@ -60,8 +57,7 @@ export async function importScryfall(options: ImportOptions): Promise<ImportResu
       await withDownloadFolder("scryfall", async (folder) => {
         const path = join(folder, "default-cards.jsonl.gz");
         await client.download(uri, path, { bytes: listing.compressed_size });
-        await options.stageRows(
-          db,
+        await db.stageRows(
           SCRYFALL_STAGING.printings,
           toRows(readPrintings(path, tally), (printing) => [printing.id, printing.json]),
         );

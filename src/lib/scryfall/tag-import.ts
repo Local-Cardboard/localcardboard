@@ -5,8 +5,7 @@ import {
   logRun,
   newestLoadedFileDate,
 } from "@/db/import-run";
-import type { Db } from "@/db/query";
-import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
+import { createStaging, dropStaging, toRows, type ImportDb } from "@/db/staging";
 import {
   applyTags,
   keepSkippedTags,
@@ -22,10 +21,8 @@ import { downloadTagFile, readTags, TAG_FILES, TagTally } from "./tags";
 export interface TagImportOptions {
   // Which file: function tags (Oracle Tags) or art tags (Art Tags).
   kind: TagKind;
-  // Must be a single connection: staging uses temporary tables.
-  db: Db;
+  db: ImportDb;
   client: ScryfallClient;
-  stageRows: RowStager;
   // Load the file even if it isn't newer than the newest one of its kind loaded.
   force?: boolean;
   // Let a run past the safety brake, after a person has checked the removals.
@@ -68,8 +65,7 @@ export async function importTagFile(options: TagImportOptions): Promise<TagImpor
 
     const counts = await downloadTagFile(client, listing, async (path) => {
       await createStaging(db, TAG_STAGING);
-      await options.stageRows(
-        db,
+      await db.stageRows(
         TAG_STAGING.tags,
         toRows(readTags(kind, path, tally), (tag) => [tag.id, JSON.stringify(tag)]),
       );

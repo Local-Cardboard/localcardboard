@@ -12,7 +12,7 @@ import { tooManyMissing } from "@/db/scryfall";
 import { userAgent } from "@/lib/http-client";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall, type ImportOptions } from "@/lib/scryfall/import";
-import { openTestDatabase, resetScryfall, testStager, type TestDatabase } from "./db";
+import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   fakeScryfall,
   fixtureLines,
@@ -50,7 +50,6 @@ function run(
   return importScryfall({
     db: database.db,
     client: createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 }),
-    stageRows: testStager(database),
     ...options,
   });
 }

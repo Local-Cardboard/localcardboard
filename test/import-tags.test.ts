@@ -11,7 +11,7 @@ import { createScryfallClient } from "@/lib/scryfall/client";
 import { importTagFile, importTagFiles, type TagImportOptions } from "@/lib/scryfall/tag-import";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import { checkTags, readTags, TAG_FILES, TagTally, type TagRead } from "@/lib/scryfall/tags";
-import { openTestDatabase, resetTags, testStager, type TestDatabase } from "./db";
+import { openTestDatabase, resetTags, type TestDatabase } from "./db";
 import {
   ART_TAGGINGS,
   ART_TAGS,
@@ -355,7 +355,6 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       kind: "function",
       db: database.db,
       client: clientFor(fake),
-      stageRows: testStager(database),
       ...options,
     });
   // A run that loads its file rather than skipping it, with its counts.
@@ -1108,7 +1107,6 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
     importTagFiles({
       db: database.db,
       client: clientFor(fake),
-      stageRows: testStager(database),
       ...options,
     });
 

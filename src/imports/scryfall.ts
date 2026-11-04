@@ -10,7 +10,6 @@
 //                                              after a person has checked the removals are real
 //   npm run import:scryfall -- --check         every step except the database
 import type { TableCounts } from "@/db/scryfall";
-import { copyRows } from "@/db/staging";
 import { describeOdd } from "@/lib/odd-records";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { checkScryfall, importScryfall } from "@/lib/scryfall/import";
@@ -38,7 +37,7 @@ await runImportCommand("import:scryfall", {
     console.log(`  peak memory    ${report.peakMemoryMb} MB`);
   },
   run: async (db, flags) => {
-    const result = await importScryfall({ db, client, stageRows: copyRows(db.$client), ...flags });
+    const result = await importScryfall({ db, client, ...flags });
     const { counts } = result;
     console.log(`import:scryfall: ${result.status}, ${result.fileUri}`);
     console.log(

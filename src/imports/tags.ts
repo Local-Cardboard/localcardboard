@@ -25,7 +25,6 @@
 //                                          applies to both files, but a file already
 //                                          loaded is skipped, so on a same-day rerun it
 //                                          reaches only the one the brake stopped
-import { copyRows } from "@/db/staging";
 import { describeOdd } from "@/lib/odd-records";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
@@ -51,12 +50,7 @@ await runImportCommand("import:tags", {
     console.log(`  peak memory ${report.peakMemoryMb} MB`);
   },
   run: async (db, flags) => {
-    const outcomes = await importTagFiles({
-      db,
-      client,
-      stageRows: copyRows(db.$client),
-      ...flags,
-    });
+    const outcomes = await importTagFiles({ db, client, ...flags });
     for (const kind of TAG_KINDS) printOutcome(kind, outcomes[kind]);
     // maxRSS is in kilobytes.
     console.log(`  peak memory ${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);
