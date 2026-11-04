@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Area } from "@/db/geography";
+import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import {
   cardStock,
@@ -149,12 +150,17 @@ describe("a shop's stock from one source", () => {
   });
 
   // Two connections, so real Postgres only (Greptile on PR #188): without the shop's row
-  // locked, the later write deletes nothing it can't yet see and both batches stay.
+  // locked, the later write deletes nothing it can't yet see and both batches stay. The
+  // first write commits only once the later one has either finished or is waiting on a
+  // lock, so the test decides the same way however slowly the second connection starts.
   it.runIf(hasRealPostgres)(
     "waits for an overlapping write of the same shop and source, so the later one is the whole stock",
+    { timeout: 15_000 },
     async () => {
       const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
       try {
+        const [backend] = await other<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        const pid = backend!.pid;
         let later: Promise<number> | undefined;
         await database.db.transaction(async (tx) => {
           await writeShopStock(tx, {
@@ -163,14 +169,27 @@ describe("a shop's stock from one source", () => {
             arrivedAt: arrived,
             lines: [shock(), firebolt()],
           });
+          let settled = false;
           later = writeShopStock(drizzle({ client: other }), {
             shop: "test-downtown",
             source: "test",
             arrivedAt: arrived,
             lines: [shock({ finish: "foil" })],
+          }).finally(() => {
+            settled = true;
           });
-          // Time for the later write to run as far as it can while the first is open.
-          await new Promise((resolve) => setTimeout(resolve, 300));
+          const giveUp = Date.now() + 10_000;
+          for (;;) {
+            if (settled) break;
+            // Asked inside the open transaction: its connection is the test's only one.
+            const waiting = await rows<{ pid: number }>(
+              tx,
+              sql`SELECT pid FROM pg_locks WHERE pid = ${pid} AND NOT granted`,
+            );
+            if (waiting.length > 0) break;
+            if (Date.now() > giveUp) throw new Error("the later write neither finished nor waited");
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
         });
         await later;
       } finally {
