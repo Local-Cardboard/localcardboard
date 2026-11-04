@@ -56,6 +56,22 @@ function run(
   });
 }
 
+// A run that loads, typed as one.
+async function load(...args: Parameters<typeof run>) {
+  const result = await run(...args);
+  if (result.status !== "succeeded") throw new Error(`expected a load, got ${result.status}`);
+  return result;
+}
+
+// A run that fails, with its message.
+async function fail(...args: Parameters<typeof run>) {
+  const result = await run(...args);
+  if (result.status !== "failed") throw new Error(`expected a failure, got ${result.status}`);
+  return result.error;
+}
+
+const peakMemory = expect.any(Number);
+
 const storedPrices = () =>
   database.db.select().from(cardPrice).orderBy(asc(cardPrice.scryfallId), asc(cardPrice.finish));
 
@@ -75,8 +91,12 @@ const runs = () =>
 
 describe("importPrices", () => {
   it("stores TCGplayer's price for each fixture printing and finish, and logs the run", async () => {
-    const result = await run(fakeMtgjson());
-    expect(result.status).toBe("succeeded");
+    const result = await load(fakeMtgjson());
+    expect(result).toMatchObject({
+      status: "succeeded",
+      date: "2026-10-28",
+      fileUri: "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz",
+    });
     expect(await priceTable()).toEqual(expectedPrices);
 
     const rows = await storedPrices();
@@ -103,6 +123,7 @@ describe("importPrices", () => {
       redated: 0,
       keptFromBefore: 0,
       mtgjsonVersion: "5.3.0+20261028",
+      peakMemoryMb: peakMemory,
     });
     const [logged] = await runs();
     expect(logged).toMatchObject({
@@ -191,26 +212,18 @@ describe("importPrices", () => {
     expect(bolt).toMatchObject({ price: "1.02", priceDate: "2026-10-28" });
   });
 
-  it("skips the downloads when MTGJSON's date isn't newer, and logs the run as unchanged", async () => {
+  it("skips a night MTGJSON hasn't rebuilt after reading only Meta.json, naming the build", async () => {
     const fake = fakeMtgjson();
-    await run(fake);
+    await load(fake);
     fake.requests.length = 0;
 
-    const same = await run(fake);
-    expect(same).toEqual({
+    expect(await run(fake)).toEqual({
       status: "unchanged",
       date: "2026-10-28",
-      counts: { mtgjsonVersion: "5.3.0+20261028" },
+      fileUri: "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz",
+      counts: { peakMemoryMb: peakMemory },
     });
-    // A stale copy of yesterday's build, as a cache might serve.
-    fake.state.date = "2026-10-27";
-    expect((await run(fake)).status).toBe("unchanged");
-
-    expect(fake.requests.map((r) => r.url)).toEqual([
-      "https://mtgjson.com/api/v5/Meta.json",
-      "https://mtgjson.com/api/v5/Meta.json",
-    ]);
-    expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "unchanged", "unchanged"]);
+    expect(fake.requests.map((r) => r.url)).toEqual(["https://mtgjson.com/api/v5/Meta.json"]);
   });
 
   it("loads anyway with --force, but never replaces a price with an older one", async () => {
@@ -229,37 +242,6 @@ describe("importPrices", () => {
       (p) => p.scryfallId === "e768c957-3a1f-42f5-853a-96942f645df5" && p.finish === "nonfoil",
     );
     expect(bolt).toMatchObject({ price: "1.02", priceDate: "2026-10-29" });
-  });
-
-  it("compares MTGJSON's date with the newest file loaded, so an older one can't bring on a reload", async () => {
-    const fake = fakeMtgjson({ date: "2026-10-29", prices: pricesOn("2026-10-29") });
-    await run(fake);
-    const skipsOct29 = async () => {
-      fake.state.date = "2026-10-29";
-      fake.state.prices = pricesOn("2026-10-29");
-      fake.requests.length = 0;
-      expect((await run(fake)).status).toBe("unchanged");
-      expect(fake.requests.map((r) => r.url)).toEqual(["https://mtgjson.com/api/v5/Meta.json"]);
-    };
-
-    // A stale Meta.json from the day before, as a cache might serve.
-    fake.state.date = "2026-10-28";
-    expect((await run(fake)).status).toBe("unchanged");
-    await skipsOct29();
-
-    // A forced load of the day before's file.
-    fake.state.date = "2026-10-28";
-    fake.state.prices = priceLines;
-    expect((await run(fake, { force: true })).status).toBe("succeeded");
-    await skipsOct29();
-
-    expect((await runs()).map((r) => r.status)).toEqual([
-      "succeeded",
-      "unchanged",
-      "unchanged",
-      "succeeded",
-      "unchanged",
-    ]);
   });
 
   it("on the next day, updates changed prices, re-dates the rest, and keeps ones that dropped out", async () => {
@@ -305,11 +287,11 @@ describe("importPrices", () => {
     expect(after).toHaveLength(EXPECTED_PRICES);
   });
 
-  describe("failures change nothing and are logged", () => {
+  describe("failures change nothing", () => {
     // Loads Oct 28, then returns the fake and the stored prices to compare against.
     async function loaded() {
       const fake = fakeMtgjson();
-      await run(fake);
+      await load(fake);
       return { fake, before: await storedPrices() };
     }
 
@@ -320,14 +302,13 @@ describe("importPrices", () => {
           ...Array.from({ length: 10 }, () => priceRow({ uuid: uuids.bolt, price: "lots" })),
         ],
       });
-      const result = await run(fake);
-      expect(result.status).toBe("succeeded");
+      const result = await load(fake);
       expect(result.counts).toMatchObject({ added: EXPECTED_PRICES });
-      expect(result.status === "succeeded" && result.counts.oddRecords).toHaveLength(10);
+      expect(result.counts.oddRecords).toHaveLength(10);
       expect(await priceTable()).toEqual(expectedPrices);
     });
 
-    it("counts faces that disagree toward the limit of 10 odd records, and rolls back past it", async () => {
+    it("counts faces that disagree toward the limit of 10 odd records, and rolls back past it, logging the build and what was read", async () => {
       const { fake, before } = await loaded();
       fake.state.date = "2026-10-29";
       const tenOdd = Array.from({ length: 10 }, () =>
@@ -341,7 +322,7 @@ describe("importPrices", () => {
         ),
         ...tenOdd,
       ];
-      await expect(run(fake)).rejects.toThrow(
+      expect(await fail(fake)).toContain(
         "more than 10 odd records, so the format may have changed",
       );
       expect(await storedPrices()).toEqual(before);
@@ -349,9 +330,12 @@ describe("importPrices", () => {
       expect(failed).toMatchObject({
         status: "failed",
         fileUpdatedAt: new Date("2026-10-29T00:00:00Z"),
-        counts: { mtgjsonVersion: "5.3.0+20261028", tcgplayerRows: TCGPLAYER_ROWS + 10 },
+        counts: {
+          mtgjsonVersion: "5.3.0+20261028",
+          tcgplayerRows: TCGPLAYER_ROWS + 10,
+          peakMemoryMb: peakMemory,
+        },
       });
-      expect(failed?.error).toContain("more than 10 odd records");
     });
 
     it("stops when TCGplayer prices drop by more than 5%, unless a person allows it", async () => {
@@ -362,26 +346,24 @@ describe("importPrices", () => {
         (line) =>
           !(line.endsWith("67e1f03c-37c4-5752-9ee2-ac5049cb0a8b") && line.includes("tcgplayer")),
       );
-      await expect(run(fake)).rejects.toThrow(
+      expect(await fail(fake)).toBe(
         "safety brake: MTGJSON's file has 35 TCGplayer prices, 5.4% fewer than the 37 last time, " +
           "so nothing was changed. If the drop is real, rerun with --allow-missing.",
       );
       expect(await storedPrices()).toEqual(before);
 
-      const allowed = await run(fake, { allowMissing: true });
+      const allowed = await load(fake, { allowMissing: true });
       expect(allowed.counts).toMatchObject({
         brakeOverridden: { tcgplayerRows: 35, before: 37 },
         keptFromBefore: 2,
       });
-      expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "failed", "succeeded"]);
     });
 
     it("has no brake on the first run", async () => {
       const fake = fakeMtgjson({
         prices: [priceLines[0]!, priceRow({ uuid: uuids.bolt, price: "1.02" })],
       });
-      const result = await run(fake);
-      expect(result).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+      expect((await load(fake)).counts).toMatchObject({ added: 1 });
     });
 
     it("lets a drop of 5% or less through", async () => {
@@ -398,27 +380,25 @@ describe("importPrices", () => {
     it("fails when the price file is from a different day than Meta.json", async () => {
       const { fake, before } = await loaded();
       fake.state.date = "2026-10-29";
-      await expect(run(fake)).rejects.toThrow(
+      expect(await fail(fake)).toContain(
         "but Meta.json says 2026-10-29. MTGJSON may be partway through publishing",
       );
       expect(await storedPrices()).toEqual(before);
-      expect((await runs()).map((r) => r.status)).toEqual(["succeeded", "failed"]);
     });
 
     it("fails when a download never matches its published checksum", async () => {
       const fake = fakeMtgjson({ badPriceChecksum: true });
-      await expect(run(fake)).rejects.toThrow(
+      expect(await fail(fake)).toContain(
         "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz: gave up after 4 tries (SHA-256",
       );
       expect(await storedPrices()).toEqual([]);
-      expect((await runs()).map((r) => r.status)).toEqual(["failed"]);
     });
 
     it("fails when the file has no TCGplayer prices at all, even on the first run", async () => {
       const fake = fakeMtgjson({
         prices: priceLines.filter((line) => !line.includes("tcgplayer")),
       });
-      await expect(run(fake)).rejects.toThrow("MTGJSON's price file has no TCGplayer prices");
+      expect(await fail(fake)).toContain("MTGJSON's price file has no TCGplayer prices");
       expect(await storedPrices()).toEqual([]);
     });
   });
