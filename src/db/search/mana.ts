@@ -3,12 +3,16 @@ import { cardPrinting } from "@/db/schema";
 import { readManaCost, type ManaCost } from "@/lib/search/mana";
 import { readValue } from "@/lib/search/read";
 import type { Comparison, Term } from "@/lib/search/reader";
+import type { WordGroup } from "./word-group";
 
 // The mana cost word, as Scryfall matches it (research note §1.2 and §7): `m:` tests
 // each face's mana cost, so a negated mana word rejects a card when any face matches.
 // The words module has already turned away any value these can't read.
+export const manaWords: WordGroup = {
+  conditions: { m: manaCondition },
+};
 
-export function manaCondition(term: Term): SQL {
+function manaCondition(term: Term): SQL {
   const wanted = readValue(readManaCost(term.value), "mana");
   const test = compareCosts(sql.raw("face.cost"), term.comparison, wanted);
   return sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${cardPrinting.faceManaCost})

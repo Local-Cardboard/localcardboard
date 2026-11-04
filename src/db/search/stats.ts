@@ -2,9 +2,10 @@ import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { readValue } from "@/lib/search/read";
 import type { Term } from "@/lib/search/reader";
-import { readManaValue, readStatValue, type Stat } from "@/lib/search/stats";
+import { isStat, readManaValue, readStatValue, STAT_WORDS, type Stat } from "@/lib/search/stats";
 import { operator } from "./compare";
 import { frontTotal } from "./front-stats";
+import type { WordGroup } from "./word-group";
 
 // The mana value and stats words, as Scryfall matches them (research note §1.2, §1.4,
 // §7, and §2 "One stat against another"): `mv` tests the whole card's mana value, so
@@ -15,8 +16,18 @@ import { frontTotal } from "./front-stats";
 // stat word rejects a card when any face, or pair, matches. How the lookup columns read
 // values that aren't numbers (*, 1+*, X, ?, ∞) is written beside their formula in
 // src/db/schema.ts. The words module has already turned away any value these can't read.
+export const statWords: WordGroup = {
+  conditions: {
+    mv: manaValueCondition,
+    ...Object.fromEntries(
+      Object.keys(STAT_WORDS)
+        .filter(isStat)
+        .map((stat) => [stat, (term: Term) => statCondition(stat, term)]),
+    ),
+  },
+};
 
-export function statCondition(stat: Stat, term: Term): SQL {
+function statCondition(stat: Stat, term: Term): SQL {
   const value = readValue(readStatValue(term.value, stat), "stat");
   const compare = operator(term.comparison);
   if (value.kind === "number") {
@@ -36,7 +47,7 @@ function statsOf(stat: Stat): SQL {
   return sql`ARRAY[${frontTotal}]`;
 }
 
-export function manaValueCondition(term: Term): SQL {
+function manaValueCondition(term: Term): SQL {
   const value = readValue(readManaValue(term.value, term.comparison), "mana value");
   const test =
     value.kind === "number"

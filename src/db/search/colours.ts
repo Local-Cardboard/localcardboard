@@ -4,13 +4,17 @@ import { readColours, readProducedMana, type ColourValue } from "@/lib/search/co
 import { readValue } from "@/lib/search/read";
 import type { Comparison, Term } from "@/lib/search/reader";
 import { operator } from "./compare";
+import type { WordGroup } from "./word-group";
 
 // The colour words, as Scryfall matches them (research note §1.1, §1.2 and §7):
 // `c:` tests the card's colours, from either face, so `!"Ulvenwald Captive" c:c`
 // matches its colourless back; `id:` its colour identity; `produces:` the mana it
 // can make. The words module has already turned away any value these can't read.
+export const colourWords: WordGroup = {
+  conditions: { c: colourCondition, id: colourCondition, produces: colourCondition },
+};
 
-export function colourCondition(term: Term): SQL {
+function colourCondition(term: Term): SQL {
   if (term.word === "produces") return producedManaCondition(term);
   const value = readValue(readColours(term.value), "colour");
   const comparison =

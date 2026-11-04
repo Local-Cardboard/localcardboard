@@ -15,19 +15,18 @@ import {
   type Span,
   type Term,
 } from "@/lib/search/reader";
-import { isStat } from "@/lib/search/stats";
 import { canonicalValue, isPlusSignedNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
 import { card } from "./card-printings";
 import { cardShapeWords } from "./card-shapes";
 import { cheapestWords } from "./cheapest";
-import { colourCondition } from "./colours";
+import { colourWords } from "./colours";
 import { commanderRoleWords } from "./commander-roles";
 import { contentWarningWords } from "./content-warnings";
 import { matchingAndFitting, type FittingSearch } from "./copies";
 import { dateWords } from "./dates";
 import { defaultWords } from "./default";
-import { devotionCondition } from "./devotion";
+import { devotionWords } from "./devotion";
 import { displayFields, displayJson, type DisplayFields } from "./display";
 import { extrasCondition } from "./extras";
 import { fieldWords } from "./fields";
@@ -38,7 +37,7 @@ import { landListWords } from "./land-lists";
 import { languageWords } from "./languages";
 import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
-import { manaCondition } from "./mana";
+import { manaWords } from "./mana";
 import { didYouMean as suggestion, nameWords, type DidYouMean } from "./names";
 import { newPrintingWords } from "./new-printings";
 import { pictureWords } from "./picture";
@@ -57,7 +56,7 @@ import { shopWords } from "./shops";
 import { tagWords } from "./tags";
 import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
-import { manaValueCondition, statCondition } from "./stats";
+import { statWords } from "./stats";
 import { inStock, readShops, resultShops, shopsJson, type SearchShop } from "./stock";
 import { textWords } from "./text";
 import { typeRuleWords } from "./type-rules";
@@ -422,6 +421,10 @@ function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
 export const WORD_GROUPS: WordGroup[] = [
   nameWords, // Names: plain words, quoted phrases, ! and name:
   textWords, // Types and text: t:, o:, fo:, kw: and ft: (#39, built as #63 to #68)
+  colourWords, // Colours: c:, id: and produces:
+  manaWords, // Mana costs: m:
+  devotionWords, // Devotion: devotion:
+  statWords, // Mana value and stats: mv, pow, tou, pt and loy
   setWords, // Sets, collector numbers, set types and oracle IDs (#70)
   blockWords, // Blocks and set groups (#71)
   rarityWords, // Rarity and EDHREC rank (#72)
@@ -505,13 +508,6 @@ function termCondition(term: Term, side: Side, context: SearchContext): SQL {
   if (isPlusSignedNumber(term.word, term.value)) return sql`false`;
   const makeCopyCondition = copyConditionMaker(term);
   if (makeCopyCondition) return copySide(makeCopyCondition(term), side);
-  if (term.word === "c" || term.word === "id" || term.word === "produces") {
-    return colourCondition(term);
-  }
-  if (term.word === "m") return manaCondition(term);
-  if (term.word === "devotion") return devotionCondition(term);
-  if (term.word === "mv") return manaValueCondition(term);
-  if (isStat(term.word)) return statCondition(term.word, term);
   const makeCondition = groupEntry(term, groupConditions, groupIsWords);
   if (makeCondition) return makeCondition(term, context);
   throw new Error(`search has no condition for ${term.typed}:${term.value}`);
