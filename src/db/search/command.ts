@@ -55,7 +55,10 @@ function describe(result: SearchResult): string[] {
     if (result.leftOut > 0) {
       lines.push(`${result.leftOut} more no shop has; add include:unstocked to see them`);
     }
-    if (result.didYouMean) lines.push(`Did you mean ${result.didYouMean}?`);
+    if (result.didYouMean) {
+      const { name, search } = result.didYouMean;
+      lines.push(`Did you mean ${name}? Search: ${search}`);
+    }
     const width = Math.max(0, ...result.cards.map((card) => card.name.length));
     for (const card of result.cards) {
       const { name, printing } = card;
@@ -113,7 +116,10 @@ function isSlow(result: SearchResult, ms: number): boolean {
 // many terms it ignored.
 function describeBriefly(text: string, result: SearchResult, ms: number): string {
   const seconds = `${(ms / 1000).toFixed(2)} s`;
-  const suggestion = result.ok && result.didYouMean ? ` (did you mean ${result.didYouMean}?)` : "";
+  const suggestion =
+    result.ok && result.didYouMean
+      ? ` (did you mean ${result.didYouMean.name}? ${result.didYouMean.search})`
+      : "";
   const answer = result.ok
     ? `${result.total} ${result.total === 1 ? "card" : "cards"}${suggestion}`
     : `refused (${result.refusal})`;

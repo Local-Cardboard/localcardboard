@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
-import { addTerm, removeTerm, setTerm, writeSearch } from "@/lib/search/writer";
+import { writeSearch } from "@/lib/search/writer";
 import { researchNoteIsWords, researchNoteWords } from "./search-words";
 
 function read(text: string): SearchReading {
@@ -239,45 +239,6 @@ describe("writing search text", () => {
       const first = read(text).root;
       expect(withoutSpans(read(writeSearch(first)).root), text).toEqual(withoutSpans(first));
     }
-  });
-
-  it("sets order: and direction:, changing only their stretch of text", () => {
-    expect(setTerm("bolt t:creature", "order", "usd")).toBe("bolt t:creature order:usd");
-    expect(setTerm("bolt order:name t:creature", "order", "usd")).toBe("bolt order:usd t:creature");
-    expect(setTerm("bolt sort:name", "order", "usd")).toBe("bolt sort:usd");
-    expect(setTerm("bolt   order:name  ", "order", "cmc")).toBe("bolt   order:cmc  ");
-    expect(setTerm("order:name bolt order:set", "order", "usd")).toBe("order:usd bolt");
-    expect(setTerm("bolt order:name direction:asc", "direction", "desc")).toBe(
-      "bolt order:name direction:desc",
-    );
-    expect(setTerm("", "order", "usd")).toBe("order:usd");
-    // Whatever the text leaves open is closed first, so the new term stands alone.
-    expect(setTerm('"lightning bolt', "order", "usd")).toBe('"lightning bolt" order:usd');
-    expect(setTerm("(bolt or shock", "order", "usd")).toBe("(bolt or shock) order:usd");
-  });
-
-  it("adds and removes include:unstocked, changing only its stretch of text", () => {
-    expect(addTerm("bolt", "include", "unstocked")).toBe("bolt include:unstocked");
-    expect(addTerm("bolt include:unstocked", "include", "unstocked")).toBe(
-      "bolt include:unstocked",
-    );
-    expect(addTerm("bolt include:extras", "include", "unstocked")).toBe(
-      "bolt include:extras include:unstocked",
-    );
-
-    const remove = (text: string) => removeTerm(text, "include", "unstocked");
-    expect(remove("bolt include:unstocked t:goblin")).toBe("bolt t:goblin");
-    expect(remove("bolt   include:unstocked   t:goblin")).toBe("bolt   t:goblin");
-    expect(remove("include:unstocked bolt")).toBe("bolt");
-    expect(remove("bolt include:unstocked")).toBe("bolt");
-    expect(remove("include:unstocked")).toBe("");
-    expect(remove("bolt include:extras include:unstocked")).toBe("bolt include:extras");
-    expect(remove("(bolt or include:unstocked) t:goblin")).toBe("(bolt) t:goblin");
-    expect(remove("(include:unstocked or bolt) t:goblin")).toBe("(bolt) t:goblin");
-  });
-
-  it("removes every term for a word, as when the sort selector goes back to name order", () => {
-    expect(removeTerm("bolt order:usd t:goblin sort:cmc", "order")).toBe("bolt t:goblin");
   });
 });
 

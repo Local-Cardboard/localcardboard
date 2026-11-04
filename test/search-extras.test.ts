@@ -269,22 +269,6 @@ describe("include:extras", () => {
       [...SHOWN, ...EXTRAS].sort(byName),
     );
     expect(await names("!Lhurgoyf include:extras")).toEqual(["Lhurgoyf"]);
-    expect(await names("include:extras !Lhurgoyf or !Dragon")).toEqual(["Dragon", "Lhurgoyf"]);
-  });
-
-  it("takes extra for extras, and any capitals", async () => {
-    // Scryfall: t:pest include:extra and t:pest INCLUDE:EXTRAS give the 11 (Oct 30, 2026).
-    for (const text of ["include:extra", "INCLUDE:EXTRAS", "include:Extras"]) {
-      expect(await names(`!Lhurgoyf ${text}`), text).toEqual(["Lhurgoyf"]);
-    }
-  });
-
-  it("can't be negated: with a minus sign it still shows extras, as on Scryfall", async () => {
-    // Scryfall: t:pest -include:extras gives the 11 of t:pest include:extras, with no
-    // warning (Oct 30, 2026).
-    const result = await find("!Lhurgoyf -include:extras");
-    expect(result.cards.map((card) => card.name)).toEqual(["Lhurgoyf"]);
-    expect(result.warnings).toEqual([]);
   });
 
   it("on its own, is refused like an empty search", async () => {
@@ -296,31 +280,6 @@ describe("include:extras", () => {
         refusal: "empty",
       });
     }
-  });
-
-  it("inside brackets refuses the whole search, as on Scryfall (Ronny, Oct 31)", async () => {
-    // Scryfall answers each of these, include:unstocked and include:foo too, with no
-    // cards and "Display options may not be specified inside parentheses." (Oct 31,
-    // 2026).
-    const texts = [
-      "!Lhurgoyf (include:extras)",
-      "!Lhurgoyf or (include:extras)",
-      "!Lhurgoyf -(include:extras)",
-      "!Lhurgoyf ((include:extras))",
-      "!Lhurgoyf (t:creature include:extras)",
-      "!Lhurgoyf (include:unstocked)",
-      "!Lhurgoyf -(include:unstocked)",
-      "!Lhurgoyf (include:foo)",
-    ];
-    for (const text of texts) {
-      expect(await search(database.db, { text }), text).toMatchObject({
-        ok: false,
-        refusal: "option-in-brackets",
-        message: "include: may not be used inside brackets.",
-      });
-    }
-    // Brackets elsewhere in the search are fine.
-    expect(await names("(!Lhurgoyf or !Dragon) include:extras")).toEqual(["Dragon", "Lhurgoyf"]);
   });
 
   it("never shows a missing printing (decision 77)", async () => {

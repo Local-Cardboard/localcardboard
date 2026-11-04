@@ -3,8 +3,14 @@ import { foldName, unaccentedLower } from "@/db/fold";
 import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
-import type { Part, Term } from "@/lib/search/reader";
+import { readAnyLength, type Part, type Term } from "@/lib/search/reader";
 import { searchable } from "./card-printings";
+import type { WordGroup } from "./word-group";
+
+// Names: plain words, quoted phrases, `!` exact names and `name:`, each a `name` term.
+export const nameWords: WordGroup = {
+  conditions: { name: nameCondition },
+};
 
 // Name words, as Scryfall matches them (research note §2). A plain word or a quoted
 // phrase matches inside names, ignoring accents, capitals, spaces and punctuation, so
@@ -13,30 +19,50 @@ import { searchable } from "./card-printings";
 // so `!wasteland` doesn't find Waste Land. A pattern runs over the whole name as
 // written, faces joined by " // " and accents kept: on Scryfall
 // name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/ nothing.
-export function nameCondition(term: Term): SQL {
+function nameCondition(term: Term): SQL {
   if (term.form === "regex") {
     const pattern = postgresPattern(term.value);
     return sql`${cardPrinting.name} ~ ${pattern}`;
   }
   const value = sql`${term.value}::text`;
   if (term.exact) return sql`${cardPrinting.exactNames} @> ARRAY[${unaccentedLower(value)}]`;
-  // A word with no letters or digits left would match every name; it matches none.
+  // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds
+  // Fire // Ice and Sword of Fire and Ice (#184). Any other word with no letters or
+  // digits left matches none.
+  if (PUNCTUATION_ONLY.test(term.value)) return sql`TRUE`;
   const folded = foldName(value);
   return sql`(${folded} <> '' AND ${cardPrinting.foldedName} LIKE '%' || ${folded} || '%')`;
 }
 
+// Punctuation, as Scryfall drops it from a name word: ASCII marks and the three others
+// card names use (꞉ ® —). Measured Nov 4, 2026 with `goblin <mark>`: `// & , . ? ... %
+// ꞉ ® —` find every goblin; `★ ☆ † ×` find nothing, and so does `#`, which no name uses.
+const PUNCTUATION_ONLY = /^[!-"$-/:-@[-`{-~꞉®—]+$/;
+
 // "Did you mean" (decision 61, spec #35 user story 4). The search's typed name words:
 // plain words and quoted phrases, not `name:`, `!` or a pattern, as Scryfall offers one
 // only for these (`lightening -t:instant` gets "lightning", `name:lightening` and
-// `!"lightening bolt"` nothing; Nov 2, 2026). Only those the whole search needs, in the
-// "and" at its top or brackets in it: not negated, not in an "or".
-function typedNameWords(part: Part): Term[] {
-  if (part.type === "group") {
-    return part.join === "and" && !part.negated ? part.parts.flatMap(typedNameWords) : [];
-  }
-  // Typed with no word before it, as `name:` is.
-  const bare = part.word === "name" && part.typed === "";
-  return bare && !part.exact && part.form !== "regex" && !part.negated ? [part] : [];
+// `!"lightening bolt"` nothing; Nov 2, 2026). Only those in the "and" at the search's
+// top: not negated, not in an "or", and not in brackets, for which Scryfall offers none
+// (`(lightening bolt) -t:creature`, `t:instant (lightening bolt)`; Nov 3, 2026).
+function typedNameWords(search: Part): Term[] {
+  return topParts(search).filter(
+    // Typed with no word before it, as `name:` is.
+    (part): part is Term =>
+      part.type === "term" &&
+      part.word === "name" &&
+      part.typed === "" &&
+      !part.exact &&
+      part.form !== "regex" &&
+      !part.negated,
+  );
+}
+
+// The parts of the "and" at the search's top, or the search itself.
+function topParts(search: Part): Part[] {
+  return search.type === "group" && search.join === "and" && !search.negated
+    ? search.parts
+    : [search];
 }
 
 // A suggestion is at least this similar to the name words, by pg_trgm's similarity of
@@ -54,15 +80,36 @@ const LOOKUP_WORD_SIMILARITY = 0.3;
 // that has taken up to its own 5 seconds, so it gets one second of its own.
 const SUGGESTION_TIME_LIMIT_MS = 1_000;
 
+// A "did you mean": the name to suggest, and the corrected search its link runs.
+export interface DidYouMean {
+  name: string;
+  // The search text with the typed name words replaced and the rest kept as typed. It
+  // never carries the search area, which sits beside the text (decision 74).
+  search: string;
+}
+
 // The name or face name most like the search's typed name words, among the printings
-// `shown` allows, for a search that found no card at all; undefined without name words,
-// when no name comes close enough, or when the words alone match a printing `shown`
-// allows, as then the rest of the search found nothing, which no spelling fixes. A
-// card's faces are each a name, so `emeritus of conflct` gets Emeritus of Conflict.
-// Stopped past SUGGESTION_TIME_LIMIT_MS.
-export async function suggestedName(db: Db, search: Part, shown: SQL): Promise<string | undefined> {
+// `shown` allows, for a search that found no card at all, and `text`, the search
+// `search` was read from, corrected to it. Undefined without name words, when no name
+// comes close enough, or when the words alone match a printing `shown` allows, as then
+// the rest of the search found nothing, which no spelling fixes. A card's faces are
+// each a name, so `emeritus of conflct` gets Emeritus of Conflict. Stopped past
+// SUGGESTION_TIME_LIMIT_MS.
+export async function suggestCorrection(
+  db: Db,
+  search: Part,
+  shown: SQL,
+  text: string,
+): Promise<DidYouMean | undefined> {
   const words = typedNameWords(search);
   if (words.length === 0) return undefined;
+  const name = await suggestedName(db, words, shown);
+  if (name === undefined) return undefined;
+  const rest = topParts(search).filter((part) => !words.includes(part as Term));
+  return { name, search: correctedSearch(text, rest, name) };
+}
+
+async function suggestedName(db: Db, words: Term[], shown: SQL): Promise<string | undefined> {
   const typedWords = words.map((word) => word.value).join(" ");
   const typed = sql`${typedWords}::text`;
   const spaced = unaccentedLower(typed);
@@ -95,4 +142,43 @@ export async function suggestedName(db: Db, search: Part, shown: SQL): Promise<s
     );
     return best?.name;
   });
+}
+
+// The search with its typed name words replaced by `name`, as Scryfall's link writes it
+// (research note §2, "Did you mean"; measured Nov 3, 2026): the name first, then the
+// rest of the search in its order, so `t:instant -t:creature lightening c:r bolt` gives
+// `lightning bolt t:instant -t:creature c:r`. Each other part of the search's top "and"
+// stays as typed, joined by a space: an `and` typed between them goes, as in Scryfall's
+// link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`; Nov 4).
+function correctedSearch(text: string, rest: Part[], name: string): string {
+  const kept = rest.map(({ span }) => text.slice(span.start, span.end));
+  return [spelledForLink(name), ...kept].join(" ");
+}
+
+// `name` as Scryfall's link spells it (measured Nov 3, 2026): in small letters, as plain
+// words even when typed in quotes, and without the name's own `"` and `:`, so Henzie
+// "Toolbox" Torre gives `henzie toolbox torre` and Circle of Protection: Red gives
+// `circle of protection red`. In quotes when plain words would still read as something
+// else.
+function spelledForLink(name: string): string {
+  const lower = name.toLowerCase().replace(/[":]/g, "");
+  const { root, skipped } = readAnyLength(lower);
+  const parts =
+    root?.type === "group" && root.join === "and" && !root.negated ? root.parts : [root];
+  const words = parts
+    .filter(
+      (part): part is Term =>
+        part?.type === "term" &&
+        part.word === "name" &&
+        part.typed === "" &&
+        part.form === "plain" &&
+        !part.exact &&
+        !part.negated,
+    )
+    .map((term) => term.value);
+  const plain =
+    skipped.length === 0 &&
+    words.length === parts.length &&
+    words.join(" ") === lower.split(/\s+/).join(" ");
+  return plain ? lower : `"${lower}"`;
 }

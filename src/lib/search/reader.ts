@@ -1,5 +1,5 @@
 import { LEADING_NUMBER } from "./stats";
-import { canonicalWord, treatTerm, type Treatment } from "./words";
+import { canonicalWord, splitsAtNumber, treatTerm, type Treatment } from "./words";
 
 // Reads search text into parts: terms, joined into groups by "and" and "or", each
 // remembering the stretch of text it came from, so the writer can change one part
@@ -123,18 +123,6 @@ export const SHORTHANDS = new Map([
   ["@@", "art"],
 ]);
 const SPACE = /\s/;
-
-// The words whose plain value Scryfall's reader cuts off where its number ends, reading
-// what follows as more search text: `cn:84a` is `cn:84 a`, and `pow=0-1` is `pow=0 -1`.
-// Scryfall keeps every other word's value whole (`s:10e`, `date=2011e`, `m:3ww`), and
-// a number word's after its own minus sign (`-cn:84a`). Measured Oct 30, 2026 (research
-// note §2, "Sets, collector numbers, set types and oracle IDs").
-const SPLIT_WORDS = new Set([
-  ...["mv", "pow", "tou", "pt", "loy", "cn", "year", "edhrec", "usd", "eur", "tix"],
-  ...["prints", "sets", "paperprints", "papersets", "illustrations", "artists"],
-  // Ours, split as usd is (#109).
-  "shopprice",
-]);
 
 // `not:x` is `-is:x`, so the word itself negates the term.
 export function isNegatingWord(typed: string): boolean {
@@ -276,11 +264,32 @@ class Reader {
       const typed = keyed[1]!;
       this.pos += keyed[0].length;
       const read = this.value(true);
+      // A word and a colon with nothing after them is a name word, as on Scryfall:
+      // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured Nov 4,
+      // 2026, #184). With another comparison Scryfall finds nothing, so it is skipped.
+      if (read.value === "" && read.form === "plain" && keyed[2] === ":") {
+        const value = keyed[0];
+        return make({
+          word: "name",
+          typed: "",
+          comparison: ":",
+          value,
+          form: "plain",
+          exact: false,
+          negated,
+        });
+      }
       if (read.value === "") return this.skip(start, this.pos, "has no value");
       const word = canonicalWord(typed) ?? typed.toLowerCase();
       const { form } = read;
+      // A number word's plain value (the words module's comparesNumbers) is cut off where
+      // its number ends, as Scryfall's reader does, and what follows read as more search
+      // text: `cn:84a` is `cn:84 a`, and `pow=0-1` is `pow=0 -1`. Scryfall keeps every
+      // other word's value whole (`s:10e`, `date=2011e`, `m:3ww`), and a number word's
+      // after its own minus sign (`-cn:84a`). Measured Oct 30, 2026 (research note §2,
+      // "Sets, collector numbers, set types and oracle IDs").
       const number = LEADING_NUMBER.exec(read.value)?.[0];
-      const splits = form === "plain" && !negated && SPLIT_WORDS.has(word) && number;
+      const splits = form === "plain" && !negated && splitsAtNumber(word) && number;
       // Step back to where the number ends, so the rest is read as the next part.
       if (splits) this.pos -= read.value.length - number.length;
       const value = splits ? number : read.value;

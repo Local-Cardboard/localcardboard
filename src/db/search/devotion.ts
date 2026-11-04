@@ -4,14 +4,18 @@ import { readDevotion } from "@/lib/search/mana";
 import { readValue } from "@/lib/search/read";
 import type { Term } from "@/lib/search/reader";
 import { operator } from "./compare";
+import type { WordGroup } from "./word-group";
 
 // The devotion word, as Scryfall matches it (research note §1.2): a permanent's
 // devotion to colours is how many symbols of those colours its mana cost has. Each
 // face that is a permanent counts on its own; a card with none has devotion 0. `:`
 // means at least that much. The words module has already turned away any value this
 // can't read.
+export const devotionWords: WordGroup = {
+  conditions: { devotion: devotionCondition },
+};
 
-export function devotionCondition(term: Term): SQL {
+function devotionCondition(term: Term): SQL {
   const { colours, count } = readValue(readDevotion(term.value), "devotion");
   // Any symbol with one of the colours in it.
   const symbol = sql.raw(`'\\{[^}]*[${colours.join("")}][^}]*\\}'`);

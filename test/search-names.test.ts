@@ -2,7 +2,9 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { placeAfter } from "./search-data";
 import {
+  criteriaLines,
   editedLine,
   extrasLines,
   loadPrintings,
@@ -10,6 +12,7 @@ import {
   printingId,
   searchLine,
   searchLines,
+  tulsaArea,
 } from "./search-fixtures";
 import { researchNoteIsWords, researchNoteWords } from "./search-words";
 
@@ -52,6 +55,34 @@ describe("searching names", () => {
     expect(await names("LIM-DÛL")).toEqual(limDul);
     expect(await names("name:limdul")).toEqual(limDul);
     expect(await names("bolt")).toEqual(BOLTS);
+  });
+
+  // As on Scryfall, a word of punctuation alone matches every name: `fire // ice` finds
+  // Fire // Ice and every name with both words, while `★` and `#` match none (measured
+  // Nov 4, 2026, #184).
+  it("lets a word of punctuation alone match every name", async () => {
+    expect(await names("bolt //")).toEqual(BOLTS);
+    expect(await names("bolt &")).toEqual(BOLTS);
+    expect(await names("bolt —")).toEqual(BOLTS);
+    expect(await names("bolt ★")).toEqual([]);
+    expect(await names("bolt #")).toEqual([]);
+    expect(await names("lightning // bolt")).toEqual(
+      BOLTS.filter((name) => name.includes("Lightning")),
+    );
+  });
+
+  // As on Scryfall, `protection: red` is the name words `protection` and `red`, and
+  // `goblin t:` counts as `goblin t` (measured Nov 4, 2026, #184). With another
+  // comparison and no value Scryfall finds nothing, so ours still ignores it.
+  it("reads a word with a colon and no value as a name word", async () => {
+    expect(await names("lightning: bolt")).toEqual(await names("lightning bolt"));
+    expect(await names("bolt fire:")).toEqual(["Firebolt"]);
+    expect(await names("bolt -fire:")).toEqual(BOLTS.filter((name) => name !== "Firebolt"));
+    const equals = await find("bolt fire=");
+    expect(equals.cards.map((card) => card.name)).toEqual(BOLTS);
+    expect(equals.warnings).toEqual([
+      { text: "fire=", kind: "skipped", reason: "has no value", span: { start: 5, end: 10 } },
+    ]);
   });
 
   // Old printings spell Aether with Æ, and players still type it.
@@ -104,6 +135,7 @@ describe("searching names", () => {
         text: "name:/bolt(/",
         kind: "invalid",
         reason: "invalid pattern: parentheses () not balanced",
+        span: { start: 0, end: 12 },
       },
     ]);
   });
@@ -146,13 +178,13 @@ describe("searching names", () => {
 describe("did you mean", () => {
   const suggestion = async (text: string) => {
     const result = await search(database.db, { text });
-    return result.ok ? result.didYouMean : `refused (${result.refusal})`;
+    return result.ok ? result.didYouMean?.name : `refused (${result.refusal})`;
   };
 
   it("suggests the closest card name when a name search finds nothing, and searches as before", async () => {
     const result = await search(database.db, { text: "lightening bolt" });
     expect(result).toMatchObject({ ok: true, total: 0, leftOut: 0, cards: [] });
-    expect(result.ok && result.didYouMean).toBe("Lightning Bolt");
+    expect(result.ok && result.didYouMean?.name).toBe("Lightning Bolt");
     expect(await suggestion("bolt lightening")).toBe("Lightning Bolt");
   });
 
@@ -163,9 +195,9 @@ describe("did you mean", () => {
 
   // Scryfall answers `lightening bolt t:instant` and `lightening -t:instant` with a
   // suggestion too (Nov 2, 2026).
-  it("suggests a name beside other words, unless the name words alone find a card", async () => {
+  it("suggests a name beside other words but not in brackets, unless the name words alone find a card", async () => {
     expect(await suggestion("lightening bolt t:instant")).toBe("Lightning Bolt");
-    expect(await suggestion("(lightening bolt) -t:creature")).toBe("Lightning Bolt");
+    expect(await suggestion("(lightening bolt) -t:creature")).toBeUndefined();
     expect(await suggestion("shock t:creature include:unstocked")).toBeUndefined();
   });
 
@@ -215,6 +247,114 @@ describe("did you mean", () => {
     await loadPrintings(database, [scheme!]);
     expect(await suggestion("all in god time")).toBeUndefined();
     expect(await suggestion("all in god time include:extras")).toBe("All in Good Time");
+  });
+
+  // The corrected search M5's link runs, as Scryfall's link writes it (#180; measured
+  // on scryfall.com Nov 3, 2026, research note §"Did you mean"): the typed name words
+  // replaced by the name in small letters, the rest of the search kept as typed.
+  describe("the corrected search", () => {
+    const corrected = async (text: string, options: Omit<SearchRequest, "text"> = {}) => {
+      const result = await search(database.db, { text, ...options });
+      if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+      return result.didYouMean;
+    };
+
+    it("replaces the name words and keeps the rest", async () => {
+      expect(await corrected("lightening bolt t:instant")).toEqual({
+        name: "Lightning Bolt",
+        search: "lightning bolt t:instant",
+      });
+    });
+
+    it("gathers name words split by other words at the front, the rest in order", async () => {
+      expect((await corrected("lightening t:instant bolt"))?.search).toBe(
+        "lightning bolt t:instant",
+      );
+      expect((await corrected("t:instant lightening bolt"))?.search).toBe(
+        "lightning bolt t:instant",
+      );
+      expect((await corrected("t:instant -t:creature lightening c:r bolt"))?.search).toBe(
+        "lightning bolt t:instant -t:creature c:r",
+      );
+    });
+
+    // Greptile on #173 (Apex): `lightening and bolt` gave `lightning bolt and`.
+    it("leaves out an and typed between the words, as Scryfall's link does", async () => {
+      expect((await corrected("lightening and bolt"))?.search).toBe("lightning bolt");
+      expect((await corrected("t:instant and lightening and bolt"))?.search).toBe(
+        "lightning bolt t:instant",
+      );
+    });
+
+    it("leaves out a term search ignores, as Scryfall's link does", async () => {
+      expect((await corrected("lightening bolt kw:fly"))?.search).toBe("lightning bolt");
+    });
+
+    it("offers none for name words in brackets, as Scryfall offers none", async () => {
+      expect(await corrected("(lightening bolt) -t:creature")).toBeUndefined();
+      expect(await corrected("t:instant (lightening bolt)")).toBeUndefined();
+    });
+
+    it("writes the name in small letters, whatever the capitals typed", async () => {
+      expect(await corrected("Lightening Bolt t:instant")).toEqual({
+        name: "Lightning Bolt",
+        search: "lightning bolt t:instant",
+      });
+    });
+
+    it("writes a quoted name as plain words", async () => {
+      expect((await corrected('"lightening bolt"'))?.search).toBe("lightning bolt");
+    });
+
+    it("writes one face's name for a two-faced card", async () => {
+      const delver = criteriaLines.find((line) =>
+        (JSON.parse(line) as { name: string }).name.startsWith("Delver of Secrets"),
+      );
+      await loadPrintings(database, [delver!]);
+      expect(await corrected("insectile aberation")).toEqual({
+        name: "Insectile Aberration",
+        search: "insectile aberration",
+      });
+    });
+
+    // Scryfall's link drops the colon, which would make `protection:` a search word.
+    // Typed without quotes, our search ignores `protecton:` and finds the card.
+    it("leaves out a colon in a name", async () => {
+      const circle = editedLine(searchLine("Shock"), 7, {
+        name: "Circle of Protection: Red",
+        oracle_id: "5c7f4b2e-0d3a-4d8e-9a51-1f2b3c4d5e6f",
+      });
+      await loadPrintings(database, [circle]);
+      expect((await corrected('"circle of protecton: red"'))?.search).toBe(
+        "circle of protection red",
+      );
+    });
+
+    // As Scryfall's link: henzie toolbx torre gives henzie toolbox torre.
+    it("leaves out the quotes inside a name", async () => {
+      const henzie = editedLine(searchLine("Shock"), 7, {
+        name: 'Henzie "Toolbox" Torre',
+        oracle_id: "7a1e2c3d-4b5f-4e6a-8c7d-9e0f1a2b3c4d",
+      });
+      await loadPrintings(database, [henzie]);
+      expect((await corrected("henzie toolbx torre"))?.search).toBe("henzie toolbox torre");
+    });
+
+    // As Scryfall's link: `//` matches every name as a plain word (#184).
+    it("writes a name holding a word of punctuation alone as plain words", async () => {
+      const fireIce = editedLine(searchLine("Shock"), 7, {
+        name: "Fire // Ice",
+        oracle_id: "8b2f3d4e-5c6a-4f7b-9d8e-0a1b2c3d4e5f",
+      });
+      await loadPrintings(database, [fireIce]);
+      expect((await corrected('"fire // icee"'))?.search).toBe("fire // ice");
+    });
+
+    it("never carries the search area (decision 74)", async () => {
+      expect((await corrected("lightening bolt", { area: tulsaArea }))?.search).toBe(
+        "lightning bolt",
+      );
+    });
   });
 });
 
@@ -306,7 +446,7 @@ describe("search results", () => {
         text,
       ).toEqual(["Shock"]);
       expect(result.warnings, text).toEqual([
-        { text, kind: "unknown", reason: "is: takes no pattern" },
+        { text, kind: "unknown", reason: "is: takes no pattern", span: placeAfter("shock ", text) },
       ]);
     }
   });
@@ -321,6 +461,20 @@ describe("search results", () => {
     expect(await page(3)).toEqual({ names: ["Shock"], total: 5 });
     expect(await page(4)).toEqual({ names: [], total: 5 });
   });
+
+  it("show each result on a later page with its printing, as on one page", async () => {
+    const pages = await Promise.all(
+      [1, 2, 3].map((page) => find("bolt or shock", { page, pageSize: 2 })),
+    );
+    expect(pages.flatMap((result) => result.cards)).toEqual((await find("bolt or shock")).cards);
+    const bolt = pages[1]?.cards.find((card) => card.name === "Lightning Bolt");
+    expect(bolt?.printing).toMatchObject({
+      setCode: "m11",
+      collectorNumber: "149",
+      releasedAt: "2010-07-16",
+    });
+    expect(bolt?.oracleId).toBe(JSON.parse(searchLine("Lightning Bolt", "lea")).oracle_id);
+  });
 });
 
 describe("words search ignores", () => {
@@ -328,10 +482,25 @@ describe("words search ignores", () => {
     const result = await find("bolt cube:vintage foo:bar is:fwb )");
     expect(result.cards.map((card) => card.name)).toEqual(BOLTS);
     expect(result.warnings).toEqual([
-      { text: "cube:vintage", kind: "no-data", reason: expect.stringMatching(/cube/) },
-      { text: "foo:bar", kind: "unknown", reason: expect.stringMatching(/foo/) },
-      { text: "is:fwb", kind: "no-data", reason: expect.stringMatching(/every language/) },
-      { text: ")", kind: "skipped", reason: expect.any(String) },
+      {
+        text: "cube:vintage",
+        kind: "no-data",
+        reason: expect.stringMatching(/cube/),
+        span: { start: 5, end: 17 },
+      },
+      {
+        text: "foo:bar",
+        kind: "unknown",
+        reason: expect.stringMatching(/foo/),
+        span: { start: 18, end: 25 },
+      },
+      {
+        text: "is:fwb",
+        kind: "no-data",
+        reason: expect.stringMatching(/every language/),
+        span: { start: 26, end: 32 },
+      },
+      { text: ")", kind: "skipped", reason: expect.any(String), span: { start: 33, end: 34 } },
     ]);
   });
 

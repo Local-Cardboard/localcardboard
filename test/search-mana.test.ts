@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { readSearch } from "@/lib/search/reader";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { placeAfter } from "./search-data";
 import { syntheticId } from "./scryfall-fixtures";
 import { editedLine, loadPrintings, manaLines, searchLines, statsLines } from "./search-fixtures";
 
@@ -196,13 +197,14 @@ describe("m: (mana cost)", () => {
       ["m:HW", 'm: unknown card symbol "H"'],
       ["m:{2", 'm: unknown card symbol "{2"'],
       ["mana:/R/", "m: takes no pattern"],
-    ]) {
+    ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
         result.cards.map((card) => card.name),
         text,
       ).toEqual(["Shock"]);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+      const span = placeAfter("!shock ", text);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
   });
 
@@ -290,13 +292,14 @@ describe("devotion:", () => {
       ["devotion:{G/P}", notOneColour],
       ["devotion:2G", notOneColour],
       ["devotion:{Q}", 'devotion: unknown card symbol "{Q}"'],
-    ]) {
+    ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
         result.cards.map((card) => card.name),
         text,
       ).toEqual(["Shock"]);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+      const span = placeAfter("!shock ", text);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
   });
 });

@@ -13,12 +13,13 @@ import { problemOf, type Read } from "./read";
 import { isStat, NUMBER, PLUS_SIGNED, readManaValue, readStatValue, STAT_WORDS } from "./stats";
 import type { Comparison, Term } from "./reader";
 
-// What a search word tests: the printing, a copy a shop has (the fitting copy rule,
-// decisions 65 and 68), or neither: an option for how results are shown.
-export type WordKind = "printing" | "copy" | "option";
+// What a search word is: a test of the printing or of a copy a shop has, or a display
+// option, which changes how results are shown. A copy word (the fitting copy rule, decisions 65 and 68)
+// is known by its word group's copy conditions (src/db/search/word-group.ts).
+export type WordKind = "printing" | "display-option";
 
 // "invalid" is a pattern PostgreSQL can't read, which only search can find out.
-// "replaced" is an option a later one of the same word replaces (prefer:).
+// "replaced" is a display option a later one of the same word replaces (prefer:).
 export type Treatment =
   | { kind: "searched" }
   | { kind: "no-data" | "not-built" | "unknown" | "invalid" | "replaced"; reason: string };
@@ -44,10 +45,17 @@ interface WordSpec extends ValueSpec {
   // ignores one, as Scryfall does: "Unknown regular expression keyword “cn”", and
   // “is” for is:, not: and has: (Oct 30, 2026).
   patterns?: boolean;
-  // Whether it compares numbers. Scryfall's number words take no plus sign: with : or =
-  // they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other comparison
-  // `pow>=+0` finds nothing, with no warning (Oct 30, 2026; research note §2).
+  // Whether it compares numbers. Scryfall's reader cuts a number word's plain value off
+  // where its number ends (reader.ts, splitsAtNumber). Its number words take no plus
+  // sign: with : or = they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other
+  // comparison `pow>=+0` finds nothing, with no warning (Oct 30, 2026; research note §2).
   comparesNumbers?: boolean;
+  // Whether a number word accepts a value with a plus sign, reading it as any other
+  // value, as cn: does (`cn=+5` finds nothing, with no warning; research note §2).
+  acceptsPlusSign?: boolean;
+  // Whether a display option's values are switches that each count, wherever they sit,
+  // with a minus sign or without (include:), rather than the last term counting.
+  switches?: boolean;
   // What's wrong with a value it can't take, when its values follow a rule.
   valueProblem?: (value: string, comparison: Comparison) => string | undefined;
 }
@@ -313,7 +321,7 @@ const isValues: Record<string, ValueSpec> = {
   ...listed("reprint unique/onlyprint firstprint paperart", { built: true }),
   englishart: { noData: ALL_LANGUAGES },
   // Finishes (#107): copy words, which test the copy a shop has (decision 65).
-  ...listed("foil nonfoil etched/etch", { kind: "copy", built: true }),
+  ...listed("foil nonfoil etched/etch", { built: true }),
   ...listed(
     `artistmisprint invitational covered worthy spellbook conjureonly oddframe translucent
      newinpauper rebalanced`,
@@ -348,7 +356,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // part at a time. Sets, collector numbers, set types and oracle IDs (#70): Scryfall
   // finds nothing for s, st and oracleid with any other comparison (Oct 30, 2026).
   s: { aliases: ["e", "set", "edition"], built: true, comparisons: EQUALS },
-  cn: { aliases: ["number"], built: true },
+  cn: { aliases: ["number"], built: true, comparesNumbers: true, acceptsPlusSign: true },
   st: { values: setTypes, built: true, comparisons: EQUALS },
   oracleid: { built: true, comparisons: EQUALS, valueProblem: oracleIdProblem },
 
@@ -433,31 +441,31 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // ignores a pattern ("Unknown regular expression keyword “lang”"; Nov 1, 2026).
   lang: {
     aliases: ["language"],
-    kind: "copy",
     built: true,
     comparisons: EQUALS,
     valueProblem: valueProblemOf(readLanguage),
   },
   // Prices (#109): usd is TCGplayer's market price, shopprice the shop's price for its copy.
-  usd: { kind: "copy", built: true, comparesNumbers: true, valueProblem: numberProblem },
-  shopprice: { kind: "copy", built: true, comparesNumbers: true, valueProblem: numberProblem },
+  usd: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  shopprice: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   // Shops (#110): our own, a shop's slug or part of its name, as `shop:okc` or
   // `shop:"gaming hoard"`.
-  shop: { kind: "copy", built: true, comparisons: EQUALS },
+  shop: { built: true, comparisons: EQUALS },
   // No data for these
   cube: { noData: "Scryfall doesn't publish its cube lists" },
-  eur: { noData: NO_EUROS },
-  tix: { noData: NO_TIX },
+  eur: { noData: NO_EUROS, comparesNumbers: true },
+  tix: { noData: NO_TIX, comparesNumbers: true },
   // Options
   order: {
     aliases: ["sort"],
-    kind: "option",
+    kind: "display-option",
     // Scryfall ignores order=cmc ("Unknown keyword “order”") and finds nothing for
     // order>cmc, with no warning (Nov 2, 2026).
     comparisons: [":"],
     values: {
       // By name, mana value and release date (#140): research note §2, "order: and
-      // direction:". Each built value's keys are in ORDERS (src/db/search/order.ts).
+      // direction:". Each built value's keys are in ORDERS (src/db/search/order.ts), its
+      // direction without direction: in DEFAULT_DIRECTIONS (display-options.ts).
       // Scryfall takes order:mv and order:manavalue as order:cmc (Nov 2, 2026).
       ...listed("name cmc/mv/manavalue released", { built: true }),
       // By power (pow), toughness (tou) and EDHREC rank (#141): research note §2,
@@ -485,12 +493,12 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // dir: is Scryfall's alias, and direction=desc is ignored there as order=cmc is (#140).
   direction: {
     aliases: ["dir"],
-    kind: "option",
+    kind: "display-option",
     comparisons: [":"],
     values: listed("asc desc", { built: true }),
   },
   prefer: {
-    kind: "option",
+    kind: "display-option",
     // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”") and finds nothing for
     // prefer>oldest, with no warning (Nov 2, 2026).
     comparisons: [":"],
@@ -511,7 +519,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     },
   },
   unique: {
-    kind: "option",
+    kind: "display-option",
     // Scryfall ignores unique=prints ("Unknown keyword “unique”") and finds nothing for
     // unique>prints, with no warning (Nov 2, 2026).
     comparisons: [":"],
@@ -533,12 +541,16 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     values: { usd: { built: true }, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },
   },
   include: {
-    kind: "option",
+    kind: "display-option",
+    switches: true,
     // include:extras (#99) can't be negated: -include:extras is include:extras, as on
     // Scryfall.
     values: { extras: { built: true, aliases: ["extra"] }, unstocked: { built: true } },
   },
-  display: { kind: "option", noData: "it only changes the layout of Scryfall's own pages" },
+  display: {
+    kind: "display-option",
+    noData: "it only changes the layout of Scryfall's own pages",
+  },
 };
 
 // Every spelling, lower-cased, mapped to its canonical word, or value within a word.
@@ -584,10 +596,27 @@ function treatment(spec: ValueSpec): Treatment {
   return spec.built ? SEARCHED : NOT_BUILT;
 }
 
+// Whether the canonical word is a display option: one of the display-option kind.
+export function isDisplayOption(word: string): boolean {
+  return wordSpec(word)?.kind === "display-option";
+}
+
+// Whether the canonical word is a display option whose values are switches (include:).
+export function isSwitchOption(word: string): boolean {
+  return wordSpec(word)?.switches === true;
+}
+
 // A number word's value with a plus sign, as +1, which Scryfall takes as no number: the
 // search condition for it, with a comparison other than : or =, finds nothing.
 export function isPlusSignedNumber(word: string, value: string): boolean {
-  return wordSpec(word)?.comparesNumbers === true && PLUS_SIGNED.test(value);
+  const spec = wordSpec(word);
+  return spec?.comparesNumbers === true && !spec.acceptsPlusSign && PLUS_SIGNED.test(value);
+}
+
+// Whether Scryfall's reader cuts the canonical word's plain value off where its number
+// ends: a number word's (reader.ts).
+export function splitsAtNumber(word: string): boolean {
+  return wordSpec(word)?.comparesNumbers === true;
 }
 
 // How search treats a term, from its canonical search word (or the word as typed
@@ -621,15 +650,15 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
 
 // Every built value from a word's list, as a search of its own (`is:default`,
 // `f:commander`), for `npm run search -- --every-word`, which times each one alone on
-// the full card database. An option isn't a search on its own, so each option value
-// goes on the broadest search, with every printing and every shop's stock in play:
-// `unique:art` timed out there while a narrow search stayed fast (#139).
+// the full card database. A display option isn't a search on its own, so each of its
+// values goes on the broadest search, with every printing and every shop's stock in
+// play: `unique:art` timed out there while a narrow search stayed fast (#139).
 export function everyBuiltListedValue(): string[] {
   const searches = Object.entries(searchWords).flatMap(([word, spec]) =>
     Object.entries(spec.values ?? {})
       .filter(([, value]) => value.built && !value.noData)
       .map(([value]) =>
-        spec.kind === "option" ? `${BROADEST} ${word}:${value}` : `${word}:${value}`,
+        spec.kind === "display-option" ? `${BROADEST} ${word}:${value}` : `${word}:${value}`,
       ),
   );
   return [...new Set(searches)];

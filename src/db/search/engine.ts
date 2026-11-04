@@ -2,8 +2,8 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
-import { lookUpShops, shopsOutside, type FoundShop } from "@/db/shops";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
+import { displayOptionsOf, withoutDisplayOptions } from "@/lib/search/display-options";
 import { postgresPattern } from "@/lib/search/patterns";
 import {
   readSearch,
@@ -11,21 +11,22 @@ import {
   type Group,
   type Part,
   type SearchReading,
+  type Span,
   type Term,
 } from "@/lib/search/reader";
-import { isStat } from "@/lib/search/stats";
 import { canonicalValue, isPlusSignedNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
 import { card } from "./card-printings";
 import { cardShapeWords } from "./card-shapes";
 import { cheapestWords } from "./cheapest";
-import { colourCondition } from "./colours";
+import { colourWords } from "./colours";
 import { commanderRoleWords } from "./commander-roles";
 import { contentWarningWords } from "./content-warnings";
 import { matchingAndFitting, type FittingSearch } from "./copies";
 import { dateWords } from "./dates";
 import { defaultWords } from "./default";
-import { devotionCondition } from "./devotion";
+import { devotionWords } from "./devotion";
+import { displayFields, displayJson, type DisplayFields } from "./display";
 import { extrasCondition } from "./extras";
 import { fieldWords } from "./fields";
 import { finishWords } from "./finishes";
@@ -35,8 +36,8 @@ import { landListWords } from "./land-lists";
 import { languageWords } from "./languages";
 import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
-import { manaCondition } from "./mana";
-import { nameCondition, suggestedName } from "./names";
+import { manaWords } from "./mana";
+import { nameWords, suggestCorrection, type DidYouMean } from "./names";
 import { newPrintingWords } from "./new-printings";
 import { pictureWords } from "./picture";
 import { priceWords } from "./prices";
@@ -54,17 +55,18 @@ import { shopWords } from "./shops";
 import { tagWords } from "./tags";
 import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
-import { manaValueCondition, statCondition } from "./stats";
+import { statWords } from "./stats";
 import { inStock, readShops, resultShops, shopsJson, type SearchShop } from "./stock";
-import {
-  flavourTextCondition,
-  keywordCondition,
-  keywordKnown,
-  rulesTextCondition,
-  typeCondition,
-} from "./text";
+import { textWords } from "./text";
 import { typeRuleWords } from "./type-rules";
-import { NEEDS_A_COPY, type CopyCondition, type SearchContext, type WordGroup } from "./word-group";
+import {
+  KEPT_TERM_WARNINGS,
+  NEEDS_A_COPY,
+  type CopyCondition,
+  type KeptTermWarning,
+  type SearchContext,
+  type WordGroup,
+} from "./word-group";
 
 // The search engine's one entry point: search text in, one page of cards out (spec
 // #35). It reads only our own database, never Scryfall (decision 58). By default it
@@ -94,17 +96,15 @@ export interface SearchRequest {
 
 // One result: a card, or with unique:prints one printing of it (#138), or with
 // unique:art one artwork (#139).
-export interface SearchCard {
-  // Null only for a reversible card whose sides are different cards (decision 47).
-  oracleId: string | null;
-  name: string;
+// Its display fields (display.ts) are those of the printing it is shown by.
+export interface SearchCard extends DisplayFields {
   // The representative printing (decision 69, representative.ts): of the card's matching
   // printings, those a shop has a fitting copy of when there are any; of those, the
   // newest released is:default one, else the newest released; English first; an
   // unreleased preview only when nothing else matches; or as prefer: says. With
   // unique:prints, the result's own printing; with unique:art, picked so among the
   // artwork's matching printings.
-  printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
+  printing: DisplayFields["printing"];
   // False only for a result shown by include:unstocked.
   inStock: boolean;
   // The counted shops with a fitting copy: one of a matching printing (with
@@ -116,20 +116,24 @@ export interface SearchCard {
 // A stretch of the search text that search left out, and why; or a term it kept that
 // matches nothing, and why (a KeptTermWarning).
 export interface SearchWarning {
+  // The stretch as typed: the search text cut at `span`.
   text: string;
   kind: Exclude<Treatment["kind"], "searched"> | "skipped" | KeptTermWarning;
   reason: string;
+  // Where the stretch sits in the search text, so the search page can mark it (#179). A
+  // term's takes in its minus sign, and the brackets of a term alone in them, which
+  // search leaves out with it (`-(kw:fly)`).
+  span: Span;
 }
 
-// Why a term search kept matches nothing: a shop: naming no listed shop, or only shops
-// outside the search area (decision 74).
-const KEPT_TERM_WARNINGS = ["no-such-shop", "outside-area"] as const;
-export type KeptTermWarning = (typeof KEPT_TERM_WARNINGS)[number];
+export type { KeptTermWarning };
 
 // Whether the warning is about a term search kept, not one it left out.
 export function isKeptWarning({ kind }: SearchWarning): boolean {
   return KEPT_TERM_WARNINGS.some((kept) => kept === kind);
 }
+
+export type { DidYouMean };
 
 export type Refusal = "too-long" | "empty" | "all-ignored" | "option-in-brackets" | "timed-out";
 
@@ -146,8 +150,9 @@ export type SearchResult =
       page: number;
       pageSize: number;
       warnings: SearchWarning[];
-      // A name to suggest when a name search finds no card at all (names.ts, #49).
-      didYouMean?: string;
+      // A name to suggest when a name search finds no card at all, and the corrected
+      // search its link runs (names.ts, #49, #180).
+      didYouMean?: DidYouMean;
     }
   | { ok: false; refusal: Refusal; message: string; warnings: SearchWarning[] };
 
@@ -160,7 +165,7 @@ export const TIME_LIMIT_MS = 5_000;
 
 export async function search(db: Db, request: SearchRequest): Promise<SearchResult> {
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE } = request;
-  const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds() };
+  const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds(), area };
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
   }
@@ -172,8 +177,15 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!unchecked.ok) {
     return { ok: false, refusal: "too-long", message: unchecked.message, warnings: [] };
   }
-  const reading = withLastOptions(await withTermsChecked(db, unchecked, context));
-  const warnings = warningsFor(reading, await shopWarnings(db, reading, area));
+  // The display options in effect (display-options.ts), from this same reading, so the
+  // terms they replace are its own.
+  const displayOptions = displayOptionsOf(unchecked);
+  const reading = await withTermsChecked(
+    db,
+    withReplaced(unchecked, displayOptions.replaced),
+    context,
+  );
+  const warnings = warningsFor(reading, await keptWarnings(db, reading, context));
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
     refusal,
@@ -181,29 +193,17 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     warnings,
   });
 
-  // A display option inside brackets refuses the whole search, as on Scryfall; typed
-  // with another comparison than :, Scryfall doesn't read it as one (Nov 2, 2026).
-  const bracketedOption = reading.terms.find(
-    (term) =>
-      REFUSED_IN_BRACKETS.includes(term.word) &&
-      term.comparison === ":" &&
-      isBracketed(reading, term),
-  );
+  // A display option inside brackets refuses the whole search, as on Scryfall.
+  const [bracketedOption] = displayOptions.bracketed;
   if (bracketedOption) {
     const { typed } = bracketedOption;
     const named = SHORTHANDS.has(typed) ? typed : `${typed.toLowerCase()}:`;
     return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
   }
-  const includeUnstocked = includes(reading.root, "unstocked").some((term) => !term.negated);
-  const order = resultOrder(optionValue(reading, "order"), optionValue(reading, "direction"));
+  const order = resultOrder(displayOptions.order, displayOptions.direction);
   // Without prefer:, as the order says (order:usd's cheapest printing, #145).
-  const preference = optionValue(reading, "prefer") ?? order.pick;
-  const unique = optionValue(reading, "unique") ?? "cards";
-  // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026), and
-  // shows extras with unique:art too (Nov 2, 2026, #139), even one a later unique:
-  // replaces (Ronny, Nov 2: t:pest unique:art unique:prints gives 23 there).
-  const includeExtras = includes(reading.root, "extras").length > 0 || hasUniqueArt(reading);
-  const filter = withoutIgnored(withoutOptions(reading.root));
+  const preference = displayOptions.prefer ?? order.pick;
+  const filter = withoutIgnored(withoutDisplayOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
       "all-ignored",
@@ -214,25 +214,25 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!filter) return refuse("empty", "Type something to search for.");
 
   try {
-    const extras = includeExtras ? sql`true` : extrasCondition(filter);
+    const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter);
     const fitting = {
       printing: sql`${condition(filter, "printing", context)} AND ${extras}`,
       pair: hasCopyWord(filter)
         ? sql`${condition(filter, "pair", context)} AND ${extras}`
         : undefined,
       area,
-      result: resultKey(unique),
+      result: resultKey(displayOptions.unique),
     };
     const found = await findCards(db, {
       fitting,
-      includeUnstocked,
+      includeUnstocked: displayOptions.unstockedShown,
       preference,
       order,
       page,
       pageSize,
     });
     const didYouMean = foundNothing(found)
-      ? await suggestionIfInTime(db, filter, extras)
+      ? await suggestionIfInTime(db, filter, extras, text)
       : undefined;
     return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
   } catch (error) {
@@ -248,9 +248,14 @@ function foundNothing({ total, leftOut }: { total: number; leftOut: number }): b
 }
 
 // "Did you mean" (#49): none, rather than a refusal, when the lookup takes too long.
-async function suggestionIfInTime(db: Db, filter: Part, shown: SQL): Promise<string | undefined> {
+async function suggestionIfInTime(
+  db: Db,
+  filter: Part,
+  shown: SQL,
+  text: string,
+): Promise<DidYouMean | undefined> {
   try {
-    return await suggestedName(db, filter, shown);
+    return await suggestCorrection(db, filter, shown, text);
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
     return undefined;
@@ -261,10 +266,9 @@ async function suggestionIfInTime(db: Db, filter: Part, shown: SQL): Promise<str
 // on Scryfall:
 // - a pattern PostgreSQL can't read, in PostgreSQL's own words: `t:/(/ t:pest` finds
 //   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced";
-// - a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the card, and
-//   says "Unknown keyword “fly”" (both Oct 30, 2026);
-// - a value the database doesn't know, such as a date's set code (a word group's
-//   checks).
+// - a value the database doesn't know (a word group's checks), such as a date's set
+//   code, or a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the
+//   card, and says "Unknown keyword “fly”" (both Oct 30, 2026).
 async function withTermsChecked(
   db: Db,
   reading: SearchReading,
@@ -276,8 +280,6 @@ async function withTermsChecked(
     if (term.form === "regex") {
       const problem = await patternProblem(db, postgresPattern(term.value));
       if (problem) problems.set(term, { kind: "invalid", reason: `invalid pattern: ${problem}` });
-    } else if (term.word === "kw" && !(await isKnown(db, keywordKnown(term)))) {
-      problems.set(term, { kind: "unknown", reason: `unknown keyword "${term.value}"` });
     } else {
       const checks = [groupChecks[term.word]?.(term, context) ?? []].flat();
       for (const check of checks) {
@@ -290,20 +292,15 @@ async function withTermsChecked(
   return withTreatments(reading, problems);
 }
 
-// Scryfall counts the last prefer:, unique:, order: and direction:, and ignores the ones
-// before them, with no warning (Nov 2, 2026): here the ones before are ignored with one
-// (#136, #138, #140).
-const LAST_ONE_COUNTS = ["prefer", "unique", "order", "direction"];
-
-function withLastOptions(reading: SearchReading): SearchReading {
-  const replaced = new Map<Term, IgnoredTreatment>();
-  for (const word of LAST_ONE_COUNTS) {
-    const terms = reading.terms.filter((term) => isSearchedOption(term, word));
-    for (const term of terms.slice(0, -1)) {
-      replaced.set(term, { kind: "replaced", reason: `a later ${word}: replaces it` });
-    }
+// The reading with the display option terms a later one replaces (the reading's own
+// terms, display-options.ts) ignored with a warning, where Scryfall ignores them with
+// none (Nov 2, 2026). Before the database checks, which then skip them.
+function withReplaced(reading: SearchReading, replaced: Term[]): SearchReading {
+  const treatments = new Map<Term, IgnoredTreatment>();
+  for (const term of replaced) {
+    treatments.set(term, { kind: "replaced", reason: `a later ${term.word}: replaces it` });
   }
-  return withTreatments(reading, replaced);
+  return withTreatments(reading, treatments);
 }
 
 // How a term search leaves out is treated.
@@ -347,121 +344,40 @@ async function patternProblem(db: Db, pattern: string): Promise<string | undefin
   }
 }
 
-// A warning, and where its text starts in the search text.
-interface PlacedWarning {
-  start: number;
-  warning: SearchWarning;
-}
-
-// Each shop: term that matches nothing, and why (decision 74). Unlike an ignored term,
-// it stays in the search: shop:nowhere t:goblin finds nothing, and shop:nowhere or
-// t:goblin the goblins. A text naming a shop inside the area gets no warning, though it
-// may name others outside it.
-async function shopWarnings(
+// Each term that matches nothing though it stays in the search, and why: its word
+// group's kept warning (word-group.ts), such as shop:'s (decision 74). Unlike an
+// ignored term, shop:nowhere t:goblin finds nothing, and shop:nowhere or t:goblin the
+// goblins.
+async function keptWarnings(
   db: Db,
   reading: SearchReading,
-  area: Area | undefined,
-): Promise<PlacedWarning[]> {
-  const found: PlacedWarning[] = [];
+  context: SearchContext,
+): Promise<SearchWarning[]> {
+  const found: SearchWarning[] = [];
   for (const term of reading.terms) {
-    if (term.word !== "shop" || term.treatment.kind !== "searched") continue;
-    if ((await lookUpShops(db, term.value, area)).length > 0) continue;
-    const text = reading.text.slice(term.span.start, term.span.end);
-    const outside = area ? await shopsOutside(db, term.value, area) : [];
-    const warning: SearchWarning =
-      area && outside.length > 0
-        ? { text, kind: "outside-area", reason: outsideReason(outside, area) }
-        : { text, kind: "no-such-shop", reason: `no shop matches "${term.value}"` };
-    found.push({ start: term.span.start, warning });
+    if (term.treatment.kind !== "searched") continue;
+    const warning = await groupKeptWarnings[term.word]?.(db, term, context);
+    if (!warning) continue;
+    const { span } = term;
+    found.push({ text: reading.text.slice(span.start, span.end), ...warning, span });
   }
   return found;
 }
 
-// "Test OKC Collectibles is 97.8 miles away, outside the 10-mile search area".
-function outsideReason(shops: FoundShop[], area: Area): string {
-  const away = shops.map(
-    ({ name, distanceMiles = 0 }) => `${name} is ${distanceMiles.toFixed(1)} miles away`,
-  );
-  return `${away.join(", ")}, outside the ${Number(area.miles.toFixed(1))}-mile search area`;
-}
-
 // Every ignored term and skipped stretch, and the kept terms' warnings, in the order of
 // the text.
-function warningsFor(reading: SearchReading, kept: PlacedWarning[]): SearchWarning[] {
-  const found: PlacedWarning[] = [...kept];
+function warningsFor(reading: SearchReading, kept: SearchWarning[]): SearchWarning[] {
+  const found: SearchWarning[] = [...kept];
   for (const { span, treatment } of reading.terms) {
     if (treatment.kind === "searched") continue;
     const text = reading.text.slice(span.start, span.end);
-    found.push({ start: span.start, warning: { text, ...treatment } });
+    found.push({ text, ...treatment, span });
   }
   for (const { span, text, reason } of reading.skipped) {
-    found.push({ start: span.start, warning: { text, kind: "skipped", reason } });
+    found.push({ text, kind: "skipped", reason, span });
   }
-  return found.sort((a, b) => a.start - b.start).map(({ warning }) => warning);
+  return found.sort((a, b) => a.span.start - b.span.start);
 }
-
-// Scryfall's display options, which it refuses inside brackets whatever their value or
-// minus sign, by an alias or shorthand too (`sort:`, `++`): "Display options may not be
-// specified inside parentheses." (include: Oct 31, the rest Nov 2, 2026; Ronny, Oct 31:
-// copy Scryfall). Not cheapest:, which Scryfall searches there.
-const REFUSED_IN_BRACKETS = ["include", "order", "direction", "prefer", "unique", "display"];
-
-function isBracketed(reading: SearchReading, term: Term): boolean {
-  return reading.brackets.some(
-    ({ start, end }) => start <= term.span.start && term.span.end <= end,
-  );
-}
-
-// The search's include: terms with the value, by any of its spellings, anywhere, with
-// a minus sign or without. include: changes what the whole search shows, wherever it
-// sits, as on Scryfall.
-function includes(part: Part | null, value: string): Term[] {
-  if (!part) return [];
-  if (part.type === "group") return part.parts.flatMap((inner) => includes(inner, value));
-  const named =
-    part.word === "include" &&
-    part.treatment.kind === "searched" &&
-    canonicalValue("include", part.value) === value;
-  return named ? [part] : [];
-}
-
-// The search's prefer:, unique:, order: or direction: value (canonical), from its one
-// searched term of that word, wherever it sits and with a minus sign or without, as on
-// Scryfall (#136, #138, #140).
-// Undefined without one; withLastOptions has left at most one.
-function optionValue(reading: SearchReading, word: string): string | undefined {
-  const term = reading.terms.find((found) => isSearchedOption(found, word));
-  return term && canonicalValue(word, term.value);
-}
-
-// Whether the search holds a unique:art, the one that counts or one a later unique:
-// replaces.
-function hasUniqueArt(reading: SearchReading): boolean {
-  return reading.terms.some(
-    (term) =>
-      term.word === "unique" &&
-      (term.treatment.kind === "searched" || term.treatment.kind === "replaced") &&
-      canonicalValue("unique", term.value) === "art",
-  );
-}
-
-function isSearchedOption(term: Term, word: string): boolean {
-  return term.word === word && term.treatment.kind === "searched";
-}
-
-// The part without its include:, prefer:, unique:, order: and direction: terms, which
-// match no printing themselves; null when nothing is left. Any of them alone is refused
-// as include: alone is: Scryfall answers each with "All of your terms were ignored."
-// (Nov 2, 2026).
-function withoutOptions(part: Part | null): Part | null {
-  if (!part) return null;
-  if (part.type === "term") return SHOWING_OPTIONS.includes(part.word) ? null : part;
-  const parts = part.parts.map(withoutOptions).filter((kept) => kept !== null);
-  return parts.length > 0 ? { ...part, parts } : null;
-}
-
-// The built options, which change what search shows, not which printings match.
-const SHOWING_OPTIONS = ["include", "prefer", "unique", "order", "direction"];
 
 // The part without its ignored terms; null when nothing is left. An ignored term
 // drops out of an "or" as well as an "and", as on Scryfall.
@@ -495,6 +411,12 @@ function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
 // The word groups, each in a file of its own (docs/agents/search-words.md). A new
 // group adds its file and one line here.
 export const WORD_GROUPS: WordGroup[] = [
+  nameWords, // Names: plain words, quoted phrases, ! and name:
+  textWords, // Types and text: t:, o:, fo:, kw: and ft: (#39, built as #63 to #68)
+  colourWords, // Colours: c:, id: and produces:
+  manaWords, // Mana costs: m:
+  devotionWords, // Devotion: devotion:
+  statWords, // Mana value and stats: mv, pow, tou, pt and loy
   setWords, // Sets, collector numbers, set types and oracle IDs (#70)
   blockWords, // Blocks and set groups (#71)
   rarityWords, // Rarity and EDHREC rank (#72)
@@ -539,6 +461,7 @@ function fromEveryGroup<K extends keyof WordGroup>(kind: K): NonNullable<WordGro
 
 const groupConditions = fromEveryGroup("conditions");
 const groupChecks = fromEveryGroup("checks");
+const groupKeptWarnings = fromEveryGroup("keptWarnings");
 const groupIsWords = fromEveryGroup("isWords");
 const groupCopyConditions = fromEveryGroup("copyConditions");
 const groupCopyIsWords = fromEveryGroup("copyIsWords");
@@ -578,18 +501,6 @@ function termCondition(term: Term, side: Side, context: SearchContext): SQL {
   if (isPlusSignedNumber(term.word, term.value)) return sql`false`;
   const makeCopyCondition = copyConditionMaker(term);
   if (makeCopyCondition) return copySide(makeCopyCondition(term), side);
-  if (term.word === "name") return nameCondition(term);
-  if (term.word === "c" || term.word === "id" || term.word === "produces") {
-    return colourCondition(term);
-  }
-  if (term.word === "m") return manaCondition(term);
-  if (term.word === "devotion") return devotionCondition(term);
-  if (term.word === "mv") return manaValueCondition(term);
-  if (isStat(term.word)) return statCondition(term.word, term);
-  if (term.word === "t") return typeCondition(term);
-  if (term.word === "o" || term.word === "fo") return rulesTextCondition(term);
-  if (term.word === "kw") return keywordCondition(term);
-  if (term.word === "ft") return flavourTextCondition(term);
   const makeCondition = groupEntry(term, groupConditions, groupIsWords);
   if (makeCondition) return makeCondition(term, context);
   throw new Error(`search has no condition for ${term.typed}:${term.value}`);
@@ -598,14 +509,9 @@ function termCondition(term: Term, side: Side, context: SearchContext): SQL {
 interface PageRow {
   total: number | string;
   left_out: number | string;
-  // Null on the one row a page past the last returns, which carries only the total;
-  // the other columns are null with it.
-  scryfall_id: string | null;
-  oracle_id: string | null;
-  name: string;
-  set_code: string;
-  collector_number: string;
-  released_at: string;
+  // The display fields as JSON (display.ts). Null on the one row a page past the last
+  // returns, which carries only the total; the other columns are null with it.
+  display: string | null;
   in_stock: boolean;
   shops: string;
 }
@@ -688,9 +594,9 @@ async function findCards(
           SELECT *, row_number() OVER (ORDER BY ${order.by}) AS place FROM shown
         )
         -- The counts joined to the page, so a page past the last still has a row.
-        SELECT counted.total, counted.left_out, placed.scryfall_id, placed.oracle_id,
-          placed.name, placed.set_code, placed.collector_number,
-          placed.released_at::text AS released_at, placed.in_stock,
+        -- The display fields are looked up here, for the shown page only (display.ts).
+        SELECT counted.total, counted.left_out,
+          ${displayJson(sql`placed.scryfall_id`)} AS display, placed.in_stock,
           ${shopsJson(sql`placed.result`)} AS shops
         FROM (
           SELECT (SELECT count(*) FROM kept) AS total,
@@ -700,22 +606,9 @@ async function findCards(
         ORDER BY placed.place`,
     );
     const cards = found.flatMap((row): SearchCard[] =>
-      row.scryfall_id === null
+      row.display === null
         ? []
-        : [
-            {
-              oracleId: row.oracle_id,
-              name: row.name,
-              printing: {
-                scryfallId: row.scryfall_id,
-                setCode: row.set_code,
-                collectorNumber: row.collector_number,
-                releasedAt: row.released_at,
-              },
-              inStock: row.in_stock,
-              shops: readShops(row.shops),
-            },
-          ],
+        : [{ ...displayFields(row.display), inStock: row.in_stock, shops: readShops(row.shops) }],
     );
     const counts = found[0];
     return { cards, total: Number(counts?.total ?? 0), leftOut: Number(counts?.left_out ?? 0) };

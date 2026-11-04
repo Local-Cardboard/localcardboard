@@ -11,7 +11,7 @@ How a session works with Greptile, the outside code reviewer. The rules and thei
 
 ## The build PR
 
-1. **Open it at the milestone's first push**, as a draft: `gh pr create --draft --label build --milestone "<milestone>"`. Never mark it ready. Its body fills in as the build goes, and is finished after the last ticket ("Your decision, Ronny" and the rest).
+1. **Open it at the milestone's first push**, as a draft: `gh pr create --draft --label build --milestone "<milestone>"`. A branch of several tickets outside a milestone (decision 78's Changes) opens one the same way, without `--milestone`. Never mark it ready. Its body fills in as the build goes, and is finished after the last ticket ("Your decision, Ronny" and the rest).
 2. **Before merging the next ticket**, deal with the review of the last push:
    - `gh pr checks <n>` shows the check "Greptile Review". Still pending: carry on, and read it at the next stop. Don't wait for it. Its title names the tier that ran (`gh api repos/healingpro/localcardboard/commits/<sha>/check-runs --jq '.check_runs[]|select(.name=="Greptile Review")|.output.title'`): a build PR's should read "Plus review"; "Base review" means the `build` label is missing, so add it.
    - Greptile keeps one summary comment per PR (it starts `<!-- greptile_summary -->`) and edits it after every review: its footer reads "Reviews (n) · Last reviewed commit: …". A review that finds nothing new posts no new GitHub review and no new comment, so tell whether the last push was reviewed from that footer, not by counting reviews.

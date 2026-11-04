@@ -125,6 +125,10 @@ _Avoid_: keyword (in Magic, a keyword is an ability like flying)
 **Term**:
 One part of the search syntax that tests one thing about a card: a search word, a comparison and a value, e.g. `t:creature` or `usd<5`.
 
+**Display option**:
+A search word that changes how results are shown, not which cards match: `order:`, `direction:`, `prefer:`, `unique:` and `include:` (Scryfall's name for them).
+_Avoid_: display keyword (in Magic, a keyword is an ability), option on its own
+
 **Advanced search**:
 The popup form that writes search syntax into the search bar, and fills itself in from the bar.
 

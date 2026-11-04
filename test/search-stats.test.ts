@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { syntheticId } from "./scryfall-fixtures";
+import { placeAfter } from "./search-data";
 import {
   editedLine,
   layoutLines,
@@ -85,13 +86,14 @@ describe("mv (mana value)", () => {
       ["mv=pow", 'mv: "pow" isn\'t a number, even or odd'],
       ["mv:/1/", "mv: takes no pattern"],
       ["-mv=1k", 'mv: "1k" isn\'t a number, even or odd'],
-    ]) {
+    ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
         result.cards.map((card) => card.name),
         text,
       ).toEqual(["Shock"]);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+      const span = placeAfter("!shock ", text);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
   });
 
@@ -203,14 +205,19 @@ describe("cards with two faces, one stat against another", () => {
       ["pow!=power", "pow"],
       ["pt<powtou", "pt"],
       ["-toughness=tou", "tou"],
-    ]) {
+    ] as const) {
       const result = await find(`!"Akki Lavarunner" ${text}`);
       expect(
         result.cards.map((card) => card.name),
         text,
       ).toEqual([AKKI]);
       expect(result.warnings, text).toEqual([
-        { text, kind: "unknown", reason: `${word}: the two sides compare the same stat` },
+        {
+          text,
+          kind: "unknown",
+          reason: `${word}: the two sides compare the same stat`,
+          span: placeAfter('!"Akki Lavarunner" ', text),
+        },
       ]);
     }
   });
@@ -236,7 +243,12 @@ describe("def", () => {
       ).toEqual(["Shock"]);
       const word = text.match(/^[a-z]+/)![0];
       expect(result.warnings, text).toEqual([
-        { text, kind: "unknown", reason: `unknown search word "${word}"` },
+        {
+          text,
+          kind: "unknown",
+          reason: `unknown search word "${word}"`,
+          span: placeAfter("!shock ", text),
+        },
       ]);
     }
   });
@@ -318,13 +330,14 @@ describe("stat values", () => {
       ["pow>x", 'pow: "x" isn\'t a number or a stat'],
       ["tou=mv", 'tou: "mv" isn\'t a number or a stat'],
       ["loy:/3/", "loy: takes no pattern"],
-    ]) {
+    ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
         result.cards.map((card) => card.name),
         text,
       ).toEqual(["Shock"]);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+      const span = placeAfter("!shock ", text);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
   });
 });
@@ -345,13 +358,14 @@ describe("a number with a plus sign", () => {
       // Scryfall keeps the value whole, letters too: "Invalid expression “pow=+0e”".
       ["pow=+0e", 'pow: "+0e" has a plus sign'],
       ["-pow=+0", 'pow: "+0" has a plus sign'],
-    ]) {
+    ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
         result.cards.map((card) => card.name),
         text,
       ).toEqual(["Shock"]);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+      const span = placeAfter("!shock ", text);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
   });
 

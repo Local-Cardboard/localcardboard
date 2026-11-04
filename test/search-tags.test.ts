@@ -4,7 +4,15 @@ import { createScryfallClient } from "@/lib/scryfall/client";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import { importTagFile } from "@/lib/scryfall/tag-import";
 import { resetTags, testStager } from "./db";
-import { database, everyPrinting, expectIgnored, find, names, searchData } from "./search-data";
+import {
+  database,
+  everyPrinting,
+  expectIgnored,
+  find,
+  names,
+  placeAfter,
+  searchData,
+} from "./search-data";
 import { searchLines, taggedId, testTags } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 import { fakeScryfallTags } from "./tag-fixtures";
@@ -389,14 +397,20 @@ describe("hidden tags", () => {
         result.cards.map((card) => card.name),
         text,
       ).toEqual(["Wasteland"]);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason }]);
+      const span = placeAfter('!"Wasteland" ', text);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
   });
 
   it("hides a tag by every name, and only that tag, not one of the other kind", async () => {
     const chipmunk = await findHiding('!"Wasteland" art:chipmunk', [tagId("art", "squirrel")]);
     expect(chipmunk.warnings).toEqual([
-      { text: "art:chipmunk", kind: "unknown", reason: 'the art tag "chipmunk" is hidden' },
+      {
+        text: "art:chipmunk",
+        kind: "unknown",
+        reason: 'the art tag "chipmunk" is hidden',
+        span: { start: 13, end: 25 },
+      },
     ]);
     expect(await namesHiding("otag:burn", [tagId("art", "burn")])).toContain("Shock");
   });
@@ -422,7 +436,12 @@ describe("hidden tags", () => {
     const both = await findHiding('!"Wasteland" art:sundial', [sundial, tagId("art", "sun-dial")]);
     expect(both.cards.map((card) => card.name)).toEqual(["Wasteland"]);
     expect(both.warnings).toEqual([
-      { text: "art:sundial", kind: "unknown", reason: 'the art tag "sundial" is hidden' },
+      {
+        text: "art:sundial",
+        kind: "unknown",
+        reason: 'the art tag "sundial" is hidden',
+        span: { start: 13, end: 24 },
+      },
     ]);
   });
 

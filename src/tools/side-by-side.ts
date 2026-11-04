@@ -5,6 +5,11 @@
 // results and their explanations go in docs/research/search-vs-scryfall.md.
 //   PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run side-by-side
 //   ... npm run side-by-side -- --only q01,q02     just these labels, such as one ticket's block
+//   ... npm run side-by-side -- --ours > before.txt   our counts alone, no Scryfall calls
+//
+// --ours prints each label and our count alone, in under a minute, for a change that
+// should keep every count: run it before and after the change, on the same database,
+// and diff the two files. It goes with --only.
 //
 // It prints the run's date, then one line a search: its label, the search as listed,
 // our count, Scryfall's, and ours less Scryfall's; then, indented, what our search
@@ -25,7 +30,7 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import { search } from "@/db/search/engine";
-import { readSearchList, runSideBySide } from "@/db/search/side-by-side";
+import { readSearchList, runOursOnly, runSideBySide } from "@/db/search/side-by-side";
 import {
   GAP_BETWEEN_RUNS_MS,
   SEARCH_STAMP,
@@ -37,7 +42,9 @@ import {
 // is found through its printings only.
 const NO_SHOP_AREA = { place: { lat: 0, lng: 0 }, miles: 1 };
 
-const { values } = parseArgs({ options: { only: { type: "string" } } });
+const { values } = parseArgs({
+  options: { only: { type: "string" }, ours: { type: "boolean" } },
+});
 
 try {
   const listed = readSearchList(
@@ -50,17 +57,20 @@ try {
 
   const db = getDb();
   try {
-    await runSideBySide(
-      searches,
-      {
-        ours: (text) => search(db, { text, area: NO_SHOP_AREA }),
-        scryfall: async (query, options) => {
-          await waitForTurn(SEARCH_STAMP, GAP_BETWEEN_RUNS_MS);
-          return searchScryfall(query, options);
+    const ours = (text: string) => search(db, { text, area: NO_SHOP_AREA });
+    if (values.ours) await runOursOnly(searches, ours, (line) => console.log(line));
+    else
+      await runSideBySide(
+        searches,
+        {
+          ours,
+          scryfall: async (query, options) => {
+            await waitForTurn(SEARCH_STAMP, GAP_BETWEEN_RUNS_MS);
+            return searchScryfall(query, options);
+          },
         },
-      },
-      (line) => console.log(line),
-    );
+        (line) => console.log(line),
+      );
   } finally {
     await db.$client.end();
   }

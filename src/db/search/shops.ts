@@ -1,17 +1,26 @@
 import { sql } from "drizzle-orm";
+import type { Area } from "@/db/geography";
+import type { Db } from "@/db/query";
 import { shop } from "@/db/schema";
-import { shopNamed } from "@/db/shops";
+import { lookUpShops, shopNamed, shopsOutside, type FoundShop } from "@/db/shops";
 import type { Term } from "@/lib/search/reader";
 import { copy } from "./copies";
-import { NEEDS_A_COPY, type CopyCondition, type WordGroup } from "./word-group";
+import {
+  NEEDS_A_COPY,
+  type CopyCondition,
+  type KeptWarning,
+  type SearchContext,
+  type WordGroup,
+} from "./word-group";
 
 // shop: (#110), our own copy word (decision 68): shop:planar-games-tulsa (a slug) or
 // shop:"gaming hoard" (part of a name) finds what the shops it names have, through the
 // shop lookup (shopNamed, src/db/shops.ts). Every pair's shop is already counted, so a
-// named shop outside the search area has no pair; engine.ts warns of that, and of a
-// text naming no shop (decision 74). Research note §2, "Shops".
+// named shop outside the search area has no pair; its kept warning says so, as it does
+// of a text naming no shop (decision 74). Research note §2, "Shops".
 export const shopWords: WordGroup = {
   copyConditions: { shop: shopCondition },
+  keptWarnings: { shop: shopWarning },
 };
 
 // The copy is at a shop the text names; a card with no fitting copy never matches it,
@@ -21,4 +30,27 @@ function shopCondition(term: Term): CopyCondition {
     pair: sql`${copy.shopId} IN (SELECT ${shop.id} FROM ${shop} WHERE ${shopNamed(term.value)})`,
     printing: NEEDS_A_COPY,
   };
+}
+
+// Why the term matches nothing, when it doesn't: it names no listed shop, or only shops
+// outside the search area. A text naming a shop inside the area gets no warning, though
+// it may name others outside it.
+async function shopWarning(
+  db: Db,
+  term: Term,
+  { area }: SearchContext,
+): Promise<KeptWarning | undefined> {
+  if ((await lookUpShops(db, term.value, area)).length > 0) return undefined;
+  const outside = area ? await shopsOutside(db, term.value, area) : [];
+  return area && outside.length > 0
+    ? { kind: "outside-area", reason: outsideReason(outside, area) }
+    : { kind: "no-such-shop", reason: `no shop matches "${term.value}"` };
+}
+
+// "Test OKC Collectibles is 97.8 miles away, outside the 10-mile search area".
+function outsideReason(shops: FoundShop[], area: Area): string {
+  const away = shops.map(
+    ({ name, distanceMiles = 0 }) => `${name} is ${distanceMiles.toFixed(1)} miles away`,
+  );
+  return `${away.join(", ")}, outside the ${Number(area.miles.toFixed(1))}-mile search area`;
 }
