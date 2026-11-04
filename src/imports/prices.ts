@@ -15,6 +15,7 @@ import type { PriceCounts } from "@/db/prices";
 import { createHttpClient } from "@/lib/http-client";
 import { checkPrices, importPrices } from "@/lib/mtgjson/import";
 import { describeOdd, type OddRecord } from "@/lib/odd-records";
+import { describeLetThrough } from "@/lib/safety-brake";
 import { runImportCommand } from "./command";
 
 const client = createHttpClient();
@@ -55,12 +56,8 @@ function printCounts(counts: PriceCounts) {
       `${counts.finishNotOnPrinting} for a finish the printing doesn't have`,
   );
   printOdd(counts.oddRecords, "  odd        ");
-  const override = counts.brakeOverridden;
-  if (override) {
-    console.warn(
-      `  warning: --allow-missing let ${override.tcgplayerRows} TCGplayer prices through, ` +
-        `against ${override.before} last time`,
-    );
+  for (const share of counts.brakeOverridden ?? []) {
+    console.warn(`  warning: ${describeLetThrough(share)}`);
   }
 }
 

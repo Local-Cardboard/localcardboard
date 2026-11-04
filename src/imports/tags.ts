@@ -30,6 +30,7 @@
 //                                          reaches only the one the brake stopped
 import { peakMemoryMb } from "@/db/import-run";
 import { describeOdd } from "@/lib/odd-records";
+import { describeLetThrough } from "@/lib/safety-brake";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
 import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
@@ -85,10 +86,7 @@ function printOutcome(kind: TagKind, outcome: TagFileOutcome) {
   );
   console.log(`  odd       ${counts.oddRecords.length} lines skipped`);
   for (const odd of counts.oddRecords) console.warn(`  warning: ${describeOdd(odd)}`);
-  for (const override of counts.brakeOverridden ?? []) {
-    console.warn(
-      `  warning: --allow-missing let ${override.removed} of ${override.stored} ` +
-        `${kind} ${override.table}s be removed`,
-    );
+  for (const share of counts.brakeOverridden ?? []) {
+    console.warn(`  warning: ${describeLetThrough(share)}`);
   }
 }

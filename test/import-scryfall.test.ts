@@ -8,7 +8,7 @@ import {
   digitalPrinting,
   importRun,
 } from "@/db/schema";
-import { SCRYFALL_STAGING, saveSnapshot, stagePrintings, tooManyMissing } from "@/db/scryfall";
+import { SCRYFALL_STAGING, saveSnapshot, stagePrintings } from "@/db/scryfall";
 import { createStaging, dropStaging } from "@/db/staging";
 import { userAgent } from "@/lib/http-client";
 import type { TypeCatalogs } from "@/lib/scryfall/api";
@@ -557,15 +557,8 @@ describe("importScryfall", () => {
   });
 });
 
+// The limit itself is in safety-brake.test.ts's table.
 describe("the safety brake", () => {
-  it("trips above 1% and at 5 rows or more", () => {
-    expect(tooManyMissing(10, 1000)).toBe(false);
-    expect(tooManyMissing(11, 1000)).toBe(true);
-    expect(tooManyMissing(1001, 100_000)).toBe(true);
-    expect(tooManyMissing(4, 84)).toBe(false);
-    expect(tooManyMissing(5, 84)).toBe(true);
-  });
-
   // Saves 1,000 extra printings four times: about 3 s alone, past 5 s when the whole
   // suite shares the machine.
   it(
@@ -579,14 +572,15 @@ describe("the safety brake", () => {
       expect((await save({ lines: many.slice(0, -10) })).printings?.markedMissing).toBe(10);
 
       await expect(save({ lines: many.slice(0, -21) })).rejects.toThrow(
-        `safety brake: 11 of ${present - 10} printings (1.1%) would be marked missing`,
+        `safety brake: 11 of ${present - 10} printings (1.1%) would go, so nothing was changed. ` +
+          "If the drop is real, rerun with --allow-missing.",
       );
       expect(await missingCount(cardPrinting)).toBe(10);
 
       const allowed = await save({ lines: many.slice(0, -21) }, { allowMissing: true });
       expect(allowed.printings?.markedMissing).toBe(11);
       expect(allowed.brakeOverridden).toEqual([
-        { table: "card_printing", missing: 11, present: present - 10 },
+        { what: "printings", wouldGo: 11, outOf: present - 10 },
       ]);
       expect(await missingCount(cardPrinting)).toBe(21);
     },
@@ -604,15 +598,38 @@ describe("the safety brake", () => {
     expect(await missingCount(cardSymbol)).toBe(1);
   });
 
-  it("doesn't trip on 4 dropped printings of 16, but does on 5", async () => {
-    await save();
+  it("stops a run that would mark 5 of 16 printings missing, changing nothing and logging what would have gone; --allow-missing lets it through", async () => {
+    const fake = fakeScryfall();
+    await load(fake);
+    const stored = async () => ({ printings: await printings(), sets: await sets() });
+    const before = await stored();
+
     const paper = fixtureLines.filter(
       (l) => !l.includes(ids.digital) && !l.includes(ids.notInPaper),
     );
-    expect((await save({ lines: paper.slice(4) })).printings?.markedMissing).toBe(4);
-    await expect(save({ lines: paper.slice(9) })).rejects.toThrow(
-      /safety brake: 5 of 12 printings/,
-    );
+    fake.state.lines = paper.slice(5);
+    fake.state.updatedAt = "2026-10-29T09:05:49.381+00:00";
+    const share = { what: "printings", wouldGo: 5, outOf: PAPER_PRINTINGS };
+    const message =
+      "safety brake: 5 of 16 printings (31.3%) would go, so nothing was changed. " +
+      "If the drop is real, rerun with --allow-missing.";
+    expect(await run(fake)).toMatchObject({ status: "failed", error: message });
+    expect(await stored()).toEqual(before);
+    expect((await runs())[1]).toMatchObject({
+      status: "failed",
+      counts: { brakeStopped: [share] },
+      error: message,
+    });
+
+    const allowed = await load(fake, { allowMissing: true });
+    expect(allowed.counts).toMatchObject({
+      printings: { markedMissing: 5 },
+      brakeOverridden: [share],
+    });
+    expect((await runs())[2]).toMatchObject({
+      status: "succeeded",
+      counts: { brakeOverridden: [share] },
+    });
   });
 });
 

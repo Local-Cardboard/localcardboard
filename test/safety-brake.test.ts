@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import {
+  BRAKE_LIMITS,
+  BrakeError,
+  describeLetThrough,
+  safetyBrake,
+  type BrakeShare,
+} from "@/lib/safety-brake";
+
+// The safety brake's rules (spec #187, "The safety brake module"), with no database.
+// That each import stops inside its run's transaction, changing nothing, is shown in
+// its own import tests.
+
+const stopped = (
+  shares: readonly BrakeShare[],
+  limit: (typeof BRAKE_LIMITS)[keyof typeof BRAKE_LIMITS],
+) => {
+  try {
+    safetyBrake(shares, limit, { allowMissing: false });
+  } catch (error) {
+    if (error instanceof BrakeError) return error;
+    throw error;
+  }
+  throw new Error("the brake let it through");
+};
+
+describe("each source's limit", () => {
+  // Just under each limit trips nothing; just over it stops the run.
+  const cases: {
+    source: keyof typeof BRAKE_LIMITS;
+    what: string;
+    outOf: number;
+    under: number;
+    over: number;
+  }[] = [
+    // Scryfall: more than 1% of a table, and at least 5 rows (decision 33).
+    { source: "scryfall", what: "printings", outOf: 1000, under: 10, over: 11 },
+    { source: "scryfall", what: "printings", outOf: 100_000, under: 1000, over: 1001 },
+    { source: "scryfall", what: "symbols", outOf: 84, under: 4, over: 5 },
+    // Prices: more than 5% fewer TCGplayer prices than the last successful run (decision 45).
+    { source: "prices", what: "TCGplayer prices", outOf: 100, under: 5, over: 6 },
+    { source: "prices", what: "TCGplayer prices", outOf: 37, under: 1, over: 2 },
+    // Tags: more than 5% of a file's stored tags or taggings (decision 72).
+    { source: "tags", what: "function tags", outOf: 100, under: 5, over: 6 },
+    { source: "tags", what: "art taggings", outOf: 25, under: 1, over: 2 },
+  ];
+
+  for (const { source, what, outOf, under, over } of cases) {
+    const limit = BRAKE_LIMITS[source];
+
+    it(`${source}: ${under} of ${outOf} ${what} go, ${over} stop the run`, () => {
+      const underShare = { what, wouldGo: under, outOf };
+      expect(safetyBrake([underShare], limit, { allowMissing: false })).toEqual([]);
+
+      const overShare = { what, wouldGo: over, outOf };
+      const brake = stopped([overShare], limit);
+      expect(brake.counts).toEqual({ brakeStopped: [overShare] });
+    });
+
+    it(`${source}: --allow-missing lets ${over} of ${outOf} ${what} through, in the one shape`, () => {
+      const overShare = { what, wouldGo: over, outOf };
+      expect(safetyBrake([overShare], limit, { allowMissing: true })).toEqual([overShare]);
+    });
+  }
+
+  it("never trips with nothing stored", () => {
+    for (const limit of Object.values(BRAKE_LIMITS)) {
+      expect(
+        safetyBrake([{ what: "tags", wouldGo: 0, outOf: 0 }], limit, { allowMissing: false }),
+      ).toEqual([]);
+    }
+  });
+});
+
+describe("the message", () => {
+  it("names what would go, with its percentage, and how to let it through", () => {
+    const brake = stopped([{ what: "printings", wouldGo: 11, outOf: 1000 }], BRAKE_LIMITS.scryfall);
+    expect(brake.message).toBe(
+      "safety brake: 11 of 1000 printings (1.1%) would go, so nothing was changed. " +
+        "If the drop is real, rerun with --allow-missing.",
+    );
+  });
+
+  it("names only the shares that trip, and logs only those", () => {
+    const tags = { what: "function tags", wouldGo: 1, outOf: 5 };
+    const taggings = { what: "function taggings", wouldGo: 15, outOf: 156 };
+    const quiet = { what: "function taggings", wouldGo: 1, outOf: 156 };
+
+    const both = stopped([tags, taggings], BRAKE_LIMITS.tags);
+    expect(both.message).toBe(
+      "safety brake: 1 of 5 function tags (20.0%) and 15 of 156 function taggings (9.6%) " +
+        "would go, so nothing was changed. If the drop is real, rerun with --allow-missing.",
+    );
+    expect(both.counts).toEqual({ brakeStopped: [tags, taggings] });
+
+    const one = stopped([tags, quiet], BRAKE_LIMITS.tags);
+    expect(one.message).toMatch(/^safety brake: 1 of 5 function tags \(20\.0%\) would go,/);
+    expect(one.counts).toEqual({ brakeStopped: [tags] });
+    expect(safetyBrake([tags, quiet], BRAKE_LIMITS.tags, { allowMissing: true })).toEqual([tags]);
+  });
+
+  it("says what --allow-missing let through, the same way for every import", () => {
+    expect(describeLetThrough({ what: "TCGplayer prices", wouldGo: 2, outOf: 37 })).toBe(
+      "--allow-missing let 2 of 37 TCGplayer prices (5.4%) go",
+    );
+  });
+});

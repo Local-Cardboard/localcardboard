@@ -7,7 +7,7 @@ import type {
   StagedPrinting,
 } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
-import { BrakeError, brakeMessage } from "./import-run";
+import { BRAKE_LIMITS, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { count, countChanged, type Db } from "./query";
 import { cardKeyword, cardPrinting, cardType, digitalPrinting } from "./schema";
 import { insertRows, toRows, type ImportDb, type StagingTable } from "./staging";
@@ -70,13 +70,6 @@ export interface TableCounts {
   returned: number;
 }
 
-// A table where --allow-missing let a large removal through.
-export interface MissingOverride {
-  table: string;
-  missing: number;
-  present: number;
-}
-
 // What the run changed in each table, and what reading the card file found (left
 // out when the file was unchanged). A type, not an interface, so the run log takes it.
 export type ScryfallCounts = Partial<ReadingCounts> & {
@@ -85,7 +78,7 @@ export type ScryfallCounts = Partial<ReadingCounts> & {
   sets: TableCounts;
   symbols: TableCounts;
   // Tables where --allow-missing let a large removal through.
-  brakeOverridden?: MissingOverride[];
+  brakeOverridden?: BrakeShare[];
   // How many keywords kw: knows after the run; left out when the card file was unchanged.
   keywords?: number;
   // How many digital-only printings the print counts know after the run; left out when
@@ -94,15 +87,6 @@ export type ScryfallCounts = Partial<ReadingCounts> & {
   // How many types t: knows from each of Scryfall's type catalogs after the run.
   types: Record<string, number>;
 };
-
-// The brake trips when a run would mark more than 1% of a table's rows missing,
-// and at least this many, so one retired symbol can't stop every update.
-const BRAKE_SHARE = 0.01;
-const BRAKE_MIN_ROWS = 5;
-
-export function tooManyMissing(missing: number, present: number): boolean {
-  return missing > present * BRAKE_SHARE && missing >= BRAKE_MIN_ROWS;
-}
 
 // Streams the card file's kept printings into staging, as a run reads it. COPY on
 // the import's one connection can't run inside the run's transaction, which holds
@@ -154,20 +138,11 @@ export async function saveSnapshot(
   const oddIds = (cardFile?.oddRecords ?? []).flatMap((odd) => (odd.id ? [odd.id] : []));
   if (cardFile) await keepSkippedPrintings(tx, oddIds);
 
-  const brakeOverridden: MissingOverride[] = [];
+  const brakeOverridden: BrakeShare[] = [];
   const merge = async (spec: TableSpec) => {
     const counts = await mergeTable(tx, spec);
-    if (tooManyMissing(counts.markedMissing, counts.present)) {
-      if (!allowMissing) {
-        const share = { part: counts.markedMissing, stored: counts.present, what: spec.label };
-        throw new BrakeError(brakeMessage([share], "marked missing"));
-      }
-      brakeOverridden.push({
-        table: spec.target,
-        missing: counts.markedMissing,
-        present: counts.present,
-      });
-    }
+    const share = { what: spec.label, wouldGo: counts.markedMissing, outOf: counts.present };
+    brakeOverridden.push(...safetyBrake([share], BRAKE_LIMITS.scryfall, { allowMissing }));
     const { added, changed, markedMissing, returned } = counts;
     return { added, changed, markedMissing, returned };
   };
