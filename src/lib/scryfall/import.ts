@@ -1,5 +1,11 @@
 import { join } from "node:path";
-import { peakMemoryMb, runImport, type ImportSource, type RunOutcome } from "@/db/import-run";
+import {
+  peakMemoryMb,
+  runImport,
+  type ImportFlags,
+  type ImportSource,
+  type RunOutcome,
+} from "@/db/import-run";
 import {
   saveSnapshot,
   SCRYFALL_SOURCE,
@@ -15,13 +21,9 @@ import type { ScryfallClient } from "./client";
 import { PrintingTally, readPrintings, type ReadingCounts, type StagedPrinting } from "./printings";
 import type { BulkListing } from "./shapes";
 
-export interface ImportOptions {
+export interface ImportOptions extends ImportFlags {
   db: ImportDb;
   client: ScryfallClient;
-  // Load the card file even if it isn't newer than the newest one loaded.
-  force?: boolean;
-  // Let a run past the safety brake, after a person has checked the removals.
-  allowMissing?: boolean;
 }
 
 // How a run ended. An unchanged card file's run still refreshed sets, symbols and types.

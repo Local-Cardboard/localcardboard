@@ -46,6 +46,14 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// What a person can ask of a run on the command line.
+export interface ImportFlags {
+  // Load even if the source's file isn't newer than the newest loaded.
+  force?: boolean;
+  // Let one run past the safety brake, after a person has checked the removals are real.
+  allowMissing?: boolean;
+}
+
 // The file a source found to load. `updatedAt` is its date; a source with no file
 // date (the shop file) leaves it out.
 export interface SourceFile {
@@ -112,7 +120,7 @@ export async function runImport<
 >(
   db: ImportDb,
   source: ImportSource<File, Counts, UnchangedCounts>,
-  flags: { force?: boolean; allowMissing?: boolean } = {},
+  flags: ImportFlags = {},
 ): Promise<RunOutcome<Counts, UnchangedCounts>> {
   const startedAt = new Date();
   let file: File | undefined;

@@ -1,12 +1,6 @@
 import { parseArgs } from "node:util";
 import { connectForImport } from "@/db/client";
-
-export interface ImportFlags {
-  // Load even if the source's file looks unchanged.
-  force: boolean;
-  // Let one run past the safety brake, after a person has checked.
-  allowMissing: boolean;
-}
+import type { ImportFlags } from "@/db/import-run";
 
 // What every nightly import's command line shares. `--check` runs every step
 // except the database. Otherwise the job gets one database connection, closed at

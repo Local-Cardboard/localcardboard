@@ -2,6 +2,7 @@ import { join } from "node:path";
 import {
   lastSucceededCount,
   peakMemoryMb,
+  type ImportFlags,
   runImport,
   type ImportSource,
   type RunOutcome,
@@ -20,13 +21,9 @@ import { BRAKE_LIMITS, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { MtgjsonTally, readIdentifiers, readPrices } from "./csv";
 import { downloadChecked, fetchMeta, FILES, type MtgjsonMeta } from "./files";
 
-export interface PriceImportOptions {
+export interface PriceImportOptions extends ImportFlags {
   db: ImportDb;
   client: HttpClient;
-  // Load the files even if MTGJSON's date isn't newer than the last load's.
-  force?: boolean;
-  // Let a run past the brake, after a person has checked the drop is real.
-  allowMissing?: boolean;
 }
 
 // How a run ended. A run that found MTGJSON's build names its date.

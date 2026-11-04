@@ -1,4 +1,4 @@
-import { runImport, type ImportSource, type RunOutcome } from "@/db/import-run";
+import { runImport, type ImportFlags, type ImportSource, type RunOutcome } from "@/db/import-run";
 import { toRows, type ImportDb } from "@/db/staging";
 import {
   applyTags,
@@ -12,15 +12,11 @@ import type { ScryfallClient } from "./client";
 import { TAG_KINDS, type BulkListing, type TagKind } from "./shapes";
 import { downloadTagFile, readTags, TAG_FILES, TagTally } from "./tags";
 
-export interface TagImportOptions {
+export interface TagImportOptions extends ImportFlags {
   // Which file: function tags (Oracle Tags) or art tags (Art Tags).
   kind: TagKind;
   db: ImportDb;
   client: ScryfallClient;
-  // Load the file even if it isn't newer than the newest one of its kind loaded.
-  force?: boolean;
-  // Let a run past the safety brake, after a person has checked the removals.
-  allowMissing?: boolean;
 }
 
 // How one tag file's run ended.
