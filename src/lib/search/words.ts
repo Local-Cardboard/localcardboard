@@ -584,6 +584,11 @@ function treatment(spec: ValueSpec): Treatment {
   return spec.built ? SEARCHED : NOT_BUILT;
 }
 
+// Whether the canonical word is a display option: one of the option kind.
+export function isDisplayOption(word: string): boolean {
+  return wordSpec(word)?.kind === "option";
+}
+
 // A number word's value with a plus sign, as +1, which Scryfall takes as no number: the
 // search condition for it, with a comparison other than : or =, finds nothing.
 export function isPlusSignedNumber(word: string, value: string): boolean {

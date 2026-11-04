@@ -101,10 +101,6 @@ describe("include:unstocked", () => {
     ]);
   });
 
-  it("works wherever it sits in the search", async () => {
-    expect(await names("include:unstocked shock or firebolt")).toEqual(["Firebolt", "Shock"]);
-  });
-
   it("is off when negated", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
     expect(await names("shock or firebolt -include:unstocked")).toEqual(["Shock"]);

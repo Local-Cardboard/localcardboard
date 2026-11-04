@@ -4,6 +4,7 @@ import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { lookUpShops, shopsOutside, type FoundShop } from "@/db/shops";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
+import { readDisplayOptions } from "@/lib/search/display-options";
 import { postgresPattern } from "@/lib/search/patterns";
 import {
   readSearch,
@@ -181,28 +182,22 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     warnings,
   });
 
-  // A display option inside brackets refuses the whole search, as on Scryfall; typed
-  // with another comparison than :, Scryfall doesn't read it as one (Nov 2, 2026).
-  const bracketedOption = reading.terms.find(
-    (term) =>
-      REFUSED_IN_BRACKETS.includes(term.word) &&
-      term.comparison === ":" &&
-      isBracketed(reading, term),
-  );
+  // A display option inside brackets refuses the whole search, as on Scryfall
+  // (display-options.ts).
+  const options = readDisplayOptions(text);
+  const [bracketedOption] = options.bracketed;
   if (bracketedOption) {
     const { typed } = bracketedOption;
     const named = SHORTHANDS.has(typed) ? typed : `${typed.toLowerCase()}:`;
     return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
   }
-  const includeUnstocked = includes(reading.root, "unstocked").some((term) => !term.negated);
   const order = resultOrder(optionValue(reading, "order"), optionValue(reading, "direction"));
   // Without prefer:, as the order says (order:usd's cheapest printing, #145).
   const preference = optionValue(reading, "prefer") ?? order.pick;
   const unique = optionValue(reading, "unique") ?? "cards";
-  // Scryfall reads -include:extras as include:extras, with no warning (Oct 30, 2026), and
-  // shows extras with unique:art too (Nov 2, 2026, #139), even one a later unique:
-  // replaces (Ronny, Nov 2: t:pest unique:art unique:prints gives 23 there).
-  const includeExtras = includes(reading.root, "extras").length > 0 || hasUniqueArt(reading);
+  // Scryfall shows extras with unique:art too (Nov 2, 2026, #139), even one a later
+  // unique: replaces (Ronny, Nov 2: t:pest unique:art unique:prints gives 23 there).
+  const includeExtras = options.extrasShown || hasUniqueArt(reading);
   const filter = withoutIgnored(withoutOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
@@ -225,7 +220,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     };
     const found = await findCards(db, {
       fitting,
-      includeUnstocked,
+      includeUnstocked: options.unstockedShown,
       preference,
       order,
       page,
@@ -398,31 +393,6 @@ function warningsFor(reading: SearchReading, kept: PlacedWarning[]): SearchWarni
     found.push({ start: span.start, warning: { text, kind: "skipped", reason } });
   }
   return found.sort((a, b) => a.start - b.start).map(({ warning }) => warning);
-}
-
-// Scryfall's display options, which it refuses inside brackets whatever their value or
-// minus sign, by an alias or shorthand too (`sort:`, `++`): "Display options may not be
-// specified inside parentheses." (include: Oct 31, the rest Nov 2, 2026; Ronny, Oct 31:
-// copy Scryfall). Not cheapest:, which Scryfall searches there.
-const REFUSED_IN_BRACKETS = ["include", "order", "direction", "prefer", "unique", "display"];
-
-function isBracketed(reading: SearchReading, term: Term): boolean {
-  return reading.brackets.some(
-    ({ start, end }) => start <= term.span.start && term.span.end <= end,
-  );
-}
-
-// The search's include: terms with the value, by any of its spellings, anywhere, with
-// a minus sign or without. include: changes what the whole search shows, wherever it
-// sits, as on Scryfall.
-function includes(part: Part | null, value: string): Term[] {
-  if (!part) return [];
-  if (part.type === "group") return part.parts.flatMap((inner) => includes(inner, value));
-  const named =
-    part.word === "include" &&
-    part.treatment.kind === "searched" &&
-    canonicalValue("include", part.value) === value;
-  return named ? [part] : [];
 }
 
 // The search's prefer:, unique:, order: or direction: value (canonical), from its one
