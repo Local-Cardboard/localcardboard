@@ -293,6 +293,23 @@ describe("did you mean", () => {
       expect((await corrected("henzie toolbx torre"))?.search).toBe("henzie toolbox torre");
     });
 
+    // Greptile on #173: removing `(bolt)` took the only space before `t:instant`.
+    it("keeps a space between the words around a removed name word", async () => {
+      expect((await corrected("lightening(bolt) t:instant"))?.search).toBe(
+        "lightning bolt t:instant",
+      );
+    });
+
+    // Greptile on #173: `//` as a plain word matches nothing, so `fire // ice` finds no card.
+    it("quotes a name holding a word of punctuation alone", async () => {
+      const fireIce = editedLine(searchLine("Shock"), 7, {
+        name: "Fire // Ice",
+        oracle_id: "8b2f3d4e-5c6a-4f7b-9d8e-0a1b2c3d4e5f",
+      });
+      await loadPrintings(database, [fireIce]);
+      expect((await corrected('"fire // icee"'))?.search).toBe('"fire // ice"');
+    });
+
     it("never carries the search area (decision 74)", async () => {
       expect((await corrected("lightening bolt", { area: tulsaArea }))?.search).toBe(
         "lightning bolt",

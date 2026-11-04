@@ -130,10 +130,13 @@ function correctedSearch(text: string, words: Term[], name: string): string {
   const [first, ...others] = words.map((word) => word.span).sort((a, b) => a.start - b.start);
   let corrected = text;
   // From the end, so each span still points at its own stretch. A word goes with the
-  // spaces before it, or after it when none come before (just after a bracket).
+  // spaces before it, or after it when none come before and it starts the text or a
+  // bracket; otherwise the spaces after it stay, so `lightening(bolt) t:instant` keeps
+  // the space before `t:instant`.
   for (const { start, end } of others.reverse()) {
     const before = /\s*$/.exec(corrected.slice(0, start))![0].length;
-    const after = before > 0 ? 0 : /^\s*/.exec(corrected.slice(end))![0].length;
+    const opens = start === 0 || corrected[start - 1] === "(";
+    const after = before === 0 && opens ? /^\s*/.exec(corrected.slice(end))![0].length : 0;
     corrected = corrected.slice(0, start - before) + corrected.slice(end + after);
   }
   return corrected.slice(0, first!.start) + spelledForLink(name) + corrected.slice(first!.end);
@@ -156,9 +159,12 @@ function spelledForLink(name: string): string {
         : []
       : [],
   );
+  // A word that folds to nothing (foldName), such as `//` in Fire // Ice, matches
+  // nothing as a plain word, so such a name goes in quotes too.
   const plain =
     skipped.length === 0 &&
     words.length === parts.length &&
+    words.every((word) => /[a-z0-9æ]/.test(word.normalize("NFD"))) &&
     words.join(" ") === lower.split(/\s+/).join(" ");
   return plain ? lower : `"${lower}"`;
 }
