@@ -1,10 +1,17 @@
-import { readAnyLength, type Part, type SearchReading, type Term } from "./reader";
+import {
+  readAnyLength,
+  SHORTHANDS,
+  type Part,
+  type SearchReading,
+  type Span,
+  type Term,
+} from "./reader";
 import { canonicalValue, isDisplayOption } from "./words";
 
 // The display options in a search text (spec #174): the search words that change how
 // results are shown, not which cards match (GLOSSARY.md, "Display option"). Beside the
 // reader and writer, and like them with no database, so the search page's controls
-// (M5) read them in the browser as the search engine does on the server.
+// (M5) read and write them in the browser as the search engine reads them on the server.
 
 export type Direction = "asc" | "desc";
 
@@ -135,5 +142,124 @@ function includes(reading: SearchReading, value: string): Term[] {
 function isBracketed(reading: SearchReading, term: Term): boolean {
   return reading.brackets.some(
     ({ start, end }) => start <= term.span.start && term.span.end <= end,
+  );
+}
+
+// Sets a display option, for M5's sort selector and "show cards no shop has" switch
+// (decision 73): `word` is canonical (`order`, `include`) and `value` any listed
+// spelling of one of its values. The first term for it outside brackets becomes
+// `word:value`, with a colon and no minus sign, the word as the player typed it and the
+// value canonical; its other terms go, negated or inside brackets too. Without such a
+// term, the new one is written at the end, after closing whatever the text leaves open.
+// The terms for include: are those with the value, so include:extras stays when the
+// switch turns on. Everything else stays as typed, spacing too; the search area is never
+// written (decision 74).
+export function setDisplayOption(text: string, word: string, value: string): string {
+  const canonical = listedValue(word, value);
+  const reading = readAnyLength(text);
+  const terms = reading.terms.filter((term) => isFor(term, word, canonical));
+  const first = terms.find((term) => !isBracketed(reading, term));
+  const doomed = new Set(terms.filter((term) => term !== first));
+  if (!first) {
+    return append(readAnyLength(edit(text, deletions(reading, doomed))), `${word}:${canonical}`);
+  }
+  const typed = SHORTHANDS.has(first.typed) ? word : first.typed;
+  const replacement = { span: first.span, text: `${typed}:${canonical}` };
+  return edit(text, [replacement, ...deletions(reading, doomed)]);
+}
+
+// Clears a display option: every term for `word`, or for include: every term with
+// `value` (the switch turned off), with a minus sign or without, along with the "or" or
+// spaces that joined each to its neighbours. Everything else stays as typed.
+export function clearDisplayOption(text: string, word: string, value?: string): string {
+  if (word === "include" && value === undefined) {
+    throw new Error("clearing include: needs the value to clear");
+  }
+  const canonical = value === undefined ? undefined : listedValue(word, value);
+  const reading = readAnyLength(text);
+  const doomed = reading.terms.filter((term) => isFor(term, word, canonical));
+  return edit(text, deletions(reading, new Set(doomed)));
+}
+
+// The value's canonical spelling. A word that's no display option, or a value it doesn't
+// list, is a programming mistake.
+function listedValue(word: string, value: string): string {
+  if (!isDisplayOption(word)) throw new Error(`${word}: is no display option`);
+  const canonical = canonicalValue(word, value);
+  if (canonical === undefined) throw new Error(`${word}:${value} is no listed value`);
+  return canonical;
+}
+
+// Whether the term is one for the display option: any term of the word, typed with any
+// comparison; for include:, only those with the value.
+function isFor(term: Term, word: string, value: string | undefined): boolean {
+  if (term.word !== word) return false;
+  if (word !== "include" || value === undefined) return true;
+  return canonicalValue(word, term.value) === value;
+}
+
+// A stretch of text and what replaces it; "" deletes it.
+interface Edit {
+  span: Span;
+  text: string;
+}
+
+function append(reading: SearchReading, termText: string): string {
+  if (reading.text.trim() === "") return termText;
+  const text = reading.text + reading.unclosed;
+  return SPACE_AT_END.test(text) ? text + termText : `${text} ${termText}`;
+}
+
+const SPACE_AT_END = /\s$/;
+
+// Whether a part goes entirely: a doomed term, or a group whose parts all go.
+function goes(part: Part, doomed: Set<Term>): boolean {
+  return part.type === "term" ? doomed.has(part) : part.parts.every((child) => goes(child, doomed));
+}
+
+// The stretches to delete: each part that goes, with what joins it to the nearest
+// part that stays (before it if there is one, else after it).
+function deletions(reading: SearchReading, doomed: Set<Term>): Edit[] {
+  const { root } = reading;
+  if (!root || doomed.size === 0) return [];
+  if (goes(root, doomed)) return [{ span: { start: 0, end: reading.text.length }, text: "" }];
+
+  const spans: Span[] = [];
+  const visit = (group: Part) => {
+    if (group.type === "term") return;
+    const kept = group.parts.filter((part) => !goes(part, doomed));
+    for (const part of group.parts) {
+      if (kept.includes(part)) {
+        visit(part);
+        continue;
+      }
+      const before = kept.findLast((other) => other.span.end <= part.span.start);
+      const after = kept.find((other) => other.span.start >= part.span.end);
+      spans.push(
+        before
+          ? { start: before.span.end, end: part.span.end }
+          : { start: part.span.start, end: after!.span.start },
+      );
+    }
+  };
+  visit(root);
+  return spans.map((span) => ({ span, text: "" }));
+}
+
+// Applies replacements of stretches of `text`, merging deletions that overlap.
+function edit(text: string, edits: Edit[]): string {
+  const merged: Edit[] = [];
+  for (const next of [...edits].sort((a, b) => a.span.start - b.span.start)) {
+    const last = merged.at(-1);
+    if (last && last.text === "" && next.text === "" && next.span.start <= last.span.end) {
+      last.span = { start: last.span.start, end: Math.max(last.span.end, next.span.end) };
+    } else {
+      merged.push({ span: { ...next.span }, text: next.text });
+    }
+  }
+  return merged.reduceRight(
+    (result, { span, text: replacement }) =>
+      result.slice(0, span.start) + replacement + result.slice(span.end),
+    text,
   );
 }

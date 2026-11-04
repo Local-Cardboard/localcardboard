@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
+import { setDisplayOption } from "@/lib/search/display-options";
 import { database, names, searchData } from "./search-data";
 import { searchLines } from "./search-fixtures";
 
@@ -37,6 +38,25 @@ describe("display options inside brackets", () => {
         message: `${named} may not be used inside brackets.`,
       });
     }
+  });
+
+  it("are taken out by a sort the selector sets, and the search runs", async () => {
+    // The display options module's writing rules are tested in display-options.test.ts.
+    // These fixtures have no Goblins, so the Wizards show the search finds cards.
+    const typed = "(t:goblin order:cmc)";
+    expect(await search(database.db, { text: typed })).toMatchObject({
+      ok: false,
+      refusal: "option-in-brackets",
+    });
+    const sorted = setDisplayOption(typed, "order", "usd");
+    expect(sorted).toBe("(t:goblin) order:usd");
+    expect(await search(database.db, { text: sorted })).toMatchObject({ ok: true });
+
+    const wizards = setDisplayOption("(t:wizard order:cmc)", "order", "usd");
+    expect(wizards).toBe("(t:wizard) order:usd");
+    const found = await names(wizards);
+    expect(found.length).toBeGreaterThan(1);
+    expect(found).toEqual(await names("t:wizard order:usd"));
   });
 
   it("outside brackets change nothing: an option we have no data for is ignored with its warning", async () => {
