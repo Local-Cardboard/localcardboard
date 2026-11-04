@@ -282,6 +282,17 @@ describe("did you mean", () => {
       );
     });
 
+    // Not measured on Scryfall: a `"` in a name can't sit inside quotes, and the name's
+    // words find the card without it (Henzie "Toolbox" Torre and 12 other names).
+    it("leaves out the quotes inside a name", async () => {
+      const henzie = editedLine(searchLine("Shock"), 7, {
+        name: 'Henzie "Toolbox" Torre',
+        oracle_id: "7a1e2c3d-4b5f-4e6a-8c7d-9e0f1a2b3c4d",
+      });
+      await loadPrintings(database, [henzie]);
+      expect((await corrected("henzie toolbx torre"))?.search).toBe("henzie toolbox torre");
+    });
+
     it("never carries the search area (decision 74)", async () => {
       expect((await corrected("lightening bolt", { area: tulsaArea }))?.search).toBe(
         "lightning bolt",

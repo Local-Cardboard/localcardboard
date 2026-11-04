@@ -136,9 +136,10 @@ function correctedSearch(text: string, words: Term[], name: string): string {
 // `name` as Scryfall's link spells it: in small letters, and as plain words even when
 // typed in quotes. In quotes when plain words would read as something else, such as
 // `protection:` in Circle of Protection: Red as a search word (not measured on
-// Scryfall).
+// Scryfall). Without the name's own `"`, which can't sit inside quotes and which the
+// name's words don't need (Henzie "Toolbox" Torre; not measured on Scryfall).
 function nameWords(name: string): string {
-  const lower = name.toLowerCase();
+  const lower = name.toLowerCase().replaceAll('"', "");
   const { root, skipped } = readAnyLength(lower);
   const parts =
     root?.type === "group" && root.join === "and" && !root.negated ? root.parts : [root];

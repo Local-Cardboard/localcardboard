@@ -199,6 +199,7 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - The name is written in small letters, in the link and its text, whatever capitals were typed.
 - A quoted name comes back as plain words, without its quotes.
 - Not measured: a suggested name that plain words would read as something else, such as Circle of Protection: Red (`protection:` would be a search word). We put it in quotes, so the link still finds the name.
+- Not measured: a suggested name holding its own `"`, as 13 card names in `localcardboard` do (Henzie "Toolbox" Torre, Kongming, "Sleeping Dragon"). We leave those quotes out (`henzie toolbx torre` gives `henzie toolbox torre`), since a `"` can't sit inside quotes and the name's words find the card without it (`npm run search`, Nov 3, 2026). Bounty: Rissa "Blades" Lee would need quotes and has none that work, but no misspelling we tried suggests it.
 - What we do: `search()` returns `didYouMean` as `{ name, search }`, the name as the card spells it and the corrected search as Scryfall's link writes it (`didYouMean` in `src/db/search/names.ts`). The search area sits beside the text, so the corrected search never carries it (decision 74). The search command prints both: `Did you mean Lightning Bolt? Search: lightning bolt t:instant`.
 
 **Regular expressions** ([guide][syn-regex], [regex page][rx]).
