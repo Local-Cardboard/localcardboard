@@ -1,8 +1,8 @@
 import { sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
+import { BRAKE_LIMITS, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import { TAG_FILES, type TagTally } from "@/lib/scryfall/tags";
-import { BrakeError, brakeMessage } from "./import-run";
 import { count, countChanged, rows, type Db } from "./query";
 import type { StagingTable } from "./staging";
 
@@ -64,13 +64,6 @@ export async function keepSkippedTags(
     WHERE t.kind = ${kind} AND t.id IN (${skipped})`);
 }
 
-// A table where --allow-missing let a large removal through.
-export interface RemovalOverride {
-  table: "tag" | "tagging";
-  removed: number;
-  stored: number;
-}
-
 export type TagCounts = ReturnType<TagTally["summary"]> & {
   tagsAdded: number;
   // Tags whose slug, label, aliases, description, parents or children changed.
@@ -79,17 +72,8 @@ export type TagCounts = ReturnType<TagTally["summary"]> & {
   taggingsAdded: number;
   taggingsRemoved: number;
   // Set when --allow-missing let a large removal through.
-  brakeOverridden?: RemovalOverride[];
+  brakeOverridden?: BrakeShare[];
 };
-
-// The brake trips when a run would remove more than this share of a file's stored tags
-// or of its stored taggings (decision 72). The two builds compared in the research note
-// (§5) removed at most 0.04% of the taggings.
-const BRAKE_SHARE = 0.05;
-
-export function tooManyRemoved(removed: number, stored: number): boolean {
-  return removed > stored * BRAKE_SHARE;
-}
 
 export interface ApplyTagsOptions {
   kind: TagKind;
@@ -156,19 +140,11 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
   // The brake counts removals, not the net change, so a file that drops many taggings
   // and adds as many still trips it. Tags count on their own: broad ones such as
   // sacrifice-matters have no taggings.
-  const removals: RemovalOverride[] = [
-    { table: "tag", removed: tagsRemoved, stored: tagsStored },
-    { table: "tagging", removed: taggingsRemoved, stored: taggingsStored },
+  const shares = [
+    { what: `${kind} tags`, wouldGo: tagsRemoved, outOf: tagsStored },
+    { what: `${kind} taggings`, wouldGo: taggingsRemoved, outOf: taggingsStored },
   ];
-  const tripped = removals.filter((removal) => tooManyRemoved(removal.removed, removal.stored));
-  if (tripped.length > 0 && !options.allowMissing) {
-    const shares = tripped.map(({ removed, stored, table }) => ({
-      part: removed,
-      stored,
-      what: `${kind} ${table}s`,
-    }));
-    throw new BrakeError(brakeMessage(shares, "removed"), { tagsRemoved, taggingsRemoved });
-  }
+  const brakeOverridden = safetyBrake(shares, BRAKE_LIMITS.tags, options);
 
   const fields = sql`(t.slug, t.label, t.aliases, t.description, t.parent_ids, t.child_ids)`;
   const stagedFields = sql`(s.slug, s.label, s.aliases, s.description, s.parent_ids, s.child_ids)`;
@@ -204,6 +180,6 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
     tagsRemoved,
     taggingsAdded,
     taggingsRemoved,
-    ...(tripped.length > 0 ? { brakeOverridden: tripped } : {}),
+    ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
   };
 }

@@ -1,8 +1,9 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { BrakeError, runImport, type ImportSource } from "@/db/import-run";
+import { runImport, type ImportSource } from "@/db/import-run";
 import { rows } from "@/db/query";
 import { importRun } from "@/db/schema";
+import { BrakeError } from "@/lib/safety-brake";
 import { openTestDatabase, type TestDatabase } from "./db";
 
 const SOURCE = "stand-in";
@@ -252,15 +253,18 @@ describe("runImport", () => {
     });
 
     it("when a safety brake stops it, logging what the brake would have removed", async () => {
-      const brake = new BrakeError("safety brake: 2 of 3 lines would be removed", { removed: 2 });
+      const share = { what: "lines", wouldGo: 2, outOf: 3 };
+      const brake = new BrakeError("safety brake: 2 of 3 lines (66.7%) would go", {
+        brakeStopped: [share],
+      });
       const outcome = await runImport(database.db, standIn(file({ failSaving: brake })).source);
       expect(outcome).toMatchObject({
         status: "failed",
-        error: "safety brake: 2 of 3 lines would be removed",
+        error: "safety brake: 2 of 3 lines (66.7%) would go",
       });
       expect(await saved()).toEqual([]);
       expect(await runs()).toMatchObject([
-        { status: "failed", counts: { lines: 3, removed: 2, peakMemoryMb: peakMemory } },
+        { status: "failed", counts: { lines: 3, brakeStopped: [share], peakMemoryMb: peakMemory } },
       ]);
     });
 

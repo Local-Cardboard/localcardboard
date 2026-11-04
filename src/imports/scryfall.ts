@@ -20,6 +20,7 @@
 import { peakMemoryMb } from "@/db/import-run";
 import type { TableCounts } from "@/db/scryfall";
 import { describeOdd } from "@/lib/odd-records";
+import { describeLetThrough } from "@/lib/safety-brake";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { checkScryfall, importScryfall } from "@/lib/scryfall/import";
 import { runImportCommand } from "./command";
@@ -67,10 +68,8 @@ await runImportCommand("import:scryfall", {
       );
     }
     for (const odd of counts.oddRecords ?? []) console.warn(`  warning: ${describeOdd(odd)}`);
-    for (const override of counts.brakeOverridden ?? []) {
-      console.warn(
-        `  warning: --allow-missing let ${override.missing} of ${override.present} rows in ${override.table} be marked missing`,
-      );
+    for (const share of counts.brakeOverridden ?? []) {
+      console.warn(`  warning: ${describeLetThrough(share)}`);
     }
     console.log(`  peak memory ${peakMemoryMb()} MB`);
   },

@@ -5,7 +5,6 @@ import { gzipSync } from "node:zlib";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { importRun, tag, tagging } from "@/db/schema";
-import { tooManyRemoved } from "@/db/tags";
 import { userAgent } from "@/lib/http-client";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importTagFile, importTagFiles, type TagImportOptions } from "@/lib/scryfall/tag-import";
@@ -816,15 +815,8 @@ describe("importTagFile (a plain run of the function tag file)", () => {
     });
   });
 
+  // The limit itself is in safety-brake.test.ts's table.
   describe("the safety brake", () => {
-    it("trips when more than 5% of what is stored would go, and never with nothing stored", () => {
-      expect(tooManyRemoved(5, 100)).toBe(false);
-      expect(tooManyRemoved(6, 100)).toBe(true);
-      expect(tooManyRemoved(1, 25)).toBe(false);
-      expect(tooManyRemoved(2, 25)).toBe(true);
-      expect(tooManyRemoved(0, 0)).toBe(false);
-    });
-
     const snapshot = async () => ({
       tags: await storedTags(),
       taggings: await database.db
@@ -847,15 +839,16 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       ];
       fake.state.updatedAt = "2026-10-29T21:00:41.000+00:00";
       const message =
-        "safety brake: 2 of 25 function tags (8.0%) would be removed, so nothing was changed. " +
-        "If Scryfall really removed them, rerun with --allow-missing.";
+        "safety brake: 2 of 25 function tags (8.0%) would go, so nothing was changed. " +
+        "If the drop is real, rerun with --allow-missing.";
+      const share = { what: "function tags", wouldGo: 2, outOf: 25 };
       expect(await fail(fake)).toBe(message);
 
       expect(await snapshot()).toEqual(before);
       expect((await runs())[1]).toMatchObject({
         status: "failed",
         fileUri: fake.fileUri("oracle_tags"),
-        counts: { tags: 23, tagsRemoved: 2, taggingsRemoved: 1 },
+        counts: { tags: 23, brakeStopped: [share] },
         error: message,
       });
 
@@ -863,12 +856,12 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       expect(allowed.counts).toMatchObject({
         tagsRemoved: 2,
         taggingsRemoved: 1,
-        brakeOverridden: [{ table: "tag", removed: 2, stored: 25 }],
+        brakeOverridden: [share],
       });
       expect(await storedTag(tagIds.sacrificeMatters)).toBeUndefined();
       expect((await runs())[2]).toMatchObject({
         status: "succeeded",
-        counts: { brakeOverridden: [{ table: "tag", removed: 2, stored: 25 }] },
+        counts: { brakeOverridden: [share] },
       });
     });
 
@@ -897,19 +890,22 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       );
       fake.state.updatedAt = "2026-10-31T21:00:41.000+00:00";
       expect(await fail(fake)).toMatch(
-        /^safety brake: 8 of 156 function taggings \(5\.1%\) would be removed/,
+        /^safety brake: 8 of 156 function taggings \(5\.1%\) would go/,
       );
       expect(await snapshot()).toEqual(before);
       expect((await runs()).at(-1)).toMatchObject({
         status: "failed",
-        counts: { taggings: FUNCTION_TAGGINGS, tagsRemoved: 0, taggingsRemoved: 8 },
+        counts: {
+          taggings: FUNCTION_TAGGINGS,
+          brakeStopped: [{ what: "function taggings", wouldGo: 8, outOf: 156 }],
+        },
       });
 
       const allowed = await load(fake, { allowMissing: true });
       expect(allowed.counts).toMatchObject({
         taggingsAdded: 8,
         taggingsRemoved: 8,
-        brakeOverridden: [{ table: "tagging", removed: 8, stored: 156 }],
+        brakeOverridden: [{ what: "function taggings", wouldGo: 8, outOf: 156 }],
       });
       expect(await taggingCount()).toBe(FUNCTION_TAGGINGS);
     });
@@ -923,7 +919,7 @@ describe("importTagFile (a plain run of the function tag file)", () => {
       fake.state.updatedAt = "2026-10-29T21:00:41.000+00:00";
       expect(await fail(fake)).toContain(
         "safety brake: 1 of 5 function tags (20.0%) and 15 of 156 function taggings (9.6%) " +
-          "would be removed",
+          "would go",
       );
     });
 
@@ -1185,8 +1181,8 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
     expect(braked.art).toMatchObject({
       status: "failed",
       error:
-        "safety brake: 1 of 7 art tags (14.3%) would be removed, so nothing was changed. " +
-        "If Scryfall really removed them, rerun with --allow-missing.",
+        "safety brake: 1 of 7 art tags (14.3%) would go, so nothing was changed. " +
+        "If the drop is real, rerun with --allow-missing.",
     });
     expect(await stored()).toEqual(before);
 
@@ -1197,7 +1193,7 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
       counts: {
         tagsRemoved: 1,
         taggingsRemoved: 1,
-        brakeOverridden: [{ table: "tag", removed: 1, stored: ART_TAGS }],
+        brakeOverridden: [{ what: "art tags", wouldGo: 1, outOf: ART_TAGS }],
       },
     });
     expect(await storedTag(tagIds.elwing)).toBeUndefined();

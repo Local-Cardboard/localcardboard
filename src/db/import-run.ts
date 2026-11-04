@@ -1,41 +1,8 @@
 import { and, desc, eq, max } from "drizzle-orm";
+import { BrakeError } from "@/lib/safety-brake";
 import type { Db } from "./query";
 import { importRun, importStatus } from "./schema";
 import { createStaging, dropStaging, type ImportDb, type StagingTable } from "./staging";
-
-// A run its safety brake stopped. Nothing was changed; a person checks the drop
-// is real, then reruns with --allow-missing. `counts` holds what the run would have
-// removed, for its failed run's log.
-export class BrakeError extends Error {
-  constructor(
-    message: string,
-    readonly counts: Record<string, unknown> = {},
-  ) {
-    super(message);
-  }
-}
-
-// A part of what is stored that a run would take away, e.g. 12 of 200 function tags.
-export interface BrakeShare {
-  part: number;
-  stored: number;
-  // What is counted, as the message names it: "sets", "function tags".
-  what: string;
-}
-
-// The message of a Scryfall run its brake stopped, each share with its percentage:
-// "safety brake: 12 of 200 function tags (6.0%) would be removed, so nothing was
-// changed. If Scryfall really removed them, rerun with --allow-missing."
-export function brakeMessage(shares: readonly BrakeShare[], wouldBe: string): string {
-  const each = shares.map(({ part, stored, what }) => {
-    const percent = ((part / stored) * 100).toFixed(1);
-    return `${part} of ${stored} ${what} (${percent}%)`;
-  });
-  return (
-    `safety brake: ${each.join(" and ")} would be ${wouldBe}, so nothing was changed. ` +
-    `If Scryfall really removed them, rerun with --allow-missing.`
-  );
-}
 
 // The date of the newest file any successful run of `source` loaded, so a file no
 // newer is skipped. Unlike the last run's, it can't slip back when a stale or

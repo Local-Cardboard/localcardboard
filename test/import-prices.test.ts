@@ -346,16 +346,26 @@ describe("importPrices", () => {
         (line) =>
           !(line.endsWith("67e1f03c-37c4-5752-9ee2-ac5049cb0a8b") && line.includes("tcgplayer")),
       );
-      expect(await fail(fake)).toBe(
-        "safety brake: MTGJSON's file has 35 TCGplayer prices, 5.4% fewer than the 37 last time, " +
-          "so nothing was changed. If the drop is real, rerun with --allow-missing.",
-      );
+      const message =
+        "safety brake: 2 of 37 TCGplayer prices (5.4%) would go, so nothing was changed. " +
+        "If the drop is real, rerun with --allow-missing.";
+      const share = { what: "TCGplayer prices", wouldGo: 2, outOf: 37 };
+      expect(await fail(fake)).toBe(message);
       expect(await storedPrices()).toEqual(before);
+      expect((await runs())[1]).toMatchObject({
+        status: "failed",
+        counts: { tcgplayerRows: 35, brakeStopped: [share] },
+        error: message,
+      });
 
       const allowed = await load(fake, { allowMissing: true });
       expect(allowed.counts).toMatchObject({
-        brakeOverridden: { tcgplayerRows: 35, before: 37 },
+        brakeOverridden: [share],
         keptFromBefore: 2,
+      });
+      expect((await runs())[2]).toMatchObject({
+        status: "succeeded",
+        counts: { brakeOverridden: [share] },
       });
     });
 

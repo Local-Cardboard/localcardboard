@@ -1,6 +1,7 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { CURRENCY, PROVIDER, type MtgjsonTally, type SkippedPrice } from "@/lib/mtgjson/csv";
 import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
+import type { BrakeShare } from "@/lib/safety-brake";
 import { count, countChanged, rows, type Db } from "./query";
 import type { Finish } from "./schema";
 import type { StagingTable } from "./staging";
@@ -19,16 +20,11 @@ export const PRICE_STAGING = {
   },
 } as const satisfies Record<string, StagingTable>;
 
-// Set when --allow-missing let a large drop through.
-export interface PriceDropOverride {
-  tcgplayerRows: number;
-  before: number;
-}
-
 // What the reading step found, before anything is linked to printings.
 export type ReadingCounts = ReturnType<MtgjsonTally["summary"]> & {
   mtgjsonVersion: string;
-  brakeOverridden?: PriceDropOverride;
+  // Set when --allow-missing let a large drop through.
+  brakeOverridden?: BrakeShare[];
 };
 
 export type PriceCounts = ReadingCounts & {
