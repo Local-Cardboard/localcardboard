@@ -226,13 +226,24 @@ describe("the search area (decision 74)", () => {
 });
 
 describe("made-up stock (decision 66)", () => {
-  it("is written by nothing in the app but the development stock loader", () => {
-    const files = readdirSync("src", { recursive: true, encoding: "utf8" })
+  const appFiles = () =>
+    readdirSync("src", { recursive: true, encoding: "utf8" })
       .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-      .filter((file) => /stockLine|stock_line/.test(readFileSync(`src/${file}`, "utf8")));
-    // The table, the read-only summary, and the loader. M4's importer joins them.
-    expect(files.sort()).toEqual(["db/schema.ts", "db/search/dev-stock.ts", "db/stock.ts"]);
-    expect(readFileSync("src/db/stock.ts", "utf8")).not.toMatch(/INSERT|UPDATE|DELETE|COPY/i);
+      .sort();
+
+  it("can be written only through the stock module: nothing else in the app names the stock table", () => {
+    const naming = appFiles().filter((file) =>
+      /stockLine|stock_line/.test(readFileSync(`src/${file}`, "utf8")),
+    );
+    // The table, and the stock module. M4's importer writes through the module.
+    expect(naming).toEqual(["db/schema.ts", "db/stock.ts"]);
+  });
+
+  it("is written by nothing in the app but the development stock loader", () => {
+    const writing = appFiles().filter((file) =>
+      /["'`]made-up["'`]/.test(readFileSync(`src/${file}`, "utf8")),
+    );
+    expect(writing).toEqual(["db/search/dev-stock.ts"]);
   });
 
   describe("the development stock loader", () => {

@@ -10,13 +10,16 @@
 // Run it after import:shops, import:scryfall and import:prices. Each run replaces the
 // last run's made-up stock: each listed shop gets about one printing in 20, in the
 // printing's first finish and language, Near Mint, 1 to 4 copies, at the market price
-// plus a tenth when there is one. It is a development seeder, not an import, so it
-// logs no run and doesn't use the shared import code.
+// plus a tenth when there is one. It writes each shop's made-up stock through the stock
+// module, from the source "made-up", so the stock table's rules hold as for real stock.
+// It is a development seeder, not an import, so it logs no run and doesn't use the
+// shared import code.
 import { sql } from "drizzle-orm";
 import { connectForImport } from "@/db/client";
 import { type Db, rows } from "@/db/query";
 import { marketPrice } from "@/db/prices";
-import { cardPrinting, finishes, shop, stockLine } from "@/db/schema";
+import { cardPrinting, type Finish, finishes, shop } from "@/db/schema";
+import { type ShopStockLine, writeShopStock } from "@/db/stock";
 import { getDatabaseUrl } from "@/lib/env";
 
 const SOURCE = "made-up";
@@ -63,6 +66,51 @@ export function databaseFactsProblem(facts: { localSocket: boolean; label: strin
   return null;
 }
 
+// The made-up stock described above, by shop slug: listed shops only, and printings
+// that aren't missing.
+async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
+  const finish = sql`(${cardPrinting.data}->'finishes'->>0)`;
+  const pick = sql`hashtext(${shop.slug} || ${cardPrinting.scryfallId}::text)`;
+  const price = marketPrice(cardPrinting.scryfallId, finish);
+  const finishList = sql.join(
+    finishes.map((name) => sql`${name}`),
+    sql`, `,
+  );
+  const picked = await rows<{
+    slug: string;
+    scryfall_id: string;
+    finish: Finish;
+    lang: string;
+    quantity: number;
+    shop_price: string | null;
+  }>(
+    db,
+    sql`SELECT ${shop.slug} AS slug, ${cardPrinting.scryfallId} AS scryfall_id,
+        ${finish} AS finish, ${cardPrinting.lang} AS lang,
+        1 + abs(${pick} / 20) % 4 AS quantity,
+        round(${price} * 1.1, 2)::text AS shop_price
+      FROM ${shop}
+      CROSS JOIN ${cardPrinting}
+      WHERE ${shop.listed} AND ${cardPrinting.missingSince} IS NULL
+        AND ${finish} IN (${finishList})
+        AND ${pick} % 20 = 0`,
+  );
+  const byShop = new Map<string, ShopStockLine[]>();
+  for (const line of picked) {
+    const lines = byShop.get(line.slug) ?? [];
+    lines.push({
+      scryfallId: line.scryfall_id,
+      finish: line.finish,
+      condition: "near_mint",
+      lang: line.lang,
+      quantity: Number(line.quantity),
+      shopPrice: line.shop_price,
+    });
+    byShop.set(line.slug, lines);
+  }
+  return byShop;
+}
+
 async function main() {
   const url = getDatabaseUrl();
   const problem = developmentDatabaseProblem(url, process.env);
@@ -74,34 +122,18 @@ async function main() {
     if (connected) throw new Error(connected);
 
     const written = await db.transaction(async (tx) => {
-      await tx.execute(sql`DELETE FROM ${stockLine} WHERE ${stockLine.source} = ${SOURCE}`);
-      const finish = sql`(${cardPrinting.data}->'finishes'->>0)`;
-      const pick = sql`hashtext(${shop.slug} || ${cardPrinting.scryfallId}::text)`;
-      const price = marketPrice(cardPrinting.scryfallId, finish);
-      const finishList = sql.join(
-        finishes.map((name) => sql`${name}`),
-        sql`, `,
-      );
-      return rows<{ count: number | string }>(
-        tx,
-        sql`
-          WITH inserted AS (
-            INSERT INTO ${stockLine} (shop_id, scryfall_id, finish, condition, lang, quantity,
-              in_stock, shop_price, source)
-            SELECT ${shop.id}, ${cardPrinting.scryfallId}, ${finish}, 'near_mint',
-              ${cardPrinting.lang}, 1 + abs(${pick} / 20) % 4, true,
-              round(${price} * 1.1, 2), ${SOURCE}
-            FROM ${shop}
-            CROSS JOIN ${cardPrinting}
-            WHERE ${shop.listed} AND ${cardPrinting.missingSince} IS NULL
-              AND ${finish} IN (${finishList})
-              AND ${pick} % 20 = 0
-            RETURNING 1
-          )
-          SELECT count(*) AS count FROM inserted`,
-      );
+      const picks = await pickMadeUpStock(tx);
+      const shops = await rows<{ slug: string }>(tx, sql`SELECT ${shop.slug} AS slug FROM ${shop}`);
+      const arrivedAt = new Date();
+      let total = 0;
+      // Every shop, so one no longer listed loses its earlier made-up stock.
+      for (const { slug } of shops) {
+        const lines = picks.get(slug) ?? [];
+        total += await writeShopStock(tx, { shop: slug, source: SOURCE, arrivedAt, lines });
+      }
+      return total;
     });
-    console.log(`dev-stock: ${Number(written[0]?.count ?? 0)} made-up stock lines written`);
+    console.log(`dev-stock: ${written} made-up stock lines written`);
   } finally {
     await db.$client.end();
   }

@@ -763,11 +763,13 @@ export const conditions = [
   "heavily_played",
   "damaged",
 ] as const;
+export type Condition = (typeof conditions)[number];
 
 // One row per stock line: what one shop has of one printing, in one finish,
-// condition and language. Every inventory route writes here (decision 7). Search
-// reads it only through the stock summary in stock.ts (decision 62). Made-up stock
-// never reaches the live database (decision 66).
+// condition and language. Every inventory route writes here (decision 7), through the
+// stock module (stock.ts), the only code besides this that names the table; search reads
+// it only through that module's summary (decision 62). Made-up stock never reaches the
+// live database (decision 66).
 export const stockLine = pgTable(
   "stock_line",
   {
@@ -778,7 +780,7 @@ export const stockLine = pgTable(
       .notNull()
       .references(() => cardPrinting.scryfallId),
     finish: text().$type<Finish>().notNull(),
-    condition: text().$type<(typeof conditions)[number]>().notNull(),
+    condition: text().$type<Condition>().notNull(),
     // A Scryfall language code.
     lang: text().notNull(),
     // Null when the shop's route says only whether it has the printing.

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
-import type { Finish } from "@/db/schema";
+import type { Condition, Finish } from "@/db/schema";
+import { type ShopStockLine, writeShopStock } from "@/db/stock";
 import { CURRENCY, PROVIDER } from "@/lib/mtgjson/csv";
 import { type DigitalPrinting, processPrintingLine } from "@/lib/scryfall/printings";
 import { setShape, type TagKind } from "@/lib/scryfall/shapes";
@@ -432,37 +433,40 @@ export interface TestStockLine {
   shop: string;
   scryfallId: string;
   finish?: Finish;
-  condition?: string;
+  condition?: Condition;
   lang?: string;
   // Null when the shop says only whether it has the printing.
   quantity?: number | null;
+  // Only for a line with no count; with one, the count decides.
   inStock?: boolean;
   shopPrice?: string | null;
 }
 
-// Writes made-up stock lines, the way only tests and the development stock loader
-// may (decision 66). Each shop is named by slug; by default a line is one Near Mint
-// English nonfoil copy at $1.00.
+// Writes made-up stock lines through the stock module, from the source "test", one
+// shop's whole stock at a time (decision 66: only tests and the dev seeder write made-up
+// stock). Each shop is named by slug; by default a line is one Near Mint English
+// nonfoil copy at $1.00. Each call replaces the named shops' earlier test stock.
 export async function loadStock(database: TestDatabase, lines: TestStockLine[]): Promise<void> {
-  const values = sql.join(
-    lines.map((line) => {
-      const quantity = line.quantity === undefined ? 1 : line.quantity;
-      const inStock = line.inStock ?? (quantity === null || quantity > 0);
-      const price = line.shopPrice === undefined ? "1.00" : line.shopPrice;
-      return sql`(${line.shop}, ${line.scryfallId}, ${line.finish ?? "nonfoil"},
-        ${line.condition ?? "near_mint"}, ${line.lang ?? "en"}, ${quantity}, ${inStock},
-        ${price})`;
-    }),
-    sql`, `,
-  );
-  await database.rows(
-    sql`INSERT INTO stock_line (shop_id, scryfall_id, finish, condition, lang, quantity,
-      in_stock, shop_price, source)
-    SELECT shop.id, line.scryfall_id::uuid, line.finish, line.condition, line.lang,
-      line.quantity::integer, line.in_stock::boolean, line.shop_price::numeric, 'test'
-    FROM (VALUES ${values}) AS line (slug, scryfall_id, finish, condition, lang, quantity, in_stock, shop_price)
-    JOIN shop ON shop.slug = line.slug`,
-  );
+  const arrivedAt = new Date();
+  for (const shop of new Set(lines.map((line) => line.shop))) {
+    const shopLines = lines.filter((line) => line.shop === shop);
+    await writeShopStock(database.db, {
+      shop,
+      source: "test",
+      arrivedAt,
+      lines: shopLines.map((line): ShopStockLine => {
+        const quantity = line.quantity === undefined ? 1 : line.quantity;
+        return {
+          scryfallId: line.scryfallId,
+          finish: line.finish ?? "nonfoil",
+          condition: line.condition ?? "near_mint",
+          lang: line.lang ?? "en",
+          shopPrice: line.shopPrice === undefined ? "1.00" : line.shopPrice,
+          ...(quantity === null ? { inStock: line.inStock ?? true } : { quantity }),
+        };
+      }),
+    });
+  }
 }
 
 // Marks printings missing, as the Scryfall import does when Scryfall stops listing
