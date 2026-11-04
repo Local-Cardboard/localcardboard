@@ -34,15 +34,22 @@ function nameCondition(term: Term): SQL {
 // "Did you mean" (decision 61, spec #35 user story 4). The search's typed name words:
 // plain words and quoted phrases, not `name:`, `!` or a pattern, as Scryfall offers one
 // only for these (`lightening -t:instant` gets "lightning", `name:lightening` and
-// `!"lightening bolt"` nothing; Nov 2, 2026). Only those the whole search needs, in the
-// "and" at its top or brackets in it: not negated, not in an "or".
-function typedNameWords(part: Part): Term[] {
-  if (part.type === "group") {
-    return part.join === "and" && !part.negated ? part.parts.flatMap(typedNameWords) : [];
-  }
-  // Typed with no word before it, as `name:` is.
-  const bare = part.word === "name" && part.typed === "";
-  return bare && !part.exact && part.form !== "regex" && !part.negated ? [part] : [];
+// `!"lightening bolt"` nothing; Nov 2, 2026). Only those in the "and" at the search's
+// top: not negated, not in an "or", and not in brackets, for which Scryfall offers none
+// (`(lightening bolt) -t:creature`, `t:instant (lightening bolt)`; Nov 3, 2026).
+function typedNameWords(search: Part): Term[] {
+  const parts =
+    search.type === "group" && search.join === "and" && !search.negated ? search.parts : [search];
+  return parts.filter(
+    // Typed with no word before it, as `name:` is.
+    (part): part is Term =>
+      part.type === "term" &&
+      part.word === "name" &&
+      part.typed === "" &&
+      !part.exact &&
+      part.form !== "regex" &&
+      !part.negated,
+  );
 }
 
 // A suggestion is at least this similar to the name words, by pg_trgm's similarity of
@@ -123,32 +130,30 @@ async function suggestedName(db: Db, words: Term[], shown: SQL): Promise<string 
 }
 
 // The search with its typed name words replaced by `name`, as Scryfall's link writes it
-// (research note §2, "Did you mean"; measured Nov 3, 2026): the name where the first
-// name word was, and the other name words gone, so `lightening t:instant bolt` gives
-// `lightning bolt t:instant`. Everything else stays as typed.
+// (research note §2, "Did you mean"; measured Nov 3, 2026): the name first, then the
+// rest of the search in its order, so `t:instant -t:creature lightening c:r bolt` gives
+// `lightning bolt t:instant -t:creature c:r`. Everything else stays as typed.
 function correctedSearch(text: string, words: Term[], name: string): string {
-  const [first, ...others] = words.map((word) => word.span).sort((a, b) => a.start - b.start);
-  let corrected = text;
+  const spans = words.map((word) => word.span).sort((a, b) => b.start - a.start);
+  let rest = text;
   // From the end, so each span still points at its own stretch. A word goes with the
-  // spaces before it, or after it when none come before and it starts the text or a
-  // bracket; otherwise the spaces after it stay, so `lightening(bolt) t:instant` keeps
-  // the space before `t:instant`.
-  for (const { start, end } of others.reverse()) {
-    const before = /\s*$/.exec(corrected.slice(0, start))![0].length;
-    const opens = start === 0 || corrected[start - 1] === "(";
-    const after = before === 0 && opens ? /^\s*/.exec(corrected.slice(end))![0].length : 0;
-    corrected = corrected.slice(0, start - before) + corrected.slice(end + after);
+  // spaces before it, or after it when it starts the text.
+  for (const { start, end } of spans) {
+    const before = /\s*$/.exec(rest.slice(0, start))![0].length;
+    const after = start === 0 ? /^\s*/.exec(rest.slice(end))![0].length : 0;
+    rest = rest.slice(0, start - before) + rest.slice(end + after);
   }
-  return corrected.slice(0, first!.start) + spelledForLink(name) + corrected.slice(first!.end);
+  rest = rest.trim();
+  return rest === "" ? spelledForLink(name) : `${spelledForLink(name)} ${rest}`;
 }
 
-// `name` as Scryfall's link spells it: in small letters, and as plain words even when
-// typed in quotes. In quotes when plain words would read as something else, such as
-// `protection:` in Circle of Protection: Red as a search word (not measured on
-// Scryfall). Without the name's own `"`, which can't sit inside quotes and which the
-// name's words don't need (Henzie "Toolbox" Torre; not measured on Scryfall).
+// `name` as Scryfall's link spells it (measured Nov 3, 2026): in small letters, as plain
+// words even when typed in quotes, and without the name's own `"` and `:`, so Henzie
+// "Toolbox" Torre gives `henzie toolbox torre` and Circle of Protection: Red gives
+// `circle of protection red`. In quotes when plain words would still read as something
+// else.
 function spelledForLink(name: string): string {
-  const lower = name.toLowerCase().replaceAll('"', "");
+  const lower = name.toLowerCase().replace(/[":]/g, "");
   const { root, skipped } = readAnyLength(lower);
   const parts =
     root?.type === "group" && root.join === "and" && !root.negated ? root.parts : [root];
@@ -164,7 +169,8 @@ function spelledForLink(name: string): string {
     )
     .map((term) => term.value);
   // A word that folds to nothing (foldName), such as `//` in Fire // Ice, matches
-  // nothing as a plain word, so such a name goes in quotes too.
+  // nothing as a plain word in our search, though it does on Scryfall's, whose link
+  // writes `fire // ice` (#184); until then such a name goes in quotes too.
   const plain =
     skipped.length === 0 &&
     words.length === parts.length &&

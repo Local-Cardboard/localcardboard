@@ -193,13 +193,26 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 | `Lightening Bolt t:instant` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant` |
 | `"lightening bolt"` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt">lightning bolt</a>` | Lightning Bolt, `lightning bolt` |
 
+Measured again Nov 4, 2026, 00:10 Chicago time, the same way (seven requests, at least 1.5 seconds apart; pages kept in the session's scratch folder, not the repo). The searches not measured on Nov 3:
+
+| Search | Scryfall's page | Ours (`npm run search`, full card database) |
+|---|---|---|
+| `t:instant lightening bolt` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant` |
+| `t:instant -t:creature lightening c:r bolt` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant+-t%3Acreature+c%3Ar">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant -t:creature c:r` |
+| `circle of protecton: red` | `Did you mean: <a href="/search?as=grid&order=name&q=circle+of+protection+red">circle of protection red</a>` | finds Circle of Protection: Red, so no suggestion (it ignores `protecton:`, with no value; #184). `"circle of protecton: red"`: Circle of Protection: Red, `circle of protection red` |
+| `"fire // icee"` | `Did you mean: <a href="/search?as=grid&order=name&q=fire+%2F%2F+ice">fire // ice</a>` | Fire // Ice, `"fire // ice"` (#184) |
+| `henzie toolbx torre` | `Did you mean: <a href="/search?as=grid&order=name&q=henzie+toolbox+torre">henzie toolbox torre</a>` | Henzie "Toolbox" Torre, `henzie toolbox torre` |
+| `(lightening bolt) -t:creature` | no "Did you mean" | none |
+| `t:instant (lightening bolt)` | no "Did you mean" | none |
+
 - The link runs the search with the typed name words replaced and the rest kept: `t:instant` stays.
-- Name words split by other words are gathered into one name, written where the first name word was (`lightening t:instant bolt` gives `lightning bolt t:instant`). Not measured: whether Scryfall writes the name there or at the front of the search, as both agree when the first word is a name word; we write it where the first name word was.
+- The name comes first, then the rest of the search in its order: `t:instant lightening bolt` and `lightening t:instant bolt` both give `lightning bolt t:instant`.
+- Name words in brackets get no suggestion at all, as `(lightening bolt) -t:creature` and `t:instant (lightening bolt)` show.
 - A two-faced card's suggestion is the face's name alone (Insectile Aberration, the back of Delver of Secrets).
 - The name is written in small letters, in the link and its text, whatever capitals were typed.
 - A quoted name comes back as plain words, without its quotes.
-- Not measured: a suggested name that plain words would read as something else, such as Circle of Protection: Red (`protection:` would be a search word). We put it in quotes, so the link still finds the name.
-- Not measured: a suggested name holding its own `"`, as 13 card names in `localcardboard` do (Henzie "Toolbox" Torre, Kongming, "Sleeping Dragon"). We leave those quotes out (`henzie toolbx torre` gives `henzie toolbox torre`), since a `"` can't sit inside quotes and the name's words find the card without it (`npm run search`, Nov 3, 2026). Bounty: Rissa "Blades" Lee would need quotes and has none that work, but no misspelling we tried suggests it.
+- The name's own `"` and `:` are left out: Henzie "Toolbox" Torre gives `henzie toolbox torre`, and Circle of Protection: Red gives `circle of protection red`.
+- Scryfall writes Fire // Ice as `fire // ice`, which on Scryfall finds 4 cards, Fire // Ice among them. Ours finds none, since a name word with no letters matches nothing (#184), so until that is fixed we quote such a name (`"fire // ice"`), which finds the card.
 - What we do: `search()` returns `didYouMean` as `{ name, search }`, the name as the card spells it and the corrected search as Scryfall's link writes it (`suggestCorrection` in `src/db/search/names.ts`). The search area sits beside the text, so the corrected search never carries it (decision 74). The search command prints both: `Did you mean Lightning Bolt? Search: lightning bolt t:instant`.
 
 **Regular expressions** ([guide][syn-regex], [regex page][rx]).

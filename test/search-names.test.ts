@@ -167,9 +167,9 @@ describe("did you mean", () => {
 
   // Scryfall answers `lightening bolt t:instant` and `lightening -t:instant` with a
   // suggestion too (Nov 2, 2026).
-  it("suggests a name beside other words, unless the name words alone find a card", async () => {
+  it("suggests a name beside other words but not in brackets, unless the name words alone find a card", async () => {
     expect(await suggestion("lightening bolt t:instant")).toBe("Lightning Bolt");
-    expect(await suggestion("(lightening bolt) -t:creature")).toBe("Lightning Bolt");
+    expect(await suggestion("(lightening bolt) -t:creature")).toBeUndefined();
     expect(await suggestion("shock t:creature include:unstocked")).toBeUndefined();
   });
 
@@ -236,15 +236,23 @@ describe("did you mean", () => {
         name: "Lightning Bolt",
         search: "lightning bolt t:instant",
       });
-      expect((await corrected("(lightening bolt) -t:creature"))?.search).toBe(
-        "(lightning bolt) -t:creature",
-      );
     });
 
-    it("gathers name words split by other words where the first one was", async () => {
+    it("gathers name words split by other words at the front, the rest in order", async () => {
       expect((await corrected("lightening t:instant bolt"))?.search).toBe(
         "lightning bolt t:instant",
       );
+      expect((await corrected("t:instant lightening bolt"))?.search).toBe(
+        "lightning bolt t:instant",
+      );
+      expect((await corrected("t:instant -t:creature lightening c:r bolt"))?.search).toBe(
+        "lightning bolt t:instant -t:creature c:r",
+      );
+    });
+
+    it("offers none for name words in brackets, as Scryfall offers none", async () => {
+      expect(await corrected("(lightening bolt) -t:creature")).toBeUndefined();
+      expect(await corrected("t:instant (lightening bolt)")).toBeUndefined();
     });
 
     it("writes the name in small letters, whatever the capitals typed", async () => {
@@ -269,21 +277,20 @@ describe("did you mean", () => {
       });
     });
 
-    // Not measured on Scryfall: written as plain words, `protection:` would read as a
-    // search word, so the link would run another search.
-    it("quotes a name that plain words would read as something else", async () => {
+    // Scryfall's link drops the colon, which would make `protection:` a search word.
+    // Typed without quotes, our search ignores `protecton:` and finds the card.
+    it("leaves out a colon in a name", async () => {
       const circle = editedLine(searchLine("Shock"), 7, {
         name: "Circle of Protection: Red",
         oracle_id: "5c7f4b2e-0d3a-4d8e-9a51-1f2b3c4d5e6f",
       });
       await loadPrintings(database, [circle]);
       expect((await corrected('"circle of protecton: red"'))?.search).toBe(
-        '"circle of protection: red"',
+        "circle of protection red",
       );
     });
 
-    // Not measured on Scryfall: a `"` in a name can't sit inside quotes, and the name's
-    // words find the card without it (Henzie "Toolbox" Torre and 12 other names).
+    // As Scryfall's link: henzie toolbx torre gives henzie toolbox torre.
     it("leaves out the quotes inside a name", async () => {
       const henzie = editedLine(searchLine("Shock"), 7, {
         name: 'Henzie "Toolbox" Torre',
@@ -293,14 +300,8 @@ describe("did you mean", () => {
       expect((await corrected("henzie toolbx torre"))?.search).toBe("henzie toolbox torre");
     });
 
-    // Greptile on #173: removing `(bolt)` took the only space before `t:instant`.
-    it("keeps a space between the words around a removed name word", async () => {
-      expect((await corrected("lightening(bolt) t:instant"))?.search).toBe(
-        "lightning bolt t:instant",
-      );
-    });
-
-    // Greptile on #173: `//` as a plain word matches nothing, so `fire // ice` finds no card.
+    // Scryfall's link writes `fire // ice`, but our search finds no card for `//` as a
+    // plain word (#184), so ours quotes the name until that is fixed.
     it("quotes a name holding a word of punctuation alone", async () => {
       const fireIce = editedLine(searchLine("Shock"), 7, {
         name: "Fire // Ice",
