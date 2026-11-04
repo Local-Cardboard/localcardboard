@@ -116,6 +116,22 @@ export async function runSideBySide(
   print(`${total}: ${same} the same, ${different} different, ${refused} refused`);
 }
 
+// Runs each search on our side alone and prints its label and our count, or its
+// refusal: no date and no times, so a run before a change and one after diff cleanly
+// when the change should keep every count (a refactor's "same counts as main").
+export async function runOursOnly(
+  searches: ListedSearch[],
+  ours: Sides["ours"],
+  print: (line: string) => void,
+): Promise<void> {
+  const labelWidth = Math.max(...searches.map(({ label }) => label.length));
+  for (const listed of searches) {
+    const result = await ours(ourSearchText(listed));
+    const answer = result.ok ? count(result.total) : `refused (${result.refusal})`;
+    print(`${listed.label.padEnd(labelWidth)}  ${answer}`);
+  }
+}
+
 // A search as its line lists it, options first.
 function shown({ query, unique, includeExtras }: ListedSearch): string {
   return [includeExtras ? "--extras" : "", unique ? `--unique ${unique}` : "", query]

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import type { SearchResult } from "@/db/search/engine";
-import { readSearchList, runSideBySide } from "@/db/search/side-by-side";
+import { readSearchList, runOursOnly, runSideBySide } from "@/db/search/side-by-side";
 import { userAgent } from "@/lib/http-client";
 import { searchScryfall } from "@/lib/scryfall/search";
 
@@ -175,6 +175,33 @@ describe("runSideBySide", () => {
       "       Scryfall warned: Unknown keyword “def”",
       "       Scryfall: Your query didn't match any cards.",
       "2 searches: 1 the same, 0 different, 1 refused",
+    ]);
+  });
+});
+
+// For a change that should give the same counts, run before and after and diff the two.
+describe("runOursOnly", () => {
+  it("prints each search's label and our count alone, asking Scryfall nothing", async () => {
+    const searches = readSearchList(
+      ["q01 id<=bg t:pest", "q26 --extras --unique prints t:pest", "q30 order:cmc"].join("\n"),
+    );
+    const asked: string[] = [];
+    const ours = async (text: string): Promise<SearchResult> => {
+      asked.push(text);
+      if (text.startsWith("order:cmc")) {
+        return { ok: false, refusal: "all-ignored", message: "nothing to search", warnings: [] };
+      }
+      return found(text.includes("extras") ? 1234 : 8);
+    };
+    const printed: string[] = [];
+
+    await runOursOnly(searches, ours, (line) => printed.push(line));
+
+    expect(printed).toEqual(["q01  8", "q26  1,234", "q30  refused (all-ignored)"]);
+    expect(asked).toEqual([
+      "id<=bg t:pest include:unstocked",
+      "t:pest include:unstocked include:extras unique:prints",
+      "order:cmc include:unstocked",
     ]);
   });
 });
