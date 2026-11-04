@@ -39,7 +39,7 @@ import { languageWords } from "./languages";
 import { layoutWords } from "./layouts";
 import { lookWords } from "./look";
 import { manaCondition } from "./mana";
-import { didYouMean as suggestion, nameCondition, type DidYouMean } from "./names";
+import { didYouMean as suggestion, nameWords, type DidYouMean } from "./names";
 import { newPrintingWords } from "./new-printings";
 import { pictureWords } from "./picture";
 import { priceWords } from "./prices";
@@ -59,13 +59,7 @@ import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
 import { manaValueCondition, statCondition } from "./stats";
 import { inStock, readShops, resultShops, shopsJson, type SearchShop } from "./stock";
-import {
-  flavourTextCondition,
-  keywordCondition,
-  keywordKnown,
-  rulesTextCondition,
-  typeCondition,
-} from "./text";
+import { textWords } from "./text";
 import { typeRuleWords } from "./type-rules";
 import { NEEDS_A_COPY, type CopyCondition, type SearchContext, type WordGroup } from "./word-group";
 
@@ -265,10 +259,9 @@ async function suggestionIfInTime(
 // on Scryfall:
 // - a pattern PostgreSQL can't read, in PostgreSQL's own words: `t:/(/ t:pest` finds
 //   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced";
-// - a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the card, and
-//   says "Unknown keyword “fly”" (both Oct 30, 2026);
-// - a value the database doesn't know, such as a date's set code (a word group's
-//   checks).
+// - a value the database doesn't know (a word group's checks), such as a date's set
+//   code, or a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the
+//   card, and says "Unknown keyword “fly”" (both Oct 30, 2026).
 async function withTermsChecked(
   db: Db,
   reading: SearchReading,
@@ -280,8 +273,6 @@ async function withTermsChecked(
     if (term.form === "regex") {
       const problem = await patternProblem(db, postgresPattern(term.value));
       if (problem) problems.set(term, { kind: "invalid", reason: `invalid pattern: ${problem}` });
-    } else if (term.word === "kw" && !(await isKnown(db, keywordKnown(term)))) {
-      problems.set(term, { kind: "unknown", reason: `unknown keyword "${term.value}"` });
     } else {
       const checks = [groupChecks[term.word]?.(term, context) ?? []].flat();
       for (const check of checks) {
@@ -429,6 +420,8 @@ function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
 // The word groups, each in a file of its own (docs/agents/search-words.md). A new
 // group adds its file and one line here.
 export const WORD_GROUPS: WordGroup[] = [
+  nameWords, // Names: plain words, quoted phrases, ! and name:
+  textWords, // Types and text: t:, o:, fo:, kw: and ft: (#39, built as #63 to #68)
   setWords, // Sets, collector numbers, set types and oracle IDs (#70)
   blockWords, // Blocks and set groups (#71)
   rarityWords, // Rarity and EDHREC rank (#72)
@@ -512,7 +505,6 @@ function termCondition(term: Term, side: Side, context: SearchContext): SQL {
   if (isPlusSignedNumber(term.word, term.value)) return sql`false`;
   const makeCopyCondition = copyConditionMaker(term);
   if (makeCopyCondition) return copySide(makeCopyCondition(term), side);
-  if (term.word === "name") return nameCondition(term);
   if (term.word === "c" || term.word === "id" || term.word === "produces") {
     return colourCondition(term);
   }
@@ -520,10 +512,6 @@ function termCondition(term: Term, side: Side, context: SearchContext): SQL {
   if (term.word === "devotion") return devotionCondition(term);
   if (term.word === "mv") return manaValueCondition(term);
   if (isStat(term.word)) return statCondition(term.word, term);
-  if (term.word === "t") return typeCondition(term);
-  if (term.word === "o" || term.word === "fo") return rulesTextCondition(term);
-  if (term.word === "kw") return keywordCondition(term);
-  if (term.word === "ft") return flavourTextCondition(term);
   const makeCondition = groupEntry(term, groupConditions, groupIsWords);
   if (makeCondition) return makeCondition(term, context);
   throw new Error(`search has no condition for ${term.typed}:${term.value}`);

@@ -5,6 +5,12 @@ import { cardPrinting } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readAnyLength, type Part, type Term } from "@/lib/search/reader";
 import { searchable } from "./card-printings";
+import type { WordGroup } from "./word-group";
+
+// Names: plain words, quoted phrases, `!` exact names and `name:`, each a `name` term.
+export const nameWords: WordGroup = {
+  conditions: { name: nameCondition },
+};
 
 // Name words, as Scryfall matches them (research note §2). A plain word or a quoted
 // phrase matches inside names, ignoring accents, capitals, spaces and punctuation, so
@@ -13,7 +19,7 @@ import { searchable } from "./card-printings";
 // so `!wasteland` doesn't find Waste Land. A pattern runs over the whole name as
 // written, faces joined by " // " and accents kept: on Scryfall
 // name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/ nothing.
-export function nameCondition(term: Term): SQL {
+function nameCondition(term: Term): SQL {
   if (term.form === "regex") {
     const pattern = postgresPattern(term.value);
     return sql`${cardPrinting.name} ~ ${pattern}`;
@@ -130,7 +136,7 @@ function correctedSearch(text: string, words: Term[], name: string): string {
     const after = before > 0 ? 0 : /^\s*/.exec(corrected.slice(end))![0].length;
     corrected = corrected.slice(0, start - before) + corrected.slice(end + after);
   }
-  return corrected.slice(0, first!.start) + nameWords(name) + corrected.slice(first!.end);
+  return corrected.slice(0, first!.start) + spelledForLink(name) + corrected.slice(first!.end);
 }
 
 // `name` as Scryfall's link spells it: in small letters, and as plain words even when
@@ -138,7 +144,7 @@ function correctedSearch(text: string, words: Term[], name: string): string {
 // `protection:` in Circle of Protection: Red as a search word (not measured on
 // Scryfall). Without the name's own `"`, which can't sit inside quotes and which the
 // name's words don't need (Henzie "Toolbox" Torre; not measured on Scryfall).
-function nameWords(name: string): string {
+function spelledForLink(name: string): string {
   const lower = name.toLowerCase().replaceAll('"', "");
   const { root, skipped } = readAnyLength(lower);
   const parts =

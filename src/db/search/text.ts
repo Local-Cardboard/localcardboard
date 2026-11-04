@@ -4,6 +4,22 @@ import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
 import { hasType } from "./type-line";
+import type { ValueCheck, WordGroup } from "./word-group";
+
+// The type line and text words (#39, built in six parts: #63 to #68): t:, o:, fo:, kw:
+// and ft:. kw:'s check ignores, with a warning, a keyword no printing lists (decision
+// 56's note): `!"Llanowar Elves" kw:fly` finds the card, and says "Unknown keyword
+// “fly”" (Oct 30, 2026).
+export const textWords: WordGroup = {
+  conditions: {
+    t: typeCondition,
+    o: rulesTextCondition,
+    fo: rulesTextCondition,
+    kw: keywordCondition,
+    ft: flavourTextCondition,
+  },
+  checks: { kw: keywordCheck },
+};
 
 // The type line and text words, as Scryfall matches them (research note §1.3, §2 and
 // §6). `t:` matches the whole type line across faces, so `!"Westvale Abbey"
@@ -28,7 +44,7 @@ import { hasType } from "./type-line";
 // catalogs, which each run of the Scryfall import stores in card_type, so a new set's
 // types are known the night it comes out; the search reads them there and never asks
 // Scryfall (decision 58; #106).
-export function typeCondition(term: Term): SQL {
+function typeCondition(term: Term): SQL {
   const inside = textMatches(cardPrinting.typeLine, term);
   if (term.form === "regex") return inside;
   // Whatever its capitals and however many spaces it has: t:"time  lord" is Time Lord.
@@ -53,7 +69,7 @@ const FOUND_BY_URZA = ["urza's", "urzan"];
 // does). `o:` reads the text without reminder text, `fo:` with it. A pattern runs
 // over one face at a time too, so it can't run from one face into the other (q38:
 // `!"Westvale Abbey" o:/token(.|\n)*indestructible/` matches nothing).
-export function rulesTextCondition(term: Term): SQL {
+function rulesTextCondition(term: Term): SQL {
   return someFaceMatches(rulesTextFaces(term), term);
 }
 
@@ -80,7 +96,7 @@ function rulesTextFaces(term: Term) {
 // ft:doves and ft:purse find them by their backs). An adventure card's flavour text
 // is on its first face. A card without flavour text has nothing to match, so -ft:
 // keeps it.
-export function flavourTextCondition(term: Term): SQL {
+function flavourTextCondition(term: Term): SQL {
   if (term.form !== "regex") return someFaceMatches(cardPrinting.faceFlavorText, term);
   const firstFace = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
   const wholeCard = sql`${cardPrinting.data}->>'flavor_text'`;
@@ -110,8 +126,8 @@ function textMatches(text: SQLWrapper, term: Term): SQL {
 // `kw:` matches a whole keyword ability, ignoring capitals, accents, spaces and
 // marks, as the folded keywords column holds them (Scryfall: kw:firststrike finds
 // First strike). The engine first drops, with a warning, a keyword no printing lists
-// (keywordKnown), so kw:first never gets here.
-export function keywordCondition(term: Term): SQL {
+// (keywordCheck), so kw:first never gets here.
+function keywordCondition(term: Term): SQL {
   const folded = foldName(sql`${term.value}::text`);
   return sql`(${folded} <> '' AND ${cardPrinting.foldedKeywords} LIKE '%|' || ${folded} || '|%')`;
 }
@@ -119,9 +135,12 @@ export function keywordCondition(term: Term): SQL {
 // Whether the term's keyword is one Scryfall knows: one some printing in its card
 // file lists, digital-only printings included (research note §2). kw:specialize is
 // known though no paper card has it, so it finds nothing; kw:fly is unknown.
-export function keywordKnown(term: Term): SQL {
+function keywordCheck(term: Term): ValueCheck {
   const folded = foldName(sql`${term.value}::text`);
-  return sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`;
+  return {
+    known: sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`,
+    reason: `unknown keyword "${term.value}"`,
+  };
 }
 
 // Text matched as written, with LIKE's own marks (% and _) taken literally, as

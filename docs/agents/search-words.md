@@ -33,7 +33,7 @@ Each group of words a ticket builds gets its own files, named for what the words
 - **Routing:** one line in `WORD_GROUPS` in `engine.ts`, which routes each word to its group's `conditions` and each `is:` word to its group's `isWords`.
 - **Tests:** `test/search-<group>.test.ts`. A group searching the set fixtures calls `searchSetData()` from `test/search-set-data.ts` for its database and helpers.
 
-A piece two groups need goes in a file both import, as `setsOf` does in `set-lookup.ts`, not in either group's file; `test/search-word-groups.test.ts` checks it. A later ticket that will reuse a condition gets it from such a shared file too. The words built before #77 (names, colours, mana, stats, text) are still routed by their own lines in `termCondition`.
+A piece two groups need goes in a file both import, as `setsOf` does in `set-lookup.ts`, not in either group's file; `test/search-word-groups.test.ts` checks it. A later ticket that will reuse a condition gets it from such a shared file too. The colours, mana and stats words, built before #77, are still routed by their own lines in `termCondition`.
 
 ## Copy words
 
