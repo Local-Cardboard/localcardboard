@@ -89,12 +89,15 @@ const COLOUR_PLACE: Lookup = {
   join: sql`JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = results.scryfall_id`,
 };
 
-// What an order reads of each matching printing besides its name, date, set and number,
-// worked out once as `matching` is built: the mana value, the front face's for a
-// reversible card, whose sides each have their own; and the others below, each with its
-// order.
+// What an order reads of each matching printing besides its date, set and number (the
+// representative printing's pick reads those too, so representativeColumns hands them),
+// worked out once as `matching` is built: the name, folded for name order (NAME); the
+// mana value, the front face's for a reversible card, whose sides each have their own;
+// and the others below, each with its order.
 export const orderColumns: SQL = sql.join(
   [
+    sql`${cardPrinting.foldedName} AS folded_name`,
+    sql`${cardPrinting.name} AS name`,
     sql`${cardPrinting.faceManaValue}[1] AS mana_value`,
     // order:power's and order:toughness's, the card's or its front face's (front-stats.ts),
     // and order:edhrec's rank (#141).

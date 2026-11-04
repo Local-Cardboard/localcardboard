@@ -40,16 +40,14 @@ export interface FittingSearch {
   result: SQL;
 }
 
+// Only what the pick and the orders read: a result's display fields are looked up for
+// the shown page alone (display.ts).
 const printingColumns = (result: SQL) => sql`${cardPrinting.scryfallId} AS scryfall_id,
-  ${cardPrinting.oracleId} AS oracle_id, ${cardPrinting.name} AS name,
-  ${cardPrinting.foldedName} AS folded_name, ${cardPrinting.setCode} AS set_code,
-  ${cardPrinting.collectorNumber} AS collector_number,
-  ${cardPrinting.releasedAt} AS released_at, ${card} AS card, ${result} AS result,
-  ${representativeColumns}, ${orderColumns}`;
+  ${card} AS card, ${result} AS result, ${representativeColumns}, ${orderColumns}`;
 
 // The statement's first two parts:
 // - `matching`: the printings that can stand for a card, one row each with its `card`, the
-//   `result` it is part of, and what the representative printing's pick reads
+//   `result` it is part of, and only what the representative printing's pick reads
 //   (representative.ts) and the orders sort by (order.ts): those
 //   in a passing pair, and those the search matches on their own, which is all a card
 //   with no fitting copy has;

@@ -321,6 +321,20 @@ describe("search results", () => {
     expect(await page(3)).toEqual({ names: ["Shock"], total: 5 });
     expect(await page(4)).toEqual({ names: [], total: 5 });
   });
+
+  it("show each result on a later page with its printing, as on one page", async () => {
+    const pages = await Promise.all(
+      [1, 2, 3].map((page) => find("bolt or shock", { page, pageSize: 2 })),
+    );
+    expect(pages.flatMap((result) => result.cards)).toEqual((await find("bolt or shock")).cards);
+    const bolt = pages[1]?.cards.find((card) => card.name === "Lightning Bolt");
+    expect(bolt?.printing).toMatchObject({
+      setCode: "m11",
+      collectorNumber: "149",
+      releasedAt: "2010-07-16",
+    });
+    expect(bolt?.oracleId).toBe(JSON.parse(searchLine("Lightning Bolt", "lea")).oracle_id);
+  });
 });
 
 describe("words search ignores", () => {

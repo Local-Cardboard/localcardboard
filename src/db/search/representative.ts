@@ -14,11 +14,13 @@ import { universesBeyond } from "./promo-types";
 // "Which printing stands for a card"). Not a word group: the engine's `results` part
 // orders each card's matching printings by representativeOrder and keeps the first.
 
-// What the pick reads of each matching printing besides its date, set and number,
-// worked out once as `matching` is built: whether it is:default (null counts as not, as
-// in a search), whether it's English, and the kinds prefer: can put first (#137): is:promo
-// and is:ub.
-export const representativeColumns: SQL = sql`(${defaultPrinting}) IS TRUE AS is_default,
+// What the pick reads of each matching printing, worked out once as `matching` is built:
+// its date, set and number, which the orders read too (order.ts); whether it is:default
+// (null counts as not, as in a search), whether it's English, and the kinds prefer: can
+// put first (#137): is:promo and is:ub.
+export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS released_at,
+  ${cardPrinting.setCode} AS set_code, ${cardPrinting.collectorNumber} AS collector_number,
+  (${defaultPrinting}) IS TRUE AS is_default,
   ${cardPrinting.lang} = 'en' AS english, ${cardPrinting.promo} AS promo,
   ${universesBeyond} AS universes_beyond`;
 

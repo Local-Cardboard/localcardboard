@@ -27,6 +27,7 @@ import { matchingAndFitting, type FittingSearch } from "./copies";
 import { dateWords } from "./dates";
 import { defaultWords } from "./default";
 import { devotionCondition } from "./devotion";
+import { displayFields, displayJson, type DisplayFields } from "./display";
 import { extrasCondition } from "./extras";
 import { fieldWords } from "./fields";
 import { finishWords } from "./finishes";
@@ -95,17 +96,15 @@ export interface SearchRequest {
 
 // One result: a card, or with unique:prints one printing of it (#138), or with
 // unique:art one artwork (#139).
-export interface SearchCard {
-  // Null only for a reversible card whose sides are different cards (decision 47).
-  oracleId: string | null;
-  name: string;
+// Its display fields (display.ts) are those of the printing it is shown by.
+export interface SearchCard extends DisplayFields {
   // The representative printing (decision 69, representative.ts): of the card's matching
   // printings, those a shop has a fitting copy of when there are any; of those, the
   // newest released is:default one, else the newest released; English first; an
   // unreleased preview only when nothing else matches; or as prefer: says. With
   // unique:prints, the result's own printing; with unique:art, picked so among the
   // artwork's matching printings.
-  printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
+  printing: DisplayFields["printing"];
   // False only for a result shown by include:unstocked.
   inStock: boolean;
   // The counted shops with a fitting copy: one of a matching printing (with
@@ -524,14 +523,9 @@ function termCondition(term: Term, side: Side, context: SearchContext): SQL {
 interface PageRow {
   total: number | string;
   left_out: number | string;
-  // Null on the one row a page past the last returns, which carries only the total;
-  // the other columns are null with it.
-  scryfall_id: string | null;
-  oracle_id: string | null;
-  name: string;
-  set_code: string;
-  collector_number: string;
-  released_at: string;
+  // The display fields as JSON (display.ts). Null on the one row a page past the last
+  // returns, which carries only the total; the other columns are null with it.
+  display: string | null;
   in_stock: boolean;
   shops: string;
 }
@@ -614,9 +608,9 @@ async function findCards(
           SELECT *, row_number() OVER (ORDER BY ${order.by}) AS place FROM shown
         )
         -- The counts joined to the page, so a page past the last still has a row.
-        SELECT counted.total, counted.left_out, placed.scryfall_id, placed.oracle_id,
-          placed.name, placed.set_code, placed.collector_number,
-          placed.released_at::text AS released_at, placed.in_stock,
+        -- The display fields are looked up here, for the shown page only (display.ts).
+        SELECT counted.total, counted.left_out,
+          ${displayJson(sql`placed.scryfall_id`)} AS display, placed.in_stock,
           ${shopsJson(sql`placed.result`)} AS shops
         FROM (
           SELECT (SELECT count(*) FROM kept) AS total,
@@ -626,22 +620,9 @@ async function findCards(
         ORDER BY placed.place`,
     );
     const cards = found.flatMap((row): SearchCard[] =>
-      row.scryfall_id === null
+      row.display === null
         ? []
-        : [
-            {
-              oracleId: row.oracle_id,
-              name: row.name,
-              printing: {
-                scryfallId: row.scryfall_id,
-                setCode: row.set_code,
-                collectorNumber: row.collector_number,
-                releasedAt: row.released_at,
-              },
-              inStock: row.in_stock,
-              shops: readShops(row.shops),
-            },
-          ],
+        : [{ ...displayFields(row.display), inStock: row.in_stock, shops: readShops(row.shops) }],
     );
     const counts = found[0];
     return { cards, total: Number(counts?.total ?? 0), leftOut: Number(counts?.left_out ?? 0) };
