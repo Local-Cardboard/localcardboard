@@ -71,6 +71,12 @@ export function safetyBrake(
   return tripped;
 }
 
+// What a run's counts carry of the shares --allow-missing let through: `brakeOverridden`,
+// left out when none were.
+export function letThroughCounts(shares: BrakeShare[]): { brakeOverridden?: BrakeShare[] } {
+  return shares.length > 0 ? { brakeOverridden: shares } : {};
+}
+
 // A share --allow-missing let through, as every import prints it.
 export function describeLetThrough(share: BrakeShare): string {
   return `--allow-missing let ${describeShare(share)} go`;

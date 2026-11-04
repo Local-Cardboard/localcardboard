@@ -17,7 +17,7 @@ import {
 import type { Db } from "@/db/query";
 import { toRows, type ImportDb } from "@/db/staging";
 import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
-import { BRAKE_LIMITS, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
+import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { MtgjsonTally, readIdentifiers, readPrices } from "./csv";
 import { downloadChecked, fetchMeta, FILES, type MtgjsonMeta } from "./files";
 
@@ -83,7 +83,7 @@ function priceSource(client: HttpClient) {
         reading: {
           ...tally.summary(),
           mtgjsonVersion: file.meta.version,
-          ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
+          ...letThroughCounts(brakeOverridden),
         },
         skippedPrices: tally.skippedPrices,
       });

@@ -7,7 +7,7 @@ import type {
   StagedPrinting,
 } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
-import { BRAKE_LIMITS, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
+import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { count, countChanged, type Db } from "./query";
 import { cardKeyword, cardPrinting, cardType, digitalPrinting } from "./schema";
 import { insertRows, toRows, type ImportDb, type StagingTable } from "./staging";
@@ -159,7 +159,7 @@ export async function saveSnapshot(
       : {}),
     types: await replaceTypes(tx, snapshot.typeCatalogs),
     ...cardFile?.summary(),
-    ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
+    ...letThroughCounts(brakeOverridden),
   };
 }
 

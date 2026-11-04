@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
-import { BRAKE_LIMITS, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
+import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import { TAG_FILES, type TagTally } from "@/lib/scryfall/tags";
 import { count, countChanged, rows, type Db } from "./query";
@@ -180,6 +180,6 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
     tagsRemoved,
     taggingsAdded,
     taggingsRemoved,
-    ...(brakeOverridden.length > 0 ? { brakeOverridden } : {}),
+    ...letThroughCounts(brakeOverridden),
   };
 }
