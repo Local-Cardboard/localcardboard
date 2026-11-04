@@ -2,9 +2,9 @@ import { sql, type SQL } from "drizzle-orm";
 import { foldName, unaccentedLower } from "@/db/fold";
 import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
+import { isShown } from "@/db/shown-printings";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readAnyLength, type Part, type Term } from "@/lib/search/reader";
-import { searchable } from "./card-printings";
 import type { WordGroup } from "./word-group";
 
 // Names: plain words, quoted phrases, `!` exact names and `name:`, each a `name` term.
@@ -88,28 +88,28 @@ export interface DidYouMean {
   search: string;
 }
 
-// The name or face name most like the search's typed name words, among the printings
-// `shown` allows, for a search that found no card at all, and `text`, the search
-// `search` was read from, corrected to it. Undefined without name words, when no name
-// comes close enough, or when the words alone match a printing `shown` allows, as then
-// the rest of the search found nothing, which no spelling fixes. A card's faces are
-// each a name, so `emeritus of conflct` gets Emeritus of Conflict. Stopped past
-// SUGGESTION_TIME_LIMIT_MS.
+// The name or face name most like the search's typed name words, among the shown
+// printings the search's `extras` rule allows, for a search that found no card at all,
+// and `text`, the search `search` was read from, corrected to it. Undefined without name
+// words, when no name comes close enough, or when the words alone match such a
+// printing, as then the rest of the search found nothing, which no spelling fixes. A
+// card's faces are each a name, so `emeritus of conflct` gets Emeritus of Conflict.
+// Stopped past SUGGESTION_TIME_LIMIT_MS.
 export async function suggestCorrection(
   db: Db,
   search: Part,
-  shown: SQL,
+  extras: SQL,
   text: string,
 ): Promise<DidYouMean | undefined> {
   const words = typedNameWords(search);
   if (words.length === 0) return undefined;
-  const name = await suggestedName(db, words, shown);
+  const name = await suggestedName(db, words, extras);
   if (name === undefined) return undefined;
   const rest = topParts(search).filter((part) => !words.includes(part as Term));
   return { name, search: correctedSearch(text, rest, name) };
 }
 
-async function suggestedName(db: Db, words: Term[], shown: SQL): Promise<string | undefined> {
+async function suggestedName(db: Db, words: Term[], extras: SQL): Promise<string | undefined> {
   const typedWords = words.map((word) => word.value).join(" ");
   const typed = sql`${typedWords}::text`;
   const spaced = unaccentedLower(typed);
@@ -132,11 +132,11 @@ async function suggestedName(db: Db, words: Term[], shown: SQL): Promise<string 
           SELECT face, ${score} AS score
           FROM ${cardPrinting}, ${faces} AS face
           WHERE ${folded} <> '' AND ${folded} <% ${cardPrinting.foldedName}
-            AND ${searchable} AND ${shown}
+            AND ${isShown} AND ${extras}
         ) AS candidates
         WHERE score >= ${SUGGESTION_SIMILARITY}
           AND NOT EXISTS (
-            SELECT FROM ${cardPrinting} WHERE ${searchable} AND ${shown} AND ${wordsMatch})
+            SELECT FROM ${cardPrinting} WHERE ${isShown} AND ${extras} AND ${wordsMatch})
         ORDER BY score DESC, ${foldedFace}, face
         LIMIT 1`,
     );

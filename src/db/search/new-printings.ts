@@ -1,8 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
+import { cardKey, isShown } from "@/db/shown-printings";
 import type { Term } from "@/lib/search/reader";
 import { canonicalValue } from "@/lib/search/words";
-import { card, frontArt, reprint, searchable } from "./card-printings";
+import { frontArt, reprint } from "./card-printings";
 import { layoutIn } from "./layout-lookup";
 import type { WordGroup } from "./word-group";
 
@@ -83,11 +84,11 @@ const picturePrinting = layoutIn(["art_series", "front_card"]);
 function firstWith(value: SQL, order: SQL = BY_DATE): SQL {
   return sql`(${cardPrinting.scryfallId} IN (
     SELECT DISTINCT ON (card, value) id FROM (
-      SELECT ${card} AS card, ${value} AS value, ${cardPrinting.scryfallId} AS id,
+      SELECT ${cardKey} AS card, ${value} AS value, ${cardPrinting.scryfallId} AS id,
         ${cardPrinting.releasedAt} AS released, ${reprint} AS reprint,
         ${cardPrinting.promo} AS promo, ${cardPrinting.variation} AS variation,
         substring(${cardPrinting.collectorNumber} FROM '[0-9]+')::int AS number
-      FROM ${cardPrinting} WHERE ${searchable} AND NOT ${picturePrinting} OFFSET 0
+      FROM ${cardPrinting} WHERE ${isShown} AND NOT ${picturePrinting} OFFSET 0
     ) AS printing
     WHERE value IS NOT NULL
     ORDER BY card, value, ${order})) IS TRUE`;

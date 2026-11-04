@@ -2,8 +2,8 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { cardPrinting } from "@/db/schema";
 import { countedShops } from "@/db/shops";
+import { cardKey, isShown } from "@/db/shown-printings";
 import { stockSummary } from "@/db/stock";
-import { card, searchable } from "./card-printings";
 import { orderColumns } from "./order";
 import { representativeColumns } from "./representative";
 
@@ -41,9 +41,9 @@ export interface FittingSearch {
 }
 
 // Only what the pick and the orders read: a result's display fields are looked up for
-// the shown page alone (display.ts).
+// the shown page alone (shown-printings.ts).
 const printingColumns = (result: SQL) => sql`${cardPrinting.scryfallId} AS scryfall_id,
-  ${card} AS card, ${result} AS result, ${representativeColumns}, ${orderColumns}`;
+  ${cardKey} AS card, ${result} AS result, ${representativeColumns}, ${orderColumns}`;
 
 // The statement's first two parts:
 // - `matching`: the printings that can stand for a card, one row each with its `card`, the
@@ -61,7 +61,7 @@ export function matchingAndFitting({ printing, pair, area, result }: FittingSear
   if (!pair) {
     const matchingCopies = joinShops(sql`matching.scryfall_id`, area);
     return sql`matching AS (
-      SELECT ${printingColumns(result)} FROM ${cardPrinting} WHERE ${searchable} AND (${printing})
+      SELECT ${printingColumns(result)} FROM ${cardPrinting} WHERE ${isShown} AND (${printing})
     ),
     fitting AS (
       SELECT matching.card, matching.result, matching.scryfall_id, ${fittingColumns}
@@ -71,15 +71,15 @@ export function matchingAndFitting({ printing, pair, area, result }: FittingSear
   }
   const printingCopies = joinShops(cardPrinting.scryfallId, area);
   return sql`fitting AS (
-      SELECT ${card} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
+      SELECT ${cardKey} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
         ${fittingColumns}
       FROM ${cardPrinting}
       ${printingCopies}
-      WHERE ${searchable} AND (${pair})
+      WHERE ${isShown} AND (${pair})
     ),
     matching AS (
       SELECT ${printingColumns(result)} FROM ${cardPrinting}
-      WHERE ${searchable}
+      WHERE ${isShown}
         AND ((${printing}) OR ${cardPrinting.scryfallId} IN (SELECT fitting.scryfall_id FROM fitting))
     )`;
 }

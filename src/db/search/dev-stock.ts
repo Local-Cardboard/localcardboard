@@ -15,7 +15,8 @@
 import { sql } from "drizzle-orm";
 import { connectForImport } from "@/db/client";
 import { type Db, rows } from "@/db/query";
-import { cardPrice, cardPrinting, finishes, shop, stockLine } from "@/db/schema";
+import { marketPrice } from "@/db/prices";
+import { cardPrinting, finishes, shop, stockLine } from "@/db/schema";
 import { getDatabaseUrl } from "@/lib/env";
 
 const SOURCE = "made-up";
@@ -76,6 +77,7 @@ async function main() {
       await tx.execute(sql`DELETE FROM ${stockLine} WHERE ${stockLine.source} = ${SOURCE}`);
       const finish = sql`(${cardPrinting.data}->'finishes'->>0)`;
       const pick = sql`hashtext(${shop.slug} || ${cardPrinting.scryfallId}::text)`;
+      const price = marketPrice(cardPrinting.scryfallId, finish);
       const finishList = sql.join(
         finishes.map((name) => sql`${name}`),
         sql`, `,
@@ -88,11 +90,9 @@ async function main() {
               in_stock, shop_price, source)
             SELECT ${shop.id}, ${cardPrinting.scryfallId}, ${finish}, 'near_mint',
               ${cardPrinting.lang}, 1 + abs(${pick} / 20) % 4, true,
-              round(${cardPrice.price} * 1.1, 2), ${SOURCE}
+              round(${price} * 1.1, 2), ${SOURCE}
             FROM ${shop}
             CROSS JOIN ${cardPrinting}
-            LEFT JOIN ${cardPrice} ON ${cardPrice.scryfallId} = ${cardPrinting.scryfallId}
-              AND ${cardPrice.provider} = 'tcgplayer' AND ${cardPrice.finish} = ${finish}
             WHERE ${shop.listed} AND ${cardPrinting.missingSince} IS NULL
               AND ${finish} IN (${finishList})
               AND ${pick} % 20 = 0

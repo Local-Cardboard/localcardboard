@@ -198,3 +198,21 @@ export function printingMarketPrice(scryfallId: SQLWrapper): SQL {
   const prices = sql.join(inOrder, sql`, `);
   return sql`COALESCE(${prices})`;
 }
+
+// Every printing's one market price, from these finishes in this order, the first it
+// has, as a subquery with columns scryfall_id and price; a printing with none in them
+// has no row. cheapest:usd reads it with the nonfoil price, else the foil.
+export function marketPricesByFinish(finishes: readonly Finish[]): SQL {
+  const finishList = sql.join(
+    finishes.map((finish) => sql`${finish}`),
+    sql`, `,
+  );
+  const inOrder = finishes.map((finish) => sql`min(price) FILTER (WHERE finish = ${finish})`);
+  const prices = sql.join(inOrder, sql`, `);
+  return sql`(
+    SELECT scryfall_id, COALESCE(${prices}) AS price
+    FROM card_price
+    WHERE provider = ${PROVIDER} AND finish IN (${finishList})
+    GROUP BY scryfall_id
+  )`;
+}

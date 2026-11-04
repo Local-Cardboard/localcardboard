@@ -136,6 +136,18 @@ export const relatedLines: string[] = jsonLines("test/fixtures/search/related.js
 // reversible printing (tdm 381), whose faces' layout is adventure.
 export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jsonl");
 
+// A made-up reversible card whose sides are different cards, so its printing has no
+// oracle ID (decision 47): Mechtitan's reversible printing (sld 1969, in layoutLines)
+// with its back given another card's oracle ID. No real printing is one (Nov 4, 2026).
+export const TWO_CARD_REVERSIBLE_ID = syntheticId(189);
+const MECHTITAN = "Mechtitan // Mechtitan";
+export function twoCardReversibleLine(): string {
+  const mechtitan = layoutLines.find((line) => fixturePrinting(line).name === MECHTITAN)!;
+  const [front, back] = (JSON.parse(mechtitan) as { card_faces: object[] }).card_faces;
+  const otherCard = { ...back, oracle_id: "22222222-2222-4222-8222-222222222222" };
+  return editedLine(mechtitan, 189, { card_faces: [front, otherCard] });
+}
+
 // 23 more real printings for the is: words that follow the type line (#87), taken from
 // the local full-card database as our import stored it (Oct 30 and 31, 2026): two-faced cards
 // with a land on one face (Valakut Awakening // Valakut Stoneforge, an instant in

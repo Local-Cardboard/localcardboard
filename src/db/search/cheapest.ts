@@ -1,8 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
+import { marketPricesByFinish } from "@/db/prices";
 import { cardPrinting, type Finish } from "@/db/schema";
-import { PROVIDER } from "@/lib/mtgjson/csv";
-import { card, searchable } from "./card-printings";
-import { inList } from "./compare";
+import { cardKey, isShown } from "@/db/shown-printings";
 import { setTypeIs } from "./set-lookup";
 import type { WordGroup } from "./word-group";
 
@@ -20,13 +19,9 @@ export const cheapestWords: WordGroup = {
 // cmm 782, etched only, $2.41; Nov 2, 2026).
 const CHEAPEST_PRICE_ORDER: readonly Finish[] = ["nonfoil", "foil"];
 
-// The finishes cheapest:usd reads, and the printing's market price in each, in that
-// order, for COALESCE to take the first.
-const finishesRead = inList([...CHEAPEST_PRICE_ORDER]);
-const marketPriceByFinish = CHEAPEST_PRICE_ORDER.map(
-  (finish) => sql`min(price) FILTER (WHERE finish = ${finish})`,
-);
-const marketPricesInOrder = sql.join(marketPriceByFinish, sql`, `);
+// Each printing's market price as cheapest:usd reads it, from the price module, the one
+// reader of market prices.
+const priced = marketPricesByFinish(CHEAPEST_PRICE_ORDER);
 
 // A card's lowest market price leaves out its printings in memorabilia sets
 // (gold-bordered World Championship decks, Collectors' Edition, 30th Anniversary), as
@@ -40,19 +35,14 @@ const notMemorabilia = sql`NOT ${setTypeIs("memorabilia")}`;
 
 // Every card's cheapest printings, worked out once for the search: every printing at
 // the card's lowest market price, so a tie finds each (Scryfall: `t:goblin cheapest:usd` 545
-// cards, 561 printings). From searchable printings, as a card's history is read
-// (card-printings.ts). `IS TRUE`, as cardsWhose, so Postgres hashes the list.
+// cards, 561 printings). From shown printings (shown-printings.ts), as a card's history
+// is read (card-printings.ts). `IS TRUE`, as cardsWhose, so Postgres hashes the list.
 const cheapestPrinting: SQL = sql`(${cardPrinting.scryfallId} IN (
   SELECT scryfall_id FROM (
     SELECT ${cardPrinting.scryfallId} AS scryfall_id, priced.price,
-      min(priced.price) FILTER (WHERE ${notMemorabilia}) OVER (PARTITION BY ${card}) AS lowest
+      min(priced.price) FILTER (WHERE ${notMemorabilia}) OVER (PARTITION BY ${cardKey}) AS lowest
     FROM ${cardPrinting}
-    JOIN (
-      SELECT scryfall_id, COALESCE(${marketPricesInOrder}) AS price
-      FROM card_price
-      WHERE provider = ${PROVIDER} AND finish IN (${finishesRead})
-      GROUP BY scryfall_id
-    ) AS priced ON priced.scryfall_id = ${cardPrinting.scryfallId}
-    WHERE ${searchable}
+    JOIN ${priced} AS priced ON priced.scryfall_id = ${cardPrinting.scryfallId}
+    WHERE ${isShown}
   ) AS each_printing
   WHERE price = lowest)) IS TRUE`;
