@@ -38,9 +38,7 @@ function nameCondition(term: Term): SQL {
 // top: not negated, not in an "or", and not in brackets, for which Scryfall offers none
 // (`(lightening bolt) -t:creature`, `t:instant (lightening bolt)`; Nov 3, 2026).
 function typedNameWords(search: Part): Term[] {
-  const parts =
-    search.type === "group" && search.join === "and" && !search.negated ? search.parts : [search];
-  return parts.filter(
+  return topParts(search).filter(
     // Typed with no word before it, as `name:` is.
     (part): part is Term =>
       part.type === "term" &&
@@ -50,6 +48,13 @@ function typedNameWords(search: Part): Term[] {
       part.form !== "regex" &&
       !part.negated,
   );
+}
+
+// The parts of the "and" at the search's top, or the search itself.
+function topParts(search: Part): Part[] {
+  return search.type === "group" && search.join === "and" && !search.negated
+    ? search.parts
+    : [search];
 }
 
 // A suggestion is at least this similar to the name words, by pg_trgm's similarity of
@@ -91,7 +96,9 @@ export async function suggestCorrection(
   const words = typedNameWords(search);
   if (words.length === 0) return undefined;
   const name = await suggestedName(db, words, shown);
-  return name === undefined ? undefined : { name, search: correctedSearch(text, words, name) };
+  if (name === undefined) return undefined;
+  const rest = topParts(search).filter((part) => !words.includes(part as Term));
+  return { name, search: correctedSearch(text, rest, name) };
 }
 
 async function suggestedName(db: Db, words: Term[], shown: SQL): Promise<string | undefined> {
@@ -132,19 +139,12 @@ async function suggestedName(db: Db, words: Term[], shown: SQL): Promise<string 
 // The search with its typed name words replaced by `name`, as Scryfall's link writes it
 // (research note §2, "Did you mean"; measured Nov 3, 2026): the name first, then the
 // rest of the search in its order, so `t:instant -t:creature lightening c:r bolt` gives
-// `lightning bolt t:instant -t:creature c:r`. Everything else stays as typed.
-function correctedSearch(text: string, words: Term[], name: string): string {
-  const spans = words.map((word) => word.span).sort((a, b) => b.start - a.start);
-  let rest = text;
-  // From the end, so each span still points at its own stretch. A word goes with the
-  // spaces before it, or after it when it starts the text.
-  for (const { start, end } of spans) {
-    const before = /\s*$/.exec(rest.slice(0, start))![0].length;
-    const after = start === 0 ? /^\s*/.exec(rest.slice(end))![0].length : 0;
-    rest = rest.slice(0, start - before) + rest.slice(end + after);
-  }
-  rest = rest.trim();
-  return rest === "" ? spelledForLink(name) : `${spelledForLink(name)} ${rest}`;
+// `lightning bolt t:instant -t:creature c:r`. Each other part of the search's top "and"
+// stays as typed, joined by a space: an `and` typed between them goes, as in Scryfall's
+// link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`; Nov 4).
+function correctedSearch(text: string, rest: Part[], name: string): string {
+  const kept = rest.map(({ span }) => text.slice(span.start, span.end));
+  return [spelledForLink(name), ...kept].join(" ");
 }
 
 // `name` as Scryfall's link spells it (measured Nov 3, 2026): in small letters, as plain

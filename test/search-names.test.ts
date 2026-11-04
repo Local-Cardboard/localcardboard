@@ -250,6 +250,18 @@ describe("did you mean", () => {
       );
     });
 
+    // Greptile on #173 (Apex): `lightening and bolt` gave `lightning bolt and`.
+    it("leaves out an and typed between the words, as Scryfall's link does", async () => {
+      expect((await corrected("lightening and bolt"))?.search).toBe("lightning bolt");
+      expect((await corrected("t:instant and lightening and bolt"))?.search).toBe(
+        "lightning bolt t:instant",
+      );
+    });
+
+    it("leaves out a term search ignores, as Scryfall's link does", async () => {
+      expect((await corrected("lightening bolt kw:fly"))?.search).toBe("lightning bolt");
+    });
+
     it("offers none for name words in brackets, as Scryfall offers none", async () => {
       expect(await corrected("(lightening bolt) -t:creature")).toBeUndefined();
       expect(await corrected("t:instant (lightening bolt)")).toBeUndefined();

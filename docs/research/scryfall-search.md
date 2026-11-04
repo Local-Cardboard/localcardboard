@@ -193,7 +193,7 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 | `Lightening Bolt t:instant` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant` |
 | `"lightening bolt"` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt">lightning bolt</a>` | Lightning Bolt, `lightning bolt` |
 
-Measured again Nov 4, 2026, 00:10 Chicago time, the same way (seven requests, at least 1.5 seconds apart; pages kept in the session's scratch folder, not the repo). The searches not measured on Nov 3:
+Measured again Nov 4, 2026, from 00:10 Chicago time, the same way (ten requests, at least 1.5 seconds apart; pages kept in the session's scratch folder, not the repo). The searches not measured on Nov 3:
 
 | Search | Scryfall's page | Ours (`npm run search`, full card database) |
 |---|---|---|
@@ -204,9 +204,13 @@ Measured again Nov 4, 2026, 00:10 Chicago time, the same way (seven requests, at
 | `henzie toolbx torre` | `Did you mean: <a href="/search?as=grid&order=name&q=henzie+toolbox+torre">henzie toolbox torre</a>` | Henzie "Toolbox" Torre, `henzie toolbox torre` |
 | `(lightening bolt) -t:creature` | no "Did you mean" | none |
 | `t:instant (lightening bolt)` | no "Did you mean" | none |
+| `lightening and bolt` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt">lightning bolt</a>` | Lightning Bolt, `lightning bolt` |
+| `t:instant and lightening and bolt` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant` |
+| `lightening bolt kw:fly` | `Invalid expression “kw:fly” was ignored. Unknown keyword “fly”` and `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt">lightning bolt</a>` | Lightning Bolt, `lightning bolt`, ignoring `kw:fly` |
 
 - The link runs the search with the typed name words replaced and the rest kept: `t:instant` stays.
 - The name comes first, then the rest of the search in its order: `t:instant lightening bolt` and `lightening t:instant bolt` both give `lightning bolt t:instant`.
+- The other terms are written as typed, one space apart: an `and` typed between them is left out, and so is a term the search ignored (`kw:fly`).
 - Name words in brackets get no suggestion at all, as `(lightening bolt) -t:creature` and `t:instant (lightening bolt)` show.
 - A two-faced card's suggestion is the face's name alone (Insectile Aberration, the back of Delver of Secrets).
 - The name is written in small letters, in the link and its text, whatever capitals were typed.
