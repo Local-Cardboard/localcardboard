@@ -1,4 +1,6 @@
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Area } from "@/db/geography";
 import { loadShops } from "@/db/shops";
@@ -9,7 +11,13 @@ import {
   stockSummary,
   writeShopStock,
 } from "@/db/stock";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  hasRealPostgres,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+} from "./db";
 import {
   loadPrintings,
   markMissing,
@@ -139,6 +147,38 @@ describe("a shop's stock from one source", () => {
     await write([shock({ quantity: 5 })]);
     expect((await stored()).map((line) => [line.source, line.quantity])).toEqual([["test", 5]]);
   });
+
+  // Two connections, so real Postgres only (Greptile on PR #188): without the shop's row
+  // locked, the later write deletes nothing it can't yet see and both batches stay.
+  it.runIf(hasRealPostgres)(
+    "waits for an overlapping write of the same shop and source, so the later one is the whole stock",
+    async () => {
+      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      try {
+        let later: Promise<number> | undefined;
+        await database.db.transaction(async (tx) => {
+          await writeShopStock(tx, {
+            shop: "test-downtown",
+            source: "test",
+            arrivedAt: arrived,
+            lines: [shock(), firebolt()],
+          });
+          later = writeShopStock(drizzle({ client: other }), {
+            shop: "test-downtown",
+            source: "test",
+            arrivedAt: arrived,
+            lines: [shock({ finish: "foil" })],
+          });
+          // Time for the later write to run as far as it can while the first is open.
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        });
+        await later;
+      } finally {
+        await other.end();
+      }
+      expect(await summary()).toEqual(["test-downtown Shock foil test"]);
+    },
+  );
 });
 
 describe("last updated (decision 80)", () => {

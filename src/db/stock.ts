@@ -71,9 +71,11 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
     };
   });
   return db.transaction(async (tx) => {
+    // The shop's row stays locked until this write commits, so an overlapping write of
+    // the same shop's stock waits, then replaces it whole: the batches never mix.
     const [found] = await rows<{ id: number }>(
       tx,
-      sql`SELECT ${shop.id} AS id FROM ${shop} WHERE ${shop.slug} = ${stock.shop}`,
+      sql`SELECT ${shop.id} AS id FROM ${shop} WHERE ${shop.slug} = ${stock.shop} FOR UPDATE`,
     );
     if (!found) throw new Error(`no shop with the slug ${stock.shop}`);
     await tx.execute(
