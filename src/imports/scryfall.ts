@@ -4,11 +4,20 @@
 // and each one's set and variation flag for prints, sets and is:unique to count.
 // Every run, an unchanged card file's included, also replaces the types t: knows with
 // Scryfall's type catalogs.
-//   npm run import:scryfall                    normal run; skips a card file no newer than the last
+//   npm run import:scryfall                    one import run: all or nothing, logged in
+//                                              import_run with its counts and peak memory;
+//                                              a failed run logs what it read so far. A
+//                                              card file no newer than the newest loaded
+//                                              is left undownloaded, its printings alone,
+//                                              while sets, symbols and types are still
+//                                              refreshed and the run is logged as
+//                                              unchanged. Prints what it did and its peak
+//                                              memory
 //   npm run import:scryfall -- --force         load the card file anyway
 //   npm run import:scryfall -- --allow-missing let one run past the safety brake,
 //                                              after a person has checked the removals are real
 //   npm run import:scryfall -- --check         every step except the database
+import { peakMemoryMb } from "@/db/import-run";
 import type { TableCounts } from "@/db/scryfall";
 import { describeOdd } from "@/lib/odd-records";
 import { createScryfallClient } from "@/lib/scryfall/client";
@@ -38,6 +47,7 @@ await runImportCommand("import:scryfall", {
   },
   run: async (db, flags) => {
     const result = await importScryfall({ db, client, ...flags });
+    if (result.status === "failed") throw new Error(result.error);
     const { counts } = result;
     console.log(`import:scryfall: ${result.status}, ${result.fileUri}`);
     console.log(
@@ -62,6 +72,7 @@ await runImportCommand("import:scryfall", {
         `  warning: --allow-missing let ${override.missing} of ${override.present} rows in ${override.table} be marked missing`,
       );
     }
+    console.log(`  peak memory ${peakMemoryMb()} MB`);
   },
 });
 

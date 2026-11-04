@@ -109,15 +109,21 @@ export type ReadingCounts = ReturnType<PrintingTally["summary"]>;
 
 // Streams a .jsonl.gz file one printing at a time, so memory stays flat however
 // big the file is. Throws once there are too many odd records.
-export async function* readPrintings(
-  path: string,
-  tally: PrintingTally,
-): AsyncGenerator<StagedPrinting> {
-  const file = fileName(path);
+export function readPrintings(path: string, tally: PrintingTally): AsyncGenerator<StagedPrinting> {
   const lines = createInterface({
     input: createReadStream(path).pipe(createGunzip()),
     crlfDelay: Infinity,
   });
+  return tallyPrintings(lines, fileName(path), tally);
+}
+
+// Each line of the card file `file` through the shape check and the tally, yielding the
+// printings kept.
+export async function* tallyPrintings(
+  lines: AsyncIterable<string> | Iterable<string>,
+  file: string,
+  tally: PrintingTally,
+): AsyncGenerator<StagedPrinting> {
   for await (const line of lines) {
     if (line.trim() === "") continue;
     tally.lines += 1;

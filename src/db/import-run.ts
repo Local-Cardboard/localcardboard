@@ -79,15 +79,6 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Logs a run that failed with `error`, before its caller throws it on (decision 34).
-export async function logFailedRun(
-  db: Db,
-  run: Omit<RunRecord, "status" | "error">,
-  error: unknown,
-): Promise<void> {
-  await logRun(db, { ...run, status: "failed", error: errorMessage(error) });
-}
-
 // The file a source found to load. `updatedAt` is its date; a source with no file
 // date (the shop file) leaves it out.
 export interface SourceFile {
@@ -96,7 +87,11 @@ export interface SourceFile {
 }
 
 // One source of an import, as the import run drives it.
-export interface ImportSource<File extends SourceFile, Counts extends Record<string, unknown>> {
+export interface ImportSource<
+  File extends SourceFile,
+  Counts extends Record<string, unknown>,
+  UnchangedCounts extends object = object,
+> {
   // The run log's name for it, e.g. "scryfall-function-tags".
   name: string;
   // The staging tables its reading fills.
@@ -107,6 +102,10 @@ export interface ImportSource<File extends SourceFile, Counts extends Record<str
   read(db: ImportDb, file: File): Promise<void>;
   // Saves the staged snapshot in the run's transaction, returning its counts.
   save(tx: Db, file: File, flags: { allowMissing: boolean }): Promise<Counts>;
+  // Saves what the source refreshes even when its file is unchanged and left unread
+  // (Scryfall's sets, card symbols and types), in the run's transaction with the
+  // unchanged row. A source without it changes nothing then.
+  saveUnchanged?(tx: Db, file: File, flags: { allowMissing: boolean }): Promise<UnchangedCounts>;
   // What was read so far, for a failed run's row.
   readSoFar(): Record<string, unknown>;
 }
@@ -115,9 +114,12 @@ export interface ImportSource<File extends SourceFile, Counts extends Record<str
 type Logged<Counts> = Counts & { peakMemoryMb: number };
 
 // How a run ended. A failed one carries its message and what its row logged.
-export type RunOutcome<Counts extends Record<string, unknown>> =
+export type RunOutcome<
+  Counts extends Record<string, unknown>,
+  UnchangedCounts extends object = object,
+> =
   | { status: "succeeded"; fileUri?: string; counts: Logged<Counts> }
-  | { status: "unchanged"; fileUri?: string; counts: Logged<object> }
+  | { status: "unchanged"; fileUri?: string; counts: Logged<UnchangedCounts> }
   | { status: "failed"; fileUri?: string; error: string; counts: Logged<Record<string, unknown>> };
 
 // The process's peak memory so far. maxRSS is in kilobytes.
@@ -130,16 +132,21 @@ function withPeakMemory<Counts extends object>(counts: Counts): Logged<Counts> {
 }
 
 // Runs one source from start to finish. A file no newer than the newest loaded for
-// the source is skipped, before it is read, and logged as unchanged, unless `force`.
+// the source is left unread and logged as unchanged, unless `force`; a source that
+// refreshes something even then saves it in one transaction with the unchanged row.
 // Otherwise the source reads its file into staging, then saves its snapshot in one
 // transaction with the success row (decision 35): all of it or nothing. A failed run
 // logs what was read so far and what a brake would have removed (decision 34). Every
 // row records peak memory. Returns one outcome; a failure is returned, not thrown.
-export async function runImport<File extends SourceFile, Counts extends Record<string, unknown>>(
+export async function runImport<
+  File extends SourceFile,
+  Counts extends Record<string, unknown>,
+  UnchangedCounts extends object = object,
+>(
   db: ImportDb,
-  source: ImportSource<File, Counts>,
+  source: ImportSource<File, Counts, UnchangedCounts>,
   flags: { force?: boolean; allowMissing?: boolean } = {},
-): Promise<RunOutcome<Counts>> {
+): Promise<RunOutcome<Counts, UnchangedCounts>> {
   const startedAt = new Date();
   let file: File | undefined;
   const run = () => ({
@@ -148,6 +155,17 @@ export async function runImport<File extends SourceFile, Counts extends Record<s
     fileUri: file?.uri,
     fileUpdatedAt: file?.updatedAt,
   });
+  const saveFlags = { allowMissing: flags.allowMissing ?? false };
+  // Saves in one transaction with the run's row.
+  const saveWithRow = <Saved extends object>(
+    status: "succeeded" | "unchanged",
+    save: (tx: Db) => Promise<Saved>,
+  ): Promise<Logged<Saved>> =>
+    db.transaction(async (tx) => {
+      const counts = withPeakMemory(await save(tx));
+      await logRun(tx, { ...run(), status, counts });
+      return counts;
+    });
 
   try {
     const found = await source.find();
@@ -156,19 +174,17 @@ export async function runImport<File extends SourceFile, Counts extends Record<s
     const { updatedAt } = found;
     const newest = updatedAt && !flags.force && (await newestLoadedFileDate(db, source.name));
     if (updatedAt && newest && updatedAt.getTime() <= newest.getTime()) {
-      const counts = withPeakMemory({});
-      await logRun(db, { ...run(), status: "unchanged", counts });
+      const { saveUnchanged } = source;
+      if (saveUnchanged) await createStaging(db, source.staging);
+      const counts = await saveWithRow("unchanged", async (tx) =>
+        saveUnchanged ? saveUnchanged(tx, found, saveFlags) : ({} as UnchangedCounts),
+      );
       return { status: "unchanged", fileUri: found.uri, counts };
     }
 
     await createStaging(db, source.staging);
     await source.read(db, found);
-    const counts = await db.transaction(async (tx) => {
-      const saved = await source.save(tx, found, { allowMissing: flags.allowMissing ?? false });
-      const counts = withPeakMemory(saved);
-      await logRun(tx, { ...run(), status: "succeeded", counts });
-      return counts;
-    });
+    const counts = await saveWithRow("succeeded", (tx) => source.save(tx, found, saveFlags));
     return { status: "succeeded", fileUri: found.uri, counts };
   } catch (error) {
     const counts = withPeakMemory({

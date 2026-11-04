@@ -155,6 +155,43 @@ describe("runImport", () => {
     });
   });
 
+  it("saves what a source refreshes from an unchanged file, without reading it, in one transaction with the unchanged row", async () => {
+    await runImport(database.db, standIn(file()).source);
+    const refreshing = (failSaving?: Error) => {
+      const { source, calls } = standIn(file({ lines: ["d"] }));
+      const refresh: typeof source = {
+        ...source,
+        saveUnchanged: async (tx) => {
+          await tx.execute(sql`INSERT INTO stand_in_saved VALUES ('refreshed')`);
+          if (failSaving) throw failSaving;
+          return { refreshed: 1 };
+        },
+      };
+      return { source: refresh, calls };
+    };
+
+    const unchanged = refreshing();
+    expect(await runImport(database.db, unchanged.source)).toEqual({
+      status: "unchanged",
+      fileUri: "https://example.com/stand-in-20261028.txt",
+      counts: { refreshed: 1, peakMemoryMb: peakMemory },
+    });
+    expect(unchanged.calls.read).toBe(0);
+    expect(await saved()).toEqual(["a", "b", "c", "refreshed"]);
+
+    const failing = refreshing(new Error("the refresh broke"));
+    expect(await runImport(database.db, failing.source)).toMatchObject({
+      status: "failed",
+      error: "the refresh broke",
+    });
+    expect(await saved()).toEqual(["a", "b", "c", "refreshed"]);
+    expect(await runs()).toMatchObject([
+      { status: "succeeded" },
+      { status: "unchanged", counts: { refreshed: 1, peakMemoryMb: peakMemory } },
+      { status: "failed", error: "the refresh broke" },
+    ]);
+  });
+
   it("loads a newer file", async () => {
     await runImport(database.db, standIn(file()).source);
     const newer = standIn(file({ updatedAt: new Date("2026-10-29T21:00:39Z"), lines: ["d"] }));
