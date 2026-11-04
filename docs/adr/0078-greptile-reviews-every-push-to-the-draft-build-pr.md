@@ -16,7 +16,7 @@ Greptile, an outside code reviewer, reviews our PRs on its startup program's 500
 - Rejected: Auto, which picks the level from the PR's size. A build PR grows to thousands of lines, so it would pick Apex almost every time.
 - Rejected: waiting for each review before the next ticket. At 3 to 5 minutes or more each, it adds hours to a night's build. Handling everything only at the end loses the point of reviewing each push.
 - Rejected: running CI on drafts. It costs Actions minutes against decision 21's $0 budget; builders already run the tests on the development machine before each merge.
-- Rejected: auto-approve and letting Greptile rewrite the PR description. `main` needs one approval and doesn't say whose, and the description holds "Your decision, Ronny".
+- Rejected: auto-approve and letting Greptile rewrite the PR description. Ronny merges each PR himself (decision 8), and the description holds "Your decision, Ronny".
 
 **Changes:**
 

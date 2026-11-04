@@ -23,7 +23,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 
 ## Workflow
 
-- One milestone per branch, through a PR that Ronny reviews, approves and merges.
+- One milestone per branch, through a PR that Ronny merges.
 - Size each ticket to one behaviour, about 300 changed lines with tests. Base the estimate on a similar past commit's size (`git log --shortstat`), not a guess.
 - Work on the branch the shared folder is on; switch it only when Ronny names the branch. Put side branches in a git worktree.
 - `/implement-spec`: the milestone's branch is the integration branch. Its one PR opens as a draft, labelled `build`, at the milestone's first push, and Greptile reviews every push; handle its comments, on side PRs too, per `docs/agents/greptile.md`. Point each builder at `docs/agents/builder-brief.md`, and add only what's particular to its ticket. Overnight runs, one session per group of at most five sub-tickets: `docs/agents/implement-spec-run.md`.
