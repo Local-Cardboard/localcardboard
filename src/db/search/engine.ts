@@ -4,7 +4,7 @@ import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { lookUpShops, shopsOutside, type FoundShop } from "@/db/shops";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
-import { readDisplayOptions } from "@/lib/search/display-options";
+import { readDisplayOptions, withoutDisplayOptions } from "@/lib/search/display-options";
 import { postgresPattern } from "@/lib/search/patterns";
 import {
   readSearch,
@@ -173,7 +173,9 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!unchecked.ok) {
     return { ok: false, refusal: "too-long", message: unchecked.message, warnings: [] };
   }
-  const reading = withLastOptions(await withTermsChecked(db, unchecked, context));
+  // The display options in effect (display-options.ts).
+  const options = readDisplayOptions(text);
+  const reading = withReplaced(await withTermsChecked(db, unchecked, context), options.replaced);
   const warnings = warningsFor(reading, await shopWarnings(db, reading, area));
   const refuse = (refusal: Refusal, message: string): SearchResult => ({
     ok: false,
@@ -182,23 +184,17 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     warnings,
   });
 
-  // A display option inside brackets refuses the whole search, as on Scryfall
-  // (display-options.ts).
-  const options = readDisplayOptions(text);
+  // A display option inside brackets refuses the whole search, as on Scryfall.
   const [bracketedOption] = options.bracketed;
   if (bracketedOption) {
     const { typed } = bracketedOption;
     const named = SHORTHANDS.has(typed) ? typed : `${typed.toLowerCase()}:`;
     return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
   }
-  const order = resultOrder(optionValue(reading, "order"), optionValue(reading, "direction"));
+  const order = resultOrder(options.order, options.direction);
   // Without prefer:, as the order says (order:usd's cheapest printing, #145).
-  const preference = optionValue(reading, "prefer") ?? order.pick;
-  const unique = optionValue(reading, "unique") ?? "cards";
-  // Scryfall shows extras with unique:art too (Nov 2, 2026, #139), even one a later
-  // unique: replaces (Ronny, Nov 2: t:pest unique:art unique:prints gives 23 there).
-  const includeExtras = options.extrasShown || hasUniqueArt(reading);
-  const filter = withoutIgnored(withoutOptions(reading.root));
+  const preference = options.prefer ?? order.pick;
+  const filter = withoutIgnored(withoutDisplayOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(
       "all-ignored",
@@ -209,14 +205,14 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
   if (!filter) return refuse("empty", "Type something to search for.");
 
   try {
-    const extras = includeExtras ? sql`true` : extrasCondition(filter);
+    const extras = options.extrasShown ? sql`true` : extrasCondition(filter);
     const fitting = {
       printing: sql`${condition(filter, "printing", context)} AND ${extras}`,
       pair: hasCopyWord(filter)
         ? sql`${condition(filter, "pair", context)} AND ${extras}`
         : undefined,
       area,
-      result: resultKey(unique),
+      result: resultKey(options.unique),
     };
     const found = await findCards(db, {
       fitting,
@@ -285,20 +281,18 @@ async function withTermsChecked(
   return withTreatments(reading, problems);
 }
 
-// Scryfall counts the last prefer:, unique:, order: and direction:, and ignores the ones
-// before them, with no warning (Nov 2, 2026): here the ones before are ignored with one
-// (#136, #138, #140).
-const LAST_ONE_COUNTS = ["prefer", "unique", "order", "direction"];
-
-function withLastOptions(reading: SearchReading): SearchReading {
-  const replaced = new Map<Term, IgnoredTreatment>();
-  for (const word of LAST_ONE_COUNTS) {
-    const terms = reading.terms.filter((term) => isSearchedOption(term, word));
-    for (const term of terms.slice(0, -1)) {
-      replaced.set(term, { kind: "replaced", reason: `a later ${word}: replaces it` });
-    }
+// The reading with the display option terms a later one replaces ignored with a
+// warning (display-options.ts), where Scryfall ignores them with none (Nov 2, 2026).
+// Those terms come from the module's own reading of the same text, so each is found
+// here by where it starts.
+function withReplaced(reading: SearchReading, replaced: Term[]): SearchReading {
+  const starts = new Set(replaced.map((term) => term.span.start));
+  const treatments = new Map<Term, IgnoredTreatment>();
+  for (const term of reading.terms) {
+    if (!starts.has(term.span.start)) continue;
+    treatments.set(term, { kind: "replaced", reason: `a later ${term.word}: replaces it` });
   }
-  return withTreatments(reading, replaced);
+  return withTreatments(reading, treatments);
 }
 
 // How a term search leaves out is treated.
@@ -394,44 +388,6 @@ function warningsFor(reading: SearchReading, kept: PlacedWarning[]): SearchWarni
   }
   return found.sort((a, b) => a.start - b.start).map(({ warning }) => warning);
 }
-
-// The search's prefer:, unique:, order: or direction: value (canonical), from its one
-// searched term of that word, wherever it sits and with a minus sign or without, as on
-// Scryfall (#136, #138, #140).
-// Undefined without one; withLastOptions has left at most one.
-function optionValue(reading: SearchReading, word: string): string | undefined {
-  const term = reading.terms.find((found) => isSearchedOption(found, word));
-  return term && canonicalValue(word, term.value);
-}
-
-// Whether the search holds a unique:art, the one that counts or one a later unique:
-// replaces.
-function hasUniqueArt(reading: SearchReading): boolean {
-  return reading.terms.some(
-    (term) =>
-      term.word === "unique" &&
-      (term.treatment.kind === "searched" || term.treatment.kind === "replaced") &&
-      canonicalValue("unique", term.value) === "art",
-  );
-}
-
-function isSearchedOption(term: Term, word: string): boolean {
-  return term.word === word && term.treatment.kind === "searched";
-}
-
-// The part without its include:, prefer:, unique:, order: and direction: terms, which
-// match no printing themselves; null when nothing is left. Any of them alone is refused
-// as include: alone is: Scryfall answers each with "All of your terms were ignored."
-// (Nov 2, 2026).
-function withoutOptions(part: Part | null): Part | null {
-  if (!part) return null;
-  if (part.type === "term") return SHOWING_OPTIONS.includes(part.word) ? null : part;
-  const parts = part.parts.map(withoutOptions).filter((kept) => kept !== null);
-  return parts.length > 0 ? { ...part, parts } : null;
-}
-
-// The built options, which change what search shows, not which printings match.
-const SHOWING_OPTIONS = ["include", "prefer", "unique", "order", "direction"];
 
 // The part without its ignored terms; null when nothing is left. An ignored term
 // drops out of an "or" as well as an "and", as on Scryfall.

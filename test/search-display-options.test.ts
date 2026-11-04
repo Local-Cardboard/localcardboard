@@ -9,6 +9,17 @@ import { searchLines } from "./search-fixtures";
 
 searchData({ printings: searchLines, control: "Lightning Bolt" });
 
+describe("display options alone", () => {
+  it("leave nothing to search, and the search is refused, as include: alone is", async () => {
+    // Scryfall: "All of your terms were ignored." (Nov 2, 2026). What's left to search is
+    // the display options module's rule, tested in display-options.test.ts.
+    for (const text of ["-order:cmc dir:asc", "prefer:oldest include:unstocked", "++"]) {
+      const result = await search(database.db, { text });
+      expect(result, text).toMatchObject({ ok: false, refusal: "empty" });
+    }
+  });
+});
+
 describe("display options inside brackets", () => {
   it("refuse the whole search, naming the word as typed, as on Scryfall", async () => {
     // Scryfall answers each with no cards and "Display options may not be specified

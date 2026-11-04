@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Area } from "@/db/geography";
 import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { database, expectIgnored, find, printings, searchData } from "./search-data";
+import { database, expectIgnored, printings, searchData } from "./search-data";
 import {
   editedLine,
   loadPrintings,
@@ -238,35 +238,11 @@ describe("prefer:", () => {
     expect(await shownBolt("year>2015 prefer:best")).toEqual(["zza s1"]);
   });
 
-  it("counts the last prefer:, and ignores the ones before it with a warning", async () => {
-    // Scryfall counts the last one, with no warning (Nov 2, 2026).
-    const result = await find('!"Lightning Bolt" prefer:oldest t:instant prefer:newest');
-    const bolts = result.cards.filter((card) => card.name === "Lightning Bolt");
-    expect(bolts.map((card) => card.printing.setCode)).toEqual(["m11"]);
-    expect(result.warnings).toEqual([
-      { text: "prefer:oldest", kind: "replaced", reason: "a later prefer: replaces it" },
-    ]);
-    expect(await shownBolt("prefer:newest prefer:oldest")).toEqual(["lea 161"]);
-    // An ignored one counts for nothing: the one before it stays.
-    expect(await shownBolt("prefer:oldest prefer:foo")).toEqual(["lea 161"]);
-  });
-
-  it("counts wherever it sits, with a minus sign too, as on Scryfall", async () => {
-    expect(await shownBolt("-prefer:oldest")).toEqual(["lea 161"]);
-    expect(await shownBolt("prefer:oldest or t:goblin")).toEqual(["lea 161"]);
-  });
-
   it("takes only a colon", async () => {
     // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”") and finds nothing for
     // prefer>oldest, with no warning (Nov 2, 2026).
     await expectIgnored("prefer=oldest", 'prefer: takes only ":"');
     await expectIgnored("prefer>oldest", 'prefer: takes only ":"');
-  });
-
-  it("alone is refused, as include: alone is", async () => {
-    // Scryfall: "All of your terms were ignored." (Nov 2, 2026).
-    const result = await search(database.db, { text: "prefer:oldest include:unstocked" });
-    expect(result).toMatchObject({ ok: false, refusal: "empty" });
   });
 
   it("changes which printing is shown, never which cards are found or the counts", async () => {

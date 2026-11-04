@@ -457,7 +457,8 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     comparisons: [":"],
     values: {
       // By name, mana value and release date (#140): research note §2, "order: and
-      // direction:". Each built value's keys are in ORDERS (src/db/search/order.ts).
+      // direction:". Each built value's keys are in ORDERS (src/db/search/order.ts), its
+      // direction without direction: in DEFAULT_DIRECTIONS (display-options.ts).
       // Scryfall takes order:mv and order:manavalue as order:cmc (Nov 2, 2026).
       ...listed("name cmc/mv/manavalue released", { built: true }),
       // By power (pow), toughness (tou) and EDHREC rank (#141): research note §2,

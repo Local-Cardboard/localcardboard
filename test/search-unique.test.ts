@@ -179,37 +179,12 @@ describe("unique:", () => {
     }
   });
 
-  it("counts the last unique:, and ignores the ones before it with a warning", async () => {
-    // Scryfall counts the last one, with no warning (Nov 2, 2026), as with prefer:.
-    const result = await find('!"Lightning Bolt" unique:cards unique:prints');
-    expect(result.cards.filter((card) => card.name === "Lightning Bolt")).toHaveLength(2);
-    expect(result.warnings).toEqual([
-      { text: "unique:cards", kind: "replaced", reason: "a later unique: replaces it" },
-    ]);
-    expect(await shownBolts("unique:prints unique:cards")).toEqual(["m11 149"]);
-    // An ignored one counts for nothing: the one before it stays.
-    expect(await shownBolts("unique:prints unique:foo")).toEqual(["m11 149", "lea 161"]);
-  });
-
-  it("counts wherever it sits, with a minus sign too, as on Scryfall", async () => {
-    expect(await shownBolts("-unique:prints")).toEqual(["m11 149", "lea 161"]);
-    expect(await shownBolts("unique:prints or t:goblin")).toEqual(["m11 149", "lea 161"]);
-  });
-
   it("ignores a value it doesn't know, and takes only a colon", async () => {
     // Scryfall: "Unknown unique mode “foo” was ignored", "Unknown keyword “unique”" for
     // unique=prints, and nothing, with no warning, for unique>prints (Nov 2, 2026).
     await expectIgnored("unique:foo", 'unknown value "foo" for unique:');
     await expectIgnored("unique=prints", 'unique: takes only ":"');
     await expectIgnored("unique>prints", 'unique: takes only ":"');
-  });
-
-  it("alone is refused, as include: alone is", async () => {
-    // Scryfall: "All of your terms were ignored." (Nov 2, 2026).
-    for (const text of ["unique:prints include:unstocked", "++", "unique:cards"]) {
-      const result = await search(database.db, { text });
-      expect(result, text).toMatchObject({ ok: false, refusal: "empty" });
-    }
   });
 });
 

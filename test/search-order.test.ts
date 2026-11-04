@@ -372,28 +372,18 @@ describe("direction:", () => {
 
 describe("order: and direction: as search words", () => {
   it("count the last of each, and ignore the ones before it with a warning", async () => {
-    // Scryfall counts the last one, with no warning (Nov 2, 2026), as with prefer:.
-    const result = await find("t:instant order:name order:cmc");
+    // Scryfall counts the last one, with no warning (Nov 2, 2026). Which one counts is
+    // the display options module's rule, tested in display-options.test.ts.
+    const result = await find("t:instant sort:name order:cmc");
     expect(result.cards.map((card) => card.name)).toEqual(BY_MANA_VALUE);
     expect(result.warnings).toEqual([
-      { text: "order:name", kind: "replaced", reason: "a later order: replaces it" },
+      { text: "sort:name", kind: "replaced", reason: "a later order: replaces it" },
     ]);
-    expect(await names("t:instant order:cmc order:name")).toEqual(BY_NAME);
     const directions = await find("t:instant direction:asc direction:desc");
     expect(directions.cards.map((card) => card.name)).toEqual([...BY_NAME].reverse());
     expect(directions.warnings).toEqual([
       { text: "direction:asc", kind: "replaced", reason: "a later direction: replaces it" },
     ]);
-    // An ignored one counts for nothing: the one before it stays.
-    expect(await names("t:instant order:cmc order:foo")).toEqual(BY_MANA_VALUE);
-    expect(await names("t:instant direction:desc direction:foo")).toEqual([...BY_NAME].reverse());
-  });
-
-  it("count wherever they sit, with a minus sign or capitals, by sort: too", async () => {
-    for (const text of ["-order:cmc", "order:CMC", "sort:cmc", "order:cmc or t:goblin"]) {
-      expect(await names(`t:instant ${text}`), text).toEqual(BY_MANA_VALUE);
-    }
-    expect(await names("t:instant -direction:desc")).toEqual([...BY_NAME].reverse());
   });
 
   it("ignore a value they don't know, and take only a colon", async () => {
@@ -405,14 +395,6 @@ describe("order: and direction: as search words", () => {
     await expectIgnored("order=cmc", 'order: takes only ":"');
     await expectIgnored("order>cmc", 'order: takes only ":"');
     await expectIgnored("direction=desc", 'direction: takes only ":"');
-  });
-
-  it("alone are refused, as include: alone is", async () => {
-    // Scryfall: "All of your terms were ignored." (Nov 2, 2026).
-    for (const text of ["order:cmc", "direction:desc include:unstocked", "-order:cmc dir:asc"]) {
-      const result = await search(database.db, { text });
-      expect(result, text).toMatchObject({ ok: false, refusal: "empty" });
-    }
   });
 
   it("sort every result before the page is cut, so page 2 continues page 1", async () => {

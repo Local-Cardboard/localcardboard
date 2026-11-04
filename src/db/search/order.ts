@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
 import { bitsOf } from "@/lib/search/colours";
+import type { Direction } from "@/lib/search/display-options";
 import { COLLECTOR_NUMBER_ORDER } from "./collector-numbers";
 import { frontStat } from "./front-stats";
 import { rarityPlace } from "./rarities";
@@ -15,14 +16,10 @@ import { frontTypeLine, LAND } from "./type-line";
 // resultOrder. With unique:prints each printing sorts by its own values; otherwise by
 // the values of the printing shown for the card.
 
-export type Direction = "asc" | "desc";
-
 interface Order {
   // What results sort by, first to last, over the columns of the engine's `kept` part:
   // `matching`'s (copies.ts), orderColumns' among them, and the order's lookup's.
   keys: SQL[];
-  // The direction without direction:, Scryfall's `auto`.
-  auto: Direction;
   // Where a result without a value goes (#141): `last` in either direction, unless the
   // order says otherwise.
   missing?: Missing;
@@ -134,56 +131,55 @@ const LOWEST_SHOP_PRICE: Lookup = {
   join: joinLowestShopPrice(sql`results.result`),
 };
 
-// Each built order: value (words.ts).
+// Each built order: value (words.ts); its direction without direction: is the display
+// options module's (src/lib/search/display-options.ts).
 const ORDERS: Record<string, Order> = {
-  name: { keys: NAME, auto: "asc" },
-  cmc: { keys: [sql`mana_value`], auto: "asc" },
+  name: { keys: NAME },
+  cmc: { keys: [sql`mana_value`] },
   // Printings released the same day go by set code, then collector number as order:set
   // reads it (plst J22-493 as 22493, after TDC-217; #164), in the direction, as
   // Scryfall's are reversed with it. Scryfall's order of sets there has no rule we could
   // find (soc 3 before sos 159, but stx 322 before pstx 148s).
   released: {
     keys: [sql`released_at`, sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER],
-    auto: "desc",
   },
   // A card with no power or toughness counts as below every one, and one with no EDHREC
   // rank as above every rank, as on Scryfall (#141).
-  power: { keys: [sql`power`], auto: "asc", missing: "lowest" },
-  toughness: { keys: [sql`toughness`], auto: "asc", missing: "lowest" },
-  edhrec: { keys: [sql`edhrec_rank`], auto: "asc", missing: "highest" },
+  power: { keys: [sql`power`], missing: "lowest" },
+  toughness: { keys: [sql`toughness`], missing: "lowest" },
+  edhrec: { keys: [sql`edhrec_rank`], missing: "highest" },
   // Highest rarity first, in Scryfall's order of rarities (rarities.ts): bonus, mythic,
   // special, rare, uncommon, common (#142).
-  rarity: { keys: [sql`rarity_place`], auto: "desc" },
+  rarity: { keys: [sql`rarity_place`] },
   // By set code, A to Z, not by release date or name; a set's printings by their
   // collector number (collector-numbers.ts: every digit as one number, plst E01-54 as 154
   // before CLB-187 and PF19-1; then por 118† before 118s, sld 1638 before 1638★), all in
   // the direction, as Scryfall's are reversed with it (#142, #164).
-  set: { keys: [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER], auto: "asc" },
+  set: { keys: [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER] },
   // By the printing's artist, every face's, as Scryfall names them in one ("Clint
   // Lockwood & Eddie Mendoza" after Clint Lockwood's own), folded as a name is (Alan
   // Pollack before Al Davidson, Ângelo before Anna, jD between Ilse and Mark); a printing
   // with no artist first, and last with direction:desc, as Scryfall's are (#142).
-  artist: { keys: [sql`folded_artist COLLATE "C"`], auto: "asc" },
+  artist: { keys: [sql`folded_artist COLLATE "C"`] },
   // Lowest Penny Dreadful rank first, a card with none above every rank, as order:edhrec;
   // newest preview date first, a printing with none by its release date, then name order
   // as for every order (#146).
-  penny: { keys: [sql`penny_rank`], auto: "asc", missing: "highest" },
-  spoiled: { keys: [sql`spoiled_at`], auto: "desc" },
+  penny: { keys: [sql`penny_rank`], missing: "highest" },
+  spoiled: { keys: [sql`spoiled_at`] },
   // White first, the colourless lands last, and the exact reverse with direction:desc,
   // ties in name order either way (#143).
-  color: { keys: [sql`colour_place`], auto: "asc", lookup: COLOUR_PLACE },
+  color: { keys: [sql`colour_place`], lookup: COLOUR_PLACE },
   // Dearest market price first, a result with none below every one, and each card shown
   // by its cheapest printing unless prefer: says otherwise, as Scryfall's are (#145).
   usd: {
     keys: [sql`market_price`],
-    auto: "desc",
     missing: "lowest",
     lookup: MARKET_PRICE,
     pick: "usd-low",
   },
   // Our own (decision 68): cheapest first, a result with no fitting copy or no shop
   // price last either way (#145).
-  shopprice: { keys: [sql`lowest_shop_price`], auto: "asc", lookup: LOWEST_SHOP_PRICE },
+  shopprice: { keys: [sql`lowest_shop_price`], lookup: LOWEST_SHOP_PRICE },
 };
 
 export interface ResultOrder {
@@ -197,18 +193,17 @@ export interface ResultOrder {
   pick: string | undefined;
 }
 
-// The order for the search's order: and direction: values (canonical), if any: the
-// order's keys in its direction, then name order, A to Z whatever the direction, as
+// The order for the sort and direction in effect (display-options.ts): the order's keys
+// in that direction, then name order, A to Z whatever the direction, as
 // Scryfall's ties go (Nov 2, 2026); then, for a card's printings with unique:prints,
 // those a shop has first, then the default pick's order (representative.ts) whatever
 // prefer: says, as Scryfall lists one card's printings in its own pick's order (#138);
 // then the same way every time, so page 2 continues page 1.
-export function resultOrder(order = "name", direction?: string): ResultOrder {
+export function resultOrder(order: string, direction: Direction): ResultOrder {
   const spec = Object.hasOwn(ORDERS, order) ? ORDERS[order] : undefined;
   if (!spec) throw new Error(`order:${order} has no order`);
-  const way = direction === "desc" || direction === "asc" ? direction : spec.auto;
-  const nulls = NULLS[spec.missing ?? "last"][way];
-  const keys = spec.keys.map((key) => sql`${key} ${sql.raw(way)} ${nulls}`);
+  const nulls = NULLS[spec.missing ?? "last"][direction];
+  const keys = spec.keys.map((key) => sql`${key} ${sql.raw(direction)} ${nulls}`);
   const by = sql.join(
     [...keys, ...NAME, sql`card`, sql`NOT in_stock`, defaultPickOrder, sql`scryfall_id`],
     sql`, `,
