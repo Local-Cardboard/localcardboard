@@ -1,21 +1,35 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { PRICE_STAGING } from "@/db/prices";
 import { cardPrice, importRun } from "@/db/schema";
+import { createStaging, dropStaging } from "@/db/staging";
 import { createHttpClient, userAgent } from "@/lib/http-client";
-import { checkPrices, importPrices, type PriceImportOptions } from "@/lib/mtgjson/import";
+import { MtgjsonTally } from "@/lib/mtgjson/csv";
+import { FILES } from "@/lib/mtgjson/files";
+import {
+  checkPrices,
+  importPrices,
+  savePrices,
+  stagePriceFiles,
+  type PriceImportOptions,
+} from "@/lib/mtgjson/import";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
+  cardIdentifierLines,
   EXPECTED_PRICES,
   expectedPrices,
   fakeMtgjson,
+  FIXTURE_DATE,
+  gzFile,
   IDENTIFIER_ROWS,
   PRICE_ROWS,
   priceLines,
   priceRow,
   pricesOn,
   TCGPLAYER_ROWS,
+  tokenIdentifierLines,
   uuids,
 } from "./mtgjson-fixtures";
 import { fakeScryfall } from "./scryfall-fixtures";
@@ -68,6 +82,38 @@ async function fail(...args: Parameters<typeof run>) {
   const result = await run(...args);
   if (result.status !== "failed") throw new Error(`expected a failure, got ${result.status}`);
   return result.error;
+}
+
+// Hands the save a snapshot directly, as a run does once it has read MTGJSON's files,
+// with no freshness check and no run row: the fixture's ID lists, and `prices` (the
+// fixture's, dated `date`, unless given) staged through the tally.
+async function save(
+  given: { date?: string; prices?: string[] } = {},
+  flags = { allowMissing: false },
+) {
+  const { date = FIXTURE_DATE, prices = pricesOn(date) } = given;
+  const files = {
+    prices: await gzFile("cardPrices.csv", prices),
+    cardIdentifiers: await gzFile("cardIdentifiers.csv", cardIdentifierLines),
+    tokenIdentifiers: await gzFile("tokenIdentifiers.csv", tokenIdentifierLines),
+  };
+  const paths = {
+    prices: files.prices.path,
+    cardIdentifiers: files.cardIdentifiers.path,
+    tokenIdentifiers: files.tokenIdentifiers.path,
+  };
+  const meta = { date, version: `5.3.0+${date.replaceAll("-", "")}` };
+  const tally = new MtgjsonTally();
+  const db = database.db;
+  await createStaging(db, PRICE_STAGING);
+  try {
+    await stagePriceFiles(db, paths, meta, tally);
+    const snapshot = { meta, fileUri: FILES.prices, tally };
+    return await db.transaction((tx) => savePrices(tx, snapshot, flags));
+  } finally {
+    await dropStaging(db, PRICE_STAGING);
+    for (const file of Object.values(files)) await file.cleanup();
+  }
 }
 
 const peakMemory = expect.any(Number);
@@ -135,83 +181,6 @@ describe("importPrices", () => {
     expect(logged?.counts).toEqual(JSON.parse(JSON.stringify(result.counts)));
   });
 
-  it("drops a finish the printing doesn't come in, and ignores printings not in the catalogue", async () => {
-    const result = await run(
-      fakeMtgjson({
-        prices: [
-          ...priceLines,
-          // Lightning Bolt's M11 printing doesn't come in etched.
-          priceRow({ uuid: uuids.bolt, finish: "etched", price: "9.99" }),
-          // Digital-only, so never loaded; and an ID in no list.
-          priceRow({ uuid: uuids.digital, price: "0.50" }),
-          priceRow({ uuid: uuids.unknown, price: "0.50" }),
-        ],
-      }),
-    );
-    expect(result.counts).toMatchObject({
-      finishNotOnPrinting: 1,
-      notInCatalogue: 2,
-      added: EXPECTED_PRICES,
-      oddRecords: [],
-    });
-    expect(await priceTable()).toEqual(expectedPrices);
-  });
-
-  it("lists faces that disagree on a price as odd, and leaves that price as it was", async () => {
-    const fake = fakeMtgjson();
-    await run(fake);
-    const fireIce = "f98f4538-5b5b-475d-b98f-49d01dae6f04";
-    fake.state.date = "2026-10-29";
-    fake.state.prices = pricesOn("2026-10-29").map((line) =>
-      line ===
-      priceRow({ uuid: uuids.fireIce[1], finish: "foil", price: "60.0", date: "2026-10-29" })
-        ? priceRow({ uuid: uuids.fireIce[1], finish: "foil", price: "65.0", date: "2026-10-29" })
-        : line,
-    );
-
-    const result = await run(fake);
-    expect(result.status).toBe("succeeded");
-    expect(result.counts).toMatchObject({ keptFromBefore: 0 });
-    expect(result.status === "succeeded" && result.counts.oddRecords).toEqual([
-      {
-        file: "cardPrices.csv",
-        line: 2,
-        problem: `different foil prices for one printing (${fireIce}): 60.00, 65.00`,
-      },
-    ]);
-    const stored = await storedPrices();
-    expect(stored.find((p) => p.scryfallId === fireIce && p.finish === "foil")).toMatchObject({
-      price: "60.00",
-      priceDate: "2026-10-28",
-    });
-    expect(stored.find((p) => p.scryfallId === fireIce && p.finish === "nonfoil")).toMatchObject({
-      price: "3.46",
-      priceDate: "2026-10-29",
-    });
-  });
-
-  it("lists a price skipped as odd once, not also as kept from before, and leaves it as it was", async () => {
-    const fake = fakeMtgjson();
-    await run(fake);
-    // Oct 29: Lightning Bolt's only non-foil TCGplayer row has a broken price.
-    fake.state.date = "2026-10-29";
-    fake.state.prices = pricesOn("2026-10-29").map((line) =>
-      line.includes(uuids.bolt) && line.startsWith("normal,") && line.includes("tcgplayer")
-        ? priceRow({ uuid: uuids.bolt, price: "lots", date: "2026-10-29" })
-        : line,
-    );
-
-    const result = await run(fake);
-    expect(result.counts).toMatchObject({ keptFromBefore: 0, redated: EXPECTED_PRICES - 1 });
-    expect(result.status === "succeeded" && result.counts.oddRecords).toMatchObject([
-      { file: "cardPrices.csv", problem: "price 'lots' isn't a number" },
-    ]);
-    const bolt = (await storedPrices()).find(
-      (p) => p.scryfallId === "e768c957-3a1f-42f5-853a-96942f645df5" && p.finish === "nonfoil",
-    );
-    expect(bolt).toMatchObject({ price: "1.02", priceDate: "2026-10-28" });
-  });
-
   it("skips a night MTGJSON hasn't rebuilt after reading only Meta.json, naming the build", async () => {
     const fake = fakeMtgjson();
     await load(fake);
@@ -226,67 +195,6 @@ describe("importPrices", () => {
     expect(fake.requests.map((r) => r.url)).toEqual(["https://mtgjson.com/api/v5/Meta.json"]);
   });
 
-  it("loads anyway with --force, but never replaces a price with an older one", async () => {
-    const fake = fakeMtgjson({ date: "2026-10-29", prices: pricesOn("2026-10-29") });
-    await run(fake);
-    fake.state.date = "2026-10-28";
-    fake.state.prices = priceLines.map((line) =>
-      line.includes(uuids.bolt) && line.startsWith("normal,") && line.includes("tcgplayer")
-        ? priceRow({ uuid: uuids.bolt, price: "5.00" })
-        : line,
-    );
-    const result = await run(fake, { force: true });
-    expect(result.status).toBe("succeeded");
-    expect(result.counts).toMatchObject({ added: 0, changed: 0, redated: 0 });
-    const bolt = (await storedPrices()).find(
-      (p) => p.scryfallId === "e768c957-3a1f-42f5-853a-96942f645df5" && p.finish === "nonfoil",
-    );
-    expect(bolt).toMatchObject({ price: "1.02", priceDate: "2026-10-29" });
-  });
-
-  it("on the next day, updates changed prices, re-dates the rest, and keeps ones that dropped out", async () => {
-    const fake = fakeMtgjson();
-    await run(fake);
-    const before = await storedPrices();
-
-    // Oct 29: Lightning Bolt's non-foil price moves, and Birds of Paradise's foil
-    // price drops out of the file.
-    const birds = "0003aa31-d42e-4972-9fb9-086aefe29a2c";
-    const bolt = "e768c957-3a1f-42f5-853a-96942f645df5";
-    fake.state.date = "2026-10-29";
-    fake.state.prices = pricesOn("2026-10-29")
-      .filter(
-        (line) =>
-          line !==
-          "foil,USD,2026-10-29,paper,14.37,tcgplayer,retail,67e1f03c-37c4-5752-9ee2-ac5049cb0a8b",
-      )
-      .map((line) =>
-        line ===
-        "normal,USD,2026-10-29,paper,1.02,tcgplayer,retail,6ca7af0b-4b6a-59ba-90be-6da4f62bcff1"
-          ? "normal,USD,2026-10-29,paper,1.10,tcgplayer,retail,6ca7af0b-4b6a-59ba-90be-6da4f62bcff1"
-          : line,
-      );
-
-    const result = await run(fake);
-    expect(result.counts).toMatchObject({
-      added: 0,
-      changed: 1,
-      redated: EXPECTED_PRICES - 2,
-      keptFromBefore: 1,
-    });
-    const after = await storedPrices();
-    const find = (rows: typeof after, id: string, finish: string) =>
-      rows.find((p) => p.scryfallId === id && p.finish === finish);
-    expect(find(after, bolt, "nonfoil")).toMatchObject({ price: "1.10", priceDate: "2026-10-29" });
-    expect(find(after, bolt, "nonfoil")?.updatedAt.getTime()).toBeGreaterThanOrEqual(
-      find(before, bolt, "nonfoil")!.updatedAt.getTime(),
-    );
-    expect(find(after, bolt, "foil")).toMatchObject({ price: "6.89", priceDate: "2026-10-29" });
-    expect(find(after, bolt, "foil")?.updatedAt).toEqual(find(before, bolt, "foil")?.updatedAt);
-    expect(find(after, birds, "foil")).toMatchObject({ price: "14.37", priceDate: "2026-10-28" });
-    expect(after).toHaveLength(EXPECTED_PRICES);
-  });
-
   describe("failures change nothing", () => {
     // Loads Oct 28, then returns the fake and the stored prices to compare against.
     async function loaded() {
@@ -294,19 +202,6 @@ describe("importPrices", () => {
       await load(fake);
       return { fake, before: await storedPrices() };
     }
-
-    it("loads the rest when there are 10 odd records", async () => {
-      const fake = fakeMtgjson({
-        prices: [
-          ...priceLines,
-          ...Array.from({ length: 10 }, () => priceRow({ uuid: uuids.bolt, price: "lots" })),
-        ],
-      });
-      const result = await load(fake);
-      expect(result.counts).toMatchObject({ added: EXPECTED_PRICES });
-      expect(result.counts.oddRecords).toHaveLength(10);
-      expect(await priceTable()).toEqual(expectedPrices);
-    });
 
     it("counts faces that disagree toward the limit of 10 odd records, and rolls back past it, logging the build and what was read", async () => {
       const { fake, before } = await loaded();
@@ -338,55 +233,6 @@ describe("importPrices", () => {
       });
     });
 
-    it("stops when TCGplayer prices drop by more than 5%, unless a person allows it", async () => {
-      const { fake, before } = await loaded();
-      // Birds of Paradise's two prices leave: 35 of 37 rows, a 5.4% drop.
-      fake.state.date = "2026-10-29";
-      fake.state.prices = pricesOn("2026-10-29").filter(
-        (line) =>
-          !(line.endsWith("67e1f03c-37c4-5752-9ee2-ac5049cb0a8b") && line.includes("tcgplayer")),
-      );
-      const message =
-        "safety brake: 2 of 37 TCGplayer prices (5.4%) would go, so nothing was changed. " +
-        "If the drop is real, rerun with --allow-missing.";
-      const share = { what: "TCGplayer prices", wouldGo: 2, outOf: 37 };
-      expect(await fail(fake)).toBe(message);
-      expect(await storedPrices()).toEqual(before);
-      expect((await runs())[1]).toMatchObject({
-        status: "failed",
-        counts: { tcgplayerRows: 35, brakeStopped: [share] },
-        error: message,
-      });
-
-      const allowed = await load(fake, { allowMissing: true });
-      expect(allowed.counts).toMatchObject({
-        brakeOverridden: [share],
-        keptFromBefore: 2,
-      });
-      expect((await runs())[2]).toMatchObject({
-        status: "succeeded",
-        counts: { brakeOverridden: [share] },
-      });
-    });
-
-    it("has no brake on the first run", async () => {
-      const fake = fakeMtgjson({
-        prices: [priceLines[0]!, priceRow({ uuid: uuids.bolt, price: "1.02" })],
-      });
-      expect((await load(fake)).counts).toMatchObject({ added: 1 });
-    });
-
-    it("lets a drop of 5% or less through", async () => {
-      const { fake } = await loaded();
-      fake.state.date = "2026-10-29";
-      fake.state.prices = pricesOn("2026-10-29").filter(
-        (line) =>
-          line !==
-          "foil,USD,2026-10-29,paper,14.37,tcgplayer,retail,67e1f03c-37c4-5752-9ee2-ac5049cb0a8b",
-      );
-      expect((await run(fake)).status).toBe("succeeded");
-    });
-
     it("fails when the price file is from a different day than Meta.json", async () => {
       const { fake, before } = await loaded();
       fake.state.date = "2026-10-29";
@@ -410,6 +256,200 @@ describe("importPrices", () => {
       });
       expect(await fail(fake)).toContain("MTGJSON's price file has no TCGplayer prices");
       expect(await storedPrices()).toEqual([]);
+    });
+  });
+});
+
+// The merge and the brake, a snapshot handed to the save directly.
+describe("savePrices", () => {
+  it("drops a finish the printing doesn't come in, and ignores printings not in the catalogue", async () => {
+    const counts = await save({
+      prices: [
+        ...priceLines,
+        // Lightning Bolt's M11 printing doesn't come in etched.
+        priceRow({ uuid: uuids.bolt, finish: "etched", price: "9.99" }),
+        // Digital-only, so never loaded; and an ID in no list.
+        priceRow({ uuid: uuids.digital, price: "0.50" }),
+        priceRow({ uuid: uuids.unknown, price: "0.50" }),
+      ],
+    });
+    expect(counts).toMatchObject({
+      finishNotOnPrinting: 1,
+      notInCatalogue: 2,
+      added: EXPECTED_PRICES,
+      oddRecords: [],
+    });
+    expect(await priceTable()).toEqual(expectedPrices);
+  });
+
+  it("lists faces that disagree on a price as odd, and leaves that price as it was", async () => {
+    await save();
+    const fireIce = "f98f4538-5b5b-475d-b98f-49d01dae6f04";
+    const counts = await save({
+      date: "2026-10-29",
+      prices: pricesOn("2026-10-29").map((line) =>
+        line ===
+        priceRow({ uuid: uuids.fireIce[1], finish: "foil", price: "60.0", date: "2026-10-29" })
+          ? priceRow({ uuid: uuids.fireIce[1], finish: "foil", price: "65.0", date: "2026-10-29" })
+          : line,
+      ),
+    });
+    expect(counts).toMatchObject({ keptFromBefore: 0 });
+    expect(counts.oddRecords).toEqual([
+      {
+        file: "cardPrices.csv",
+        line: 2,
+        problem: `different foil prices for one printing (${fireIce}): 60.00, 65.00`,
+      },
+    ]);
+    const stored = await storedPrices();
+    expect(stored.find((p) => p.scryfallId === fireIce && p.finish === "foil")).toMatchObject({
+      price: "60.00",
+      priceDate: "2026-10-28",
+    });
+    expect(stored.find((p) => p.scryfallId === fireIce && p.finish === "nonfoil")).toMatchObject({
+      price: "3.46",
+      priceDate: "2026-10-29",
+    });
+  });
+
+  it("lists a price skipped as odd once, not also as kept from before, and leaves it as it was", async () => {
+    await save();
+    // Oct 29: Lightning Bolt's only non-foil TCGplayer row has a broken price.
+    const counts = await save({
+      date: "2026-10-29",
+      prices: pricesOn("2026-10-29").map((line) =>
+        line.includes(uuids.bolt) && line.startsWith("normal,") && line.includes("tcgplayer")
+          ? priceRow({ uuid: uuids.bolt, price: "lots", date: "2026-10-29" })
+          : line,
+      ),
+    });
+    expect(counts).toMatchObject({ keptFromBefore: 0, redated: EXPECTED_PRICES - 1 });
+    expect(counts.oddRecords).toMatchObject([
+      { file: "cardPrices.csv", problem: "price 'lots' isn't a number" },
+    ]);
+    const bolt = (await storedPrices()).find(
+      (p) => p.scryfallId === "e768c957-3a1f-42f5-853a-96942f645df5" && p.finish === "nonfoil",
+    );
+    expect(bolt).toMatchObject({ price: "1.02", priceDate: "2026-10-28" });
+  });
+
+  it("never replaces a price with an older one", async () => {
+    await save({ date: "2026-10-29" });
+    const counts = await save({
+      prices: priceLines.map((line) =>
+        line.includes(uuids.bolt) && line.startsWith("normal,") && line.includes("tcgplayer")
+          ? priceRow({ uuid: uuids.bolt, price: "5.00" })
+          : line,
+      ),
+    });
+    expect(counts).toMatchObject({ added: 0, changed: 0, redated: 0 });
+    const bolt = (await storedPrices()).find(
+      (p) => p.scryfallId === "e768c957-3a1f-42f5-853a-96942f645df5" && p.finish === "nonfoil",
+    );
+    expect(bolt).toMatchObject({ price: "1.02", priceDate: "2026-10-29" });
+  });
+
+  it("on the next day, updates changed prices, re-dates the rest, and keeps ones that dropped out", async () => {
+    await save();
+    const before = await storedPrices();
+
+    // Oct 29: Lightning Bolt's non-foil price moves, and Birds of Paradise's foil
+    // price drops out of the file.
+    const birds = "0003aa31-d42e-4972-9fb9-086aefe29a2c";
+    const bolt = "e768c957-3a1f-42f5-853a-96942f645df5";
+    const counts = await save({
+      date: "2026-10-29",
+      prices: pricesOn("2026-10-29")
+        .filter(
+          (line) =>
+            line !==
+            "foil,USD,2026-10-29,paper,14.37,tcgplayer,retail,67e1f03c-37c4-5752-9ee2-ac5049cb0a8b",
+        )
+        .map((line) =>
+          line ===
+          "normal,USD,2026-10-29,paper,1.02,tcgplayer,retail,6ca7af0b-4b6a-59ba-90be-6da4f62bcff1"
+            ? "normal,USD,2026-10-29,paper,1.10,tcgplayer,retail,6ca7af0b-4b6a-59ba-90be-6da4f62bcff1"
+            : line,
+        ),
+    });
+    expect(counts).toMatchObject({
+      added: 0,
+      changed: 1,
+      redated: EXPECTED_PRICES - 2,
+      keptFromBefore: 1,
+    });
+    const after = await storedPrices();
+    const find = (rows: typeof after, id: string, finish: string) =>
+      rows.find((p) => p.scryfallId === id && p.finish === finish);
+    expect(find(after, bolt, "nonfoil")).toMatchObject({ price: "1.10", priceDate: "2026-10-29" });
+    expect(find(after, bolt, "nonfoil")?.updatedAt.getTime()).toBeGreaterThanOrEqual(
+      find(before, bolt, "nonfoil")!.updatedAt.getTime(),
+    );
+    expect(find(after, bolt, "foil")).toMatchObject({ price: "6.89", priceDate: "2026-10-29" });
+    expect(find(after, bolt, "foil")?.updatedAt).toEqual(find(before, bolt, "foil")?.updatedAt);
+    expect(find(after, birds, "foil")).toMatchObject({ price: "14.37", priceDate: "2026-10-28" });
+    expect(after).toHaveLength(EXPECTED_PRICES);
+  });
+
+  it("loads the rest when there are 10 odd records", async () => {
+    const counts = await save({
+      prices: [
+        ...priceLines,
+        ...Array.from({ length: 10 }, () => priceRow({ uuid: uuids.bolt, price: "lots" })),
+      ],
+    });
+    expect(counts).toMatchObject({ added: EXPECTED_PRICES });
+    expect(counts.oddRecords).toHaveLength(10);
+    expect(await priceTable()).toEqual(expectedPrices);
+  });
+
+  // The brake compares with the last successful run's count, so these start with a run.
+  describe("the safety brake", () => {
+    it("stops when TCGplayer prices drop by more than 5%, changing nothing, unless a person allows it", async () => {
+      await load(fakeMtgjson());
+      const before = await storedPrices();
+      // Birds of Paradise's two prices leave: 35 of 37 rows, a 5.4% drop.
+      const fewer = {
+        date: "2026-10-29",
+        prices: pricesOn("2026-10-29").filter(
+          (line) =>
+            !(line.endsWith("67e1f03c-37c4-5752-9ee2-ac5049cb0a8b") && line.includes("tcgplayer")),
+        ),
+      };
+      await expect(save(fewer)).rejects.toThrow(
+        "safety brake: 2 of 37 TCGplayer prices (5.4%) would go, so nothing was changed. " +
+          "If the drop is real, rerun with --allow-missing.",
+      );
+      expect(await storedPrices()).toEqual(before);
+
+      const allowed = await save(fewer, { allowMissing: true });
+      expect(allowed).toMatchObject({
+        brakeOverridden: [{ what: "TCGplayer prices", wouldGo: 2, outOf: 37 }],
+        keptFromBefore: 2,
+      });
+    });
+
+    it("has no brake on the first run", async () => {
+      const counts = await save({
+        prices: [priceLines[0]!, priceRow({ uuid: uuids.bolt, price: "1.02" })],
+      });
+      expect(counts).toMatchObject({ added: 1 });
+    });
+
+    it("lets a drop of 5% or less through", async () => {
+      await load(fakeMtgjson());
+      // Birds of Paradise's foil price leaves: 36 of 37 rows, a 2.7% drop.
+      const counts = await save({
+        date: "2026-10-29",
+        prices: pricesOn("2026-10-29").filter(
+          (line) =>
+            line !==
+            "foil,USD,2026-10-29,paper,14.37,tcgplayer,retail,67e1f03c-37c4-5752-9ee2-ac5049cb0a8b",
+        ),
+      });
+      expect(counts).toMatchObject({ keptFromBefore: 1 });
+      expect(counts).not.toHaveProperty("brakeOverridden");
     });
   });
 });

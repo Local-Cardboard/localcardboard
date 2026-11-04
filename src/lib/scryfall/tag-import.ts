@@ -41,20 +41,30 @@ function tagSource(kind: TagKind, client: ScryfallClient): ImportSource<TagFile,
       return { uri: listing.jsonl_download_uri, updatedAt: new Date(listing.updated_at), listing };
     },
     read: (db, file) =>
-      downloadTagFile(client, file.listing, async (path) => {
-        await db.stageRows(
-          TAG_STAGING.tags,
-          toRows(readTags(kind, path, tally), (tag) => [tag.id, JSON.stringify(tag)]),
-        );
-        for (const other of await tagsStoredAsOtherKind(db, kind)) {
-          tally.skipRead(other.id, `tag ID stored as ${TAG_FILES[other.kind].oneTag}`);
-        }
-        await keepSkippedTags(db, kind, tally.oddRecords);
-      }),
+      downloadTagFile(client, file.listing, (path) => stageTagFile(db, kind, path, tally)),
     save: (tx, _file, { allowMissing }) =>
       applyTags(tx, { kind, allowMissing, reading: tally.summary() }),
     readSoFar: () => (tally.lines > 0 ? tally.summary() : {}),
   };
+}
+
+// Streams a downloaded tag file into staging through the tally, then skips as odd
+// records the tags whose IDs are stored as the other kind, and stages the stored rows of
+// every tag skipped, so the save leaves them as they are (decisions 39, 72).
+export async function stageTagFile(
+  db: ImportDb,
+  kind: TagKind,
+  path: string,
+  tally: TagTally,
+): Promise<void> {
+  await db.stageRows(
+    TAG_STAGING.tags,
+    toRows(readTags(kind, path, tally), (tag) => [tag.id, JSON.stringify(tag)]),
+  );
+  for (const other of await tagsStoredAsOtherKind(db, kind)) {
+    tally.skipRead(other.id, `tag ID stored as ${TAG_FILES[other.kind].oneTag}`);
+  }
+  await keepSkippedTags(db, kind, tally.oddRecords);
 }
 
 // One tag file's load, its own run (decision 72).
