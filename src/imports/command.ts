@@ -1,18 +1,70 @@
 import { parseArgs } from "node:util";
 import { connectForImport } from "@/db/client";
-import type { ImportFlags } from "@/db/import-run";
+import { peakMemoryMb, type ImportFlags } from "@/db/import-run";
 import { errorMessage } from "@/lib/error-message";
+import { describeLetThrough, type BrakeShare } from "@/lib/safety-brake";
 
-// What every nightly import's command line shares. `--check` runs every step
-// except the database. Otherwise the job gets one database connection, closed at
-// the end. Any error prints one line, prefixed with `name`, and exits 1.
-export async function runImportCommand(
+type ImportDb = ReturnType<typeof connectForImport>;
+
+// What the command reads of a run's outcome (a RunOutcome from the import run).
+type Outcome =
+  | { status: "failed"; error: string }
+  | {
+      status: "succeeded" | "unchanged";
+      counts: { brakeOverridden?: BrakeShare[]; peakMemoryMb: number };
+    };
+
+// An outcome of a run that didn't fail.
+type Done<O extends Outcome> = Exclude<O, { status: "failed" }>;
+
+// One run's outcome, or several runs', each under the name its lines print.
+type Runs<O extends Outcome> = O | { name: string; outcome: O }[];
+
+interface Printed<O extends Outcome> {
+  // Prints a run that didn't fail, `name` being the run's when the job ran several. Any
+  // share its brake let through and the job's peak memory are printed after.
+  print: (outcome: Done<O>, name?: string) => void;
+}
+
+// A nightly import: `--check` runs every step except the database; `--force` and
+// `--allow-missing` go to the run.
+interface NightlySteps<O extends Outcome> extends Printed<O> {
+  check: () => Promise<void>;
+  run: (db: ImportDb, flags: ImportFlags) => Promise<Runs<O>>;
+}
+
+// A file loaded by hand: one optional path, `defaultFile` without one, and no flags.
+interface FileSteps<O extends Outcome> extends Printed<O> {
+  defaultFile: string;
+  run: (db: ImportDb, path: string) => Promise<Runs<O>>;
+}
+
+// What every import's command line shares. The job gets one database connection,
+// closed at the end. A run that failed, a flag the import doesn't take, or any other
+// error prints one line, prefixed with `name`, and exits 1. Of several runs, each is
+// printed, a failed one by name, and the job exits 1 after naming the failed ones.
+export async function runImportCommand<O extends Outcome>(
   name: string,
-  steps: {
-    check: () => Promise<void>;
-    run: (db: ReturnType<typeof connectForImport>, flags: ImportFlags) => Promise<void>;
-  },
+  steps: NightlySteps<O>,
+): Promise<void>;
+export async function runImportCommand<O extends Outcome>(
+  name: string,
+  steps: FileSteps<O>,
+): Promise<void>;
+export async function runImportCommand<O extends Outcome>(
+  name: string,
+  steps: NightlySteps<O> | FileSteps<O>,
 ): Promise<void> {
+  try {
+    const runs = "defaultFile" in steps ? await runFile(steps) : await runNightly(steps);
+    if (runs) report(name, runs, steps.print);
+  } catch (error) {
+    console.error(`${name}: ${errorMessage(error)}`);
+    process.exit(1);
+  }
+}
+
+async function runNightly<O extends Outcome>(steps: NightlySteps<O>) {
   const { values } = parseArgs({
     options: {
       force: { type: "boolean", default: false },
@@ -20,20 +72,55 @@ export async function runImportCommand(
       check: { type: "boolean", default: false },
     },
   });
-
-  try {
-    if (values.check) {
-      await steps.check();
-      return;
-    }
-    const db = connectForImport();
-    try {
-      await steps.run(db, { force: values.force, allowMissing: values["allow-missing"] });
-    } finally {
-      await db.$client.end();
-    }
-  } catch (error) {
-    console.error(`${name}: ${errorMessage(error)}`);
-    process.exit(1);
+  if (values.check) {
+    await steps.check();
+    return undefined;
   }
+  const flags = { force: values.force, allowMissing: values["allow-missing"] };
+  return withConnection((db) => steps.run(db, flags));
+}
+
+async function runFile<O extends Outcome>(steps: FileSteps<O>) {
+  const { positionals } = parseArgs({ options: {}, allowPositionals: true });
+  if (positionals.length > 1) throw new Error(`takes one file, not ${positionals.length}`);
+  const path = positionals[0] ?? steps.defaultFile;
+  return withConnection((db) => steps.run(db, path));
+}
+
+async function withConnection<T>(work: (db: ImportDb) => Promise<T>): Promise<T> {
+  const db = connectForImport();
+  try {
+    return await work(db);
+  } finally {
+    await db.$client.end();
+  }
+}
+
+function report<O extends Outcome>(name: string, runs: Runs<O>, print: Printed<O>["print"]) {
+  // Prints a run, or returns the error of one that failed.
+  const printed = (outcome: O, runName?: string): string | undefined => {
+    if (outcome.status === "failed") return outcome.error;
+    print(outcome as Done<O>, runName);
+    for (const share of outcome.counts.brakeOverridden ?? []) {
+      console.warn(`  warning: ${describeLetThrough(share)}`);
+    }
+    return undefined;
+  };
+
+  if (!Array.isArray(runs)) {
+    const error = printed(runs);
+    if (error !== undefined) throw new Error(error);
+    console.log(`  peak memory ${peakMemoryMb()} MB`);
+    return;
+  }
+
+  const failed: string[] = [];
+  for (const run of runs) {
+    const error = printed(run.outcome, run.name);
+    if (error === undefined) continue;
+    console.error(`${name}: ${run.name} failed: ${error}`);
+    failed.push(run.name);
+  }
+  console.log(`  peak memory ${peakMemoryMb()} MB`);
+  if (failed.length > 0) throw new Error(`${failed.join(" and ")} failed; see above`);
 }

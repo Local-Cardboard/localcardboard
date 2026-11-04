@@ -10,12 +10,10 @@
 //   npm run import:prices -- --allow-missing let one run past the safety brake,
 //                                            after a person has checked the drop is real
 //   npm run import:prices -- --check         every step except the database
-import { peakMemoryMb } from "@/db/import-run";
 import type { PriceCounts } from "@/db/prices";
 import { createHttpClient } from "@/lib/http-client";
 import { checkPrices, importPrices } from "@/lib/mtgjson/import";
 import { describeOdd, type OddRecord } from "@/lib/odd-records";
-import { describeLetThrough } from "@/lib/safety-brake";
 import { runImportCommand } from "./command";
 
 const client = createHttpClient();
@@ -37,12 +35,10 @@ await runImportCommand("import:prices", {
     printOdd(report.oddRecords, "  odd records     ");
     console.log(`  peak memory      ${report.peakMemoryMb} MB`);
   },
-  run: async (db, flags) => {
-    const result = await importPrices({ db, client, ...flags });
-    if (result.status === "failed") throw new Error(result.error);
+  run: (db, flags) => importPrices({ db, client, ...flags }),
+  print: (result) => {
     console.log(`import:prices: ${result.status}, MTGJSON build ${result.date}`);
     if (result.status === "succeeded") printCounts(result.counts);
-    console.log(`  peak memory ${peakMemoryMb()} MB`);
   },
 });
 
@@ -56,9 +52,6 @@ function printCounts(counts: PriceCounts) {
       `${counts.finishNotOnPrinting} for a finish the printing doesn't have`,
   );
   printOdd(counts.oddRecords, "  odd        ");
-  for (const share of counts.brakeOverridden ?? []) {
-    console.warn(`  warning: ${describeLetThrough(share)}`);
-  }
 }
 
 function printOdd(records: OddRecord[], label: string) {

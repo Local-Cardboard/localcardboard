@@ -7,33 +7,23 @@
 //                                  run. Prints what changed, any shop in the database
 //                                  but not in the file (left as it is), and peak memory
 //   npm run import:shops -- <file> loads another shop file the same way
-import { connectForImport } from "@/db/client";
-import { peakMemoryMb } from "@/db/import-run";
-import { errorMessage } from "@/lib/error-message";
+// It takes no flags: with no file date there is nothing to force, and no brake.
 import { importShopFile } from "@/lib/shop-import";
+import { runImportCommand } from "./command";
 
-const path = process.argv[2] ?? "data/shops.json";
-
-try {
-  const db = connectForImport();
-  try {
-    const outcome = await importShopFile(db, path);
-    if (outcome.status === "failed") throw new Error(outcome.error);
-    const summary = outcome.counts;
+await runImportCommand("import:shops", {
+  defaultFile: "data/shops.json",
+  run: (db, path) => importShopFile(db, path),
+  // The run's file is the shop file's path.
+  print: ({ counts, fileUri: path }) => {
     console.log(
-      `import:shops: ${summary.added.length} added, ${summary.updated.length} updated, ` +
-        `${summary.unchanged} unchanged, ${summary.eventsWritten} weekly events written`,
+      `import:shops: ${counts.added.length} added, ${counts.updated.length} updated, ` +
+        `${counts.unchanged} unchanged, ${counts.eventsWritten} weekly events written`,
     );
-    for (const slug of summary.added) console.log(`  added ${slug}`);
-    for (const slug of summary.updated) console.log(`  updated ${slug}`);
-    for (const slug of summary.notInFile) {
+    for (const slug of counts.added) console.log(`  added ${slug}`);
+    for (const slug of counts.updated) console.log(`  updated ${slug}`);
+    for (const slug of counts.notInFile) {
       console.warn(`  warning: ${slug} is in the database but not in ${path}; left as it is`);
     }
-    console.log(`  peak memory ${peakMemoryMb()} MB`);
-  } finally {
-    await db.$client.end();
-  }
-} catch (error) {
-  console.error(`import:shops: ${errorMessage(error)}`);
-  process.exit(1);
-}
+  },
+});

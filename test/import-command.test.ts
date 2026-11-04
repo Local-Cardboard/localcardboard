@@ -1,0 +1,145 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The command's one database connection, as a stand-in that counts its openings.
+const connections = vi.hoisted(() => ({ opened: 0, closed: 0 }));
+vi.mock("@/db/client", () => ({
+  connectForImport: () => {
+    connections.opened++;
+    return { $client: { end: async () => void connections.closed++ } };
+  },
+}));
+
+const { runImportCommand } = await import("@/imports/command");
+
+// What the command printed, in order, each line marked with its stream, and how it exited.
+let printed: string[];
+let exitCode: number | undefined;
+const argv = process.argv;
+
+beforeEach(() => {
+  printed = [];
+  exitCode = undefined;
+  connections.opened = connections.closed = 0;
+  vi.spyOn(console, "log").mockImplementation((line: string) => void printed.push(line));
+  vi.spyOn(console, "warn").mockImplementation((line: string) => void printed.push(`warn ${line}`));
+  vi.spyOn(console, "error").mockImplementation((line: string) => {
+    printed.push(`error ${line}`);
+  });
+  vi.spyOn(process, "exit").mockImplementation((code) => {
+    exitCode = Number(code);
+    return undefined as never;
+  });
+});
+
+afterEach(() => {
+  process.argv = argv;
+  vi.restoreAllMocks();
+});
+
+// Runs the command as `npm run <script> -- <args>` would.
+function withArgs(...args: string[]) {
+  process.argv = [argv[0]!, "import.ts", ...args];
+}
+
+const share = { what: "function tags", wouldGo: 2, outOf: 25 };
+const succeeded = (counts = {}) => ({
+  status: "succeeded" as const,
+  counts: { peakMemoryMb: 1, ...counts },
+});
+const failed = (error: string) => ({ status: "failed" as const, error, counts: {} });
+const peakMemory = expect.stringMatching(/^ {2}peak memory \d+ MB$/);
+
+describe("a file loaded by hand (the shop file)", () => {
+  const fileSteps = (paths: string[]) => ({
+    defaultFile: "data/shops.json",
+    run: async (_db: unknown, path: string) => {
+      paths.push(path);
+      return succeeded();
+    },
+    print: () => console.log("loaded"),
+  });
+
+  it("loads the file given, or its default file without one", async () => {
+    const paths: string[] = [];
+    withArgs();
+    await runImportCommand("import:shops", fileSteps(paths));
+    withArgs("test/shops.json");
+    await runImportCommand("import:shops", fileSteps(paths));
+    expect(paths).toEqual(["data/shops.json", "test/shops.json"]);
+    expect(connections).toEqual({ opened: 2, closed: 2 });
+    expect(exitCode).toBeUndefined();
+  });
+
+  it.each(["--force", "--allow-missing", "--check"])(
+    "refuses %s, which it doesn't take, in one line, before connecting",
+    async (flag) => {
+      const paths: string[] = [];
+      withArgs(flag);
+      await runImportCommand("import:shops", fileSteps(paths));
+      expect(printed).toEqual([
+        expect.stringMatching(`^error import:shops: Unknown option '${flag}'`),
+      ]);
+      expect(exitCode).toBe(1);
+      expect(paths).toEqual([]);
+      expect(connections.opened).toBe(0);
+    },
+  );
+});
+
+describe("a nightly import's outcome", () => {
+  const nightly = (
+    runs: unknown,
+    print = (outcome: unknown, name?: string) => {
+      console.log(`${name ?? "run"} ${(outcome as { status: string }).status}`);
+    },
+  ) => ({
+    check: async () => console.log("checked"),
+    run: async () => runs as ReturnType<typeof succeeded>,
+    print,
+  });
+
+  it("prints a run, then each share its brake let through, then the job's peak memory", async () => {
+    withArgs("--allow-missing");
+    await runImportCommand("import:tags", nightly(succeeded({ brakeOverridden: [share] })));
+    expect(printed).toEqual([
+      "run succeeded",
+      "warn   warning: --allow-missing let 2 of 25 function tags (8.0%) go",
+      peakMemory,
+    ]);
+    expect(exitCode).toBeUndefined();
+  });
+
+  it("prints a run that failed as the command's one line, and exits 1", async () => {
+    withArgs();
+    await runImportCommand("import:prices", nightly(failed("the price file is late")));
+    expect(printed).toEqual(["error import:prices: the price file is late"]);
+    expect(exitCode).toBe(1);
+    expect(connections).toEqual({ opened: 1, closed: 1 });
+  });
+
+  it("of several runs, prints each, a failed one by name, then peak memory, then exits 1 naming the failed", async () => {
+    withArgs();
+    await runImportCommand(
+      "import:tags",
+      nightly([
+        { name: "function tags", outcome: failed("more than 10 odd records") },
+        { name: "art tags", outcome: succeeded({ brakeOverridden: [share] }) },
+      ]),
+    );
+    expect(printed).toEqual([
+      "error import:tags: function tags failed: more than 10 odd records",
+      "art tags succeeded",
+      "warn   warning: --allow-missing let 2 of 25 function tags (8.0%) go",
+      peakMemory,
+      "error import:tags: function tags failed; see above",
+    ]);
+    expect(exitCode).toBe(1);
+  });
+
+  it("with --check, runs the check alone, connecting to no database", async () => {
+    withArgs("--check");
+    await runImportCommand("import:prices", nightly(succeeded()));
+    expect(printed).toEqual(["checked"]);
+    expect(connections.opened).toBe(0);
+  });
+});

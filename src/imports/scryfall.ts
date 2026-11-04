@@ -21,10 +21,8 @@
 //   npm run import:scryfall -- --check         reads Scryfall's files through the run's
 //                                              own reader and reports what it read;
 //                                              no database
-import { peakMemoryMb } from "@/db/import-run";
 import type { TableCounts } from "@/db/scryfall";
 import { describeOdd } from "@/lib/odd-records";
-import { describeLetThrough } from "@/lib/safety-brake";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { checkScryfall, importScryfall } from "@/lib/scryfall/import";
 import { runImportCommand } from "./command";
@@ -50,9 +48,8 @@ await runImportCommand("import:scryfall", {
     );
     console.log(`  peak memory    ${report.peakMemoryMb} MB`);
   },
-  run: async (db, flags) => {
-    const result = await importScryfall({ db, client, ...flags });
-    if (result.status === "failed") throw new Error(result.error);
+  run: (db, flags) => importScryfall({ db, client, ...flags }),
+  print: (result) => {
     const { counts } = result;
     console.log(`import:scryfall: ${result.status}, ${result.fileUri}`);
     console.log(
@@ -72,10 +69,6 @@ await runImportCommand("import:scryfall", {
       );
     }
     for (const odd of counts.oddRecords ?? []) console.warn(`  warning: ${describeOdd(odd)}`);
-    for (const share of counts.brakeOverridden ?? []) {
-      console.warn(`  warning: ${describeLetThrough(share)}`);
-    }
-    console.log(`  peak memory ${peakMemoryMb()} MB`);
   },
 });
 

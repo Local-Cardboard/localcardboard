@@ -28,12 +28,10 @@
 //                                          applies to both files, but a file already
 //                                          loaded is skipped, so on a same-day rerun it
 //                                          reaches only the one the brake stopped
-import { peakMemoryMb } from "@/db/import-run";
 import { describeOdd } from "@/lib/odd-records";
-import { describeLetThrough } from "@/lib/safety-brake";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
-import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
+import { TAG_KINDS } from "@/lib/scryfall/shapes";
 import { checkTags, TAG_FILES } from "@/lib/scryfall/tags";
 import { runImportCommand } from "./command";
 
@@ -54,25 +52,15 @@ await runImportCommand("import:tags", {
     }
     console.log(`  peak memory ${report.peakMemoryMb} MB`);
   },
+  // Each file is its own run, printed under its name.
   run: async (db, flags) => {
     const outcomes = await importTagFiles({ db, client, ...flags });
-    for (const kind of TAG_KINDS) printOutcome(kind, outcomes[kind]);
-    console.log(`  peak memory ${peakMemoryMb()} MB`);
-
-    const failed = TAG_KINDS.filter((kind) => outcomes[kind].status === "failed");
-    if (failed.length > 0) {
-      const names = failed.map((kind) => TAG_FILES[kind].name).join(" and ");
-      throw new Error(`${names} failed; see above`);
-    }
+    return TAG_KINDS.map((kind) => ({ name: TAG_FILES[kind].name, outcome: outcomes[kind] }));
   },
+  print: printOutcome,
 });
 
-function printOutcome(kind: TagKind, outcome: TagFileOutcome) {
-  const name = TAG_FILES[kind].name;
-  if (outcome.status === "failed") {
-    console.error(`import:tags: ${name} failed: ${outcome.error}`);
-    return;
-  }
+function printOutcome(outcome: Exclude<TagFileOutcome, { status: "failed" }>, name?: string) {
   console.log(`import:tags: ${name} ${outcome.status}, ${outcome.fileUri}`);
   if (outcome.status === "unchanged") return;
   const { counts } = outcome;
@@ -86,7 +74,4 @@ function printOutcome(kind: TagKind, outcome: TagFileOutcome) {
   );
   console.log(`  odd       ${counts.oddRecords.length} lines skipped`);
   for (const odd of counts.oddRecords) console.warn(`  warning: ${describeOdd(odd)}`);
-  for (const share of counts.brakeOverridden ?? []) {
-    console.warn(`  warning: ${describeLetThrough(share)}`);
-  }
 }
