@@ -5,6 +5,7 @@ import {
   type ImportFlags,
   type ImportSource,
   type RunOutcome,
+  type SourceFile,
 } from "@/db/import-run";
 import {
   saveSnapshot,
@@ -46,11 +47,13 @@ function scryfallReader(client: ScryfallClient) {
   const tally = new PrintingTally();
   return {
     tally,
-    find: async (): Promise<ScryfallFile> => {
+    find: async (note?: (file: SourceFile) => void): Promise<ScryfallFile> => {
       const listing = await fetchBulkListing(client, "default_cards");
+      const file = { uri: listing.jsonl_download_uri, updatedAt: new Date(listing.updated_at) };
+      // Noted before the other lookups, so a run they fail still logs the card file.
+      note?.(file);
       return {
-        uri: listing.jsonl_download_uri,
-        updatedAt: new Date(listing.updated_at),
+        ...file,
         listing,
         sets: await fetchSets(client),
         symbols: await fetchSymbols(client),

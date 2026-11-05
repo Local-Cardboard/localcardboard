@@ -756,6 +756,13 @@ describe("failures", () => {
     ).toBe(false);
     expect(await printings()).toEqual(before);
     expect(await sets()).toEqual(setsBefore);
+    // The listing was read first, so the failed row still names the card file.
+    const [, failed] = await runs();
+    expect(failed).toMatchObject({
+      status: "failed",
+      fileUri: "https://data.scryfall.io/default-cards/default-cards-2026-10-28.jsonl.gz",
+      fileUpdatedAt: new Date("2026-10-28T09:05:49.381Z"),
+    });
   });
 });
 

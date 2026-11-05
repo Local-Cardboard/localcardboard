@@ -67,8 +67,9 @@ export interface ImportSource<
   name: string;
   // The staging tables its reading fills.
   staging: Readonly<Record<string, StagingTable>>;
-  // Finds today's file, before anything is downloaded.
-  find(): Promise<File>;
+  // Finds today's file, before anything is downloaded. A source that looks up more
+  // after learning the file notes it first, so a failure after that still logs it.
+  find(note?: (file: SourceFile) => void): Promise<File>;
   // Streams the file into staging.
   read(db: ImportDb, file: File): Promise<void>;
   // Saves the staged snapshot in the run's transaction, returning its counts.
@@ -119,7 +120,8 @@ export async function runImport<
   flags: ImportFlags = {},
 ): Promise<RunOutcome<Counts, UnchangedCounts>> {
   const startedAt = new Date();
-  let file: File | undefined;
+  // The file as far as it is known: noted by the source, then all of it once found.
+  let file: SourceFile | undefined;
   const run = () => ({
     source: source.name,
     startedAt,
@@ -139,7 +141,9 @@ export async function runImport<
     });
 
   try {
-    const found = await source.find();
+    const found = await source.find((noted) => {
+      file = noted;
+    });
     file = found;
     // Only a newer file is loaded: a stale listing of an older one is skipped (decision 34).
     const { updatedAt } = found;

@@ -291,5 +291,30 @@ describe("runImport", () => {
         },
       ]);
     });
+
+    it("when finding fails after the file is known, logging the file it found (Greptile on #188)", async () => {
+      const { source } = standIn(file());
+      const halfFound: typeof source = {
+        ...source,
+        find: async (note) => {
+          note?.({ uri: "https://example.com/stand-in-20261028.txt", updatedAt: oct28 });
+          throw new Error("the set list is gone");
+        },
+      };
+      expect(await runImport(database.db, halfFound)).toEqual({
+        status: "failed",
+        fileUri: "https://example.com/stand-in-20261028.txt",
+        error: "the set list is gone",
+        counts: { peakMemoryMb: peakMemory },
+      });
+      expect(await runs()).toMatchObject([
+        {
+          status: "failed",
+          fileUri: "https://example.com/stand-in-20261028.txt",
+          fileUpdatedAt: oct28,
+          error: "the set list is gone",
+        },
+      ]);
+    });
   });
 });
