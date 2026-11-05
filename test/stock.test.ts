@@ -278,6 +278,10 @@ describe("the stock table's rules, on a write", () => {
   it.each([
     ["a finish that isn't nonfoil, foil or etched", shock({ finish: "gilded" as "foil" })],
     ["a negative count", shock({ quantity: -1 })],
+    // JSON would turn these into no count at all (Greptile on #188).
+    ["a count that isn't a number", shock({ quantity: Number.NaN })],
+    ["an endless count", shock({ quantity: Number.POSITIVE_INFINITY })],
+    ["a count that isn't whole", shock({ quantity: 1.5 })],
     ["a shop price of zero", shock({ shopPrice: "0.00" })],
     ["a negative shop price", shock({ shopPrice: "-1.00" })],
     ["a condition outside the five", shock({ condition: "mint" as "damaged" })],

@@ -58,6 +58,13 @@ export interface ShopStock {
 // price above 0), a printing that isn't stored, or one line listed twice fails the whole
 // write, and nothing changes.
 export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> {
+  // JSON would turn a count that isn't a whole number into no count at all, so the
+  // write would quietly keep the line as just "in stock" (Greptile on #188).
+  for (const line of stock.lines) {
+    if ("quantity" in line && !Number.isSafeInteger(line.quantity)) {
+      throw new Error(`a stock line's count must be a whole number, not ${line.quantity}`);
+    }
+  }
   const lines = stock.lines.map((line) => {
     const quantity = "quantity" in line ? line.quantity : null;
     return {
