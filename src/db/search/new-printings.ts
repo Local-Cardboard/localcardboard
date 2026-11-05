@@ -1,8 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
+import { cardKey, isShown } from "@/db/shown-printings";
 import type { Term } from "@/lib/search/reader";
 import { canonicalValue } from "@/lib/search/words";
-import { card, frontArt, reprint, searchable } from "./card-printings";
+import { frontArt, reprint } from "./card-printings";
 import { layoutIn } from "./layout-lookup";
 import type { WordGroup } from "./word-group";
 
@@ -30,7 +31,11 @@ const isNew: Record<string, () => SQL> = {
   // Not the first printing by each artist: Scryfall's guide gives `new:art -new:artist`
   // as new art by the same artist, and !"Shivan Dragon" new:artist finds 52 of its 54
   // printings, reprints of old art among them (Nov 2, 2026).
-  artist: () => sql`(NOT ${firstWith(frontArt)} OR ${firstWith(artist)})`,
+  artist: () => {
+    const newArt = firstWith(frontArt);
+    const newArtist = firstWith(artist);
+    return sql`(NOT ${newArt} OR ${newArtist})`;
+  },
   flavor: () => firstWith(flavor),
   frame: () => firstWith(sql`${cardPrinting.frame}`),
 };
@@ -57,7 +62,8 @@ const FACED_LAYOUTS = [
 // 4ed 314, which breaks its line before the speaker's name where drk 101 has a space;
 // !"Jade Seedstones" new:flavor finds nothing, its flavour text being on the back
 // (Nov 2, 2026). None when it has none.
-const flavor = sql`NULLIF(regexp_replace(lower(${frontFlavor()}), '[^[:alnum:]]+', '', 'g'), '')`;
+const frontText = frontFlavor();
+const flavor = sql`NULLIF(regexp_replace(lower(${frontText}), '[^[:alnum:]]+', '', 'g'), '')`;
 
 // The front face's flavour text. The flavour text column holds each face's that has
 // one, so its first is the back's when only the back has one: for a card with faces,
@@ -65,8 +71,9 @@ const flavor = sql`NULLIF(regexp_replace(lower(${frontFlavor()}), '[^[:alnum:]]+
 // for those, as reading every printing's takes over a second on the full card file.
 function frontFlavor(): SQL {
   const faces = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
+  const hasFaces = layoutIn(FACED_LAYOUTS);
   return sql`CASE WHEN cardinality(${cardPrinting.faceFlavorText}) = 0 THEN NULL
-    WHEN ${layoutIn(FACED_LAYOUTS)} THEN ${faces}
+    WHEN ${hasFaces} THEN ${faces}
     ELSE ${cardPrinting.faceFlavorText}[1] END`;
 }
 
@@ -83,11 +90,11 @@ const picturePrinting = layoutIn(["art_series", "front_card"]);
 function firstWith(value: SQL, order: SQL = BY_DATE): SQL {
   return sql`(${cardPrinting.scryfallId} IN (
     SELECT DISTINCT ON (card, value) id FROM (
-      SELECT ${card} AS card, ${value} AS value, ${cardPrinting.scryfallId} AS id,
+      SELECT ${cardKey} AS card, ${value} AS value, ${cardPrinting.scryfallId} AS id,
         ${cardPrinting.releasedAt} AS released, ${reprint} AS reprint,
         ${cardPrinting.promo} AS promo, ${cardPrinting.variation} AS variation,
         substring(${cardPrinting.collectorNumber} FROM '[0-9]+')::int AS number
-      FROM ${cardPrinting} WHERE ${searchable} AND NOT ${picturePrinting} OFFSET 0
+      FROM ${cardPrinting} WHERE ${isShown} AND NOT ${picturePrinting} OFFSET 0
     ) AS printing
     WHERE value IS NOT NULL
     ORDER BY card, value, ${order})) IS TRUE`;

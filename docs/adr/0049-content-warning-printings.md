@@ -5,7 +5,7 @@ date: Oct 29, 2026
 
 # Content-warning printings are loaded but not shown
 
-Printings with a content warning are loaded, so a shop's copy still matches, but screens don't show them; M5 works out how
+Printings with a content warning are loaded, so a shop's copy still matches, but screens don't show them: search and every screen read printings through the shown printings module, which leaves them out
 
 **Why:**
 
@@ -16,3 +16,4 @@ Printings with a content warning are loaded, so a shop's copy still matches, but
 **Changes:**
 
 - Oct 29, 2026, narrowed: search leaves them out entirely, and `is:contentwarning` matches nothing
+- Nov 4, 2026, settled how (Ronny, in the grilling after the whole-repo architecture review): through the shown printings module, built before M5, instead of each M5 screen working it out

@@ -2,6 +2,12 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { rows, withTimeLimit, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
+import {
+  cardKey,
+  readShownPrinting,
+  shownPrintingJson,
+  type ShownPrinting,
+} from "@/db/shown-printings";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
 import { displayOptionsOf, withoutDisplayOptions } from "@/lib/search/display-options";
 import { postgresPattern } from "@/lib/search/patterns";
@@ -16,7 +22,6 @@ import {
 } from "@/lib/search/reader";
 import { canonicalValue, isPlusSignedNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
-import { card } from "./card-printings";
 import { cardShapeWords } from "./card-shapes";
 import { cheapestWords } from "./cheapest";
 import { colourWords } from "./colours";
@@ -26,7 +31,6 @@ import { matchingAndFitting, type FittingSearch } from "./copies";
 import { dateWords } from "./dates";
 import { defaultWords } from "./default";
 import { devotionWords } from "./devotion";
-import { displayFields, displayJson, type DisplayFields } from "./display";
 import { extrasCondition } from "./extras";
 import { fieldWords } from "./fields";
 import { finishWords } from "./finishes";
@@ -96,15 +100,16 @@ export interface SearchRequest {
 
 // One result: a card, or with unique:prints one printing of it (#138), or with
 // unique:art one artwork (#139).
-// Its display fields (display.ts) are those of the printing it is shown by.
-export interface SearchCard extends DisplayFields {
+// Its display fields are those of the shown printing it is shown by (shown-printings.ts),
+// its card's key among them.
+export interface SearchCard extends ShownPrinting {
   // The representative printing (decision 69, representative.ts): of the card's matching
   // printings, those a shop has a fitting copy of when there are any; of those, the
   // newest released is:default one, else the newest released; English first; an
   // unreleased preview only when nothing else matches; or as prefer: says. With
   // unique:prints, the result's own printing; with unique:art, picked so among the
   // artwork's matching printings.
-  printing: DisplayFields["printing"];
+  printing: ShownPrinting["printing"];
   // False only for a result shown by include:unstocked.
   inStock: boolean;
   // The counted shops with a fitting copy: one of a matching printing (with
@@ -215,11 +220,11 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
 
   try {
     const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter);
+    const printing = condition(filter, "printing", context);
+    const pair = hasCopyWord(filter) ? condition(filter, "pair", context) : undefined;
     const fitting = {
-      printing: sql`${condition(filter, "printing", context)} AND ${extras}`,
-      pair: hasCopyWord(filter)
-        ? sql`${condition(filter, "pair", context)} AND ${extras}`
-        : undefined,
+      printing: sql`${printing} AND ${extras}`,
+      pair: pair && sql`${pair} AND ${extras}`,
       area,
       result: resultKey(displayOptions.unique),
     };
@@ -251,11 +256,11 @@ function foundNothing({ total, leftOut }: { total: number; leftOut: number }): b
 async function suggestionIfInTime(
   db: Db,
   filter: Part,
-  shown: SQL,
+  extras: SQL,
   text: string,
 ): Promise<DidYouMean | undefined> {
   try {
-    return await suggestCorrection(db, filter, shown, text);
+    return await suggestCorrection(db, filter, extras, text);
   } catch (error) {
     if (!isStatementTimeout(error)) throw error;
     return undefined;
@@ -405,7 +410,8 @@ function condition(part: Part, side: Side, context: SearchContext): SQL {
 function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
   const tests = group.parts.map((part) => condition(part, side, context));
   const join = group.join === "or" ? sql` OR ` : sql` AND `;
-  return sql`(${sql.join(tests, join)})`;
+  const joined = sql.join(tests, join);
+  return sql`(${joined})`;
 }
 
 // The word groups, each in a file of its own (docs/agents/search-words.md). A new
@@ -509,8 +515,8 @@ function termCondition(term: Term, side: Side, context: SearchContext): SQL {
 interface PageRow {
   total: number | string;
   left_out: number | string;
-  // The display fields as JSON (display.ts). Null on the one row a page past the last
-  // returns, which carries only the total; the other columns are null with it.
+  // The display fields as JSON (shown-printings.ts). Null on the one row a page past
+  // the last returns, which carries only the total; the other columns are null with it.
   display: string | null;
   in_stock: boolean;
   shops: string;
@@ -530,7 +536,7 @@ const backRepeatsFront = sql`CASE
 // What one result stands for, by the search's unique: value (words.ts), read through
 // cardPrinting: a card, a printing (#138), or an artwork (#139).
 const RESULT_KEYS: Record<string, SQL> = {
-  cards: card,
+  cards: cardKey,
   prints: sql`${cardPrinting.scryfallId}`,
   // Every face's illustration ID, as Scryfall tells a two-faced printing's artworks apart
   // by its back too, and whether its back repeats its front's, as Scryfall tells a token
@@ -565,19 +571,25 @@ async function findCards(
   { fitting, includeUnstocked, preference, order, page, pageSize }: FindOptions,
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   // One statement finds the page and the total, so the limit covers the whole search.
+  const matching = matchingAndFitting(fitting);
+  const shops = resultShops();
+  const inStockColumn = inStock(sql`matching.result`);
+  const representative = representativeOrder(preference);
+  const display = shownPrintingJson(sql`placed.scryfall_id`);
+  const shopsColumn = shopsJson(sql`placed.result`, fitting.area);
   return withTimeLimit(db, TIME_LIMIT_MS, async (tx) => {
     const found = await rows<PageRow>(
       tx,
       sql`
-        WITH ${matchingAndFitting(fitting)},
-        ${resultShops()},
+        WITH ${matching},
+        ${shops},
         -- One printing per result: a card's representative printing (representative.ts),
         -- or with unique:prints the printing itself, or with unique:art an artwork's
         -- printing picked the same way.
         results AS (
-          SELECT DISTINCT ON (result) *, ${inStock(sql`matching.result`)} AS in_stock
+          SELECT DISTINCT ON (result) *, ${inStockColumn} AS in_stock
           FROM matching
-          ORDER BY result, ${representativeOrder(preference)}
+          ORDER BY result, ${representative}
         ),
         -- With what the order looks up for each result (order.ts).
         kept AS (
@@ -594,10 +606,11 @@ async function findCards(
           SELECT *, row_number() OVER (ORDER BY ${order.by}) AS place FROM shown
         )
         -- The counts joined to the page, so a page past the last still has a row.
-        -- The display fields are looked up here, for the shown page only (display.ts).
+        -- The display fields and the shops' fields are looked up here, for the shown page
+        -- only (shown-printings.ts, src/db/shops.ts).
         SELECT counted.total, counted.left_out,
-          ${displayJson(sql`placed.scryfall_id`)} AS display, placed.in_stock,
-          ${shopsJson(sql`placed.result`)} AS shops
+          ${display} AS display, placed.in_stock,
+          ${shopsColumn} AS shops
         FROM (
           SELECT (SELECT count(*) FROM kept) AS total,
             (SELECT count(*) FROM results) - (SELECT count(*) FROM kept) AS left_out
@@ -605,11 +618,11 @@ async function findCards(
         LEFT JOIN placed ON true
         ORDER BY placed.place`,
     );
-    const cards = found.flatMap((row): SearchCard[] =>
-      row.display === null
-        ? []
-        : [{ ...displayFields(row.display), inStock: row.in_stock, shops: readShops(row.shops) }],
-    );
+    const cards = found.flatMap((row): SearchCard[] => {
+      if (row.display === null) return [];
+      const shops = readShops(row.shops);
+      return [{ ...readShownPrinting(row.display), inStock: row.in_stock, shops }];
+    });
     const counts = found[0];
     return { cards, total: Number(counts?.total ?? 0), leftOut: Number(counts?.left_out ?? 0) };
   });

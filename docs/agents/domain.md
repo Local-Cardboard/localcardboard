@@ -25,6 +25,6 @@ If the concept you need isn't in the glossary yet, that's a signal: either you'r
 
 ## Flag decision conflicts
 
-If your output contradicts an ADR, surface it explicitly, and ask Ronny before re-deciding it (CLAUDE.md):
+If your output contradicts an ADR, surface it explicitly. Ask Ronny before re-deciding one about a feature, a cost or an outside rule; re-decide a technical one yourself and record why (CLAUDE.md):
 
 > _Contradicts decision 33 (printings are never deleted), but worth reopening because…_

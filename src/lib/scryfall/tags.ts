@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
 import { z } from "zod";
+import { peakMemoryMb } from "@/db/import-run";
 import { withDownloadFolder } from "@/lib/http-client";
 import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
 import { describeProblem } from "@/lib/parse";
@@ -278,8 +279,7 @@ export async function checkTags(client: ScryfallClient): Promise<TagCheckReport>
   }
   return {
     ...(files as Record<TagKind, TagFileReport>),
-    // maxRSS is in kilobytes.
-    peakMemoryMb: Math.round(process.resourceUsage().maxRSS / 1024),
+    peakMemoryMb: peakMemoryMb(),
   };
 }
 

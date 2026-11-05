@@ -7,13 +7,12 @@ import {
   readDatabaseFacts,
 } from "@/db/search/dev-stock";
 import { search, type SearchRequest } from "@/db/search/engine";
-import { loadShops } from "@/db/shops";
+import { listCountedShops, loadShops } from "@/db/shops";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import {
   downtownTulsa,
   loadPrintings,
   loadStock,
-  markMissing,
   printingId,
   searchLines,
   testShops,
@@ -55,6 +54,9 @@ const BOLTS = [
   "Lightning Bolt",
 ];
 
+// Which stock lines count (in stock, at a counted shop, on a shown printing) is the stock
+// module's, tested in stock.test.ts; these check what search makes of them.
+
 describe("search, by default", () => {
   it("shows only cards with at least one copy at a listed shop (decision 60)", async () => {
     await loadStock(database, [
@@ -73,20 +75,6 @@ describe("search, by default", () => {
     const result = await find("bolt or shock");
     expect(result).toMatchObject({ total: 1, leftOut: 4 });
     expect(await find("shock")).toMatchObject({ total: 1, leftOut: 0 });
-  });
-
-  it("leaves out stock at a missing printing, with the printing (decision 77)", async () => {
-    await loadStock(database, [
-      { shop: "test-downtown", scryfallId: printingId("Shock") },
-      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "lea") },
-    ]);
-    await markMissing(database, [printingId("Shock"), printingId("Lightning Bolt", "lea")]);
-    // Lightning Bolt still matches by its m11 printing, which no shop has; Shock not at all.
-    expect(await find("shock or lightning")).toMatchObject({ total: 0, leftOut: 2 });
-    expect(await names("shock or lightning include:unstocked")).toEqual([
-      "Emeritus of Conflict // Lightning Bolt",
-      "Lightning Bolt",
-    ]);
   });
 });
 
@@ -151,19 +139,6 @@ describe("each in-stock card", () => {
 });
 
 describe("the search area (decision 74)", () => {
-  it("counts only listed shops within its distance, each with its distance, nearest first", async () => {
-    await loadStock(database, [
-      { shop: "test-oklahoma-city", scryfallId: printingId("Shock") },
-      { shop: "test-midtown", scryfallId: printingId("Shock") },
-      { shop: "test-downtown", scryfallId: printingId("Shock") },
-      { shop: "test-unlisted", scryfallId: printingId("Shock") },
-    ]);
-    const [shock] = (await find("shock", { area: tulsa })).cards;
-    expect(shock?.shops.map((shop) => shop.slug)).toEqual(["test-downtown", "test-midtown"]);
-    expect(shock?.shops[0]?.distanceMiles).toBeCloseTo(0.7, 1);
-    expect(shock?.shops[1]?.distanceMiles).toBeCloseTo(5.5, 1);
-  });
-
   it("leaves out and counts a card stocked only outside it", async () => {
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: printingId("Shock") },
@@ -193,6 +168,21 @@ describe("the search area (decision 74)", () => {
     );
   });
 
+  it("gives each shop as the counted shops give it, with its lowest shop price", async () => {
+    await loadStock(database, [
+      { shop: "test-midtown", scryfallId: printingId("Shock"), shopPrice: "0.40" },
+      { shop: "test-downtown", scryfallId: printingId("Shock") },
+    ]);
+    for (const area of [undefined, tulsa]) {
+      const [shock] = (await find("shock", { area })).cards;
+      const [downtown, midtown] = await listCountedShops(database.db, { area });
+      expect(shock?.shops).toEqual([
+        { ...downtown, lowestShopPrice: "1.00" },
+        { ...midtown, lowestShopPrice: "0.40" },
+      ]);
+    }
+  });
+
   it("is never written into the search text", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
     const result = await find("shock", { area: tulsa });
@@ -211,13 +201,24 @@ describe("the search area (decision 74)", () => {
 });
 
 describe("made-up stock (decision 66)", () => {
-  it("is written by nothing in the app but the development stock loader", () => {
-    const files = readdirSync("src", { recursive: true, encoding: "utf8" })
+  const appFiles = () =>
+    readdirSync("src", { recursive: true, encoding: "utf8" })
       .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
-      .filter((file) => /stockLine|stock_line/.test(readFileSync(`src/${file}`, "utf8")));
-    // The table, the read-only summary, and the loader. M4's importer joins them.
-    expect(files.sort()).toEqual(["db/schema.ts", "db/search/dev-stock.ts", "db/stock.ts"]);
-    expect(readFileSync("src/db/stock.ts", "utf8")).not.toMatch(/INSERT|UPDATE|DELETE|COPY/i);
+      .sort();
+
+  it("can be written only through the stock module: nothing else in the app names the stock table", () => {
+    const naming = appFiles().filter((file) =>
+      /stockLine|stock_line/.test(readFileSync(`src/${file}`, "utf8")),
+    );
+    // The table, and the stock module. M4's importer writes through the module.
+    expect(naming).toEqual(["db/schema.ts", "db/stock.ts"]);
+  });
+
+  it("is written by nothing in the app but the development stock loader", () => {
+    const writing = appFiles().filter((file) =>
+      /["'`]made-up["'`]/.test(readFileSync(`src/${file}`, "utf8")),
+    );
+    expect(writing).toEqual(["db/search/dev-stock.ts"]);
   });
 
   describe("the development stock loader", () => {

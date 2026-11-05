@@ -1,6 +1,7 @@
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres, { type Sql } from "postgres";
 import { getDatabaseUrl } from "@/lib/env";
+import { copyRows, withStager, type ImportDb } from "./staging";
 
 // $client lets a one-off job close the connection when it's done.
 type Db = PostgresJsDatabase & { $client: Sql };
@@ -13,8 +14,8 @@ export function getDb(): Db {
   return db;
 }
 
-// For import jobs: a client with exactly one connection, so temporary staging
-// tables, COPY and the final transaction all happen on the same session.
-export function connectForImport(): Db {
-  return drizzle({ client: postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} }) });
+// For import jobs: their one connection, staging rows with COPY.
+export function connectForImport(): Db & ImportDb {
+  const client = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+  return withStager(drizzle({ client }), copyRows(client));
 }

@@ -1,10 +1,13 @@
 // Loads Scryfall's function tags and art tags (its Oracle Tags and Art Tags files) for
 // tag search. To run nightly (M6).
 //   npm run import:tags                    loads the function tag file, then the art tag
-//                                          file, each its own run: all or nothing, logged
-//                                          in import_run with its counts. A file no newer
-//                                          than the newest of its kind loaded is skipped
-//                                          and logged as unchanged. A run adds new tags and
+//                                          file, each its own import run: all or nothing,
+//                                          logged in import_run with its counts and peak
+//                                          memory; a failed run logs what it read so far
+//                                          and what its brake would have removed. A file
+//                                          no newer than the newest of its kind loaded is
+//                                          skipped before downloading and logged as
+//                                          unchanged. A run adds new tags and
 //                                          taggings, updates changed tags and deletes the
 //                                          ones no longer in its file; its safety brake
 //                                          stops it, changing nothing, when it would
@@ -25,11 +28,10 @@
 //                                          applies to both files, but a file already
 //                                          loaded is skipped, so on a same-day rerun it
 //                                          reaches only the one the brake stopped
-import { copyRows } from "@/db/staging";
 import { describeOdd } from "@/lib/odd-records";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
-import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
+import { TAG_KINDS } from "@/lib/scryfall/shapes";
 import { checkTags, TAG_FILES } from "@/lib/scryfall/tags";
 import { runImportCommand } from "./command";
 
@@ -50,31 +52,15 @@ await runImportCommand("import:tags", {
     }
     console.log(`  peak memory ${report.peakMemoryMb} MB`);
   },
+  // Each file is its own run, printed under its name.
   run: async (db, flags) => {
-    const outcomes = await importTagFiles({
-      db,
-      client,
-      stageRows: copyRows(db.$client),
-      ...flags,
-    });
-    for (const kind of TAG_KINDS) printOutcome(kind, outcomes[kind]);
-    // maxRSS is in kilobytes.
-    console.log(`  peak memory ${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);
-
-    const failed = TAG_KINDS.filter((kind) => outcomes[kind].status === "failed");
-    if (failed.length > 0) {
-      const names = failed.map((kind) => TAG_FILES[kind].name).join(" and ");
-      throw new Error(`${names} failed; see above`);
-    }
+    const outcomes = await importTagFiles({ db, client, ...flags });
+    return TAG_KINDS.map((kind) => ({ name: TAG_FILES[kind].name, outcome: outcomes[kind] }));
   },
+  print: printOutcome,
 });
 
-function printOutcome(kind: TagKind, outcome: TagFileOutcome) {
-  const name = TAG_FILES[kind].name;
-  if (outcome.status === "failed") {
-    console.error(`import:tags: ${name} failed: ${outcome.error}`);
-    return;
-  }
+function printOutcome(outcome: Exclude<TagFileOutcome, { status: "failed" }>, name?: string) {
   console.log(`import:tags: ${name} ${outcome.status}, ${outcome.fileUri}`);
   if (outcome.status === "unchanged") return;
   const { counts } = outcome;
@@ -88,10 +74,4 @@ function printOutcome(kind: TagKind, outcome: TagFileOutcome) {
   );
   console.log(`  odd       ${counts.oddRecords.length} lines skipped`);
   for (const odd of counts.oddRecords) console.warn(`  warning: ${describeOdd(odd)}`);
-  for (const override of counts.brakeOverridden ?? []) {
-    console.warn(
-      `  warning: --allow-missing let ${override.removed} of ${override.stored} ` +
-        `${kind} ${override.table}s be removed`,
-    );
-  }
 }

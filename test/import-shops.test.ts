@@ -1,23 +1,32 @@
-import { asc, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { shop, shopWeeklyEvent } from "@/db/schema";
-import { loadShops } from "@/db/shops";
+import { importRun, shop, shopWeeklyEvent } from "@/db/schema";
+import { loadShops, shopSchedule } from "@/db/shops";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
+import { importShopFile, SHOP_FILE_SOURCE } from "@/lib/shop-import";
 import { openTestDatabase, resetShops, type TestDatabase } from "./db";
-import { testShop } from "./fixtures";
+import { readShopFile, testShop } from "./fixtures";
 
 let database: TestDatabase;
+// Where the import run's tests write their shop files.
+let folder: string;
 
 beforeAll(async () => {
   database = await openTestDatabase();
+  folder = await mkdtemp(join(tmpdir(), "shop-import-"));
 });
 
 beforeEach(async () => {
   await resetShops(database);
+  await database.rows(sql`DELETE FROM import_run WHERE source = ${SHOP_FILE_SOURCE}`);
 });
 
 afterAll(async () => {
   await database.close();
+  await rm(folder, { recursive: true, force: true });
 });
 
 const withEvents: ShopEntry = testShop("game-night", {
@@ -70,21 +79,46 @@ describe("loadShops", () => {
       location: { lat: 36.154, lng: -95.9928 },
       inventoryRoute: "none",
       listed: true,
-      hours: null,
       scheduleCheckedOn: null,
     });
-    expect(gameNight?.hours).toEqual(withEvents.hours);
     expect(gameNight?.scheduleCheckedOn).toBe("2026-10-28");
-    expect(await events()).toMatchObject([
-      {
-        shopId: gameNight?.id,
-        dayOfWeek: 4,
-        startsAt: "18:00:00",
-        format: "commander",
-        name: null,
-      },
-      { dayOfWeek: 5, startsAt: "19:00:00", name: "Friday Night Magic", feeCents: 500 },
-    ]);
+  });
+
+  it("reads a listed shop's schedule back by slug as the file gave it", async () => {
+    await loadShops(database.db, [testShop("plain"), withEvents]);
+    expect(await shopSchedule(database.db, "game-night")).toEqual({
+      timeZone: "America/Chicago",
+      hours: withEvents.hours,
+      weeklyEvents: [
+        { day: "thu", startsAt: "18:00", format: "commander" },
+        {
+          day: "fri",
+          startsAt: "19:00",
+          format: "standard",
+          name: "Friday Night Magic",
+          feeCents: 500,
+        },
+      ],
+    });
+    // No hours and no weekly events: unknown hours, none listed.
+    expect(await shopSchedule(database.db, "plain")).toEqual({ timeZone: "America/Chicago" });
+  });
+
+  it("reads each listed shop in data/shops.json back as the file gives it", async () => {
+    const entries = parseShopFile(readShopFile());
+    await loadShops(database.db, entries);
+    for (const { slug, listed, timeZone, hours, weeklyEvents } of entries) {
+      const expected = listed
+        ? { timeZone, ...(hours && { hours }), ...(weeklyEvents?.length && { weeklyEvents }) }
+        : undefined;
+      expect(await shopSchedule(database.db, slug), slug).toEqual(expected);
+    }
+  });
+
+  it("reads back no schedule for a hidden shop or a slug not loaded", async () => {
+    await loadShops(database.db, [{ ...withEvents, listed: false }]);
+    expect(await shopSchedule(database.db, "game-night")).toBeUndefined();
+    expect(await shopSchedule(database.db, "nowhere")).toBeUndefined();
   });
 
   it("changes nothing when the same file is loaded twice", async () => {
@@ -107,8 +141,8 @@ describe("loadShops", () => {
     const [, plain] = await shops();
     expect(plain).toMatchObject({ phone: "(918) 555-0199", listed: false });
     expect(plain!.updatedAt.getTime()).toBeGreaterThanOrEqual(plain!.createdAt.getTime());
-    expect(await events()).toMatchObject([
-      { dayOfWeek: 3, startsAt: "18:30:00", format: "pauper" },
+    expect((await shopSchedule(database.db, "game-night"))?.weeklyEvents).toEqual([
+      { day: "wed", startsAt: "18:30", format: "pauper" },
     ]);
   });
 
@@ -117,7 +151,7 @@ describe("loadShops", () => {
     const summary = await loadShops(database.db, [testShop("plain")]);
     expect(summary.notInFile).toEqual(["game-night"]);
     expect((await shops()).map((row) => row.slug)).toEqual(["game-night", "plain"]);
-    expect(await events()).toHaveLength(2);
+    expect((await shopSchedule(database.db, "game-night"))?.weeklyEvents).toHaveLength(2);
   });
 
   it("writes nothing when one shop fails", async () => {
@@ -126,11 +160,6 @@ describe("loadShops", () => {
     await expect(
       loadShops(database.db, [testShop("first"), testShop("dup"), testShop("dup")]),
     ).rejects.toThrow();
-    expect(await shops()).toEqual([]);
-  });
-
-  it("writes nothing for an invalid file, because validation comes first", async () => {
-    expect(() => parseShopFile([{ ...testShop("bad"), state: "Oklahoma" }])).toThrow(/state/);
     expect(await shops()).toEqual([]);
   });
 
@@ -143,6 +172,76 @@ describe("loadShops", () => {
     `);
     expect(rows.map((row) => ({ ...row, srid: Number(row.srid) }))).toEqual([
       { type: "POINT", srid: 4326, lat: 36.154, lng: -95.9928 },
+    ]);
+  });
+});
+
+describe("importShopFile", () => {
+  async function shopFile(name: string, entries: unknown): Promise<string> {
+    const path = join(folder, name);
+    await writeFile(path, JSON.stringify(entries));
+    return path;
+  }
+
+  const runs = () =>
+    database.db
+      .select()
+      .from(importRun)
+      .where(eq(importRun.source, SHOP_FILE_SOURCE))
+      .orderBy(asc(importRun.id));
+  const peakMemoryMb = expect.any(Number);
+
+  it("loads the shop file through the import run and logs one succeeded row with its counts", async () => {
+    const path = await shopFile("shops.json", [testShop("plain"), withEvents]);
+
+    const counts = {
+      shops: 2,
+      added: ["plain", "game-night"],
+      updated: [],
+      unchanged: 0,
+      notInFile: [],
+      eventsWritten: 2,
+      peakMemoryMb,
+    };
+    expect(await importShopFile(database.db, path)).toEqual({
+      status: "succeeded",
+      fileUri: path,
+      counts,
+    });
+    expect((await shops()).map((row) => row.slug)).toEqual(["game-night", "plain"]);
+    expect(await runs()).toMatchObject([
+      { status: "succeeded", fileUri: path, fileUpdatedAt: null, counts, error: null },
+    ]);
+  });
+
+  it("always loads the file, having no file date, and logs each run", async () => {
+    const path = await shopFile("shops.json", [testShop("plain")]);
+    await importShopFile(database.db, path);
+
+    expect(await importShopFile(database.db, path)).toMatchObject({
+      status: "succeeded",
+      counts: { added: [], unchanged: 1 },
+    });
+    expect(await runs()).toMatchObject([{ status: "succeeded" }, { status: "succeeded" }]);
+  });
+
+  it("logs a failed row and changes nothing when the file fails its check", async () => {
+    await importShopFile(database.db, await shopFile("shops.json", [testShop("plain")]));
+    const before = { shops: await shops(), events: await events() };
+
+    // The first shop's change is valid, but the second shop fails the check.
+    const bad = await shopFile("bad.json", [
+      testShop("plain", { phone: "(918) 555-0199" }),
+      { ...testShop("bad"), state: "Oklahoma" },
+    ]);
+    const outcome = await importShopFile(database.db, bad);
+
+    const error = expect.stringMatching(/^the shop file is invalid:\nshop 2 \(bad\): state/);
+    expect(outcome).toEqual({ status: "failed", fileUri: bad, error, counts: { peakMemoryMb } });
+    expect({ shops: await shops(), events: await events() }).toEqual(before);
+    expect(await runs()).toMatchObject([
+      { status: "succeeded" },
+      { status: "failed", fileUri: bad, counts: { peakMemoryMb }, error },
     ]);
   });
 });

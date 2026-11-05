@@ -1,31 +1,48 @@
 import { describe, expect, it } from "vitest";
-import { parseShopFile } from "@/lib/shop-file";
+import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { readShopFile, testShop } from "./fixtures";
 
+// The rules data/shops.json must follow (decision 23): it parses, slugs are unique,
+// and every shop lies in Oklahoma. Not how many shops there are, or their listing,
+// inventory routes or time zones, which change as shops join.
+function checkShopFile(file: unknown): void {
+  for (const { slug, state, location } of parseShopFile(file)) {
+    expect(state, slug).toBe("OK");
+    expect(location.lat, slug).toBeGreaterThan(33.6);
+    expect(location.lat, slug).toBeLessThan(37);
+    expect(location.lng, slug).toBeGreaterThan(-103);
+    expect(location.lng, slug).toBeLessThan(-94.4);
+  }
+}
+
 describe("data/shops.json", () => {
-  const shops = parseShopFile(readShopFile());
+  const file = readShopFile() as ShopEntry[];
 
-  it("holds the 16 pilot shops, each with its own slug", () => {
-    expect(shops).toHaveLength(16);
-    expect(new Set(shops.map((shop) => shop.slug)).size).toBe(16);
+  it("follows the shop file's rules", () => {
+    expect(() => checkShopFile(file)).not.toThrow();
   });
 
-  it("starts every shop listed, with no inventory route, on Tulsa time", () => {
-    for (const shop of shops) {
-      expect(shop.listed, shop.slug).toBe(true);
-      expect(shop.inventoryRoute, shop.slug).toBe("none");
-      expect(shop.timeZone, shop.slug).toBe("America/Chicago");
-    }
+  it("still follows them with a 17th shop", () => {
+    expect(() => checkShopFile([...file, testShop("a-17th-shop")])).not.toThrow();
   });
 
-  it("puts every shop inside Oklahoma", () => {
-    for (const { slug, state, location } of shops) {
-      expect(state, slug).toBe("OK");
-      expect(location.lat, slug).toBeGreaterThan(33.6);
-      expect(location.lat, slug).toBeLessThan(37);
-      expect(location.lng, slug).toBeGreaterThan(-103);
-      expect(location.lng, slug).toBeLessThan(-94.4);
-    }
+  it("still follows them once a shop has an inventory route", () => {
+    const [first, ...rest] = file;
+    const routed = [{ ...first!, inventoryRoute: "scheduled_export" as const }, ...rest];
+    expect(() => checkShopFile(routed)).not.toThrow();
+  });
+
+  it("breaks them with a duplicate slug", () => {
+    expect(() => checkShopFile([...file, file[0]])).toThrow(/slug is used by another shop/);
+  });
+
+  it("breaks them with a shop outside Oklahoma", () => {
+    const dallas = testShop("a-dallas-shop", {
+      city: "Dallas",
+      postalCode: "75201",
+      location: { lat: 32.7767, lng: -96.797, source: "manual" },
+    });
+    expect(() => checkShopFile([...file, dallas])).toThrow(/a-dallas-shop/);
   });
 });
 

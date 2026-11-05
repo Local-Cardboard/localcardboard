@@ -1,8 +1,8 @@
 import { sql, type SQL } from "drizzle-orm";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
+import { cardKey, isShown } from "@/db/shown-printings";
 import { landLists, type LandList } from "@/lib/land-list-file";
-import { card, searchable } from "./card-printings";
 import { inList } from "./compare";
 import type { WordGroup } from "./word-group";
 
@@ -16,8 +16,8 @@ import type { WordGroup } from "./word-group";
 // reversible Steam Vents // Steam Vents (ecl 348) beside Steam Vents.
 function onList(names: readonly string[]): SQL {
   const nameList = inList([...names]);
-  return sql`${card} IN (
-    SELECT ${card} FROM ${cardPrinting} WHERE ${cardPrinting.name} IN (${nameList}))`;
+  return sql`${cardKey} IN (
+    SELECT ${cardKey} FROM ${cardPrinting} WHERE ${cardPrinting.name} IN (${nameList}))`;
 }
 
 export const landListWords: WordGroup = {
@@ -39,7 +39,7 @@ export async function landNamesMatchingNoCard(
   const found = await rows<{ name: string }>(
     db,
     sql`SELECT DISTINCT ${cardPrinting.name} AS name FROM ${cardPrinting}
-      WHERE ${searchable} AND ${cardPrinting.name} IN (${nameList})`,
+      WHERE ${isShown} AND ${cardPrinting.name} IN (${nameList})`,
   );
   const foundNames = new Set(found.map(({ name }) => name));
   return listed.filter(({ name }) => !foundNames.has(name));

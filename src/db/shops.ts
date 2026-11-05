@@ -1,47 +1,32 @@
 import { and, asc, eq, sql, type SQL } from "drizzle-orm";
-import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { isDeepStrictEqual } from "node:util";
-import { weekdays, type ShopEntry } from "@/lib/shop-file";
-import { inArea, milesBetween, type Area, type LatLng } from "./geography";
+import {
+  fromStoredSchedule,
+  toStoredSchedule,
+  type Schedule,
+  type StoredSchedule,
+  type StoredWeeklyEvent,
+} from "@/lib/schedule";
+import type { ShopEntry } from "@/lib/shop-file";
+import { inArea, milesBetween, type Area } from "./geography";
+import { jsonObject, rows, type Db } from "./query";
 import { shop, shopWeeklyEvent } from "./schema";
 
-type Db = PgAsyncDatabase<PgQueryResultHKT>;
-type ShopRow = typeof shop.$inferSelect;
-
-export type NearbyShop = ShopRow & { distanceMiles: number };
-
-// Listed shops within `miles` of `point`, nearest first.
-export async function shopsNear(db: Db, point: LatLng, miles: number): Promise<NearbyShop[]> {
-  const distance = milesBetween(shop.location, point).mapWith(Number);
-  return (
-    await db
-      .select({ shop, distanceMiles: distance })
-      .from(shop)
-      .where(and(eq(shop.listed, true), inArea(shop.location, { place: point, miles })))
-      .orderBy(distance, asc(shop.slug))
-  ).map((row) => ({ ...row.shop, distanceMiles: row.distanceMiles }));
+// Which shops count (decisions 26 and 74; glossary, "counted shop"): listed shops,
+// inside the search area when there is one. A name narrows them as the shop lookup
+// does (#110; decisions 68 and 74), for search's shop: and M5's as-you-type list:
+// shops whose slug is the name or whose name holds it, ignoring case; the name is
+// plain text, never a pattern.
+export interface CountedShopFilter {
+  area?: Area;
+  name?: string;
 }
 
-// The shops that count for a search, as a subquery: every listed shop, or only those
-// inside the area when there is one (decision 74). Columns: id, slug, name, and
-// distance_miles, null without an area.
-export function countedShops(area: Area | undefined): SQL {
-  const distance = area ? milesBetween(shop.location, area.place) : sql`NULL::double precision`;
-  return sql`(
-    SELECT ${shop.id} AS id, ${shop.slug} AS slug, ${shop.name} AS name, ${distance} AS distance_miles
-    FROM ${shop}
-    WHERE ${shop.listed}${area ? sql` AND ${inArea(shop.location, area)}` : sql``}
-  )`;
-}
-
-// The shop lookup (#110; decisions 68 and 74), behind search's shop: and M5's
-// as-you-type list: listed shops whose slug is the text or whose name holds it,
-// ignoring case. The text is plain text, never a pattern.
-export function shopNamed(text: string): SQL {
-  const lower = text.toLowerCase();
-  return sql`${shop.listed} AND (lower(${shop.slug}) = ${lower} OR strpos(lower(${shop.name}), ${lower}) > 0)`;
-}
-
+// What a counted shop carries, for search results and pages. Each field's lookup sits
+// beside its place, here and nowhere else: adding one (an address, a last updated) is its
+// type in FoundShop and its lookup in foundShopFields. Search carries only each shop's ID
+// and looks these up for the shown page's shops alone, in the last step of its one
+// statement, as it does a result's display fields (shown-printings.ts; decision 71).
 export interface FoundShop {
   slug: string;
   name: string;
@@ -49,43 +34,110 @@ export interface FoundShop {
   distanceMiles?: number;
 }
 
-// The shops the text names inside the search area, nearest first, or every listed
-// shop it names, by slug, without one.
-export function lookUpShops(db: Db, text: string, area?: Area): Promise<FoundShop[]> {
-  return namedShops(db, text, area, area && inArea(shop.location, area));
+// A lookup for each field, read through shop, given the distance from the area's middle:
+// null without an area.
+function foundShopFields(distance: SQL): Record<keyof FoundShop, SQL> {
+  return { slug: sql`${shop.slug}`, name: sql`${shop.name}`, distanceMiles: distance };
 }
 
-// The listed shops the text names outside the search area, nearest first: why a
-// shop: term matches nothing (decision 74).
-export function shopsOutside(db: Db, text: string, area: Area): Promise<FoundShop[]> {
-  return namedShops(db, text, area, sql`NOT ${inArea(shop.location, area)}`);
+// A found shop as countedShops' `found` column holds it, its distance null without an
+// area.
+export type FoundShopJson = Omit<FoundShop, "distanceMiles"> & { distanceMiles: number | null };
+
+// The found shop, with a distance only when there's an area.
+export function readFoundShop({ distanceMiles, ...found }: FoundShopJson): FoundShop {
+  return distanceMiles === null ? found : { ...found, distanceMiles };
 }
 
-async function namedShops(
-  db: Db,
-  text: string,
-  area: Area | undefined,
-  where: SQL | undefined,
-): Promise<FoundShop[]> {
-  const distance = area && milesBetween(shop.location, area.place).mapWith(Number);
-  const found = await db
-    .select({ slug: shop.slug, name: shop.name, distanceMiles: distance ?? sql<null>`NULL` })
-    .from(shop)
-    .where(and(shopNamed(text), where))
-    .orderBy(...(distance ? [distance] : []), asc(shop.slug));
-  return found.map(({ distanceMiles, ...named }) =>
-    distanceMiles === null ? named : { ...named, distanceMiles },
+// The order counted shops come in, over countedShops' columns: nearest first with an
+// area, else by slug.
+export const countedShopOrder: SQL = sql`distance_miles, slug`;
+
+// The counted shops as a subquery, for search and the stock module. Columns: id; slug and
+// distance_miles (null without an area), which countedShopOrder sorts by; and found, the
+// shop's fields as JSON (FoundShopJson).
+export function countedShops({ area, name }: CountedShopFilter = {}): SQL {
+  return shopsWhere(area, area && inArea(shop.location, area), name);
+}
+
+// The counted shops as a list, for the shop lookup and pages: nearest first with an
+// area, else by slug.
+export function listCountedShops(db: Db, filter: CountedShopFilter = {}): Promise<FoundShop[]> {
+  return listShops(db, countedShops(filter));
+}
+
+// The listed shops the name names outside the search area, nearest first: why a shop:
+// term matches nothing (decision 74).
+export function shopsOutside(db: Db, name: string, area: Area): Promise<FoundShop[]> {
+  const inside = inArea(shop.location, area);
+  return listShops(db, shopsWhere(area, sql`NOT ${inside}`, name));
+}
+
+// Listed shops meeting `where` and the name, with each one's distance from the area's
+// middle when there's an area.
+function shopsWhere(area: Area | undefined, where: SQL | undefined, name?: string): SQL {
+  const distance = area ? milesBetween(shop.location, area.place) : sql`NULL::double precision`;
+  const conditions = [sql`${shop.listed}`];
+  if (where) conditions.push(where);
+  if (name !== undefined) {
+    const lower = name.toLowerCase();
+    conditions.push(
+      sql`(lower(${shop.slug}) = ${lower} OR strpos(lower(${shop.name}), ${lower}) > 0)`,
+    );
+  }
+  const found = jsonObject(foundShopFields(distance));
+  const matching = sql.join(conditions, sql` AND `);
+  return sql`(
+    SELECT ${shop.id} AS id, ${shop.slug} AS slug, ${distance} AS distance_miles,
+      ${found} AS found
+    FROM ${shop}
+    WHERE ${matching}
+  )`;
+}
+
+async function listShops(db: Db, shops: SQL): Promise<FoundShop[]> {
+  const found = await rows<{ found: string }>(
+    db,
+    sql`SELECT found::text AS found FROM ${shops} AS listed ORDER BY ${countedShopOrder}`,
   );
+  return found.map((row) => readFoundShop(JSON.parse(row.found) as FoundShopJson));
 }
 
-export interface LoadSummary {
+// A shop_weekly_event row's columns in the schedule module's stored form.
+const storedEventFields = {
+  dayOfWeek: shopWeeklyEvent.dayOfWeek,
+  startsAt: shopWeeklyEvent.startsAt,
+  format: shopWeeklyEvent.format,
+  name: shopWeeklyEvent.name,
+  feeCents: shopWeeklyEvent.feeCents,
+  note: shopWeeklyEvent.note,
+};
+
+// A listed shop's schedule by slug, as the shop file gave it, for M5's shop page; none
+// for a hidden shop or a slug not loaded (decision 26).
+export async function shopSchedule(db: Db, slug: string): Promise<Schedule | undefined> {
+  const [found] = await db
+    .select({ id: shop.id, timeZone: shop.timeZone, hours: shop.hours })
+    .from(shop)
+    .where(and(eq(shop.slug, slug), eq(shop.listed, true)));
+  if (!found) return undefined;
+  const weeklyEvents = await db
+    .select(storedEventFields)
+    .from(shopWeeklyEvent)
+    .where(eq(shopWeeklyEvent.shopId, found.id))
+    .orderBy(asc(shopWeeklyEvent.id));
+  return fromStoredSchedule({ timeZone: found.timeZone, hours: found.hours, weeklyEvents });
+}
+
+// A type, not an interface, so it can be an import run's counts.
+export type LoadSummary = {
   added: string[];
   updated: string[];
   unchanged: number;
   // In the database but not in the file. Never deleted; hide them with listed: false.
   notInFile: string[];
   eventsWritten: number;
-}
+};
 
 // Writes the shop file to the database in one transaction. Shops are matched by slug;
 // only shops whose details or weekly events changed are written.
@@ -99,11 +151,20 @@ export async function loadShops(db: Db, entries: ShopEntry[]): Promise<LoadSumma
       eventsWritten: 0,
     };
     const current = new Map((await tx.select().from(shop)).map((row) => [row.slug, row]));
-    const currentEvents = await tx.select().from(shopWeeklyEvent).orderBy(asc(shopWeeklyEvent.id));
+    // Each shop's stored weekly events, in order.
+    const currentEvents = new Map<number, StoredWeeklyEvent[]>();
+    const eventRows = await tx
+      .select({ shopId: shopWeeklyEvent.shopId, event: storedEventFields })
+      .from(shopWeeklyEvent)
+      .orderBy(asc(shopWeeklyEvent.id));
+    for (const { shopId, event } of eventRows) {
+      currentEvents.set(shopId, [...(currentEvents.get(shopId) ?? []), event]);
+    }
 
     for (const entry of entries) {
-      const values = shopValues(entry);
-      const events = eventValues(entry);
+      const schedule = toStoredSchedule(entry);
+      const values = shopValues(entry, schedule);
+      const events = schedule.weeklyEvents;
       const existing = current.get(entry.slug);
       let shopId: number;
       let changed = false;
@@ -123,17 +184,7 @@ export async function loadShops(db: Db, entries: ShopEntry[]): Promise<LoadSumma
         shopId = inserted!.id;
       }
 
-      const stored = currentEvents
-        .filter((event) => event.shopId === shopId)
-        .map((event) => ({
-          dayOfWeek: event.dayOfWeek,
-          startsAt: event.startsAt,
-          format: event.format,
-          name: event.name,
-          feeCents: event.feeCents,
-          note: event.note,
-        }));
-      if (!isDeepStrictEqual(stored, events)) {
+      if (!isDeepStrictEqual(currentEvents.get(shopId) ?? [], events)) {
         await tx.delete(shopWeeklyEvent).where(eq(shopWeeklyEvent.shopId, shopId));
         if (events.length > 0) {
           await tx.insert(shopWeeklyEvent).values(events.map((event) => ({ ...event, shopId })));
@@ -153,7 +204,8 @@ export async function loadShops(db: Db, entries: ShopEntry[]): Promise<LoadSumma
   });
 }
 
-function shopValues(entry: ShopEntry) {
+// The shop's row, with its schedule's time zone and hours in the stored form.
+function shopValues(entry: ShopEntry, { timeZone, hours }: StoredSchedule) {
   return {
     slug: entry.slug,
     name: entry.name,
@@ -164,22 +216,10 @@ function shopValues(entry: ShopEntry) {
     phone: entry.phone ?? null,
     website: entry.website,
     location: { lat: entry.location.lat, lng: entry.location.lng },
-    timeZone: entry.timeZone,
+    timeZone,
     inventoryRoute: entry.inventoryRoute,
     listed: entry.listed,
-    hours: entry.hours ?? null,
+    hours,
     scheduleCheckedOn: entry.scheduleCheckedOn ?? null,
   };
-}
-
-// Shaped like a stored row, so the two compare directly.
-function eventValues(entry: ShopEntry) {
-  return (entry.weeklyEvents ?? []).map((event) => ({
-    dayOfWeek: weekdays.indexOf(event.day) + 1,
-    startsAt: `${event.startsAt}:00`,
-    format: event.format,
-    name: event.name ?? null,
-    feeCents: event.feeCents ?? null,
-    note: event.note ?? null,
-  }));
 }

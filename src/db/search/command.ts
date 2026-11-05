@@ -41,6 +41,7 @@ import {
   type SearchWarning,
 } from "./engine";
 import { landNamesMatchingNoCard } from "./land-lists";
+import { errorMessage } from "@/lib/error-message";
 
 // A search past this share of the time limit is marked slow: a little more load on
 // the server would stop it.
@@ -183,6 +184,6 @@ try {
     await db.$client.end();
   }
 } catch (error) {
-  console.error(`search: ${error instanceof Error ? error.message : String(error)}`);
+  console.error(`search: ${errorMessage(error)}`);
   process.exit(1);
 }

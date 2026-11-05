@@ -4,8 +4,7 @@ import { pipeline } from "node:stream/promises";
 import type { Sql } from "postgres";
 import type { Db } from "./query";
 
-// Imports fill staging tables, then merge them into the real tables in SQL. The
-// staging tables are temporary, so a job must run on one connection.
+// Imports fill staging tables, then merge them into the real tables in SQL.
 export interface StagingTable {
   name: string;
   // Column → Postgres type, in the order a row lists its values. None is null.
@@ -40,16 +39,27 @@ export async function dropStaging(
   }
 }
 
-export type RowStager = (
-  db: Db,
-  table: StagingTable,
-  rows: AsyncIterable<StagingRow> | Iterable<StagingRow>,
-) => Promise<void>;
+type StagingRows = AsyncIterable<StagingRow> | Iterable<StagingRow>;
+
+// The connection an import runs on. Staging tables are temporary, so it must be a
+// single connection, and it carries its own way to stage rows: COPY on real
+// Postgres, inserts on PGlite.
+export type ImportDb = Db & {
+  stageRows(table: StagingTable, rows: StagingRows): Promise<void>;
+};
+
+// Gives `db` its way to stage rows.
+export function withStager<T extends Db>(
+  db: T,
+  stageRows: ImportDb["stageRows"],
+): T & Pick<ImportDb, "stageRows"> {
+  return Object.assign(db, { stageRows });
+}
 
 // For the real jobs: streams rows into Postgres with COPY, with backpressure, so
-// only a few are in memory at once. `client` must be the job's one connection.
-export function copyRows(client: Sql): RowStager {
-  return async (_db, table, rows) => {
+// only a few are in memory at once. `client` is the import connection's own.
+export function copyRows(client: Sql): ImportDb["stageRows"] {
+  return async (table, rows) => {
     const columns = Object.keys(table.columns);
     const writable =
       await client`COPY ${client(table.name)} (${client(columns)}) FROM STDIN`.writable();
@@ -60,9 +70,7 @@ export function copyRows(client: Sql): RowStager {
 // COPY's text format: tab between columns, newline between rows, backslash as its
 // escape character. Those three are escaped in each value, so any text arrives as
 // it was sent.
-async function* copyLines(
-  rows: AsyncIterable<StagingRow> | Iterable<StagingRow>,
-): AsyncGenerator<string> {
+async function* copyLines(rows: StagingRows): AsyncGenerator<string> {
   for await (const row of rows) {
     yield `${row.map((value) => String(value).replace(/[\\\t\n\r]/g, copyEscape)).join("\t")}\n`;
   }
@@ -76,19 +84,23 @@ function copyEscape(character: string): string {
 // batches. Each value is sent as text and cast to its column's type, as COPY reads
 // it. Sent any other way, postgres.js would JSON-encode a value bound for jsonb,
 // turning already-encoded JSON into one long string.
-export const insertRows: RowStager = async (db, table, rows) => {
+export async function insertRows(db: Db, table: StagingTable, rows: StagingRows): Promise<void> {
   const casts = Object.values(table.columns).map((type) => sql.raw(`::text::${type}`));
   const names = sql.raw(Object.keys(table.columns).join(", "));
+  const target = sql.identifier(table.name);
   let batch: StagingRow[] = [];
   const flush = async () => {
     if (batch.length === 0) return;
     const values = batch.map((row) => {
-      const cells = row.map((value, i) => sql`${String(value)}${casts[i]}`);
-      return sql`(${sql.join(cells, sql`, `)})`;
+      const cells = row.map((value, i) => {
+        const text = String(value);
+        return sql`${text}${casts[i]}`;
+      });
+      const cellList = sql.join(cells, sql`, `);
+      return sql`(${cellList})`;
     });
-    await db.execute(
-      sql`INSERT INTO ${sql.identifier(table.name)} (${names}) VALUES ${sql.join(values, sql`, `)}`,
-    );
+    const valueList = sql.join(values, sql`, `);
+    await db.execute(sql`INSERT INTO ${target} (${names}) VALUES ${valueList}`);
     batch = [];
   };
   for await (const row of rows) {
@@ -96,7 +108,7 @@ export const insertRows: RowStager = async (db, table, rows) => {
     if (batch.length === 500) await flush();
   }
   await flush();
-};
+}
 
 // Turns each item into a staging row as it streams past.
 export async function* toRows<T>(

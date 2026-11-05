@@ -305,6 +305,10 @@ const permanentWithCost = `@.mana_cost != "" && @.type_line like_regex "^[^—]*
 // The keywords list's JSON text, lower-cased and without accents, for the folded
 // keywords column.
 const keywordsLowered = unaccentedLower(sql`data->>'keywords'`);
+// The whole name, lower-cased and without accents, for the exact names column.
+const nameLowered = unaccentedLower(sql`data->>'name'`);
+// Each face's flavour text, null for a face without, for the flavour text column.
+const flavorTexts = faceTexts("flavor_text");
 
 // One row per paper printing in Scryfall's Default Cards file. Never deleted:
 // a printing that disappears from the file gets `missing_since` instead.
@@ -335,8 +339,8 @@ export const cardPrinting = pgTable(
       .array()
       .notNull()
       .generatedAlwaysAs(
-        sql`string_to_array(${unaccentedLower(sql`data->>'name'`)}, ' // ')
-          || ${unaccentedLower(sql`data->>'name'`)}`,
+        sql`string_to_array(${nameLowered}, ' // ')
+          || ${nameLowered}`,
       ),
     // Search leaves these printings out entirely (decision 49).
     contentWarning: boolean("content_warning").notNull().generatedAlwaysAs(flag("content_warning")),
@@ -416,7 +420,7 @@ export const cardPrinting = pgTable(
     faceFlavorText: text("face_flavor_text")
       .array()
       .notNull()
-      .generatedAlwaysAs(sql`array_remove(${faceTexts("flavor_text")}, NULL)`),
+      .generatedAlwaysAs(sql`array_remove(${flavorTexts}, NULL)`),
     // The card's keyword abilities, from every face, folded as kw: matches them and
     // set between bars: |flying|firststrike|. Scryfall ignores spaces and marks in a
     // keyword (kw:firststrike finds First strike; Oct 30, 2026). Folded from the
@@ -703,7 +707,8 @@ export const cardType = pgTable(
 
 export const importStatus = pgEnum("import_status", ["succeeded", "unchanged", "failed"]);
 
-// One row per run of any import job, including skipped and failed runs.
+// One row per import run (glossary), skipped and failed runs included; every row's
+// counts carry the run's peak memory (src/db/import-run.ts).
 export const importRun = pgTable(
   "import_run",
   {
@@ -726,6 +731,7 @@ export type Finish = (typeof finishes)[number];
 
 const quoted = (values: readonly string[]) =>
   sql.raw(values.map((value) => `'${value}'`).join(", "));
+const finishList = quoted(finishes);
 
 // The latest price for each printing, provider and finish (M3: TCGplayer's Market
 // Price only, via MTGJSON). Never deleted: a price that drops out of MTGJSON's file
@@ -749,7 +755,7 @@ export const cardPrice = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.scryfallId, table.provider, table.finish] }),
-    check("card_price_finish", sql`${table.finish} IN (${quoted(finishes)})`),
+    check("card_price_finish", sql`${table.finish} IN (${finishList})`),
     check("card_price_price", sql`${table.price} > 0`),
   ],
 );
@@ -763,11 +769,15 @@ export const conditions = [
   "heavily_played",
   "damaged",
 ] as const;
+export type Condition = (typeof conditions)[number];
+const conditionList = quoted(conditions);
+const languageList = quoted(scryfallLanguages);
 
 // One row per stock line: what one shop has of one printing, in one finish,
-// condition and language. Every inventory route writes here (decision 7). Search
-// reads it only through the stock summary in stock.ts (decision 62). Made-up stock
-// never reaches the live database (decision 66).
+// condition and language. Every inventory route writes here (decision 7), through the
+// stock module (stock.ts), the only code besides this that names the table; search reads
+// it only through that module's summary (decision 62). Made-up stock never reaches the
+// live database (decision 66).
 export const stockLine = pgTable(
   "stock_line",
   {
@@ -778,7 +788,7 @@ export const stockLine = pgTable(
       .notNull()
       .references(() => cardPrinting.scryfallId),
     finish: text().$type<Finish>().notNull(),
-    condition: text().$type<(typeof conditions)[number]>().notNull(),
+    condition: text().$type<Condition>().notNull(),
     // A Scryfall language code.
     lang: text().notNull(),
     // Null when the shop's route says only whether it has the printing.
@@ -788,6 +798,8 @@ export const stockLine = pgTable(
     shopPrice: numeric("shop_price", { precision: 10, scale: 2 }),
     // Which route or file the line came from.
     source: text().notNull(),
+    // The line's last updated (glossary): when the shop's latest stock holding it
+    // arrived, whether or not the line changed (decision 80).
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -795,9 +807,9 @@ export const stockLine = pgTable(
       columns: [table.shopId, table.scryfallId, table.finish, table.condition, table.lang],
     }),
     index("stock_line_scryfall_id_idx").on(table.scryfallId),
-    check("stock_line_finish", sql`${table.finish} IN (${quoted(finishes)})`),
-    check("stock_line_condition", sql`${table.condition} IN (${quoted(conditions)})`),
-    check("stock_line_lang", sql`${table.lang} IN (${quoted(scryfallLanguages)})`),
+    check("stock_line_finish", sql`${table.finish} IN (${finishList})`),
+    check("stock_line_condition", sql`${table.condition} IN (${conditionList})`),
+    check("stock_line_lang", sql`${table.lang} IN (${languageList})`),
     // A count, when there is one, must agree with the flag.
     check(
       "stock_line_quantity",
@@ -806,6 +818,8 @@ export const stockLine = pgTable(
     check("stock_line_shop_price", sql`${table.shopPrice} > 0`),
   ],
 );
+
+const tagKindList = quoted(TAG_KINDS);
 
 // Scryfall's function tags and art tags, from its two tag files, keyed by Scryfall's
 // tag ID because slugs change (decisions 57, 72). Each file loads only its own kind.
@@ -826,7 +840,7 @@ export const tag = pgTable(
     // Changes only when the tag does.
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [check("tag_kind", sql`${table.kind} IN (${quoted(TAG_KINDS)})`)],
+  (table) => [check("tag_kind", sql`${table.kind} IN (${tagKindList})`)],
 );
 
 // One tagging: a function tag on a card (its oracle ID) or an art tag on an artwork

@@ -1,0 +1,441 @@
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Area } from "@/db/geography";
+import { rows } from "@/db/query";
+import { loadShops } from "@/db/shops";
+import {
+  cardStock,
+  type ShopStock,
+  type ShopStockLine,
+  stockSummary,
+  writeShopStock,
+} from "@/db/stock";
+import {
+  hasRealPostgres,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+} from "./db";
+import {
+  loadPrintings,
+  markMissing,
+  printingId,
+  searchLine,
+  searchLines,
+  testShops,
+  TWO_CARD_REVERSIBLE_ID,
+  tulsaArea,
+  twoCardReversibleLine,
+} from "./search-fixtures";
+
+// The stock module (decisions 7, 62 and 80): its write, one shop's whole stock from one
+// source at a time, and its two reads of the stock lines that count, the narrow summary
+// search reads and a card's stock for its page. The write's tests read every stored line
+// back with SQL where they need what neither read gives: a line's source, and the lines
+// that don't count.
+
+let database: TestDatabase;
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+});
+
+beforeEach(async () => {
+  await resetShops(database);
+  await resetScryfall(database);
+  await loadShops(database.db, testShops);
+  await loadPrintings(database, searchLines);
+});
+
+afterAll(async () => {
+  await database.close();
+});
+
+type LineChanges = Partial<Omit<ShopStockLine, "quantity" | "inStock">> &
+  ({ quantity?: number } | { inStock: boolean });
+
+// One Near Mint English nonfoil Shock at $1.00, a count of 1 unless the changes give a
+// count or only a flag.
+const shock = (changes: LineChanges = {}): ShopStockLine =>
+  ({
+    scryfallId: printingId("Shock"),
+    finish: "nonfoil",
+    condition: "near_mint",
+    lang: "en",
+    shopPrice: "1.00",
+    ...("inStock" in changes ? {} : { quantity: 1 }),
+    ...changes,
+  }) as ShopStockLine;
+
+const firebolt = (changes: LineChanges = {}): ShopStockLine =>
+  shock({ scryfallId: printingId("Firebolt"), ...changes });
+
+const arrived = new Date("2026-11-03T08:00:00Z");
+
+// A card's key: its oracle ID, as the fixture gives it.
+const cardKey = (name: string, set?: string) =>
+  (JSON.parse(searchLine(name, set)) as { oracle_id: string }).oracle_id;
+
+const write = (lines: ShopStockLine[], changes: Partial<ShopStock> = {}) =>
+  writeShopStock(database.db, {
+    shop: "test-downtown",
+    source: "test",
+    arrivedAt: arrived,
+    lines,
+    ...changes,
+  });
+
+interface StoredLine {
+  shop: string;
+  name: string;
+  finish: string;
+  condition: string;
+  lang: string;
+  quantity: number | null;
+  in_stock: boolean;
+  shop_price: string | null;
+  source: string;
+}
+
+async function stored(): Promise<StoredLine[]> {
+  return database.rows<StoredLine>(
+    sql`SELECT shop.slug AS shop, card_printing.name, line.finish, line.condition, line.lang,
+        line.quantity, line.in_stock, line.shop_price::text AS shop_price, line.source
+      FROM stock_line AS line
+      JOIN shop ON shop.id = line.shop_id
+      JOIN card_printing ON card_printing.scryfall_id = line.scryfall_id
+      ORDER BY shop.slug, card_printing.name, line.source, line.finish, line.condition, line.lang`,
+  );
+}
+
+const summary = async () =>
+  (await stored()).map((line) => `${line.shop} ${line.name} ${line.finish} ${line.source}`);
+
+describe("a shop's stock from one source", () => {
+  it("replaces that shop's earlier stock from the source, deleting a line it no longer lists", async () => {
+    await write([shock(), firebolt()]);
+    await write([shock({ finish: "foil" }), firebolt()]);
+    expect(await summary()).toEqual([
+      "test-downtown Firebolt nonfoil test",
+      "test-downtown Shock foil test",
+    ]);
+  });
+
+  it("leaves the shop's lines from other sources, and other shops' lines, alone", async () => {
+    await write([shock()], { source: "a-file" });
+    await write([shock()], { shop: "test-midtown" });
+    await write([firebolt()]);
+    await write([shock({ finish: "foil" })]);
+    expect(await summary()).toEqual([
+      "test-downtown Shock nonfoil a-file",
+      "test-downtown Shock foil test",
+      "test-midtown Shock nonfoil test",
+    ]);
+  });
+
+  it("with no lines, deletes the shop's lines from that source", async () => {
+    await write([shock(), firebolt()]);
+    await write([shock()], { source: "a-file" });
+    await write([]);
+    expect(await summary()).toEqual(["test-downtown Shock nonfoil a-file"]);
+  });
+
+  it("takes over a line another source gave for the same copies, as the newest word on them", async () => {
+    await write([shock({ quantity: 2 })], { source: "a-file" });
+    await write([shock({ quantity: 5 })]);
+    expect((await stored()).map((line) => [line.source, line.quantity])).toEqual([["test", 5]]);
+  });
+
+  // Two connections, so real Postgres only (Greptile on PR #188): without the shop's row
+  // locked, the later write deletes nothing it can't yet see and both batches stay. The
+  // first write commits only once the later one has either finished or is waiting on a
+  // lock, so the test decides the same way however slowly the second connection starts.
+  it.runIf(hasRealPostgres)(
+    "waits for an overlapping write of the same shop and source, so the later one is the whole stock",
+    { timeout: 15_000 },
+    async () => {
+      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      try {
+        const [backend] = await other<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        const pid = backend!.pid;
+        let later: Promise<number> | undefined;
+        await database.db.transaction(async (tx) => {
+          await writeShopStock(tx, {
+            shop: "test-downtown",
+            source: "test",
+            arrivedAt: arrived,
+            lines: [shock(), firebolt()],
+          });
+          let settled = false;
+          later = writeShopStock(drizzle({ client: other }), {
+            shop: "test-downtown",
+            source: "test",
+            arrivedAt: arrived,
+            lines: [shock({ finish: "foil" })],
+          }).finally(() => {
+            settled = true;
+          });
+          const giveUp = Date.now() + 10_000;
+          for (;;) {
+            if (settled) break;
+            // Asked inside the open transaction: its connection is the test's only one.
+            const waiting = await rows<{ pid: number }>(
+              tx,
+              sql`SELECT pid FROM pg_locks WHERE pid = ${pid} AND NOT granted`,
+            );
+            if (waiting.length > 0) break;
+            if (Date.now() > giveUp) throw new Error("the later write neither finished nor waited");
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        });
+        await later;
+      } finally {
+        await other.end();
+      }
+      expect(await summary()).toEqual(["test-downtown Shock foil test"]);
+    },
+  );
+});
+
+describe("last updated (decision 80)", () => {
+  it("is the stock's arrival time on every line written, changed or not", async () => {
+    await write([shock(), firebolt()], { arrivedAt: new Date("2026-11-01T08:00:00Z") });
+    await write([firebolt()], {
+      shop: "test-midtown",
+      arrivedAt: new Date("2026-11-01T09:30:00Z"),
+    });
+    await write([shock(), firebolt({ quantity: 3, shopPrice: "0.75" })], {
+      arrivedAt: new Date("2026-11-03T08:00:00Z"),
+    });
+    const lastUpdated = async (name: string) =>
+      (await cardStock(database.db, cardKey(name))).map((line) => [
+        line.shop.slug,
+        line.lastUpdated.toISOString(),
+      ]);
+    expect(await lastUpdated("Firebolt")).toEqual([
+      ["test-downtown", "2026-11-03T08:00:00.000Z"],
+      ["test-midtown", "2026-11-01T09:30:00.000Z"],
+    ]);
+    expect(await lastUpdated("Shock")).toEqual([["test-downtown", "2026-11-03T08:00:00.000Z"]]);
+  });
+});
+
+describe("a line's count", () => {
+  it("decides whether it is in stock; a line with no count keeps the flag it was given", async () => {
+    await write([
+      shock({ quantity: 4 }),
+      shock({ condition: "lightly_played", quantity: 0 }),
+      shock({ condition: "moderately_played", inStock: true }),
+      shock({ condition: "damaged", inStock: false }),
+    ]);
+    expect((await stored()).map((line) => [line.condition, line.quantity, line.in_stock])).toEqual([
+      ["damaged", null, false],
+      ["lightly_played", 0, false],
+      ["moderately_played", null, true],
+      ["near_mint", 4, true],
+    ]);
+  });
+
+  it("always agrees with its flag: a flag given beside a count is the count's", async () => {
+    await write([
+      { ...shock({ quantity: 0 }), inStock: true },
+      { ...shock({ finish: "foil", quantity: 2 }), inStock: false },
+    ] as ShopStockLine[]);
+    expect((await stored()).map((line) => [line.finish, line.quantity, line.in_stock])).toEqual([
+      ["foil", 2, true],
+      ["nonfoil", 0, false],
+    ]);
+  });
+});
+
+describe("the stock table's rules, on a write", () => {
+  it("keep one line per printing, finish, condition and language", async () => {
+    await write([
+      shock(),
+      shock({ finish: "foil" }),
+      shock({ condition: "lightly_played" }),
+      shock({ lang: "ja" }),
+    ]);
+    await write([shock()], { shop: "test-midtown" });
+    expect(await stored()).toHaveLength(5);
+    await expect(write([shock(), shock({ quantity: 3 })])).rejects.toThrow();
+  });
+
+  it("take each of the five conditions", async () => {
+    const conditions = [
+      "near_mint",
+      "lightly_played",
+      "moderately_played",
+      "heavily_played",
+      "damaged",
+    ] as const;
+    expect(await write(conditions.map((condition) => shock({ condition })))).toBe(5);
+  });
+
+  it.each([
+    ["a finish that isn't nonfoil, foil or etched", shock({ finish: "gilded" as "foil" })],
+    ["a negative count", shock({ quantity: -1 })],
+    // JSON would turn these into no count at all (Greptile on #188).
+    ["a count that isn't a number", shock({ quantity: Number.NaN })],
+    ["an endless count", shock({ quantity: Number.POSITIVE_INFINITY })],
+    ["a count that isn't whole", shock({ quantity: 1.5 })],
+    ["a shop price of zero", shock({ shopPrice: "0.00" })],
+    ["a negative shop price", shock({ shopPrice: "-1.00" })],
+    ["a condition outside the five", shock({ condition: "mint" as "damaged" })],
+    ["a language that isn't a Scryfall code", shock({ lang: "xx" })],
+    [
+      "a printing that isn't in Scryfall's file",
+      shock({ scryfallId: "00000000-0000-4000-8000-000000000000" }),
+    ],
+  ])("refuse %s, and the shop's earlier stock stays", async (_, line) => {
+    await write([firebolt()]);
+    await expect(write([shock({ finish: "foil" }), line])).rejects.toThrow();
+    expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
+  });
+
+  it("refuse a shop that isn't stored", async () => {
+    await expect(write([shock()], { shop: "no-such-shop" })).rejects.toThrow(/no-such-shop/);
+  });
+});
+
+describe("a card's stock, for its page", () => {
+  it("gives each of its lines with every field and its shop", async () => {
+    await write([
+      shock({ condition: "lightly_played", quantity: 3, shopPrice: "0.80" }),
+      shock({ finish: "foil", inStock: true, shopPrice: null }),
+      firebolt(),
+    ]);
+    expect(await cardStock(database.db, cardKey("Shock"))).toEqual([
+      {
+        scryfallId: printingId("Shock"),
+        finish: "nonfoil",
+        condition: "lightly_played",
+        lang: "en",
+        quantity: 3,
+        shopPrice: "0.80",
+        lastUpdated: arrived,
+        shop: { slug: "test-downtown", name: "Test Downtown Games" },
+      },
+      {
+        scryfallId: printingId("Shock"),
+        finish: "foil",
+        condition: "near_mint",
+        lang: "en",
+        quantity: null,
+        shopPrice: null,
+        lastUpdated: arrived,
+        shop: { slug: "test-downtown", name: "Test Downtown Games" },
+      },
+    ]);
+  });
+});
+
+describe("a card's stock, nearest first", () => {
+  it("comes by shop, nearest first with each shop's distance in an area, else by slug", async () => {
+    for (const shop of ["test-oklahoma-city", "test-midtown", "test-downtown"]) {
+      await write([shock(), firebolt()], { shop });
+    }
+    const shops = async (area?: Area) =>
+      (await cardStock(database.db, cardKey("Shock"), { area })).map((line) => line.shop);
+    expect(await shops()).toEqual([
+      { slug: "test-downtown", name: "Test Downtown Games" },
+      { slug: "test-midtown", name: "Test Midtown Cards" },
+      { slug: "test-oklahoma-city", name: "Test OKC Collectibles" },
+    ]);
+    const near = await shops({ ...tulsaArea, miles: 300 });
+    expect(near.map((shop) => shop.slug)).toEqual([
+      "test-downtown",
+      "test-midtown",
+      "test-oklahoma-city",
+    ]);
+    expect(near.map((shop) => shop.distanceMiles)).toEqual([
+      expect.closeTo(0.7, 1),
+      expect.closeTo(5.5, 1),
+      expect.closeTo(98, -1),
+    ]);
+  });
+
+  it("finds a reversible card whose sides are different cards by its printing's ID (decision 47)", async () => {
+    await loadPrintings(database, [twoCardReversibleLine()]);
+    await write([shock({ scryfallId: TWO_CARD_REVERSIBLE_ID }), shock()]);
+    const lines = await cardStock(database.db, TWO_CARD_REVERSIBLE_ID);
+    expect(lines.map((line) => line.scryfallId)).toEqual([TWO_CARD_REVERSIBLE_ID]);
+  });
+});
+
+// The stock lines each read counts, as "shop name set finish", for the cards these
+// tests stock.
+const STOCKED: [string, string?][] = [["Shock"], ["Lightning Bolt", "m11"], ["Invoke Prejudice"]];
+const setOf = new Map(
+  searchLines.map((line) => {
+    const { id, set } = JSON.parse(line) as { id: string; set: string };
+    return [id, set];
+  }),
+);
+const reads: [string, (area?: Area) => Promise<string[]>][] = [
+  [
+    "search's summary",
+    async (area) =>
+      (
+        await database.rows<{ line: string }>(
+          sql`SELECT concat_ws(' ', shop.slug, card_printing.name, card_printing.set_code,
+              summary.finish) AS line
+            FROM ${stockSummary({ area })} AS summary
+            JOIN shop ON shop.id = summary.shop_id
+            JOIN card_printing ON card_printing.scryfall_id = summary.scryfall_id`,
+        )
+      )
+        .map(({ line }) => line)
+        .sort(),
+  ],
+  [
+    "a card's stock",
+    async (area) => {
+      const lines = [];
+      for (const [name, set] of STOCKED) {
+        for (const line of await cardStock(database.db, cardKey(name, set), { area })) {
+          lines.push(`${line.shop.slug} ${name} ${setOf.get(line.scryfallId)} ${line.finish}`);
+        }
+      }
+      return lines.sort();
+    },
+  ],
+];
+
+describe.each(reads)("the stock lines that count, in %s", (_, read) => {
+  it("are in stock, at a listed shop, on a shown printing (decisions 49, 60 and 77)", async () => {
+    const bolt = (set: string, changes: LineChanges = {}) =>
+      shock({ scryfallId: printingId("Lightning Bolt", set), ...changes });
+    await write([
+      shock(),
+      shock({ finish: "foil", quantity: 0 }),
+      shock({ condition: "damaged", inStock: false }),
+      bolt("m11"),
+      // Missing.
+      bolt("lea"),
+      // A content warning.
+      shock({ scryfallId: printingId("Invoke Prejudice") }),
+    ]);
+    await write([shock(), bolt("m11")], { shop: "test-unlisted" });
+    await write([shock({ inStock: true })], { shop: "test-oklahoma-city" });
+    await markMissing(database, [printingId("Lightning Bolt", "lea")]);
+    expect(await read()).toEqual([
+      "test-downtown Lightning Bolt m11 nonfoil",
+      "test-downtown Shock m21 nonfoil",
+      "test-oklahoma-city Shock m21 nonfoil",
+    ]);
+  });
+
+  it("with a search area, are only those at shops inside it (decision 74)", async () => {
+    for (const shop of ["test-downtown", "test-midtown", "test-oklahoma-city", "test-unlisted"]) {
+      await write([shock()], { shop });
+    }
+    expect(await read(tulsaArea)).toEqual([
+      "test-downtown Shock m21 nonfoil",
+      "test-midtown Shock m21 nonfoil",
+    ]);
+  });
+});

@@ -320,4 +320,4 @@ What each option changes in our docs and process:
 [claude-md]: ../../CLAUDE.md
 [ci]: ../../.github/workflows/ci.yml
 [brief]: ../agents/builder-brief.md
-[run]: ../agents/implement-spec-run.md
+[run]: https://github.com/healingpro/localcardboard/blob/34d0b07/docs/agents/implement-spec-run.md

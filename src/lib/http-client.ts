@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { setTimeout as delay } from "node:timers/promises";
+import { errorMessage } from "@/lib/error-message";
 import { appVersion } from "@/lib/version";
 
 // Every request to Scryfall and MTGJSON, API and file download alike, names the
@@ -65,7 +66,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       try {
         response = await fetchImpl(url, { headers: { "User-Agent": userAgent, Accept: accept } });
       } catch (error) {
-        if (attempt >= maxRetries) throw failure(url, attempt, describe(error));
+        if (attempt >= maxRetries) throw failure(url, attempt, errorMessage(error));
         await sleep(backoff(attempt));
         continue;
       }
@@ -118,7 +119,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
           problem = await mismatch(path, expected);
           if (!problem) return;
         } catch (error) {
-          problem = describe(error);
+          problem = errorMessage(error);
         }
         if (attempt >= maxRetries) throw failure(url, attempt, problem);
         await sleep(backoff(attempt));
@@ -154,10 +155,6 @@ function retryAfterMs(response: Response): number | undefined {
 function failure(url: string, attempt: number, problem: string): Error {
   const tries = attempt + 1;
   return new Error(`${url}: gave up after ${tries} ${tries === 1 ? "try" : "tries"} (${problem})`);
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 // Hands `work` a folder of its own to download into, then removes the folder and all in

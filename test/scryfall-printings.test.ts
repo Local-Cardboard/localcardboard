@@ -487,14 +487,24 @@ describe("readPrintings", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  async function read(lines: string[]) {
+  // `waitMs` holds the reading back before the first printing is asked for, as COPY's
+  // start does in the real run (Greptile on #188).
+  async function read(lines: string[], waitMs = 0) {
     const path = join(dir, `${Math.random()}.jsonl.gz`);
     await writeFile(path, gzipSync(lines.join("\n") + "\n"));
     const tally = new PrintingTally();
     const printings = [];
-    for await (const printing of readPrintings(path, tally)) printings.push(printing);
+    const reading = readPrintings(path, tally);
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    for await (const printing of reading) printings.push(printing);
     return { printings, tally };
   }
+
+  it("starts reading the file only once a printing is asked for, so none is lost", async () => {
+    const { printings, tally } = await read(fixtureLines, 200);
+    expect(printings).toHaveLength(PAPER_PRINTINGS);
+    expect(tally.lines).toBe(18);
+  });
 
   it("streams the sample file and counts what it skipped", async () => {
     const { printings, tally } = await read(fixtureLines);

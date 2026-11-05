@@ -3,7 +3,7 @@ import { search } from "@/db/search/engine";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import { importTagFile } from "@/lib/scryfall/tag-import";
-import { resetTags, testStager } from "./db";
+import { resetTags } from "./db";
 import {
   database,
   everyPrinting,
@@ -360,7 +360,6 @@ async function importArtTags(fake: ReturnType<typeof fakeScryfallTags>) {
     kind: "art",
     db: database.db,
     client: createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 }),
-    stageRows: testStager(database),
   });
   expect(result.status).toBe("succeeded");
 }

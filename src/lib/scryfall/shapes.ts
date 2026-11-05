@@ -44,6 +44,10 @@ const cardManaCost = z
 // text and illustration IDs lookup columns read that many.
 export const MOST_FACES = 5;
 
+// A printing's picture links: pictures are shown from the WebP ones, which replace the
+// JPEG links after Scryfall's January 2027 image change (research note §2.4 and §6).
+const pictureLinks = z.looseObject({ thumb: z.url(), grid: z.url(), display: z.url() });
+
 // The keyword column folds the list's JSON text, splitting it where an entry ends:
 // a bar, a quote or a backslash inside a keyword would upset that.
 const keyword = z.string().regex(/^[^|"\\]*$/, "has a bar, quote or backslash");
@@ -150,6 +154,9 @@ export const printingShape = z
     textless: z.boolean().nullish(),
     oversized: z.boolean().nullish(),
     variation: z.boolean().nullish(),
+    // On the printing, or on each face of a two-picture printing; a printing with no
+    // pictures yet has neither.
+    image_uris: pictureLinks.nullish(),
     // The present-fields column lists each of these the printing has, on the card or
     // on a face, and the card back column reads its back's ID. Each must be what
     // Scryfall documents, so a field of the wrong kind can't count as present.
@@ -212,6 +219,8 @@ export const printingShape = z
           flavor_name: z.string().nullish(),
           printed_name: z.string().nullish(),
           printed_text: z.string().nullish(),
+          // And a two-picture card's picture links.
+          image_uris: pictureLinks.nullish(),
           ...stats,
         }),
       )

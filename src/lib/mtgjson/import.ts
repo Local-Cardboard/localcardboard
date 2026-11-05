@@ -1,10 +1,11 @@
 import { join } from "node:path";
 import {
-  BrakeError,
   lastSucceededCount,
-  logFailedRun,
-  logRun,
-  newestLoadedFileDate,
+  peakMemoryMb,
+  type ImportFlags,
+  runImport,
+  type ImportSource,
+  type RunOutcome,
 } from "@/db/import-run";
 import {
   applyPrices,
@@ -12,142 +13,140 @@ import {
   mtgjsonDate,
   PRICE_STAGING,
   type PriceCounts,
-  type PriceDropOverride,
 } from "@/db/prices";
 import type { Db } from "@/db/query";
-import { createStaging, dropStaging, toRows, type RowStager } from "@/db/staging";
+import { toRows, type ImportDb } from "@/db/staging";
 import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
+import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { MtgjsonTally, readIdentifiers, readPrices } from "./csv";
 import { downloadChecked, fetchMeta, FILES, type MtgjsonMeta } from "./files";
 
-export interface PriceImportOptions {
-  // Must be a single connection: staging uses temporary tables.
-  db: Db;
+export interface PriceImportOptions extends ImportFlags {
+  db: ImportDb;
   client: HttpClient;
-  stageRows: RowStager;
-  // Load the files even if MTGJSON's date isn't newer than the last load's.
-  force?: boolean;
-  // Let a run past the brake, after a person has checked the drop is real.
-  allowMissing?: boolean;
 }
 
-export type PriceImportResult =
-  | { status: "succeeded"; date: string; counts: PriceCounts }
-  | { status: "unchanged"; date: string; counts: { mtgjsonVersion: string } };
+// How a run ended. A run that found MTGJSON's build names its date.
+export type PriceImportOutcome =
+  | (Exclude<RunOutcome<PriceCounts>, { status: "failed" }> & { date: string })
+  | Extract<RunOutcome<PriceCounts>, { status: "failed" }>;
 
-// The brake trips when today's file has more than this share fewer TCGplayer
-// prices than the last successful load. The worst normal day in 90 was 0.2%.
-const BRAKE_DROP = 0.05;
-
-function tooFewPrices(tcgplayerRows: number, before: number): boolean {
-  return tcgplayerRows < before * (1 - BRAKE_DROP);
+interface PriceFile {
+  uri: string;
+  updatedAt: Date;
+  meta: MtgjsonMeta;
 }
 
-// One run of `npm run import:prices`. Either everything is applied or nothing is;
-// a failed run is still logged in import_run, then the error is thrown on.
-export async function importPrices(options: PriceImportOptions): Promise<PriceImportResult> {
-  const { db, client } = options;
-  const startedAt = new Date();
+// MTGJSON's prices as a source of the import run. Its file is the price file, dated
+// by Meta.json's build date (decision 43), so a night MTGJSON hasn't rebuilt is
+// skipped before anything is downloaded. Reading downloads the ID lists and the price
+// file into staging, then stops a file with no TCGplayer prices (decision 53); saving
+// stops one with far fewer than last time (decision 45), then applies the staged prices.
+function priceSource(client: HttpClient) {
   const tally = new MtgjsonTally();
   let meta: MtgjsonMeta | undefined;
-
-  try {
-    meta = await fetchMeta(client);
-    const newest = await newestLoadedFileDate(db, MTGJSON_SOURCE);
-    if (!options.force && newest && newest.getTime() >= mtgjsonDate(meta.date).getTime()) {
-      const counts = { mtgjsonVersion: meta.version };
-      await logRun(db, {
-        source: MTGJSON_SOURCE,
-        status: "unchanged",
-        startedAt,
-        fileUri: FILES.prices,
-        fileUpdatedAt: mtgjsonDate(meta.date),
-        counts,
+  const source: ImportSource<PriceFile, PriceCounts> = {
+    name: MTGJSON_SOURCE,
+    staging: PRICE_STAGING,
+    find: async () => {
+      meta = await fetchMeta(client);
+      return { uri: FILES.prices, updatedAt: mtgjsonDate(meta.date), meta };
+    },
+    read: async (db, file) => {
+      await withDownloadFolder("mtgjson", async (folder) => {
+        await stagePriceFiles(db, await download(client, folder), file.meta, tally);
       });
-      return { status: "unchanged", date: meta.date, counts };
-    }
-
-    const date = meta.date;
-    await withDownloadFolder("mtgjson", async (folder) => {
-      const paths = await download(client, folder);
-      await createStaging(db, PRICE_STAGING);
-      for (const path of [paths.cardIdentifiers, paths.tokenIdentifiers]) {
-        await options.stageRows(
-          db,
-          PRICE_STAGING.identifiers,
-          toRows(readIdentifiers(path, tally), (id) => [id.uuid, id.scryfallId]),
-        );
+      if (tally.tcgplayerRows === 0) {
+        throw new Error("MTGJSON's price file has no TCGplayer prices, so nothing was changed");
       }
-      await options.stageRows(
-        db,
-        PRICE_STAGING.prices,
-        toRows(readPrices(paths.prices, date, tally), (p) => [p.line, p.uuid, p.finish, p.price]),
-      );
-    });
-    if (tally.tcgplayerRows === 0) {
-      throw new Error("MTGJSON's price file has no TCGplayer prices, so nothing was changed");
-    }
-
-    const brakeOverridden = await applyBrake(
-      db,
-      tally.tcgplayerRows,
-      options.allowMissing ?? false,
-    );
-    const counts = await applyPrices(db, {
-      date: meta.date,
-      run: {
-        startedAt,
-        fileUri: FILES.prices,
-        reading: {
-          ...tally.summary(),
-          mtgjsonVersion: meta.version,
-          ...(brakeOverridden ? { brakeOverridden } : {}),
-        },
-      },
-      skippedPrices: tally.skippedPrices,
-    });
-    return { status: "succeeded", date: meta.date, counts };
-  } catch (error) {
-    await logFailedRun(
-      db,
-      {
-        source: MTGJSON_SOURCE,
-        startedAt,
-        fileUri: FILES.prices,
-        fileUpdatedAt: meta ? mtgjsonDate(meta.date) : undefined,
-        counts: {
-          ...(tally.priceRows + tally.identifierRows > 0 ? tally.summary() : {}),
-          ...(meta ? { mtgjsonVersion: meta.version } : {}),
-        },
-      },
-      error,
-    );
-    throw error;
-  } finally {
-    await dropStaging(db, PRICE_STAGING).catch(() => {});
-  }
+    },
+    save: (tx, file, flags) => savePrices(tx, { meta: file.meta, fileUri: file.uri, tally }, flags),
+    readSoFar: () => ({
+      ...(tally.priceRows + tally.identifierRows > 0 ? tally.summary() : {}),
+      ...(meta ? { mtgjsonVersion: meta.version } : {}),
+    }),
+  };
+  return { source, build: () => meta };
 }
 
-// Fails the run if today's file has far fewer TCGplayer prices than the last
-// successful load (decision 45), unless a person has said the drop is real.
-async function applyBrake(
-  db: Db,
+// MTGJSON's three files, downloaded.
+export interface PriceFilePaths {
+  prices: string;
+  cardIdentifiers: string;
+  tokenIdentifiers: string;
+}
+
+// Streams the downloaded ID lists and price file into staging through the tally. Every
+// price must carry the build's date.
+export async function stagePriceFiles(
+  db: ImportDb,
+  paths: PriceFilePaths,
+  meta: MtgjsonMeta,
+  tally: MtgjsonTally,
+): Promise<void> {
+  for (const path of [paths.cardIdentifiers, paths.tokenIdentifiers]) {
+    await db.stageRows(
+      PRICE_STAGING.identifiers,
+      toRows(readIdentifiers(path, tally), (id) => [id.uuid, id.scryfallId]),
+    );
+  }
+  await db.stageRows(
+    PRICE_STAGING.prices,
+    toRows(readPrices(paths.prices, meta.date, tally), (p) => [p.line, p.uuid, p.finish, p.price]),
+  );
+}
+
+// What a run read, for its save: MTGJSON's build, the price file and the tally.
+export interface PriceSnapshot {
+  meta: MtgjsonMeta;
+  fileUri: string;
+  tally: MtgjsonTally;
+}
+
+// Saves the staged prices in the run's transaction: stops a file with far fewer TCGplayer
+// prices than the last successful run's (decision 45), then applies them.
+export async function savePrices(
+  tx: Db,
+  { meta, fileUri, tally }: PriceSnapshot,
+  { allowMissing }: { allowMissing: boolean },
+): Promise<PriceCounts> {
+  const brakeOverridden = await priceBrake(tx, tally.tcgplayerRows, allowMissing);
+  return applyPrices(tx, {
+    date: meta.date,
+    fileUri,
+    reading: {
+      ...tally.summary(),
+      mtgjsonVersion: meta.version,
+      ...letThroughCounts(brakeOverridden),
+    },
+    skippedPrices: tally.skippedPrices,
+  });
+}
+
+// One run of `npm run import:prices`, through the import run: either everything is
+// applied or nothing is, and every run is logged. A failure is returned, not thrown.
+export async function importPrices(options: PriceImportOptions): Promise<PriceImportOutcome> {
+  const { db, client, ...flags } = options;
+  const { source, build } = priceSource(client);
+  const outcome = await runImport(db, source, flags);
+  return outcome.status === "failed" ? outcome : { ...outcome, date: build()!.date };
+}
+
+// Stops the run, in its transaction, if today's file has far fewer TCGplayer prices
+// than the last successful load (decision 45), unless a person has said the drop is
+// real. The first run has nothing to compare with. Returns what it let through.
+async function priceBrake(
+  tx: Db,
   tcgplayerRows: number,
   allowMissing: boolean,
-): Promise<PriceDropOverride | undefined> {
-  const before = await lastSucceededCount(db, MTGJSON_SOURCE, "tcgplayerRows");
-  if (before === null || !tooFewPrices(tcgplayerRows, before)) return undefined;
-  const drop = (((before - tcgplayerRows) / before) * 100).toFixed(1);
-  if (!allowMissing) {
-    throw new BrakeError(
-      `safety brake: MTGJSON's file has ${tcgplayerRows} TCGplayer prices, ${drop}% fewer than ` +
-        `the ${before} last time, so nothing was changed. If the drop is real, rerun with --allow-missing.`,
-    );
-  }
-  return { tcgplayerRows, before };
+): Promise<BrakeShare[]> {
+  const before = await lastSucceededCount(tx, MTGJSON_SOURCE, "tcgplayerRows");
+  if (before === null) return [];
+  const share = { what: "TCGplayer prices", wouldGo: before - tcgplayerRows, outOf: before };
+  return safetyBrake([share], BRAKE_LIMITS.prices, { allowMissing });
 }
 
-async function download(client: HttpClient, folder: string) {
+async function download(client: HttpClient, folder: string): Promise<PriceFilePaths> {
   const paths = {
     prices: join(folder, "cardPrices.csv.gz"),
     cardIdentifiers: join(folder, "cardIdentifiers.csv.gz"),
@@ -181,7 +180,6 @@ export async function checkPrices(client: HttpClient): Promise<PriceCheckReport>
     date: meta.date,
     version: meta.version,
     ...tally.summary(),
-    // maxRSS is in kilobytes.
-    peakMemoryMb: Math.round(process.resourceUsage().maxRSS / 1024),
+    peakMemoryMb: peakMemoryMb(),
   };
 }

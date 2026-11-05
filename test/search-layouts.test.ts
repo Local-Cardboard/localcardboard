@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { namesWithExtras as names, searchData } from "./search-data";
-import { criteriaLines, layoutLines } from "./search-fixtures";
+import { database, find, namesWithExtras as names, searchData, withExtras } from "./search-data";
+import {
+  criteriaLines,
+  layoutLines,
+  loadPrintings,
+  TWO_CARD_REVERSIBLE_ID,
+  twoCardReversibleLine,
+} from "./search-fixtures";
 
 // The layout words (#85), as Scryfall matches them (research note §2, "Layouts"). Each
 // expected list is worked out by hand from the fixture printings' Scryfall data
@@ -76,6 +82,19 @@ describe("the layout words", () => {
       "Bonecrusher Giant // Stomp",
     ]);
     expect(await names("not:adventure is:reversible")).toEqual([MECHTITAN]);
+  });
+
+  it("give each result its card's key, a reversible card's whose sides differ its printing's (decision 47)", async () => {
+    await loadPrintings(database, [twoCardReversibleLine()]);
+    const { cards } = await find(withExtras(`is:reversible or !"Gaea's Cradle"`));
+    const keys = cards.map((card) => [card.name, card.cardKey]);
+    expect(keys.sort((a, b) => String(a[1]).localeCompare(String(b[1])))).toEqual([
+      // Mechtitan's made-up printing whose back is another card.
+      [MECHTITAN, TWO_CARD_REVERSIBLE_ID],
+      ["Gaea's Cradle", "7c427c3d-ecd8-45ef-bebd-8f10f4a311db"],
+      [MECHTITAN, "a4fecf0a-a7b3-49e4-bbb2-9690dff5a8f4"],
+      [REVERSIBLE_BLOOMVINE, "da1e019c-2ffb-412d-90d7-f2e5e5c44c4b"],
+    ]);
   });
 
   it("leave out each layout's printings when negated", async () => {

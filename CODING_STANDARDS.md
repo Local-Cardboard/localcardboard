@@ -5,11 +5,12 @@ For the Standards reviewer in `/code-review`, at review time. Each rule is a jud
 ## Imports
 
 - **Reuse the shared import code.** A new import builds on what the Scryfall and MTGJSON imports share (agreed Oct 28, 2026; PR #19):
-  - `runImportCommand` in `src/imports/command.ts`: the command line (`--check`, `--force`, `--allow-missing`) and one database connection
-  - `src/db/staging.ts`: temporary staging tables, filled by `COPY` on real Postgres and by inserts on PGlite
+  - `runImportCommand` in `src/imports/command.ts`: the command line (`--check`, `--force`, `--allow-missing` for a nightly import; one optional file path and no flags for a file loaded by hand, the shop file), one database connection, and what every import prints of its run's outcome: a failed run as one line and exit 1, each share the brake let through, then peak memory
+  - `src/db/staging.ts`: temporary staging tables, and the import connection (`ImportDb`), which carries its own way to stage rows: `COPY` on real Postgres, inserts on PGlite
   - `checkOddLimit` and `describeOdd` in `src/lib/odd-records.ts`: one limit of 10 odd records, one message
   - `parseOrThrow` in `src/lib/parse.ts`: shape checks
-  - `src/db/import-run.ts`: the run log (`logRun`, and `logFailedRun` for a failed run), the last load (`newestLoadedFileDate`, `lastSucceededCount`), `BrakeError` and `brakeMessage`
+  - the import run, `runImport` in `src/db/import-run.ts`: runs one source (`ImportSource`: find its file, read it into staging, save its snapshot, and save what it refreshes from an unchanged file) from start to finish, with the freshness check, staging, the one transaction, the run log's rows, failure rows and peak memory, and returns one outcome. Every import runs through it, the shop file included. Beside it: the run log's read side (`newestLoadedFileDate`, `lastSucceededCount`)
+  - the safety brake, `safetyBrake` in `src/lib/safety-brake.ts`: takes each share a run would take away, the source's limit in `BRAKE_LIMITS` and `--allow-missing`, inside the run's transaction; it stops the run with one message, logging the shares as `brakeStopped`, or returns those it let through for the run's row as `brakeOverridden`, which the command prints with `describeLetThrough`
   - `createHttpClient` in `src/lib/http-client.ts`: our User-Agent, retries and checked downloads; `withDownloadFolder` beside it, a folder to download into that is removed after
 
   Flag an import that writes its own version of any of these.
@@ -24,4 +25,4 @@ For the Standards reviewer in `/code-review`, at review time. Each rule is a jud
 
 ## Layout
 
-- **Name a piece before putting it inside a query.** Build a sub-expression, such as a list of values or a calculated column, as a named value first, then use that name inside the SQL or template literal. Prettier can only break a nested call in awkward places; if it splits a line badly, pull out a value rather than working around the formatter. `npm run lint` catches a call nested inside a call in a `sql` template; other nesting is the reviewer's call. (Agreed Oct 29, 2026; #37.)
+- **Name a piece before putting it inside a query.** Build a sub-expression, such as a list of values or a calculated column, as a named value first, then use that name inside the SQL or template literal. Prettier can only break a nested call in awkward places; if it splits a line badly, pull out a value rather than working around the formatter. One call to a named helper reads as a name and may sit in a query as it is (`${pointSql(point)}`, `${countedShops({ area })}`); a piece built inline, such as a call nested in a call or a list mapped in place, is what gets a name. `npm run lint` catches a call nested inside a call in a `sql` template; other inline building is the reviewer's call. (Agreed Oct 29, 2026; #37. Single helper calls allowed Nov 4, after reviews of #188 asked to name them.)

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
-import { lookUpShops, loadShops } from "@/db/shops";
+import { loadShops } from "@/db/shops";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { placeAfter } from "./search-data";
 import {
@@ -13,8 +13,8 @@ import {
 } from "./search-fixtures";
 
 // Our own shop: word (#110; decisions 68 and 74), a copy word under the fitting copy
-// rule (search-copies.test.ts), and the shop lookup behind it, which M5's as-you-type
-// list will use too. The test shops: Test Downtown Games and Test Midtown Cards inside
+// rule (search-copies.test.ts). The shop lookup behind it, counted shops with a name,
+// is tested in counted-shops.test.ts. The test shops: Test Downtown Games and Test Midtown Cards inside
 // the Tulsa area, Test OKC Collectibles outside it, Test Unlisted Hobby not listed.
 
 let database: TestDatabase;
@@ -53,46 +53,6 @@ const shown = async (text: string, options: Omit<SearchRequest, "text"> = {}) =>
 
 const shock = printingId("Shock");
 const wasteland = printingId("Wasteland");
-
-describe("the shop lookup", () => {
-  const slugs = async (text: string, area?: typeof tulsaArea) =>
-    (await lookUpShops(database.db, text, area)).map((shop) => shop.slug);
-
-  it("finds a listed shop by its slug or part of its name, ignoring case", async () => {
-    expect(await slugs("test-downtown")).toEqual(["test-downtown"]);
-    expect(await slugs("TEST-Midtown")).toEqual(["test-midtown"]);
-    expect(await slugs("downtown GAMES")).toEqual(["test-downtown"]);
-    expect(await slugs("okc")).toEqual(["test-oklahoma-city"]);
-    // Part of a slug isn't enough: no shop's name holds "oklahoma".
-    expect(await slugs("oklahoma")).toEqual([]);
-  });
-
-  it("finds every shop the text names, and never an unlisted one", async () => {
-    expect(await slugs("test")).toEqual(["test-downtown", "test-midtown", "test-oklahoma-city"]);
-    expect(await slugs("unlisted")).toEqual([]);
-    expect(await slugs("nowhere")).toEqual([]);
-    // The text is plain text, not a LIKE pattern.
-    expect(await slugs("%")).toEqual([]);
-    expect(await slugs("test_downtown")).toEqual([]);
-  });
-
-  it("finds only shops inside the search area, nearest first, with their distance", async () => {
-    const found = await lookUpShops(database.db, "test", tulsaArea);
-    expect(found.map(({ slug, name }) => [slug, name])).toEqual([
-      ["test-downtown", "Test Downtown Games"],
-      ["test-midtown", "Test Midtown Cards"],
-    ]);
-    expect(found[0]!.distanceMiles).toBeCloseTo(0.67, 1);
-    expect(found[1]!.distanceMiles).toBeCloseTo(5.5, 0);
-    expect(await slugs("okc", tulsaArea)).toEqual([]);
-  });
-
-  it("gives no distance without an area", async () => {
-    expect(await lookUpShops(database.db, "test-downtown")).toEqual([
-      { slug: "test-downtown", name: "Test Downtown Games" },
-    ]);
-  });
-});
 
 describe("shop:", () => {
   beforeEach(async () => {

@@ -1,8 +1,8 @@
 import { sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
+import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import { TAG_FILES, type TagTally } from "@/lib/scryfall/tags";
-import { BrakeError, brakeMessage, logRun } from "./import-run";
 import { count, countChanged, rows, type Db } from "./query";
 import type { StagingTable } from "./staging";
 
@@ -64,13 +64,6 @@ export async function keepSkippedTags(
     WHERE t.kind = ${kind} AND t.id IN (${skipped})`);
 }
 
-// A table where --allow-missing let a large removal through.
-export interface RemovalOverride {
-  table: "tag" | "tagging";
-  removed: number;
-  stored: number;
-}
-
 export type TagCounts = ReturnType<TagTally["summary"]> & {
   tagsAdded: number;
   // Tags whose slug, label, aliases, description, parents or children changed.
@@ -79,146 +72,114 @@ export type TagCounts = ReturnType<TagTally["summary"]> & {
   taggingsAdded: number;
   taggingsRemoved: number;
   // Set when --allow-missing let a large removal through.
-  brakeOverridden?: RemovalOverride[];
+  brakeOverridden?: BrakeShare[];
 };
-
-// The brake trips when a run would remove more than this share of a file's stored tags
-// or of its stored taggings (decision 72). The two builds compared in the research note
-// (§5) removed at most 0.04% of the taggings.
-const BRAKE_SHARE = 0.05;
-
-export function tooManyRemoved(removed: number, stored: number): boolean {
-  return removed > stored * BRAKE_SHARE;
-}
 
 export interface ApplyTagsOptions {
   kind: TagKind;
   // Let a run past the safety brake, after a person has checked the removals.
   allowMissing: boolean;
-  run: {
-    startedAt: Date;
-    fileUri: string;
-    fileUpdatedAt: Date;
-    reading: ReturnType<TagTally["summary"]>;
-  };
+  // What the run read from the file.
+  reading: ReturnType<TagTally["summary"]>;
 }
 
-// Applies the staged tags of one file in one transaction: deletes the tags and taggings
-// the file no longer holds, stops at the safety brake, adds new ones, updates changed
-// tags, and logs the run. Any error rolls all of it back (decision 34).
-export async function applyTags(db: Db, options: ApplyTagsOptions): Promise<TagCounts> {
+// Applies the staged tags of one file, in the run's transaction: deletes the tags and
+// taggings the file no longer holds, stops at the safety brake, adds new ones and
+// updates changed tags. Any error rolls all of it back (decision 34).
+export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagCounts> {
   const { kind } = options;
   const staging = sql.identifier(TAG_STAGING.tags.name);
   const taggedColumn = sql.identifier(TAG_FILES[kind].taggedColumn);
-  return db.transaction(async (tx) => {
-    // The staged tags as the tag table holds them, lists sorted.
-    const aliases = sql`ARRAY(SELECT a FROM jsonb_array_elements_text(s.data->'aliases') a
-                              ORDER BY a COLLATE "C")`;
-    const parentIds = sql`ARRAY(SELECT p::uuid FROM jsonb_array_elements_text(s.data->'parentIds') p
-                                ORDER BY 1)`;
-    const childIds = sql`ARRAY(SELECT c::uuid FROM jsonb_array_elements_text(s.data->'childIds') c
-                               ORDER BY 1)`;
-    await tx.execute(sql`
-      CREATE TEMPORARY TABLE scryfall_tag_staged ON COMMIT DROP AS
-      SELECT s.id, s.data->>'slug' AS slug, s.data->>'label' AS label,
-             ${aliases} AS aliases, s.data->>'description' AS description,
-             ${parentIds} AS parent_ids, ${childIds} AS child_ids
-      FROM ${staging} s`);
+  // The staged tags as the tag table holds them, lists sorted.
+  const aliases = sql`ARRAY(SELECT a FROM jsonb_array_elements_text(s.data->'aliases') a
+                            ORDER BY a COLLATE "C")`;
+  const parentIds = sql`ARRAY(SELECT p::uuid FROM jsonb_array_elements_text(s.data->'parentIds') p
+                              ORDER BY 1)`;
+  const childIds = sql`ARRAY(SELECT c::uuid FROM jsonb_array_elements_text(s.data->'childIds') c
+                             ORDER BY 1)`;
+  await tx.execute(sql`
+    CREATE TEMPORARY TABLE scryfall_tag_staged ON COMMIT DROP AS
+    SELECT s.id, s.data->>'slug' AS slug, s.data->>'label' AS label,
+           ${aliases} AS aliases, s.data->>'description' AS description,
+           ${parentIds} AS parent_ids, ${childIds} AS child_ids
+    FROM ${staging} s`);
 
-    // The staged taggings, one row each.
-    await tx.execute(sql`
-      CREATE TEMPORARY TABLE scryfall_tagging_staged ON COMMIT DROP AS
-      SELECT s.id AS tag_id, x::uuid AS tagged
-      FROM ${staging} s, jsonb_array_elements_text(s.data->'taggings') x`);
-    await tx.execute(sql`ANALYZE scryfall_tagging_staged`);
+  // The staged taggings, one row each.
+  await tx.execute(sql`
+    CREATE TEMPORARY TABLE scryfall_tagging_staged ON COMMIT DROP AS
+    SELECT s.id AS tag_id, x::uuid AS tagged
+    FROM ${staging} s, jsonb_array_elements_text(s.data->'taggings') x`);
+  await tx.execute(sql`ANALYZE scryfall_tagging_staged`);
 
-    // What the brake measures against: this kind's tags and taggings before the run.
-    const tagsStored = await count(tx, sql`SELECT count(*) AS n FROM tag WHERE kind = ${kind}`);
-    const taggingsStored = await count(
-      tx,
-      sql`SELECT count(*) AS n FROM tagging WHERE ${taggedColumn} IS NOT NULL`,
-    );
+  // What the brake measures against: this kind's tags and taggings before the run.
+  const tagsStored = await count(tx, sql`SELECT count(*) AS n FROM tag WHERE kind = ${kind}`);
+  const taggingsStored = await count(
+    tx,
+    sql`SELECT count(*) AS n FROM tagging WHERE ${taggedColumn} IS NOT NULL`,
+  );
 
-    // Tags and taggings no longer in the file are deleted, not marked missing as
-    // printings are (decision 33): nothing points at them (decision 72). Taggings go
-    // first, so a removed tag's are counted rather than lost to the cascade.
-    const taggingsRemoved = await countChanged(
-      tx,
-      sql`DELETE FROM tagging t
-          WHERE t.${taggedColumn} IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM scryfall_tagging_staged s
-                            WHERE s.tag_id = t.tag_id AND s.tagged = t.${taggedColumn})
-          RETURNING 1`,
-    );
-    const tagsRemoved = await countChanged(
-      tx,
-      sql`DELETE FROM tag t
-          WHERE t.kind = ${kind}
-            AND NOT EXISTS (SELECT 1 FROM scryfall_tag_staged s WHERE s.id = t.id)
-          RETURNING 1`,
-    );
+  // Tags and taggings no longer in the file are deleted, not marked missing as
+  // printings are (decision 33): nothing points at them (decision 72). Taggings go
+  // first, so a removed tag's are counted rather than lost to the cascade.
+  const taggingsRemoved = await countChanged(
+    tx,
+    sql`DELETE FROM tagging t
+        WHERE t.${taggedColumn} IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM scryfall_tagging_staged s
+                          WHERE s.tag_id = t.tag_id AND s.tagged = t.${taggedColumn})
+        RETURNING 1`,
+  );
+  const tagsRemoved = await countChanged(
+    tx,
+    sql`DELETE FROM tag t
+        WHERE t.kind = ${kind}
+          AND NOT EXISTS (SELECT 1 FROM scryfall_tag_staged s WHERE s.id = t.id)
+        RETURNING 1`,
+  );
 
-    // The brake counts removals, not the net change, so a file that drops many taggings
-    // and adds as many still trips it. Tags count on their own: broad ones such as
-    // sacrifice-matters have no taggings.
-    const removals: RemovalOverride[] = [
-      { table: "tag", removed: tagsRemoved, stored: tagsStored },
-      { table: "tagging", removed: taggingsRemoved, stored: taggingsStored },
-    ];
-    const tripped = removals.filter((removal) => tooManyRemoved(removal.removed, removal.stored));
-    if (tripped.length > 0 && !options.allowMissing) {
-      const shares = tripped.map(({ removed, stored, table }) => ({
-        part: removed,
-        stored,
-        what: `${kind} ${table}s`,
-      }));
-      throw new BrakeError(brakeMessage(shares, "removed"), { tagsRemoved, taggingsRemoved });
-    }
+  // The brake counts removals, not the net change, so a file that drops many taggings
+  // and adds as many still trips it. Tags count on their own: broad ones such as
+  // sacrifice-matters have no taggings.
+  const shares = [
+    { what: `${kind} tags`, wouldGo: tagsRemoved, outOf: tagsStored },
+    { what: `${kind} taggings`, wouldGo: taggingsRemoved, outOf: taggingsStored },
+  ];
+  const brakeOverridden = safetyBrake(shares, BRAKE_LIMITS.tags, options);
 
-    const fields = sql`(t.slug, t.label, t.aliases, t.description, t.parent_ids, t.child_ids)`;
-    const stagedFields = sql`(s.slug, s.label, s.aliases, s.description, s.parent_ids, s.child_ids)`;
-    const tagsChanged = await countChanged(
-      tx,
-      sql`UPDATE tag t SET slug = s.slug, label = s.label, aliases = s.aliases,
-            description = s.description, parent_ids = s.parent_ids, child_ids = s.child_ids,
-            updated_at = now()
-          FROM scryfall_tag_staged s
-          WHERE t.id = s.id AND ${fields} IS DISTINCT FROM ${stagedFields}
-          RETURNING 1`,
-    );
-    const tagsAdded = await countChanged(
-      tx,
-      sql`INSERT INTO tag (id, kind, slug, label, aliases, description, parent_ids, child_ids)
-          SELECT s.id, ${kind}, s.slug, s.label, s.aliases, s.description, s.parent_ids, s.child_ids
-          FROM scryfall_tag_staged s
-          WHERE NOT EXISTS (SELECT 1 FROM tag t WHERE t.id = s.id)
-          RETURNING 1`,
-    );
-    const taggingsAdded = await countChanged(
-      tx,
-      sql`INSERT INTO tagging (tag_id, ${taggedColumn})
-          SELECT s.tag_id, s.tagged FROM scryfall_tagging_staged s
-          ON CONFLICT (tag_id, ${taggedColumn}) WHERE ${taggedColumn} IS NOT NULL DO NOTHING
-          RETURNING 1`,
-    );
+  const fields = sql`(t.slug, t.label, t.aliases, t.description, t.parent_ids, t.child_ids)`;
+  const stagedFields = sql`(s.slug, s.label, s.aliases, s.description, s.parent_ids, s.child_ids)`;
+  const tagsChanged = await countChanged(
+    tx,
+    sql`UPDATE tag t SET slug = s.slug, label = s.label, aliases = s.aliases,
+          description = s.description, parent_ids = s.parent_ids, child_ids = s.child_ids,
+          updated_at = now()
+        FROM scryfall_tag_staged s
+        WHERE t.id = s.id AND ${fields} IS DISTINCT FROM ${stagedFields}
+        RETURNING 1`,
+  );
+  const tagsAdded = await countChanged(
+    tx,
+    sql`INSERT INTO tag (id, kind, slug, label, aliases, description, parent_ids, child_ids)
+        SELECT s.id, ${kind}, s.slug, s.label, s.aliases, s.description, s.parent_ids, s.child_ids
+        FROM scryfall_tag_staged s
+        WHERE NOT EXISTS (SELECT 1 FROM tag t WHERE t.id = s.id)
+        RETURNING 1`,
+  );
+  const taggingsAdded = await countChanged(
+    tx,
+    sql`INSERT INTO tagging (tag_id, ${taggedColumn})
+        SELECT s.tag_id, s.tagged FROM scryfall_tagging_staged s
+        ON CONFLICT (tag_id, ${taggedColumn}) WHERE ${taggedColumn} IS NOT NULL DO NOTHING
+        RETURNING 1`,
+  );
 
-    const counts: TagCounts = {
-      ...options.run.reading,
-      tagsAdded,
-      tagsChanged,
-      tagsRemoved,
-      taggingsAdded,
-      taggingsRemoved,
-      ...(tripped.length > 0 ? { brakeOverridden: tripped } : {}),
-    };
-    await logRun(tx, {
-      source: TAG_FILES[kind].source,
-      status: "succeeded",
-      startedAt: options.run.startedAt,
-      fileUri: options.run.fileUri,
-      fileUpdatedAt: options.run.fileUpdatedAt,
-      counts,
-    });
-    return counts;
-  });
+  return {
+    ...options.reading,
+    tagsAdded,
+    tagsChanged,
+    tagsRemoved,
+    taggingsAdded,
+    taggingsRemoved,
+    ...letThroughCounts(brakeOverridden),
+  };
 }

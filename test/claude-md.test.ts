@@ -41,7 +41,8 @@ describe("what CLAUDE.md points to", () => {
     const scripts: Record<string, string> = JSON.parse(
       readFileSync("package.json", "utf8"),
     ).scripts;
-    // The flags runImportCommand parses, read from its options so a new one is caught.
+    // The flags runImportCommand parses for a nightly import, read from its options so a
+    // new one is caught. A file loaded by hand (one with no check step) takes none.
     const commandSource = readFileSync("src/imports/command.ts", "utf8");
     const sharedFlags = [...commandSource.matchAll(/^\s*"?([\w-]+)"?: \{ type: "/gm)].map(
       (match) => `--${match[1]}`,
@@ -54,11 +55,12 @@ describe("what CLAUDE.md points to", () => {
       const path = `src/imports/${script.slice("import:".length)}.ts`;
       expect(scripts[script], script).toContain(path);
 
-      const lines = readFileSync(path, "utf8").split("\n");
+      const source = readFileSync(path, "utf8");
+      const lines = source.split("\n");
       const code = lines.findIndex((line) => !line.startsWith("//"));
       const usage = lines.slice(0, code === -1 ? lines.length : code).join("\n");
       expect(usage, `${path} opens with a usage comment`).not.toBe("");
-      if (lines.some((line) => line.includes("runImportCommand("))) {
+      if (source.includes("runImportCommand(") && /^\s+check: /m.test(source)) {
         for (const flag of sharedFlags) expect(usage, `${path} names ${flag}`).toContain(flag);
       }
     }
