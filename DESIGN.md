@@ -26,14 +26,16 @@ Find a card: search page → results → card view → shop page, all the way th
 
 ## Personality
 
-- **Art-first brutalism with print textures** (revised with Ronny, Nov 7, 2026, #228). Three layers:
+- **Art first, with print textures** (revised with Ronny, Nov 7, 2026, #228; the brutalist layer dropped the same day, see the log). Two layers stand, and the overall look is being found again with Impeccable:
   - **Art first:** a clean, dense grid where card art leads and the chrome steps aside (Savee). Several cards must fit on a screen, so no gallery spacing (Foundation).
-  - **A brutalist, zine edge:** hard edges, raw editorial type and ruled lists, taken from the working logo (hand-cut, black and white). References: contentarchitecture.dev, Locomotive's sites (pangrampangram.com), and Farfetch's hierarchy without its luxury.
+  - ~~**A brutalist, zine edge**~~ (dropped Nov 7: "brutalism isn't the look I'm really going for anymore after seeing the first mockups"). The look that replaces it is open.
   - **Print textures:** dither, halftone and bitmap as the texture layer (aiforui.dev/lab's renders, the images on hermes-agent.nousresearch.com, sondaven.com's bitmap type). The reason: Magic cards are themselves printed in halftone dots, so the texture is a nod to how cards are printed, not to computers.
 - **Not a tech tool and not a terminal theme.** The site is about cards, so nothing should read as a developer product (code rain, bracketed labels, command lines). Not luxury either.
 - **Emil Kowalski's craft still holds:** polish you feel, exact numbers, every detail finished. Apple-level finish, not Apple's look.
 - **Where the texture goes:** any decorative spot (headers, section backgrounds, shop-page banners, loading pictures, the search page before a search, empty results). Never on card art (Scryfall's image rule), and never behind prices, stock lines or anything being read.
-- **Texture material:** our own only (#213). Sev's mascot and wordmark first, then a dot-matrix Tulsa map and public-domain engravings. Shop photos only with that shop's yes.
+- **Texture material:** our own only (#213). Sev's mascot first, then a dot-matrix Tulsa map and public-domain engravings. Shop photos only with that shop's yes. ASCII, bitmap and dither all stay.
+- **The logo is never textured:** no dither, halftone or ASCII on it; it stays as Sev made it.
+- **Idea to try:** Sev's mascot as a spinning ASCII figure in the background at the top of the screen.
 - **Not "made by a guy who likes Magic":** what makes most Magic sites feel cheap is unfinished detail, and that is what we avoid.
 - **Exact, not playful,** for the data: prices, conditions, quantities and "last updated" are facts, set out cleanly. Fairly packed, because a card can have stock lines at many shops.
 - **Hard corners.** Card images keep their real printed corners. Every other element gets one fixed, small radius (2–4px; the exact value is set in "Type, spacing and gray systems"). Never mix square and rounded corners.
@@ -175,4 +177,5 @@ To be set in "Type, spacing and gray systems" (#229), after style exploration (#
 - Nov 6, 2026: the brief above (#227). Polish means finish, not extras. The card view's form is left to prototypes. There is no terminal theme; ASCII is the accent.
 - Nov 7, 2026: Personality revised after Ronny turned down six written styles (#228): art-first brutalism with print textures, taken from his references and the working logo. ASCII/code-rain and the tech-tool mood are out; dither and halftone stay, as a nod to card printing. Hard corners; texture allowed in any decorative spot. Reason: the old direction read as a developer tool, not a site about cards.
 - Nov 7, 2026: Ronny's notes on each reference added; design-kit tool names removed after Ronny uninstalled design-kit. He is trying the taste skill and Impeccable instead (#213).
+- Nov 7, 2026: the brutalist layer is dropped (Ronny, after seeing the first mockups); ASCII, bitmap and dither stay, the logo is never textured, and a spinning ASCII mascot at the top is an idea to try. The look is rolled again with Impeccable on the phone search page (#228).
 - Nov 7, 2026: WCAG 2.2 AA is the accessibility bar for every screen (Ronny, #228), chosen while setting up Impeccable, whose product record (`PRODUCT.md`) is built from this file. Impeccable never writes this file.
