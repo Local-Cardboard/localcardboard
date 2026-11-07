@@ -1,0 +1,315 @@
+<!doctype html>
+<!-- PROTOTYPE (style exploration, #228): "Gallery", art-forward. Throwaway. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <title>Gallery · search page prototype</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <script src="shared.js"></script>
+    <script src="dither.js"></script>
+    <style>
+      :root {
+        --bg: #0a0a0a;
+        --raise: #151515;
+        --ink: #f0f0f0;
+        --mute: #8f8f8f;
+        --hair: #2a2a2a;
+        --r: 3px;
+        --ease: cubic-bezier(0.23, 1, 0.32, 1);
+        --mono: "JetBrains Mono", ui-monospace, monospace;
+      }
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+      }
+      body {
+        font:
+          400 16px/1.4 "Inter Tight",
+          system-ui,
+          sans-serif;
+        min-height: 100dvh;
+        padding-bottom: calc(96px + env(safe-area-inset-bottom));
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .head {
+        position: relative;
+        padding: 12px 16px 18px;
+        isolation: isolate;
+      }
+      .head canvas {
+        position: absolute;
+        inset: 0 0 -40px 0;
+        width: 100%;
+        height: calc(100% + 40px);
+        z-index: -1;
+        touch-action: pan-y;
+        -webkit-mask-image: linear-gradient(#000 25%, transparent 75%);
+        mask-image: linear-gradient(#000 25%, transparent 75%);
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .wordmark {
+        display: block;
+        width: 90px;
+        height: 40px;
+        background: url(logo.png) -2.05px -3.18px / 94.1px 94.4px no-repeat;
+        filter: invert(1);
+        mix-blend-mode: screen;
+      }
+      .chip {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 12px;
+        border: 1px solid #3a3a3a;
+        border-radius: var(--r);
+        background: rgba(10, 10, 10, 0.7);
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .chip svg {
+        color: var(--mute);
+      }
+      h1 {
+        margin: 64px 0 14px;
+        font-weight: 700;
+        font-size: 30px;
+        line-height: 1.05;
+        letter-spacing: -0.03em;
+      }
+      h1 span {
+        color: var(--mute);
+      }
+      .search {
+        position: relative;
+        display: block;
+      }
+      .search svg {
+        position: absolute;
+        left: 14px;
+        top: 50%;
+        translate: 0 -50%;
+        color: var(--mute);
+      }
+      input {
+        width: 100%;
+        height: 54px;
+        padding: 0 14px 0 44px;
+        border: 1px solid #3a3a3a;
+        border-radius: var(--r);
+        background: var(--raise);
+        color: var(--ink);
+        font:
+          500 17px "Inter Tight",
+          sans-serif;
+        outline: none;
+      }
+      input::placeholder {
+        color: #8a8a8a;
+      }
+      input:focus-visible {
+        border-color: #9a9a9a;
+      }
+      .adv {
+        display: flex;
+        justify-content: flex-end;
+      }
+      .adv a {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        color: var(--mute);
+        font-size: 14px;
+      }
+      .sec {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        padding: 8px 16px 10px;
+      }
+      .sec h2 {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      .sec span {
+        font: 400 12px var(--mono);
+        color: var(--mute);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px 8px;
+        padding: 0 16px;
+      }
+      .tile {
+        display: block;
+        transition: transform 160ms var(--ease);
+      }
+      .tile:active {
+        transform: scale(0.97);
+      }
+      .tile img {
+        display: block;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 488 / 680;
+        border-radius: 4.75% / 3.5%;
+        background: #1a1a1a;
+      }
+      .tile .n {
+        margin-top: 6px;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .tile .m {
+        font: 400 11px/1.5 var(--mono);
+        color: var(--mute);
+        font-variant-numeric: tabular-nums;
+      }
+      .tile .a {
+        font-size: 11px;
+        color: #6c6c6c;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        padding: 0 16px 4px;
+        scrollbar-width: none;
+        scroll-snap-type: x proximity;
+      }
+      .row a {
+        flex: none;
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        padding: 0 14px;
+        border-radius: var(--r);
+        background: var(--raise);
+        border: 1px solid var(--hair);
+        font-size: 15px;
+        font-weight: 500;
+        scroll-snap-align: start;
+      }
+      .mt {
+        margin-top: 26px;
+      }
+      footer {
+        margin: 28px 16px 0;
+        font: 400 11px var(--mono);
+        color: #666;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="head">
+      <canvas id="ground" aria-hidden="true"></canvas>
+      <header class="top">
+        <span class="wordmark" role="img" aria-label="Local Cardboard"></span>
+        <button
+          class="chip"
+          type="button"
+          style="all: unset"
+          aria-label="Search area: Tulsa, 25 miles"
+        ></button>
+      </header>
+      <h1>Find a card.<br /><span>See who has it nearby.</span></h1>
+      <form role="search" onsubmit="return false;">
+        <label class="search">
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            type="search"
+            placeholder="Search for a card"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            enterkeyhint="search"
+            aria-label="Search for a card"
+          />
+        </label>
+      </form>
+      <div class="adv"><a href="#">Advanced search</a></div>
+    </div>
+
+    <div class="sec">
+      <h2>Trending near you</h2>
+      <span>THIS WEEK</span>
+    </div>
+    <div class="grid" id="grid"></div>
+
+    <div class="sec mt"><h2>Popular in commander</h2></div>
+    <div class="row" id="cmd"></div>
+
+    <footer>
+      Sample data · prototype for style exploration · card images © Wizards of the Coast, via
+      Scryfall
+    </footer>
+
+    <script>
+      const chip = document.querySelector(".chip");
+      chip.className = "chip";
+      chip.removeAttribute("style");
+      chip.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg>Tulsa · 25 mi`;
+      document.getElementById("grid").innerHTML = SAMPLE.trending
+        .map(
+          (c) =>
+            `<a class="tile" href="#"><img src="${c.img}" alt="${c.name}" width="488" height="680" loading="lazy" decoding="async" /><div class="n">${c.name}</div><div class="m">${c.shops} shops · $${c.from}</div><div class="a">Illus. ${c.artist}</div></a>`,
+        )
+        .join("");
+      document.getElementById("cmd").innerHTML = SAMPLE.commander
+        .map((n) => `<a href="#">${n}</a>`)
+        .join("");
+      // A faint printed ground behind the header: the mascot badge in fine dots.
+      Dither.mount(document.getElementById("ground"), {
+        src: "logo.png",
+        crop: SAMPLE.crops.badge,
+        cell: 4,
+        shape: "dot",
+        fg: "#262626",
+        pad: 0.04,
+        tone: 0.3,
+        fade: 0.1,
+      });
+    </script>
+  </body>
+</html>

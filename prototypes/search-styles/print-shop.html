@@ -1,0 +1,302 @@
+<!doctype html>
+<!-- PROTOTYPE (style exploration, #228): "Print Shop", texture-forward. Throwaway. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0c0c0c" />
+    <title>Print Shop · search page prototype</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script src="shared.js"></script>
+    <script src="dither.js"></script>
+    <style>
+      :root {
+        --bg: #0c0c0c;
+        --ink: #ededed;
+        --mute: #8c8c8c;
+        --rule: #2b2b2b;
+        --r: 3px;
+        --ease: cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+      }
+      body {
+        font:
+          400 16px/1.4 Inter,
+          system-ui,
+          sans-serif;
+        min-height: 100dvh;
+        padding-bottom: calc(96px + env(safe-area-inset-bottom));
+      }
+      a {
+        color: inherit;
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 16px 0;
+      }
+      /* The working wordmark, cut from logo.png (crop 18,28 792×352) at 40px tall. */
+      .wordmark {
+        display: block;
+        width: 90px;
+        height: 40px;
+        background: url(logo.png) -2.05px -3.18px / 94.1px 94.4px no-repeat;
+        filter: invert(1);
+        mix-blend-mode: screen;
+      }
+      .link {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        color: var(--mute);
+        text-decoration: none;
+        font-size: 15px;
+      }
+      .hero {
+        position: relative;
+        margin-top: 4px;
+      }
+      .hero canvas {
+        display: block;
+        width: 100%;
+        height: 290px;
+        touch-action: pan-y;
+      }
+      h1 {
+        font:
+          900 58px/0.86 "Big Shoulders Display",
+          sans-serif;
+        text-transform: uppercase;
+        letter-spacing: -0.01em;
+        margin: -34px 16px 0;
+        position: relative;
+        pointer-events: none;
+      }
+      h1 span {
+        color: var(--mute);
+      }
+      form {
+        padding: 20px 16px 0;
+      }
+      .search {
+        position: relative;
+      }
+      .search svg {
+        position: absolute;
+        left: 14px;
+        top: 50%;
+        translate: 0 -50%;
+        color: var(--mute);
+      }
+      input {
+        width: 100%;
+        height: 56px;
+        padding: 0 16px 0 46px;
+        font:
+          500 17px Inter,
+          sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+        border: 2px solid var(--ink);
+        border-radius: var(--r);
+        outline: none;
+      }
+      input::placeholder {
+        color: #9a9a9a;
+      }
+      input:focus-visible {
+        box-shadow:
+          0 0 0 3px var(--bg),
+          0 0 0 5px #9a9a9a;
+      }
+      .area {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        min-height: 44px;
+        font-size: 15px;
+        color: var(--mute);
+      }
+      .area b {
+        color: var(--ink);
+        font-weight: 500;
+      }
+      .area button {
+        all: unset;
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        cursor: pointer;
+      }
+      .band {
+        height: 14px;
+        margin: 26px 16px 10px;
+        background: radial-gradient(circle, #8a8a8a 0 1.2px, transparent 1.5px) 0 0 / 5px 5px;
+        -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 30%, transparent 100%);
+        mask-image: linear-gradient(90deg, #000 0%, #000 30%, transparent 100%);
+      }
+      h2 {
+        font:
+          800 26px/1 "Big Shoulders Display",
+          sans-serif;
+        text-transform: uppercase;
+        letter-spacing: 0.01em;
+        margin: 0 16px 6px;
+      }
+      ol {
+        list-style: none;
+        margin: 0;
+        padding: 0 16px;
+      }
+      li a {
+        display: grid;
+        grid-template-columns: 26px 1fr auto;
+        align-items: center;
+        gap: 10px;
+        min-height: 58px;
+        border-bottom: 1px solid var(--rule);
+        text-decoration: none;
+        transition: transform 160ms var(--ease);
+      }
+      li a:active {
+        transform: scale(0.98);
+      }
+      .n {
+        font:
+          800 18px "Big Shoulders Display",
+          sans-serif;
+        color: var(--mute);
+      }
+      .name {
+        font-weight: 600;
+        font-size: 17px;
+      }
+      .meta {
+        text-align: right;
+        font-size: 14px;
+        color: var(--mute);
+        font-variant-numeric: tabular-nums;
+        line-height: 1.25;
+      }
+      .meta b {
+        display: block;
+        color: var(--ink);
+        font-weight: 500;
+        font-size: 15px;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 0 16px;
+      }
+      .chips a {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        padding: 0 14px;
+        border: 1.5px solid #4a4a4a;
+        border-radius: var(--r);
+        text-decoration: none;
+        font-size: 15px;
+        transition: transform 160ms var(--ease);
+      }
+      .chips a:active {
+        transform: scale(0.97);
+      }
+      footer {
+        margin: 28px 16px 0;
+        font-size: 13px;
+        color: #6e6e6e;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <span class="wordmark" role="img" aria-label="Local Cardboard"></span>
+      <a class="link" href="#">Advanced</a>
+    </header>
+
+    <div class="hero" aria-hidden="true"><canvas id="art"></canvas></div>
+    <h1>Who has it<br /><span>in Tulsa?</span></h1>
+
+    <form role="search" onsubmit="return false;">
+      <label class="search">
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.2"
+        >
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
+        <input
+          type="search"
+          placeholder="Search for a card"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          enterkeyhint="search"
+          aria-label="Search for a card"
+        />
+      </label>
+      <div class="area">
+        <span>Shops near <b>Tulsa, 74103</b> · 25 mi</span><button type="button">Change</button>
+      </div>
+    </form>
+
+    <div class="band" aria-hidden="true"></div>
+    <h2>Trending near you</h2>
+    <ol id="trending"></ol>
+
+    <div class="band" aria-hidden="true"></div>
+    <h2>Popular in commander</h2>
+    <div class="chips" id="cmd"></div>
+
+    <footer>Sample data · prototype for style exploration</footer>
+
+    <script>
+      const t = document.getElementById("trending");
+      SAMPLE.trending.slice(0, 5).forEach((c, i) => {
+        t.insertAdjacentHTML(
+          "beforeend",
+          `<li><a href="#"><span class="n">${String(i + 1).padStart(2, "0")}</span><span class="name">${c.name}</span><span class="meta"><b>from $${c.from}</b>${c.shops} shops</span></a></li>`,
+        );
+      });
+      document.getElementById("cmd").innerHTML = SAMPLE.commander
+        .map((n) => `<a href="#">${n}</a>`)
+        .join("");
+      Dither.mount(document.getElementById("art"), {
+        src: "logo.png",
+        crop: SAMPLE.crops.mascot,
+        cell: 5,
+        shape: "dot",
+        fg: "#d2d2d2",
+        pad: 0.05,
+        tone: 0.55,
+        fade: 0.12,
+      });
+    </script>
+  </body>
+</html>
