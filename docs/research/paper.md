@@ -185,3 +185,21 @@ Nothing here is decided.
 [gh-plugins]: https://github.com/paper-design/agent-plugins
 [plugin-readme]: https://github.com/paper-design/agent-plugins/blob/main/plugins/paper-desktop/README.md
 [azuki]: https://azukiazusa.dev/en/blog/ai-agent-design-tool-paper
+
+## Addendum: live check, Nov 6, 2026 ("Paper workspace house rules", #226)
+
+Checked live against paper-desktop 0.5.18 over the SSH tunnel (`tools/list` and calls on the HTTP address). This replaces section 2's unconfirmed table.
+
+**41 tools** (`*` = changes something):
+
+`open_file`, `list_resources`, `create_file`*, `create_folder`*, `rename_resource`*, `archive_resources`*, `unarchive_resources`*, `move_resources`*, `create_page`*, `update_pages`*, `arrange_pages`*, `get_basic_info`, `get_selection`, `get_node_info`, `get_children`, `get_screenshot`, `get_jsx`, `get_tree_summary`, `get_computed_styles`, `get_fill_image`, `find_nodes`, `list_comment_threads`, `get_comment_thread`, `list_comment_thread_authors`, `set_comment_thread_status`*, `get_font_family_info`, `get_guide`, `export`, `export_combined_pdf`, `write_html`*, `create_artboard`*, `delete_nodes`*, `set_text_content`*, `rename_nodes`*, `update_styles`*, `duplicate_nodes`*, `move_nodes`*, `finish_working_on_nodes`, `get_tokens`, `create_tokens`*, `set_tokens`*
+
+Findings from the tests:
+
+- **Placement.** `create_artboard` puts the artboard "in the best empty spot" (the test one landed at y = -4839). `update_styles` with `left`/`top` on the artboard then moves it exactly. No tool takes a position at creation.
+- **Pages.** Create, rename, change icon, reorder and add dividers. **No tool deletes a page.** Page-scoped tools default to the page Ronny is viewing; pass `pageId`.
+- **Hand edits.** Seen at once: Ronny's text change showed in the next `get_node_info`.
+- **Locks.** `get_node_info` reports `isLocked`, and no tool locks or unlocks. **A lock does not stop the MCP**: `update_styles` and `delete_nodes` both succeeded on a locked layer. (After the delete, `get_node_info` still returned the node; `get_tree_summary` showed it gone.)
+- **Images by URL.** `<img src="https://cards.scryfall.io/...">` in `write_html` works. Paper turns it into a Frame with a background image and **copies the file into its own storage** (`app.paper.design/file-assets/<file>/<id>.jpg`). It sets `backgroundSize: 100% 100%`, so a box with the wrong ratio stretches the image.
+- **Built-in guide.** `get_guide("paper-mcp-instructions")` asks agents to load it first. It pushes a house style (light mode default, a "mood word" palette, Swiss editorial type) and a working habit (one visual group per `write_html` call, screenshot reviews, `<x-paper-clone>` for reuse).
+- **Files.** Team "Ronny's Team", folder "Projects": "LC - Sketch" (one empty page, "Landing Page Sketch") and "CourseBrowser".
