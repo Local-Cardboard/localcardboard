@@ -1,6 +1,6 @@
 # Design
 
-The spec every screen is built and reviewed against. Written with Ronny through design-kit's `design-process` interview, Nov 6, 2026 ("Design brief: design-process interview", #227). Process, stages and tools: "How we design the screens" (#213).
+The spec every screen is built and reviewed against. Written with Ronny in an interview, Nov 6, 2026 ("Design brief", #227). Process and stages: "How we design the screens" (#213); the design tools are being retried there (Nov 7).
 
 ## Users and context
 
@@ -42,6 +42,25 @@ Find a card: search page → results → card view → shop page, all the way th
 - **Colour:** grayscale for the mockups only. Sev's palette arrives later and drops into the theme (#213). Tinting a card's page from its own art (as Luma tints an event from its photo) is undecided and is tried at the card view's design.
 - **Dark only** at launch.
 
+### Ronny's notes on the references
+
+In his words where possible (Nov 7, 2026, #228). The Paper moodboard (`01 Moodboard`) holds the screens.
+
+- **Savee:** his favourite; clean, art-centric, everything intentional. But it's plain, and he likes the bitmaps and fun elements too.
+- **Luma:** clean, thoughtful layout that "tells you what to do with your eyes". He likes how an event page takes its colours from the event photo (hence the open question on tinting from card art).
+- **Apple Games:** fun, playful and colourful, but too rounded; harder edges suit a Magic card.
+- **Farfetch:** fun hierarchy and unusual layouts, but luxurious, which isn't his style or the logo's. He wants grungier and more brutalist.
+- **Foundation:** art-centric, but far too spacious to view many cards at once.
+- **aiforui.dev/lab:** the bitmaps are "so clean"; something to bring in. It's the bitmap look he means, not its layout.
+- **hermes-agent.nousresearch.com:** "nails the look", the images especially. Card art stays the main show, so it applies to our own decorative art.
+- **sondaven.com:** another bitmap background texture.
+- **Locomotive's sites** (pangrampangram.com and their e-commerce work): the design language feels unique, and their shop sites fit best. Their heavy scroll effects would tire a player scrolling a long list of cards fast, so not those.
+- **contentarchitecture.dev, radpowerbikes.com, shop.whoop.com, vercel.com:** on his list without notes (Claude's read: a brutalist edge, and plain, confident product grids).
+- **ascii-magic.com:** a tool for making ASCII art, kept for his own memory, not a reference for the site's look.
+- **One Year:** he liked its playful animations that move alongside you, not its look. Dropped.
+- **Dither, ASCII, bitmap:** he really enjoys it, but it was one idea, not a lock-in.
+- **Corners as a nod to the card:** a card is 63 × 88 mm with about a 2.5 mm corner, about 4% of its width (2.8% of its height). Worth exploring for interface corners; the 2–4px range above stands until then.
+
 ## Principles
 
 1. **Answer first** (Hick's law: the more choices, the slower the decision). We will put who has the card nearby, and the price, at the top of every card view on a 375px-wide phone, without scrolling. We will not put art, rules or related cards above the stock.
@@ -71,13 +90,13 @@ Find a card: search page → results → card view → shop page, all the way th
 
 ## Site-wide patterns
 
-- **The card view:** sheet, dropdown or page is settled with `/ui-prototype` at the card screens' sketch stage. The current lean is a sheet over the grid with its own web address: back closes it, links share it, and opening the link directly shows it as a full page. A dropdown is the last choice, because it moves the grid and hides what's below it.
+- **The card view:** sheet, dropdown or page is settled by comparing prototypes at the card screens' sketch stage. The current lean is a sheet over the grid with its own web address: back closes it, links share it, and opening the link directly shows it as a full page. A dropdown is the last choice, because it moves the grid and hides what's below it.
 - **Floating buttons on long result lists:** filter/sort and back-to-top together at the bottom right, each at least 44px. There is no sticky search bar; back-to-top leads to the search.
   - Padded above Safari's bottom bar and the home indicator (safe-area insets).
   - Back-to-top appears only after about one screen of scrolling.
   - Filter/sort opens a sheet over the results. Closing it without a change keeps the scroll position; applying a filter goes to the top of the new list.
   - Hidden while the keyboard is open, and the page gets enough bottom padding that nothing stays under them.
-- **Phone floor** (design-kit `mobile-native`'s baseline):
+- **Phone floor:**
   - no tap flash, and hover styles only on devices that can hover;
   - press feedback the moment a finger lands;
   - inputs at least 16px (never disable zoom);
@@ -89,7 +108,7 @@ Find a card: search page → results → card view → shop page, all the way th
 
 ## Failure checklist
 
-Principle 4's rules. Every screen passes these before Ronny reviews it; `/break-ui` and `/design-critique` check them. Lines marked *(later)* apply once accounts or forms that save exist.
+Principle 4's rules. Every screen passes these before Ronny reviews it. Lines marked *(later)* apply once accounts or forms that save exist.
 
 **States and errors**
 - Loading, empty and error designed for every view that loads data, and drawn the same way on every page.
@@ -129,7 +148,7 @@ Principle 4's rules. Every screen passes these before Ronny reviews it; `/break-
 
 ## Known hard content
 
-Inputs for `/break-ui`:
+The worst-case data every screen is tried with:
 
 - **Longest card name:** 141 characters ("Our Market Research Shows That Players Like Really Long Card Names So We Made this Card to Have the Absolute Longest Card Name Ever Elemental").
 - **Double-faced cards** have names like "Garruk, Veiled Butcher // Garruk, Curse Breaker".
@@ -152,5 +171,6 @@ To be set in "Type, spacing and gray systems" (#229), after style exploration (#
 
 ## Decisions log
 
-- Nov 6, 2026: the brief above (#227). Polish means finish, not extras. The card view's form is left to `/ui-prototype`. There is no terminal theme; ASCII is the accent.
+- Nov 6, 2026: the brief above (#227). Polish means finish, not extras. The card view's form is left to prototypes. There is no terminal theme; ASCII is the accent.
 - Nov 7, 2026: Personality revised after Ronny turned down six written styles (#228): art-first brutalism with print textures, taken from his references and the working logo. ASCII/code-rain and the tech-tool mood are out; dither and halftone stay, as a nod to card printing. Hard corners; texture allowed in any decorative spot. Reason: the old direction read as a developer tool, not a site about cards.
+- Nov 7, 2026: Ronny's notes on each reference added; design-kit tool names removed after Ronny uninstalled design-kit. He is trying the taste skill and Impeccable instead (#213).
