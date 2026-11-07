@@ -141,6 +141,7 @@ Principle 4's rules. Every screen passes these before Ronny reviews it. Lines ma
 - Fixed bars don't jump when the keyboard opens.
 - Fixed elements never stack up to cover the screen. There is no cookie banner and no chat bubble.
 - Tap targets are at least 44px and not crowded together; nothing works only on hover.
+- Meets WCAG 2.2 AA: 4.5:1 contrast for body text, 3:1 for large text, controls and focus rings; every control reachable and visible by keyboard. Print textures never lower text contrast.
 - Swipe-back and carousels don't fight page scrolling.
 
 **Time**
@@ -174,3 +175,4 @@ To be set in "Type, spacing and gray systems" (#229), after style exploration (#
 - Nov 6, 2026: the brief above (#227). Polish means finish, not extras. The card view's form is left to prototypes. There is no terminal theme; ASCII is the accent.
 - Nov 7, 2026: Personality revised after Ronny turned down six written styles (#228): art-first brutalism with print textures, taken from his references and the working logo. ASCII/code-rain and the tech-tool mood are out; dither and halftone stay, as a nod to card printing. Hard corners; texture allowed in any decorative spot. Reason: the old direction read as a developer tool, not a site about cards.
 - Nov 7, 2026: Ronny's notes on each reference added; design-kit tool names removed after Ronny uninstalled design-kit. He is trying the taste skill and Impeccable instead (#213).
+- Nov 7, 2026: WCAG 2.2 AA is the accessibility bar for every screen (Ronny, #228), chosen while setting up Impeccable, whose product record (`PRODUCT.md`) is built from this file. Impeccable never writes this file.
