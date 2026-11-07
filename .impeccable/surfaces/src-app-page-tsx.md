@@ -5,14 +5,15 @@ primary_target: "src/app/page.tsx"
 related_targets: []
 ---
 
-# Search page, before a search (phone)
+# Landing page: the search page before a search (phone)
 
-Mode: operate. Designed in Paper first (`10 Search`), built in code later. Ronny leads; each step is shown in Paper before the next.
+Mode: operate. Designed in Paper first (`10 Search`), built in code later. Ronny leads; each step is shown in Paper before the next. Working rules: `docs/agents/design.md`.
 
 - **Audience and job:** a Magic player on a phone, often in a hurry, finding which nearby shop has a card. The search bar has the most weight; trending sits under it.
-- **Content:** logo (as Sev made it, never textured), Advanced, the search bar, the search area ("Tulsa, 74103 · 25 mi"), Trending near you, Popular in commander. Stock is sample data and labelled.
+- **Content:** Sev's horizontal wordmark (never textured; light gray on the dark ground), Advanced, the search bar, the search area ("Tulsa, 74103 · 25 mi"), Trending near you, Popular in commander. Stock is sample data and labelled.
 - **Chosen:** Display Case, round 1 (Nov 7, 2026). Ronny chose it "mostly for the spinning logo" and turned down the gradient frame around it.
-- **Undecided:** whether the shelf and price-tag stickers stay (Ronny's call at the next step); the mascot itself (Sev's, not delivered; a stand-in until then).
+- **Settled (Nov 7):** the shelf and price-tag stickers stay and are refined. The mascot is Sev's grinning card as ASCII, turned mid-spin. The draft is refined with Ronny one version at a time until the look is right; then it is built in code with the spin, checked on Ronny's phone, and #229 is written up from it.
+- **For now:** grayscale only (colour is Sev's); card images are gray "Card image" boxes at the 488×680 ratio until the layout is right; before a search only, no other states.
 
 ## Direction contract
 
