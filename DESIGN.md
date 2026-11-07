@@ -26,20 +26,27 @@ Find a card: search page → results → card view → shop page, all the way th
 
 ## Personality
 
-- **Modern UI held to Apple's standard, with bare-metal precision:** tight type, exact numbers, every detail finished. Emil Kowalski's mix: polish you feel, with a hint of the machine. The reference sites are vercel.com/store, antimetal.com, aiforui.dev (and /lab) and ascii-magic.com/community.
-- **Not a terminal theme.** ASCII, dither and bitmap are the accent, in the art spots only (the search page before a search, and empty results). The target is aiforui.dev's hero: dim, slow code rain behind the content, low contrast, so the content always wins. Made only from our own material (#213).
+- **Art-first brutalism with print textures** (revised with Ronny, Nov 7, 2026, #228). Three layers:
+  - **Art first:** a clean, dense grid where card art leads and the chrome steps aside (Savee). Several cards must fit on a screen, so no gallery spacing (Foundation).
+  - **A brutalist, zine edge:** hard edges, raw editorial type and ruled lists, taken from the working logo (hand-cut, black and white). References: contentarchitecture.dev, Locomotive's sites (pangrampangram.com), and Farfetch's hierarchy without its luxury.
+  - **Print textures:** dither, halftone and bitmap as the texture layer (aiforui.dev/lab's renders, the images on hermes-agent.nousresearch.com, sondaven.com's bitmap type). The reason: Magic cards are themselves printed in halftone dots, so the texture is a nod to how cards are printed, not to computers.
+- **Not a tech tool and not a terminal theme.** The site is about cards, so nothing should read as a developer product (code rain, bracketed labels, command lines). Not luxury either.
+- **Emil Kowalski's craft still holds:** polish you feel, exact numbers, every detail finished. Apple-level finish, not Apple's look.
+- **Where the texture goes:** any decorative spot (headers, section backgrounds, shop-page banners, loading pictures, the search page before a search, empty results). Never on card art (Scryfall's image rule), and never behind prices, stock lines or anything being read.
+- **Texture material:** our own only (#213). Sev's mascot and wordmark first, then a dot-matrix Tulsa map and public-domain engravings. Shop photos only with that shop's yes.
 - **Not "made by a guy who likes Magic":** what makes most Magic sites feel cheap is unfinished detail, and that is what we avoid.
 - **Exact, not playful,** for the data: prices, conditions, quantities and "last updated" are facts, set out cleanly. Fairly packed, because a card can have stock lines at many shops.
-- **Small corner rounding** throughout. Never mix square and rounded corners.
-- **Motion is crisp and quick:** no bounce on UI, ambient motion only in the ASCII spots.
+- **Hard corners.** Card images keep their real printed corners. Every other element gets one fixed, small radius (2–4px; the exact value is set in "Type, spacing and gray systems"). Never mix square and rounded corners.
+- **Motion is crisp and quick:** no bounce on UI, ambient motion only in the textured art spots.
 - **Wording** is plain, short and friendly. On screen it's always "shop", never "store" or "LGS", and data never gets exclamation marks. Card words players use (NM, foil) need no explanation. The full voice comes from the "Voice and wording" ticket.
-- **Colour:** grayscale for the mockups only. Sev's palette arrives later and drops into the theme (#213).
+- **Colour:** grayscale for the mockups only. Sev's palette arrives later and drops into the theme (#213). Tinting a card's page from its own art (as Luma tints an event from its photo) is undecided and is tried at the card view's design.
+- **Dark only** at launch.
 
 ## Principles
 
 1. **Answer first** (Hick's law: the more choices, the slower the decision). We will put who has the card nearby, and the price, at the top of every card view on a 375px-wide phone, without scrolling. We will not put art, rules or related cards above the stock.
-2. **Motion that never costs speed** (Doherty threshold: people stay engaged when the site answers within about 0.4s). We will animate generously (sheets, presses, screen changes, the ASCII spots), using only transform, opacity and clip-path, and every animation can be interrupted by a tap. Results are usable within about 2s on a mid-range phone on 4G. Card images load at the size shown, with their space reserved. We will not let an effect delay results, stutter on a mid-range phone, or make the page jump. The ASCII art loads last.
-3. **Familiar patterns, our own finish** (Jakob's law: people expect a site to work like the sites they already use). We will use the search bar, card grid and card page that players know from Scryfall, and the distance / open now / Directions pattern from map apps, with standard controls. We will not invent gestures or controls for core tasks; our own character lives in type, detail and the ASCII spots.
+2. **Motion that never costs speed** (Doherty threshold: people stay engaged when the site answers within about 0.4s). We will animate generously (sheets, presses, screen changes, the textured art spots), using only transform, opacity and clip-path, and every animation can be interrupted by a tap. Results are usable within about 2s on a mid-range phone on 4G. Card images load at the size shown, with their space reserved. We will not let an effect delay results, stutter on a mid-range phone, or make the page jump. Texture art loads last.
+3. **Familiar patterns, our own finish** (Jakob's law: people expect a site to work like the sites they already use). We will use the search bar, card grid and card page that players know from Scryfall, and the distance / open now / Directions pattern from map apps, with standard controls. We will not invent gestures or controls for core tasks; our own character lives in type, detail and the print textures.
 4. **Every state designed, every page the same** (Emil Kowalski: unseen details compound; Refactoring UI: don't design too much). We will:
    - ship every part with its press, loading, empty, error and huge states, and give every tap target at least 44px;
    - give every view that loads data a **Try again** in plain words, so a player never has to refresh;
@@ -146,3 +153,4 @@ To be set in "Type, spacing and gray systems" (#229), after style exploration (#
 ## Decisions log
 
 - Nov 6, 2026: the brief above (#227). Polish means finish, not extras. The card view's form is left to `/ui-prototype`. There is no terminal theme; ASCII is the accent.
+- Nov 7, 2026: Personality revised after Ronny turned down six written styles (#228): art-first brutalism with print textures, taken from his references and the working logo. ASCII/code-rain and the tech-tool mood are out; dither and halftone stay, as a nod to card printing. Hard corners; texture allowed in any decorative spot. Reason: the old direction read as a developer tool, not a site about cards.
