@@ -22,7 +22,7 @@ OWN-WORLD: smoked near-black ground, grays only until Sev's palette; ASCII masco
 
 STORY: the player sees the shop-counter feel and the mascot, types a card at once, or taps a trending card whose tag already says the price and how many shops have it.
 
-FIRST VIEWPORT: header (logo left, Advanced right); the ASCII mascot turning in the background of the top third, never behind text; the search bar full width under it, then the search area; Trending near you as one shelf row of card images, about three visible, each with its price tag and name; Popular in commander starts at the fold.
+FIRST VIEWPORT: header (logo left, Advanced right); the ASCII mascot turning in the background of the top third, with no frame or gradient; the search bar full width, overlapping the mascot's lower part with a translucent fill (Ronny, Nov 7) so the mascot shows through faintly while the bar's text keeps AA contrast; then the search area; Trending near you as one shelf row of card images, about three visible, each with its price tag and name; Popular in commander starts at the fold.
 
 FORM: Display Case, third on the ordered list (shop display case), seed:f0277c10cbe7f444. Raises: one field owns the texture (Factory Records sleeve); depth is the only rank: ground, shelf, sheet (acetate manual); trending rows keep their place when the ranking changes, with tabular figures (gate board); density without padding (Japanese dense web); hierarchy by size alone, no boxes around sections (type specimen).
 

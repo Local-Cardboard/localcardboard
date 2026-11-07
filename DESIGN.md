@@ -35,7 +35,7 @@ Find a card: search page → results → card view → shop page, all the way th
 - **Where the texture goes:** any decorative spot (headers, section backgrounds, shop-page banners, loading pictures, the search page before a search, empty results). Never on card art (Scryfall's image rule), and never behind prices, stock lines or anything being read.
 - **Texture material:** our own only (#213). Sev's mascot first, then a dot-matrix Tulsa map and public-domain engravings. Shop photos only with that shop's yes. ASCII, bitmap and dither all stay.
 - **The logo is never textured:** no dither, halftone or ASCII on it; it stays as Sev made it.
-- **Idea to try:** Sev's mascot as a spinning ASCII figure in the background at the top of the screen.
+- **Idea to try:** Sev's mascot as a spinning ASCII figure in the background at the top of the screen. The search bar may overlap its lower part with a translucent fill, so the mascot shows through faintly (Ronny, Nov 7); the bar's text still meets AA. This is the one place texture sits behind something being read.
 - **Not "made by a guy who likes Magic":** what makes most Magic sites feel cheap is unfinished detail, and that is what we avoid.
 - **Exact, not playful,** for the data: prices, conditions, quantities and "last updated" are facts, set out cleanly. Fairly packed, because a card can have stock lines at many shops.
 - **Hard corners.** Card images keep their real printed corners. Every other element gets one fixed, small radius (2–4px; the exact value is set in "Type, spacing and gray systems"). Never mix square and rounded corners.
