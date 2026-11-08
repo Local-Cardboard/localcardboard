@@ -49,7 +49,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 - Keep Postgres closed to the internet; the app and imports connect locally.
 - Read library and framework docs through the Context7 tools, Scryfall's API docs included (`/websites/scryfall_api`); use web search only for what Context7 doesn't cover. Confirm Scryfall's rules, numbers and dates on scryfall.com itself with curl, sending our User-Agent and an Accept header: scryfall.com refuses WebFetch. Check what Scryfall's search answers with `npm run scryfall:search`, which keeps its rate limit across sessions; read its usage comment (`src/tools/scryfall-search.ts`) first. Building a search word: `docs/agents/search-words.md`.
 - Next.js: before writing Next.js code, read the relevant guide in `node_modules/next/dist/docs/`. It ships with the installed version, so it beats Context7 and memory; this Next.js has breaking changes from older versions.
-- When writing or changing UI, load the design-kit ux-* and rui-* skills relevant to the element, and treat `DESIGN.md` as the spec.
+- When writing or changing UI, treat `DESIGN.md` as the spec.
 
 ## Agent skills
 
@@ -63,7 +63,7 @@ Default five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, 
 
 ### Design
 
-Screen design with Ronny (Paper, Impeccable, the current draft): `docs/agents/design.md`.
+Screen design with Ronny (component-first, Paper): `docs/agents/design.md`.
 
 ### Domain docs
 
