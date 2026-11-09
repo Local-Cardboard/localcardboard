@@ -126,6 +126,23 @@ The worst-case data every screen is tried with:
 - **Stale stock:** "last updated" days or weeks old.
 - **No shop link:** a shop whose system gives no link to the card.
 
+## Components
+
+The site is built from **components** (one part of a screen with one job, approved on its own) and **pieces** (small parts many components share: price, freshness such as "2h ago", distance, quantity, buttons). A piece is settled inside the first component that needs it, then reused as it is. How each one is designed: `docs/agents/design.md` ("Component-first design", #233).
+
+Find a card's components, in the order they're designed (Ronny may move one ahead):
+
+1. **Search:** search bar (search icon, advanced-search button) → autocomplete, with the shared **status panel** (loading, empty, error, Try again) → search area → trending shelf → top bar (wordmark, and an *Account / lists* slot until "Player accounts" (#212) is decided)
+2. **Results:** result card → grid size control → floating filter/sort (sort and filters live only here) → results header (the count) → page controls → "did you mean"
+3. **Card view:** card summary → stock list header → stock line → market price → printing finder → card details
+4. **Shop page:** shop header → hours → contact links → map
+
+A component named later (such as the shop picker) is added to its screen's list the day Ronny names it.
+
+**Icons** are Ronny's, made in Quiver; a labelled placeholder stands in until each arrives. **Card symbols** are Scryfall's, shown unchanged and in their own colours, like card images.
+
+Each approved component gets an entry below: its job, parts, states, sizes and type, the icons it uses, and where it lives in Paper.
+
 ## Systems
 
 Filled in as components are designed ("Type, spacing and gray systems", #229).
@@ -141,3 +158,4 @@ Filled in as components are designed ("Type, spacing and gray systems", #229).
 - Nov 6, 2026: the brief above (#227). Polish means finish, not extras.
 - Nov 7, 2026: WCAG 2.2 AA is the accessibility bar for every screen (Ronny, #228).
 - Nov 8, 2026: every decision about the look is rolled back (Ronny): the personality (print textures, ASCII and dither, the ASCII mascot, hard corners, motion style), his notes on the references, the card view's form and the floating buttons. Kept: grayscale with colour from Sev, dark only, the logo never textured, wording, and everything about users, tasks, principles, ethics, the phone floor and the failure checklist. The look is designed again one component at a time instead of a whole screen at once. The rolled-back text is in git history (`DESIGN.md` before this entry) and on "Style exploration: the site's look" (#228).
+- Nov 8, 2026: the look is designed one component at a time, in the order under Components, starting with the search bar (Ronny, #233). Fonts are picked on the search bar; the type and spacing scales are written once three components are approved. Ronny brings back a floating filter/sort button as a component of its own, starting fresh.

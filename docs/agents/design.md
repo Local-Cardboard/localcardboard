@@ -4,20 +4,34 @@ How sessions work on the site's look with Ronny. Ronny leads the look: start fro
 
 ## Where we are (Nov 8, 2026)
 
-Every decision about the look was rolled back. The look is now designed **one component at a time**, not as a whole screen. "Component-first design" (#233) settles:
+Every decision about the look was rolled back on Nov 8. The look is now designed **one component at a time**, never a whole screen ("Component-first design", #233). The components and their order are in `DESIGN.md` § Components. Each component is its own `wayfinder:prototype` ticket on map #205; the rolled-back work is in git history and on "Style exploration: the site's look" (#228).
 
-- which components, and in what order;
-- what "done" means for one;
-- where each is designed;
-- how components come together into screens.
+## Designing a component
 
-Do no look work until it's resolved. The rolled-back work is in git history and on "Style exploration: the site's look" (#228).
+One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead.
+
+1. **References first.** Gather 4–6 real examples of just this component (Mobbin, Scryfall, map apps, TCGplayer, Moxfield…) and place them in the row's sketch slot on `10 Components`. Ronny marks what he likes, with Paper comments or by drawing on them. If he brings his own sketch instead, start from that. Never make a v1 without one of the two.
+2. **Versions** follow the house rules below, one change at a time, each shown before the next.
+3. **Done** means all of these, checked before calling a version finished:
+   - 375px, dark ground, grays only;
+   - every state it has (normal, pressed, loading, empty, error, huge), tried with the `DESIGN.md` § Known hard content that fits it;
+   - the failure-checklist lines that apply, 44px tap targets and AA contrast included;
+   - Ronny says "approved" (the version is renamed `v<n> · approved`).
+4. **Code check.** The approved component is built on the `design` branch and added to one preview page that shows each approved component in a 375px frame. Its motion is added there (Paper is static). Run the dev server on Tailscale for Ronny to click around in his browser; stop it when done. The component is fully done once he's happy with it there.
+5. **Write it down.** Add its entry to `DESIGN.md` § Components (job, parts, states, sizes and type, icons, where it is in Paper), and its values to the notes card.
+6. **Grow its screen** on `20 Screens` (below).
+
+- **Pieces** (price, freshness, distance, quantity, buttons) are settled inside their first component, then get their own row and are reused unchanged.
+- **Icons** are Ronny's, made in Quiver. Until one arrives, use a square slot of the icon's size labelled `Icon · Quiver · <name>`, and list every icon a component needs on its notes card.
+- **Card symbols** (mana and other symbols) are Scryfall's SVGs, unchanged and in their own colours even in grayscale.
+- **Fonts** are picked on the first component (the search bar): its first versions show 2–3 fonts on one layout. Load Emil's `typography` skill for this and for the scales. Once three components are approved, "Type, spacing and gray systems" (#229) turns the values they used into scales; later components follow them. Claude picks the grays.
+- **Screens grow.** A screen opens on `20 Screens` when its first component is approved. Components not designed yet are labelled gray boxes, roughly the size they'll need. Each approval replaces its box as a new screen version, the old one archived. A component Ronny names later gets a box the day he names it.
 
 ## Read first
 
 - `DESIGN.md`: Ronny's brief (users, tasks, principles, ethics, phone floor, failure checklist, known hard content), and the working rules for the look.
 - Issues:
-  - #233: component-first design.
+  - #233: component-first design (resolved Nov 8).
   - #213: how we design the screens.
   - #226: Paper house rules.
   - #229: type, spacing and gray systems.
@@ -41,7 +55,7 @@ Do no look work until it's resolved. The rolled-back work is in git history and 
   - **Screens page** works the same way: one row per screen in flow order, label card first, captions under versions. Screens are built from copies of approved components; Paper has no live components yet, so when an approved component changes, every screen using it is rebuilt as a new version and the old one archived.
   - **Names.** `<Component> / Label`, `/ Sketch`, `/ v<n>`, `/ v<n> · approved`, `/ v<n> / Caption`, `/ Notes`; `Section / <Screen>`. Layers inside a version are named after the code's parts.
   - **Columns.** Label 280px at x 0, versions 375px from x 360 with 80px gaps, notes 240px. Paper places new artboards anywhere, so move each with `update_styles` `left`/`top` straight after creating it.
-  - Work only on the page your task names. `01 Moodboard` gets references only when Ronny asks.
+  - Work only on the page your task names. A component's references go in its row's sketch slot; `01 Moodboard` gets references only when Ronny asks.
   - Never delete an artboard; archive it with the date in its name (`YYYY-MM-DD · <name>`).
   - Before changing anything you didn't make in this task, read its children and check it and its parents for locks (a lock doesn't stop the MCP); work on a copy if in doubt.
   - Read `get_basic_info` first, pass `pageId` explicitly, and end with `finish_working_on_nodes`. Paper can't screenshot a whole page, so check each artboard and the positions `get_basic_info` reports.
