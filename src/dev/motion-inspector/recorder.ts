@@ -1,0 +1,690 @@
+// Recording a take: everything needed to put the real DOM back into the state
+// it was in at any moment of the recording.
+//
+// - DOM changes (nodes added/removed, attributes, text) from a MutationObserver,
+//   with old and new values so they can be undone and redone in order.
+// - Form values (typing doesn't change the DOM), from input/change events.
+// - Every page animation with its keyframes, timing and a piecewise-linear
+//   map from recording time to the animation's currentTime.
+// - Frame times (for frame-by-frame stepping) and hover/focus changes.
+//
+// Times are recording time: virtual ms since the take started, so a take
+// recorded at 0.25× is measured in animation time, like the export.
+
+import { animationTarget, isToolUI } from "./dom";
+import { isGhost } from "./ghosts";
+import { realToRecording, type PerfSummary } from "./perf";
+import type { TriggerLogData } from "./triggers";
+import type { AnimKind } from "./types";
+
+export type Op =
+  | {
+      t: number;
+      type: "child";
+      parent: Node;
+      added: Node[];
+      removed: Node[];
+      prev: Node | null;
+      next: Node | null;
+    }
+  | {
+      t: number;
+      type: "attr";
+      el: Element;
+      name: string;
+      ns: string | null;
+      old: string | null;
+      next: string | null;
+      styleProps?: string[];
+    }
+  | { t: number; type: "text"; node: CharacterData; old: string; next: string }
+  | {
+      t: number;
+      type: "value";
+      el: FormControl;
+      prop: "value" | "checked";
+      old: string | boolean;
+      next: string | boolean;
+    };
+
+type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+/** One stretch of an animation's clock: currentTime = ct + (t - t0) * rate. */
+interface Segment {
+  t: number;
+  ct: number;
+  rate: number;
+}
+
+export interface AnimRecord {
+  seq: number;
+  anim: Animation;
+  target: Element;
+  pseudo: string | null;
+  kind: AnimKind;
+  name: string;
+  keyframes: Keyframe[];
+  timing: EffectTiming;
+  /** First seen (recording time); -Infinity if it was already running when the take started. */
+  bornAt: number;
+  finishedAt: number | null;
+  /** Canceled or auto-removed: stops affecting the page from here. */
+  endedAt: number | null;
+  segments: Segment[];
+}
+
+export interface InteractionSample {
+  t: number;
+  hovered: Element | null;
+  focused: Element | null;
+}
+
+export interface Take {
+  id: number;
+  /** Started from document_start by a page-load take (⇧L); time 0 is the first paint. */
+  pageLoad: boolean;
+  /** Real (performance timeline) timestamp of every recorded frame, paired with `frames`. */
+  framesReal: number[];
+  /** Virtual time when the take started. */
+  startedAt: number;
+  /** Inputs and DOM changes during the take (recording time), for triggers. */
+  triggers: TriggerLogData;
+  /** Elements the take was scoped to (hold S + click); empty = whole page. */
+  scope: Element[];
+  /** Performance over the take, filled in by the engine when it stops. */
+  perf?: PerfSummary;
+  duration: number;
+  ops: Op[];
+  anims: AnimRecord[];
+  frames: number[];
+  interactions: InteractionSample[];
+  /** Hit the size cap and stopped early. */
+  truncated: boolean;
+}
+
+export interface RecorderHost {
+  now(): number; // virtual
+  /** The app's own playbackRate for an animation (without our speed factor). */
+  baseRate(anim: Animation): number;
+  /** True if the engine paused it for a freeze (its clock still counts as running). */
+  pausedByUs(anim: Animation): boolean;
+  pageAnimations(): Animation[];
+  hovered(): Element | null;
+  focused(): Element | null;
+  requestFrame(cb: () => void): number;
+  cancelFrame(id: number): void;
+  /** Scoped take: only animations inside these elements are recorded. Empty = all. */
+  scope: Element[];
+  /** The trigger log's entries between two virtual times, rebased to the first. */
+  triggerSlice(from: number, to: number): TriggerLogData;
+  /** Real time (performance timeline), for frame timing. */
+  realNow(): number;
+}
+
+/** What the early script (early.ts) collected before the engine booted. */
+export interface EarlyData {
+  records: MutationRecord[];
+  times: number[];
+  anims: { anim: Animation; t: number; ct: number | null }[];
+  observer: MutationObserver | null;
+  stop: (() => void) | null;
+}
+
+export interface RecorderOptions {
+  /** Virtual time the take counts from (default: now). Page-load takes start at 0, the navigation. */
+  origin?: number;
+  /** Page-load take: DOM changes and CSS animations caught before boot. */
+  early?: EarlyData;
+  /** Page-load take: at stop, move time 0 to the first paint (a real timestamp), if known. */
+  firstPaint?: () => number | null;
+}
+
+let takeIds = 0;
+
+const MAX_OPS = 60_000;
+const MAX_DURATION = 120_000;
+const DRIFT_MS = 2;
+
+function kindOf(anim: Animation): AnimKind {
+  if (typeof CSSTransition !== "undefined" && anim instanceof CSSTransition)
+    return "css-transition";
+  if (typeof CSSAnimation !== "undefined" && anim instanceof CSSAnimation) return "css-animation";
+  return "waapi";
+}
+
+function nameOf(anim: Animation, kind: AnimKind, keyframes: Keyframe[]): string {
+  if (kind === "css-transition") return (anim as CSSTransition).transitionProperty;
+  if (kind === "css-animation") return (anim as CSSAnimation).animationName;
+  if (anim.id) return anim.id;
+  const props = new Set<string>();
+  for (const kf of keyframes)
+    for (const k of Object.keys(kf))
+      if (!["offset", "easing", "composite", "computedOffset"].includes(k)) props.add(k);
+  return Array.from(props).join(", ") || "animation";
+}
+
+function isFormControl(el: unknown): el is FormControl {
+  return (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement
+  );
+}
+
+function controlValue(el: FormControl, prop: "value" | "checked"): string | boolean {
+  return prop === "checked" ? (el as HTMLInputElement).checked : el.value;
+}
+
+function valueProp(el: FormControl): "value" | "checked" {
+  return el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")
+    ? "checked"
+    : "value";
+}
+
+/** "transform: x; opacity: 1" → Map */
+function parseStyle(text: string | null): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!text) return out;
+  for (const part of text.split(";")) {
+    const i = part.indexOf(":");
+    if (i < 0) continue;
+    out.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function changedStyleProps(old: string | null, next: string | null): string[] {
+  const a = parseStyle(old);
+  const b = parseStyle(next);
+  const out: string[] = [];
+  for (const [k, v] of b) if (a.get(k) !== v) out.push(k);
+  for (const k of a.keys()) if (!b.has(k)) out.push(k);
+  return out;
+}
+
+function isToolNode(node: Node): boolean {
+  const el = node instanceof Element ? node : node.parentElement;
+  return el ? isToolUI(el) : false;
+}
+
+export class Recorder {
+  private take: Take;
+  private records = new Map<Animation, AnimRecord>();
+  private seq = 0;
+  private observer: MutationObserver;
+  private frameHandle: number | null = null;
+  private lastValues = new WeakMap<FormControl, string | boolean>();
+  private stopped = false;
+  private onLimit: () => void;
+
+  private firstPaint: (() => number | null) | null;
+
+  constructor(
+    private readonly host: RecorderHost,
+    onLimit: () => void,
+    opts: RecorderOptions = {},
+  ) {
+    this.onLimit = onLimit;
+    this.firstPaint = opts.firstPaint ?? null;
+    const startedAt = opts.origin ?? host.now();
+    this.take = {
+      id: ++takeIds,
+      pageLoad: !!opts.early,
+      framesReal: [host.realNow()],
+      startedAt,
+      triggers: { inputs: [], changes: [] },
+      scope: host.scope,
+      duration: 0,
+      ops: [],
+      anims: [],
+      frames: [host.now() - startedAt],
+      interactions: [],
+      truncated: false,
+    };
+    if (opts.early) this.ingestEarly(opts.early);
+
+    // Form values at the start, so the first edit knows what it replaced.
+    for (const el of Array.from(document.querySelectorAll("input, textarea, select"))) {
+      if (isFormControl(el) && !isToolUI(el))
+        this.lastValues.set(el, controlValue(el, valueProp(el)));
+    }
+    for (const anim of host.pageAnimations()) {
+      if (!opts.early) {
+        this.noteAnimation(anim, -Infinity);
+        continue;
+      }
+      // Page-load take: an animation the early script missed (the app booted before
+      // the frame that dispatches its animationstart) began before now. Seed it with
+      // its currentTime, so noteAnimation back-dates it to its real start, like the
+      // ones the early script saw. Before boot the page ran at 1×.
+      const now = this.t();
+      const ct = anim.currentTime;
+      this.noteAnimation(anim, now, typeof ct === "number" ? { t: now, ct } : undefined);
+    }
+    this.sampleInteraction(this.t());
+
+    this.observer = new MutationObserver((records) => this.onMutations(records));
+    this.observer.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeOldValue: true,
+      characterData: true,
+      characterDataOldValue: true,
+    });
+    window.addEventListener("input", this.onInput, true);
+    window.addEventListener("change", this.onInput, true);
+    const loop = () => {
+      this.frame();
+      if (!this.stopped) this.frameHandle = host.requestFrame(loop);
+    };
+    this.frameHandle = host.requestFrame(loop);
+  }
+
+  private t(): number {
+    return this.host.now() - this.take.startedAt;
+  }
+
+  /** Page-load take: replay what the early script saw, in order, with its own times. */
+  private ingestEarly(early: EarlyData): void {
+    if (early.observer) {
+      const t = this.host.now();
+      for (const r of early.observer.takeRecords()) {
+        early.records.push(r);
+        early.times.push(t);
+      }
+      early.observer.disconnect();
+    }
+    early.stop?.();
+    let i = 0;
+    while (i < early.records.length) {
+      const t = early.times[i];
+      const batch: MutationRecord[] = [];
+      while (i < early.records.length && early.times[i] === t) batch.push(early.records[i++]!);
+      this.onMutations(batch, t! - this.take.startedAt);
+    }
+    for (const a of early.anims)
+      this.noteAnimation(
+        a.anim,
+        a.t - this.take.startedAt,
+        a.ct === null ? undefined : { t: a.t - this.take.startedAt, ct: a.ct },
+      );
+  }
+
+  // ---- animations ----
+
+  /** Called for every page animation the engine sees while recording. */
+  noteAnimation(anim: Animation, bornAt = this.t(), seed?: { t: number; ct: number }): void {
+    if (this.stopped || isGhost(anim) || this.records.has(anim)) return;
+    const target = animationTarget(anim);
+    const effect = anim.effect as KeyframeEffect | null;
+    if (!target || !effect || isToolUI(target)) return;
+    if (!inScope(this.host.scope, target)) return;
+    let keyframes: Keyframe[];
+    try {
+      keyframes = effect.getKeyframes().map((kf) => {
+        const copy: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(kf))
+          if (k !== "computedOffset" && v !== undefined) copy[k] = v;
+        return copy as Keyframe;
+      });
+    } catch {
+      return;
+    }
+    const kind = kindOf(anim);
+    const rec: AnimRecord = {
+      seq: this.seq++,
+      anim,
+      target,
+      pseudo: effect.pseudoElement ?? null,
+      kind,
+      name: nameOf(anim, kind, keyframes),
+      keyframes,
+      timing: effect.getTiming(),
+      bornAt,
+      finishedAt: null,
+      endedAt: null,
+      segments: [],
+    };
+    this.records.set(anim, rec);
+    this.take.anims.push(rec);
+    if (seed) {
+      // Seen by the early script, or back-dated at boot: its clock was at ct then; if it has finished since, say when.
+      const rate = this.host.baseRate(anim) || 1;
+      rec.segments.push({ t: seed.t, ct: seed.ct, rate });
+      // It started ct ago, not when we saw it: animationstart fires a frame after the
+      // start, which can be after first paint (take time 0) for an intro animation.
+      if (rate > 0) rec.bornAt = Math.min(rec.bornAt, seed.t - seed.ct / rate);
+      if (anim.playState === "finished") {
+        const end = effect.getComputedTiming().endTime;
+        if (typeof end === "number" && Number.isFinite(end))
+          rec.finishedAt = seed.t + (end - seed.ct) / rate;
+      }
+    }
+    this.sampleAnimation(rec, this.t());
+    const end = (finished: boolean) => () => {
+      if (this.stopped) return;
+      const t = this.t();
+      if (finished) rec.finishedAt ??= t;
+      else rec.endedAt ??= t;
+    };
+    anim.addEventListener("finish", end(true));
+    anim.addEventListener("cancel", end(false));
+    anim.addEventListener("remove", end(false));
+  }
+
+  /** Keep the animation's time map accurate: add a segment when it drifts (pause, seek, rate change). */
+  private sampleAnimation(rec: AnimRecord, t: number): void {
+    const { anim } = rec;
+    if (rec.endedAt !== null || rec.finishedAt !== null) return;
+    const ct = typeof anim.currentTime === "number" ? anim.currentTime : null;
+    if (ct === null) return;
+    const running = anim.playState === "running" || this.host.pausedByUs(anim);
+    const rate = running ? this.host.baseRate(anim) : 0;
+    const last = rec.segments[rec.segments.length - 1];
+    if (last) {
+      const predicted = last.ct + (t - last.t) * last.rate;
+      if (Math.abs(predicted - ct) <= DRIFT_MS && last.rate === rate) return;
+    }
+    rec.segments.push({ t, ct, rate });
+  }
+
+  // ---- DOM ----
+
+  private onMutations(records: MutationRecord[], at?: number): void {
+    if (this.stopped) return;
+    const t = at ?? this.t();
+    const ops = this.take.ops;
+    // The new value of an attribute/text change is the old value of the next
+    // change to the same thing in this batch, or the current value.
+    // Latest change per element+attribute in this batch, and per text node.
+    const pendingAttr = new Map<Element, Map<string, Extract<Op, { type: "attr" }>>>();
+    const batchAttr: Extract<Op, { type: "attr" }>[] = [];
+    const pendingText = new Map<CharacterData, Extract<Op, { type: "text" }>>();
+
+    for (const r of records) {
+      if (r.type === "childList") {
+        if (isToolNode(r.target)) continue;
+        const added = Array.from(r.addedNodes).filter((n) => !isToolNode(n));
+        const removed = Array.from(r.removedNodes).filter(
+          (n) => !(n instanceof Element && isToolUI(n)),
+        );
+        if (!added.length && !removed.length) continue;
+        ops.push({
+          t,
+          type: "child",
+          parent: r.target,
+          added,
+          removed,
+          prev: r.previousSibling,
+          next: r.nextSibling,
+        });
+      } else if (r.type === "attributes") {
+        const el = r.target as Element;
+        if (isToolUI(el) || !r.attributeName) continue;
+        const key = `${r.attributeNamespace ?? ""}|${r.attributeName}`;
+        let perEl = pendingAttr.get(el);
+        if (!perEl) pendingAttr.set(el, (perEl = new Map()));
+        const prev = perEl.get(key);
+        if (prev) prev.next = r.oldValue;
+        const op: Extract<Op, { type: "attr" }> = {
+          t,
+          type: "attr",
+          el,
+          name: r.attributeName,
+          ns: r.attributeNamespace,
+          old: r.oldValue,
+          next: null,
+        };
+        perEl.set(key, op);
+        batchAttr.push(op);
+        ops.push(op);
+      } else if (r.type === "characterData") {
+        const node = r.target as CharacterData;
+        if (isToolNode(node)) continue;
+        const prev = pendingText.get(node);
+        if (prev) prev.next = r.oldValue ?? "";
+        const op: Extract<Op, { type: "text" }> = {
+          t,
+          type: "text",
+          node,
+          old: r.oldValue ?? "",
+          next: "",
+        };
+        pendingText.set(node, op);
+        ops.push(op);
+      }
+    }
+    for (const perEl of pendingAttr.values()) {
+      for (const op of perEl.values())
+        op.next = op.ns ? op.el.getAttributeNS(op.ns, op.name) : op.el.getAttribute(op.name);
+    }
+    for (const op of pendingText.values()) op.next = op.node.data;
+    for (const op of batchAttr)
+      if (op.name === "style") op.styleProps = changedStyleProps(op.old, op.next);
+    if (ops.length > MAX_OPS) this.hitLimit();
+  }
+
+  private onInput = (e: Event): void => {
+    if (this.stopped) return;
+    const el = e.composedPath()[0];
+    if (!isFormControl(el) || isToolUI(el)) return;
+    const prop = valueProp(el);
+    const next = controlValue(el, prop);
+    const fallback =
+      prop === "checked"
+        ? (el as HTMLInputElement).defaultChecked
+        : el instanceof HTMLSelectElement
+          ? ""
+          : el.defaultValue;
+    const old = this.lastValues.has(el) ? this.lastValues.get(el)! : fallback;
+    if (old === next) return;
+    this.lastValues.set(el, next);
+    this.take.ops.push({ t: this.t(), type: "value", el, prop, old, next });
+  };
+
+  // ---- per frame ----
+
+  private frame(): void {
+    if (this.stopped) return;
+    const t = this.t();
+    const frames = this.take.frames;
+    if (t > frames[frames.length - 1]!) {
+      frames.push(t);
+      this.take.framesReal.push(this.host.realNow());
+    }
+    for (const anim of this.host.pageAnimations()) this.noteAnimation(anim);
+    for (const rec of this.take.anims) this.sampleAnimation(rec, t);
+    this.sampleInteraction(t);
+    if (t > MAX_DURATION) this.hitLimit();
+  }
+
+  private sampleInteraction(t: number): void {
+    const hovered = this.host.hovered();
+    const focused = this.host.focused();
+    const list = this.take.interactions;
+    const last = list[list.length - 1];
+    if (last && last.hovered === hovered && last.focused === focused) return;
+    list.push({ t, hovered, focused });
+  }
+
+  private hitLimit(): void {
+    if (this.take.truncated) return;
+    this.take.truncated = true;
+    this.onLimit();
+  }
+
+  // ---- finish ----
+
+  private rebase(delta: number): void {
+    shiftTake(this.take, delta);
+  }
+
+  stop(): Take {
+    if (!this.stopped) {
+      // Deliver mutations still queued, then stop listening.
+      this.onMutations(this.observer.takeRecords());
+      const t = this.t();
+      this.frame();
+      this.stopped = true;
+      this.observer.disconnect();
+      window.removeEventListener("input", this.onInput, true);
+      window.removeEventListener("change", this.onInput, true);
+      if (this.frameHandle !== null) this.host.cancelFrame(this.frameHandle);
+      this.take.duration = Math.max(t, this.take.frames[this.take.frames.length - 1] ?? 0);
+      const fp = this.firstPaint?.();
+      if (fp !== null && fp !== undefined)
+        this.rebase(realToRecording(this.take.framesReal, this.take.frames, fp));
+      this.take.triggers = this.host.triggerSlice(
+        this.take.startedAt,
+        this.take.startedAt + this.take.duration,
+      );
+      // Ops are pushed in order, but keep them strictly sorted for the seek cursor.
+      this.take.ops.sort((a, b) => a.t - b.t);
+    }
+    return this.take;
+  }
+}
+
+/** Move time 0 forward by `delta` (page-load takes start the timeline at the first paint). */
+function shiftTake(take: Take, delta: number): void {
+  if (!delta) return;
+  take.startedAt += delta;
+  take.duration = Math.max(0, take.duration - delta);
+  for (const op of take.ops) op.t -= delta;
+  for (const rec of take.anims) {
+    rec.bornAt -= delta;
+    if (rec.finishedAt !== null) rec.finishedAt -= delta;
+    if (rec.endedAt !== null) rec.endedAt -= delta;
+    for (const seg of rec.segments) seg.t -= delta;
+  }
+  take.frames = take.frames.map((f) => f - delta);
+  for (const i of take.interactions) i.t -= delta;
+}
+
+/** Inside one of the scoped elements (or no scope at all). */
+export function inScope(scope: readonly Element[], el: Element): boolean {
+  return scope.length === 0 || scope.some((s) => s === el || s.contains(el));
+}
+
+// ---- helpers used by replay and export ----
+
+/** The animation's currentTime at recording time t (null before it existed). */
+export function currentTimeAt(rec: AnimRecord, t: number): number | null {
+  const segs = rec.segments;
+  if (!segs.length) return null;
+  let seg = segs[0];
+  for (const s of segs) {
+    if (s.t <= t) seg = s;
+    else break;
+  }
+  return seg!.ct + (t - seg!.t) * seg!.rate;
+}
+
+/** Recording time at which the animation's currentTime was 0 (its start), if it ran forwards. */
+export function startTimeOf(rec: AnimRecord): number | null {
+  const seg = rec.segments.find((s) => s.rate > 0);
+  if (seg) return seg.t - seg.ct / seg.rate;
+  return Number.isFinite(rec.bornAt) ? rec.bornAt : null;
+}
+
+function fillsForwards(rec: AnimRecord): boolean {
+  const fill = rec.timing.fill;
+  return fill === "forwards" || fill === "both";
+}
+
+/** Finished animations stay in a frame this long, shown "@ done". */
+export const RECENT_DONE_MS = 1000;
+
+/** Does this animation affect the page (or belong in the frame) at time t? */
+export function animActiveAt(rec: AnimRecord, t: number): boolean {
+  if (t < rec.bornAt) return false;
+  if (rec.endedAt !== null && t >= rec.endedAt) return false;
+  if (rec.finishedAt !== null && t >= rec.finishedAt + RECENT_DONE_MS && !fillsForwards(rec))
+    return false;
+  return rec.segments.length > 0;
+}
+
+/** Markers on the timeline: where finite animations (and JS-driven bursts) start, merged when close. */
+export function markerTimes(take: Take, mergeWithin: number): number[] {
+  const starts: number[] = [];
+  for (const rec of take.anims) {
+    if (rec.timing.iterations === Infinity) continue;
+    const s = rec.bornAt === -Infinity ? null : rec.bornAt;
+    if (s !== null && s >= 0 && s <= take.duration) starts.push(s);
+  }
+  for (const b of jsBursts(take)) starts.push(b.start);
+  starts.sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const s of starts) {
+    if (out.length && s - out[out.length - 1]! < mergeWithin) continue;
+    out.push(s);
+  }
+  return out;
+}
+
+// JS motion = a style property changed at least 3 times with gaps under 150ms.
+const JS_MIN_CHANGES = 3;
+const JS_GAP_MS = 150;
+const JS_ACTIVE_MS = 300;
+
+interface Burst {
+  el: Element;
+  property: string;
+  start: number;
+  end: number;
+}
+
+function jsBursts(take: Take): Burst[] {
+  const times = new Map<Element, Map<string, number[]>>();
+  for (const op of take.ops) {
+    if (op.type !== "attr" || op.name !== "style" || !op.styleProps) continue;
+    if (!inScope(take.scope, op.el)) continue;
+    let props = times.get(op.el);
+    if (!props) times.set(op.el, (props = new Map()));
+    for (const p of op.styleProps) {
+      const list = props.get(p) ?? [];
+      list.push(op.t);
+      props.set(p, list);
+    }
+  }
+  const bursts: Burst[] = [];
+  for (const [el, props] of times) {
+    for (const [property, list] of props) {
+      let start = 0;
+      for (let i = 1; i <= list.length; i++) {
+        if (i === list.length || list[i]! - list[i - 1]! > JS_GAP_MS) {
+          if (i - start >= JS_MIN_CHANGES)
+            bursts.push({ el, property, start: list[start]!, end: list[i - 1]! });
+          start = i;
+        }
+      }
+    }
+  }
+  return bursts;
+}
+
+/** Elements with JS-driven motion at time t, with each moving property and when its burst started. */
+export function jsMotionAt(
+  take: Take,
+  t: number,
+): { el: Element; props: { property: string; startedAt: number }[] }[] {
+  const byEl = new Map<Element, { property: string; startedAt: number }[]>();
+  for (const b of jsBursts(take)) {
+    // A burst counts from its third change until shortly after its last.
+    if (t < b.start || t > b.end + JS_ACTIVE_MS) continue;
+    const list = byEl.get(b.el) ?? [];
+    list.push({ property: b.property, startedAt: b.start });
+    byEl.set(b.el, list);
+  }
+  return Array.from(byEl, ([el, props]) => ({ el, props }));
+}
+
+export function interactionAt(take: Take, t: number): InteractionSample | null {
+  let found: InteractionSample | null = null;
+  for (const s of take.interactions) {
+    if (s.t <= t) found = s;
+    else break;
+  }
+  return found;
+}

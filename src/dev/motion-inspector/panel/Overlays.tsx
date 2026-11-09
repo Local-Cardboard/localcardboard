@@ -1,0 +1,217 @@
+// Page overlays drawn from the panel's shadow root (pointer-events: none):
+// - inspect: outline the element under the pointer (or the one tapped, on touch)
+//   and show what it's doing at this frame;
+// - scope: dashed outlines on scoped elements, and the hover target while S is held.
+
+import { useEffect, useRef, useState } from "react";
+import {
+  inspectTargetAt,
+  pageElementAt,
+  type Engine,
+  type EngineSnapshot,
+  type InspectInfo,
+} from "../engine";
+import { isToolUI } from "../dom";
+import { realTime } from "../realtime";
+import type { Rect } from "../types";
+
+const INSPECT_REFRESH_MS = 120;
+const CARD_W = 300;
+
+function rectOf(el: Element): Rect {
+  const r = el.getBoundingClientRect();
+  return { x: r.left, y: r.top, width: r.width, height: r.height };
+}
+
+const boxStyle = (r: Rect) => ({
+  transform: `translate(${r.x}px, ${r.y}px)`,
+  width: r.width,
+  height: r.height,
+});
+
+function placeBox(box: HTMLElement | null, el: Element | null): void {
+  if (!box || !el) return;
+  const r = el.getBoundingClientRect();
+  box.style.transform = `translate(${r.left}px, ${r.top}px)`;
+  box.style.width = `${r.width}px`;
+  box.style.height = `${r.height}px`;
+}
+
+export function Overlays({
+  engine,
+  state,
+  annotating,
+}: {
+  engine: Engine;
+  state: EngineSnapshot;
+  annotating: boolean;
+}) {
+  const inspecting = state.inspect;
+  const scoping = state.mode !== "replay" && (state.scopePicking || state.scopeCount > 0);
+  const active = inspecting || scoping;
+
+  const point = useRef<{ x: number; y: number } | null>(null);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const currentRef = useRef<Element | null>(null);
+  const annotatingRef = useRef(annotating);
+  annotatingRef.current = annotating;
+  // The box is positioned directly (not through React state) so it can be re-placed
+  // after the page's own rAF callbacks; hoverRect only drives the card and visibility.
+  const [hoverRect, setHoverRect] = useState<Rect | null>(null);
+  const [scopeRects, setScopeRects] = useState<Rect[]>([]);
+  const [info, setInfo] = useState<InspectInfo | null>(null);
+
+  useEffect(() => {
+    if (!active) {
+      setHoverRect(null);
+      setScopeRects([]);
+      setInfo(null);
+      return;
+    }
+    // Mouse: follow the pointer. Touch: lock onto the tapped element, so the outline
+    // stays on it while it moves or the page scrolls under a still finger position.
+    let locked: Element | null = null;
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      point.current = { x: e.clientX, y: e.clientY };
+      locked = null;
+    };
+    const onLeave = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") point.current = null;
+    };
+    // A tap stands in for hover, like iOS does for hover menus: the first tap on an
+    // element inspects it (its click is swallowed), a second tap on the same element
+    // goes through to the page. While annotating, taps always go through (Agentation
+    // needs them), and the element is still inspected.
+    let swallowClick = false;
+    const onDown = (e: PointerEvent) => {
+      swallowClick = false; // a scroll or long-press never clicks; don't let it eat the next tap
+      if (e.pointerType === "mouse" || !inspecting) return;
+      if (e.composedPath().some((t) => t instanceof Element && isToolUI(t))) return;
+      const el = inspectTargetAt(e.clientX, e.clientY);
+      swallowClick = el !== locked && !annotatingRef.current;
+      locked = el;
+      point.current = null;
+    };
+    const onCancel = () => {
+      swallowClick = false;
+    };
+    const onClick = (e: MouseEvent) => {
+      if (!swallowClick) return;
+      swallowClick = false;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointercancel", onCancel, true);
+    window.addEventListener("click", onClick, true);
+    document.documentElement.addEventListener("pointerleave", onLeave);
+
+    const targetNow = (): Element | null => {
+      const p = point.current;
+      if (p) return inspecting ? inspectTargetAt(p.x, p.y) : pageElementAt(p.x, p.y);
+      return locked?.isConnected ? locked : null;
+    };
+
+    let handle = 0;
+    let lastEl: Element | null = null;
+    let lastInspect = 0;
+    let busy = false;
+    let alive = true;
+    const loop = () => {
+      const el = targetNow();
+      const show =
+        el &&
+        (inspecting || state.scopePicking) &&
+        el !== document.body &&
+        el !== document.documentElement
+          ? el
+          : null;
+      currentRef.current = show;
+      setHoverRect(show ? rectOf(show) : null);
+      placeBox(boxRef.current, show);
+      setScopeRects(scoping ? engine.scopeElements().map(rectOf) : []);
+      if (inspecting) {
+        const now = realTime.now();
+        if (!el) setInfo(null);
+        else if (!busy && (el !== lastEl || now - lastInspect > INSPECT_REFRESH_MS)) {
+          busy = true;
+          lastEl = el;
+          lastInspect = now;
+          const r = el.getBoundingClientRect();
+          engine
+            .inspect(el, point.current ?? { x: r.left + r.width / 2, y: r.top + r.height / 2 })
+            .then((i) => alive && setInfo(i))
+            .catch(() => undefined)
+            .finally(() => (busy = false));
+        }
+      }
+      handle = realTime.requestAnimationFrame(loop);
+    };
+    handle = realTime.requestAnimationFrame(loop);
+    // JS-driven motion (rAF loops, Motion springs) moves during the page's rAF
+    // callbacks, which can run after ours: re-place the box once they have.
+    const stopAfterFrame = engine.clock.onAfterFrame(() =>
+      placeBox(boxRef.current, currentRef.current),
+    );
+    return () => {
+      alive = false;
+      realTime.cancelAnimationFrame(handle);
+      stopAfterFrame();
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+      window.removeEventListener("click", onClick, true);
+      document.documentElement.removeEventListener("pointerleave", onLeave);
+    };
+  }, [active, inspecting, scoping, state.scopePicking, engine]);
+
+  if (!active) return null;
+
+  // Card below the element if there's room, else above; kept inside the viewport.
+  let card = null;
+  if (inspecting && info && hoverRect) {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const w = Math.min(CARD_W, vw - 16);
+    const x = Math.min(Math.max(8, hoverRect.x), vw - w - 8);
+    const below = hoverRect.y + hoverRect.height + 8;
+    const estH = 34 + info.lines.length * 17;
+    const y = below + estH < vh - 8 ? below : Math.max(8, hoverRect.y - estH - 8);
+    card = (
+      <div className="inspect-card" style={{ transform: `translate(${x}px, ${y}px)`, width: w }}>
+        <div className="inspect-title">
+          <span>{info.label}</span>
+          <span className="inspect-size">
+            {Math.round(info.rect.width)}×{Math.round(info.rect.height)}
+          </span>
+        </div>
+        {info.lines.map((l, i) => (
+          <div key={i} className={l.startsWith("  ") ? "inspect-line sub" : "inspect-line"}>
+            {l.trim()}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="overlays" aria-hidden="true">
+      {scopeRects.map((r, i) => (
+        <div key={i} className="scope-box" style={boxStyle(r)} />
+      ))}
+      {hoverRect && (
+        <div
+          // Placed as it mounts, so it never shows a frame at the top-left corner.
+          ref={(node) => {
+            boxRef.current = node;
+            placeBox(node, currentRef.current);
+          }}
+          className={inspecting ? "inspect-box" : "scope-box picking"}
+        />
+      )}
+      {card}
+    </div>
+  );
+}

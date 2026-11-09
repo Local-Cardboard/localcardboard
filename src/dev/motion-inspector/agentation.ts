@@ -1,0 +1,337 @@
+// Bridge to Agentation, through its public props plus a few DOM hooks:
+// - capture at the click that picks an element (before Agentation's handler),
+// - send Agentation's pause (button and P key) to our freeze, since its own
+//   pause cancels CSS transitions and replaces the timer globals,
+// - copy: Agentation's markdown first, our export appended,
+// - one toolbar: Agentation's own bar is hidden (its popup and markers stay)
+//   and our bar drives it: annotate, markers, clear, settings.
+
+import { loadAnnotations, type AgentationProps, type Annotation } from "agentation";
+import { isToolUI } from "./dom";
+import { pageElementAt, type Engine } from "./engine";
+import { combineWithAgentation } from "./format";
+import { realTime } from "./realtime";
+
+const COPY_FALLBACK_MS = 150;
+const PAUSE_LABELS = new Set(["Pause animations", "Resume animations"]);
+
+function toolbarRoot(): ShadowRoot | null {
+  return document.querySelector("agentation-toolbar")?.shadowRoot ?? null;
+}
+
+// Hides Agentation's bar. Its note popup and markers are siblings, unaffected.
+// Descendants too: some of Agentation's children set visibility: visible, which beats an inherited hidden.
+// With settings open we reveal only its settings panel (it lives inside the bar) and pin it
+// to our bar: fixed, right-aligned with our bar, just above (or below) it. Our panel sets
+// the --mi-anchor-* variables on the host (see Panel.tsx).
+const REVEAL_ATTR = "data-motion-inspector-reveal";
+const SETTINGS = "[data-agentation-settings-panel]";
+const HIDE_CSS = `
+:host(:not([${REVEAL_ATTR}])) :is([data-agentation-toolbar], [data-agentation-toolbar] *),
+:host([${REVEAL_ATTR}]) :is([data-agentation-toolbar], [data-agentation-toolbar] *):not(${SETTINGS}, ${SETTINGS} *) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+:host([${REVEAL_ATTR}]) ${SETTINGS} {
+  position: fixed !important;
+  left: auto !important;
+  right: var(--mi-anchor-right, 16px) !important;
+  top: var(--mi-anchor-top, auto) !important;
+  bottom: var(--mi-anchor-bottom, auto) !important;
+  --panel-origin: var(--mi-anchor-origin, bottom right);
+  --panel-offset-y: var(--mi-anchor-offset-y, 4px);
+}
+/* Dark theme: the same surface as our bar's menus, so the popover reads as part of the bar. */
+[data-agentation-theme=dark] ${SETTINGS} {
+  background: #161616 !important;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 8px 24px rgb(0 0 0 / 0.28) !important;
+}
+[data-agentation-theme=dark] ${SETTINGS}::before { background: linear-gradient(to right, #161616, transparent) !important; }
+[data-agentation-theme=dark] ${SETTINGS}::after { background: linear-gradient(to left, #161616, transparent) !important; }`;
+
+/** Inject the hide rule into Agentation's shadow root (once it exists). */
+function hideNativeToolbar(): () => void {
+  const apply = () => {
+    const root = toolbarRoot();
+    if (!root || root.querySelector("style[data-motion-inspector-hide]")) return;
+    const style = document.createElement("style");
+    style.setAttribute("data-motion-inspector-hide", "");
+    style.textContent = HIDE_CSS;
+    root.appendChild(style);
+  };
+  apply();
+  const id = realTime.setInterval(apply, 500); // Agentation may mount (or remount) later
+  return () => realTime.clearInterval(id);
+}
+
+function agentationButton(label: string | RegExp): HTMLButtonElement | null {
+  const root = toolbarRoot();
+  if (!root) return null;
+  for (const b of Array.from(
+    root.querySelectorAll<HTMLButtonElement>("[data-agentation-toolbar] button[aria-label]"),
+  )) {
+    const l = b.getAttribute("aria-label") ?? "";
+    if (typeof label === "string" ? l === label : label.test(l)) return b;
+  }
+  return null;
+}
+
+/** Agentation's toolbar is open (feedback mode on). */
+export function isAgentationActive(): boolean {
+  const toggle = toolbarRoot()?.querySelector('[aria-keyshortcuts*="Shift+F"]');
+  return toggle?.getAttribute("aria-expanded") === "true";
+}
+
+/** Agentation's annotations in its own order (it saves them on every change). */
+function agentationAnnotations(): Annotation[] {
+  try {
+    return loadAnnotations(location.pathname).filter((a) => !a.kind || a.kind === "feedback");
+  } catch {
+    return [];
+  }
+}
+
+function isPauseButton(path: EventTarget[]): boolean {
+  return path.some(
+    (t) =>
+      t instanceof HTMLButtonElement &&
+      PAUSE_LABELS.has(t.getAttribute("aria-label") ?? "") &&
+      isToolUI(t),
+  );
+}
+
+export interface AgentationBridge {
+  props: AgentationProps;
+  /** ⇧C / panel copy: let Agentation copy (we append), or copy ours alone. */
+  requestCopy(viaPanel: boolean): void;
+  /** Our export as it would be copied now (Agentation's part not included). */
+  previewExport(): Promise<string>;
+  /** ⇧A / the timeline's annotate button: open or close Agentation's feedback mode. */
+  toggleAnnotate(): void;
+  /** Agentation's extras, driven from our bar while its own toolbar is hidden. */
+  agentation: AgentationControls;
+  dispose(): void;
+}
+
+export interface AgentationControls {
+  /** Annotations on this page. */
+  count(): number;
+  /** null when Agentation's markers button isn't available (feedback mode off). */
+  markersHidden(): boolean | null;
+  toggleMarkers(): void;
+  clearAll(): void;
+  /** Open Agentation's settings panel next to our bar (its own bar stays hidden). */
+  openSettings(): void;
+  closeSettings(): void;
+  settingsOpen(): boolean;
+  /** Feedback mode is on only because settings need it: don't show annotate as on. */
+  annotateBorrowed(): boolean;
+}
+
+export function createAgentationBridge(engine: Engine): AgentationBridge {
+  let pendingCopy: number | null = null;
+  const stopHiding = hideNativeToolbar();
+  let revealTimer: number | null = null;
+
+  const agentation: AgentationControls = {
+    count: () => agentationAnnotations().length,
+    markersHidden() {
+      const b = agentationButton(/^(Hide|Show) markers$/);
+      if (!b || b.disabled) return null;
+      return b.getAttribute("aria-label") === "Show markers";
+    },
+    toggleMarkers: () => agentationButton(/^(Hide|Show) markers$/)?.click(),
+    clearAll() {
+      const b = agentationButton("Clear all");
+      if (b && !b.disabled) b.click();
+    },
+    annotateBorrowed: () => enabledFeedbackForSettings,
+    settingsOpen: () =>
+      document.querySelector("agentation-toolbar")?.hasAttribute(REVEAL_ATTR) ?? false,
+    openSettings() {
+      const host = document.querySelector("agentation-toolbar");
+      if (!host || host.hasAttribute(REVEAL_ATTR)) return;
+      host.setAttribute(REVEAL_ATTR, "");
+      const open = () => {
+        const settings = agentationButton("Settings");
+        if (settings?.getAttribute("aria-expanded") !== "true") settings?.click();
+        stopWatching();
+        // Watch for the panel closing (our ⋯, a tap outside, Escape, Agentation's L…).
+        revealTimer = realTime.setInterval(() => {
+          if (agentationButton("Settings")?.getAttribute("aria-expanded") === "true") return;
+          finishSettings();
+        }, 150);
+        window.addEventListener("pointerdown", onOutside, true);
+      };
+      // Settings live in Agentation's expanded toolbar: open feedback mode first, and
+      // close it again with the settings so opening settings doesn't leave annotate on.
+      enabledFeedbackForSettings = !isAgentationActive();
+      if (enabledFeedbackForSettings) {
+        toolbarRoot()?.querySelector<HTMLButtonElement>('[aria-keyshortcuts*="Shift+F"]')?.click();
+        realTime.setTimeout(open, 250);
+      } else open();
+    },
+    closeSettings() {
+      const settings = agentationButton("Settings");
+      if (settings?.getAttribute("aria-expanded") === "true") settings.click();
+      else finishSettings();
+    },
+  };
+
+  let enabledFeedbackForSettings = false;
+  const stopWatching = () => {
+    if (revealTimer !== null) realTime.clearInterval(revealTimer);
+    revealTimer = null;
+    window.removeEventListener("pointerdown", onOutside, true);
+  };
+  const finishSettings = () => {
+    stopWatching();
+    const host = document.querySelector("agentation-toolbar");
+    if (!host?.hasAttribute(REVEAL_ATTR)) return;
+    // Keep the panel visible through its 120ms exit transition.
+    realTime.setTimeout(() => host.removeAttribute(REVEAL_ATTR), 160);
+    if (enabledFeedbackForSettings && isAgentationActive()) {
+      toolbarRoot()?.querySelector<HTMLButtonElement>('[aria-keyshortcuts*="Shift+F"]')?.click();
+    }
+    enabledFeedbackForSettings = false;
+  };
+  // A press outside the settings panel closes it, like any popover. Our ⋯ button
+  // (data-settings-toggle) toggles it itself.
+  const onOutside = (e: PointerEvent) => {
+    const path = e.composedPath();
+    if (
+      path.some(
+        (t) =>
+          t instanceof Element && (t.matches(SETTINGS) || t.hasAttribute("data-settings-toggle")),
+      )
+    )
+      return;
+    agentation.closeSettings();
+  };
+
+  // Exports number annotations in Agentation's order, for every client (⇧C, MCP, Playwright).
+  engine.setAnnotationSource(() =>
+    agentationAnnotations().map((a) => ({ id: a.id, comment: a.comment })),
+  );
+  const exportFor = () => engine.buildExport(engine.annotations());
+
+  const onClick = (e: MouseEvent) => {
+    const path = e.composedPath();
+    if (isPauseButton(path)) {
+      // Agentation's pause → ours. Stop it before Agentation's React handler sees it.
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      engine.toggleFreeze();
+      return;
+    }
+    if (!isAgentationActive()) return;
+    if (path.some((t) => t instanceof Element && isToolUI(t))) return;
+    engine.beginClickCapture(pageElementAt(e.clientX, e.clientY), { x: e.clientX, y: e.clientY });
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    // Agentation's plain P → our freeze (only when its toolbar is open, like its own shortcut).
+    if (
+      e.code !== "KeyP" ||
+      e.altKey ||
+      e.shiftKey ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.repeat ||
+      e.defaultPrevented
+    )
+      return;
+    const t = e.composedPath()[0];
+    if (
+      t instanceof Element &&
+      (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || (t as HTMLElement).isContentEditable)
+    )
+      return;
+    if (!isAgentationActive()) return;
+    e.preventDefault(); // Agentation skips events that are already handled
+    engine.toggleFreeze();
+  };
+
+  // Inspecting a scrubbed frame: hover reaches the page, clicks don't. The app's
+  // state is at the end of the take, so a click would act on the wrong state.
+  const blockedTypes = [
+    "pointerdown",
+    "mousedown",
+    "pointerup",
+    "mouseup",
+    "click",
+    "dblclick",
+    "auxclick",
+  ] as const;
+  const onBlockable = (e: MouseEvent) => {
+    const s = engine.getState();
+    if (s.mode !== "replay" || !s.inspect || isAgentationActive()) return;
+    const t = e.composedPath()[0];
+    if (t instanceof Element && isToolUI(t)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  window.addEventListener("click", onClick, true);
+  window.addEventListener("keydown", onKeyDown, true);
+  for (const type of blockedTypes) window.addEventListener(type, onBlockable, true);
+
+  const props: AgentationProps = {
+    copyToClipboard: false,
+    onAnnotationAdd: (a) => void engine.attachAnnotation(a),
+    onAnnotationUpdate: (a) => engine.captures.updateComment(a.id, a.comment),
+    onAnnotationDelete: (a) => {
+      engine.captures.delete([a.id]);
+      engine.refreshPins();
+    },
+    onAnnotationsClear: (list) => {
+      engine.captures.delete(list.map((a) => a.id));
+      engine.refreshPins();
+    },
+    onCopy: (output) => {
+      if (pendingCopy !== null) {
+        realTime.clearTimeout(pendingCopy);
+        pendingCopy = null;
+      }
+      void exportFor().then((ours) => engine.writeClipboard(combineWithAgentation(output, ours)));
+    },
+  };
+
+  // Drop captures for annotations deleted while the page was closed.
+  engine.captures.keepOnly(new Set(agentationAnnotations().map((a) => a.id)));
+
+  return {
+    props,
+    agentation,
+    previewExport: exportFor,
+    toggleAnnotate() {
+      const toggle = toolbarRoot()?.querySelector<HTMLButtonElement>(
+        '[aria-keyshortcuts*="Shift+F"]',
+      );
+      if (toggle) toggle.click();
+      else console.warn("[motion-inspector] Agentation's toolbar isn't on the page");
+    },
+    requestCopy(viaPanel) {
+      if (pendingCopy !== null) return;
+      // If Agentation copies, its onCopy (above) cancels this fallback.
+      pendingCopy = realTime.setTimeout(() => {
+        pendingCopy = null;
+        void exportFor().then((ours) => engine.writeClipboard(ours));
+      }, COPY_FALLBACK_MS);
+      // ⇧C already reaches Agentation's own C shortcut. The panel button
+      // sends it the same key (Agentation ignores it unless its toolbar is open).
+      if (viaPanel)
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "c", code: "KeyC", bubbles: true }),
+        );
+    },
+    dispose() {
+      window.removeEventListener("click", onClick, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      for (const type of blockedTypes) window.removeEventListener(type, onBlockable, true);
+      stopHiding();
+      stopWatching();
+      if (pendingCopy !== null) realTime.clearTimeout(pendingCopy);
+    },
+  };
+}

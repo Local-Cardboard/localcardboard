@@ -1,0 +1,457 @@
+import { describe, expect, it } from "vitest";
+import {
+  combineWithAgentation,
+  estimateTokens,
+  formatExport,
+  progressLabel,
+  roundValue,
+} from "@/dev/motion-inspector/format";
+import { pickPending } from "@/dev/motion-inspector/store";
+import type {
+  AnimInfo,
+  AnnotationCapture,
+  ElementSnap,
+  FrameSnapshot,
+} from "@/dev/motion-inspector/types";
+
+function anim(over: Partial<AnimInfo>): AnimInfo {
+  return {
+    kind: "css-transition",
+    name: "opacity",
+    properties: [],
+    duration: 500,
+    delay: 0,
+    endDelay: 0,
+    iterations: 1,
+    direction: "normal",
+    fill: "backwards",
+    easing: "linear",
+    playState: "paused",
+    currentTime: 328,
+    playbackRate: 0.25,
+    phase: "active",
+    timeProgress: 0.656,
+    easedProgress: 0.08,
+    iteration: 0,
+    startedAt: 1000,
+    keyframes: [],
+    keyframesSource: null,
+    ...over,
+  };
+}
+
+// The menu from HANDOFF's Lapse example.
+const opacity = anim({
+  name: "opacity",
+  easing: "cubic-bezier(0.7, 0, 0.84, 0)",
+  properties: [{ property: "opacity", from: "1", to: "0", path: null, current: "0.920123" }],
+  keyframes: [
+    { offset: 0, easing: "linear", values: { opacity: "1" } },
+    { offset: 1, easing: "linear", values: { opacity: "0" } },
+  ],
+});
+const transform = anim({
+  name: "transform",
+  duration: 160,
+  easing: "cubic-bezier(0.19, 1, 0.22, 1)",
+  phase: "done",
+  easedProgress: 1,
+  timeProgress: 1,
+  playState: "finished",
+  currentTime: 160,
+  properties: [
+    {
+      property: "transform",
+      from: "translateY(0px) scale(1)",
+      to: "translateY(-4px) scale(0.98)",
+      path: null,
+      current: "matrix(0.98, 0, 0, 0.98, 0, -4)",
+    },
+  ],
+});
+
+const menu: ElementSnap = {
+  label: "[data-account-menu] Account menu div.menu",
+  name: "Account menu",
+  tagClass: "div.menu",
+  selector: "[data-account-menu]",
+  relation: "self",
+  rect: { x: 155.2, y: 48, width: 165, height: 102.4 },
+  anims: [opacity, transform],
+  transitionConfig:
+    "opacity 500ms cubic-bezier(0.7, 0, 0.84, 0), transform 160ms cubic-bezier(0.19, 1, 0.22, 1)",
+  animationConfig: null,
+};
+
+const pulse: ElementSnap = {
+  ...menu,
+  label: "span.sync-dot",
+  name: "",
+  tagClass: "span.sync-dot",
+  selector: "section.section > span.sync-dot",
+  relation: "page",
+  anims: [
+    anim({
+      kind: "css-animation",
+      name: "pulse",
+      iterations: "infinite",
+      easing: "ease-in-out",
+      properties: [
+        { property: "opacity", from: "1", to: "1", path: ["1", "0.35", "1"], current: "0.5" },
+      ],
+    }),
+  ],
+};
+
+const frame = (over: Partial<FrameSnapshot> = {}): FrameSnapshot => ({
+  virtualTime: 5000,
+  speed: 0.25,
+  frozen: true,
+  frameTime: 328,
+  elements: [{ ...menu, relation: "page" }],
+  ambient: [pulse],
+  trackedElements: 4,
+  interaction: { hovered: '"Account"', focused: '"Account"' },
+  ...over,
+});
+
+const capture: AnnotationCapture = {
+  id: "1794208809825",
+  comment: "feels heavy on the way out",
+  element: "Account menu",
+  elementPath: ".header > .account > .menu",
+  sourceFile: "src/components/AccountMenu.tsx:37",
+  reactComponents: "<App> <AccountMenu>",
+  capturedAt: "click",
+  target: menu,
+  snapshot: frame({ elements: [menu] }),
+};
+
+describe("formatExport (moderate)", () => {
+  const text = formatExport({
+    frame: frame(),
+    detail: "moderate",
+    annotations: [{ number: 1, comment: capture.comment, capture }],
+  });
+
+  it("writes the Lapse annotation entry", () => {
+    expect(text).toContain(
+      [
+        '### 1. "feels heavy on the way out" — at 328ms (frozen at 0.25×)',
+        "- Element: [data-account-menu] Account menu div.menu",
+        "- Source: src/components/AccountMenu.tsx:37 · <App> <AccountMenu>",
+        "- Position: 165×102 at (155, 48) viewport, in its 328ms state",
+        "- Animation state at 328ms:",
+        "  - opacity (500ms cubic-bezier(0.7, 0, 0.84, 0) @ 8%)",
+        "  - opacity: 0.92 [1 → 0]",
+        "  - transform (160ms cubic-bezier(0.19, 1, 0.22, 1) @ done)",
+        "  - transform: matrix(0.98, 0, 0, 0.98, 0, -4) [translateY(0px) scale(1) → translateY(-4px) scale(0.98)]",
+      ].join("\n"),
+    );
+  });
+
+  it("has the header, interaction state and element section", () => {
+    expect(text.startsWith("# Animation State at 328ms (frozen at 0.25×, no recording)\n")).toBe(
+      true,
+    );
+    expect(text).toContain('Interaction state:\n- Hovered: "Account"\n- Focused: "Account"');
+    expect(text).toContain(
+      '## "Account menu" div.menu\n\nTransitions: opacity 500ms cubic-bezier(0.7, 0, 0.84, 0)\n\n- opacity: 0.92 [1 → 0] (500ms cubic-bezier(0.7, 0, 0.84, 0) @ 8%)',
+    );
+  });
+
+  it("leaves finished animations out of element sections at moderate", () => {
+    const section = text.slice(text.indexOf('## "Account menu"'));
+    expect(section).not.toContain("transform");
+  });
+
+  it("summarizes ambient animations", () => {
+    expect(text).toContain(
+      "…plus 1 ambient animation on 1 uninvolved element — filter 'active' or 'all animations' lists them.",
+    );
+  });
+});
+
+describe("formatExport (other levels)", () => {
+  const input = { frame: frame(), annotations: [{ number: 1, comment: capture.comment, capture }] };
+
+  it("brief: one line per annotation, withheld note, element list", () => {
+    const text = formatExport({ ...input, detail: "brief" });
+    expect(text).toContain(
+      '- 1. "feels heavy on the way out" @ 328ms — [data-account-menu]: opacity @ 8%; transform @ done',
+    );
+    expect(text).toContain('Interaction state: hovered "Account", focused "Account"');
+    expect(text).toContain("> Withheld at brief detail: elements (4 tracked)");
+    expect(text).toContain("- div.menu — [data-account-menu]: opacity @ 8%; transform @ done");
+  });
+
+  it("detailed adds timing details and the config; granular adds keyframes", () => {
+    const detailed = formatExport({ ...input, detail: "detailed" });
+    expect(detailed).toContain(
+      "delay 0ms · 1 iteration · normal · fill backwards · paused · currentTime 328ms · rate 0.25× · time 66%",
+    );
+    expect(detailed).toContain("Transition config: opacity 500ms");
+    expect(detailed).not.toContain("keyframes:");
+    const granular = formatExport({ ...input, detail: "granular" });
+    expect(granular).toContain("keyframes: 0% {opacity: 1} linear → 100% {opacity: 0} linear");
+    expect(granular).toContain("…plus 1 ambient animation");
+  });
+
+  it("notes relations and keyframe paths", () => {
+    const child = { ...pulse, relation: "child" as const };
+    const c = { ...capture, snapshot: frame({ elements: [menu, child] }) };
+    const text = formatExport({
+      frame: frame(),
+      detail: "moderate",
+      annotations: [{ number: 1, comment: "x", capture: c }],
+    });
+    expect(text).toContain("  - pulse (500ms ease-in-out @ 8%) (on child span.sync-dot)");
+    expect(text).toContain("  - opacity: 0.5 [1 → 0.35 → 1]");
+    const brief = formatExport({
+      frame: frame(),
+      detail: "brief",
+      annotations: [{ number: 1, comment: "x", capture: c }],
+    });
+    expect(brief).toContain("opacity @ 8% (on child)");
+  });
+
+  it("falls back to the element's transition settings when nothing runs", () => {
+    const idle = { ...menu, anims: [] };
+    const c = {
+      ...capture,
+      target: idle,
+      snapshot: frame({ elements: [], frameTime: null, frozen: false, speed: 1 }),
+    };
+    const text = formatExport({
+      frame: frame(),
+      detail: "moderate",
+      annotations: [{ number: 2, comment: "lift", capture: c }],
+    });
+    expect(text).toContain('### 2. "lift" — no running animation (live at 1×)');
+    expect(text).toContain("- Animation state: nothing animating at the click");
+    expect(text).toContain(
+      "- Transitions: opacity 500ms cubic-bezier(0.7, 0, 0.84, 0), transform 160ms",
+    );
+  });
+
+  it("handles annotations without a capture and empty frames", () => {
+    const text = formatExport({
+      frame: frame({ elements: [], ambient: [], frameTime: null, frozen: false, speed: 1 }),
+      detail: "moderate",
+      annotations: [],
+    });
+    expect(text).toBe(
+      '# Animation State (live at 1×, no recording)\n\nInteraction state:\n- Hovered: "Account"\n- Focused: "Account"\n\nNothing is animating at this frame.\n',
+    );
+    const missing = formatExport({
+      frame: frame(),
+      detail: "moderate",
+      annotations: [{ number: 3, comment: "old", capture: null }],
+    });
+    expect(missing).toContain('### 3. "old" — no animation capture');
+  });
+});
+
+describe("helpers", () => {
+  it("rounds numbers inside CSS values", () => {
+    expect(roundValue("matrix(0.979999, 0, 0, 0.98, 0, -4.0001)", 2)).toBe(
+      "matrix(0.98, 0, 0, 0.98, 0, -4)",
+    );
+    expect(roundValue("-0.0001", 2)).toBe("0");
+    expect(roundValue("rgba(0, 0, 0, 0.1)", 2)).toBe("rgba(0, 0, 0, 0.1)");
+  });
+
+  it("labels progress", () => {
+    expect(progressLabel(anim({ phase: "upcoming" }))).toBe("upcoming");
+    expect(progressLabel(anim({ phase: "done" }))).toBe("done");
+    expect(progressLabel(anim({ easedProgress: 0.084 }))).toBe("8%");
+    expect(progressLabel(anim({ kind: "js" }))).toBe("JS");
+  });
+
+  it("estimates tokens and combines with Agentation's markdown", () => {
+    expect(estimateTokens("x".repeat(1360))).toBe(340);
+    expect(combineWithAgentation("## Page Feedback: /\n\n", "# Animation State\n")).toBe(
+      "## Page Feedback: /\n\n# Animation State\n",
+    );
+    expect(combineWithAgentation("", "# A\n")).toBe("# A\n");
+  });
+
+  it("matches an annotation to the click just before it", () => {
+    const pending = [{ stamp: 100 }, { stamp: 5000 }, { stamp: 5003 }, { stamp: 9000 }];
+    expect(pickPending(pending, 5004)).toEqual({ stamp: 5003 });
+    expect(pickPending(pending, 5003)).toEqual({ stamp: 5003 });
+    expect(pickPending(pending, 4999)).toBeNull(); // 100 is too old
+    expect(pickPending([], 1)).toBeNull();
+  });
+});
+
+describe("formatExport (a moment of a recording)", () => {
+  const rec = { time: 328, duration: 620 };
+  const recCapture: AnnotationCapture = {
+    ...capture,
+    snapshot: frame({ elements: [menu], recording: rec }),
+  };
+  const text = formatExport({
+    frame: frame({ recording: rec }),
+    detail: "moderate",
+    annotations: [{ number: 1, comment: recCapture.comment, capture: recCapture }],
+  });
+
+  it("uses Lapse's header and annotation line", () => {
+    expect(text.startsWith("# Animation State at 328ms into 620ms recording\n")).toBe(true);
+    expect(text).toContain(
+      '### 1. "feels heavy on the way out" — at 328ms\n- Element: [data-account-menu] Account menu div.menu',
+    );
+    expect(text).toContain("- Position: 165×102 at (155, 48) viewport, in its 328ms state");
+  });
+
+  it("brief keeps the @ time", () => {
+    const brief = formatExport({
+      frame: frame({ recording: rec }),
+      detail: "brief",
+      annotations: [{ number: 1, comment: recCapture.comment, capture: recCapture }],
+    });
+    expect(brief.startsWith("# Animation State at 328ms into 620ms recording\n")).toBe(true);
+    expect(brief).toContain(
+      '- 1. "feels heavy on the way out" @ 328ms — [data-account-menu]: opacity @ 8%; transform @ done',
+    );
+  });
+});
+
+describe("ambient filter", () => {
+  const base = { frame: frame(), detail: "moderate" as const, annotations: [] };
+  it("'all animations' lists loops too", () => {
+    const all = formatExport({ ...base, filter: "all" });
+    expect(all).toContain(
+      "## Ambient animations (filter: all animations)\n\n- span.sync-dot — section.section > span.sync-dot: opacity @ 8%",
+    );
+  });
+  it("'active' skips loops and says so", () => {
+    const active = formatExport({ ...base, filter: "active" });
+    expect(active).toContain(
+      "## Ambient animations (filter: active)\n\n- none active at this frame",
+    );
+    expect(active).toContain(
+      "…plus 1 looping or finished animation — filter 'all animations' lists them.",
+    );
+  });
+});
+
+describe("triggers", () => {
+  it("renders Lapse's evidence-graded section after the interaction state", () => {
+    const text = formatExport({
+      frame: frame({
+        triggers: [
+          {
+            input: 'click on "Account"',
+            at: 0,
+            links: [
+              {
+                change: "data-state changed on Account menu (open → closed)",
+                delta: 4,
+                grade: "handler",
+                started: ["opacity", "transform"],
+                on: "Account menu",
+              },
+            ],
+          },
+        ],
+      }),
+      detail: "moderate",
+      annotations: [],
+    });
+    expect(text).toContain(
+      '- Focused: "Account"\n\n## Triggers (evidence-graded, not causation claims)\n\n- click on "Account" @ 0ms\n  - data-state changed on Account menu (open → closed) (+4ms, handler) → "opacity", "transform" started',
+    );
+  });
+});
+
+describe("performance section", () => {
+  it("matches Lapse's layout, with property costs grouped per element", () => {
+    const loading: ElementSnap = {
+      ...menu,
+      name: "Loading row",
+      tagClass: "div.row",
+      relation: "page",
+      anims: [
+        anim({
+          name: "transform",
+          properties: [{ property: "transform", from: "a", to: "b", path: null, current: "x" }],
+        }),
+      ],
+    };
+    const text = formatExport({
+      frame: frame({
+        elements: [menu, ...Array.from({ length: 6 }, () => loading)],
+        recording: { time: 328, duration: 620 },
+        performance: {
+          tier: "LoAF",
+          speed: 0.25,
+          live: false,
+          refreshHz: 120,
+          longFrames: [],
+          dropped: [],
+          maxFrameGap: 9,
+        },
+      }),
+      detail: "moderate",
+      annotations: [],
+    });
+    expect(text).toContain(
+      [
+        "## Performance (LoAF tier, recorded at 0.25×, display 120Hz)",
+        "",
+        "- No long frames (≥50ms) observed",
+        "- No dropped-frame clusters detected",
+        "- Animated property costs: Account menu animates opacity (composite), transform (composite); 6 × Loading row animates transform (composite)",
+      ].join("\n"),
+    );
+  });
+
+  it("lists long frames and dropped clusters", () => {
+    const text = formatExport({
+      frame: frame({
+        performance: {
+          tier: "LoAF",
+          speed: 1,
+          live: false,
+          refreshHz: 60,
+          longFrames: [{ at: 120, duration: 84, blocking: 34, script: "onClick (App.tsx)" }],
+          dropped: [{ at: 340, frames: 5, span: 90 }],
+          maxFrameGap: 40,
+        },
+        recording: { time: 0, duration: 900, pageLoad: true },
+      }),
+      detail: "moderate",
+      annotations: [],
+    });
+    expect(
+      text.startsWith(
+        "# Animation State at 0ms into 900ms recording (page load, from first paint)\n",
+      ),
+    ).toBe(true);
+    expect(text).toContain(
+      "- 1 long frame (≥50ms): 84ms @ 120ms (blocking 34ms, onClick (App.tsx))",
+    );
+    expect(text).toContain("- Dropped-frame clusters: 5 frames over 90ms @ 340ms");
+    const brief = formatExport({
+      frame: frame({
+        performance: {
+          tier: "LoAF",
+          speed: 1,
+          live: false,
+          refreshHz: 60,
+          longFrames: [],
+          dropped: [],
+          maxFrameGap: 37,
+        },
+        recording: { time: 0, duration: 900 },
+      }),
+      detail: "brief",
+      annotations: [],
+    });
+    expect(brief).toContain(
+      "> Frame spacing: recorded frames were up to 37ms apart on this heavy page — scrub granularity is coarser.",
+    );
+  });
+});

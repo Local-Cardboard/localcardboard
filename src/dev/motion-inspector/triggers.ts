@@ -1,0 +1,309 @@
+// Triggers: what the user did, what changed in the DOM, and which animations
+// started right after. Linked by timing only, so the export words them as
+// evidence ("+4ms, handler"), not causation.
+//
+// The log always runs (rolling, in virtual time), so live frames get triggers
+// too; a take copies its window of the log in recording time.
+
+import { elementName, interactionName, isToolUI, stableAttribute, tagWithClass } from "./dom";
+
+export type InputKind = "click" | "pointerdown" | "keydown" | "focus" | "hover" | "unhover";
+
+export interface InputEntry {
+  t: number;
+  kind: InputKind;
+  target: Element;
+  /** For keydown: the key. */
+  key?: string;
+}
+
+export interface ChangeEntry {
+  t: number;
+  /** The input whose event task this change happened in (its handler made it). */
+  sameTaskAs?: InputEntry;
+  kind: "attr" | "mount";
+  el: Element;
+  name?: string;
+  old?: string | null;
+  next?: string | null;
+}
+
+export interface TriggerLogData {
+  inputs: InputEntry[];
+  changes: ChangeEntry[];
+}
+
+/** One linked chain in a frame, serializable (stored with annotation captures). */
+export interface TriggerLink {
+  /** e.g. `data-state changed on Account menu (open → closed)`, or null if no DOM change was found. */
+  change: string | null;
+  /** ms from the input to the change (or to the animation start, without a change). */
+  delta: number;
+  grade: "handler" | "next frame" | "async";
+  /** Animation names that started, e.g. ["opacity", "transform"]. */
+  started: string[];
+  on: string;
+  /** The animation ran on a different element than the one that changed. */
+  onOther?: boolean;
+  /** Identical links on this many elements (e.g. 8 sections), collapsed into one line. */
+  count?: number;
+}
+
+export interface TriggerSummary {
+  /** e.g. `click on "Account"`, or null when nothing the user did came shortly before. */
+  input: string | null;
+  /** Frame-relative ms (recording time, or ms from the frame origin). */
+  at: number;
+  links: TriggerLink[];
+}
+
+const KEEP_MS = 30_000;
+const LOOKBACK_MS = 1500;
+/** A change counts for an animation that started up to a frame before it (same React commit). */
+const SAME_FRAME_MS = 16;
+/** A focus this soon after a click or key was caused by it. */
+const FOCUS_FOLLOWS_MS = 100;
+const TRACKED_ATTR = /^(class|open|hidden|checked|disabled|aria-.+|data-.+)$/;
+
+/** Short name for an element: aria-label, else its stable hook, else its text, else tag.class. */
+export function shortName(el: Element): string {
+  const aria = el.getAttribute("aria-label");
+  if (aria) return aria.trim();
+  return stableAttribute(el) ?? (elementName(el) || tagWithClass(el));
+}
+
+export class TriggerLog {
+  data: TriggerLogData = { inputs: [], changes: [] };
+  private lastHover: Element | null = null;
+  /** The input whose task is still running: mutation callbacks run before a posted message. */
+  private taskInput: InputEntry | null = null;
+  private taskEnd = new MessageChannel();
+
+  constructor(private readonly now: () => number) {
+    this.taskEnd.port1.onmessage = () => {
+      this.taskInput = null;
+    };
+    const add = (kind: InputKind) => (e: Event) => {
+      const target = e.composedPath()[0];
+      if (!(target instanceof Element) || isToolUI(target)) return;
+      if (kind === "hover") {
+        if (target === this.lastHover) return;
+        if (this.lastHover) this.push({ t: this.now(), kind: "unhover", target: this.lastHover });
+        this.lastHover = target;
+      }
+      this.push({
+        t: this.now(),
+        kind,
+        target,
+        key: e instanceof KeyboardEvent ? e.key : undefined,
+      });
+    };
+    window.addEventListener("pointerdown", add("pointerdown"), true);
+    window.addEventListener("click", add("click"), true);
+    window.addEventListener("keydown", add("keydown"), true);
+    window.addEventListener("focusin", add("focus"), true);
+    window.addEventListener("pointerover", add("hover"), true);
+
+    new MutationObserver((records) => {
+      const t = this.now();
+      for (const r of records) {
+        if (r.type === "attributes") {
+          const el = r.target as Element;
+          if (!r.attributeName || !TRACKED_ATTR.test(r.attributeName) || isToolUI(el)) continue;
+          const next = el.getAttribute(r.attributeName);
+          if (next === r.oldValue) continue;
+          this.data.changes.push({
+            t,
+            kind: "attr",
+            el,
+            name: r.attributeName,
+            old: r.oldValue,
+            next,
+            sameTaskAs: this.taskInput ?? undefined,
+          });
+        } else {
+          for (const n of Array.from(r.addedNodes)) {
+            if (n instanceof Element && !isToolUI(n))
+              this.data.changes.push({
+                t,
+                kind: "mount",
+                el: n,
+                sameTaskAs: this.taskInput ?? undefined,
+              });
+          }
+        }
+      }
+      this.prune();
+    }).observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeOldValue: true,
+    });
+  }
+
+  private push(entry: InputEntry): void {
+    this.data.inputs.push(entry);
+    if (entry.kind === "hover" || entry.kind === "unhover") return;
+    // Changes made before this task ends were made by this input's handlers.
+    // A focus never takes over: a click's handler focusing a field fires
+    // focusin in the same task, and that focus is a consequence. Chrome runs
+    // input events ahead of posted messages, so a pointerdown's "task ended"
+    // message can arrive after the click: the latest pointer/key input wins.
+    if (entry.kind === "focus" && this.taskInput) return;
+    this.taskInput = entry;
+    this.taskEnd.port2.postMessage(null);
+    this.prune();
+  }
+
+  private prune(): void {
+    const cutoff = this.now() - KEEP_MS;
+    const { inputs, changes } = this.data;
+    while (inputs.length && inputs[0]!.t < cutoff) inputs.shift();
+    while (changes.length && changes[0]!.t < cutoff) changes.shift();
+  }
+
+  /** Entries between two virtual times, shifted so `from` is 0 (for a take). */
+  slice(from: number, to: number): TriggerLogData {
+    const within = (e: { t: number }) => e.t >= from - LOOKBACK_MS && e.t <= to;
+    const copies = new Map<InputEntry, InputEntry>();
+    const inputs = this.data.inputs.filter(within).map((e) => {
+      const copy = { ...e, t: e.t - from };
+      copies.set(e, copy);
+      return copy;
+    });
+    const changes = this.data.changes.filter(within).map((c) => ({
+      ...c,
+      t: c.t - from,
+      sameTaskAs: c.sameTaskAs ? copies.get(c.sameTaskAs) : undefined,
+    }));
+    return { inputs, changes };
+  }
+}
+
+function inputText(e: InputEntry): string {
+  const who = interactionName(e.target);
+  switch (e.kind) {
+    case "keydown":
+      return `key ${e.key === " " ? "Space" : e.key} on ${who}`;
+    case "focus":
+      return `focus on ${who}`;
+    case "hover":
+      return `hover on ${who}`;
+    case "unhover":
+      return `pointer left ${who}`;
+    default:
+      return `${e.kind} on ${who}`;
+  }
+}
+
+function changeText(c: ChangeEntry): string {
+  if (c.kind === "mount") return `${shortName(c.el)} mounted`;
+  const values = c.name === "class" ? "" : ` (${c.old ?? "none"} → ${c.next ?? "none"})`;
+  return `${c.name} changed on ${shortName(c.el)}${values}`;
+}
+
+function grade(delta: number, sameTask: boolean): TriggerLink["grade"] {
+  if ((sameTask && delta <= 50) || delta <= 8) return "handler";
+  if (delta <= 50) return "next frame";
+  return "async";
+}
+
+const related = (a: Element, b: Element) => a === b || a.contains(b) || b.contains(a);
+
+export interface StartedAnimation {
+  el: Element;
+  name: string;
+  /** Same time base as the log. */
+  startedAt: number;
+}
+
+/**
+ * Link animations that started to the DOM change and the input just before them.
+ * `base` is the time that prints as 0ms.
+ */
+export function findTriggers(
+  started: StartedAnimation[],
+  log: TriggerLogData,
+  base: number,
+): TriggerSummary[] {
+  // Animations that started together on one element are one link.
+  const groups: { el: Element; startedAt: number; names: string[] }[] = [];
+  for (const a of started) {
+    const g = groups.find((x) => x.el === a.el && Math.abs(x.startedAt - a.startedAt) < 20); // same frame, give or take
+    if (g) {
+      if (!g.names.includes(a.name)) g.names.push(a.name);
+    } else groups.push({ el: a.el, startedAt: a.startedAt, names: [a.name] });
+  }
+
+  const byInput = new Map<InputEntry | null, { at: number; links: TriggerLink[] }>();
+  for (const g of groups.sort((a, b) => a.startedAt - b.startedAt)) {
+    // The DOM change on the element (or an ancestor, or its mount) just before it started.
+    let change: ChangeEntry | null = null;
+    for (const c of log.changes) {
+      if (c.t > g.startedAt + SAME_FRAME_MS || c.t < g.startedAt - LOOKBACK_MS) continue;
+      if (c.el === g.el || c.el.contains(g.el)) change = c; // latest wins (sorted by time)
+    }
+    const pivot = change ? change.t : g.startedAt;
+    let input: InputEntry | null = null;
+    for (const e of log.inputs) {
+      if (e.t > pivot + 2 || e.t < pivot - LOOKBACK_MS) continue;
+      // Hover only counts on a related element; clicks and keys count anywhere.
+      if (
+        (e.kind === "hover" || e.kind === "unhover") &&
+        !related(e.target, g.el) &&
+        !(change && related(e.target, change.el))
+      )
+        continue;
+      if (
+        e.kind === "pointerdown" &&
+        log.inputs.some(
+          (x) => x.kind === "click" && x.target === e.target && x.t >= e.t && x.t <= pivot + 2,
+        )
+      )
+        continue;
+      input = e;
+    }
+    // A focus right after a click or key press is its consequence, not the cause.
+    if (input?.kind === "focus") {
+      const cause = log.inputs
+        .filter(
+          (x) =>
+            (x.kind === "click" || x.kind === "keydown" || x.kind === "pointerdown") &&
+            x.t <= input!.t &&
+            input!.t - x.t <= FOCUS_FOLLOWS_MS,
+        )
+        .pop();
+      if (cause) input = cause;
+    }
+    const delta = Math.max(0, Math.round(pivot - (input ? input.t : pivot)));
+    const link: TriggerLink = {
+      change: change ? changeText(change) : null,
+      delta: input ? delta : Math.round(g.startedAt - (change?.t ?? g.startedAt)),
+      grade: input ? grade(delta, !!change && change.sameTaskAs === input) : "async",
+      started: g.names,
+      on: shortName(g.el),
+      onOther: change !== null && change.el !== g.el,
+    };
+    const entry = byInput.get(input) ?? {
+      at: Math.round((input ? input.t : pivot) - base),
+      links: [],
+    };
+    const same = entry.links.find(
+      (l) =>
+        l.change === link.change &&
+        l.on === link.on &&
+        l.grade === link.grade &&
+        l.started.join() === link.started.join(),
+    );
+    if (same) same.count = (same.count ?? 1) + 1;
+    else entry.links.push(link);
+    byInput.set(input, entry);
+  }
+
+  return Array.from(byInput, ([input, v]) => ({
+    input: input ? inputText(input) : null,
+    at: v.at,
+    links: v.links,
+  })).sort((a, b) => a.at - b.at);
+}

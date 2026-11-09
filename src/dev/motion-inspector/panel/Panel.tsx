@@ -1,0 +1,1170 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import type { AgentationControls } from "../agentation";
+import { SPEEDS, type Engine, type ReplayState } from "../engine";
+import { realTime } from "../realtime";
+import { DETAIL_LEVELS, type AmbientFilter, type DetailLevel } from "../types";
+import { Overlays } from "./Overlays";
+import { chromeLiftSample, isTypingInPage, stickyLift } from "./viewport";
+
+export interface PanelProps {
+  engine: Engine;
+  copy(): void;
+  /** Open or close Agentation's annotation mode. */
+  toggleAnnotate(): void;
+  /** Agentation's annotation mode is on (it needs the page's clicks). */
+  isAnnotating(): boolean;
+  /** Agentation's extras (its own toolbar is hidden; this bar is the only one). */
+  agentation: AgentationControls;
+}
+
+// One combined bar (ours + Agentation's controls), always centered: bottom by
+// default, or top if dragged there.
+type Slot = "top-center" | "bottom-center";
+const SLOT_KEY = "motion-inspector:panel-slot";
+const DEFAULT_SLOT: Slot = "bottom-center";
+const MARGIN = 16;
+const DRAG_THRESHOLD = 4;
+const COPIED_MS = 1800;
+const MORPH_MS = 280; // matches .clip[data-animate] in styles.ts
+const LABEL_LINGER_MS = 600;
+
+const FLASH_MS = 1600;
+const FILTER_LABEL: Record<AmbientFilter, string> = {
+  involved: "",
+  active: "active",
+  all: "all animations",
+};
+
+const DETAIL_LABEL: Record<DetailLevel, string> = {
+  brief: "Brief",
+  moderate: "Moderate",
+  detailed: "Detailed",
+  granular: "Granular",
+};
+
+type TipId =
+  | "record"
+  | "freeze"
+  | "speed"
+  | "inspect"
+  | "stop"
+  | "back"
+  | "play"
+  | "annotate"
+  | "detail"
+  | "copy"
+  | "more";
+
+function loadSlot(): Slot {
+  try {
+    const v = localStorage.getItem(SLOT_KEY);
+    if (v) return v.startsWith("top") ? "top-center" : "bottom-center"; // older corner slots map to center
+  } catch {
+    // ignore
+  }
+  return DEFAULT_SLOT;
+}
+
+/** Top slot if the bar's center is in the upper half of the viewport. */
+function nearestSlot(cy: number): Slot {
+  return cy < window.innerHeight / 2 ? "top-center" : "bottom-center";
+}
+
+// The bar is anchored with CSS (left: 50%, and bottom or top: BAR_INSET), not
+// positioned from window.innerHeight: iOS Safari's toolbar grows and shrinks while
+// scrolling, and a bottom-anchored fixed element follows it without waiting for JS.
+// Agentation's settings panel is pinned with the same expressions (see agentation.ts).
+const POPOVER_GAP = 8;
+const BAR_INSET_BOTTOM = `(${MARGIN}px + env(safe-area-inset-bottom, 0px))`;
+const BAR_INSET_TOP = `(${MARGIN}px + env(safe-area-inset-top, 0px))`;
+
+function setOffset(el: HTMLElement, dx: number, dy: number) {
+  el.style.setProperty("--dx", `${dx}px`);
+  el.style.setProperty("--dy", `${dy}px`);
+}
+
+export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }: PanelProps) {
+  const state = useSyncExternalStore(engine.subscribe, engine.getState);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const probeRef = useRef<HTMLDivElement>(null);
+  const [typing, setTyping] = useState(false);
+  const [viewportDebug, setViewportDebug] = useState<string | null>(null);
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [contentSize, setContentSize] = useState<{ w: number; h: number } | null>(null);
+  const contentWidth = contentSize?.w ?? null;
+  const [animateWidth, setAnimateWidth] = useState(false);
+  const clipRef = useRef<HTMLDivElement>(null);
+  const clipSize = useRef<{ w: number; h: number } | null>(null);
+  const morphTimer = useRef<number | null>(null);
+  const [slot, setSlot] = useState<Slot>(loadSlot);
+  const [dragging, setDragging] = useState(false);
+  const [menu, setMenu] = useState<"speed" | "more" | null>(null);
+  const menuOpen = menu !== null;
+  const setMenuOpen = (open: boolean) => setMenu((m) => (open ? (m ?? "speed") : null));
+  const [annotationCount, setAnnotationCount] = useState(0);
+  const [markersHidden, setMarkersHidden] = useState<boolean | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tip, setTip] = useState<{ id: TipId; x: number } | null>(null);
+  const [copied, setCopied] = useState<{ tokens: number | null; ok: boolean } | null>(null);
+  const [annotating, setAnnotating] = useState(false);
+  const [flash, setFlash] = useState<{ text: string; key: string } | null>(null);
+
+  useEffect(() => {
+    if (!state.flash) return;
+    setFlash({ text: state.flash.text, key: state.flash.key });
+    const id = realTime.setTimeout(() => setFlash(null), FLASH_MS);
+    return () => realTime.clearTimeout(id);
+  }, [state.flash]);
+
+  // ---- size: the bar's width follows its content, animated between modes ----
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const content = contentRef.current;
+    if (!panel || !content) return;
+    const measure = () => {
+      setSize({ w: panel.offsetWidth, h: panel.offsetHeight });
+      setContentSize({ w: content.offsetWidth, h: content.offsetHeight });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(panel);
+    ro.observe(content);
+    // Only animate width changes after the first layout.
+    const id = realTime.requestAnimationFrame(() => setAnimateWidth(true));
+    return () => {
+      ro.disconnect();
+      realTime.cancelAnimationFrame(id);
+    };
+  }, [state.mode]);
+
+  // ---- iOS Safari: lift the bar above the floating toolbar, and keep it still (see viewport.ts) ----
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const debug = new URLSearchParams(location.search).get("mi-debug") === "viewport";
+    let lift = 0;
+    let applied = -1;
+    let width = window.innerWidth;
+    let timer: number | null = null;
+    const apply = () => {
+      if (lift === applied) return;
+      applied = lift;
+      panelRef.current?.style.setProperty("--lift", `${lift}px`);
+      document
+        .querySelector<HTMLElement>("agentation-toolbar")
+        ?.style.setProperty("--mi-lift", `${lift}px`);
+    };
+    const measure = () => {
+      timer = null;
+      const probe = probeRef.current;
+      if (!probe) return;
+      if (window.innerWidth !== width) {
+        width = window.innerWidth; // rotated: the toolbar's height changed too
+        lift = 0;
+      }
+      const fixedBottom = probe.getBoundingClientRect().top;
+      const sample = chromeLiftSample(fixedBottom, vv, isTypingInPage());
+      lift = stickyLift(lift, sample);
+      apply();
+      if (debug) {
+        setViewportDebug(
+          `inner ${window.innerHeight} · vv ${vv ? `${Math.round(vv.height)} @${Math.round(vv.offsetTop)} ×${vv.scale.toFixed(2)}` : "none"} · fixed ${Math.round(fixedBottom)} · sample ${sample ?? "–"} · lift ${lift} · scrollY ${Math.round(window.scrollY)}`,
+        );
+      }
+    };
+    // Sample once things have been quiet for a moment (Safari's numbers swing mid-scroll).
+    const settle = () => {
+      if (timer !== null) realTime.clearTimeout(timer);
+      timer = realTime.setTimeout(measure, debug ? 0 : 150);
+    };
+    measure();
+    const late = realTime.setTimeout(measure, 600); // after the first layout settles
+    vv?.addEventListener("resize", settle);
+    vv?.addEventListener("scroll", settle);
+    window.addEventListener("resize", settle);
+    window.addEventListener("scroll", settle, { passive: true, capture: true });
+    return () => {
+      if (timer !== null) realTime.clearTimeout(timer);
+      realTime.clearTimeout(late);
+      vv?.removeEventListener("resize", settle);
+      vv?.removeEventListener("scroll", settle);
+      window.removeEventListener("resize", settle);
+      window.removeEventListener("scroll", settle, true);
+    };
+  }, []);
+
+  // ---- touch: step aside while the keyboard is up ----
+  // Safari's URL pill and the keyboard bar take the space the bar would use, and
+  // nothing on the bar is needed mid-sentence. Pointer-gated: desktops keep it.
+  useEffect(() => {
+    const coarse = window.matchMedia("(pointer: coarse)");
+    const update = () => setTyping(coarse.matches && isTypingInPage());
+    const onFocusOut = () => realTime.setTimeout(update, 0); // activeElement settles after focusout
+    document.addEventListener("focusin", update, true);
+    document.addEventListener("focusout", onFocusOut, true);
+    return () => {
+      document.removeEventListener("focusin", update, true);
+      document.removeEventListener("focusout", onFocusOut, true);
+    };
+  }, []);
+
+  // ---- the morph between modes: resize once, reveal with clip-path ----
+  // Animating width/height would lay the bar out every frame. Instead the bar takes
+  // the larger of its old and new sizes at once, a clip-path inset animates from the
+  // old shape to the new one (paint only), and the bar settles to the new size when
+  // it ends. Content sits at the anchored edge, so the bar grows away from the
+  // screen edge it's pinned to.
+  useLayoutEffect(() => {
+    const el = clipRef.current;
+    const next = contentSize;
+    if (!el || !next) return;
+    const prev = clipSize.current;
+    // Same size again (the observer re-measuring): leave a morph in progress alone.
+    if (prev && prev.w === next.w && prev.h === next.h) return;
+    clipSize.current = next;
+    if (morphTimer.current !== null) realTime.clearTimeout(morphTimer.current);
+    morphTimer.current = null;
+    const settle = () => {
+      morphTimer.current = null;
+      el.style.width = `${next.w}px`;
+      el.style.height = `${next.h}px`;
+      el.style.clipPath = "";
+    };
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!prev || !animateWidth || reduce) return settle();
+    const W = Math.max(prev.w, next.w);
+    const H = Math.max(prev.h, next.h);
+    const r = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+    const fromBottom = slot === "bottom-center";
+    const inset = ({ w, h }: { w: number; h: number }) => {
+      const x = (W - w) / 2;
+      const y = H - h;
+      return fromBottom
+        ? `inset(${y}px ${x}px 0px ${x}px round ${r}px)`
+        : `inset(0px ${x}px ${y}px ${x}px round ${r}px)`;
+    };
+    el.removeAttribute("data-animate");
+    el.style.width = `${W}px`;
+    el.style.height = `${H}px`;
+    el.style.clipPath = inset(prev);
+    void el.offsetWidth; // start from the old shape
+    el.setAttribute("data-animate", "");
+    el.style.clipPath = inset(next);
+    morphTimer.current = realTime.setTimeout(settle, MORPH_MS + 20);
+  }, [contentSize, animateWidth, slot]);
+  useEffect(
+    () => () => {
+      if (morphTimer.current !== null) realTime.clearTimeout(morphTimer.current);
+    },
+    [],
+  );
+
+  // ---- copy feedback: the copy icon turns into a check, the tooltip shows the tokens ----
+  const lastCopy = useRef(state.copyCount);
+  useEffect(() => {
+    if (state.copyCount === lastCopy.current) return;
+    lastCopy.current = state.copyCount;
+    setCopied({ tokens: state.lastCopyTokens, ok: state.lastCopyOk });
+    const id = realTime.setTimeout(() => setCopied(null), COPIED_MS);
+    return () => realTime.clearTimeout(id);
+  }, [state.copyCount, state.lastCopyOk, state.lastCopyTokens]);
+
+  // ---- Agentation's annotation mode (it needs the page's clicks, so no shield) ----
+  const wantsShield = engine.blocksPage;
+  useEffect(() => {
+    const check = () => {
+      setAnnotating(isAnnotating() && !agentation.annotateBorrowed());
+      setAnnotationCount(agentation.count());
+      setMarkersHidden(agentation.markersHidden());
+      setSettingsOpen(agentation.settingsOpen());
+    };
+    check();
+    const id = realTime.setInterval(check, 150);
+    return () => realTime.clearInterval(id);
+  }, [isAnnotating, agentation, wantsShield, state.mode]);
+
+  // ---- Agentation's settings panel opens against our bar: right edges aligned, just above (or below) it ----
+  useEffect(() => {
+    const host = document.querySelector<HTMLElement>("agentation-toolbar");
+    if (!host || contentWidth === null) return;
+    const top = slot.startsWith("top");
+    const barHeight = size?.h ?? 36; // 48 on touch screens
+    const vars: Record<string, string> = {
+      "--mi-anchor-right": `calc(50% - ${contentWidth / 2}px)`,
+      "--mi-anchor-top": top ? `calc(${BAR_INSET_TOP} + ${barHeight + POPOVER_GAP}px)` : "auto",
+      "--mi-anchor-bottom": top
+        ? "auto"
+        : `calc(${BAR_INSET_BOTTOM} + ${barHeight + POPOVER_GAP}px + var(--mi-lift, 0px))`,
+      "--mi-anchor-origin": top ? "top right" : "bottom right",
+      "--mi-anchor-offset-y": top ? "-4px" : "4px",
+    };
+    for (const [k, v] of Object.entries(vars)) host.style.setProperty(k, v);
+  }, [contentWidth, size, slot, settingsOpen]);
+
+  // Escape closes Agentation's settings, and Agentation then focuses its own (hidden)
+  // settings button, which drops focus to the page. Put it back on ⋯.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") realTime.setTimeout(() => moreRef.current?.focus(), 30);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [settingsOpen]);
+
+  // ---- speed menu: close on outside pointer or Escape ----
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!e.composedPath().includes(panelRef.current as EventTarget)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [menuOpen]);
+  // The hovered button unmounts when the bar changes mode, so pointerleave never comes.
+  useEffect(() => {
+    setMenuOpen(false);
+    setTip(null);
+  }, [state.mode]);
+
+  // ---- drag anywhere on the bar (except the track) to move it; snap to the nearest slot ----
+  // Imperative: --dx/--dy offset the bar from its CSS anchor while dragging, and a
+  // FLIP settles it into the new anchor.
+  const onPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || !size) return;
+      if ((e.target as Element).closest(".track, .menu")) return;
+      const el = panelRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const grab = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      const start = { x: e.clientX, y: e.clientY };
+      let moved = false;
+      let base = { x: 0, y: 0 }; // the bar's anchored position (offset 0)
+      let last = { x: rect.left, y: rect.top };
+
+      const onMove = (ev: PointerEvent) => {
+        if (!moved) {
+          if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_THRESHOLD) return;
+          moved = true;
+          el.removeAttribute("data-settling");
+          setOffset(el, 0, 0);
+          const b = el.getBoundingClientRect();
+          base = { x: b.left, y: b.top };
+          setDragging(true);
+          setMenuOpen(false);
+          setTip(null);
+        }
+        const x = Math.min(Math.max(ev.clientX - grab.x, 0), window.innerWidth - el.offsetWidth);
+        const y = Math.min(Math.max(ev.clientY - grab.y, 0), window.innerHeight - el.offsetHeight);
+        last = { x, y };
+        setOffset(el, x - base.x, y - base.y);
+      };
+      // Snap from the last move position: pointerup/pointercancel coordinates can be 0.
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", onUp, true);
+        window.removeEventListener("pointercancel", onUp, true);
+        if (!moved) return;
+        // The button under the pointer would get a click; this was a drag.
+        const swallow = (ev: Event) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+        };
+        el.addEventListener("click", swallow, { capture: true, once: true });
+        realTime.setTimeout(() => el.removeEventListener("click", swallow, true), 0);
+        const next = nearestSlot(last.y + el.offsetHeight / 2);
+        // FLIP: move the anchor, offset back to where the bar is, then animate the offset to 0.
+        el.dataset.slot = next;
+        setOffset(el, 0, 0);
+        const b = el.getBoundingClientRect();
+        setOffset(el, last.x - b.left, last.y - b.top);
+        void el.offsetWidth;
+        el.setAttribute("data-settling", "");
+        setOffset(el, 0, 0);
+        setDragging(false);
+        setSlot(next);
+        try {
+          localStorage.setItem(SLOT_KEY, next);
+        } catch {
+          // ignore
+        }
+      };
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", onUp, true);
+      window.addEventListener("pointercancel", onUp, true);
+    },
+    [size],
+  );
+
+  // ---- tooltips: instant, centered above (or below) the hovered button ----
+  const tipHandlers = (id: TipId) => ({
+    onPointerEnter: (e: ReactPointerEvent<HTMLElement>) => {
+      // Mouse only: on touch, enter/leave wrap every tap (a flash), and shortcuts don't apply.
+      if (dragging || e.pointerType !== "mouse") return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      const b = e.currentTarget.getBoundingClientRect();
+      const p = panel.getBoundingClientRect();
+      setTip({ id, x: b.left + b.width / 2 - p.left });
+    },
+    onPointerLeave: () => setTip((t) => (t?.id === id ? null : t)),
+  });
+
+  const below = slot.startsWith("top");
+  const mode = state.mode;
+  const rs = state.replay;
+
+  const tipText = (id: TipId): [string, string] => {
+    switch (id) {
+      case "record":
+        return [
+          state.scopeCount
+            ? `Record ${state.scopeCount} scoped element${state.scopeCount === 1 ? "" : "s"}`
+            : "Record",
+          "⇧R",
+        ];
+      case "stop":
+        return state.video ? ["Stop video take", "⇧V"] : ["Stop recording", "⇧R"];
+      case "freeze":
+        return [state.frozen ? "Unfreeze" : "Freeze", "⌥P"];
+      case "speed":
+        return [`Speed ${state.speed}×`, "⇧S"];
+      case "inspect":
+        return [state.inspect ? "Stop inspecting" : "Inspect", "⇧I"];
+      case "back":
+        return ["Discard take", ""];
+      case "play":
+        return [rs?.playing ? "Pause" : "Play", "⌥P"];
+      case "annotate":
+        return [annotating ? "Stop annotating" : "Annotate", "⇧A"];
+      case "detail":
+        return [
+          `${DETAIL_LABEL[state.detail]}${FILTER_LABEL[state.filter] ? ` · ${FILTER_LABEL[state.filter]}` : ""}`,
+          "⇧D",
+        ];
+      case "more":
+        return ["More", ""];
+      case "copy":
+        if (copied)
+          return [
+            copied.ok
+              ? `Copied${copied.tokens !== null ? ` · ~${copied.tokens} tokens` : ""}`
+              : "Copy failed (see console)",
+            "⇧C",
+          ];
+        return ["Copy", "⇧C"];
+    }
+  };
+
+  // Copy feedback when the copy button isn't visible or hovered (⇧C from the keyboard),
+  // and short messages from the engine (⇧F, scope changes).
+  const floatingCopied = copied && !(tip?.id === "copy") && mode !== "recording";
+  const shown: { text: [string, string]; x: number | null } | null =
+    tip && !menuOpen && !settingsOpen
+      ? { text: tipText(tip.id), x: tip.x }
+      : flash
+        ? { text: [flash.text, flash.key], x: null }
+        : floatingCopied
+          ? { text: tipText("copy"), x: null }
+          : null;
+
+  // Annotate (Agentation), detail, copy and "more": the same on idle and the timeline.
+  const annotationGroup = (
+    <>
+      <button
+        type="button"
+        className="btn rel"
+        aria-label="Annotate"
+        aria-pressed={annotating}
+        onClick={() => {
+          toggleAnnotate();
+          realTime.setTimeout(() => setAnnotating(isAnnotating()), 50);
+        }}
+        {...tipHandlers("annotate")}
+      >
+        <CommentIcon />
+        {annotationCount > 0 && <span className="badge">{annotationCount}</span>}
+      </button>
+      <button
+        type="button"
+        className="btn btn-detail"
+        aria-label={`Detail level: ${DETAIL_LABEL[state.detail]}`}
+        onClick={() => engine.cycleDetail()}
+        {...tipHandlers("detail")}
+      >
+        <DetailIcon level={state.detail} />
+      </button>
+      <button
+        type="button"
+        className="btn"
+        aria-label="Copy animation state"
+        onClick={copy}
+        {...tipHandlers("copy")}
+      >
+        {copied?.ok ? <CopiedIcon key="ok" /> : <CopyIcon key="copy" />}
+      </button>
+      <button
+        type="button"
+        ref={moreRef}
+        className="btn"
+        aria-label={settingsOpen ? "Close Agentation settings" : "More"}
+        aria-haspopup={settingsOpen ? undefined : "menu"}
+        aria-expanded={menu === "more" || settingsOpen}
+        data-settings-toggle=""
+        onClick={() => {
+          // While Agentation's settings hang off this button, it closes them.
+          if (settingsOpen) {
+            agentation.closeSettings();
+            setSettingsOpen(false);
+          } else setMenu((m) => (m === "more" ? null : "more"));
+        }}
+        {...tipHandlers("more")}
+      >
+        <MoreIcon />
+      </button>
+    </>
+  );
+
+  // Inspect works live, frozen and on the timeline (to read an element's name before annotating).
+  const inspectButton = (
+    <button
+      type="button"
+      className="btn"
+      aria-pressed={state.inspect}
+      aria-label="Inspect"
+      onClick={() => engine.toggleInspect()}
+      {...tipHandlers("inspect")}
+    >
+      <InspectIcon />
+    </button>
+  );
+
+  let content: ReactNode;
+  if (mode === "recording") {
+    content = (
+      <button
+        type="button"
+        className="btn stop"
+        aria-label="Stop recording"
+        onClick={() => engine.stopRecording()}
+        {...tipHandlers("stop")}
+      >
+        <span className="stop-square" />
+      </button>
+    );
+  } else if (mode === "replay" && rs) {
+    content = (
+      <>
+        <button
+          type="button"
+          className="btn"
+          aria-label="Discard take"
+          onClick={() => engine.exitReplay()}
+          {...tipHandlers("back")}
+        >
+          <BackIcon />
+        </button>
+        <button
+          type="button"
+          className="btn"
+          aria-label={rs.playing ? "Pause" : "Play"}
+          onClick={() => engine.togglePlay()}
+          {...tipHandlers("play")}
+        >
+          {rs.playing ? <PauseIcon /> : <PlayIcon />}
+        </button>
+        <Track engine={engine} rs={rs} />
+        {inspectButton}
+        {annotationGroup}
+      </>
+    );
+  } else {
+    content = (
+      <>
+        <button
+          type="button"
+          className="btn rec"
+          aria-label="Record"
+          onClick={() => engine.startRecording()}
+          {...tipHandlers("record")}
+        >
+          <RecordIcon />
+          {state.scopeCount > 0 && <span className="badge">{state.scopeCount}</span>}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          aria-pressed={state.frozen}
+          aria-label={state.frozen ? "Unfreeze" : "Freeze"}
+          onClick={() => engine.toggleFreeze()}
+          {...tipHandlers("freeze")}
+        >
+          {state.frozen ? <PlayIcon /> : <PauseIcon />}
+        </button>
+        <button
+          type="button"
+          className={`btn${state.speed !== 1 ? " speed-on" : ""}`}
+          aria-haspopup="menu"
+          aria-expanded={menu === "speed"}
+          aria-label={`Speed ${state.speed}×`}
+          onClick={() => setMenu((m) => (m === "speed" ? null : "speed"))}
+          {...tipHandlers("speed")}
+        >
+          {state.speed === 1 ? <SpeedIcon /> : <span className="speed-value">{state.speed}×</span>}
+        </button>
+        {inspectButton}
+        <span className="divider" />
+        {annotationGroup}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {wantsShield && !annotating && <div className="shield" data-mode={mode} />}
+      {mode === "replay" && rs && state.video?.status === "ready" && state.video.url && (
+        <VideoLayer
+          engine={engine}
+          url={state.video.url}
+          time={rs.time}
+          hidden={!state.video.visible}
+        />
+      )}
+      <Overlays engine={engine} state={state} annotating={annotating} />
+      <div ref={probeRef} className="vv-probe" aria-hidden="true" />
+      {viewportDebug && <div className="vv-debug">{viewportDebug}</div>}
+      <div
+        ref={panelRef}
+        className="panel"
+        role="toolbar"
+        aria-label="Motion inspector"
+        data-ready={size ? "" : undefined}
+        data-dragging={dragging ? "" : undefined}
+        data-slot={slot}
+        data-mode={mode}
+        data-hidden={typing ? "" : undefined}
+        aria-hidden={typing || undefined}
+        onPointerDown={onPointerDown}
+        onTransitionEnd={(e) => {
+          if (e.propertyName === "transform" && e.target === e.currentTarget)
+            e.currentTarget.removeAttribute("data-settling");
+        }}
+      >
+        {/* The shadow lives on the shell, so the clip-path morph can't cut it off. */}
+        <div className="shell">
+          {/* Sized from the content (one row, or two on a phone's timeline); see the morph effect. */}
+          <div ref={clipRef} className="clip" data-animate={animateWidth ? "" : undefined}>
+            <div ref={contentRef} className="content" key={mode}>
+              {content}
+            </div>
+          </div>
+        </div>
+
+        {shown && (
+          <div
+            className="tip"
+            data-side={below ? "below" : "above"}
+            style={shown.x === null ? undefined : { left: shown.x }}
+            role="status"
+          >
+            <span>{shown.text[0]}</span>
+            {shown.text[1] && <kbd>{shown.text[1]}</kbd>}
+          </div>
+        )}
+
+        {menu === "more" && mode !== "recording" && (
+          <div className="menu menu-right" role="menu" data-side={below ? "below" : "above"}>
+            {/* Narrow touch screens move detail here (CSS shows one or the other). It stays open to cycle. */}
+            <button
+              type="button"
+              role="menuitem"
+              className="detail-item"
+              onClick={() => engine.cycleDetail()}
+            >
+              Detail
+              <kbd>{DETAIL_LABEL[state.detail]}</kbd>
+            </button>
+            {markersHidden !== null && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  agentation.toggleMarkers();
+                  setMenu(null);
+                }}
+              >
+                {markersHidden ? "Show markers" : "Hide markers"}
+                <kbd>H</kbd>
+              </button>
+            )}
+            {state.video?.status === "ready" ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  engine.toggleVideoView();
+                  setMenu(null);
+                }}
+              >
+                {state.video.visible ? "Show replayed page" : "Show video"}
+                <kbd>⇧V</kbd>
+              </button>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                className={engine.videoSupported ? undefined : "disabled"}
+                aria-disabled={!engine.videoSupported}
+                onClick={() => {
+                  if (!engine.videoSupported) return;
+                  setMenu(null);
+                  void engine.startVideoTake().catch(() => undefined); // in the click: capture needs the gesture
+                }}
+              >
+                {engine.videoSupported ? "Video take" : "Video take (desktop Chromium)"}
+                {engine.videoSupported && <kbd>⇧V</kbd>}
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              className={annotationCount ? "danger" : "disabled"}
+              onClick={() => {
+                if (!annotationCount) return;
+                // Agentation's clear only works with its feedback mode on: borrow it, then put it back.
+                const wasOn = isAnnotating();
+                if (!wasOn) toggleAnnotate();
+                realTime.setTimeout(
+                  () => {
+                    agentation.clearAll();
+                    if (!wasOn) realTime.setTimeout(() => isAnnotating() && toggleAnnotate(), 100);
+                  },
+                  wasOn ? 0 : 250,
+                );
+                setMenu(null);
+              }}
+            >
+              {annotationCount
+                ? `Clear ${annotationCount} annotation${annotationCount === 1 ? "" : "s"}`
+                : "No annotations"}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                agentation.openSettings();
+                setSettingsOpen(true);
+                setMenu(null);
+              }}
+            >
+              Agentation settings
+            </button>
+          </div>
+        )}
+
+        {menu === "speed" && mode === "idle" && (
+          <div className="menu" role="menu" data-side={below ? "below" : "above"}>
+            {SPEEDS.map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="menuitemradio"
+                aria-checked={s === state.speed}
+                className={s === state.speed ? "on" : undefined}
+                onClick={() => {
+                  engine.setSpeed(s);
+                  setMenuOpen(false);
+                }}
+              >
+                {s}×{s === 1 && <kbd>normal</kbd>}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+// ---- video takes: the recorded tab over the replayed page, seeked with the playhead ----
+
+function VideoLayer({
+  engine,
+  url,
+  time,
+  hidden,
+}: {
+  engine: Engine;
+  url: string;
+  time: number;
+  hidden: boolean;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [ready, setReady] = useState(false);
+  const target = useRef<number | null>(null);
+
+  // MediaRecorder's WebM has no duration until the browser has indexed it; a seek
+  // far past the end makes it do that. MP4 reports its duration right away.
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    setReady(false);
+    const onMeta = () => {
+      if (Number.isFinite(v.duration)) return setReady(true);
+      const onDuration = () => {
+        if (!Number.isFinite(v.duration)) return;
+        v.removeEventListener("durationchange", onDuration);
+        setReady(true);
+      };
+      v.addEventListener("durationchange", onDuration);
+      v.currentTime = 1e101;
+    };
+    v.addEventListener("loadedmetadata", onMeta, { once: true });
+    return () => v.removeEventListener("loadedmetadata", onMeta);
+  }, [url]);
+
+  // One seek at a time: while the video is seeking, remember the latest playhead.
+  useEffect(() => {
+    const v = ref.current;
+    const t = engine.videoTimeAt(time);
+    if (!v || !ready || t === null) return;
+    target.current = t;
+    if (!v.seeking) v.currentTime = t;
+  }, [engine, time, ready]);
+
+  return (
+    <video
+      ref={ref}
+      className="video-layer"
+      data-hidden={hidden ? "" : undefined}
+      data-ready={ready ? "" : undefined}
+      src={url}
+      muted
+      playsInline
+      preload="auto"
+      aria-hidden="true"
+      onSeeked={(e) => {
+        const v = e.currentTarget;
+        if (target.current !== null && Math.abs(v.currentTime - target.current) > 0.002)
+          v.currentTime = target.current;
+      }}
+    />
+  );
+}
+
+// ---- the timeline track ----
+
+const TRACK_PAD = 10; // px between the frame's inner edge and time 0 / the end
+const FINE_FACTOR = 8; // Shift-drag (or press-and-hold on touch) scrubs this many times finer
+const HOLD_MS = 300; // touch: hold this long without moving to switch to fine scrubbing
+const HOLD_SLOP = 6; // px a finger may drift during the hold
+
+function Track({ engine, rs }: { engine: Engine; rs: ReplayState }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [fineMode, setFineMode] = useState(false);
+  const [labelVisible, setLabelVisible] = useState(false);
+  const hideTimer = useRef<number | null>(null);
+
+  const timeAt = (clientX: number): number => {
+    const el = ref.current;
+    if (!el) return 0;
+    const r = el.getBoundingClientRect();
+    const usable = r.width - TRACK_PAD * 2;
+    const f = Math.min(Math.max((clientX - r.left - TRACK_PAD) / usable, 0), 1);
+    return f * rs.duration;
+  };
+  const xOf = (t: number) =>
+    `calc(${TRACK_PAD}px + (100% - ${TRACK_PAD * 2}px) * ${rs.duration ? t / rs.duration : 0})`;
+
+  const showLabel = () => {
+    if (hideTimer.current !== null) realTime.clearTimeout(hideTimer.current);
+    hideTimer.current = null;
+    setLabelVisible(true);
+  };
+  const lingerLabel = () => {
+    if (hideTimer.current !== null) realTime.clearTimeout(hideTimer.current);
+    hideTimer.current = realTime.setTimeout(() => setLabelVisible(false), LABEL_LINGER_MS);
+  };
+  useEffect(
+    () => () => {
+      if (hideTimer.current !== null) realTime.clearTimeout(hideTimer.current);
+    },
+    [],
+  );
+  // Play shows the time too.
+  useEffect(() => {
+    if (rs.playing) showLabel();
+    else if (!scrubbing) lingerLabel();
+    // Only when play starts or stops; a change in scrubbing alone shouldn't re-run it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rs.playing]);
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const handle = (e.target as Element).closest<HTMLElement>("[data-handle]");
+    const el = ref.current;
+    if (!el) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    engine.stopPlaying();
+    const which = handle?.dataset.handle as "in" | "out" | undefined;
+    if (!which) {
+      setScrubbing(true);
+      showLabel();
+      if (!e.shiftKey) engine.seek(timeAt(e.clientX));
+    }
+    // Fine scrubbing: the playhead moves 1/8 as fast as the pointer. Hold Shift while
+    // dragging, or on touch press and hold still for HOLD_MS before dragging.
+    const msPerPx = rs.duration / Math.max(1, el.getBoundingClientRect().width - TRACK_PAD * 2);
+    let fine = e.shiftKey;
+    let held = false;
+    let anchor = { x: e.clientX, t: engine.getState().replay?.time ?? 0 };
+    let lastX = e.clientX;
+    setFineMode(fine);
+    const start = e.clientX;
+    let holdTimer: number | null =
+      !which && e.pointerType !== "mouse"
+        ? realTime.setTimeout(() => {
+            holdTimer = null;
+            held = true;
+            fine = true;
+            anchor = { x: lastX, t: engine.getState().replay?.time ?? 0 };
+            setFineMode(true);
+          }, HOLD_MS)
+        : null;
+    const cancelHold = () => {
+      if (holdTimer !== null) realTime.clearTimeout(holdTimer);
+      holdTimer = null;
+    };
+    const onMove = (ev: PointerEvent) => {
+      const cur = engine.getState().replay;
+      if (!cur) return;
+      if (which) {
+        const t = timeAt(ev.clientX);
+        if (which === "in") engine.setTrim(t, cur.outPoint);
+        else engine.setTrim(cur.inPoint, t);
+        return;
+      }
+      if (holdTimer !== null && Math.abs(ev.clientX - start) > HOLD_SLOP) cancelHold();
+      const wantFine = held || ev.shiftKey;
+      if (wantFine !== fine) {
+        // Switch modes from where the pointer was, so nothing jumps.
+        fine = wantFine;
+        anchor = { x: lastX, t: cur.time };
+        setFineMode(fine);
+      }
+      lastX = ev.clientX;
+      engine.seek(
+        fine ? anchor.t + ((ev.clientX - anchor.x) * msPerPx) / FINE_FACTOR : timeAt(ev.clientX),
+      );
+    };
+    const onUp = () => {
+      cancelHold();
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onUp);
+      setScrubbing(false);
+      setFineMode(false);
+      lingerLabel();
+    };
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+  };
+
+  const inX = xOf(rs.inPoint);
+  const outX = xOf(rs.outPoint);
+  return (
+    <div
+      ref={ref}
+      className="track"
+      role="slider"
+      aria-label="Timeline"
+      aria-valuemin={0}
+      aria-valuemax={Math.round(rs.duration)}
+      aria-valuenow={Math.round(rs.time)}
+      aria-valuetext={`${Math.round(rs.time)}ms of ${Math.round(rs.duration)}ms`}
+      data-scrubbing={scrubbing ? "" : undefined}
+      data-fine={fineMode ? "" : undefined}
+      onPointerDown={onPointerDown}
+    >
+      <div className="lane" />
+      {rs.pins.map((p) => (
+        <span
+          key={p.id}
+          className="pin"
+          style={{ left: xOf(p.time) }}
+          title={`${JSON.stringify(p.comment)} @ ${Math.round(p.time)}ms`}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            engine.stopPlaying();
+            engine.seek(p.time);
+          }}
+        />
+      ))}
+      {rs.markers.map((m, i) => (
+        <span
+          key={i}
+          className="marker"
+          style={{ left: xOf(m) }}
+          data-out={m < rs.inPoint || m > rs.outPoint ? "" : undefined}
+        />
+      ))}
+      <span className="playhead" style={{ left: xOf(rs.time) }} />
+      <span className="ms" data-visible={labelVisible ? "" : undefined}>
+        {Math.round(rs.time)}ms{fineMode ? " · fine" : ""}
+      </span>
+      <span className="trim-dim" style={{ left: 0, width: inX }} />
+      <span className="trim-dim" style={{ left: outX, right: 0 }} />
+      <span
+        className="frame"
+        style={{
+          left: `calc(${inX} - ${TRACK_PAD}px)`,
+          right: `calc(100% - ${outX} - ${TRACK_PAD}px)`,
+        }}
+      >
+        <span className="handle" data-handle="in" />
+        <span className="handle" data-handle="out" />
+      </span>
+    </div>
+  );
+}
+
+// ---- icons (18px, 1.5 stroke, like Lapse's) ----
+
+const iconProps = {
+  viewBox: "0 0 18 18",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.6,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+} as const;
+
+/** A ring that opens into a circular arrow on hover. */
+function RecordIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true" className="record-icon">
+      <circle className="ring" cx="9" cy="9" r="6" pathLength={100} />
+      <path className="arrowhead" d="M3.6 3.9v2.6h2.6" />
+    </svg>
+  );
+}
+
+function PauseIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M6.5 4.5v9M11.5 4.5v9" />
+    </svg>
+  );
+}
+
+function PlayIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M5.5 3.8v10.4L14 9 5.5 3.8Z" />
+    </svg>
+  );
+}
+
+function SpeedIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <circle cx="9" cy="9" r="6.2" />
+      <path d="m9 9 1.9 1.9" />
+    </svg>
+  );
+}
+
+function InspectIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M3 6V4.5A1.5 1.5 0 0 1 4.5 3H6M10 3h1.5A1.5 1.5 0 0 1 13 4.5V6M3 10v1.5A1.5 1.5 0 0 0 4.5 13H6" />
+      <path d="m9 9 6.5 2.3-2.8 1.1-1.1 2.8L9 9Z" />
+    </svg>
+  );
+}
+
+function BackIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M6.5 4 3.5 7l3 3" />
+      <path d="M3.5 7h7a4 4 0 0 1 0 8H8" />
+    </svg>
+  );
+}
+
+function CommentIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true">
+      <path d="M4.5 3.5h9a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2H10.5L9 14.8 7.5 13H4.5a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2Z" />
+    </svg>
+  );
+}
+
+/** Four bars; the lit ones show the level (1 brief … 4 granular). */
+function DetailIcon({ level }: { level: DetailLevel }) {
+  const lit = DETAIL_LEVELS.indexOf(level) + 1;
+  return (
+    <svg viewBox="0 0 18 18" aria-hidden="true" className="detail-icon">
+      {[0, 1, 2, 3].map((i) => (
+        <rect
+          key={i}
+          x="3.5"
+          y={4 + i * 3}
+          width="11"
+          height="1.6"
+          rx="0.8"
+          className={i < lit ? "lit" : "unlit"}
+        />
+      ))}
+    </svg>
+  );
+}
+
+function MoreIcon() {
+  return (
+    <svg viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+      <circle cx="4" cy="9" r="1.4" />
+      <circle cx="9" cy="9" r="1.4" />
+      <circle cx="14" cy="9" r="1.4" />
+    </svg>
+  );
+}
+
+function CopyIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true" className="swap-in">
+      <rect x="3.5" y="7.5" width="7" height="7" rx="1.8" />
+      <path d="M7.5 5.5v-.2A1.8 1.8 0 0 1 9.3 3.5h3.4a1.8 1.8 0 0 1 1.8 1.8v3.4a1.8 1.8 0 0 1-1.8 1.8h-.2" />
+    </svg>
+  );
+}
+
+function CopiedIcon() {
+  return (
+    <svg {...iconProps} aria-hidden="true" className="swap-in copied">
+      <circle cx="9" cy="9" r="6.5" />
+      <path d="m6.3 9.2 1.9 1.9 3.6-4" />
+    </svg>
+  );
+}

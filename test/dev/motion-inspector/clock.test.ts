@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import { VirtualClock, type RealTime } from "@/dev/motion-inspector/clock";
+
+/** Manual real clock: time only moves when the test says so. */
+class FakeReal implements RealTime {
+  t = 1000;
+  private id = 0;
+  timers = new Map<number, { at: number; fn: () => void }>();
+  rafs = new Map<number, (ts: number) => void>();
+  now = () => this.t;
+  dateNow = () => 1_700_000_000_000 + this.t;
+  setTimeout = (fn: () => void, ms: number) => {
+    const id = ++this.id;
+    this.timers.set(id, { at: this.t + ms, fn });
+    return id;
+  };
+  clearTimeout = (id: number) => void this.timers.delete(id);
+  requestAnimationFrame = (fn: (ts: number) => void) => {
+    const id = ++this.id;
+    this.rafs.set(id, fn);
+    return id;
+  };
+  cancelAnimationFrame = (id: number) => void this.rafs.delete(id);
+
+  advance(ms: number) {
+    const end = this.t + ms;
+    for (;;) {
+      let next: [number, { at: number; fn: () => void }] | null = null;
+      for (const entry of this.timers)
+        if (entry[1].at <= end && (!next || entry[1].at < next[1].at)) next = entry;
+      if (!next) break;
+      this.timers.delete(next[0]);
+      this.t = next[1].at;
+      next[1].fn();
+    }
+    this.t = end;
+  }
+  frame() {
+    const rafs = this.rafs;
+    this.rafs = new Map();
+    for (const fn of rafs.values()) fn(this.t);
+  }
+}
+
+const setup = () => {
+  const real = new FakeReal();
+  return { real, clock: new VirtualClock(real) };
+};
+
+describe("VirtualClock", () => {
+  it("tracks real time at 1×", () => {
+    const { real, clock } = setup();
+    const start = clock.now();
+    real.advance(250);
+    expect(clock.now() - start).toBe(250);
+  });
+
+  it("fires timers in virtual time at 0.5×", () => {
+    const { real, clock } = setup();
+    clock.setSpeed(0.5);
+    let fired = 0;
+    clock.setTimeout(() => fired++, 100);
+    real.advance(199);
+    expect(fired).toBe(0);
+    real.advance(1);
+    expect(fired).toBe(1);
+  });
+
+  it("reschedules a pending timer when the speed changes", () => {
+    const { real, clock } = setup();
+    let firedAt = -1;
+    clock.setTimeout(() => (firedAt = real.t), 100);
+    real.advance(50); // 50 virtual ms left
+    clock.setSpeed(0.25); // → 200 real ms
+    real.advance(500);
+    expect(firedAt).toBe(1000 + 50 + 200);
+  });
+
+  it("holds timers while frozen and resumes with the remaining time", () => {
+    const { real, clock } = setup();
+    let firedAt = -1;
+    clock.setTimeout(() => (firedAt = real.t), 100);
+    real.advance(40);
+    clock.setFrozen(true);
+    const frozenAt = clock.now();
+    real.advance(5000);
+    expect(firedAt).toBe(-1);
+    expect(clock.now()).toBe(frozenAt);
+    clock.setFrozen(false);
+    real.advance(60);
+    expect(firedAt).toBe(1000 + 40 + 5000 + 60);
+  });
+
+  it("repeats intervals at the virtual period", () => {
+    const { real, clock } = setup();
+    clock.setSpeed(0.5);
+    const times: number[] = [];
+    const id = clock.setInterval(() => times.push(real.t), 10);
+    real.advance(65);
+    expect(times).toEqual([1020, 1040, 1060]);
+    expect(clock.clearTimer(id)).toBe(true);
+    real.advance(100);
+    expect(times.length).toBe(3);
+  });
+
+  it("passes timer arguments through", () => {
+    const { real, clock } = setup();
+    let got: unknown[] = [];
+    clock.setTimeout((...args: unknown[]) => (got = args), 5, ["a", 2]);
+    real.advance(5);
+    expect(got).toEqual(["a", 2]);
+  });
+
+  it("doesn't own IDs it didn't create", () => {
+    const { clock } = setup();
+    expect(clock.clearTimer(42)).toBe(false);
+    expect(clock.cancelAnimationFrame(42)).toBe(false);
+  });
+
+  it("keeps Date.now monotonic, and unique per call while frozen", () => {
+    const { real, clock } = setup();
+    const a = clock.dateNow();
+    clock.setFrozen(true);
+    const b = clock.dateNow();
+    const c = clock.dateNow();
+    expect(b).toBeGreaterThan(a - 1);
+    expect(c).toBe(b + 1);
+    clock.setFrozen(false);
+    const d = clock.dateNow(); // creep while frozen must not be undone
+    expect(d).toBeGreaterThanOrEqual(c);
+    real.advance(100);
+    expect(clock.dateNow()).toBeGreaterThan(d);
+  });
+
+  it("gives rAF callbacks virtual timestamps and holds them while frozen", () => {
+    const { real, clock } = setup();
+    clock.setSpeed(0.5);
+    const start = clock.now();
+    const seen: number[] = [];
+    clock.requestAnimationFrame((ts) => seen.push(ts));
+    real.advance(100);
+    real.frame();
+    expect(seen).toEqual([start + 50]);
+
+    clock.setFrozen(true);
+    clock.requestAnimationFrame((ts) => seen.push(ts));
+    real.advance(100);
+    real.frame();
+    expect(seen.length).toBe(1);
+    clock.setFrozen(false);
+    real.advance(16);
+    real.frame();
+    expect(seen.length).toBe(2);
+  });
+
+  it("cancels rAF callbacks", () => {
+    const { real, clock } = setup();
+    let ran = false;
+    const id = clock.requestAnimationFrame(() => (ran = true));
+    expect(clock.cancelAnimationFrame(id)).toBe(true);
+    real.frame();
+    expect(ran).toBe(false);
+  });
+
+  it("rejects non-positive speeds", () => {
+    const { clock } = setup();
+    expect(() => clock.setSpeed(0)).toThrow();
+  });
+});
