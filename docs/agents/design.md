@@ -2,36 +2,39 @@
 
 How sessions work on the site's look with Ronny. Ronny leads the look: start from his sketch or his marks, take one small step at a time, and show each step before the next.
 
-## Where we are (Nov 8, 2026)
+## Where we are (Nov 9, 2026)
 
 Every decision about the look was rolled back on Nov 8. The look is now designed **one component at a time**, never a whole screen ("Component-first design", #233). The components and their order are in `DESIGN.md` § Components. Each component is its own `wayfinder:prototype` ticket on map #205; the rolled-back work is in git history and on "Style exploration: the site's look" (#228).
 
+On Nov 9 Ronny moved the versions from Paper into the browser, made with Emil's `prototype` skill. Paper keeps the references he marks and a copy of each approved component.
+
 ## Designing a component
 
-One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. Component tickets carry `wayfinder:prototype`, but don't load `/prototype`: its UI branch builds several radically different variations, which Ronny ruled out. Follow these steps instead.
+One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. Component tickets carry `wayfinder:prototype`. Don't load Matt Pocock's `/prototype` for them; the versions come from **Emil's** `prototype` skill, which only Ronny can start (`/emil:prototype <component>`).
 
-1. **References first.** Gather 4–6 real examples of just this component (Mobbin, Scryfall, map apps, TCGplayer, Moxfield…) and place them in the row's sketch slot on `10 Components`. Ronny marks what he likes, with Paper comments or by drawing on them. If he brings his own sketch instead, start from that. Never make a v1 without one of the two.
-2. **Versions** follow the house rules below, one change at a time, each shown before the next.
-3. **Done** means all of these, checked before calling a version finished:
+1. **References first.** Gather 4–6 real examples of just this component (Mobbin, Scryfall, map apps, TCGplayer, Moxfield…) and place them in the row's references slot on `10 Components`. Ronny marks what he likes, with Paper comments or by drawing on them. If he brings his own sketch instead, start from that. No version is built before one of the two.
+2. **Versions, in the browser.** Ronny types `/emil:prototype <component>`. It builds 3 genuinely different versions (up to 5 if he asks), each exploring around what he marked, behind a picker on a dev-only page (`/prototypes/<component>` on `design`). Run `npx next dev -H 100.117.72.81` and send him http://100.117.72.81:3000/prototypes/<component>; stop the server when he's done. He keeps one (`keep <name>`) or asks for another round around one (`riff <name>`). After the keep, changes to it go one at a time, each shown before the next, on `/preview`.
+3. **Done** means all of these, checked on `/preview` before calling it finished:
    - 375px, dark ground, grays only;
-   - every state it has (normal, pressed, loading, empty, error, huge), tried with the `DESIGN.md` § Known hard content that fits it;
+   - every state it has (normal, pressed, loading, empty, error, huge), tried with the `DESIGN.md` § Known hard content that fits it, each its own frame;
+   - its motion, which follows Emil's craft rules;
    - the failure-checklist lines that apply, 44px tap targets and AA contrast included;
-   - Ronny says "approved" (the version is renamed `v<n> · approved`).
-4. **Code check.** The approved component is built on the `design` branch and added to the preview page, `/preview`, which shows each approved component in 375px frames, one per state: add an entry to `src/app/preview/approved.tsx`. Its motion is added there (Paper is static). Run `npx next dev -H 100.117.72.81` for Ronny to click around at http://100.117.72.81:3000/preview in his browser; stop it when done. Production builds answer 404 there. The component is fully done once he's happy with it there.
-5. **Write it down.** Add its entry to `DESIGN.md` § Components (job, parts, states, sizes and type, icons, where it is in Paper), and its values to the notes card.
-6. **Grow its screen** on `20 Screens` (below).
+   - Ronny says "approved".
+4. **The preview page.** `/preview` shows each approved component in 375px frames, one per state; add an entry to `src/app/preview/approved.tsx`. Production builds answer 404 there; give the picker page the same `notFound()` guard. The picker page is deleted once its component is approved.
+5. **Copy it into Paper.** Paper only loads images from public addresses, so a screenshot can't go in. Instead, write the approved component's rendered HTML into its row as `<Component> / Approved` (one 375px artboard per state, static), so `10 Components` shows every component at a glance.
+6. **Write it down.** Add its entry to `DESIGN.md` § Components (job, parts, states, sizes and type, icons, where it is in code and Paper), and its values to the notes card.
 
 - **Pieces** (price, freshness, distance, quantity, buttons) are settled inside their first component, then get their own row and are reused unchanged.
 - **Icons** are Ronny's, made in Quiver. Until one arrives, use a square slot of the icon's size labelled `Icon · Quiver · <name>`, and list every icon a component needs on its notes card.
 - **Card symbols** (mana and other symbols) are Scryfall's SVGs, unchanged and in their own colours even in grayscale.
-- **Fonts** are picked on the first component (the search bar): its first versions show 2–3 fonts on one layout. Load Emil's `typography` skill for this and for the scales. Once three components are approved, "Type, spacing and gray systems" (#229) turns the values they used into scales; later components follow them. Claude picks the grays.
-- **Screens grow.** A screen opens on `20 Screens` when its first component is approved. Components not designed yet are labelled gray boxes, roughly the size they'll need. Each approval replaces its box as a new screen version, the old one archived. A component Ronny names later gets a box the day he names it.
+- **Fonts** are picked on the first component (the search bar): once a version is kept, the picker shows it in 2–3 fonts. Load Emil's `typography` skill for this and for the scales. Once three components are approved, "Type, spacing and gray systems" (#229) turns the values they used into scales; later components follow them. Claude picks the grays.
+- **Screens.** Where whole screens are put together (Paper's `20 Screens`, or a page in the browser) is decided when the first screen opens, after the search area. Until then: a component not designed yet is a labelled gray box roughly the size it'll need, and a component Ronny names later gets a box the day he names it.
 
 ## Read first
 
 - `DESIGN.md`: Ronny's brief (users, tasks, principles, ethics, phone floor, failure checklist, known hard content), and the working rules for the look.
 - Issues:
-  - #233: component-first design (resolved Nov 8).
+  - #233: component-first design (resolved Nov 8; versions moved to the browser Nov 9).
   - #213: how we design the screens.
   - #226: Paper house rules.
   - #229: type, spacing and gray systems.
@@ -45,17 +48,17 @@ One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. 
 ## Paper
 
 - Paper runs on Ronny's Mac. The MCP reaches it through an SSH tunnel: "connection refused" means the tunnel is down, and a timeout means Paper isn't answering. Wait for Ronny to bring it back.
-- The file is "Local Cardboard – Site". Pages, top to bottom: `00 Read me`, `01 Moodboard`, a divider, `10 Components`, a divider, `98 Flow map (retired)`, `99 Archive`. `20 Screens` is added, under `10 Components`, when the first screen is put together. No tool deletes a page; that's Ronny's.
-- **House rules ("Paper workspace house rules", #226, revised Nov 8).** The page is the view Ronny works in, so its layout is part of the design:
+- The file is "Local Cardboard – Site". Pages, top to bottom: `00 Read me`, `01 Moodboard`, a divider, `10 Components`, a divider, `98 Flow map (retired)`, `99 Archive`. `20 Screens` is added under `10 Components` only if screens are put together in Paper. No tool deletes a page; that's Ronny's.
+- **House rules ("Paper workspace house rules", #226, revised Nov 8 and Nov 9).** The page is the view Ronny works in, so its layout is part of the design:
   - **Components page.** One section per screen, in the player's path (Search, Results, Card view, Shop page), each under a full-width `Section / <Screen>` heading. A component sits in the section of the screen where it first appears; its label says where else it's used.
     The example layout that showed how rows read was archived on Nov 9 (`2026-11-09 · Example / …` on `99 Archive`).
-  - **A row per component**, left to right: label card (name, one line on what it does, status: *Not started*, *In progress* or *Approved*), Ronny's sketch or marked-up reference, `v1`, `v2` …, the approved version named `v<n> · approved`, then a notes card naming its parts and the states it was tried with. A caption under every version says what changed and carries Ronny's note; the approved one starts with **APPROVED**. New versions go at the right end of their row. Rejected versions stay until the component is approved, then move to `99 Archive`.
-  - **Real phone size.** Every version is a 375px-wide dark artboard showing the component as it sits on the phone, margins included, so it drops into a screen unchanged.
+  - **A row per component**, left to right: label card (name, one line on what it does, status: *Not started*, *In progress* or *Approved*), the references Ronny marked (or his sketch), the approved component copied from code (one artboard per state), then a notes card naming its parts, the states it was tried with and where it lives in code. A caption under the references says what Ronny marked; the caption under the approved copy starts with **APPROVED** and the date. Versions aren't made in Paper (they're in the browser, § Designing a component).
+  - **Real phone size.** Every approved copy is a 375px-wide dark artboard showing the component as it sits on the phone, margins included.
   - **Labels never look like the site.** Headings, label cards, captions and notes sit outside the design artboards on light-gray cards, in IBM Plex Sans, which the designs never use. Grays only.
-  - **Screens page** works the same way: one row per screen in flow order, label card first, captions under versions. Screens are built from copies of approved components; Paper has no live components yet, so when an approved component changes, every screen using it is rebuilt as a new version and the old one archived.
-  - **Names.** `<Component> / Label`, `/ Sketch`, `/ v<n>`, `/ v<n> · approved`, `/ v<n> / Caption`, `/ Notes`; `Section / <Screen>`. Layers inside a version are named after the code's parts.
-  - **Columns.** Label 280px at x 0, versions 375px from x 360 with 80px gaps, notes 240px. Paper places new artboards anywhere, so move each with `update_styles` `left`/`top` straight after creating it.
-  - Work only on the page your task names. A component's references go in its row's sketch slot; `01 Moodboard` gets references only when Ronny asks.
+  - **Screens page:** whether screens are put together here or in the browser is decided when the first screen opens (§ Designing a component).
+  - **Names.** `<Component> / Label`, `/ References`, `/ References / Caption`, `/ Approved / <state>`, `/ Approved / Caption`, `/ Notes`; `Section / <Screen>`. Layers inside an approved copy are named after the code's parts.
+  - **Columns.** Label 280px at x 0, references and approved copies 375px from x 360 with 80px gaps, notes 240px. Paper places new artboards anywhere, so move each with `update_styles` `left`/`top` straight after creating it.
+  - Work only on the page your task names. A component's references go in its row's references slot; `01 Moodboard` gets references only when Ronny asks.
   - Never delete an artboard; archive it with the date in its name (`YYYY-MM-DD · <name>`).
   - **Locks.** A lock in Paper doesn't stop its MCP tools, so a hook on this branch, the lock guard (`.claude/hooks/paper-lock-guard.mjs`), refuses any Paper change to a locked layer, to anything inside one, or to anything holding one. Duplicating a locked layer is allowed: work on the copy. Before changing anything you didn't make in this task, still read its children first. The guard doesn't see Paper driven by curl, so use curl only to read.
   - Read `get_basic_info` first, pass `pageId` explicitly, and end with `finish_working_on_nodes`. Paper can't screenshot a whole page, so check each artboard and the positions `get_basic_info` reports.
