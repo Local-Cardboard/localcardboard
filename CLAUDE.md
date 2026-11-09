@@ -47,7 +47,8 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 
 - Plain SQL-shaped queries through Drizzle.
 - Keep Postgres closed to the internet; the app and imports connect locally.
-- Read library and framework docs through the Context7 tools, Scryfall's API docs included (`/websites/scryfall_api`); use web search only for what Context7 doesn't cover. Confirm Scryfall's rules, numbers and dates on scryfall.com itself with curl, sending our User-Agent and an Accept header: scryfall.com refuses WebFetch. Check what Scryfall's search answers with `npm run scryfall:search`, which keeps its rate limit across sessions; read its usage comment (`src/tools/scryfall-search.ts`) first. Building a search word: `docs/agents/search-words.md`.
+- Read library and framework docs through the Context7 tools; use web search only for what Context7 doesn't cover.
+- Scryfall: before reading its docs, checking a fact on scryfall.com or asking what its search answers, read `docs/agents/scryfall.md`. Building a search word: `docs/agents/search-words.md`.
 - Next.js: before writing Next.js code, read the relevant guide in `node_modules/next/dist/docs/`. It ships with the installed version, so it beats Context7 and memory; this Next.js has breaking changes from older versions.
 - When writing or changing UI, treat `DESIGN.md` as the spec.
 
