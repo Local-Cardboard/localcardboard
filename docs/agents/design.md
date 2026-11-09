@@ -8,7 +8,7 @@ Every decision about the look was rolled back on Nov 8. The look is now designed
 
 ## Designing a component
 
-One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead.
+One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. Component tickets carry `wayfinder:prototype`, but don't load `/prototype`: its UI branch builds several radically different variations, which Ronny ruled out. Follow these steps instead.
 
 1. **References first.** Gather 4–6 real examples of just this component (Mobbin, Scryfall, map apps, TCGplayer, Moxfield…) and place them in the row's sketch slot on `10 Components`. Ronny marks what he likes, with Paper comments or by drawing on them. If he brings his own sketch instead, start from that. Never make a v1 without one of the two.
 2. **Versions** follow the house rules below, one change at a time, each shown before the next.
