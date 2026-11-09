@@ -14,6 +14,16 @@ export const metadata: Metadata = {
 const motionInspectorEarly =
   process.env.NODE_ENV === "development" ? `(${earlyScript.toString()})()` : null;
 
+// Development only: the inspector's bar, on the pages whose clock
+// src/instrumentation-client.ts patched. require() inside the check keeps it and
+// Agentation out of production builds.
+const MotionInspectorBar =
+  process.env.NODE_ENV === "development"
+    ? /* eslint-disable-next-line @typescript-eslint/no-require-imports -- see above */
+      (require("@/dev/motion-inspector/boot") as typeof import("@/dev/motion-inspector/boot"))
+        .MotionInspectorBar
+    : null;
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
@@ -25,7 +35,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           />
         </head>
       )}
-      <body>{children}</body>
+      <body>
+        {children}
+        {MotionInspectorBar && <MotionInspectorBar />}
+      </body>
     </html>
   );
 }

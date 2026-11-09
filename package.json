@@ -26,7 +26,7 @@
     "dev-stock": "tsx src/db/search/dev-stock.ts",
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
-    "motion:check": "tsx src/tools/motion-inspector-check.ts"
+    "motion:check": "tsx src/tools/motion-inspector-check.mjs"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",
@@ -48,6 +48,7 @@
     "eslint-config-next": "16.4.3",
     "eslint-config-prettier": "10.1.8",
     "lint-staged": "17.6.0",
+    "motion": "14.10.1",
     "playwright-core": "1.65.0",
     "prettier": "3.9.10",
     "simple-git-hooks": "2.14.0",

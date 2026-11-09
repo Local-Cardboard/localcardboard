@@ -2,10 +2,10 @@
 // src/instrumentation-client.ts). Kept apart from boot.tsx so the check loads
 // nothing else.
 
-/** The design pages, or any page opened with `?motion`. */
+/** The design pages, the inspector's own test page, or any page opened with `?motion`. */
 export function wantsMotionInspector(location: Pick<Location, "pathname" | "search">): boolean {
   return (
-    /^\/(prototypes|preview)(\/|$)/.test(location.pathname) ||
+    /^\/(prototypes|preview|motion-test)(\/|$)/.test(location.pathname) ||
     new URLSearchParams(location.search).has("motion")
   );
 }

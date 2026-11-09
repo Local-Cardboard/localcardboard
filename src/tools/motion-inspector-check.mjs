@@ -1,0 +1,1819 @@
+// Browser checks for the motion inspector (src/dev/motion-inspector/README.md),
+// in headless Chromium against the inspector's test page, /motion-test. Run it
+// after any change to the inspector or its wiring (src/instrumentation-client.ts,
+// the root layout, wants.ts).
+//
+//   npm run motion:check
+//
+// It uses the dev server already on 127.0.0.1:3000, and starts one for the run
+// when there is none. MOTION_CHECK_URL points it at a dev server elsewhere.
+// CHROMIUM_PATH picks the browser; otherwise the newest Chromium under
+// ~/.cache/ms-playwright. It prints the checks that fail and a count, and exits 1
+// on any failure; MOTION_CHECK_VERBOSE=1 prints every check. It runs no part of
+// `npm test` or CI: it needs a dev server and a browser.
+//
+// Plain JavaScript, copied from ~/agentation-motion's scripts/smoke.mjs: its
+// page-side functions are too loosely typed for this repo's TypeScript settings.
+// Waits poll from Node, because a frozen page's own timers are frozen too.
+
+import { spawn } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { motionInspector } from "../dev/motion-inspector/playwright.ts";
+
+const BASE = process.env.MOTION_CHECK_URL ?? "http://127.0.0.1:3000";
+const TEST_PAGE = `${BASE}/motion-test`;
+// Agentation keeps a page's annotations under its path.
+const ANNOTATIONS_KEY = "feedback-annotations-/motion-test";
+const VERBOSE = !!process.env.MOTION_CHECK_VERBOSE;
+
+function findChromium() {
+  if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
+  const root = join(homedir(), ".cache", "ms-playwright");
+  const dirs = existsSync(root) ? readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)) : [];
+  dirs.sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
+  for (const d of dirs) {
+    for (const sub of [
+      "chrome-linux64",
+      "chrome-linux",
+      "chrome-mac/Chromium.app/Contents/MacOS",
+    ]) {
+      for (const bin of ["chrome", "Chromium"]) {
+        const p = join(root, d, sub, bin);
+        if (existsSync(p)) return p;
+      }
+    }
+  }
+  throw new Error(
+    "No Chromium found. Set CHROMIUM_PATH or run: npx playwright-core install chromium",
+  );
+}
+
+const results = [];
+function check(name, ok, detail = "") {
+  results.push({ name, ok });
+  if (!ok || VERBOSE)
+    console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? `  — ${detail}` : ""}`);
+}
+
+// The dev server: the one already running, or one of our own for this run.
+const serverUp = () =>
+  fetch(TEST_PAGE).then(
+    (r) => r.ok,
+    () => false,
+  );
+let ownServer = null;
+if (!(await serverUp())) {
+  if (process.env.MOTION_CHECK_URL) throw new Error(`No dev server answers at ${TEST_PAGE}.`);
+  // Its own process group, so stopping it takes Next's child processes too.
+  ownServer = spawn("npx", ["next", "dev", "-H", "127.0.0.1", "-p", "3000"], {
+    detached: true,
+    stdio: "ignore",
+  });
+  const giveUp = Date.now() + 90_000;
+  while (!(await serverUp())) {
+    if (Date.now() > giveUp) {
+      process.kill(-ownServer.pid);
+      throw new Error(
+        "The dev server didn't answer within 90s. Is port 3000 taken by something else?",
+      );
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+// Video takes: accept the "share this tab" prompt automatically.
+const browser = await chromium.launch({
+  executablePath: findChromium(),
+  args: [
+    "--auto-accept-this-tab-capture",
+    "--auto-select-tab-capture-source-by-title=Motion test page",
+  ],
+});
+const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+  origin: new URL(BASE).origin,
+});
+const page = await context.newPage();
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.on("console", (m) => {
+  if (m.type() === "error" && !/404|favicon/.test(m.text())) errors.push(m.text());
+  if (m.type() === "warning" && m.text().includes("[motion-inspector]")) errors.push(m.text());
+});
+
+const engine = (fn, arg) => page.evaluate(fn, arg);
+const state = () => engine(() => window.__motionInspector.getState());
+const wait = (ms) => page.waitForTimeout(ms);
+const setSpeed = (s) => engine((s) => window.__motionInspector.setSpeed(s), s);
+// waitForFunction polls with the page's rAF/setTimeout, which are frozen on the timeline: poll from here.
+const until = async (fn, timeout = 5000) => {
+  const end = Date.now() + timeout;
+  while (!(await page.evaluate(fn))) {
+    if (Date.now() > end) throw new Error(`timed out: ${fn}`);
+    await wait(50);
+  }
+};
+
+try {
+  // ---------------------------------------------------------------- wiring: which pages get the inspector
+  const hasEngine = () => page.evaluate(() => "__motionInspector" in window);
+  const hasBar = () =>
+    page.evaluate(() => document.querySelector("[data-motion-inspector]") !== null);
+  await page.goto(`${BASE}/`);
+  await page.waitForLoadState("load");
+  await wait(300);
+  check("the site's home page gets no inspector", !(await hasEngine()) && !(await hasBar()));
+  await page.goto(`${BASE}/?motion`);
+  await page.waitForSelector("[data-motion-inspector]", { state: "attached" });
+  check("?motion turns it on for any page", await hasEngine());
+  await page.goto(`${BASE}/preview`);
+  await page.waitForSelector("[data-motion-inspector]", { state: "attached" });
+  check("/preview gets the engine and the bar", await hasEngine());
+
+  await page.goto(TEST_PAGE);
+  await page.waitForSelector("[data-motion-inspector]", { state: "attached" });
+  await wait(1500); // let Agentation mount and the 1s patch check run
+
+  // ---------------------------------------------------------------- panel
+  const panel = page.locator("[data-motion-inspector] .panel");
+  const inPanel = (sel) => page.locator(`[data-motion-inspector] ${sel}`);
+  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await wait(400);
+  const box = await panel.boundingBox();
+  check(
+    "one bar, centered at the bottom",
+    box && Math.abs(box.x + box.width / 2 - 600) <= 2 && box.y > 800,
+    JSON.stringify(box),
+  );
+  const idleButtons = await page.evaluate(() =>
+    [
+      ...document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelectorAll(".content button"),
+    ].map((b) => b.getAttribute("aria-label")),
+  );
+  check(
+    "idle bar: record, freeze, speed, inspect | annotate, detail, copy, more",
+    JSON.stringify(idleButtons) ===
+      JSON.stringify([
+        "Record",
+        "Freeze",
+        "Speed 1×",
+        "Inspect",
+        "Annotate",
+        "Detail level: Moderate",
+        "Copy animation state",
+        "More",
+      ]),
+    JSON.stringify(idleButtons),
+  );
+  check(
+    "Agentation's own toolbar is hidden (our bar drives it)",
+    await page.evaluate(
+      () =>
+        getComputedStyle(
+          document
+            .querySelector("agentation-toolbar")
+            .shadowRoot.querySelector("[data-agentation-toolbar]"),
+        ).visibility === "hidden",
+    ),
+  );
+  await inPanel("button[aria-label='Record']").hover();
+  await wait(100);
+  check(
+    "hover shows an instant tooltip with the shortcut",
+    (await inPanel(".tip").textContent()) === "Record⇧R",
+  );
+  await page.mouse.move(600, 300);
+
+  // ---------------------------------------------------------------- shortcuts: speed and detail
+  await page.keyboard.press("Shift+KeyS");
+  await page.keyboard.press("Shift+KeyS");
+  check(
+    "⇧S cycles 1 → 0.5 → 0.25",
+    (await state()).speed === 0.25,
+    `speed ${(await state()).speed}`,
+  );
+  const detail0 = (await state()).detail;
+  await page.keyboard.press("Shift+KeyD");
+  check(
+    "⇧D cycles detail level",
+    (await state()).detail !== detail0,
+    `${detail0} → ${(await state()).detail}`,
+  );
+  await engine(() => window.__motionInspector.setDetail("moderate"));
+  await setSpeed(1);
+
+  // ---------------------------------------------------------------- speed: CSS transitions before their first frame
+  await page.click(".account-trigger");
+  await wait(700);
+  await setSpeed(0.25);
+  const menuRates = await engine(async () => {
+    document.querySelector(".account-trigger").click(); // close
+    await Promise.resolve();
+    await new Promise((r) => queueMicrotask(r)); // MutationObserver flush has run
+    return document
+      .querySelector(".menu")
+      .getAnimations()
+      .map((a) => a.playbackRate);
+  });
+  check(
+    "0.25×: menu close transitions get rate 0.25 before their first frame",
+    menuRates.length === 2 && menuRates.every((r) => r === 0.25),
+    JSON.stringify(menuRates),
+  );
+  await wait(2200);
+
+  // ---------------------------------------------------------------- speed: Web Animations
+  await page.click("text=Show toast");
+  await page.waitForSelector("[data-toast]");
+  await wait(50);
+  const toastRates = await engine(() =>
+    document
+      .querySelector("[data-toast]")
+      .getAnimations()
+      .map((a) => a.playbackRate),
+  );
+  check(
+    "0.25×: element.animate() toast gets rate 0.25",
+    toastRates.length > 0 && toastRates.every((r) => r === 0.25),
+    JSON.stringify(toastRates),
+  );
+
+  // ---------------------------------------------------------------- speed: rAF + performance.now
+  const rafX = () =>
+    engine(
+      () => new DOMMatrix(getComputedStyle(document.querySelector("[data-raf-box]")).transform).m41,
+    );
+  await setSpeed(1);
+  await page.click("text=Run rAF box");
+  await wait(400);
+  const raf1 = await rafX();
+  await wait(900);
+  await page.click("text=Run rAF box"); // runs back to 0
+  await wait(1300);
+  await setSpeed(0.25);
+  await page.click("text=Run rAF box");
+  await wait(400);
+  const raf025 = await rafX();
+  check(
+    "0.25×: rAF box moves slower (virtual clock)",
+    raf025 > 10 && raf025 < raf1 * 0.6,
+    `x after 400ms: 1× ${raf1.toFixed(0)}px, 0.25× ${raf025.toFixed(0)}px`,
+  );
+  await setSpeed(1);
+  await wait(1200);
+
+  // ---------------------------------------------------------------- speed: Framer Motion spring
+  const springX = () =>
+    engine(
+      () =>
+        new DOMMatrix(getComputedStyle(document.querySelector("[data-spring-box]")).transform).m41,
+    );
+  // Sample early: this spring overshoots, so later samples can coincide.
+  await page.click("text=Toggle spring");
+  await wait(60);
+  const spring1 = await springX();
+  await wait(1500);
+  await page.click("text=Toggle spring"); // back to 0
+  await wait(1500);
+  await setSpeed(0.25);
+  await page.click("text=Toggle spring");
+  await wait(60);
+  const spring025 = await springX();
+  check(
+    "0.25×: Framer Motion spring moves slower",
+    spring1 > 5 && spring025 < spring1 * 0.5,
+    `x after 60ms: 1× ${spring1.toFixed(0)}px, 0.25× ${spring025.toFixed(0)}px`,
+  );
+  await setSpeed(1);
+  await wait(1500);
+  await page.click("text=Toggle spring");
+  await wait(1500);
+
+  // ---------------------------------------------------------------- speed: setTimeout waits for the slowed exit
+  await setSpeed(0.25);
+  await page.click("[data-notice] >> text=Dismiss");
+  await wait(600); // 150ms of virtual time; the 300ms timer must not have fired
+  const noticeMid = await engine(() => {
+    const n = document.querySelector("[data-notice]");
+    return n ? Number(getComputedStyle(n).opacity) : null;
+  });
+  check(
+    "0.25×: notice still mid-exit at 600ms real (timer slowed too)",
+    noticeMid !== null && noticeMid > 0.05,
+    `opacity ${noticeMid}`,
+  );
+  await wait(900);
+  check(
+    "0.25×: notice removed after ~1200ms real",
+    (await engine(() => !document.querySelector("[data-notice]"))) === true,
+  );
+  await setSpeed(1);
+  await page.click("text=Show notice again");
+
+  // ---------------------------------------------------------------- freeze (Alt+P)
+  await page.click(".account-trigger");
+  await wait(700);
+  await page.click(".account-trigger");
+  await wait(150);
+  await page.keyboard.press("Alt+KeyP");
+  check("Alt+P freezes", (await state()).frozen === true);
+  await wait(50);
+  check(
+    "frozen: a shield keeps hover and clicks off the page (⇧I lifts it)",
+    await page.evaluate(
+      () => !!document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".shield"),
+    ),
+  );
+  check(
+    "frozen: our bar stays above the shield",
+    await page.evaluate(() => {
+      const host = document.querySelector("[data-motion-inspector]");
+      const b = host.shadowRoot.querySelector("[aria-label='Annotate']").getBoundingClientRect();
+      return (
+        host.shadowRoot
+          .elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
+          ?.closest("button")
+          ?.getAttribute("aria-label") === "Annotate"
+      );
+    }),
+  );
+  await page.keyboard.press("Shift+KeyI");
+  const mb = await engine(() => {
+    const r = document.querySelector(".menu").getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.move(mb.x, mb.y);
+  await wait(400);
+  const hoverCard = await page.evaluate(
+    () =>
+      document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".inspect-card")
+        ?.textContent ?? "",
+  );
+  check(
+    "⇧I inspect: hovering the frozen menu shows its outline and live opacity",
+    hoverCard.includes("Account menu") &&
+      /opacity/.test(hoverCard) &&
+      (await page.evaluate(
+        () =>
+          !!document
+            .querySelector("[data-motion-inspector]")
+            .shadowRoot.querySelector(".inspect-box"),
+      )),
+    hoverCard.slice(0, 120),
+  );
+  await page.keyboard.press("Shift+KeyI");
+  await page.mouse.move(5, 5);
+  const f1 = await engine(() => ({
+    opacity: Number(getComputedStyle(document.querySelector(".menu")).opacity),
+    times: document
+      .querySelector(".menu")
+      .getAnimations()
+      .map((a) => a.currentTime),
+  }));
+  await wait(500);
+  const f2 = await engine(() => ({
+    opacity: Number(getComputedStyle(document.querySelector(".menu")).opacity),
+    times: document
+      .querySelector(".menu")
+      .getAnimations()
+      .map((a) => a.currentTime),
+  }));
+  check(
+    "freeze keeps the menu mid-fade (transitions paused, not cancelled)",
+    f1.times.length === 2 &&
+      f2.opacity > 0 &&
+      f2.opacity < 1 &&
+      JSON.stringify(f1.times) === JSON.stringify(f2.times),
+    `opacity ${f2.opacity.toFixed(3)}, currentTime ${f2.times.map((t) => Math.round(t)).join("/")}`,
+  );
+  const held = await engine(async () => {
+    let fired = false;
+    setTimeout(() => (fired = true), 30);
+    await new Promise((r) => window.__motionInspectorReal.setTimeout(r, 200));
+    const a = [Date.now(), Date.now(), Date.now()];
+    return { fired, unique: a[0] < a[1] && a[1] < a[2] };
+  });
+  check("frozen: setTimeout is held", held.fired === false);
+  check("frozen: Date.now() still unique per call (Agentation IDs)", held.unique);
+  await page.keyboard.press("Alt+KeyP");
+  await wait(800);
+  check(
+    "unfreeze: the fade finishes",
+    (await engine(() => Number(getComputedStyle(document.querySelector(".menu")).opacity))) === 0,
+  );
+
+  // ---------------------------------------------------------------- Agentation: pause button and P go to our freeze
+  await page.keyboard.press("Control+Shift+KeyF");
+  await wait(400);
+  check(
+    "Agentation toolbar opens",
+    await engine(
+      () =>
+        document
+          .querySelector("agentation-toolbar")
+          .shadowRoot.querySelector('[aria-keyshortcuts*="Shift+F"]')
+          .getAttribute("aria-expanded") === "true",
+    ),
+  );
+  await engine(() =>
+    document
+      .querySelector("agentation-toolbar")
+      .shadowRoot.querySelector('button[aria-label="Pause animations"]')
+      .click(),
+  ); // hidden, but still wired
+  const pauseBtn = await engine(() => ({
+    frozen: window.__motionInspector.getState().frozen,
+    agentationStyle: !!document.getElementById("feedback-freeze-styles"),
+  }));
+  check(
+    "Agentation's pause button → our freeze, its own pause not run",
+    pauseBtn.frozen && !pauseBtn.agentationStyle,
+    JSON.stringify(pauseBtn),
+  );
+  await engine(() =>
+    document
+      .querySelector("agentation-toolbar")
+      .shadowRoot.querySelector('button[aria-label="Pause animations"]')
+      .click(),
+  ); // hidden, but still wired
+  check("…and clicking it again unfreezes", (await state()).frozen === false);
+  await page.keyboard.press("KeyP");
+  const pKey = await engine(() => ({
+    frozen: window.__motionInspector.getState().frozen,
+    agentationStyle: !!document.getElementById("feedback-freeze-styles"),
+  }));
+  check(
+    "Agentation's P key → our freeze",
+    pKey.frozen && !pKey.agentationStyle,
+    JSON.stringify(pKey),
+  );
+  await page.keyboard.press("KeyP");
+
+  // ---------------------------------------------------------------- annotation 1: hover card, nothing running
+  const card = page.locator(".card").nth(1);
+  await card.hover();
+  await wait(1300); // past the 1s window in which a finished transition still shows "@ done"
+  await card.click();
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(300); // Agentation focuses the note box after it opens
+  const before = await state();
+  await page.keyboard.type("Slow Down, Copy Later");
+  check(
+    "typing capitals in Agentation's note box doesn't trigger ⇧S/⇧D/⇧C",
+    JSON.stringify(await state()) === JSON.stringify(before),
+  );
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("lift it a bit more");
+  await page.keyboard.press("Enter");
+  await wait(400);
+
+  // ---------------------------------------------------------------- annotation 2: closing menu, frozen, at 0.25×
+  await page.keyboard.press("Control+Shift+KeyF"); // close toolbar so clicks reach the app
+  await wait(300);
+  await setSpeed(0.25);
+  await page.click(".account-trigger");
+  await wait(2500);
+  await page.click(".account-trigger");
+  await wait(1200); // ~300ms of virtual time
+  await page.keyboard.press("Alt+KeyP");
+  await page.keyboard.press("Control+Shift+KeyF");
+  await wait(300);
+  const menuBox = await page.locator(".menu").boundingBox();
+  await page.mouse.click(menuBox.x + menuBox.width / 2, menuBox.y + 20);
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(300); // Agentation focuses the note box after it opens
+  await page.keyboard.type("feels heavy on the way out");
+  await page.keyboard.press("Enter");
+  await wait(400);
+
+  const captures = await engine(() => window.__motionInspector.captures.all());
+  check(
+    "two annotations captured at the click",
+    captures.length === 2 && captures.every((c) => c.capturedAt === "click"),
+    captures.map((c) => `${c.capturedAt}:${c.comment}`).join(", "),
+  );
+
+  // ---------------------------------------------------------------- ⇧C with Agentation open: combined output
+  await page.keyboard.press("Shift+KeyC");
+  await wait(500);
+  const combined = await engine(() => window.__motionInspector.lastCopy);
+  const text = combined?.text ?? "";
+  check("⇧C copies Agentation's markdown first", text.startsWith("## Page Feedback"));
+  check("…then ours appended", text.includes("\n# Animation State"));
+  check(
+    "…numbered to match Agentation's items",
+    /### 1\. "lift it a bit more"/.test(text) && /### 2\. "feels heavy on the way out"/.test(text),
+  );
+  check(
+    "hover card (nothing running) lists its transition settings",
+    /- Transitions: transform 150ms ease-out, box-shadow 150ms ease-out/.test(text),
+  );
+  check(
+    "closing menu caught under the click point, mid-fade",
+    /opacity \(500ms cubic-bezier\(0\.7, 0, 0\.84, 0\) @ \d+%\) \(under click point: \[data-account-menu\]/.test(
+      text,
+    ),
+  );
+  check(
+    "annotation marked frozen at 0.25×",
+    /"feels heavy on the way out" — at \d+ms \(frozen at 0\.25×\)/.test(text),
+  );
+  check("clipboard write succeeded", combined?.ok === true);
+  const clip = await engine(() => navigator.clipboard.readText().catch(() => null));
+  check("clipboard holds the combined text", clip === text);
+
+  // ---------------------------------------------------------------- Agentation UI animations left alone
+  const agentationRates = await engine(() => {
+    const root = document.querySelector("agentation-toolbar").shadowRoot;
+    return root.getAnimations().map((a) => a.playbackRate);
+  });
+  check(
+    "Agentation's own animations keep rate 1 at 0.25×",
+    agentationRates.every((r) => r === 1),
+    `${agentationRates.length} animations: ${JSON.stringify(agentationRates)}`,
+  );
+
+  // ---------------------------------------------------------------- all four levels
+  const levels = await engine(async (key) => {
+    const ann = JSON.parse(localStorage.getItem(key) ?? "[]").map((a) => ({
+      id: a.id,
+      comment: a.comment,
+    }));
+    const out = {};
+    for (const d of ["brief", "moderate", "detailed", "granular"])
+      out[d] = await window.__motionInspector.buildExport(ann, d);
+    return out;
+  }, ANNOTATIONS_KEY);
+  check(
+    "brief: one-line annotations + withheld note",
+    /^- 1\. "lift it a bit more"/m.test(levels.brief) &&
+      levels.brief.includes("> Withheld at brief detail"),
+  );
+  check(
+    "moderate: annotation entries with value lines",
+    /- opacity: [\d.]+ \[1 → 0\]/.test(levels.moderate),
+  );
+  check(
+    "detailed: timing details",
+    levels.detailed.includes("currentTime") && !levels.moderate.includes("currentTime"),
+  );
+  check(
+    "granular: keyframes",
+    levels.granular.includes("keyframes:") && !levels.detailed.includes("keyframes:"),
+  );
+  const sizes = Object.fromEntries(
+    Object.entries(levels).map(([k, v]) => [k, Math.ceil(v.length / 4)]),
+  );
+  check(
+    "levels grow brief < moderate < detailed < granular",
+    sizes.brief < sizes.moderate &&
+      sizes.moderate < sizes.detailed &&
+      sizes.detailed < sizes.granular,
+    JSON.stringify(sizes),
+  );
+
+  // ---------------------------------------------------------------- ⇧C with Agentation closed: ours alone
+  await page.keyboard.press("Control+Shift+KeyF");
+  await wait(300);
+  await page.keyboard.press("Shift+KeyC");
+  await wait(400);
+  const alone = (await engine(() => window.__motionInspector.lastCopy))?.text ?? "";
+  check(
+    "⇧C with Agentation closed copies ours alone",
+    alone.startsWith("# Animation State") && !alone.includes("## Page Feedback"),
+  );
+  await page.keyboard.press("Alt+KeyP");
+  await setSpeed(1);
+
+  // ---------------------------------------------------------------- panel drag snaps to a slot
+  const grip = inPanel('button[aria-label="Freeze"]');
+  const g = await grip.boundingBox();
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(1100, 60, { steps: 8 });
+  await page.mouse.up();
+  await wait(400);
+  const after = await panel.boundingBox();
+  const slot = await engine(() => localStorage.getItem("motion-inspector:panel-slot"));
+  check(
+    "panel drag (from a button) snaps to top-center and remembers it",
+    slot === "top-center" && Math.abs(after.x + after.width / 2 - 600) <= 2 && after.y < 40,
+    `${slot} ${JSON.stringify(after)}`,
+  );
+  check("…and the drag didn't click the button", (await state()).frozen === false);
+
+  // ================================================================ step 2: record and scrub
+  await engine(() => localStorage.setItem("motion-inspector:panel-slot", "bottom-left"));
+  await page.reload();
+  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await wait(1500);
+  await page.locator("[data-feedback]").scrollIntoViewIfNeeded();
+
+  await page.keyboard.press("Shift+KeyR");
+  await wait(100);
+  check(
+    "⇧R starts recording; the bar becomes the stop button",
+    (await state()).mode === "recording" && (await inPanel(".stop").count()) === 1,
+  );
+  await page.click(".feedback-trigger");
+  await wait(500);
+  await page.keyboard.type("Hi!");
+  await wait(200);
+  await page.click(".feedback-send");
+  await page.waitForSelector(".feedback-sent");
+  await page.waitForSelector(".feedback-trigger");
+  await wait(600);
+  await page.keyboard.press("Shift+KeyR");
+  await wait(100);
+  let st = await state();
+  const D = st.replay?.duration ?? 0;
+  check(
+    "⇧R again stops; the timeline opens at 0",
+    st.mode === "replay" && st.replay.time === 0 && D > 2500,
+    `duration ${Math.round(D)}ms`,
+  );
+  check(
+    "markers where animations start",
+    st.replay.markers.length >= 3,
+    st.replay.markers.map(Math.round).join(", "),
+  );
+  const replayButtons = await page.evaluate(() =>
+    [
+      ...document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelectorAll(".content button"),
+    ].map((b) => b.getAttribute("aria-label")),
+  );
+  check(
+    "timeline bar: back, play, track, inspect, annotate, detail, copy, more",
+    JSON.stringify(replayButtons) ===
+      JSON.stringify([
+        "Discard take",
+        "Play",
+        "Inspect",
+        "Annotate",
+        "Detail level: Moderate",
+        "Copy animation state",
+        "More",
+      ]) && (await inPanel(".track").count()) === 1,
+    JSON.stringify(replayButtons),
+  );
+  check(
+    "scrubbing: the page is shielded",
+    await page.evaluate(
+      () => !!document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".shield"),
+    ),
+  );
+
+  // Walk the take and read the real DOM at each moment.
+  const probe = () =>
+    engine(() => {
+      const fb = document.querySelector("[data-feedback]");
+      const input = document.querySelector(".feedback-input");
+      const blurs = [...fb.children].map((c) =>
+        parseFloat((getComputedStyle(c).filter.match(/blur\(([\d.]+)px\)/) || [0, 0])[1]),
+      );
+      return {
+        trigger: !!document.querySelector(".feedback-trigger"),
+        input: input ? input.value : null,
+        spinner: !!document.querySelector(".spinner"),
+        sent: !!document.querySelector(".feedback-sent"),
+        midBlur: blurs.some((b) => b > 0.3 && b < 3.7),
+      };
+    });
+  const seen = [];
+  let midBlur = false;
+  for (let t = 0; t <= D; t += 40) {
+    await engine((t) => window.__motionInspector.seek(t), t);
+    const p = await probe();
+    midBlur ||= p.midBlur;
+    const key = p.sent
+      ? "sent"
+      : p.spinner
+        ? "sending"
+        : p.input === "Hi!"
+          ? "typed"
+          : p.input === ""
+            ? "open"
+            : p.trigger
+              ? "closed"
+              : "?";
+    if (seen[seen.length - 1] !== key) seen.push(key);
+  }
+  check(
+    "scrubbing rebuilds the real DOM: closed → open → typed → sending → sent → closed",
+    ["closed", "open", "typed", "sending", "sent", "closed"].every(
+      (k, i, arr) => seen.indexOf(k, i ? seen.indexOf(arr[i - 1]) : 0) >= 0,
+    ) &&
+      seen[0] === "closed" &&
+      seen[seen.length - 1] === "closed",
+    seen.join(" → "),
+  );
+  check("…including mid-crossfade blur frames", midBlur);
+
+  // Drag the track.
+  const trackBox = await inPanel(".track").boundingBox();
+  await page.mouse.move(
+    trackBox.x + 10 + (trackBox.width - 20) * 0.3,
+    trackBox.y + trackBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    trackBox.x + 10 + (trackBox.width - 20) * 0.5,
+    trackBox.y + trackBox.height / 2,
+    { steps: 5 },
+  );
+  await wait(50);
+  const dragged = (await state()).replay.time;
+  check(
+    "dragging the track scrubs",
+    Math.abs(dragged - D * 0.5) < D * 0.03,
+    `${Math.round(dragged)}ms of ${Math.round(D)}ms`,
+  );
+  check(
+    "…with the ms readout showing",
+    (await inPanel(".ms[data-visible]").count()) === 1 &&
+      (await inPanel(".ms").textContent()) === `${Math.round(dragged)}ms`,
+  );
+  await page.mouse.up();
+  await page.keyboard.press("ArrowRight");
+  const stepped = (await state()).replay.time;
+  check(
+    "→ steps one recorded frame",
+    stepped > dragged && stepped - dragged < 40,
+    `+${(stepped - dragged).toFixed(1)}ms`,
+  );
+  await page.keyboard.press("ArrowLeft");
+  check("← steps back", (await state()).replay.time < stepped);
+  await engine((t) => window.__motionInspector.seek(t), D * 0.9);
+  const hb = await inPanel("[data-handle='out']").boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + hb.width / 2 - (trackBox.width - 20) * 0.25, hb.y + hb.height / 2, {
+    steps: 4,
+  });
+  await page.mouse.up();
+  const trimmed = (await state()).replay;
+  check(
+    "the right handle trims the end; the playhead stays inside",
+    trimmed.outPoint > D * 0.65 &&
+      trimmed.outPoint < D * 0.85 &&
+      Math.abs(trimmed.time - trimmed.outPoint) < 1,
+    `out ${Math.round(trimmed.outPoint)}ms, playhead ${Math.round(trimmed.time)}ms`,
+  );
+  await engine(() =>
+    window.__motionInspector.setTrim(0, window.__motionInspector.getState().replay.duration),
+  );
+
+  // Export at a recorded moment: the sending frame.
+  let sendingAt = null;
+  for (let t = 0; t <= D && sendingAt === null; t += 40) {
+    await engine((t) => window.__motionInspector.seek(t), t);
+    if ((await probe()).spinner) sendingAt = t + 120;
+  }
+  await engine((t) => window.__motionInspector.seek(t), sendingAt);
+  await engine(() => window.__motionInspector.setFilter("all"));
+  const recExport = await engine(() => window.__motionInspector.buildExport([], "granular"));
+  await engine(() => window.__motionInspector.setFilter("involved"));
+  check(
+    'export header: "at Xms into Yms recording"',
+    recExport.startsWith(
+      `# Animation State at ${Math.round(sendingAt)}ms into ${Math.round(D)}ms recording`,
+    ),
+    recExport.split("\n")[0],
+  );
+  check(
+    "…lists the spinner (an @keyframes loop, filter 'all animations') at that moment",
+    /spin/.test(recExport),
+    "",
+  );
+
+  // Annotate a recorded moment through Agentation.
+  await page.keyboard.press("Shift+KeyA");
+  await wait(400);
+  check(
+    "⇧A opens Agentation; the shield steps aside",
+    (await page.evaluate(
+      () => !document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".shield"),
+    )) === true,
+  );
+  await page.locator(".feedback-input").click();
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(300);
+  await page.keyboard.type("spinner should be smaller");
+  await page.keyboard.press("Enter");
+  await wait(400);
+  await page.keyboard.press("Shift+KeyC");
+  await wait(500);
+  const recCopy = (await engine(() => window.__motionInspector.lastCopy))?.text ?? "";
+  check(
+    'annotation pinned to the moment, Lapse-style: "— at Xms"',
+    new RegExp(`### 3\\. "spinner should be smaller" — at ${Math.round(sendingAt)}ms\\n`).test(
+      recCopy,
+    ),
+  );
+  check(
+    "…and the copy is a recording export",
+    recCopy.includes(
+      `# Animation State at ${Math.round(sendingAt)}ms into ${Math.round(D)}ms recording`,
+    ),
+  );
+  await page.keyboard.press("Shift+KeyA");
+  await wait(300);
+
+  // ⇧I lifts the shield; play runs the take.
+  await page.keyboard.press("Shift+KeyI");
+  await wait(50);
+  check(
+    "⇧I: inspect on, no shield",
+    (await state()).inspect === true &&
+      (await page.evaluate(
+        () =>
+          !document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".shield"),
+      )),
+  );
+  await page.keyboard.press("Shift+KeyI");
+  await engine(() => window.__motionInspector.seek(0));
+  await inPanel("button[aria-label='Play']").click();
+  await wait(500);
+  const playing = (await state()).replay;
+  check(
+    "play runs the take in real time",
+    playing.playing && playing.time > 300 && playing.time < 800,
+    `${Math.round(playing.time)}ms after 500ms`,
+  );
+  await page.keyboard.press("Alt+KeyP");
+  check(
+    "Alt+P pauses playback on the timeline",
+    (await state()).replay.playing === false && (await state()).mode === "replay",
+  );
+
+  // Discard: back to the app's own end state, live.
+  await inPanel("button[aria-label='Discard take']").click();
+  await wait(100);
+  const back = await engine(() => ({
+    mode: window.__motionInspector.getState().mode,
+    frozen: window.__motionInspector.getState().frozen,
+    ghosts: document.getAnimations().filter((a) => a.id === "motion-inspector-ghost").length,
+    sheet: !!document.querySelector("[data-motion-inspector-replay]"),
+    trigger: !!document.querySelector(".feedback-trigger"),
+    form: !!document.querySelector(".feedback-form"),
+    menuAnims: document.querySelector(".menu").getAnimations().length,
+  }));
+  check(
+    "discard: live again, end state restored, nothing left behind",
+    back.mode === "idle" &&
+      !back.frozen &&
+      back.ghosts === 0 &&
+      !back.sheet &&
+      back.trigger &&
+      !back.form &&
+      back.menuAnims === 0,
+    JSON.stringify(back),
+  );
+  await page.click(".feedback-trigger");
+  await page.waitForSelector(".feedback-input");
+  check(
+    "the app still works after scrubbing (React's DOM intact)",
+    (await engine(() => document.querySelector("[data-feedback]").dataset.stage)) === "open",
+  );
+  await page.click(".feedback-cancel");
+  await wait(500);
+
+  // Recording time is animation time: a take at 0.25× counts virtual ms.
+  await setSpeed(0.25);
+  await page.keyboard.press("Shift+KeyR");
+  await wait(1200);
+  await page.keyboard.press("Shift+KeyR");
+  const slowD = (await state()).replay?.duration ?? 0;
+  check(
+    "a 1.2s take at 0.25× lasts ~300ms of animation time",
+    slowD > 250 && slowD < 360,
+    `${Math.round(slowD)}ms`,
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await setSpeed(1);
+
+  // ================================================================ step 3 and fixes
+  const shadowHas = (sel) =>
+    page.evaluate(
+      (sel) => !!document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel),
+      sel,
+    );
+  const shadowText = (sel) =>
+    page.evaluate(
+      (sel) =>
+        document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel)
+          ?.textContent ?? null,
+      sel,
+    );
+
+  // Frozen: → steps the page one frame; inspect shows the element under the pointer.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.click(".account-trigger");
+  await wait(700);
+  await page.click(".account-trigger");
+  await wait(120);
+  await page.keyboard.press("Alt+KeyP");
+  const op0 = await engine(() => Number(getComputedStyle(document.querySelector(".menu")).opacity));
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+  const op1 = await engine(() => Number(getComputedStyle(document.querySelector(".menu")).opacity));
+  check(
+    "frozen: → steps the page one frame at a time",
+    op1 < op0 && (await state()).frozen,
+    `opacity ${op0.toFixed(4)} → ${op1.toFixed(4)} after 6 frames`,
+  );
+  const liveExport = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  check(
+    "triggers: click → data-state change → transitions, evidence-graded",
+    /## Triggers \(evidence-graded, not causation claims\)\n\n- click on "Account" @ -?\d+ms\n  - data-state changed on Account menu \(open → closed\) \(\+\d+ms, handler\) → "opacity", "transform" started/.test(
+      liveExport,
+    ),
+    liveExport.split("## Triggers")[1]?.split("\n\n")[1],
+  );
+  await page.keyboard.press("Shift+KeyI");
+  const mBox = await page.locator(".menu").boundingBox();
+  await page.mouse.move(mBox.x + 20, mBox.y + 20);
+  await wait(400);
+  const inspectCard = (await shadowText(".inspect-card")) ?? "";
+  check(
+    "inspect: card for the closing menu under the pointer (pointer-events: none)",
+    inspectCard.startsWith("[data-account-menu] Account menu div.menu") &&
+      /opacity @ \d+%/.test(inspectCard),
+    inspectCard.slice(0, 120),
+  );
+  check("inspect: no shield, the frozen page gets hover and clicks", !(await shadowHas(".shield")));
+  await page.keyboard.press("Shift+KeyI");
+  await page.keyboard.press("Alt+KeyP");
+  await wait(800);
+
+  // ⇧F: ambient filter.
+  await page.keyboard.press("Shift+KeyF");
+  await page.keyboard.press("Shift+KeyF");
+  await wait(50);
+  check(
+    "⇧F cycles the ambient filter and says so",
+    (await state()).filter === "all" &&
+      (await shadowText(".tip")) === "Ambient filter: all animations⇧F",
+  );
+  const allExport = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  check(
+    "'all animations' lists the ambient pulse",
+    /## Ambient animations \(filter: all animations\)\n\n- span\.sync-dot/.test(allExport),
+  );
+  await page.keyboard.press("Shift+KeyF");
+  check(
+    "…and back to involved (summarized, Lapse wording)",
+    (await state()).filter === "involved" &&
+      /filter 'active' or 'all animations' lists them\./.test(
+        await engine(() => window.__motionInspector.buildExport([], "moderate")),
+      ),
+  );
+
+  // Hold S + click: scope the next take.
+  await page.locator("[data-feedback]").scrollIntoViewIfNeeded();
+  const demo = await page.locator(".feedback-demo").boundingBox();
+  await page.keyboard.down("s");
+  await page.mouse.move(demo.x + 10, demo.y + 10);
+  await wait(100);
+  check("hold S: the element under the pointer is outlined", await shadowHas(".scope-box.picking"));
+  await page.mouse.click(demo.x + 10, demo.y + 10);
+  await page.keyboard.up("s");
+  await wait(50);
+  check(
+    "S + click scopes an element (the click doesn't reach the app)",
+    (await state()).scopeCount === 1 &&
+      (await shadowHas(".scope-box")) &&
+      (await shadowText(".badge")) === "1",
+  );
+  await page.keyboard.press("Shift+KeyR");
+  await wait(100);
+  check(
+    "scoped take: animations outside the scope hold still",
+    (await engine(() =>
+      document
+        .querySelector(".sync-dot")
+        .getAnimations()
+        .every((a) => a.playState === "paused"),
+    )) === true,
+  );
+  await page.click(".feedback-trigger");
+  await wait(500);
+  await page.keyboard.type("Hi!");
+  await page.click(".feedback-send");
+  await page.waitForSelector(".feedback-sent");
+  await page.waitForSelector(".feedback-trigger");
+  await wait(500);
+  await page.keyboard.press("Shift+KeyR");
+  await wait(100);
+  st = await state();
+  check(
+    "scoped take: pulse resumes after stopping, header says scoped",
+    st.replay.scoped === 1 &&
+      /scoped to 1 element\)/.test(
+        await engine(() => window.__motionInspector.buildExport([], "brief")),
+      ),
+  );
+  await engine(() => window.__motionInspector.seek(350));
+  const recTriggers = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  check(
+    "recorded triggers: click on Feedback → data-stage change → morph",
+    /- click on "Feedback" @ \d+ms\n  - data-stage changed on \[data-feedback\] \(closed → open\) \(\+\d+ms, handler\)/.test(
+      recTriggers,
+    ),
+    recTriggers.split("## Triggers")[1]?.split("\n\n")[1],
+  );
+  check(
+    "brief withholds triggers",
+    (await engine(() => window.__motionInspector.buildExport([], "brief"))).includes(
+      "triggers, source files",
+    ),
+  );
+
+  // Bigger track, Shift for fine scrubbing.
+  const tb = await inPanel(".track").boundingBox();
+  check(
+    "the track is wide enough to scrub precisely",
+    tb.width >= 300,
+    `${Math.round(tb.width)}px`,
+  );
+  const D3 = st.replay.duration;
+  const msPerPx = D3 / (tb.width - 20);
+  await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2);
+  await page.mouse.down();
+  const tA = (await state()).replay.time;
+  await page.keyboard.down("Shift");
+  await page.mouse.move(tb.x + tb.width / 2 + 80, tb.y + tb.height / 2, { steps: 4 });
+  const tB = (await state()).replay.time;
+  await page.keyboard.up("Shift");
+  await page.mouse.up();
+  check(
+    "Shift-drag scrubs 8× finer",
+    Math.abs(tB - tA - (80 * msPerPx) / 8) < msPerPx * 1.5,
+    `80px moved ${(tB - tA).toFixed(1)}ms (1:1 would be ${(80 * msPerPx).toFixed(0)}ms)`,
+  );
+
+  // Annotate from the bar: our bar is never annotated; pins on the track.
+  await inPanel("button[aria-label='Annotate']").click();
+  await wait(400);
+  await inPanel("button[aria-label^='Detail level']").click();
+  await wait(400);
+  check(
+    "annotation mode: clicking the bar doesn't annotate it",
+    !(await page.evaluate(() => !!document.querySelector("[data-annotation-popup]"))),
+  );
+  await engine(() => window.__motionInspector.cycleDetail()); // undo the detail click (cycle back round)
+  await engine(() => window.__motionInspector.cycleDetail());
+  await engine(() => window.__motionInspector.cycleDetail());
+  await engine(() => window.__motionInspector.seek(350));
+  await page.locator(".feedback-input").click({ position: { x: 30, y: 70 } }); // step 2's marker sits at the center
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(300);
+  await page.keyboard.type("pin me");
+  await page.keyboard.press("Enter");
+  await wait(400);
+  check(
+    "the annotation shows as a pin on the track",
+    JSON.stringify((await state()).replay.pins.map((p) => [Math.round(p.time), p.comment])) ===
+      JSON.stringify([[350, "pin me"]]) && (await inPanel(".pin").count()) === 1,
+  );
+  await inPanel("button[aria-label='Annotate']").click();
+  await wait(300);
+  check(
+    "…and the annotate button turns annotation mode off again",
+    (await engine(() =>
+      document
+        .querySelector("agentation-toolbar")
+        .shadowRoot.querySelector('[aria-keyshortcuts*="Shift+F"]')
+        .getAttribute("aria-expanded"),
+    )) === "false",
+  );
+  await engine(() => window.__motionInspector.seek(0));
+  await inPanel(".pin").click();
+  check("clicking a pin jumps to its moment", Math.round((await state()).replay.time) === 350);
+
+  // Inspect while scrubbing: card from the recording; clicks stay off the app.
+  await page.keyboard.press("Shift+KeyI");
+  await page.locator(".feedback-input").hover();
+  await wait(400);
+  check(
+    "scrub inspect: card for the hovered element",
+    ((await shadowText(".inspect-card")) ?? "").startsWith("textarea.feedback-input"),
+  );
+  await page.locator(".feedback-cancel").click();
+  await wait(200);
+  check(
+    "scrub inspect: clicks don't reach the app (its state is at the end of the take)",
+    (await engine(() => document.querySelector("[data-feedback]").dataset.stage)) === "open",
+  );
+  await page.keyboard.press("Shift+KeyI");
+  await inPanel("button[aria-label='Discard take']").click();
+  await wait(200);
+  await page.keyboard.down("s");
+  await page.mouse.click(10, 300);
+  await page.keyboard.up("s");
+  check("S + click on the page background clears the scope", (await state()).scopeCount === 0);
+
+  // ================================================================ step 4: performance and page-load takes
+  await page.keyboard.press("Alt+KeyP");
+  const livePerf = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  await page.keyboard.press("Alt+KeyP");
+  check(
+    "live frames get a Performance section (LoAF tier, live, display Hz)",
+    /## Performance \(LoAF tier, live at 1×, display \d+Hz\)\n\n- (No long frames \(≥50ms\) observed in the last 3s|\d+ long frames?)/.test(
+      livePerf,
+    ),
+    livePerf.match(/## Performance.*/)?.[0],
+  );
+
+  await Promise.all([page.waitForEvent("load"), page.keyboard.press("Shift+KeyL")]);
+  await wait(50);
+  const pl = await engine(() => ({
+    mode: window.__motionInspector.getState().mode,
+    early: window.__motionInspectorEarly?.records.length ?? 0,
+  }));
+  check(
+    "⇧L reloads with recording already live (from document_start)",
+    pl.mode === "recording" && pl.early > 0,
+    JSON.stringify(pl),
+  );
+  await wait(1500);
+  await page.keyboard.press("Shift+KeyR");
+  await wait(150);
+  const plState = (await state()).replay;
+  const bootBar = () =>
+    engine(() => {
+      const b = document.querySelector("[data-boot-bar]");
+      return b ? new DOMMatrix(getComputedStyle(b).transform).a : null;
+    });
+  await engine(() => window.__motionInspector.seek(0));
+  const bar0 = await bootBar();
+  await engine((t) => window.__motionInspector.seek(t), plState.duration);
+  const barEnd = await bootBar();
+  check(
+    "page-load take starts at first paint: the pre-JS boot bar is mid-fill at 0ms and gone at the end",
+    bar0 !== null && bar0 > 0 && bar0 < 0.9 && barEnd === null,
+    `scaleX at 0ms ${bar0?.toFixed(2)}, at end ${barEnd}`,
+  );
+  await engine(() => window.__motionInspector.seek(150));
+  const plExport = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  check(
+    "header marks the page-load take",
+    /^# Animation State at 150ms into \d+ms recording \(page load, from first paint\)/.test(
+      plExport,
+    ),
+    plExport.split("\n")[0],
+  );
+  check(
+    "Performance section: Lapse layout with dropped frames and property costs",
+    /## Performance \(LoAF tier, recorded at 1×, display \d+Hz\)\n\n- (No long frames|\d+ long frames?)[^\n]*\n- (No dropped-frame clusters detected|Dropped-frame clusters: [^\n]+)\n- Animated property costs: [^\n]*section\.section animates transform \(composite\), opacity \(composite\)/.test(
+      plExport,
+    ),
+    plExport.match(/## Performance[\s\S]*?\n\n/)?.[0],
+  );
+  check(
+    "triggers collapse repeated elements (8 × section.section)",
+    /started on 8 × section\.section/.test(plExport),
+  );
+  check(
+    "brief withholds performance",
+    (await engine(() => window.__motionInspector.buildExport([], "brief"))).includes(
+      "keyframes, performance, triggers",
+    ),
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await wait(50);
+  check(
+    "leaving the timeline doesn't replay the page's intro",
+    (await engine(() => Number(getComputedStyle(document.querySelector(".section")).opacity))) ===
+      1,
+  );
+  await page.reload();
+  await wait(600);
+  check("a normal reload afterwards isn't a page-load take", (await state()).mode === "idle");
+
+  // ================================================================ one bar: Agentation's controls in ours
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const annotationCount = () =>
+    engine((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, ANNOTATIONS_KEY);
+  const count0 = await annotationCount();
+  check(
+    "annotate shows the annotation count",
+    count0 > 0 &&
+      (await inPanel("[aria-label='Annotate'] .badge").textContent()) === String(count0),
+    `${count0}`,
+  );
+  await inPanel("button[aria-label='More']").click();
+  await wait(200);
+  const moreItems = await page.evaluate(() =>
+    [
+      ...document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelectorAll(".menu-right button"),
+    ].map((b) => b.textContent),
+  );
+  check(
+    "⋯ menu: clear annotations and Agentation settings",
+    moreItems.includes(`Clear ${count0} annotation${count0 === 1 ? "" : "s"}`) &&
+      moreItems.includes("Agentation settings"),
+    JSON.stringify(moreItems),
+  );
+  await page.evaluate(() =>
+    [
+      ...document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelectorAll(".menu-right button"),
+    ]
+      .find((b) => b.textContent === "Agentation settings")
+      .click(),
+  );
+  await wait(600);
+  const settingsLayout = await page.evaluate(() => {
+    const r = document.querySelector("agentation-toolbar").shadowRoot;
+    const sp = r.querySelector("[data-agentation-settings-panel]");
+    const ours = document.querySelector("[data-motion-inspector]").shadowRoot;
+    const bar = ours.querySelector(".clip").getBoundingClientRect();
+    const s = sp.getBoundingClientRect();
+    return {
+      open:
+        sp.getAttribute("aria-hidden") === "false" && getComputedStyle(sp).visibility === "visible",
+      barHidden:
+        getComputedStyle(r.querySelector("[data-agentation-toolbar]")).visibility === "hidden",
+      rightGap: Math.round(bar.right - s.right),
+      gapAbove: Math.round(bar.top - s.bottom),
+      morePressed:
+        ours.querySelector("[data-settings-toggle]").getAttribute("aria-expanded") === "true",
+      annotatePressed:
+        ours.querySelector("button[aria-label='Annotate']").getAttribute("aria-pressed") === "true",
+    };
+  });
+  check(
+    "…settings open as a popover on our bar, without Agentation's own bar",
+    settingsLayout.open &&
+      settingsLayout.barHidden &&
+      settingsLayout.rightGap === 0 &&
+      settingsLayout.gapAbove >= 4 &&
+      settingsLayout.gapAbove <= 12,
+    JSON.stringify(settingsLayout),
+  );
+  check(
+    "…⋯ shows it's open, annotate doesn't",
+    settingsLayout.morePressed && !settingsLayout.annotatePressed,
+  );
+  await page.mouse.click(40, 200);
+  await wait(500);
+  const afterOutside = await page.evaluate(() => {
+    const host = document.querySelector("agentation-toolbar");
+    return {
+      revealed: host.hasAttribute("data-motion-inspector-reveal"),
+      feedback: host.shadowRoot
+        .querySelector('[aria-keyshortcuts*="Shift+F"]')
+        .getAttribute("aria-expanded"),
+      popup:
+        !!document.querySelector("[data-annotation-popup]") ||
+        !!host.shadowRoot.querySelector("[data-annotation-popup]"),
+    };
+  });
+  check(
+    "…a click outside closes settings and turns annotate back off",
+    !afterOutside.revealed && afterOutside.feedback === "false" && !afterOutside.popup,
+    JSON.stringify(afterOutside),
+  );
+  await page.evaluate(() =>
+    [...document.querySelector("[data-motion-inspector]").shadowRoot.querySelectorAll("button")]
+      .find((b) => b.getAttribute("aria-label") === "More")
+      .click(),
+  );
+  await wait(200);
+  await page.evaluate(() =>
+    [
+      ...document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelectorAll(".menu-right button"),
+    ]
+      .find((b) => b.textContent === "Agentation settings")
+      .click(),
+  );
+  await wait(600);
+  await inPanel("[data-settings-toggle]").click();
+  await wait(500);
+  check(
+    "…⋯ closes settings again (without opening its menu)",
+    await page.evaluate(() => {
+      const host = document.querySelector("agentation-toolbar");
+      return (
+        !host.hasAttribute("data-motion-inspector-reveal") &&
+        !document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".menu")
+      );
+    }),
+  );
+  await page.evaluate(() =>
+    [...document.querySelector("[data-motion-inspector]").shadowRoot.querySelectorAll("button")]
+      .find((b) => b.getAttribute("aria-label") === "More")
+      .click(),
+  );
+  await wait(200);
+  await page.evaluate(() =>
+    [
+      ...document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelectorAll(".menu-right button"),
+    ]
+      .find((b) => b.textContent === "Agentation settings")
+      .click(),
+  );
+  await wait(600);
+  await page.keyboard.press("Escape");
+  await wait(500);
+  check(
+    "Escape closes settings and puts focus back on ⋯",
+    await page.evaluate(() => {
+      const ours = document.querySelector("[data-motion-inspector]").shadowRoot;
+      return (
+        !document
+          .querySelector("agentation-toolbar")
+          .hasAttribute("data-motion-inspector-reveal") &&
+        ours.activeElement?.hasAttribute("data-settings-toggle")
+      );
+    }),
+  );
+  await page.evaluate(() =>
+    document.querySelector("[data-motion-inspector]").shadowRoot.activeElement?.blur(),
+  );
+  const anchored = await page.evaluate(
+    () =>
+      innerHeight -
+      document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(".panel")
+        .getBoundingClientRect().bottom,
+  );
+  check(
+    "bar is anchored 16px from the bottom with CSS (follows Safari's toolbar)",
+    Math.round(anchored) === 16 &&
+      (await page.evaluate(
+        () =>
+          getComputedStyle(
+            document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".panel"),
+          ).bottom,
+      )) === "16px",
+    `${anchored}`,
+  );
+  await inPanel("button[aria-label='Annotate']").click(); // leave feedback mode
+  await wait(300);
+  if (
+    await engine(
+      () =>
+        document
+          .querySelector("agentation-toolbar")
+          .shadowRoot.querySelector('[aria-keyshortcuts*="Shift+F"]')
+          .getAttribute("aria-expanded") === "true",
+    )
+  ) {
+    await inPanel("button[aria-label='Annotate']").click();
+    await wait(300);
+  }
+  await inPanel("button[aria-label='More']").click();
+  await wait(200);
+  await page.evaluate(() =>
+    [
+      ...document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelectorAll(".menu-right button"),
+    ]
+      .find((b) => b.textContent.startsWith("Clear"))
+      .click(),
+  );
+  await wait(900);
+  check(
+    "⋯ → Clear removes Agentation's annotations",
+    (await annotationCount()) === 0 &&
+      (await inPanel("[aria-label='Annotate'] .badge").count()) === 0,
+  );
+  check(
+    "…and leaves annotate mode off, as it was",
+    await engine(
+      () =>
+        document
+          .querySelector("agentation-toolbar")
+          .shadowRoot.querySelector('[aria-keyshortcuts*="Shift+F"]')
+          .getAttribute("aria-expanded") === "false",
+    ),
+  );
+
+  // ---------------------------------------------------------------- touch: 44px targets, 16px margins at 375px
+  const phone = await browser.newContext({
+    viewport: { width: 375, height: 700 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const mp = await phone.newPage();
+  await mp.goto(TEST_PAGE);
+  await mp.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await mp.waitForTimeout(800);
+  const touchLayout = () =>
+    mp.evaluate(() => {
+      const r = document.querySelector("[data-motion-inspector]").shadowRoot;
+      const clip = r.querySelector(".clip").getBoundingClientRect();
+      const small = [...r.querySelectorAll(".content button")]
+        .filter((b) => b.offsetParent)
+        .map((b) => b.getBoundingClientRect())
+        .filter((b) => b.width < 44 || b.height < 44).length;
+      const track = r.querySelector(".track");
+      return {
+        small,
+        left: Math.round(clip.left),
+        right: Math.round(innerWidth - clip.right),
+        height: Math.round(clip.height),
+        track: track ? Math.round(track.getBoundingClientRect().width) : null,
+      };
+    });
+  const idleTouch = await touchLayout();
+  await mp.evaluate(() => window.__motionInspector.startRecording());
+  await mp.waitForTimeout(300);
+  await mp.evaluate(() => window.__motionInspector.stopRecording());
+  await mp.waitForTimeout(600);
+  const timelineTouch = await touchLayout();
+  // Press and hold, then drag: 8× finer. Real touch events through CDP, so pointerType is "touch".
+  const cdp = await phone.newCDPSession(mp);
+  const tb2 = await mp.evaluate(() => {
+    const r = document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector(".track")
+      .getBoundingClientRect();
+    return { x: r.left, y: r.top + r.height / 2, w: r.width };
+  });
+  const touch = (type, x) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchEnd" ? [] : [{ x, y: tb2.y }],
+    });
+  const x0 = tb2.x + tb2.w * 0.5;
+  await touch("touchStart", x0);
+  await mp.waitForTimeout(450);
+  const tHold = await mp.evaluate(() => window.__motionInspector.getState().replay.time);
+  const fineShown = await mp.evaluate(() =>
+    document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector(".track")
+      .hasAttribute("data-fine"),
+  );
+  for (let i = 1; i <= 8; i++) await touch("touchMove", x0 + i * 5);
+  await touch("touchEnd");
+  await mp.waitForTimeout(100);
+  const st2 = await mp.evaluate(() => window.__motionInspector.getState().replay);
+  const msPerPx2 = st2.duration / (tb2.w - 20);
+  check(
+    "touch: press and hold, then drag, scrubs 8× finer",
+    fineShown && Math.abs(st2.time - tHold - (40 * msPerPx2) / 8) < msPerPx2 * 1.5,
+    `40px moved ${(st2.time - tHold).toFixed(1)}ms (1:1 would be ${(40 * msPerPx2).toFixed(0)}ms)`,
+  );
+  await mp.locator("[data-motion-inspector] button[aria-label='Play']").tap();
+  await mp.waitForTimeout(50);
+  check(
+    "touch: tapping a button doesn't flash its tooltip",
+    (await mp.evaluate(
+      () =>
+        document.querySelector("[data-motion-inspector]").shadowRoot.querySelectorAll(".tip")
+          .length,
+    )) === 0,
+  );
+  check(
+    "touch: every bar button is 44px+, with 16px+ margins at 375px (idle and timeline)",
+    [idleTouch, timelineTouch].every((t) => t.small === 0 && t.left >= 16 && t.right >= 16) &&
+      idleTouch.height === 48,
+    JSON.stringify({ idleTouch, timelineTouch }),
+  );
+  check(
+    "touch: on a phone the timeline is two rows, the track full width over the controls",
+    timelineTouch.height > 80 && timelineTouch.track >= 300,
+    JSON.stringify(timelineTouch),
+  );
+  // iOS 26 Safari: the fixed layout runs under its floating toolbar while the visual viewport
+  // stops above it. Fake a 90px overlap and check that the bar (and the settings anchor) lift.
+  const barBottom = () =>
+    mp.evaluate(
+      () =>
+        innerHeight -
+        document
+          .querySelector("[data-motion-inspector]")
+          .shadowRoot.querySelector(".panel")
+          .getBoundingClientRect().bottom,
+    );
+  const restBottom = await barBottom();
+  await mp.evaluate(() => {
+    Object.defineProperty(visualViewport, "height", {
+      get: () => innerHeight - 90,
+      configurable: true,
+    });
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await mp.waitForTimeout(400); // sampled once things are quiet, then eased in
+  const liftedBottom = await barBottom();
+  const settingsLift = await mp.evaluate(() =>
+    getComputedStyle(document.querySelector("agentation-toolbar"))
+      .getPropertyValue("--mi-lift")
+      .trim(),
+  );
+  check(
+    "touch: the bar lifts above a toolbar that overlaps the fixed layout (iOS 26 Safari)",
+    Math.round(restBottom) === 16 && Math.round(liftedBottom) === 106 && settingsLift === "90px",
+    `${restBottom} → ${liftedBottom}, settings ${settingsLift}`,
+  );
+  await mp.evaluate(() => {
+    delete visualViewport.height;
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await mp.waitForTimeout(300);
+  const stillBottom = await barBottom();
+  await mp.evaluate(() => {
+    Object.defineProperty(visualViewport, "height", {
+      get: () => innerHeight - 400,
+      configurable: true,
+    }); // a glitch, not a toolbar
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await mp.waitForTimeout(300);
+  const glitchBottom = await barBottom();
+  await mp.evaluate(() => {
+    delete visualViewport.height;
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  check(
+    "touch: the lift stays put when the toolbar collapses, and ignores implausible jumps",
+    Math.round(stillBottom) === 106 && Math.round(glitchBottom) === 106,
+    `${stillBottom} / ${glitchBottom}`,
+  );
+  await mp.setViewportSize({ width: 380, height: 700 }); // rotation-like width change resets it
+  await mp.waitForTimeout(500);
+  check(
+    "touch: a width change (rotation) re-measures the lift",
+    Math.round(await barBottom()) === 16,
+    `${await barBottom()}`,
+  );
+  await mp.setViewportSize({ width: 375, height: 700 });
+  await mp.waitForTimeout(300);
+  // Typing: the bar steps aside for the keyboard, and comes back after.
+  await mp.locator("[data-motion-inspector] button[aria-label='Discard take']").tap();
+  await mp.waitForTimeout(400);
+  const hiddenWhile = async (fn) => {
+    await mp.evaluate(fn);
+    await mp.waitForTimeout(250);
+    return mp.evaluate(() => {
+      const p = document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(".panel");
+      return p.hasAttribute("data-hidden") && getComputedStyle(p).opacity === "0";
+    });
+  };
+  const hiddenTyping = await hiddenWhile(() => {
+    const t = document.createElement("textarea");
+    t.id = "smoke-field";
+    document.body.appendChild(t);
+    t.focus();
+  });
+  const hiddenAfter = await hiddenWhile(() => document.getElementById("smoke-field").blur());
+  check(
+    "touch: the bar hides while typing in a field and comes back after",
+    hiddenTyping && !hiddenAfter && Math.round(await barBottom()) === 16,
+    `${hiddenTyping} ${hiddenAfter}`,
+  );
+  // Inspect on touch: a tap stands in for hover. First tap on an element inspects it
+  // (no click); a second tap on the same element clicks it.
+  await mp.evaluate(() => window.scrollTo(0, 0));
+  await mp.locator("[data-motion-inspector] button[aria-label='Inspect']").tap();
+  await mp.waitForTimeout(150);
+  const acct = await mp.locator("button", { hasText: "Account" }).first().boundingBox();
+  const menuOpen = () =>
+    mp.evaluate(
+      () => document.querySelector("[data-account-menu]")?.getAttribute("data-state") === "open",
+    );
+  await mp.touchscreen.tap(acct.x + acct.width / 2, acct.y + acct.height / 2);
+  await mp.waitForTimeout(400);
+  const tapCard = await mp.evaluate(
+    () =>
+      document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".inspect-card")
+        ?.textContent ?? "",
+  );
+  const openAfterFirst = await menuOpen();
+  await mp.touchscreen.tap(acct.x + acct.width / 2, acct.y + acct.height / 2);
+  await mp.waitForTimeout(400);
+  const openAfterSecond = await menuOpen();
+  check(
+    "touch inspect: a tap shows the card without clicking; a second tap clicks",
+    tapCard.includes("Account") && !openAfterFirst && openAfterSecond,
+    JSON.stringify({ tapCard: tapCard.slice(0, 40), openAfterFirst, openAfterSecond }),
+  );
+  await mp.touchscreen.tap(acct.x + acct.width / 2, acct.y + acct.height / 2); // close it again
+  await mp.waitForTimeout(300);
+  // A scroll starts on a new element but never clicks: it must not eat the next tap on the bar.
+  const sy = 400;
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: 120, y: sy }],
+  });
+  for (let i = 1; i <= 6; i++)
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 120, y: sy - i * 25 }],
+    });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await mp.waitForTimeout(1200); // a tap during the fling only stops the scroll (browser behavior)
+  await mp.locator("[data-motion-inspector] button[aria-label='Inspect']").tap();
+  await mp.waitForTimeout(300);
+  check(
+    "touch inspect: after a scroll, the next tap on the bar still works",
+    (await mp.evaluate(() => window.__motionInspector.getState().inspect)) === false,
+  );
+
+  await phone.close();
+
+  // ================================================================ step 5: video takes (⇧V)
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.keyboard.press("Shift+KeyV");
+  await until(() => window.__motionInspector.getState().video?.status === "recording");
+  check(
+    "⇧V starts a video take (tab capture) with the DOM recorder underneath",
+    (await state()).mode === "recording",
+  );
+  await wait(300);
+  await page.click(".account-trigger");
+  await wait(700);
+  await page.keyboard.press("Shift+KeyV");
+  await until(() => window.__motionInspector.getState().video?.status === "ready", 8000);
+  await until(
+    () =>
+      !!document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector("video[data-ready]"),
+    8000,
+  );
+  const vt = await state();
+  check(
+    "⇧V stops it onto the timeline, with markers from the DOM take",
+    vt.mode === "replay" && vt.replay.markers.length > 0,
+    JSON.stringify(vt.replay.markers),
+  );
+  const vMid = vt.replay.markers[0] + 100;
+  await engine((t) => window.__motionInspector.seek(t), vMid);
+  await until(() => {
+    const v = document.querySelector("[data-motion-inspector]").shadowRoot.querySelector("video");
+    const want = window.__motionInspector.videoTimeAt(
+      window.__motionInspector.getState().replay.time,
+    );
+    return !v.seeking && Math.abs(v.currentTime - want) < 0.005;
+  }, 4000);
+  check("scrubbing seeks the video to the playhead", true);
+  const vExport = await engine(() =>
+    window.__motionInspector.command("export", { detail: "moderate" }),
+  );
+  check(
+    "video take export: header says so, and the DOM state is there",
+    /^# Animation State at \d+ms into \d+ms recording \(video take\)/.test(vExport) &&
+      vExport.includes("Account menu"),
+    vExport.split("\n")[0],
+  );
+  await page.keyboard.press("Shift+KeyV");
+  await wait(100);
+  const peek = await page.evaluate(() => ({
+    hidden: document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector("video")
+      .hasAttribute("data-hidden"),
+    showing: window.__motionInspector.getState().video.visible,
+  }));
+  check("⇧V on the timeline switches to the replayed page", peek.hidden && !peek.showing);
+  await inPanel("button[aria-label='Discard take']").click();
+  await wait(300);
+  check(
+    "discarding a video take removes the video",
+    (await state()).video === null &&
+      (await page.evaluate(
+        () => !document.querySelector("[data-motion-inspector]").shadowRoot.querySelector("video"),
+      )),
+  );
+  await page.click(".account-trigger"); // close the menu again
+  await wait(700);
+
+  // ================================================================ the bar's morph: clip-path, not width/height
+  await engine(() => window.__motionInspector.startRecording());
+  await wait(200);
+  const morph = await page.evaluate(async () => {
+    const c = document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".clip");
+    window.__motionInspector.stopRecording();
+    const frames = [];
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => window.__motionInspectorReal.requestAnimationFrame(r));
+      frames.push({
+        w: Math.round(c.getBoundingClientRect().width),
+        clip: getComputedStyle(c).clipPath,
+      });
+    }
+    await new Promise((r) => window.__motionInspectorReal.setTimeout(r, 400));
+    const content = c.querySelector(".content").getBoundingClientRect();
+    return {
+      frames,
+      end: {
+        w: Math.round(c.getBoundingClientRect().width),
+        clip: getComputedStyle(c).clipPath,
+        content: Math.round(content.width),
+      },
+    };
+  });
+  const sameSize = morph.frames.every((f) => f.w === morph.frames[0].w);
+  const insets = morph.frames.filter((f) => f.clip.startsWith("inset(")).length;
+  check(
+    "mode change morphs with clip-path at a fixed size, then settles to the content",
+    sameSize && insets >= 4 && morph.end.clip === "none" && morph.end.w === morph.end.content,
+    JSON.stringify({ insets, end: morph.end }),
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await wait(400);
+
+  // ================================================================ inspect around takes
+  await engine(() => window.__motionInspector.toggleInspect());
+  await engine(() => window.__motionInspector.startRecording());
+  const inspectWhileRecording = (await state()).inspect;
+  await page.click(".account-trigger");
+  await wait(500);
+  await engine(() => window.__motionInspector.stopRecording());
+  await wait(200);
+  check(
+    "starting a take turns inspect off (it would take the page's clicks)",
+    inspectWhileRecording === false,
+  );
+  await inPanel("button[aria-label='Inspect']").click();
+  const timelineInspect = (await state()).inspect;
+  await inPanel("button[aria-label='Inspect']").click();
+  check(
+    "inspect toggles on the timeline (read a name, then annotate)",
+    timelineInspect === true && (await state()).inspect === false,
+  );
+  await inPanel("button[aria-label='Discard take']").click();
+  await wait(300);
+  await page.click(".account-trigger");
+  await wait(700);
+
+  // ================================================================ Playwright adapter
+  const mi = motionInspector(page);
+  await mi.ready();
+  await mi.setSpeed(0.5);
+  const recorded = await mi.record(() => page.click(".account-trigger"), { settleMs: 700 });
+  check(
+    "adapter: record() around a click lands a take on the timeline",
+    recorded.mode === "replay" && recorded.replay.markers.length > 0 && recorded.speed === 0.5,
+    JSON.stringify({ mode: recorded.mode, markers: recorded.replay?.markers }),
+  );
+  const at = await mi.seek(recorded.replay.markers[0] + 60);
+  const miExport = await mi.export({ detail: "brief" });
+  const miInspect = await mi.inspect(".menu");
+  check(
+    "adapter: seek, export and inspect at the playhead",
+    Math.round(at.replay.time) === Math.round(recorded.replay.markers[0] + 60) &&
+      miExport.startsWith(`# Animation State at ${Math.round(at.replay.time)}ms`) &&
+      miInspect.label.includes("Account menu") &&
+      miInspect.lines.length > 0,
+    `${miExport.split("\n")[0]} | ${miInspect.label}`,
+  );
+  const stepped2 = await mi.step(1);
+  check("adapter: step moves one recorded frame", stepped2.replay.time > at.replay.time);
+  await mi.exitReplay();
+  await mi.setSpeed(1);
+  const miVideo = await mi.videoTake(() => page.click(".account-trigger"), { settleMs: 500 });
+  check(
+    "adapter: videoTake() records a video take around a click (⇧V as a real key press)",
+    miVideo.mode === "replay" &&
+      miVideo.video?.status === "ready" &&
+      miVideo.replay.markers.length > 0,
+    JSON.stringify(miVideo.video),
+  );
+  await mi.exitReplay();
+  await page.click(".account-trigger");
+  await wait(700);
+  const miErr = await mi.seek(10).then(
+    () => "no error",
+    (e) => e.message,
+  );
+  check(
+    "adapter: commands that don't apply explain why",
+    /no take on the timeline/.test(miErr),
+    miErr,
+  );
+  await page.click(".account-trigger");
+  await wait(700);
+
+  // The MCP bridge's checks stay in ~/agentation-motion until the bridge is brought over (README.md).
+
+  check("no page errors or inspector warnings", errors.length === 0, errors.join(" | "));
+} finally {
+  await browser.close();
+  if (ownServer) process.kill(-ownServer.pid);
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`${results.length - failed.length}/${results.length} passed`);
+process.exit(failed.length ? 1 : 0);

@@ -23,10 +23,10 @@ export default defineConfig([
     },
   },
   {
-    // The motion inspector's bar, copied from ~/agentation-motion where 140
-    // browser checks cover it (src/dev/motion-inspector/README.md). Its effects
+    // The motion inspector's bar, copied from ~/agentation-motion. Its effects
     // keep React state in step with the inspector's engine; rewriting them for
-    // these two rules would change tested code we can't re-run those checks on.
+    // these two rules is a change of its own, checked with `npm run motion:check`
+    // (src/dev/motion-inspector/README.md).
     files: ["src/dev/motion-inspector/**"],
     rules: {
       "react-hooks/set-state-in-effect": "off",

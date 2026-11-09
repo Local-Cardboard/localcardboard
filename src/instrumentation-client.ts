@@ -10,13 +10,9 @@ if (process.env.NODE_ENV === "development") {
   const { wantsMotionInspector } =
     require("./dev/motion-inspector/wants") as typeof import("./dev/motion-inspector/wants");
   if (wantsMotionInspector(window.location)) {
-    // Order matters: agentation first, so its own toolbar keeps real timers;
-    // then the clock, before the app and any animation library save theirs.
-    require("agentation");
+    // The clock, before the app and any animation library save their timers.
+    // The root layout renders the bar once the page has hydrated (boot.tsx).
     require("./dev/motion-inspector/install");
-    const { mountWhenLoaded } =
-      require("./dev/motion-inspector/boot") as typeof import("./dev/motion-inspector/boot");
-    mountWhenLoaded();
   }
   /* eslint-enable @typescript-eslint/no-require-imports */
 }

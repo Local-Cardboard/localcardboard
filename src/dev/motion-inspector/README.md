@@ -4,26 +4,28 @@ A dev-only tool for reviewing a prototype's animation: slow it down, freeze it, 
 
 ## Where it came from
 
-Built on Nov 9, 2026 in `~/agentation-motion`, a private Vite test repo on the server (session "Agentation Animation Test Page Setup"), modelled on Lapse's inspector. Brought here the same day ("Motion inspector on the design pages", #240). **Changes happen here from now on** (Ronny, Nov 9). `~/agentation-motion` stays as the reference copy: its test page (`npm run dev` there) has eight kinds of motion, and `npm run smoke` there runs 140 browser checks against it. Its `notes/` and the memory folder `~/.claude/projects/-home-lcb-claude-agentation-motion/memory/` hold the verified Agentation internals and browser gotchas.
+Built on Nov 9, 2026 in `~/agentation-motion`, a private Vite test repo on the server (session "Agentation Animation Test Page Setup"), modelled on Lapse's inspector. Brought here the same day ("Motion inspector on the design pages", #240). **Changes happen here from now on** (Ronny, Nov 9). Its test page and browser checks came over on Nov 9 too (#241), so a change is checked here: `npm run motion:check`. `~/agentation-motion` stays as the reference copy. Its `notes/` and the memory folder `~/.claude/projects/-home-lcb-claude-agentation-motion/memory/` hold the verified Agentation internals and browser gotchas.
 
 Keep it private: Agentation is PolyForm Shield 1.0.0 (fine as internal dev tooling, never redistributed), and Lapse is a paid course tool. This repo is private.
 
 ## Wiring in this repo
 
-- **Development only.** `src/instrumentation-client.ts` (Next runs it before the app's code) loads it with `require()` inside `process.env.NODE_ENV === "development"`, so production builds drop it. Check a build with `grep -rl agentation .next/static`: nothing.
-- **Which pages:** `/prototypes/*`, `/preview`, or any page opened with `?motion` (`wants.ts`). Elsewhere the clock is never patched.
-- **Order:** `agentation`, then `install.ts` (creates the engine, which patches the clock), then the app. Agentation saves real timers when it loads, so its toolbar keeps real time; the app and any animation library get the virtual clock.
-- **Mounting:** `boot.tsx` mounts the bar and `<Agentation>` in a React root of their own once the page has loaded, so hydration never meets them and the site's layout holds nothing of them.
+- **Development only.** `src/instrumentation-client.ts` (Next runs it before the app's code) loads the clock with `require()` inside `process.env.NODE_ENV === "development"`, and the root layout loads the bar the same way, so production builds drop both. Check a build with `grep -rl agentation .next/static`: nothing.
+- **Which pages:** `/prototypes/*`, `/preview`, the test page `/motion-test`, or any page opened with `?motion` (`wants.ts`). Elsewhere the clock is never patched.
+- **Order:** `install.ts` runs before the app: it hands Agentation the real timers, then creates the engine, which patches the clock. The app and any animation library get the virtual clock; Agentation's toolbar keeps real time.
+- **Two copies of every module.** Next bundles `src/instrumentation-client.ts` apart from the app, so a module loaded from both exists twice. The engine and the real timers are shared through `window`, which is why that works. Agentation saves the timers it finds when its module loads, and its module loads with the bar, after the clock is patched; so `install.ts` puts the real ones where Agentation looks first (`window.__agentation_freeze`).
+- **Mounting:** the root layout renders `boot.tsx`'s `MotionInspectorBar` in the app's own React tree. It shows nothing on the server or on a page whose clock wasn't patched, and loads `inspector.tsx` (the bar and `<Agentation>`) in the browser only. A React root of its own, started from `instrumentation-client.ts`, stopped Next from hydrating the page most of the time: every button on the page was dead.
 - **⇧L:** the root layout puts `early.ts`'s script in `<head>` in development; it does nothing unless a page-load take was asked for.
-- **The address:** Ronny opens https://death-machine-server.tailb23883.ts.net:3443 (`tailscale serve` → `127.0.0.1:3000`, set up by Ronny with sudo). Copy and video takes need a secure page. `next.config.ts` allows that host in `allowedDevOrigins`. Start the server with `npx next dev -H 127.0.0.1`.
+- **The address:** Ronny opens the design pages at the HTTPS tailnet address (`CLAUDE.local.md` § Network; `tailscale serve` forwards it to `127.0.0.1:3000`). Copy and video takes need a secure page. `next.config.ts` allows that host in `allowedDevOrigins`.
+- **Next's dev badge is off** (`devIndicators: false` in `next.config.ts`): on a phone it sat on top of the bar and took its taps. Errors still show.
 - **Lint:** two React hooks rules are off for this folder (`eslint.config.mjs` says why). `!` marks were added for our `noUncheckedIndexedAccess`; nothing else changed from the original apart from the start-up files.
-- **Tests:** the unit tests are in `test/dev/motion-inspector/` (part of `npm test`). `npm run motion:check` drives a running dev server in headless Chromium: off on the home page, on `/preview`, slow-motion, freeze, export, record and scrub, `?motion`, and a page-load take.
+- **Tests:** the unit tests are in `test/dev/motion-inspector/` (part of `npm test`). `npm run motion:check` (`src/tools/motion-inspector-check.mjs`, usage at its top) runs the browser checks in headless Chromium against the test page: which pages get the inspector, then speed, freeze, annotations, copy, record and scrub, scope, page-load takes, the touch bar at 375px, video takes and the Playwright adapter. Run it after any change here; it is no part of `npm test` or CI.
+- **The test page:** `/motion-test` (`test-page/`, development only): eight kinds of motion and a page-load intro. Its class names and data attributes are the check's selectors.
 - **After changing the engine,** reload the page: the engine lives on `window`, so hot reload keeps the old one.
 
 ## Not brought over yet
 
-- **The MCP bridge** (Claude driving Ronny's open tab): in the original it ran over Vite's websocket. A Next route handler plus a page connection would replace it; `commands.ts` already holds the command set. Copy `rpc-client.ts`, `vite-plugin.ts` (`pickPage`) and `scripts/motion-mcp.mjs` from the original as the starting point.
-- **The Playwright adapter** (`playwright.ts` in the original), for scripted takes, including video takes.
+- **The MCP bridge** (Claude driving Ronny's open tab): in the original it ran over Vite's websocket. A Next route handler plus a page connection would replace it; `commands.ts` already holds the command set. Copy `rpc-client.ts`, `vite-plugin.ts` (`pickPage`) and `scripts/motion-mcp.mjs` from the original as the starting point, and its eight checks from the end of the original's `scripts/smoke.mjs`.
 
 ## Architecture
 
@@ -66,7 +68,7 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 | `shortcuts.ts` | All keyboard shortcuts, plus hold-S scope picking. |
 | `panel/Panel.tsx`, `panel/styles.ts`, `panel/Overlays.tsx`, `panel/mount.tsx` | The one centered bar in a shadow root. Overlays: inspect outline/card, scope outlines. The host carries `data-feedback-toolbar`, so Agentation ignores it. |
 | `index.ts` | `useMotionInspector()`: the bar, shortcuts and Agentation props. |
-| `wants.ts`, `boot.tsx`, `install.ts` | Start-up in this repo (see Wiring). |
+| `wants.ts`, `install.ts`, `boot.tsx`, `inspector.tsx` | Start-up in this repo (see Wiring). |
 | `panel/viewport.ts` | iOS 26 Safari toolbar lift, and "typing in a field" detection (the bar hides while the keyboard is up on touch). |
 
 **Video takes and remote commands**
@@ -75,7 +77,8 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 |---|---|
 | `video.ts` | `VideoCapture`: `getDisplayMedia` (preferCurrentTab) + `MediaRecorder` (MP4 if supported, else WebM). `realStart` = the recorder's start event. |
 | `perf.ts` `recordingToReal` | Take time → real time (inverse of `realToRecording`), so slow-motion takes map onto the real-time video. |
-| `commands.ts` | The one remote command set: `engine.command(name, args)`, used by `npm run motion:check` → state, setSpeed, freeze, step, startRecording (with selector scope), stopRecording, seek, play, pause, trim, exitReplay, export, inspect, annotations, pageLoadTake, videoTake (always explains it needs a gesture). |
+| `playwright.ts` | The Playwright adapter: `motionInspector(page)` drives the engine from a script (usage at its top), for scripted takes, video takes included. |
+| `commands.ts` | The one remote command set: `engine.command(name, args)`, used by the Playwright adapter → state, setSpeed, freeze, step, startRecording (with selector scope), stopRecording, seek, play, pause, trim, exitReplay, export, inspect, annotations, pageLoadTake, videoTake (always explains it needs a gesture). |
 
 ## Features and shortcuts (current)
 
@@ -122,4 +125,4 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 - In a page-load take, the first few hundred ms run at 1× (before the engine boots), and dropped frames before boot aren't measured (LoAF is).
 - Scoping an element that later unmounts empties the scope.
 - **Video takes:** Chromium desktop only (no `getDisplayMedia` on iOS). The video can trail the DOM timeline by a frame or two of capture latency (about 50ms measured in headless; less on a real GPU). Chrome's "sharing this tab" bar may resize the viewport as the take starts. Our own bar shows in the video.
-- **Smoke flake (in the original repo's browser checks):** "recorded triggers: click on Feedback → data-stage change → morph" failed twice in about 20 runs (a hover event got in first); not investigated.
+- **Check flake (seen in the original repo):** "recorded triggers: click on Feedback → data-stage change → morph" failed twice in about 20 runs (a hover event got in first); not investigated.

@@ -61,6 +61,13 @@ const KEEP_MS = 30_000;
 const LOOKBACK_MS = 1500;
 /** A change counts for an animation that started up to a frame before it (same React commit). */
 const SAME_FRAME_MS = 16;
+/**
+ * How far apart two start times can be and still be one moment. A start is an
+ * estimate: a finished animation keeps the one made when it was first seen, a
+ * running one is worked back from its currentTime, and each can be a frame off
+ * in either direction. Two frames, with a little room.
+ */
+export const START_SLACK_MS = 40;
 /** A focus this soon after a click or key was caused by it. */
 const FOCUS_FOLLOWS_MS = 100;
 const TRACKED_ATTR = /^(class|open|hidden|checked|disabled|aria-.+|data-.+)$/;
@@ -230,7 +237,9 @@ export function findTriggers(
   // Animations that started together on one element are one link.
   const groups: { el: Element; startedAt: number; names: string[] }[] = [];
   for (const a of started) {
-    const g = groups.find((x) => x.el === a.el && Math.abs(x.startedAt - a.startedAt) < 20); // same frame, give or take
+    const g = groups.find(
+      (x) => x.el === a.el && Math.abs(x.startedAt - a.startedAt) < START_SLACK_MS,
+    );
     if (g) {
       if (!g.names.includes(a.name)) g.names.push(a.name);
     } else groups.push({ el: a.el, startedAt: a.startedAt, names: [a.name] });

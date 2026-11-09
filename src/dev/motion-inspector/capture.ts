@@ -11,7 +11,12 @@ import {
 } from "./dom";
 import { isGhost } from "./ghosts";
 import type { Registry } from "./registry";
-import { findTriggers, type StartedAnimation, type TriggerLogData } from "./triggers";
+import {
+  findTriggers,
+  START_SLACK_MS,
+  type StartedAnimation,
+  type TriggerLogData,
+} from "./triggers";
 import type { AnimInfo, ElementSnap, FrameSnapshot, InteractionState, Relation } from "./types";
 
 export interface CaptureContext {
@@ -186,8 +191,8 @@ function assembleFrame(
         if (a.phase !== "done") runningStarts.push(a.startedAt);
       }
     }
-    // A frame of slack: finished animations' starts are first-sight estimates.
-    const since = runningStarts.length ? Math.min(...runningStarts) - 20 : -Infinity;
+    // Finished animations that started with the running ones, give or take the slack.
+    const since = runningStarts.length ? Math.min(...runningStarts) - START_SLACK_MS : -Infinity;
     const started = all.filter((a) => a.startedAt >= since);
     triggerSummaries = findTriggers(started, triggers.log, triggers.base(ft));
   }
