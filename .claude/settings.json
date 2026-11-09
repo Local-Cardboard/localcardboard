@@ -21,5 +21,19 @@
       "Read(./.env.local)",
       "Read(./secrets/**)"
     ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__paper__(update_styles|write_html|delete_nodes|move_nodes|rename_nodes|set_text_content|duplicate_nodes)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/paper-lock-guard.mjs\"",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
   }
 }

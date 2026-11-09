@@ -1,0 +1,68 @@
+/* Labels are kept apart from the site, as in Paper: light-gray cards, never the site's type. */
+
+.page {
+  min-height: 100vh;
+  padding: 24px 16px 64px;
+  background: #3a3a3a;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.label {
+  align-self: flex-start;
+  margin: 0;
+  padding: 8px 12px;
+  background: #e6e6e6;
+  color: #1a1a1a;
+  font:
+    14px/20px system-ui,
+    sans-serif;
+}
+
+.label h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.label p {
+  margin: 0;
+}
+
+.component {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.component h2 {
+  font-size: 16px;
+}
+
+.component h2 span {
+  font-weight: 400;
+  color: #555;
+}
+
+.states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+
+.state {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* The phone: 375px wide on the dark ground the site uses. */
+.frame {
+  width: 375px;
+  max-width: 100%;
+  background: #000;
+  color: #fff;
+  overflow: hidden;
+}
