@@ -163,14 +163,16 @@ Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243). The values ar
 | Brick Red | `#BE2323` | `oklch(0.52 0.19 26.999)` | Brick 600 |
 | Cinnamon Wood | `#B96538` | `oklch(0.595 0.123 47.221)` | Cinnamon 500 |
 | Dark Teal | `#164244` | `oklch(0.35 0.048 199.379)` | Teal 800 |
-| Prussian Blue | `#010622` | `oklch(0.14 0.062 264.385)` | the page ground, below every ramp |
-| Dark Coffee | `#331E09` | `oklch(0.258 0.046 63.048)` | a second dark ground, no ramp |
+| Prussian Blue | `#010622` | `oklch(0.14 0.062 264.385)` | a secondary dark, below every ramp |
+| Dark Coffee | `#331E09` | `oklch(0.258 0.046 63.048)` | a secondary dark, no ramp |
 
+- **Primary and secondary** (Sev's proposal; Ronny, Nov 9, 2026): the primary colours are Wheat, Dark Teal and Cinnamon Wood; Brick Red, Prussian Blue and Dark Coffee are secondary. **Dark Teal is the page ground**, not Prussian Blue, and the browns (Cinnamon, Dark Coffee) are meant to be seen, not saved for accents.
 - **Ramps:** Wheat, Brick, Cinnamon and Teal, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). Sev's colour is a step of its own ramp, unchanged; the other steps are worked out from it and stay inside sRGB.
 - **Neutral:** the grays, in Prussian Blue's hue, bluer as they darken. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
 - **No ramp for Prussian Blue or Dark Coffee:** stretched, they turn electric blue and orange, which Sev didn't pick.
 - **Contrast** (4.5:1 for text, 3:1 for large text and icons):
-  - On the Prussian Blue ground: Wheat 14.17:1, Neutral 300 8.80:1, Cinnamon Wood 4.74:1. Brick Red is 3.29:1, so red text is Brick 400 (6.12:1).
+  - On the Dark Teal ground: Wheat 7.85:1, Cinnamon 300 4.73:1. Cinnamon Wood is 2.62:1 there, so it is a fill, never text.
+  - On Prussian Blue: Wheat 14.17:1, Neutral 300 8.80:1, Cinnamon Wood 4.74:1. Brick Red is 3.29:1, so red text is Brick 400 (6.12:1).
   - On Brick Red: Wheat is 4.31:1, large text only. Small labels use Wheat 50 (5.59:1), or the fill is Brick 700 (Wheat 5.85:1).
   - On Cinnamon Wood: Wheat is 2.99:1, never text. Labels are Prussian Blue (4.74:1).
   - On Dark Teal: Wheat 7.85:1. On Dark Coffee: Wheat 11.19:1.
@@ -189,5 +191,5 @@ Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243). The values ar
 - Nov 9, 2026: the search bar's version is kept, not yet approved (Ronny, "Search bar", #235), after six rounds in the browser. The bar holds only what the player typed, with the round advanced-search button outside it (his mark on the Etsy reference). Filters set in advanced search never go into the bar: one line under it shows the first as "Type: Creature AND Legendary" and "+4 more", and a tap opens a panel over the page, so nothing below moves. The panel is a two-column ledger: field names on the left, values on the right, Scryfall's syntax in plain words, AND / OR / NOT as small capitals, and Clear all. The rounds are listed in `src/app/prototypes/search-bar/Harness.tsx`.
 - Nov 9, 2026: three rules for the search bar's ledger (Ronny). It explains only the filters picked in advanced search; whether syntax typed into the bar is explained too is decided when advanced search is designed. A ledger too long for its panel scrolls inside it; it does not grow into a full-height sheet. A filter that joins two different fields with OR gets a row named "Any of" ("Any of: Power: 4 or more OR Toughness: 5 or more").
 - Nov 9, 2026: the site's font is Bricolage Grotesque at 95% width (Ronny), picked on the search bar from twelve fonts, then from six widths. At 100% it was the widest of the twelve; at 95% "Garruk, Veiled Butcher // Garruk, Curse Breaker" fits one line at 375px.
-- Nov 9, 2026: colour is in (Ronny). Sev's palette goes into the site starting with the search bar: Prussian Blue as the ground, Wheat as the text, the Neutral ramp for surfaces and quiet text. Variables only, never a new hex, inside § Color's contrast limits. The grayscale rule ends here.
-- Nov 9, 2026: icons are made by Ronny and Claude together (Ronny), no longer by Ronny alone in Quiver. The first is his deck-search icon, which sits in the bar next to "Search cards": three stacked cards that shuffle when the player taps the bar and "find" a card when a search completes.
+- Nov 9, 2026: colour is in (Ronny). Sev's palette goes into the site starting with the search bar. First asked for with Prussian Blue as the ground; the same evening Ronny made Dark Teal the primary colour and the ground, with Wheat as the text and more of the browns (§ Color). Variables only, never a new hex, inside § Color's contrast limits. The grayscale rule ends here.
+- Nov 9, 2026: icons are made by Ronny and Claude together (Ronny), no longer by Ronny alone in Quiver. The first is his deck-search icon, which sits in the bar next to "Search cards": a magnifier at rest, as players expect, that turns into three stacked cards when the player taps the bar. The cards shuffle twice and settle, shuffle while a search loads, and "find" a card when it completes: the top card lifts and stays lifted.
