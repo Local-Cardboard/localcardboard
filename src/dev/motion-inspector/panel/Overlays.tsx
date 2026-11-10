@@ -5,13 +5,14 @@
 //   small chip by the pointer that names it (the card needs Inspect);
 // - scope: dashed outlines on scoped elements, and the hover target while S is held.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { AgentationControls } from "../agentation";
 import type { Engine, EngineSnapshot, InspectInfo } from "../engine";
 import { elementLabel, isToolUI } from "../dom";
 import { pointerOf } from "../picker";
 import { realTime } from "../realtime";
 import type { Rect } from "../types";
+import { visibleArea, type VisibleArea } from "./viewport";
 
 const INSPECT_REFRESH_MS = 120;
 const CARD_W = 300;
@@ -34,13 +35,16 @@ interface Chip {
   y: number;
 }
 
-/** Below and right of the pointer; on the other side near the window's edge. */
-function chipStyle({ x, y }: Chip) {
-  const dx = x > window.innerWidth - CHIP_MAX_W - 20 ? "calc(-100% - 14px)" : "14px";
-  const dy = y > window.innerHeight - 60 ? "calc(-100% - 14px)" : "18px";
+/**
+ * Below and right of the pointer; on the other side near the edge of what is on
+ * screen. `k` is 1/zoom: the chip keeps its size on screen under pinch zoom.
+ */
+function chipStyle({ x, y }: Chip, area: VisibleArea, k: number) {
+  const dx = x > area.left + area.width - (CHIP_MAX_W + 20) * k ? "calc(-100% - 14px)" : "14px";
+  const dy = y > area.top + area.height - 60 * k ? "calc(-100% - 14px)" : "18px";
   return {
     maxWidth: CHIP_MAX_W,
-    transform: `translate(${x}px, ${y}px) translate(${dx}, ${dy})`,
+    transform: `translate(${x}px, ${y}px) scale(${k}) translate(${dx}, ${dy})`,
   };
 }
 
@@ -196,18 +200,32 @@ export function Overlays({
 
   if (!active) return null;
 
-  // Card below the element if there's room, else above; kept inside the viewport.
+  // Pinch zoom with a mouse or trackpad (viewport.ts): the card and the chip are
+  // placed inside what is on screen and scaled by k = 1/zoom, so they keep their size
+  // on screen; the outline stays on the element and only its line is scaled. This
+  // runs every frame while something is outlined (the loop above sets state).
+  const area = visibleArea();
+  const k = 1 / area.scale;
+
+  // Card below the element if there's room, else above; kept inside what is on screen.
+  // Its width is in its own px; everything else here is in layout px.
   let card = null;
   if (inspecting && info && hoverRect) {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const w = Math.min(CARD_W, vw - 16);
-    const x = Math.min(Math.max(8, hoverRect.x), vw - w - 8);
-    const below = hoverRect.y + hoverRect.height + 8;
-    const estH = 34 + info.lines.length * 17;
-    const y = below + estH < vh - 8 ? below : Math.max(8, hoverRect.y - estH - 8);
+    const right = area.left + area.width;
+    const bottom = area.top + area.height;
+    const w = Math.min(CARD_W, area.width / k - 16);
+    const x = Math.min(Math.max(area.left + 8 * k, hoverRect.x), right - (w + 8) * k);
+    const below = hoverRect.y + hoverRect.height + 8 * k;
+    const estH = (34 + info.lines.length * 17) * k;
+    const y =
+      below + estH < bottom - 8 * k
+        ? below
+        : Math.max(area.top + 8 * k, hoverRect.y - estH - 8 * k);
     card = (
-      <div className="inspect-card" style={{ transform: `translate(${x}px, ${y}px)`, width: w }}>
+      <div
+        className="inspect-card"
+        style={{ transform: `translate(${x}px, ${y}px) scale(${k})`, width: w }}
+      >
         <div className="inspect-title">
           <span>{info.label}</span>
           <span className="inspect-size">
@@ -224,7 +242,7 @@ export function Overlays({
   }
 
   return (
-    <div className="overlays" aria-hidden="true">
+    <div className="overlays" aria-hidden="true" style={{ "--k": k } as CSSProperties}>
       {scopeRects.map((r, i) => (
         <div key={i} className="scope-box" style={boxStyle(r)} />
       ))}
@@ -239,7 +257,7 @@ export function Overlays({
         />
       )}
       {chip && (
-        <div className="pick-chip" style={chipStyle(chip)}>
+        <div className="pick-chip" style={chipStyle(chip, area, k)}>
           {chip.label}
         </div>
       )}

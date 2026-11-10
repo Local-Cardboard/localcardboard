@@ -348,10 +348,13 @@ svg { width: 18px; height: 18px; flex: none; }
   top: 0;
   left: 0;
   box-sizing: border-box;
-  border-radius: 3px;
+  border-radius: calc(3px * var(--k, 1));
 }
-.inspect-box { outline: 1.5px solid rgb(96 165 250); background: rgb(96 165 250 / 0.08); }
-.scope-box { outline: 1.5px dashed var(--accent); outline-offset: 2px; }
+/* --k is 1/zoom under pinch zoom (Overlays.tsx): lines keep their weight on screen.
+   The inspect line is a shadow's spread: an outline is never thinner than one layout
+   px, which is three screen px at 3x zoom. */
+.inspect-box { box-shadow: 0 0 0 calc(1.5px * var(--k, 1)) rgb(96 165 250); background: rgb(96 165 250 / 0.08); }
+.scope-box { outline: calc(1.5px * var(--k, 1)) dashed var(--accent); outline-offset: calc(2px * var(--k, 1)); }
 .scope-box.picking { outline-style: solid; background: rgb(147 197 253 / 0.1); }
 .inspect-card {
   position: fixed;
@@ -364,6 +367,7 @@ svg { width: 18px; height: 18px; flex: none; }
   color: rgb(255 255 255 / 0.9);
   font: 500 11px/17px ui-monospace, "SF Mono", Menlo, monospace;
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
+  transform-origin: 0 0; /* scaled by 1/zoom from its corner (Overlays.tsx) */
 }
 /* Annotate: the name of what a click will pick, by the pointer. It follows the pointer, so it never animates. */
 .pick-chip {
@@ -379,6 +383,7 @@ svg { width: 18px; height: 18px; flex: none; }
   overflow: hidden;
   text-overflow: ellipsis;
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
+  transform-origin: 0 0;
 }
 .inspect-title { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 2px; font-family: ui-sans-serif, system-ui, sans-serif; font-weight: 600; font-size: 12px; }
 .inspect-title span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

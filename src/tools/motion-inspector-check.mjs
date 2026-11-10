@@ -2711,6 +2711,97 @@ try {
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.mouse.move(600, 300);
   const barRest = await onScreen(".clip");
+  // Inspect's outline and card, and Annotate's name chip, on the Account button:
+  // boxes as they are on screen, in px from the visible area's corner.
+  const overlaysOn = async (key) => {
+    await page.keyboard.press(key);
+    await wait(400);
+    const t = await page.evaluate(() => {
+      const r = document.querySelector(".account-trigger").getBoundingClientRect();
+      const v = visualViewport;
+      return {
+        x: r.left + r.width / 2,
+        y: r.top + r.height / 2,
+        zoomed: v.scale > 1,
+        // From the middle of what is on screen to the button, in wheel px.
+        pan: [
+          (r.left + r.width / 2 - v.offsetLeft - v.width / 2) * v.scale,
+          (r.top + r.height / 2 - v.offsetTop - v.height / 2) * v.scale,
+        ],
+      };
+    });
+    if (t.zoomed) {
+      await page.mouse.wheel(t.pan[0], t.pan[1]); // bring the button on screen
+      await wait(300);
+    }
+    await mouseAt(t.x - 3, t.y);
+    await mouseAt(t.x, t.y);
+    await wait(500);
+    const boxes = await page.evaluate((t) => {
+      const v = visualViewport;
+      const root = document.querySelector("[data-motion-inspector]").shadowRoot;
+      const round = (n) => Math.round(n * 10) / 10;
+      const box = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return {
+          x: round((r.left - v.offsetLeft) * v.scale),
+          y: round((r.top - v.offsetTop) * v.scale),
+          w: round(r.width * v.scale),
+          h: round(r.height * v.scale),
+        };
+      };
+      const outline = root.querySelector(".inspect-box");
+      return {
+        view: { w: round(v.width * v.scale), h: round(v.height * v.scale) },
+        pointer: {
+          x: round((t.x - v.offsetLeft) * v.scale),
+          y: round((t.y - v.offsetTop) * v.scale),
+        },
+        target: box(document.querySelector(".account-trigger")),
+        outline: box(outline),
+        // The line is a box-shadow's spread: an outline can't be thinner than a layout px.
+        line: outline
+          ? round(parseFloat(getComputedStyle(outline).boxShadow.split(" ").pop()) * v.scale)
+          : null,
+        card: box(root.querySelector(".inspect-card")),
+        chip: box(root.querySelector(".pick-chip")),
+      };
+    }, t);
+    await page.mouse.move(2, 2);
+    await page.keyboard.press(key);
+    await wait(400);
+    return boxes;
+  };
+  const within = (b, view) =>
+    b && b.x >= 0 && b.y >= 0 && b.x + b.w <= view.w && b.y + b.h <= view.h;
+  const close = (a, b, slack = 1) => Math.abs(a - b) <= slack;
+  // The outline hugs the element with a 1.5px line; the card is 300px wide, 8px
+  // under the element; the chip is 14px right of the pointer and 18px below it,
+  // or 14px to the other side of it near the window's edge.
+  const overlaysRight = (o, chipHeight) =>
+    o.outline &&
+    o.card &&
+    ["x", "y", "w", "h"].every((k) => close(o.outline[k], o.target[k])) &&
+    close(o.line, 1.5, 0.1) &&
+    close(o.card.w, 300) &&
+    close(o.card.x, Math.min(Math.max(8, o.target.x), o.view.w - 308)) &&
+    close(o.card.y, o.target.y + o.target.h + 8) &&
+    within(o.card, o.view) &&
+    (chipHeight === undefined || close(o.card.h, chipHeight));
+  const chipRight = (o, rest) =>
+    o.chip &&
+    (close(o.chip.x, o.pointer.x + 14) || close(o.chip.x + o.chip.w, o.pointer.x - 14)) &&
+    (close(o.chip.y, o.pointer.y + 18) || close(o.chip.y + o.chip.h, o.pointer.y - 14)) &&
+    within(o.chip, o.view) &&
+    (!rest || (close(o.chip.w, rest.chip.w) && close(o.chip.h, rest.chip.h)));
+  const inspectRest = await overlaysOn("Shift+KeyI");
+  const annotateRest = await overlaysOn("Shift+KeyA");
+  check(
+    "no zoom: Inspect's outline and card and Annotate's chip are where they were",
+    overlaysRight(inspectRest) && chipRight(annotateRest),
+    JSON.stringify({ inspectRest, chip: annotateRest.chip, pointer: annotateRest.pointer }),
+  );
   await zoom(3);
   const barZoomed = await onScreen(".clip");
   check(
@@ -2727,6 +2818,22 @@ try {
     "…and still there after panning",
     panned[0] > 50 && panned[1] > 50 && near(barPanned, barRest),
     JSON.stringify({ panned, barPanned }),
+  );
+  const inspectZoomed = await overlaysOn("Shift+KeyI");
+  check(
+    "zoomed: Inspect's card is on screen at its normal size, and the outline hugs the element with a thin line",
+    overlaysRight(inspectZoomed, inspectRest.card.h),
+    JSON.stringify(inspectZoomed),
+  );
+  const annotateZoomed = await overlaysOn("Shift+KeyA");
+  check(
+    "zoomed: Annotate's name chip is by the pointer, on screen, at its normal size",
+    chipRight(annotateZoomed, annotateRest),
+    JSON.stringify({
+      chip: annotateZoomed.chip,
+      pointer: annotateZoomed.pointer,
+      rest: annotateRest.chip,
+    }),
   );
   // Tooltips and menus are part of the bar: they move and scale with it.
   const centreOf = (b) => b.left + b.width / 2;
