@@ -6,7 +6,7 @@
 // - scope: dashed outlines on scoped elements, and the hover target while S is held.
 
 import { useEffect, useRef, useState } from "react";
-import { annotationPopupOpen, multiSelectHeld } from "../agentation";
+import type { AgentationControls } from "../agentation";
 import type { Engine, EngineSnapshot, InspectInfo } from "../engine";
 import { elementLabel, isToolUI } from "../dom";
 import { pointerOf } from "../picker";
@@ -15,6 +15,7 @@ import type { Rect } from "../types";
 
 const INSPECT_REFRESH_MS = 120;
 const CARD_W = 300;
+const CHIP_MAX_W = 240;
 
 function rectOf(el: Element): Rect {
   const r = el.getBoundingClientRect();
@@ -35,9 +36,12 @@ interface Chip {
 
 /** Below and right of the pointer; on the other side near the window's edge. */
 function chipStyle({ x, y }: Chip) {
-  const dx = x > window.innerWidth - 260 ? "calc(-100% - 14px)" : "14px";
+  const dx = x > window.innerWidth - CHIP_MAX_W - 20 ? "calc(-100% - 14px)" : "14px";
   const dy = y > window.innerHeight - 60 ? "calc(-100% - 14px)" : "18px";
-  return { transform: `translate(${x}px, ${y}px) translate(${dx}, ${dy})` };
+  return {
+    maxWidth: CHIP_MAX_W,
+    transform: `translate(${x}px, ${y}px) translate(${dx}, ${dy})`,
+  };
 }
 
 function placeBox(box: HTMLElement | null, el: Element | null): void {
@@ -52,10 +56,12 @@ export function Overlays({
   engine,
   state,
   annotating,
+  agentation,
 }: {
   engine: Engine;
   state: EngineSnapshot;
   annotating: boolean;
+  agentation: AgentationControls;
 }) {
   const inspecting = state.inspect;
   const scoping = state.mode !== "replay" && (state.scopePicking || state.scopeCount > 0);
@@ -64,8 +70,6 @@ export function Overlays({
   const point = useRef<{ x: number; y: number } | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const currentRef = useRef<Element | null>(null);
-  const annotatingRef = useRef(annotating);
-  annotatingRef.current = annotating;
   // The box is positioned directly (not through React state) so it can be re-placed
   // after the page's own rAF callbacks; hoverRect only drives the card and visibility.
   const [hoverRect, setHoverRect] = useState<Rect | null>(null);
@@ -74,6 +78,7 @@ export function Overlays({
   const [chip, setChip] = useState<Chip | null>(null);
 
   useEffect(() => {
+    if (!inspecting && !annotating) engine.clearSteps(); // ↑ ↓ belong to those two modes
     if (!active) {
       setHoverRect(null);
       setScopeRects([]);
@@ -102,7 +107,7 @@ export function Overlays({
       if (e.pointerType === "mouse" || !inspecting) return;
       if (e.composedPath().some((t) => t instanceof Element && isToolUI(t))) return;
       const el = engine.pick(e.clientX, e.clientY, pointerOf(e));
-      swallowClick = el !== locked && !annotatingRef.current;
+      swallowClick = el !== locked && !annotating;
       locked = el;
       point.current = null;
     };
@@ -137,8 +142,8 @@ export function Overlays({
       // Annotating, a click picks nothing while the note box is open, and ⌘/Ctrl
       // hands the pick (and its outline) to Agentation's multi-select.
       const picking =
-        !(annotating && multiSelectHeld()) &&
-        (inspecting || state.scopePicking || (annotating && !annotationPopupOpen()));
+        !(annotating && agentation.multiSelectHeld()) &&
+        (inspecting || state.scopePicking || (annotating && !agentation.noteBoxOpen()));
       const show =
         el && picking && el !== document.body && el !== document.documentElement ? el : null;
       const p = point.current;
@@ -184,7 +189,7 @@ export function Overlays({
       window.removeEventListener("click", onClick, true);
       document.documentElement.removeEventListener("pointerleave", onLeave);
     };
-  }, [active, inspecting, annotating, scoping, state.scopePicking, engine]);
+  }, [active, inspecting, annotating, scoping, state.scopePicking, engine, agentation]);
 
   if (!active) return null;
 

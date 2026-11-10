@@ -363,7 +363,6 @@ svg { width: 18px; height: 18px; flex: none; }
   position: fixed;
   top: 0;
   left: 0;
-  max-width: 240px;
   padding: 3px 7px;
   border-radius: 6px;
   background: #0d0d0d;

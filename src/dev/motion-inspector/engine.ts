@@ -1006,6 +1006,11 @@ export class Engine {
     this.stepped.levels = next;
   }
 
+  /** Inspect and Annotate are both off: the steps taken go with them. */
+  clearSteps(): void {
+    this.stepped = { from: null, levels: 0 };
+  }
+
   // ---- ambient filter ----
 
   cycleFilter(): void {

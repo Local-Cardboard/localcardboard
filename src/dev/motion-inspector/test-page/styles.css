@@ -377,6 +377,7 @@ button {
 
 /* 9. Picking */
 .pick {
+  position: relative;
   display: flex;
   flex-wrap: wrap; /* a phone-width page must not scroll sideways */
   align-items: center;
@@ -446,4 +447,31 @@ button {
   width: 40px;
   height: 40px;
   background: #e8590c;
+}
+
+.pick-under {
+  pointer-events: none;
+}
+
+.pick-rows {
+  width: 80px;
+  line-height: 24px;
+}
+
+.pick-rule {
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: #1a1a1a;
+}
+
+.pick-wrap {
+  width: 150px;
+  margin: 0;
+}
+
+.pick-veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }

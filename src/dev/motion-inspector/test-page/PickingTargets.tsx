@@ -24,9 +24,11 @@ export function PickingTargets() {
         <span className="pick-dot" data-pick="dot-2" />
       </div>
 
-      {/* Caught mid-fade with clicks switched off, over the text it is leaving. */}
+      {/* Caught mid-fade with clicks switched off, over text that has clicks off too. */}
       <div className="pick-slot">
-        <span data-pick="under">Under the notice</span>
+        <span className="pick-under" data-pick="under">
+          Under the notice
+        </span>
         <div className="pick-fading" data-pick="fading">
           Leaving
         </div>
@@ -55,6 +57,21 @@ export function PickingTargets() {
           <span className="pick-unseen" data-pick="in-transparent" style={{ left: 80 }} />
         </span>
       </div>
+
+      {/* A hairline between two rows: a near miss from either side is the rule's. */}
+      <div className="pick-rows">
+        <div data-pick="row-above">Above</div>
+        <hr className="pick-rule" data-pick="rule" />
+        <div data-pick="row-below">Below</div>
+      </div>
+
+      {/* The link's box spans both lines; the words before it are the paragraph's. */}
+      <p className="pick-wrap" data-pick="wrap-text">
+        Words, then <span data-pick="wrap-link">a link that wraps to a second line</span>
+      </p>
+
+      {/* A wrapper with clicks off that draws nothing: a way through, never the pick. */}
+      <div className="pick-veil" />
     </div>
   );
 }

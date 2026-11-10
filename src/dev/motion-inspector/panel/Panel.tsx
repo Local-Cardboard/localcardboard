@@ -648,7 +648,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
           hidden={!state.video.visible}
         />
       )}
-      <Overlays engine={engine} state={state} annotating={annotating} />
+      <Overlays engine={engine} state={state} annotating={annotating} agentation={agentation} />
       <div ref={probeRef} className="vv-probe" aria-hidden="true" />
       {viewportDebug && <div className="vv-debug">{viewportDebug}</div>}
       <div

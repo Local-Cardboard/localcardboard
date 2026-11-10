@@ -9,7 +9,8 @@
 // README.md, "Density"). The recorder and the live description divide the
 // lengths back, so a take's ghosts and the copy state what the stylesheet sets.
 
-const PROBE_ATTR = "data-motion-inspector-probe";
+import { PROBE_ATTR } from "./dom";
+
 const PROBE_PX = 100;
 
 const NUMBER = String.raw`-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?`;
@@ -27,8 +28,10 @@ export function correctTransformList(value: string, factor: number): string {
   if (factor === 1) return value;
   return value
     .replace(MATRIX, (_, fn: keyof typeof TRANSLATION_ARGS, args: string) => {
-      const at: readonly number[] = TRANSLATION_ARGS[fn];
-      const parts = args.split(",").map((a, i) => (at.includes(i) ? divide(a, factor) : a.trim()));
+      const translation: readonly number[] = TRANSLATION_ARGS[fn];
+      const parts = args
+        .split(",")
+        .map((arg, i) => (translation.includes(i) ? divide(arg, factor) : arg.trim()));
       return `${fn}(${parts.join(", ")})`;
     })
     .replace(PX_LENGTH, (_, n: string) => `${divide(n, factor)}px`);
@@ -82,4 +85,9 @@ export function pageFactor(fresh = false): number {
 export function transformFactor(anim: Animation, target: Element): number {
   if (typeof CSSTransition === "undefined" || !(anim instanceof CSSTransition)) return 1;
   return pageFactor() * cssZoom(target);
+}
+
+/** A keyframe's value as the stylesheet states it: a `transform` corrected by `factor`, anything else as it is. */
+export function trueValue<T>(property: string, value: T, factor: number): T | string {
+  return property === "transform" ? correctTransformList(String(value), factor) : value;
 }

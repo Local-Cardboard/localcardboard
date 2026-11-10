@@ -3,9 +3,12 @@
 /** Our panel's host element carries this attribute. */
 export const PANEL_ATTR = "data-motion-inspector";
 
+/** The hidden element density.ts measures the page with. */
+export const PROBE_ATTR = "data-motion-inspector-probe";
+
 const TOOL_UI_SELECTOR = [
   `[${PANEL_ATTR}]`,
-  "[data-motion-inspector-probe]", // density.ts
+  `[${PROBE_ATTR}]`,
   "agentation-toolbar",
   "[data-agentation-portal]",
   "[data-agentation-root]",

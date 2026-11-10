@@ -30,6 +30,7 @@ function toolbarRoot(): ShadowRoot | null {
 // the --mi-anchor-* variables on the host (see Panel.tsx).
 const REVEAL_ATTR = "data-motion-inspector-reveal";
 const MULTI_ATTR = "data-motion-inspector-multi";
+const NOTE_BOX = "[data-annotation-popup]";
 const SETTINGS = "[data-agentation-settings-panel]";
 const HIDE_CSS = `
 :host(:not([${REVEAL_ATTR}])) :is([data-agentation-toolbar], [data-agentation-toolbar] *),
@@ -101,17 +102,6 @@ function agentationAnnotations(): Annotation[] {
   }
 }
 
-/** ⌘ or Ctrl is held while annotating: Agentation's multi-select, which picks and outlines by its own rule. */
-export function multiSelectHeld(): boolean {
-  return document.querySelector("agentation-toolbar")?.hasAttribute(MULTI_ATTR) ?? false;
-}
-
-/** Agentation's note box is open: a click now edits or shakes it, and picks nothing. */
-export function annotationPopupOpen(): boolean {
-  const popup = "[data-annotation-popup]";
-  return !!(toolbarRoot()?.querySelector(popup) ?? document.querySelector(popup));
-}
-
 let restoreTimer: number | null = null;
 
 function restoreLookup(): void {
@@ -177,6 +167,10 @@ export interface AgentationControls {
   settingsOpen(): boolean;
   /** Feedback mode is on only because settings need it: don't show annotate as on. */
   annotateBorrowed(): boolean;
+  /** ⌘ or Ctrl is held while annotating: Agentation's multi-select, which picks and outlines by its own rule. */
+  multiSelectHeld(): boolean;
+  /** Agentation's note box is open: a click now edits or shakes it, and picks nothing. */
+  noteBoxOpen(): boolean;
 }
 
 export function createAgentationBridge(engine: Engine): AgentationBridge {
@@ -197,6 +191,10 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
       if (b && !b.disabled) b.click();
     },
     annotateBorrowed: () => enabledFeedbackForSettings,
+    multiSelectHeld: () =>
+      document.querySelector("agentation-toolbar")?.hasAttribute(MULTI_ATTR) ?? false,
+    noteBoxOpen: () =>
+      !!(toolbarRoot()?.querySelector(NOTE_BOX) ?? document.querySelector(NOTE_BOX)),
     settingsOpen: () =>
       document.querySelector("agentation-toolbar")?.hasAttribute(REVEAL_ATTR) ?? false,
     openSettings() {

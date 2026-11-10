@@ -18,8 +18,11 @@
 // The browser can't hit-test an element with clicks off, and forcing clicks on
 // with a stylesheet doesn't reach `inert`. So whether such an element paints over
 // the hit is read from the stacking rules (`paintsAbove`): z-index, positioned
-// over in-flow content, then document order. A known limit: a click-through
-// layer over the whole page (a texture, a vignette) is what gets picked.
+// over in-flow content, then document order. A close reading, not the browser's
+// own answer. Such an element counts only if it draws something of its own
+// (`paintsItself`): a bare wrapper with clicks off is a way through to what is
+// under it. A known limit: a click-through layer over the whole page that does
+// draw (a texture, a vignette) is what gets picked.
 
 import { isToolUI, parentCrossingShadow } from "./dom";
 
@@ -43,6 +46,11 @@ function isVisible(el: Element): boolean {
 
 function boxContains(r: DOMRect, x: number, y: number): boolean {
   return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+/** Is the point in one of the element's boxes? Text that wraps has one per line, and their outline isn't the element. */
+function boxesContain(el: Element, x: number, y: number): boolean {
+  return Array.from(el.getClientRects()).some((r) => boxContains(r, x, y));
 }
 
 /** Something to pick by its box. A shape in an icon may be flat (a level line is 0px tall); an empty element is nothing. */
@@ -80,6 +88,24 @@ function clicksOff(el: Element): boolean {
   return el.closest("[inert]") !== null || getComputedStyle(el).pointerEvents === "none";
 }
 
+const DRAWS_BY_ITSELF = "img, video, canvas, iframe, input, textarea, select, hr";
+
+/** Does the element draw anything of its own: content, text, a background, a border, a shadow? */
+function paintsItself(el: Element): boolean {
+  if (!(el instanceof HTMLElement) || el.matches(DRAWS_BY_ITSELF)) return true; // a shape in an icon counts
+  for (const node of Array.from(el.childNodes))
+    if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) return true;
+  const s = getComputedStyle(el);
+  const borders =
+    parseFloat(s.borderTopWidth) +
+    parseFloat(s.borderRightWidth) +
+    parseFloat(s.borderBottomWidth) +
+    parseFloat(s.borderLeftWidth);
+  // A computed colour with no alpha ends ", 0)" or "/ 0)".
+  const clearBackground = /[,/]\s*0\)$/.test(s.backgroundColor);
+  return !clearBackground || s.backgroundImage !== "none" || s.boxShadow !== "none" || borders > 0;
+}
+
 /** Cut off at the point by an ancestor that clips its overflow (a scrolled-away row, an off-screen slide). */
 function clippedAt(el: Element, x: number, y: number): boolean {
   for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
@@ -105,11 +131,24 @@ function lineage(el: Element): Element[] {
 function stackLevel(branch: Element[]): number {
   let level = -0.5;
   for (let i = branch.length - 1; i >= 0; i--) {
-    const s = getComputedStyle(branch[i]!);
+    const el = branch[i]!;
+    const s = getComputedStyle(el);
     const positioned = s.position !== "static";
     const z = Number(s.zIndex);
-    if (positioned && !Number.isNaN(z)) return z; // a stacking context: nothing inside leaves its level
-    if (s.opacity !== "1" || s.transform !== "none" || s.filter !== "none") return 0; // one too, at 0
+    // z-index counts on positioned elements, and on the items of a flex or grid container.
+    const zCounts =
+      positioned ||
+      (el.parentElement !== null && /flex|grid/.test(getComputedStyle(el.parentElement).display));
+    if (zCounts && !Number.isNaN(z)) return z; // a stacking context: nothing inside leaves its level
+    const stacked =
+      s.opacity !== "1" ||
+      s.transform !== "none" ||
+      s.filter !== "none" ||
+      s.isolation === "isolate" ||
+      s.willChange !== "auto" ||
+      s.position === "fixed" ||
+      s.position === "sticky";
+    if (stacked) return 0; // one too, at 0
     if (positioned) level = 0;
   }
   return level;
@@ -119,17 +158,33 @@ function stackLevel(branch: Element[]): number {
 function paintsAbove(a: Element, b: Element): boolean {
   if (b.contains(a)) return true;
   if (a.contains(b)) return false;
-  const la = lineage(a);
-  const lb = lineage(b);
+  const branchA = lineage(a);
+  const branchB = lineage(b);
   // Drop the ancestors they share; what is left are their two branches.
-  while (la.length && lb.length && la[la.length - 1] === lb[lb.length - 1]) {
-    la.pop();
-    lb.pop();
+  while (
+    branchA.length &&
+    branchB.length &&
+    branchA[branchA.length - 1] === branchB[branchB.length - 1]
+  ) {
+    branchA.pop();
+    branchB.pop();
   }
-  const levelA = stackLevel(la);
-  const levelB = stackLevel(lb);
+  const levelA = stackLevel(branchA);
+  const levelB = stackLevel(branchB);
   if (levelA !== levelB) return levelA > levelB;
   return !!(b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+interface Candidate {
+  el: Element;
+  area: number;
+}
+
+/** The smallest box; of two the same size, the later (inner) one. */
+function smallest(candidates: Candidate[]): Element | null {
+  let best: Candidate | null = null;
+  for (const c of candidates) if (!best || c.area <= best.area) best = c;
+  return best?.el ?? null;
 }
 
 /** Steps 1 and 2: the pick with no forgiveness. */
@@ -137,26 +192,44 @@ function pickExact(x: number, y: number): Element | null {
   const hit = hitAt(x, y);
   if (!hit) return null;
 
-  // The smallest box wins; of two the same size, the later (inner) one.
-  let above: Element | null = null; // clicks off, painting over the hit
-  let aboveArea = Infinity;
-  let inside: Element | null = null; // inside the hit, its box around the point
-  let insideArea = Infinity;
+  const above: Candidate[] = []; // clicks off, painting over the hit
+  const inside: Candidate[] = []; // inside the hit, a box of theirs around the point
   const root = hit.getRootNode() as Document | ShadowRoot;
   for (const el of Array.from(root.querySelectorAll("*"))) {
     if (el === hit) continue;
     const r = el.getBoundingClientRect();
-    if (!hasBox(el, r) || !boxContains(r, x, y)) continue;
+    if (!hasBox(el, r) || !boxContains(r, x, y) || !boxesContain(el, x, y)) continue;
     const within = hit.contains(el);
     const off = clicksOff(el);
     if (!within && !off) continue; // the browser's hit already answered for it
     if (isToolUI(el) || !isVisible(el) || clippedAt(el, x, y)) continue;
-    const area = r.width * r.height;
-    if (off && paintsAbove(el, hit)) {
-      if (area <= aboveArea) [above, aboveArea] = [el, area];
-    } else if (within && area <= insideArea) [inside, insideArea] = [el, area];
+    const candidate = { el, area: r.width * r.height };
+    if (!off) inside.push(candidate);
+    else if (paintsItself(el) && paintsAbove(el, hit)) above.push(candidate);
   }
-  return above ?? inside ?? hit;
+  // Of the clicks-off ones, not one that another of them covers (its own ancestors and descendants aside).
+  const onTop = above.filter(
+    (c) =>
+      !above.some((o) => !o.el.contains(c.el) && !c.el.contains(o.el) && paintsAbove(o.el, c.el)),
+  );
+  return smallest(onTop) ?? smallest(inside) ?? hit;
+}
+
+function clamp(v: number, low: number, high: number): number {
+  return Math.min(Math.max(v, low), high);
+}
+
+/**
+ * Where to ask the rule about a box, along one axis: the point nearest the
+ * pointer, then, across a thin side, its near edge and its middle. The browser's
+ * hit test leaves out a box's far edge, and a hairline that sits between two
+ * pixels is hit only on its near edge (measured in Chromium 156: a 1px rule at
+ * y 623.5 was hit at 623.5 and nowhere else).
+ */
+function probesAlong(v: number, low: number, high: number): number[] {
+  const nearest = clamp(v, low, high);
+  if (high - low >= SMALL_SIDE) return [nearest];
+  return Array.from(new Set([nearest, low, (low + high) / 2]));
 }
 
 /** The element the pointer picks at a viewport point; null on the tool's own interface. */
@@ -165,21 +238,24 @@ export function pickAt(x: number, y: number, pointer: Pointer = "mouse"): Elemen
   if (!exact || isSmall(exact.getBoundingClientRect())) return exact;
 
   const reach = FORGIVENESS[pointer];
-  const near: { el: Element; x: number; y: number; distance: number; area: number }[] = [];
+  const near: (Candidate & { distance: number; probes: [number, number][] })[] = [];
   const root = exact.getRootNode() as Document | ShadowRoot;
   for (const el of Array.from(root.querySelectorAll("*"))) {
     const r = el.getBoundingClientRect();
     if (!hasBox(el, r) || !isSmall(r)) continue;
-    // The point of its box nearest the pointer.
-    const nx = Math.min(Math.max(x, r.left), r.right);
-    const ny = Math.min(Math.max(y, r.top), r.bottom);
-    const distance = Math.hypot(x - nx, y - ny);
-    // At 0 its box holds the point, and the rule above has already had its say.
-    if (distance > 0 && distance <= reach)
-      near.push({ el, x: nx, y: ny, distance, area: r.width * r.height });
+    const distance = Math.hypot(x - clamp(x, r.left, r.right), y - clamp(y, r.top, r.bottom));
+    if (distance > reach) continue;
+    const ys = probesAlong(y, r.top, r.bottom);
+    const probes = probesAlong(x, r.left, r.right).flatMap((px) =>
+      ys.map((py): [number, number] => [px, py]),
+    );
+    near.push({ el, area: r.width * r.height, distance, probes });
   }
   near.sort((a, b) => a.distance - b.distance || a.area - b.area);
-  return near.find((n) => pickExact(n.x, n.y) === n.el)?.el ?? exact;
+  // A near miss is the element's when the rule above picks it somewhere on its own box.
+  const picksIt = (n: (typeof near)[number]) =>
+    n.probes.some(([px, py]) => pickExact(px, py) === n.el);
+  return near.find(picksIt)?.el ?? exact;
 }
 
 /** `steps` levels out from an element, stopping at the last one below the page body. */

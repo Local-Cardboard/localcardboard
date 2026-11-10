@@ -11,7 +11,7 @@
 // Times are recording time: virtual ms since the take started, so a take
 // recorded at 0.25× is measured in animation time, like the export.
 
-import { correctTransformList, pageFactor, transformFactor } from "./density";
+import { pageFactor, transformFactor, trueValue } from "./density";
 import { animationTarget, isToolUI } from "./dom";
 import { isGhost } from "./ghosts";
 import { realToRecording, type PerfSummary } from "./perf";
@@ -337,8 +337,7 @@ export class Recorder {
       keyframes = effect.getKeyframes().map((kf) => {
         const copy: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(kf))
-          if (k !== "computedOffset" && v !== undefined)
-            copy[k] = k === "transform" ? correctTransformList(String(v), factor) : v;
+          if (k !== "computedOffset" && v !== undefined) copy[k] = trueValue(k, v, factor);
         return copy as Keyframe;
       });
     } catch {
@@ -641,7 +640,11 @@ export function markHolds(anims: AnimRecord[]): void {
   }
 }
 
-/** Past its end, does this transition still show its end value at time t? */
+/**
+ * Is this transition's hold on at time t? It is from the transition's start, though
+ * it only shows once the transition is past its end: so no frame falls between the
+ * end and the finish event that reports it.
+ */
 function holdsAt(rec: AnimRecord, t: number): boolean {
   return rec.heldUntil !== null && t < rec.heldUntil;
 }
@@ -650,9 +653,9 @@ function holdsAt(rec: AnimRecord, t: number): boolean {
 const KIND_RANK = { "css-transition": 0, "css-animation": 1, waapi: 2, js: 3 } as const;
 
 /**
- * The recorded animations a take shows at time t, in composite order. `held`: once
- * past its end it goes on showing its end value (a known limit: a later change to
- * that property made with no transition is not seen).
+ * The recorded animations a take shows at time t, in composite order. `held`: a
+ * transition that, once past its end, goes on showing its end value (a known limit:
+ * a later change to that property made with no transition is not seen).
  */
 export function shownAt(take: Take, t: number): { rec: AnimRecord; held: boolean }[] {
   return take.anims

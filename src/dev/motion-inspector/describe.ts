@@ -1,6 +1,6 @@
 // Turn live Animation objects (and JS-driven style changes) into AnimInfo.
 
-import { correctTransformList, transformFactor } from "./density";
+import { transformFactor, trueValue } from "./density";
 import { animationTarget, camelToKebab } from "./dom";
 import { parseEasing } from "./easing";
 import type { AnimInfo, AnimKind, KeyframeInfo, Phase, PropertyState } from "./types";
@@ -90,8 +90,7 @@ export function describeAnimation(anim: Animation, opts: DescribeOptions): AnimI
     const values: Record<string, string> = {};
     for (const [key, value] of Object.entries(kf)) {
       if (META_KEYS.has(key) || value === undefined || value === null) continue;
-      values[camelToKebab(key)] =
-        key === "transform" ? correctTransformList(String(value), factor) : String(value);
+      values[camelToKebab(key)] = String(trueValue(key, value, factor));
     }
     return {
       offset: (kf.computedOffset as number | undefined) ?? (kf.offset as number | null) ?? 0,

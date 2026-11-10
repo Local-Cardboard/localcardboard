@@ -132,7 +132,9 @@ const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.on("console", (m) => {
-  if (m.type() === "error" && !/404|favicon/.test(m.text())) errors.push(m.text());
+  // Agentation 3.1.2 logs the passive-listener error itself, from its drag-area select.
+  if (m.type() === "error" && !/404|favicon|inside passive event listener/.test(m.text()))
+    errors.push(m.text());
   if (m.type() === "warning" && m.text().includes("[motion-inspector]")) errors.push(m.text());
 });
 
@@ -1172,6 +1174,25 @@ try {
     insideDot === "dot",
     `${insideDot}`,
   );
+  // From below and from the right too: a hit test leaves out a box's bottom and right edges.
+  const rule = await pickBox("rule");
+  const aboveRule = await outlinedAt(rule.x + 20, rule.y - 2);
+  const belowRule = await outlinedAt(rule.x + 20, rule.y + rule.h + 2);
+  const rightOfDot2 = await pickBox("dot-2");
+  const besideDot2 = await outlinedAt(rightOfDot2.x + rightOfDot2.w + 3, dot.y + dot.h / 2);
+  check(
+    "a near miss works from every side: above and below a hairline, right of a dot",
+    aboveRule === "rule" && belowRule === "rule" && besideDot2 === "dot-2",
+    JSON.stringify({ aboveRule, belowRule, besideDot2 }),
+  );
+  // A link that wraps: its box spans both lines, but the words before it are the paragraph's.
+  const wrap = await pickBox("wrap-text");
+  const beforeLink = await outlinedAt(wrap.x + 8, wrap.y + 8);
+  check(
+    "words beside a link that wraps are the paragraph's, not the link's box",
+    beforeLink === "wrap-text",
+    `${beforeLink}`,
+  );
   // Tiny things a near miss must not reach: a transparent one, a covered one, and
   // one that belongs to Agentation's interface (its markers carry this attribute).
   await engine(() => {
@@ -1413,6 +1434,24 @@ try {
       multi: multiNote?.isMultiSelect,
       comment: multiNote?.comment,
     }),
+  );
+
+  // Drag-area select is Agentation's own too: a drag across the two rows.
+  const rows = [await pickBox("row-above"), await pickBox("row-below")];
+  await page.mouse.move(rows[0].x - 6, rows[0].y - 6);
+  await page.mouse.down();
+  await page.mouse.move(rows[1].x + rows[1].w + 6, rows[1].y + rows[1].h + 6, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(300);
+  await page.keyboard.type("dragged over");
+  await page.keyboard.press("Enter");
+  await wait(400);
+  const dragNote = await lastAnnotation();
+  check(
+    "drag-area select is still Agentation's own, and the lookup is put back after it",
+    dragNote?.comment === "dragged over" && (await lookupRestored()),
+    `${dragNote?.comment}: ${dragNote?.element}`,
   );
 
   // ---- ↑ steps out to the parent, ↓ back in (Annotate is on, Inspect off)
@@ -2285,6 +2324,31 @@ try {
     return [...document.querySelectorAll("[data-pick]")].find(same)?.dataset.pick ?? "other";
   });
   check("touch: a tap 10px from the tiny shape picks it", tapOutline === "dot", `${tapOutline}`);
+  // While annotating, the first tap goes through: Agentation opens its note box on the tapped element.
+  await mp.locator("[data-motion-inspector] button[aria-label='Annotate']").tap();
+  await mp.waitForTimeout(500);
+  const coverTap = await mp.evaluate(() => {
+    const r = document.querySelector("[data-pick='cover']").getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await mp.touchscreen.tap(coverTap.x, coverTap.y);
+  const tapWentThrough = await mp
+    .waitForSelector("[data-annotation-popup] textarea", { state: "visible", timeout: 2000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check("touch: taps go through while annotating", tapWentThrough);
+  await mp.keyboard.press("Escape");
+  await mp.waitForTimeout(300);
+  // Annotate off again through Agentation's own toggle: the bar is away while its note box has the keyboard.
+  await mp.evaluate(() =>
+    document
+      .querySelector("agentation-toolbar")
+      .shadowRoot.querySelector('[aria-keyshortcuts*="Shift+F"]')
+      .click(),
+  );
+  await mp.waitForTimeout(400);
   await mp.evaluate(() => window.scrollTo(0, 0));
   await mp.waitForTimeout(200);
   // A scroll starts on a new element but never clicks: it must not eat the next tap on the bar.
