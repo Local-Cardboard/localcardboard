@@ -48,7 +48,9 @@ export function roundValue(value: string, digits: number): string {
   });
 }
 
-const PLAIN_MATRIX = /^matrix\(([^)]*)\)$/;
+const MATRIX_2D = /^matrix\(([^)]*)\)$/;
+/** Below this, a matrix entry is the browser's noise (`1.22465e-16` in a half turn), not a turn. */
+const NOISE = 1e-6;
 
 /**
  * A value as the copy prints it. A computed `matrix()` that is a plain 2D move,
@@ -57,25 +59,28 @@ const PLAIN_MATRIX = /^matrix\(([^)]*)\)$/;
  * `matrix3d()` stays as it is. Every other value is only rounded.
  */
 export function valueText(value: string, digits: number): string {
-  const args = PLAIN_MATRIX.exec(value.trim())?.[1]?.split(",").map(Number);
+  const args = MATRIX_2D.exec(value.trim())?.[1]?.split(",").map(Number);
   if (args?.length !== 6 || !args.every(Number.isFinite)) return roundValue(value, digits);
   const [a, b, c, d, x, y] = args as [number, number, number, number, number, number];
-  const sx = Math.hypot(a, b);
-  const sy = (a * d - b * c) / sx;
-  // A skew leaves the two axes at other than a right angle.
-  if (!sx || !sy || Math.abs(a * c + b * d) > 1e-4 * sx * Math.abs(sy))
-    return roundValue(value, digits);
-  const n = (v: number) => Number(roundValue(String(v), digits));
-  // No turn: the scale keeps its sign (a flip), rather than reading as a half turn.
-  const turned = Math.abs(n(b)) > 0 || Math.abs(n(c)) > 0;
-  const deg = turned ? n((Math.atan2(b, a) * 180) / Math.PI) : 0;
-  const [scaleX, scaleY] = turned ? [n(sx), n(sy)] : [n(a), n(d)];
-  const [tx, ty] = [n(x), n(y)];
+  // `|| 0` turns -0 into 0; toFixed also rounds what the browser writes as `1e-7`.
+  const round = (v: number) => Number(v.toFixed(digits)) || 0;
+  let deg: number, sx: number, sy: number;
+  if (Math.abs(b) < NOISE && Math.abs(c) < NOISE) {
+    // No turn: a flip keeps its sign, and both axes flipped read as a half turn.
+    [deg, sx, sy] = a < 0 && d < 0 ? [180, -a, -d] : [0, a, d];
+  } else {
+    sx = Math.hypot(a, b);
+    sy = (a * d - b * c) / sx;
+    // A skew leaves the two axes at other than a right angle.
+    if (Math.abs(a * c + b * d) > 1e-4 * sx * Math.hypot(c, d)) return roundValue(value, digits);
+    deg = (Math.atan2(b, a) * 180) / Math.PI;
+  }
+  const [tx, ty, turn, scaleX, scaleY] = [x, y, deg, sx, sy].map(round) as number[];
   const parts: string[] = [];
   if (tx && ty) parts.push(`translate(${tx}px, ${ty}px)`);
   else if (tx) parts.push(`translateX(${tx}px)`);
   else if (ty) parts.push(`translateY(${ty}px)`);
-  if (deg) parts.push(`rotate(${deg}deg)`);
+  if (turn) parts.push(`rotate(${turn}deg)`);
   if (scaleX === scaleY) {
     if (scaleX !== 1) parts.push(`scale(${scaleX})`);
   } else if (scaleY === 1) parts.push(`scaleX(${scaleX})`);

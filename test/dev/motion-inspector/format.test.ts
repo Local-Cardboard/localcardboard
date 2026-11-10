@@ -619,6 +619,20 @@ describe("values as translate, scale and rotate", () => {
     expect(valueText("matrix(-1, 0, 0, 1, 0, 0)", 2)).toBe("scaleX(-1)");
   });
 
+  it("prints a scale to nothing, a slight turn and a half turn as they read", () => {
+    expect(valueText("matrix(0, 0, 0, 0, 0, -4)", 2)).toBe("translateY(-4px) scale(0)");
+    expect(valueText("matrix(1, 0, 0, 0, 0, 0)", 2)).toBe("scaleY(0)");
+    expect(valueText("matrix(0.99998, 0.00349, -0.00349, 0.99998, 0, 0)", 2)).toBe(
+      "rotate(0.2deg)",
+    );
+    expect(valueText("matrix(-1, 1.22465e-16, -1.22465e-16, -1, 0, 0)", 2)).toBe("rotate(180deg)");
+  });
+
+  it("rounds a number the browser writes with an exponent", () => {
+    expect(valueText("matrix(1, 0, 0, 1, 1e-7, -3)", 2)).toBe("translateY(-3px)");
+    expect(valueText("matrix(-1, 5e-7, 5e-7, 1, 0, 0)", 2)).toBe("scaleX(-1)");
+  });
+
   it("prints the identity matrix as none", () => {
     expect(valueText("matrix(1, 0, 0, 1, 0, 0)", 2)).toBe("none");
     expect(valueText("matrix(1, 0, 0, 1, 0.0001, -0.0001)", 2)).toBe("none");
@@ -635,20 +649,20 @@ describe("values as translate, scale and rotate", () => {
     expect(valueText("rgba(0, 0, 0, 0.1)", 2)).toBe("rgba(0, 0, 0, 0.1)");
   });
 
-  const lift = anim({
+  const drop = anim({
     name: "transform",
     duration: 150,
     properties: [
       {
         property: "transform",
-        from: "none",
-        to: "translateY(-4px)",
+        from: "translateY(-4px)",
+        to: "none",
         path: null,
         current: "matrix(1, 0, 0, 1, 0, -3.1)",
       },
     ],
   });
-  const card: ElementSnap = { ...menu, anims: [lift], relation: "page" };
+  const card: ElementSnap = { ...menu, anims: [drop], relation: "page" };
 
   it("prints the copy's current value that way, and the keyframe range as authored", () => {
     const text = formatExport({
@@ -656,11 +670,11 @@ describe("values as translate, scale and rotate", () => {
       detail: "moderate",
       annotations: [],
     });
-    expect(text).toContain("- transform: translateY(-3.1px) [none → translateY(-4px)] (150ms");
+    expect(text).toContain("- transform: translateY(-3.1px) [translateY(-4px) → none] (150ms");
     expect(text).not.toContain("matrix(");
   });
 
   it("prints the inspect card's value the same way", () => {
-    expect(inspectLines(card)[0]).toBe("transform: translateY(-3.1px) [none → translateY(-4px)]");
+    expect(inspectLines(card)[0]).toBe("transform: translateY(-3.1px) [translateY(-4px) → none]");
   });
 });
