@@ -90,13 +90,18 @@ function nearestSlot(cy: number): Slot {
 }
 
 /**
- * Pinch zoom: move the bar from its CSS anchor into the visible area and scale it
- * back to its normal size on screen (viewport.ts). Its tooltips and menus are its
- * children, so they come with it. `probe` is the fixed probe at the layout's bottom:
- * on iOS Safari the fixed layout runs further down than the document does.
- * Returns the placement as text, to tell when it changed.
+ * Pinch zoom: where to move the bar from its CSS anchor so it sits in the visible
+ * area, scaled back to its normal size on screen (viewport.ts). Its tooltips and
+ * menus are its children, so they come with it. `probe` is the fixed probe at the
+ * layout's bottom: on iOS Safari the fixed layout runs further down than the
+ * document does. Measuring changes nothing; `apply` writes it to the bar. `key` is
+ * the placement as text, to tell when it changed.
  */
-function placeInView(el: HTMLElement, slot: Slot, probe: HTMLElement | null): string {
+function measurePlacement(
+  el: HTMLElement,
+  slot: Slot,
+  probe: HTMLElement | null,
+): { key: string; apply(): void } {
   const top = slot === "top-center";
   // Fixed elements are placed from the layout viewport's corner, which client
   // coordinates don't always start at (viewport.ts): measure from the corner.
@@ -115,20 +120,28 @@ function placeInView(el: HTMLElement, slot: Slot, probe: HTMLElement | null): st
     MARGIN,
     Number.isFinite(inset) ? inset : MARGIN,
   );
-  const zoomed = p.scale !== 1;
-  el.style.setProperty("--vx", `${p.x}px`);
-  el.style.setProperty("--vy", `${p.y}px`);
-  el.style.setProperty("--vs", `${p.scale}`);
-  // Zoomed, the visible area stops above Safari's toolbar by itself, and the bar
-  // follows the fingers instead of easing after them.
-  el.style.setProperty("--lift-on", zoomed ? "0" : "1");
-  if (zoomed) el.style.setProperty("--lift-ms", "0ms");
-  else el.style.removeProperty("--lift-ms");
-  return `${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.scale.toFixed(3)}`;
+  return {
+    key: `${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.scale.toFixed(3)}`,
+    apply() {
+      const zoomed = p.scale !== 1;
+      el.style.setProperty("--vx", `${p.x}px`);
+      el.style.setProperty("--vy", `${p.y}px`);
+      el.style.setProperty("--vs", `${p.scale}`);
+      // Zoomed, the visible area stops above Safari's toolbar by itself, and the
+      // bar is put in place, never eased there.
+      el.style.setProperty("--lift-on", zoomed ? "0" : "1");
+      if (zoomed) el.style.setProperty("--lift-ms", "0ms");
+      else el.style.removeProperty("--lift-ms");
+    },
+  };
 }
 
-/** Touch: the view must be still this long before the bar comes back. */
-const VIEW_QUIET_MS = 160;
+/** Touch: the view must be unchanged for this many frames in a row before the bar returns. */
+const STILL_FRAMES = 6;
+/** Touch: with every finger up, the bar returns after this long whatever the view reports. */
+const RETURN_CAP_MS = 1200;
+/** Matches the bar's opacity transition in styles.ts. */
+const RETURN_FADE_MS = 160;
 
 /** The bar's own px are this many layout px: 1, or 1/zoom while pinch-zoomed. */
 const barScale = () => 1 / visibleArea().scale;
@@ -266,40 +279,113 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     // With a mouse or trackpad the browser reports every frame of a pinch, and the
     // bar follows it. On touch (Safari on the phone) the browser scales the page, bar
     // included, by itself and reports late, so a bar that follows is a frame or two
-    // behind: it wobbles and changes size under the fingers (Ronny's recording,
-    // Nov 10, 2026). It can't be made to track, so there it steps out while the
-    // view is moving and eases back in at its new place once the view is still.
+    // behind: it grew and slid with the page under the fingers. It can't be made to
+    // track, so there it is away while the view moves. From the frame-by-frame review
+    // of Ronny's iPhone recording (Nov 10, 2026; emil:review-animations):
+    // - it goes the moment a pinch is known (two fingers down, or a finger moving
+    //   while zoomed), at once: a fade only shows the wrong size for longer;
+    // - while it is away its placement is not touched, so nothing moves mid-exit;
+    // - it returns only with every finger up and the view unchanged for
+    //   STILL_FRAMES frames, never while Safari is bouncing back from below 1x;
+    // - it returns in place (no slide), fading in on the bar's own 160ms.
+    const probe = () => probeRef.current;
     const coarse = window.matchMedia("(pointer: coarse)");
-    let placed = placeInView(el, slot, probeRef.current);
-    let quiet: number | null = null;
-    const place = () => {
-      const next = placeInView(el, slot, probeRef.current);
-      if (next === placed) return;
-      placed = next;
-      if (!coarse.matches) return;
+    const first = measurePlacement(el, slot, probe());
+    first.apply();
+    let placed = first.key;
+    let away = false;
+    let fingers = 0;
+    let frame: number | null = null;
+    let restore: number | null = null;
+
+    const watch = () => {
+      if (frame !== null) return;
+      let last = "";
+      let same = 0;
+      let armed = false; // placed, waiting one frame so it is drawn before it shows
+      let allUpAt: number | null = null;
+      const tick = () => {
+        const vv = window.visualViewport;
+        const m = measurePlacement(el, slot, probe());
+        const key = `${m.key} ${vv ? `${vv.width.toFixed(1)} ${vv.height.toFixed(1)}` : ""}`;
+        same = key === last ? same + 1 : 0;
+        last = key;
+        if (fingers > 0) allUpAt = null;
+        else allUpAt ??= realTime.now();
+        const bouncing = !!vv && vv.scale < 0.99;
+        const overdue = allUpAt !== null && realTime.now() - allUpAt > RETURN_CAP_MS;
+        const still = fingers === 0 && ((same >= STILL_FRAMES && !bouncing) || overdue);
+        if (still && armed) {
+          frame = null;
+          away = false;
+          el.removeAttribute("data-moving");
+          // The lift's ease is back once the fade is done.
+          restore = realTime.setTimeout(() => {
+            restore = null;
+            if (!away) measurePlacement(el, slot, probe()).apply();
+          }, RETURN_FADE_MS + 40);
+          return;
+        }
+        armed = still;
+        if (still) {
+          m.apply();
+          placed = m.key;
+          el.style.setProperty("--lift-ms", "0ms"); // in place, not sliding there
+        }
+        frame = realTime.requestAnimationFrame(tick);
+      };
+      frame = realTime.requestAnimationFrame(tick);
+    };
+    const hide = () => {
+      if (restore !== null) realTime.clearTimeout(restore);
+      restore = null;
+      away = true;
       el.setAttribute("data-moving", "");
-      if (quiet !== null) realTime.clearTimeout(quiet);
-      quiet = realTime.setTimeout(() => {
-        quiet = null;
-        placed = placeInView(el, slot, probeRef.current);
-        el.removeAttribute("data-moving");
-      }, VIEW_QUIET_MS);
+      watch();
+    };
+    const place = () => {
+      if (away) return; // frozen until it returns
+      const m = measurePlacement(el, slot, probe());
+      if (m.key === placed) return;
+      if (coarse.matches) return hide(); // the fallback: the view moved with no touch seen
+      m.apply();
+      placed = m.key;
+    };
+    const zoomed = () => Math.abs((window.visualViewport?.scale ?? 1) - 1) > 0.01;
+    const onBar = (e: Event) => e.composedPath().includes(el);
+    const onTouchStart = (e: TouchEvent) => {
+      fingers = e.touches.length;
+      if (fingers >= 2 && !onBar(e)) hide();
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      fingers = e.touches.length;
+      if (zoomed() && !onBar(e)) hide(); // a pan while zoomed
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      fingers = e.touches.length;
     };
     const vv = window.visualViewport;
+    const touch = { passive: true, capture: true } as const;
     vv?.addEventListener("resize", place);
     vv?.addEventListener("scroll", place);
     window.addEventListener("resize", place);
-    // Safari reports a pinch late; the fingers moving and lifting are extra prompts.
-    window.addEventListener("touchmove", place, { passive: true, capture: true });
-    window.addEventListener("touchend", place, { passive: true, capture: true });
+    window.addEventListener("touchstart", onTouchStart, touch);
+    window.addEventListener("touchmove", onTouchMove, touch);
+    window.addEventListener("touchend", onTouchEnd, touch);
+    window.addEventListener("touchcancel", onTouchEnd, touch);
+    window.addEventListener("gesturestart", hide, true); // Safari's own pinch event
     return () => {
-      if (quiet !== null) realTime.clearTimeout(quiet);
+      if (frame !== null) realTime.cancelAnimationFrame(frame);
+      if (restore !== null) realTime.clearTimeout(restore);
       el.removeAttribute("data-moving");
       vv?.removeEventListener("resize", place);
       vv?.removeEventListener("scroll", place);
       window.removeEventListener("resize", place);
-      window.removeEventListener("touchmove", place, true);
-      window.removeEventListener("touchend", place, true);
+      window.removeEventListener("touchstart", onTouchStart, true);
+      window.removeEventListener("touchmove", onTouchMove, true);
+      window.removeEventListener("touchend", onTouchEnd, true);
+      window.removeEventListener("touchcancel", onTouchEnd, true);
+      window.removeEventListener("gesturestart", hide, true);
     };
   }, [slot]);
 
@@ -515,7 +601,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
         const next = nearestSlot(last.y + rect.height / 2);
         // FLIP: move the anchor, offset back to where the bar is, then animate the offset to 0.
         el.dataset.slot = next;
-        placeInView(el, next, probeRef.current);
+        measurePlacement(el, next, probeRef.current).apply();
         setOffset(el, 0, 0);
         const b = el.getBoundingClientRect();
         const k = barScale();

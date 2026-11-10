@@ -2539,6 +2539,70 @@ try {
     outWhileZooming && backWhenStill,
     JSON.stringify({ outWhileZooming, backWhenStill }),
   );
+  // From the frame review of Ronny's iPhone recording (Nov 10, 2026): the bar must be
+  // gone before the page moves, must not move while it is away, and must not come back
+  // while fingers are down.
+  const barStyle = () =>
+    mp.evaluate(() => {
+      const p = document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(".panel");
+      return {
+        away: p.hasAttribute("data-moving"),
+        opacity: getComputedStyle(p).opacity,
+        scale: p.style.getPropertyValue("--vs"),
+      };
+    });
+  const fingers = (type, points) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+    });
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+  await mp.waitForTimeout(600);
+  await fingers("touchStart", [
+    [120, 300],
+    [240, 420],
+  ]);
+  await mp.waitForTimeout(40);
+  const twoDown = await barStyle();
+  await mp.waitForTimeout(500);
+  const twoHeld = await barStyle();
+  await fingers("touchEnd", []);
+  await mp.waitForTimeout(500);
+  const twoUp = await barStyle();
+  check(
+    "touch: two fingers down hide the bar at once, with no fade, until they lift",
+    twoDown.away && twoDown.opacity === "0" && twoHeld.away && !twoUp.away && twoUp.opacity === "1",
+    JSON.stringify({ twoDown, twoHeld, twoUp }),
+  );
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+  await mp.waitForTimeout(600);
+  const zoomedStill = await barStyle();
+  await fingers("touchStart", [[200, 300]]);
+  await fingers("touchMove", [[200, 290]]);
+  await fingers("touchMove", [[200, 280]]);
+  await mp.waitForTimeout(40);
+  const panning = await barStyle();
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 3 });
+  await mp.waitForTimeout(500);
+  const heldAtThree = await barStyle();
+  await fingers("touchEnd", []);
+  await mp.waitForTimeout(500);
+  const fingerUp = await barStyle();
+  check(
+    "touch: a zoomed pan hides the bar; it stays put and away while the finger is down, then returns placed for the new zoom",
+    !zoomedStill.away &&
+      zoomedStill.scale === "0.5" &&
+      panning.away &&
+      heldAtThree.away &&
+      heldAtThree.scale === "0.5" &&
+      !fingerUp.away &&
+      Math.abs(Number(fingerUp.scale) - 1 / 3) < 0.001,
+    JSON.stringify({ zoomedStill, panning, heldAtThree, fingerUp }),
+  );
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+  await mp.waitForTimeout(600);
   const touchScale = await mp.evaluate(() => visualViewport.scale);
   const touchBarZoomed = await touchBar();
   await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });

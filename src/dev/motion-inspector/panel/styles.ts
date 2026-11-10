@@ -49,9 +49,10 @@ export const PANEL_CSS = `
    Panel.tsx sets --lift-ms to 0 while zoomed, and with a mouse it is always 0. */
 @media not (pointer: coarse) { .panel { --lift-ms: 0ms; } }
 .panel[data-hidden] { opacity: 0; pointer-events: none; }
-/* Touch, while a pinch or a zoomed pan is moving the view (Panel.tsx): out fast, and
-   back in on the bar's own 160ms once the view is still. Opacity only. */
-.panel[data-moving] { opacity: 0; pointer-events: none; transition: opacity 90ms var(--ease-out); }
+/* Touch, while a pinch or a zoomed pan is moving the view (Panel.tsx): gone at once
+   (a fade would show the bar at the page's size for longer), and back in on the
+   bar's own 160ms once the view is still. Opacity only. */
+.panel[data-moving] { opacity: 0; pointer-events: none; transition: none; }
 .vv-probe { position: fixed; left: 0; bottom: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; }
 /* The layout viewport's corner, for telling where client coordinates start (viewport.ts). */
 .vv-origin { top: 0; bottom: auto; }
