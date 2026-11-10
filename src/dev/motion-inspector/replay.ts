@@ -9,11 +9,10 @@
 
 import { animationTarget, isToolUI } from "./dom";
 import { createGhost, isGhost } from "./ghosts";
-import { animActiveAt, currentTimeAt, type AnimRecord, type Op, type Take } from "./recorder";
+import { currentTimeAt, shownAt, type AnimRecord, type Op, type Take } from "./recorder";
 
 const FREEZE_CSS =
   "*, *::before, *::after { transition: none !important; animation: none !important; }";
-const KIND_RANK = { "css-transition": 0, "css-animation": 1, waapi: 2, js: 3 } as const;
 
 function flushStyles(): void {
   // Forces style and layout, so the next change is a separate style change.
@@ -139,17 +138,17 @@ export class Replay {
   }
 
   private syncGhosts(t: number): void {
-    const want = this.take.anims
-      .filter((rec) => animActiveAt(rec, t) && rec.target.isConnected)
-      .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.seq - b.seq);
-    const key = want.map((r) => r.seq).join(",");
+    const want = shownAt(this.take, t);
+    const key = want.map(({ rec, held }) => `${rec.seq}${held ? "h" : ""}`).join(",");
     if (key !== this.ghostKey) {
       // Rebuild in composite order so later animations still win, as they did live.
       this.cancelGhosts();
-      for (const rec of want) {
+      for (const { rec, held } of want) {
         try {
           const ghost = createGhost(rec.target, rec.keyframes, {
             ...rec.timing,
+            // A transition fills backwards only; holding its end value takes both.
+            ...(held ? { fill: "both" as const } : {}),
             ...(rec.pseudo ? { pseudoElement: rec.pseudo } : {}),
           });
           this.ghosts.push({ rec, ghost });

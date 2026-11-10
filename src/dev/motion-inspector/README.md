@@ -20,7 +20,7 @@ Keep it private: Agentation is PolyForm Shield 1.0.0 (fine as internal dev tooli
 - **Next's dev badge is off** (`devIndicators: false` in `next.config.ts`): on a phone it sat on top of the bar and took its taps. Errors still show.
 - **Lint:** two React hooks rules are off for this folder (`eslint.config.mjs` says why). `!` marks were added for our `noUncheckedIndexedAccess`; nothing else changed from the original apart from the start-up files.
 - **Tests:** the unit tests are in `test/dev/motion-inspector/` (part of `npm test`). `npm run motion:check` (`src/tools/motion-inspector-check.mjs`, usage at its top) runs the browser checks in headless Chromium against the test page: which pages get the inspector, then speed, freeze, annotations, copy, record and scrub, true distances, scope, page-load takes, the touch bar at 375px, video takes and the Playwright adapter. Every check runs twice, side by side: at screen density 1 and at a real density of 2 (see Density). Run it after any change here; it is no part of `npm test` or CI.
-- **The test page:** `/motion-test` (`test-page/`, development only): eight kinds of motion and a page-load intro. Its class names and data attributes are the check's selectors.
+- **The test page:** `/motion-test` (`test-page/`, development only): eight kinds of motion and a page-load intro; its hover section also has a button that lifts on keyboard focus. Its class names and data attributes are the check's selectors.
 - **After changing the engine,** reload the page: the engine lives on `window`, so hot reload keeps the old one.
 
 ## Not brought over yet
@@ -45,14 +45,16 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 | File | Role |
 |---|---|
 | `recorder.ts` | A take: DOM ops with old/new values, form values, every animation's keyframes/timing and a time map (segments), frames (virtual and real), hover/focus, triggers slice, scope. Page-load ingestion and rebase to first paint. Helpers: `currentTimeAt`, `animActiveAt`, `markerTimes`, `jsMotionAt`. |
-| `replay.ts` | Scrubbing on the real DOM. A freeze sheet (`transition/animation: none`), parked script animations (`effect = null`), undo/redo of ops to the playhead, and paused "ghost" WAAPI animations at their exact time. Exit redoes ops to the end, flushes, removes the sheet, and resumes CSS animations where the take left them. |
+| `replay.ts` | Scrubbing on the real DOM. A freeze sheet (`transition/animation: none`), parked script animations (`effect = null`), undo/redo of ops to the playhead, and paused "ghost" WAAPI animations at their exact time, with held end values (below). Exit redoes ops to the end, flushes, removes the sheet, and resumes CSS animations where the take left them. |
 | `ghosts.ts` | Marks ghost animations so everything else ignores them. |
 | `early.ts` | ⇧L: a dev-only inline `<head>` script (injected by `src/app/layout.tsx`) that records DOM and CSS animations from document_start when the sessionStorage flag `motion-inspector:page-load-take` is set. |
 | `density.ts` | True distances for CSS transitions on `transform` (see Density): measures the page's factor with a hidden probe transition, and divides the lengths in a transform list by it. |
 
 **Density.** Chromium reports the keyframes of a CSS transition on `transform` in device pixels: every length in the list is multiplied by the screen density × the browser's zoom × the element's CSS zoom. On a Retina screen a `translateY(-4px)` reads as `translateY(-8px)`, so a take moved twice as far as the page and the copy stated the doubled distance. The page itself is right, and so are percentages, scale factors, every other property, CSS animations and script animations (measured in Chromium 156; the table is in #247). `density.ts` divides the lengths back wherever a transition's keyframes are read: when the recorder notes an animation (the ghosts are built from the corrected keyframes) and when a live frame is described. The factor is measured when a take starts and when the density changes.
 
-To see the bug, the density has to be real. Playwright's `deviceScaleFactor` context option does not show it: launch with `chromium.launch({ args: ["--force-device-scale-factor=2"] })` and `browser.newContext({ viewport: null })`, start a transition on `transform` with a pixel distance, and read `animation.effect.getKeyframes()`. `npm run motion:check` does this for its density-2 run. ⌘+ browser zoom can't be set in headless Chromium and is not checked; CSS zoom multiplies the same way and is.
+**Held end values.** In a take, a finished CSS transition keeps showing its end value until the next transition on the same element and property starts, the element leaves the page, or the take ends (`recorder.ts`: `markHolds`, `shownAt`). Replay redoes the recorded page changes, but it can't put the pointer or the keyboard focus back on an element, so without the hold a hovered, pressed or focused look fell back to rest the moment its transition ended. Where a recorded page change already gives the end value, the hold shows the same value. A held value is not listed as running: the copy and the inspect card follow the rule for finished animations (shown "@ done" for a second, then dropped).
+
+To see the density bug, the density has to be real. Playwright's `deviceScaleFactor` context option does not show it: launch with `chromium.launch({ args: ["--force-device-scale-factor=2"] })` and `browser.newContext({ viewport: null })`, start a transition on `transform` with a pixel distance, and read `animation.effect.getKeyframes()`. `npm run motion:check` does this for its density-2 run. ⌘+ browser zoom can't be set in headless Chromium and is not checked; CSS zoom multiplies the same way and is.
 
 **Frames and export**
 
@@ -126,6 +128,7 @@ To see the bug, the density has to be real. Playwright's `deviceScaleFactor` con
 
 - `Date.now` lags real time after slow-motion until reload, and `new Date()` isn't virtualized.
 - JS motion shows only its current value (labelled `(JS)`), and its trigger timing is approximate.
+- A held end value (see Held end values) stays until the next transition on that element and property: a later change to the property made with no transition is not seen in a take.
 - Replay doesn't cover the page's own shadow roots, scroll position, canvas, or values set by code without an input event. CSS loop animations resume from their recorded time.
 - In a page-load take, the first few hundred ms run at 1× (before the engine boots), and dropped frames before boot aren't measured (LoAF is).
 - Scoping an element that later unmounts empties the scope.

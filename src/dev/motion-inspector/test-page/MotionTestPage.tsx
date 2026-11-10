@@ -89,7 +89,10 @@ export function MotionTestPage() {
 
         <section className="section">
           <h2>3. Hover transition</h2>
-          <p>Hover a card: it lifts and its shadow grows over 150ms.</p>
+          <p>
+            Hover a card: it lifts and its shadow grows over 150ms. The button lifts when the
+            keyboard focuses it.
+          </p>
           <HoverCards />
         </section>
 

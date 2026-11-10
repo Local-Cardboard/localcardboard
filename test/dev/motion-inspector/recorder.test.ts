@@ -4,13 +4,15 @@ import {
   currentTimeAt,
   jsMotionAt,
   markerTimes,
+  markHolds,
+  shownAt,
   startTimeOf,
   type AnimRecord,
   type Op,
   type Take,
 } from "@/dev/motion-inspector/recorder";
 
-const el = (name: string) => ({ name }) as unknown as Element;
+const el = (name: string, isConnected = true) => ({ name, isConnected }) as unknown as Element;
 
 function rec(over: Partial<AnimRecord>): AnimRecord {
   return {
@@ -25,6 +27,7 @@ function rec(over: Partial<AnimRecord>): AnimRecord {
     bornAt: 100,
     finishedAt: null,
     endedAt: null,
+    heldUntil: null,
     segments: [{ t: 100, ct: 0, rate: 1 }],
     ...over,
   };
@@ -84,6 +87,60 @@ describe("animActiveAt", () => {
     expect(
       animActiveAt(rec({ finishedAt: 600, timing: { duration: 500, fill: "forwards" } }), 1700),
     ).toBe(true);
+  });
+});
+
+describe("held end values", () => {
+  // A hover lift: a transition on `transform`, born at 100, finished at 250.
+  const card = el("card");
+  const lift = (over: Partial<AnimRecord> = {}) =>
+    rec({ target: card, name: "transform", bornAt: 100, finishedAt: 250, ...over });
+  const shown = (anims: AnimRecord[], t: number) => {
+    markHolds(anims);
+    return shownAt(take({ anims }), t).map((s) => [s.rec.seq, s.held]);
+  };
+
+  it("a finished transition holds its end value until the take ends", () => {
+    expect(shown([lift()], 200)).toEqual([[0, true]]);
+    expect(shown([lift()], 500)).toEqual([[0, true]]);
+    expect(shown([lift()], 2000)).toEqual([[0, true]]); // long past the 1s it stays listed
+  });
+
+  it("…or until the next transition on the same element and property starts", () => {
+    const drop = lift({
+      seq: 1,
+      bornAt: 600,
+      finishedAt: 750,
+      segments: [{ t: 600, ct: 0, rate: 1 }],
+    });
+    expect(shown([lift(), drop], 599)).toEqual([[0, true]]);
+    // The lift stays for its second of "@ done", but no longer holds; the drop takes over.
+    expect(shown([lift(), drop], 600)).toEqual([
+      [0, false],
+      [1, true],
+    ]);
+    expect(shown([lift(), drop], 1900)).toEqual([[1, true]]);
+  });
+
+  it("a transition on another property, or on another element, ends no hold", () => {
+    const shadow = lift({ seq: 1, name: "box-shadow", bornAt: 600, finishedAt: null });
+    const other = lift({ seq: 2, target: el("other"), bornAt: 600, finishedAt: null });
+    expect(shown([lift(), shadow, other], 1900)).toEqual([
+      [0, true],
+      [1, false],
+      [2, false],
+    ]);
+  });
+
+  it("…or until the element leaves the page", () => {
+    const gone = el("gone", false);
+    expect(shown([lift({ target: gone })], 500)).toEqual([]);
+  });
+
+  it("a cancelled transition, a CSS animation and a script animation hold nothing", () => {
+    expect(shown([lift({ finishedAt: null, endedAt: 180 })], 500)).toEqual([]);
+    expect(shown([lift({ kind: "css-animation" })], 2000)).toEqual([]);
+    expect(shown([lift({ kind: "waapi" })], 500)).toEqual([[0, false]]);
   });
 });
 

@@ -71,6 +71,14 @@ export interface AnimRecord {
   finishedAt: number | null;
   /** Canceled or auto-removed: stops affecting the page from here. */
   endedAt: number | null;
+  /**
+   * A finished CSS transition keeps showing its end value until this moment: when
+   * the next transition on the same element and property starts, else the take's
+   * end (Infinity). Replay can't put the pointer or the keyboard focus back on an
+   * element, so without the hold a hovered, pressed or focused look falls back to
+   * rest as its transition ends. null: holds nothing. Set by markHolds.
+   */
+  heldUntil: number | null;
   segments: Segment[];
 }
 
@@ -349,6 +357,7 @@ export class Recorder {
       bornAt,
       finishedAt: null,
       endedAt: null,
+      heldUntil: null,
       segments: [],
     };
     this.records.set(anim, rec);
@@ -546,6 +555,7 @@ export class Recorder {
       );
       // Ops are pushed in order, but keep them strictly sorted for the seek cursor.
       this.take.ops.sort((a, b) => a.t - b.t);
+      markHolds(this.take.anims);
     }
     return this.take;
   }
@@ -605,9 +615,50 @@ export const RECENT_DONE_MS = 1000;
 export function animActiveAt(rec: AnimRecord, t: number): boolean {
   if (t < rec.bornAt) return false;
   if (rec.endedAt !== null && t >= rec.endedAt) return false;
-  if (rec.finishedAt !== null && t >= rec.finishedAt + RECENT_DONE_MS && !fillsForwards(rec))
+  if (
+    rec.finishedAt !== null &&
+    t >= rec.finishedAt + RECENT_DONE_MS &&
+    !fillsForwards(rec) &&
+    !holdsAt(rec, t)
+  )
     return false;
   return rec.segments.length > 0;
+}
+
+/** Give every finished CSS transition its hold (AnimRecord.heldUntil), once the take's times are final. */
+export function markHolds(anims: AnimRecord[]): void {
+  for (const rec of anims) {
+    if (rec.kind !== "css-transition" || rec.finishedAt === null) continue;
+    const next = anims.filter(
+      (o) =>
+        o.seq > rec.seq &&
+        o.kind === "css-transition" &&
+        o.target === rec.target &&
+        o.pseudo === rec.pseudo &&
+        o.name === rec.name,
+    );
+    rec.heldUntil = Math.min(Infinity, ...next.map((o) => o.bornAt));
+  }
+}
+
+/** Past its end, does this transition still show its end value at time t? */
+function holdsAt(rec: AnimRecord, t: number): boolean {
+  return rec.heldUntil !== null && t < rec.heldUntil;
+}
+
+// Composite order: later animations still win in a take, as they did live.
+const KIND_RANK = { "css-transition": 0, "css-animation": 1, waapi: 2, js: 3 } as const;
+
+/**
+ * The recorded animations a take shows at time t, in composite order. `held`: once
+ * past its end it goes on showing its end value (a known limit: a later change to
+ * that property made with no transition is not seen).
+ */
+export function shownAt(take: Take, t: number): { rec: AnimRecord; held: boolean }[] {
+  return take.anims
+    .filter((rec) => animActiveAt(rec, t) && rec.target.isConnected)
+    .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.seq - b.seq)
+    .map((rec) => ({ rec, held: holdsAt(rec, t) }));
 }
 
 /** Markers on the timeline: where finite animations (and JS-driven bursts) start, merged when close. */

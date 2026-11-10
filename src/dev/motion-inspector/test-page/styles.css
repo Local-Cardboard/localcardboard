@@ -172,6 +172,13 @@ button {
   transform: translateY(-2px);
   box-shadow: 0 8px 20px rgb(0 0 0 / 0.1);
 }
+.focus-lift {
+  margin-top: 12px;
+  transition: transform 150ms ease-out;
+}
+.focus-lift:focus-visible {
+  transform: translateY(-2px);
+}
 
 /* Shared button */
 .button {
