@@ -17,7 +17,9 @@ import {
   barPlacement,
   chromeLiftSample,
   isTypingInPage,
+  layoutOrigin,
   layoutSize,
+  setOriginProbe,
   stickyLift,
   visibleArea,
 } from "./viewport";
@@ -95,14 +97,19 @@ function nearestSlot(cy: number): Slot {
  */
 function placeInView(el: HTMLElement, slot: Slot, probe: HTMLElement | null): void {
   const top = slot === "top-center";
+  // Fixed elements are placed from the layout viewport's corner, which client
+  // coordinates don't always start at (viewport.ts): measure from the corner.
+  const origin = layoutOrigin();
+  const seen = visibleArea();
+  const area = { ...seen, left: seen.left - origin.x, top: seen.top - origin.y };
   const layout = layoutSize();
-  if (probe) layout.height = probe.getBoundingClientRect().top;
+  if (probe) layout.height = probe.getBoundingClientRect().top - origin.y;
   // The CSS anchor: 16px plus the phone's safe area.
   const style = getComputedStyle(el);
   const inset = parseFloat(top ? style.top : style.bottom);
   const p = barPlacement(
     layout,
-    visibleArea(),
+    area,
     top ? "top" : "bottom",
     MARGIN,
     Number.isFinite(inset) ? inset : MARGIN,
@@ -255,10 +262,15 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     vv?.addEventListener("resize", place);
     vv?.addEventListener("scroll", place);
     window.addEventListener("resize", place);
+    // Safari reports a pinch late; the fingers moving and lifting are extra prompts.
+    window.addEventListener("touchmove", place, { passive: true, capture: true });
+    window.addEventListener("touchend", place, { passive: true, capture: true });
     return () => {
       vv?.removeEventListener("resize", place);
       vv?.removeEventListener("scroll", place);
       window.removeEventListener("resize", place);
+      window.removeEventListener("touchmove", place, true);
+      window.removeEventListener("touchend", place, true);
     };
   }, [slot]);
 
@@ -738,6 +750,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       )}
       <Overlays engine={engine} state={state} annotating={annotating} agentation={agentation} />
       <div ref={probeRef} className="vv-probe" aria-hidden="true" />
+      <div ref={setOriginProbe} className="vv-probe vv-origin" aria-hidden="true" />
       {viewportDebug && <div className="vv-debug">{viewportDebug}</div>}
       <div
         ref={panelRef}

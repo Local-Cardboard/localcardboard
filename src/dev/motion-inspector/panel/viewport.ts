@@ -46,7 +46,28 @@ export function stickyLift(current: number, sample: number | null): number {
 // While zoomed the visible area already stops above Safari's toolbar, so the lift
 // above is switched off (Panel.tsx).
 
-/** The piece of the layout viewport that is on screen, in layout px, and its zoom. */
+// Client coordinates (an element's box, the pointer) are measured from the layout
+// viewport's corner in Chromium. Safari measures them from the corner of what is on
+// screen whenever that is offset: pinch-zoomed and panned, or pushed up by the
+// keyboard. Fixed elements are placed from the layout viewport's corner in both. A
+// fixed probe at that corner (the bar registers it) says where it is in client
+// coordinates, so nothing here assumes either convention. Seen on Ronny's iPhone,
+// Nov 10, 2026: no bar when pinched in, and the outline 60px above its element.
+let originProbe: Element | null = null;
+
+/** The fixed, zero-size element at the layout viewport's top-left corner. */
+export function setOriginProbe(el: Element | null): void {
+  originProbe = el;
+}
+
+/** The layout viewport's corner in client coordinates: (0, 0) in Chromium. */
+export function layoutOrigin(): { x: number; y: number } {
+  if (!originProbe?.isConnected) return { x: 0, y: 0 };
+  const r = originProbe.getBoundingClientRect();
+  return { x: r.left, y: r.top };
+}
+
+/** The piece of the page that is on screen, in client coordinates, and its zoom. */
 export interface VisibleArea {
   left: number;
   top: number;
@@ -62,9 +83,10 @@ export function visibleArea(): VisibleArea {
   const whole = { left: 0, top: 0, ...layoutSize(), scale: 1 };
   const vv = window.visualViewport;
   if (!vv || Math.abs(vv.scale - 1) <= ZOOM_SLACK) return whole;
+  const origin = layoutOrigin();
   return {
-    left: vv.offsetLeft,
-    top: vv.offsetTop,
+    left: origin.x + vv.offsetLeft,
+    top: origin.y + vv.offsetTop,
     width: vv.width,
     height: vv.height,
     scale: vv.scale,
@@ -78,6 +100,7 @@ export function layoutSize(): { width: number; height: number } {
 }
 
 /**
+ * `layout` and `area` are measured from the layout viewport's corner.
  * How to move and scale the bar from its CSS anchor (centred, `inset` from the
  * bottom or top of the layout viewport: the margin plus a phone's safe area) so it
  * sits centred in the visible area, `margin` px on screen from its edge, at its

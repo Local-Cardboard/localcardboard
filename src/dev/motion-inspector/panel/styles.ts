@@ -50,6 +50,8 @@ export const PANEL_CSS = `
 @media not (pointer: coarse) { .panel { --lift-ms: 0ms; } }
 .panel[data-hidden] { opacity: 0; pointer-events: none; }
 .vv-probe { position: fixed; left: 0; bottom: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; }
+/* The layout viewport's corner, for telling where client coordinates start (viewport.ts). */
+.vv-origin { top: 0; bottom: auto; }
 /* ?mi-debug=viewport: the numbers behind the lift, for checking on a real phone. */
 .vv-debug {
   position: fixed;

@@ -12,7 +12,7 @@ import { elementLabel, isToolUI } from "../dom";
 import { pointerOf } from "../picker";
 import { realTime } from "../realtime";
 import type { Rect } from "../types";
-import { visibleArea, type VisibleArea } from "./viewport";
+import { layoutOrigin, visibleArea, type VisibleArea } from "./viewport";
 
 const INSPECT_REFRESH_MS = 120;
 const CARD_W = 300;
@@ -206,6 +206,11 @@ export function Overlays({
   // runs every frame while something is outlined (the loop above sets state).
   const area = visibleArea();
   const k = 1 / area.scale;
+  // Boxes and the pointer are in client coordinates; the overlays are fixed, placed
+  // from the layout viewport's corner. Where the two differ (Safari, viewport.ts),
+  // the whole layer is moved by the difference.
+  const origin = layoutOrigin();
+  const shift = origin.x || origin.y ? `translate(${-origin.x}px, ${-origin.y}px)` : undefined;
 
   // Card below the element if there's room, else above; kept inside what is on screen.
   // Its width is in its own px; everything else here is in layout px.
@@ -242,7 +247,11 @@ export function Overlays({
   }
 
   return (
-    <div className="overlays" aria-hidden="true" style={{ "--k": k } as CSSProperties}>
+    <div
+      className="overlays"
+      aria-hidden="true"
+      style={{ "--k": k, transform: shift } as CSSProperties}
+    >
       {scopeRects.map((r, i) => (
         <div key={i} className="scope-box" style={boxStyle(r)} />
       ))}

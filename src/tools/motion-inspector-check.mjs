@@ -2967,6 +2967,97 @@ try {
     JSON.stringify({ barLoadedZoomed, barBack }),
   );
 
+  // Safari measures boxes from the corner of what is on screen; Chromium from the
+  // corner of the whole window. Fake Safari's way (every box moved by the visible
+  // area's offset) and check the bar and the outline against the true boxes: seen on
+  // Ronny's iPhone, Nov 10, 2026 (no bar when pinched in; the outline 60px too high).
+  await page.evaluate(() => {
+    const real = Element.prototype.getBoundingClientRect;
+    window.__realRect = (el) => real.call(el);
+    Element.prototype.getBoundingClientRect = function () {
+      const r = real.call(this);
+      return new DOMRect(
+        r.x - visualViewport.offsetLeft,
+        r.y - visualViewport.offsetTop,
+        r.width,
+        r.height,
+      );
+    };
+    // Points go in the same way.
+    for (const proto of [Document.prototype, ShadowRoot.prototype])
+      for (const name of ["elementFromPoint", "elementsFromPoint"]) {
+        const lookup = proto[name];
+        proto[name] = function (x, y) {
+          return lookup.call(this, x + visualViewport.offsetLeft, y + visualViewport.offsetTop);
+        };
+      }
+  });
+  await zoom(3);
+  await page.mouse.move(200, 150);
+  await page.mouse.wheel(240, 300);
+  await wait(400);
+  const safariBar = await page.evaluate(() => {
+    const v = visualViewport;
+    const r = window.__realRect(
+      document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".clip"),
+    );
+    const round = (n) => Math.round(n * 10) / 10;
+    return {
+      left: round((r.left - v.offsetLeft) * v.scale),
+      right: round((v.offsetLeft + v.width - r.right) * v.scale),
+      top: round((r.top - v.offsetTop) * v.scale),
+      bottom: round((v.offsetTop + v.height - r.bottom) * v.scale),
+      width: round(r.width * v.scale),
+      height: round(r.height * v.scale),
+      panned: v.offsetTop > 50 && v.offsetLeft > 50,
+    };
+  });
+  check(
+    "boxes measured Safari's way: the zoomed bar is still at the bottom centre of what is on screen",
+    safariBar.panned && near({ ...safariBar, panned: 0 }, { ...barRest, panned: 0 }),
+    JSON.stringify(safariBar),
+  );
+  // Inspect on, through the engine: Safari's way moves the pointer's coordinates too.
+  await page.keyboard.press("Shift+KeyI");
+  await wait(300);
+  const safariTarget = await page.evaluate(() => {
+    const v = visualViewport;
+    // Something on screen: the element at the middle of the visible area.
+    const el = document.elementFromPoint(v.width / 2, v.height / 2);
+    el.setAttribute("data-safari-target", "");
+    const r = window.__realRect(el);
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, ox: v.offsetLeft, oy: v.offsetTop };
+  });
+  await page.evaluate((t) => {
+    // The pointer as Safari reports it: from the visible area's corner.
+    const at = { clientX: t.x - t.ox, clientY: t.y - t.oy, pointerType: "mouse", bubbles: true };
+    window.dispatchEvent(new PointerEvent("pointermove", at));
+  }, safariTarget);
+  await wait(500);
+  const safariOutline = await page.evaluate(() => {
+    const box = document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector(".inspect-box");
+    const el = document.querySelector("[data-safari-target]");
+    el.removeAttribute("data-safari-target");
+    if (!box) return null;
+    const a = window.__realRect(box);
+    const b = window.__realRect(el);
+    return [a.left - b.left, a.top - b.top, a.width - b.width, a.height - b.height].map(
+      (n) => Math.round(n * 10) / 10,
+    );
+  });
+  check(
+    "boxes measured Safari's way: the outline is on its element",
+    safariOutline && safariOutline.every((d) => Math.abs(d) <= 1),
+    JSON.stringify(safariOutline),
+  );
+  await page.keyboard.press("Shift+KeyI");
+  await zoom(1);
+  await page.reload(); // back to the browser's own way of measuring
+  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await wait(1500);
+
   // Scrubbing while zoomed: a press on the track seeks to the time drawn there.
   await engine(() => window.__motionInspector.startRecording());
   await page.click(".account-trigger");
