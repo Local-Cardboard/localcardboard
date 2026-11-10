@@ -173,7 +173,7 @@ Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243), and colour go
 | Prussian Blue | `#010622` | `oklch(0.14 0.062 264.385)` | no ramp | secondary |
 | Dark Coffee | `#331E09` | `oklch(0.258 0.046 63.048)` | no ramp | secondary |
 
-Dark Green was first sent as `#164244` and called Dark Teal. Sev has no teal anywhere: `#164233` is the colour (Ronny, Nov 9). Brightened, its hue (167.5) turns minty and reads as teal, so the Green ramp's light steps (50 to 600) aren't used for marks or text. The bright green is **Leaf**, `oklch(0.72 0.14 150)`, nearer true green; it isn't one of Sev's six and is provisional until Ronny confirms it.
+Dark Green was first sent as `#164244` and called Dark Teal. Sev has no teal anywhere: `#164233` is the colour (Ronny, Nov 9). Brightened, its hue (167.5) turns minty and reads as teal, so the Green ramp's light steps (50 to 600) aren't used for marks or text. The bright green is **Leaf**, `oklch(0.71 0.085 150)`, nearer true green and kept quiet (Ronny quietened it from chroma 0.14); it isn't one of Sev's six and is provisional until Ronny confirms it.
 
 - **Ramps:** Wheat, Brick, Cinnamon and Green, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). Sev's colour is a step of its own ramp, unchanged; the other steps are worked out from it and stay inside sRGB.
 - **Neutral:** the grays, with a whisper of Dark Green's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 167.532)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
@@ -195,8 +195,8 @@ Dark Green was first sent as `#164244` and called Dark Teal. Sev has no teal any
 | `primary` | Dark Green | the one bold fill on a screen | |
 | `primary-pressed` | Green 700 | a pressed primary fill | |
 | `on-primary` | Wheat 50 | text on a primary fill | 10.32:1 (6.66:1 pressed) |
-| `primary-bright`, `focus` | Leaf | the green of a small mark: a focus outline, a caret, a count | 8.21:1 on the page, 7.37:1 on a surface, 5.90:1 raised |
-| `on-primary-bright` | Neutral 1000 | a number on a green dot | 8.21:1 |
+| `primary-bright`, `focus` | Leaf | the green of a small mark: a focus outline, a caret, a count | 7.75:1 on the page, 6.96:1 on a surface, 5.57:1 raised |
+| `on-primary-bright` | Neutral 1000 | a number on a green dot | 7.75:1 |
 | `accent` | Wheat | a highlight | 13.60:1 on the page |
 | `accent-warm` | Cinnamon 300 | Cinnamon as text or a small mark | 8.21:1 on the page, 5.89:1 raised |
 | `accent-fill` | Cinnamon Wood | Cinnamon as a small fill | |

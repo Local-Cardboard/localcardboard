@@ -74,7 +74,7 @@
   /* Leaf: the bright green for small marks (a focus outline, a caret, a count).
      Not one of Sev's six: Dark Green's own hue turns teal when brightened, so
      this sits nearer true green. Provisional until Ronny confirms it. */
-  --color-leaf: oklch(0.72 0.14 150);
+  --color-leaf: oklch(0.71 0.085 150); /* quietened from chroma 0.14 (Ronny, Nov 9) */
 
   /* Neutral: grays with a whisper of Dark Green's hue, so they feel related to
      the brand without reading as green (Ronny, Nov 9). */
