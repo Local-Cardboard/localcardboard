@@ -3,8 +3,10 @@ import {
   combineWithAgentation,
   estimateTokens,
   formatExport,
+  inspectLines,
   progressLabel,
   roundValue,
+  valueText,
 } from "@/dev/motion-inspector/format";
 import { pickPending } from "@/dev/motion-inspector/store";
 import type {
@@ -145,7 +147,7 @@ describe("formatExport (moderate)", () => {
         "  - opacity (500ms cubic-bezier(0.7, 0, 0.84, 0) @ 8%)",
         "  - opacity: 0.92 [1 → 0]",
         "  - transform (160ms cubic-bezier(0.19, 1, 0.22, 1) @ done)",
-        "  - transform: matrix(0.98, 0, 0, 0.98, 0, -4) [translateY(0px) scale(1) → translateY(-4px) scale(0.98)]",
+        "  - transform: translateY(-4px) scale(0.98) [translateY(0px) scale(1) → translateY(-4px) scale(0.98)]",
       ].join("\n"),
     );
   });
@@ -591,5 +593,74 @@ describe("names in the copy", () => {
       annotations: [{ number: 1, comment: "x", capture: c }],
     });
     expect(text).toContain("- Element: [data-account-menu] Account menu div.menu\n");
+  });
+});
+
+// ---- values (#259) ----
+
+describe("values as translate, scale and rotate", () => {
+  it("prints a plain move as its translate", () => {
+    expect(valueText("matrix(1, 0, 0, 1, 0, -6.29)", 2)).toBe("translateY(-6.29px)");
+    expect(valueText("matrix(1, 0, 0, 1, 12.3456, 0)", 2)).toBe("translateX(12.35px)");
+    expect(valueText("matrix(1, 0, 0, 1, 3, -4)", 2)).toBe("translate(3px, -4px)");
+  });
+
+  it("prints a move with a scale, or with a turn, as translate plus scale or rotate, rounded", () => {
+    expect(valueText("matrix(0.979999, 0, 0, 0.98, 0, -4.0001)", 2)).toBe(
+      "translateY(-4px) scale(0.98)",
+    );
+    expect(valueText("matrix(1.5, 0, 0, 0.5, 2, 0)", 2)).toBe("translateX(2px) scale(1.5, 0.5)");
+    expect(valueText("matrix(0.866025, 0.5, -0.5, 0.866025, 10, -3.3333)", 2)).toBe(
+      "translate(10px, -3.33px) rotate(30deg)",
+    );
+    expect(valueText("matrix(1.41421, -1.41421, 1.41421, 1.41421, 0, 0)", 2)).toBe(
+      "rotate(-45deg) scale(2)",
+    );
+    expect(valueText("matrix(-1, 0, 0, 1, 0, 0)", 2)).toBe("scaleX(-1)");
+  });
+
+  it("prints the identity matrix as none", () => {
+    expect(valueText("matrix(1, 0, 0, 1, 0, 0)", 2)).toBe("none");
+    expect(valueText("matrix(1, 0, 0, 1, 0.0001, -0.0001)", 2)).toBe("none");
+  });
+
+  it("prints a skew and a matrix3d as they are", () => {
+    expect(valueText("matrix(1, 0, 0.5, 1, 0, 0)", 2)).toBe("matrix(1, 0, 0.5, 1, 0, 0)");
+    const m3d = "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -4, 0, 1)";
+    expect(valueText(m3d, 2)).toBe(m3d);
+  });
+
+  it("rounds any other value as before", () => {
+    expect(valueText("0.920123", 2)).toBe("0.92");
+    expect(valueText("rgba(0, 0, 0, 0.1)", 2)).toBe("rgba(0, 0, 0, 0.1)");
+  });
+
+  const lift = anim({
+    name: "transform",
+    duration: 150,
+    properties: [
+      {
+        property: "transform",
+        from: "none",
+        to: "translateY(-4px)",
+        path: null,
+        current: "matrix(1, 0, 0, 1, 0, -3.1)",
+      },
+    ],
+  });
+  const card: ElementSnap = { ...menu, anims: [lift], relation: "page" };
+
+  it("prints the copy's current value that way, and the keyframe range as authored", () => {
+    const text = formatExport({
+      frame: frame({ elements: [card] }),
+      detail: "moderate",
+      annotations: [],
+    });
+    expect(text).toContain("- transform: translateY(-3.1px) [none → translateY(-4px)] (150ms");
+    expect(text).not.toContain("matrix(");
+  });
+
+  it("prints the inspect card's value the same way", () => {
+    expect(inspectLines(card)[0]).toBe("transform: translateY(-3.1px) [none → translateY(-4px)]");
   });
 });
