@@ -1,56 +1,69 @@
 import styles from "./typing.module.css";
 
-// Three answers to one question (Ronny, Nov 9): what happens the moment a
-// player starts to type a card name? Each lives beside the kept search bar as
-// a layer over it, so the bar itself is untouched until one is kept. They play
-// once, on the first letter; later letters do nothing (typing is too frequent
-// to animate).
+// What happens the moment a player starts to type a card name? (Ronny, Nov 9.)
+// Round 1 was Deal, Handoff, Pulse; he picked Handoff, his original thought:
+// the words "Search cards" themselves answer. Round 2 riffs on it: four ways
+// for those words to make room for the first letter and to come back when the
+// bar is cleared. Each is a layer over the kept search bar (the field's own
+// placeholder is hidden under it), so the bar is untouched until one is kept.
+// They move once, on the first letter; later letters do nothing.
 
 export interface TypingProps {
-  /** Counts each time the bar goes from empty to typed; 0 until the first. */
-  started: number;
   /** There is text in the bar. */
   typed: boolean;
 }
 
-/**
- * Deal: the deck answers. A card leaves the top of the deck and slides toward
- * the first letter, fading as it goes, as if dealt onto the name being typed.
- */
-export function Deal({ started }: TypingProps) {
-  if (started === 0) return null;
-  return (
-    <svg key={started} className={styles.deal} viewBox="0 0 18 9" aria-hidden="true">
-      <polygon points="10,0 18,4 8,9 0,5" />
-    </svg>
-  );
-}
+const WORDS = "Search cards";
 
-/**
- * Handoff: the words answer. "Search cards" doesn't blink out: it lifts away
- * as the first letter lands, and settles back when the bar is cleared.
- */
-export function Handoff({ typed }: TypingProps) {
+/** Lift (round 1's Handoff): the words rise 8px and fade. */
+export function Lift({ typed }: TypingProps) {
   return (
-    <span className={styles.handoff} data-typed={typed || undefined} aria-hidden="true">
-      Search cards
+    <span className={`${styles.words} ${styles.lift}`} data-typed={typed || undefined} aria-hidden>
+      {WORDS}
     </span>
   );
 }
 
-/**
- * Pulse: the bar answers. Its green outline sends one ring outward and it
- * fades: the bar heard the first letter.
- */
-export function Pulse({ started }: TypingProps) {
-  if (started === 0) return null;
-  return <span key={started} className={styles.pulse} aria-hidden="true" />;
+/** Push: the first letter shoves the words along the line, to the right, and they fade. */
+export function Push({ typed }: TypingProps) {
+  return (
+    <span className={`${styles.words} ${styles.push}`} data-typed={typed || undefined} aria-hidden>
+      {WORDS}
+    </span>
+  );
+}
+
+/** Wipe: the words are typed over. They are erased from the left, where the letter lands, without moving. */
+export function Wipe({ typed }: TypingProps) {
+  return (
+    <span className={`${styles.words} ${styles.wipe}`} data-typed={typed || undefined} aria-hidden>
+      {WORDS}
+    </span>
+  );
+}
+
+/** Scatter: the letters leave one after another, left to right, like cards dealt off a deck. */
+export function Scatter({ typed }: TypingProps) {
+  return (
+    <span
+      className={`${styles.words} ${styles.scatter}`}
+      data-typed={typed || undefined}
+      aria-hidden
+    >
+      {[...WORDS].map((letter, i) => (
+        <span key={i} style={{ transitionDelay: `${i * 12}ms` }}>
+          {letter}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 export const TYPING_VARIANTS = [
-  { name: "Deal", Layer: Deal, className: undefined },
-  { name: "Handoff", Layer: Handoff, className: styles.handoffStage },
-  { name: "Pulse", Layer: Pulse, className: undefined },
+  { name: "Lift", Layer: Lift },
+  { name: "Push", Layer: Push },
+  { name: "Wipe", Layer: Wipe },
+  { name: "Scatter", Layer: Scatter },
 ];
 
 export const stageClass = styles.stage;

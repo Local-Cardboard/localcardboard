@@ -27,10 +27,6 @@
   --sb-action-pressed: var(--color-border);
   --sb-shadow: var(--color-shadow);
 
-  /* The icon's size: 24px unless SearchBar is told otherwise. The bar and the
-     field give up the difference, so typed text starts 44px in at any size. */
-  --sb-icon-size: 24px;
-
   --sb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   /* How long anything takes to fade out: quicker than it came in. SearchBar.tsx
      takes it out of the page after the same time (LEAVE_MS). */
@@ -174,7 +170,7 @@
   align-items: center;
   height: 48px;
   box-sizing: border-box;
-  padding: 0 2px 0 calc(24px - var(--sb-icon-size) / 2);
+  padding: 0 2px 0 12px;
   border-radius: 24px;
   background: var(--sb-bar);
 }
@@ -189,7 +185,7 @@
   min-width: 0;
   height: 44px;
   margin: 0;
-  padding: 0 0 0 calc(20px - var(--sb-icon-size) / 2);
+  padding: 0 0 0 8px;
   border: 0;
   outline: 0;
   background: transparent;
@@ -214,26 +210,31 @@
 }
 
 /* The icon: a magnifier at rest. When the bar is tapped the lens lays flat
-   into the top card of a deck and two cards fan out under it. It is drawn
-   afresh for each size (SearchIcon.tsx), on that size's own pixel grid, with
-   the cards running two across for one down, so their edges land on pixels.
-   The numbers a size brings: where the top card sits (--x, --y), how far
-   apart the cards are (--step), how far a shuffled card flies (--fx, --fy)
-   and how high the found card lifts (--lift). */
+   into the top card of a deck and two cards fan out under it. Drawn on a 24px
+   grid; the cards run two across for one down, so their edges land on pixels.
+   Typed text starts 44px into the bar: 12px, the icon, 8px. */
 .icon {
   flex: none;
-  width: var(--sb-icon-size);
-  height: var(--sb-icon-size);
+  width: 24px;
+  height: 24px;
   overflow: visible;
   --ease: cubic-bezier(0.25, 0.1, 0, 1);
+  /* Where the top card sits, how far apart the cards are, how far a shuffled
+     card flies (across, down) and how high the found card lifts. */
+  --x: 3px;
+  --y: 4px;
+  --step: 4px;
+  --fx: 4px;
+  --fy: 2px;
+  --lift: 3px;
 }
 
 .glass {
   fill: none;
   stroke: var(--sb-icon);
-  stroke-width: var(--stroke);
+  stroke-width: 1.75;
   stroke-linecap: round;
-  transform-origin: var(--lens) var(--lens);
+  transform-origin: 11px 11px;
   transition:
     opacity 200ms var(--ease),
     transform 300ms var(--ease);
@@ -411,7 +412,7 @@
   }
 }
 
-/* Found: the top card lifts a little off the stack (2px at 20px), inside the icon's own box, and
+/* Found: the top card lifts 3px off the stack, inside the icon's own box, and
    turns Wheat. (At 5px it left the box and read as a jump: Ronny, Nov 9.) */
 .icon[data-state="found"] .top {
   transform: translate(var(--x), calc(var(--y) - var(--lift)));

@@ -20,8 +20,9 @@ import { TYPING_VARIANTS, stageClass } from "./typing/variants";
 // and /preview shows it one frame per state.
 //
 // The picker is back for one question (Ronny, Nov 9, late): what happens the
-// moment a player starts to type a card name? Three versions, in ./typing, each
-// a layer over the kept bar. Deleted, or folded into the bar, once he keeps one.
+// moment a player starts to type a card name? Round 1 (Deal, Handoff, Pulse) →
+// Handoff: the words "Search cards" answer. Round 2, in ./typing, riffs on it:
+// Lift, Push, Wipe, Scatter. Folded into the bar once he keeps one.
 //
 // How it got here (Nov 9), each round a riff on Ronny's pick from the one before:
 // 1. Gives way, Wraps, Chips → Chips: the bar holds only what was typed; the
@@ -76,16 +77,9 @@ export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
     initialVariant >= 0 && initialVariant < TYPING_VARIANTS.length ? initialVariant : 0,
   );
   const [run, setRun] = useState(0);
-  // Counts each time the bar goes from empty to typed.
-  const [started, setStarted] = useState(0);
-  const type = (next: string) => {
-    if (text === "" && next !== "") setStarted((n) => n + 1);
-    setText(next);
-  };
   const pick = useCallback((index: number) => {
     setVariant(index);
     setRun((n) => n + 1);
-    setStarted(0);
     const url = new URL(window.location.href);
     url.searchParams.set("v", String(index + 1));
     window.history.replaceState(null, "", url);
@@ -93,14 +87,10 @@ export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
   // Replay: the bar is emptied, then a first letter is typed for you.
   const replay = useCallback(() => {
     setRun((n) => n + 1);
-    setStarted(0);
     setText("");
-    setTimeout(() => {
-      setText("S");
-      setStarted(1);
-    }, 400);
+    setTimeout(() => setText("S"), 400);
   }, []);
-  const { Layer, className: variantClass } = TYPING_VARIANTS[variant] ?? TYPING_VARIANTS[0]!;
+  const { Layer } = TYPING_VARIANTS[variant] ?? TYPING_VARIANTS[0]!;
   // Which sample set the round button turns on, and whether it's on.
   const [setKey, setSetKey] = useState("and-or");
   const [on, setOn] = useState(true);
@@ -123,11 +113,11 @@ export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
           Top bar
         </div>
         <div className={styles.searchArea}>
-          <div key={run} className={`${stageClass} ${variantClass ?? ""}`}>
+          <div key={run} className={stageClass}>
             <SearchBar
               value={text}
               onChange={(next) => {
-                type(next);
+                setText(next);
                 setStatus("idle");
               }}
               onSearch={() => {
@@ -140,7 +130,7 @@ export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
               onUndoClear={() => setOn(true)}
               onAdvancedSearch={() => setOn(!on)}
             />
-            <Layer started={started} typed={text !== ""} />
+            <Layer typed={text !== ""} />
           </div>
         </div>
         <div className={styles.box} style={{ height: 480, margin: "0 16px" }}>
@@ -199,7 +189,7 @@ export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
         </p>
         <div className={styles.samples}>
           {SAMPLES.map((s) => (
-            <button key={s.label} type="button" onClick={() => type(s.text)}>
+            <button key={s.label} type="button" onClick={() => setText(s.text)}>
               {s.label}
             </button>
           ))}

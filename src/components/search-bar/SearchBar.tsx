@@ -1,7 +1,7 @@
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FilterGroup } from "./filters";
 import { ExprText, Ledger } from "./Ledger";
-import { SearchIcon, type SearchIconSize, type SearchIconState } from "./SearchIcon";
+import { SearchIcon, type SearchIconState } from "./SearchIcon";
 import styles from "./search-bar.module.css";
 
 // The search bar (DESIGN.md § Components, Search). Kept by Ronny on Nov 9,
@@ -45,8 +45,6 @@ export interface SearchBarProps {
   ledgerOpen?: boolean;
   /** Design frames only: draw this state without the interaction. */
   show?: "focused" | "pressed" | "cleared";
-  /** The icon's size in px. 24 unless a design frame is comparing sizes. */
-  iconSize?: SearchIconSize;
 }
 
 /** How long "Filters cleared · Undo" stays. */
@@ -110,7 +108,6 @@ export function SearchBar({
   status = "idle",
   ledgerOpen,
   show,
-  iconSize = 24,
 }: SearchBarProps) {
   const [focused, setFocused] = useState(false);
   const [shuffling, setShuffling] = useState(false);
@@ -199,7 +196,6 @@ export function SearchBar({
       role="search"
       className={styles.search}
       data-show={show}
-      style={{ "--sb-icon-size": `${iconSize}px` } as CSSProperties}
       onSubmit={(e) => {
         e.preventDefault();
         input.current?.blur();
@@ -208,7 +204,7 @@ export function SearchBar({
     >
       <div className={styles.row}>
         <div className={styles.bar}>
-          <SearchIcon state={icon} size={iconSize} onShuffled={() => setShuffling(false)} />
+          <SearchIcon state={icon} onShuffled={() => setShuffling(false)} />
           <input
             {...fieldProps}
             ref={input}

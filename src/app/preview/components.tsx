@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { IconSizesFrame, SearchBarFrame } from "./SearchBarFrame";
+import { SearchBarFrame } from "./SearchBarFrame";
 import { LONGEST_NAME, filterSet } from "./search-bar-samples";
 
 /** One component on /preview: every state it has, for Ronny's check before he approves it. */
@@ -46,11 +46,6 @@ export const previewComponents: PreviewComponent[] = [
       { part: "Ledger panel, its edge, its shadow", roles: ["surface-raised", "border", "shadow"] },
     ],
     states: [
-      {
-        label:
-          "Icon size: 20, 24 or 28px. Tap a bar to see it shuffle; type and press search to see it load and find",
-        render: () => <IconSizesFrame />,
-      },
       { label: "Empty", render: () => <SearchBarFrame /> },
       {
         label: "Typing (ring drawn; tap any bar for the real thing)",
