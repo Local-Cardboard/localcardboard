@@ -10,6 +10,12 @@
 // distances doubled (README.md, "Density"). MOTION_CHECK_DENSITY=1 or =2 runs
 // one of the two.
 //
+// The checks are in named sections (`section("touch", …)` below). A full run takes
+// about two minutes; MOTION_CHECK_ONLY=touch,zoom runs just those sections, each
+// from a fresh page, in seconds. Use it while working on one part, then run the
+// whole thing once before committing. A section that throws or hangs stops the run
+// as a failed check that names the section and the last check it reached.
+//
 // It uses the dev server already on 127.0.0.1:3000, and starts one for the run
 // when there is none. MOTION_CHECK_URL points it at a dev server elsewhere.
 // CHROMIUM_PATH picks the browser; otherwise the newest Chromium under
@@ -151,8 +157,149 @@ const until = async (fn, timeout = 5000) => {
   }
 };
 
-try {
-  // ---------------------------------------------------------------- wiring: which pages get the inspector
+// Helpers more than one section uses.
+const inPanel = (sel) => page.locator(`[data-motion-inspector] ${sel}`);
+// The bar's buttons that show, in order (narrow phones hide detail with CSS).
+const barButtons = (p = page) =>
+  p.evaluate(() =>
+    [
+      ...document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelectorAll(".content button"),
+    ]
+      .filter((b) => b.offsetParent)
+      .map((b) => b.getAttribute("aria-label")),
+  );
+const SLIM = ["Record", "Freeze", "Speed 1×", "Inspect", "Annotate"];
+const EXPANDED = [...SLIM, "Detail level: Moderate", "Copy animation state", "More"];
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// What the inspector's own shadow root holds.
+const shadowHas = (sel) =>
+  page.evaluate(
+    (sel) => !!document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel),
+    sel,
+  );
+const shadowText = (sel) =>
+  page.evaluate(
+    (sel) =>
+      document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel)
+        ?.textContent ?? null,
+    sel,
+  );
+const liftCard = page.locator(".card").first();
+// How far up (px) the first element matching `selector` sits from its resting place.
+const liftOf = (selector) =>
+  engine(
+    (selector) => -new DOMMatrix(getComputedStyle(document.querySelector(selector)).transform).m42,
+    selector,
+  );
+const cardLift = () => liftOf(".card");
+const liftLine = (copy) =>
+  copy.match(/transform: [^\n]*\[none → [^\n]*/)?.[0] ?? "no lift in the copy";
+// Records a hover on the first card and leaves the take on the timeline, at the lift's peak.
+const hoverTake = async (afterHover = async () => wait(500)) => {
+  await page.mouse.move(5, 5);
+  await liftCard.scrollIntoViewIfNeeded();
+  await engine(() => window.__motionInspector.startRecording());
+  await liftCard.hover();
+  await afterHover();
+  await engine(() => window.__motionInspector.stopRecording());
+  const hoverAt = (await state()).replay.markers[0];
+  await engine((t) => window.__motionInspector.seek(t), hoverAt + 140);
+  return {
+    hoverAt,
+    lift: await cardLift(),
+    copy: await engine(() => window.__motionInspector.buildExport([], "moderate")),
+  };
+};
+// A section run alone starts on a page with no annotation; the bar's detail, copy and ⋯
+// show only once there is one. Saves one on a card through Agentation, as "bar" does.
+const saveAnnotationIfNone = async () => {
+  const count = await engine(
+    (key) => JSON.parse(localStorage.getItem(key) ?? "[]").length,
+    ANNOTATIONS_KEY,
+  );
+  if (count > 0) return;
+  await page.keyboard.press("Shift+KeyA");
+  await wait(400);
+  await page.locator(".card").nth(1).click();
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(300);
+  await page.keyboard.type("a saved note");
+  await page.keyboard.press("Enter");
+  await wait(400);
+  await page.keyboard.press("Shift+KeyA");
+  await wait(700);
+};
+// The data-pick name of the element under the overlay box `selector`; "other" for
+// an element with no name, null when nothing is outlined.
+const outlinedBy = (selector, on = page) =>
+  on.evaluate((selector) => {
+    const box = document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector(selector);
+    if (!box) return null;
+    const o = box.getBoundingClientRect();
+    const same = (el) => {
+      const r = el.getBoundingClientRect();
+      return ["left", "top", "width", "height"].every((k) => Math.abs(r[k] - o[k]) < 0.5);
+    };
+    return [...document.querySelectorAll("[data-pick]")].find(same)?.dataset.pick ?? "other";
+  }, selector);
+
+// The checks, in sections. A full run takes them in order on one page, each
+// starting where the one before left off; MOTION_CHECK_ONLY runs only the named
+// ones, each from a fresh load of the test page (runSections, below).
+const sections = [];
+const section = (name, run) => sections.push({ name, run });
+const ONLY = process.env.MOTION_CHECK_ONLY?.split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+// The slowest section, "bar", takes about 40s.
+const SECTION_LIMIT_MS = 90_000;
+
+// Runs the sections; a section that throws or outlasts SECTION_LIMIT_MS ends the
+// run as a failed check naming it and the last check it reached.
+async function runSections() {
+  const names = sections.map((s) => s.name);
+  const unknown = (ONLY ?? []).filter((n) => !names.includes(n));
+  if (unknown.length)
+    throw new Error(`No section ${unknown.join(", ")}. Sections: ${names.join(", ")}.`);
+  for (const s of sections) {
+    if (ONLY && !ONLY.includes(s.name)) continue;
+    if (ONLY) {
+      await page.goto(TEST_PAGE);
+      await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await page.waitForSelector("[data-motion-inspector]", { state: "attached" });
+      await wait(1500); // let Agentation mount and the 1s patch check run
+    }
+    const started = Date.now();
+    let timer;
+    const problem = await Promise.race([
+      s.run().then(
+        () => null,
+        (e) => e.message.split("\n")[0],
+      ),
+      new Promise((resolve) => {
+        timer = setTimeout(
+          () => resolve(`still running after ${SECTION_LIMIT_MS / 1000}s`),
+          SECTION_LIMIT_MS,
+        );
+      }),
+    ]);
+    clearTimeout(timer);
+    if (VERBOSE) console.log(`---- ${s.name}: ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    if (problem) {
+      const last = results.at(-1)?.name ?? "none";
+      check(`section "${s.name}" runs to its end`, false, `${problem}; last check: ${last}`);
+      return;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- wiring: which pages get the inspector
+section("wiring", async () => {
   const hasEngine = () => page.evaluate(() => "__motionInspector" in window);
   const hasBar = () =>
     page.evaluate(() => document.querySelector("[data-motion-inspector]") !== null);
@@ -170,10 +317,11 @@ try {
   await page.goto(TEST_PAGE);
   await page.waitForSelector("[data-motion-inspector]", { state: "attached" });
   await wait(1500); // let Agentation mount and the 1s patch check run
+});
 
-  // ---------------------------------------------------------------- panel
+// ---------------------------------------------------------------- panel
+section("bar", async () => {
   const panel = page.locator("[data-motion-inspector] .panel");
-  const inPanel = (sel) => page.locator(`[data-motion-inspector] ${sel}`);
   await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
   await wait(400);
   const box = await panel.boundingBox();
@@ -183,20 +331,6 @@ try {
     box && Math.abs(box.x + box.width / 2 - 600) <= 2 && box.y > windowHeight - 100,
     JSON.stringify(box),
   );
-  // The bar's buttons that show, in order (narrow phones hide detail with CSS).
-  const barButtons = (p = page) =>
-    p.evaluate(() =>
-      [
-        ...document
-          .querySelector("[data-motion-inspector]")
-          .shadowRoot.querySelectorAll(".content button"),
-      ]
-        .filter((b) => b.offsetParent)
-        .map((b) => b.getAttribute("aria-label")),
-    );
-  const SLIM = ["Record", "Freeze", "Speed 1×", "Inspect", "Annotate"];
-  const EXPANDED = [...SLIM, "Detail level: Moderate", "Copy animation state", "More"];
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const idleButtons = await barButtons();
   check(
     "idle bar with no annotation: record, freeze, speed, inspect | annotate",
@@ -873,8 +1007,10 @@ try {
     `${slot} ${JSON.stringify(after)}`,
   );
   check("…and the drag didn't click the button", (await state()).frozen === false);
+});
 
-  // ================================================================ step 2: record and scrub
+// ================================================================ step 2: record and scrub
+section("record", async () => {
   await engine(() => localStorage.setItem("motion-inspector:panel-slot", "bottom-left"));
   // Agentation's own toolbar must never show, not even while the page loads: watch
   // every frame of the next load for it (its button flashed beside our bar on
@@ -1103,7 +1239,7 @@ try {
   const recCopy = (await engine(() => window.__motionInspector.lastCopy))?.text ?? "";
   check(
     'annotation pinned to the moment, Lapse-style: "— at Xms"',
-    new RegExp(`### 3\\. "spinner should be smaller" — at ${Math.round(sendingAt)}ms\\n`).test(
+    new RegExp(`### \\d+\\. "spinner should be smaller" — at ${Math.round(sendingAt)}ms\\n`).test(
       recCopy,
     ),
   );
@@ -1188,52 +1324,13 @@ try {
   );
   await engine(() => window.__motionInspector.exitReplay());
   await setSpeed(1);
+});
 
-  // What the inspector's own shadow root holds.
-  const shadowHas = (sel) =>
-    page.evaluate(
-      (sel) => !!document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel),
-      sel,
-    );
-  const shadowText = (sel) =>
-    page.evaluate(
-      (sel) =>
-        document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel)
-          ?.textContent ?? null,
-      sel,
-    );
-
-  // ================================================================ true distances at any density and zoom
+// ================================================================ true distances at any density and zoom
+section("distances", async () => {
   // Chromium reports a CSS transition's transform keyframes in device pixels: the test
   // page's 2px hover lift read as 4px at density 2, and scrubbed to 3.98px.
-  const liftCard = page.locator(".card").first();
-  // How far up (px) the first element matching `selector` sits from its resting place.
-  const liftOf = (selector) =>
-    engine(
-      (selector) =>
-        -new DOMMatrix(getComputedStyle(document.querySelector(selector)).transform).m42,
-      selector,
-    );
-  const cardLift = () => liftOf(".card");
   const says2px = (copy) => /transform: [^\n]*\[none → translateY\(-2px\)\]/.test(copy);
-  const liftLine = (copy) =>
-    copy.match(/transform: [^\n]*\[none → [^\n]*/)?.[0] ?? "no lift in the copy";
-  // Records a hover on the first card and leaves the take on the timeline, at the lift's peak.
-  const hoverTake = async (afterHover = async () => wait(500)) => {
-    await page.mouse.move(5, 5);
-    await liftCard.scrollIntoViewIfNeeded();
-    await engine(() => window.__motionInspector.startRecording());
-    await liftCard.hover();
-    await afterHover();
-    await engine(() => window.__motionInspector.stopRecording());
-    const hoverAt = (await state()).replay.markers[0];
-    await engine((t) => window.__motionInspector.seek(t), hoverAt + 140);
-    return {
-      hoverAt,
-      lift: await cardLift(),
-      copy: await engine(() => window.__motionInspector.buildExport([], "moderate")),
-    };
-  };
   const lifted = await hoverTake();
   check(
     "a scrubbed hover lifts the card 2px, and the copy says 2px",
@@ -1265,8 +1362,10 @@ try {
   await engine(() => window.__motionInspector.toggleInspect());
   await page.mouse.move(5, 5);
   await wait(300);
+});
 
-  // ================================================================ a finished hover holds in a take
+// ================================================================ a finished hover holds in a take
+section("hover-holds", async () => {
   // Replay can't put the pointer back over an element, so the card dropped back to
   // rest when its lift's ghost ended (README.md, "Held end values").
   const seekTo = (t) => engine((t) => window.__motionInspector.seek(t), t);
@@ -1343,8 +1442,10 @@ try {
     `focus-visible ${focusVisible}, ${focusLift.toFixed(2)}px`,
   );
   await engine(() => window.__motionInspector.exitReplay());
+});
 
-  // ================================================================ picking: one rule (picker.ts)
+// ================================================================ picking: one rule (picker.ts)
+section("picking", async () => {
   // The smallest visible thing under the pointer. The test page's picking section
   // marks every target with data-pick; `outlinedAt` names the one Inspect outlines.
   await page.locator("[data-pick='icon']").scrollIntoViewIfNeeded();
@@ -1355,21 +1456,6 @@ try {
       return { x: r.left, y: r.top, w: r.width, h: r.height };
     }, name);
   const middleOf = (b) => [b.x + b.w / 2, b.y + b.h / 2];
-  // The data-pick name of the element under the overlay box `selector`; "other" for
-  // an element with no name, null when nothing is outlined.
-  const outlinedBy = (selector, on = page) =>
-    on.evaluate((selector) => {
-      const box = document
-        .querySelector("[data-motion-inspector]")
-        .shadowRoot.querySelector(selector);
-      if (!box) return null;
-      const o = box.getBoundingClientRect();
-      const same = (el) => {
-        const r = el.getBoundingClientRect();
-        return ["left", "top", "width", "height"].every((k) => Math.abs(r[k] - o[k]) < 0.5);
-      };
-      return [...document.querySelectorAll("[data-pick]")].find(same)?.dataset.pick ?? "other";
-    }, selector);
   const outlinedAt = async (x, y) => {
     await page.mouse.move(x, y);
     await wait(100);
@@ -1855,8 +1941,10 @@ try {
   await engine(() => window.__motionInspector.toggleInspect());
   await engine(() => document.getElementById("pick-shadow-host").remove());
   await page.mouse.move(5, 5);
+});
 
-  // ================================================================ step 3 and fixes
+// ================================================================ step 3 and fixes
+section("step-3", async () => {
   // Frozen: → steps the page one frame; inspect shows the element under the pointer.
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.click(".account-trigger");
@@ -1955,7 +2043,7 @@ try {
   await wait(500);
   await page.keyboard.press("Shift+KeyR");
   await wait(100);
-  st = await state();
+  let st = await state();
   check(
     "scoped take: pulse resumes after stopping, header says scoped",
     st.replay.scoped === 1 &&
@@ -2062,8 +2150,10 @@ try {
   await page.mouse.click(10, 300);
   await page.keyboard.up("s");
   check("S + click on the page background clears the scope", (await state()).scopeCount === 0);
+});
 
-  // ================================================================ step 4: performance and page-load takes
+// ================================================================ step 4: performance and page-load takes
+section("page-load", async () => {
   await page.keyboard.press("Alt+KeyP");
   const livePerf = await engine(() => window.__motionInspector.buildExport([], "moderate"));
   await page.keyboard.press("Alt+KeyP");
@@ -2140,8 +2230,11 @@ try {
   await page.reload();
   await wait(600);
   check("a normal reload afterwards isn't a page-load take", (await state()).mode === "idle");
+});
 
-  // ================================================================ one bar: Agentation's controls in ours
+// ================================================================ one bar: Agentation's controls in ours
+section("one-bar", async () => {
+  await saveAnnotationIfNone();
   await page.evaluate(() => window.scrollTo(0, 0));
   const annotationCount = () =>
     engine((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, ANNOTATIONS_KEY);
@@ -2355,8 +2448,10 @@ try {
           .getAttribute("aria-expanded") === "false",
     ),
   );
+});
 
-  // ---------------------------------------------------------------- touch: 44px targets, 16px margins at 375px
+// ---------------------------------------------------------------- touch: 44px targets, 16px margins at 375px
+section("touch", async () => {
   const phone = await browser.newContext({
     viewport: { width: 375, height: 700 },
     hasTouch: true,
@@ -2906,8 +3001,10 @@ try {
   await mp.keyboard.press("Escape");
 
   await phone.close();
+});
 
-  // ================================================================ step 5: video takes (⇧V)
+// ================================================================ step 5: video takes (⇧V)
+section("video", async () => {
   await page.evaluate(() => window.scrollTo(0, 0));
   const beforeVideo = await barButtons();
   await page.keyboard.press("Shift+KeyV");
@@ -2975,8 +3072,10 @@ try {
   );
   await page.click(".account-trigger"); // close the menu again
   await wait(700);
+});
 
-  // ================================================================ the bar's morph: clip-path, not width/height
+// ================================================================ the bar's morph: clip-path, not width/height
+section("morph", async () => {
   await engine(() => window.__motionInspector.startRecording());
   await wait(200);
   const morph = await page.evaluate(async () => {
@@ -3010,8 +3109,10 @@ try {
   );
   await engine(() => window.__motionInspector.exitReplay());
   await wait(400);
+});
 
-  // ================================================================ inspect around takes
+// ================================================================ inspect around takes
+section("inspect-around-takes", async () => {
   await engine(() => window.__motionInspector.toggleInspect());
   await engine(() => window.__motionInspector.startRecording());
   const inspectWhileRecording = (await state()).inspect;
@@ -3034,8 +3135,10 @@ try {
   await wait(300);
   await page.click(".account-trigger");
   await wait(700);
+});
 
-  // ================================================================ Playwright adapter
+// ================================================================ Playwright adapter
+section("adapter", async () => {
   const mi = motionInspector(page);
   await mi.ready();
   await mi.setSpeed(0.5);
@@ -3082,8 +3185,10 @@ try {
   );
   await page.click(".account-trigger");
   await wait(700);
+});
 
-  // ================================================================ reduced motion keeps the fades
+// ================================================================ reduced motion keeps the fades
+section("reduced-motion", async () => {
   const calm = await browser.newContext({
     viewport: { width: 1200, height: 900 },
     reducedMotion: "reduce",
@@ -3121,8 +3226,11 @@ try {
     JSON.stringify(calmMotion),
   );
   await calm.close();
+});
 
-  // ================================================================ pinch zoom with a mouse or trackpad
+// ================================================================ pinch zoom with a mouse or trackpad
+section("zoom", async () => {
+  await saveAnnotationIfNone();
   // The page scale is the pinch zoom: the window shows a piece of the page, magnified.
   // Fixed elements are laid out against the whole window, so without help the bar is
   // outside that piece and three times its size.
@@ -3630,6 +3738,10 @@ try {
   await engine(() => window.__motionInspector.exitReplay());
   await page.click(".account-trigger"); // close the menu again
   await wait(700);
+});
+
+try {
+  await runSections();
 
   // The MCP bridge's checks stay in ~/agentation-motion until the bridge is brought over (README.md).
 
