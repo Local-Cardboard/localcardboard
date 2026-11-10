@@ -1,11 +1,12 @@
-/* The "starts to type" versions, round 2: four ways for the words "Search
-   cards" to make room for the first letter. The stage wraps the kept search
-   bar exactly, so 0,0 is the bar's top-left corner; the bar is 48px tall and
-   typed text starts 44px in. The field's own placeholder is hidden, and each
-   version draws the words in the same place, in the same colour and size. */
+/* The "starts to type" versions, round 3: riffs on Lift, from the component
+   Ronny brought as the base. The stage wraps the kept search bar exactly, so
+   0,0 is the bar's top-left corner; the bar is 48px tall, typed text starts
+   44px in, and the field ends 44px (the clear button) and 56px (the round
+   button and its gap) before the stage's right edge. The field's own
+   placeholder is hidden; each version draws the words in its place. The
+   motion itself is in variants.tsx (Motion) and dissolve.ts (the particles). */
 .stage {
   position: relative;
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .stage input::placeholder {
@@ -25,76 +26,23 @@
   font-size: max(1rem, 16px);
 }
 
-/* Leaving takes 150ms; coming back (the bar was cleared) a little longer, 200ms. */
-.lift,
-.push {
-  transition:
-    opacity 200ms var(--ease-out),
-    transform 200ms var(--ease-out);
+/* A copy that is measured, never seen. */
+.unseen {
+  visibility: hidden;
 }
 
-.lift[data-typed],
-.push[data-typed] {
-  opacity: 0;
-  transition-duration: 150ms;
+/* The copy that stands for typed text: the field's own colour. */
+.typedLike {
+  color: var(--color-text);
 }
 
-.lift[data-typed] {
-  transform: translateY(-8px);
-}
-
-.push[data-typed] {
-  transform: translateX(16px);
-}
-
-/* Wipe: nothing moves. The words are cut away from the left edge, at an even
-   pace: on the strong curve nine tenths were gone in the first 70ms and it
-   read as a blink. */
-.wipe {
-  clip-path: inset(0 0 0 0);
-  transition: clip-path 220ms ease;
-}
-
-.wipe[data-typed] {
-  clip-path: inset(0 0 0 100%);
-  transition-duration: 180ms;
-}
-
-/* Scatter: each letter is its own piece, 12ms after the one before (set on
-   the letter). Twelve letters, so the last starts 132ms in. */
-.scatter > span {
-  display: inline-block;
-  transition:
-    opacity 150ms var(--ease-out),
-    transform 150ms var(--ease-out);
-}
-
-.scatter[data-typed] > span {
-  opacity: 0;
-  transform: translateY(-8px);
-}
-
-/* Reduced motion: the words only fade, all at once. */
-@media (prefers-reduced-motion: reduce) {
-  .lift,
-  .push,
-  .scatter > span {
-    transition-property: opacity;
-    transition-delay: 0ms !important;
-  }
-
-  .lift[data-typed],
-  .push[data-typed],
-  .scatter[data-typed] > span {
-    transform: none;
-  }
-
-  .wipe {
-    transition: opacity 150ms var(--ease-out);
-  }
-
-  .wipe[data-typed] {
-    clip-path: none;
-    opacity: 0;
-  }
+/* Where the particles are drawn: over the field's text, and no further than
+   the field, so dust never crosses the clear button. */
+.dust {
+  position: absolute;
+  left: 44px;
+  top: 0;
+  width: calc(100% - 144px);
+  height: 48px;
+  pointer-events: none;
 }

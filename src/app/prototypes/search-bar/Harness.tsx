@@ -21,8 +21,10 @@ import { TYPING_VARIANTS, stageClass } from "./typing/variants";
 //
 // The picker is back for one question (Ronny, Nov 9, late): what happens the
 // moment a player starts to type a card name? Round 1 (Deal, Handoff, Pulse) →
-// Handoff: the words "Search cards" answer. Round 2, in ./typing, riffs on it:
-// Lift, Push, Wipe, Scatter. Folded into the bar once he keeps one.
+// Handoff: the words "Search cards" answer. Round 2 (Lift, Push, Wipe,
+// Scatter) → Lift. Round 3, in ./typing, riffs on Lift from a component Ronny
+// brought as the base: Original, Tuned, Rotate, Crumble, Vanish. Folded into
+// the bar once he keeps one.
 //
 // How it got here (Nov 9), each round a riff on Ronny's pick from the one before:
 // 1. Gives way, Wraps, Chips → Chips: the bar holds only what was typed; the
@@ -88,7 +90,7 @@ export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
   const replay = useCallback(() => {
     setRun((n) => n + 1);
     setText("");
-    setTimeout(() => setText("S"), 400);
+    setTimeout(() => setText("S"), 600);
   }, []);
   const { Layer } = TYPING_VARIANTS[variant] ?? TYPING_VARIANTS[0]!;
   // Which sample set the round button turns on, and whether it's on.
@@ -130,7 +132,7 @@ export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
               onUndoClear={() => setOn(true)}
               onAdvancedSearch={() => setOn(!on)}
             />
-            <Layer typed={text !== ""} />
+            <Layer text={text} />
           </div>
         </div>
         <div className={styles.box} style={{ height: 480, margin: "0 16px" }}>
