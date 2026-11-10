@@ -1153,8 +1153,17 @@ export class Engine {
     filter = this.state.filter,
   ): Promise<string> {
     const { snapshot } = await this.captureFrame();
+    const root = document.documentElement;
     return formatExport({
       frame: snapshot,
+      // The layout viewport, which pinch zoom leaves alone (iOS Safari's innerWidth
+      // follows the pinch); ⌘+ zoom shrinks it and raises devicePixelRatio with it.
+      page: {
+        path: location.pathname + location.search + location.hash,
+        width: root.clientWidth,
+        height: root.clientHeight,
+        density: window.devicePixelRatio,
+      },
       detail,
       filter,
       annotations: annotations.map((a, i) => ({

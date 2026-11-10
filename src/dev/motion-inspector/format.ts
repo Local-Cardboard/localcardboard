@@ -14,14 +14,23 @@ import type {
 } from "./types";
 
 export interface ExportAnnotation {
-  /** Number matching Agentation's "### N." item. */
+  /** Its place in Agentation's own order (its markers carry the same number). */
   number: number;
   comment: string;
   capture: AnnotationCapture | null;
 }
 
+/** What Ronny was looking at when he copied: the layout viewport in CSS pixels, and devicePixelRatio. */
+export interface ExportPage {
+  path: string;
+  width: number;
+  height: number;
+  density: number;
+}
+
 export interface ExportInput {
   frame: FrameSnapshot;
+  page?: ExportPage;
   annotations: ExportAnnotation[];
   detail: DetailLevel;
   /** Which ambient animations to list (default: summarize them). */
@@ -232,7 +241,14 @@ function animLines(
 
 // ---- sections ----
 
-function header(frame: FrameSnapshot): string {
+function header(frame: FrameSnapshot, page: ExportPage | undefined): string {
+  const title = headerTitle(frame);
+  if (!page) return title;
+  const size = `${Math.round(page.width)}×${Math.round(page.height)}`;
+  return `${title}\nPage: ${page.path} · viewport ${size} · density ${roundValue(String(page.density), 2)}×`;
+}
+
+function headerTitle(frame: FrameSnapshot): string {
   if (frame.recording) {
     const r = frame.recording;
     const notes = [
@@ -261,17 +277,23 @@ function annotationEntry(
       `### ${a.number}. ${quote} — no animation capture (made before the inspector was running)`,
     ];
   const s = c.snapshot;
+  const animated = s.elements.filter((e) => e.anims.length > 0);
+  // Plain feedback, with nothing animating, stays short below detailed: the comment,
+  // the element and its source (and, in a take, the moment, to find it on the timeline).
+  const short = animated.length === 0 && !atLeast(detail, "detailed");
   // Pinned to a moment of a recording, Lapse-style; otherwise say how the live frame was taken.
-  const lines = s.recording
-    ? [`### ${a.number}. ${quote} — at ${ms(s.recording.time)}`]
-    : [
-        `### ${a.number}. ${quote} — ${s.frameTime !== null ? `at ${ms(s.frameTime)}` : "no running animation"} (${captureMode(s)})`,
-      ];
+  const moment = s.recording
+    ? ` — at ${ms(s.recording.time)}`
+    : short
+      ? ""
+      : ` — ${s.frameTime !== null ? `at ${ms(s.frameTime)}` : "no running animation"} (${captureMode(s)})`;
+  const lines = [`### ${a.number}. ${quote}${moment}`];
   const target = c.target;
   lines.push(`- Element: ${target ? withHook(target) : c.element}`);
-  if (c.sourceFile || c.reactComponents) {
-    lines.push(`- Source: ${[c.sourceFile, c.reactComponents].filter(Boolean).join(" · ")}`);
-  }
+  // Both as Agentation found them when the note was made.
+  if (c.reactComponents) lines.push(`- React components: ${c.reactComponents}`);
+  if (c.sourceFile) lines.push(`- Source: ${c.sourceFile}`);
+  if (short) return lines;
   if (target) {
     const state =
       s.frameTime !== null ? `in its ${ms(s.frameTime)} state` : "in its captured state";
@@ -286,7 +308,6 @@ function annotationEntry(
     );
   }
 
-  const animated = s.elements.filter((e) => e.anims.length > 0);
   if (animated.length === 0) {
     lines.push("- Animation state: nothing animating at the click");
   } else {
@@ -603,7 +624,7 @@ export function formatExport(input: ExportInput): string {
   const { frame, annotations } = relabel(input.frame, input.annotations, filter);
   const digits = atLeast(detail, "detailed") ? 3 : 2;
   const seenKeyframes = new Set<string>();
-  const blocks: string[][] = [[header(frame)]];
+  const blocks: string[][] = [[header(frame, input.page)]];
 
   if (detail === "brief") {
     if (annotations.length)
@@ -647,10 +668,4 @@ export function formatExport(input: ExportInput): string {
 /** Rough token count, shown in the panel: ~4 characters per token. */
 export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
-}
-
-/** Agentation's markdown, then ours. */
-export function combineWithAgentation(agentationMarkdown: string, ours: string): string {
-  const head = agentationMarkdown.trimEnd();
-  return head ? `${head}\n\n${ours}` : ours;
 }

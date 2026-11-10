@@ -29,13 +29,13 @@ export function useMotionInspector() {
   useEffect(() => {
     const unmountPanel = mountPanel({
       engine,
-      copy: () => bridge.requestCopy(true),
+      copy: bridge.requestCopy,
       toggleAnnotate: bridge.toggleAnnotate,
       isAnnotating: isAgentationActive,
       agentation: bridge.agentation,
     });
     const removeShortcuts = installShortcuts(engine, {
-      copy: () => bridge.requestCopy(false),
+      copy: bridge.requestCopy,
       toggleAnnotate: bridge.toggleAnnotate,
       isAnnotating: isAgentationActive,
     });
