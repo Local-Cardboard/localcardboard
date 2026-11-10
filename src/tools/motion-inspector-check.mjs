@@ -2279,6 +2279,36 @@ section("one-trigger", async () => {
   await page.click(".feedback-cancel");
   await page.waitForSelector(".feedback-trigger");
   await wait(500);
+
+  // A wheel scroll that brings a card under the still pointer: its hover lift is
+  // the hover's, not the click's from just before it.
+  const cardTop = await engine(
+    () => document.querySelector(".card").getBoundingClientRect().top + window.scrollY,
+  );
+  await engine((y) => window.scrollTo(0, y - 400), cardTop);
+  await wait(300);
+  const card = await page.locator(".card").first().boundingBox();
+  await page.mouse.move(card.x + card.width / 2, card.y - 150);
+  await engine(() => window.__motionInspector.startRecording());
+  await wait(200);
+  await page.mouse.click(card.x + card.width / 2, card.y - 150);
+  await wait(300);
+  await page.mouse.wheel(0, 200);
+  await wait(800);
+  await engine(() => window.__motionInspector.stopRecording());
+  await engine(() => window.__motionInspector.seek(640));
+  const byWheel = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const wheelTriggers = byWheel.split("## Triggers")[1]?.split("\n\n")[1] ?? "";
+  check(
+    "a card a wheel scroll brings under the still pointer lifts on the hover",
+    /^- hover on "12 active" @ \d+ms\n  - "box-shadow", "transform" started on Projects 12 active/.test(
+      wheelTriggers,
+    ),
+    wheelTriggers || "no Triggers section",
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await engine(() => window.scrollTo(0, 0));
+  await wait(300);
 });
 
 // ================================================================ step 4: performance and page-load takes
@@ -3874,19 +3904,25 @@ section("zoom", async () => {
     document.querySelector("agentation-toolbar")?.hasAttribute("data-motion-inspector-reveal"),
   );
   await wait(300);
-  const zoomSettings = await inAgentation("[data-agentation-settings-panel]");
-  const zoomSettingsBar = await onScreen(".clip");
-  await page.mouse.wheel(60, -40); // and it stays on the bar through a pan
-  await wait(400);
-  const pannedSettings = await inAgentation("[data-agentation-settings-panel]");
-  await inPanel("[data-settings-toggle]").evaluate((b) => b.click());
-  await wait(600);
   const settingsOnBar = (panel, bar) =>
     inside(panel) &&
     Math.abs(panel.width - 253) <= 3 &&
     Math.abs(panel.right - bar.right) <= 2 &&
     panel.bottom - (bar.bottom + bar.height) >= 4 &&
     panel.bottom - (bar.bottom + bar.height) <= 12;
+  const zoomSettings = await inAgentation("[data-agentation-settings-panel]");
+  const zoomSettingsBar = await onScreen(".clip");
+  await page.mouse.wheel(60, -40); // and it stays on the bar through a pan
+  // Polled, up to 2s: under load, with both densities running, it was still
+  // the pan's 60px off the bar after a fixed 400ms (Nov 10, 2026).
+  let pannedSettings;
+  for (const giveUp = Date.now() + 2000; ;) {
+    await wait(100);
+    pannedSettings = await inAgentation("[data-agentation-settings-panel]");
+    if (settingsOnBar(pannedSettings, zoomSettingsBar) || Date.now() > giveUp) break;
+  }
+  await inPanel("[data-settings-toggle]").evaluate((b) => b.click());
+  await wait(600);
   check(
     "zoomed: Agentation's settings open on our bar at their normal size, and stay there through a pan",
     settingsOnBar(zoomSettings, zoomSettingsBar) && settingsOnBar(pannedSettings, zoomSettingsBar),

@@ -17,6 +17,8 @@ export interface InputEntry {
   key?: string;
   /** For pointer inputs: where the pointer was (client coordinates). */
   pointer?: { x: number; y: number };
+  /** For hover and pointer-left: a wheel or trackpad scrolled since the last click, key or press. */
+  scrolled?: true;
 }
 
 export interface ChangeEntry {
@@ -33,6 +35,8 @@ export interface ChangeEntry {
 export interface TriggerLogData {
   inputs: InputEntry[];
   changes: ChangeEntry[];
+  /** For a slice: where the pointer was before its first entry, if known. */
+  pointerBefore?: { x: number; y: number };
 }
 
 /** One linked chain in a frame, serializable (stored with annotation captures). */
@@ -102,6 +106,8 @@ export class TriggerLog {
   /** The input whose task is still running: mutation callbacks run before a posted message. */
   private taskInput: InputEntry | null = null;
   private taskEnd = new MessageChannel();
+  /** A wheel or trackpad scroll since the last click, key or press: it moved the page under the pointer. */
+  private scrolled = false;
 
   constructor(private readonly now: () => number) {
     this.taskEnd.port1.onmessage = () => {
@@ -110,6 +116,8 @@ export class TriggerLog {
     const add = (kind: InputKind) => (e: Event) => {
       const target = e.composedPath()[0];
       if (!(target instanceof Element) || isToolUI(target)) return;
+      const scrolled = this.scrolled ? (true as const) : undefined;
+      if (kind !== "hover") this.scrolled = false;
       if (kind === "hover") {
         if (target === this.lastHover) return;
         if (this.lastHover)
@@ -118,6 +126,7 @@ export class TriggerLog {
             kind: "unhover",
             target: this.lastHover,
             pointer: pointerAt(e),
+            scrolled,
           });
         this.lastHover = target;
       }
@@ -127,6 +136,7 @@ export class TriggerLog {
         target,
         key: e instanceof KeyboardEvent ? e.key : undefined,
         pointer: pointerAt(e),
+        scrolled: kind === "hover" ? scrolled : undefined,
       });
     };
     window.addEventListener("pointerdown", add("pointerdown"), true);
@@ -134,6 +144,14 @@ export class TriggerLog {
     window.addEventListener("keydown", add("keydown"), true);
     window.addEventListener("focusin", add("focus"), true);
     window.addEventListener("pointerover", add("hover"), true);
+    // The wheel, not the scroll event: Chrome sends the hover a scroll brings
+    // before that frame's scroll event. A scroll a click's handler makes (into
+    // view) stays the click's.
+    const onWheel = (e: Event) => {
+      const target = e.composedPath()[0];
+      if (target instanceof Element && !isToolUI(target)) this.scrolled = true;
+    };
+    window.addEventListener("wheel", onWheel, { capture: true, passive: true });
 
     new MutationObserver((records) => {
       const t = this.now();
@@ -208,7 +226,10 @@ export class TriggerLog {
       t: c.t - from,
       sameTaskAs: c.sameTaskAs ? copies.get(c.sameTaskAs) : undefined,
     }));
-    return { inputs, changes };
+    const before = this.data.inputs.findLast(
+      (e) => e.t < from - LOOKBACK_MS && e.pointer && e.kind !== "unhover",
+    );
+    return { inputs, changes, pointerBefore: before?.pointer };
   }
 }
 
@@ -245,13 +266,19 @@ function grade(delta: number, sameTask: boolean): TriggerLink["grade"] {
  * pointer moved since the last input that knew where it was: one made by the
  * page changing under a still pointer (the browser re-checks what is under it)
  * is dropped, so the click or key that changed the page owns what follows.
+ * A wheel or trackpad scroll moves the page under the pointer as a move
+ * would, so a hover after one counts.
  */
-function withoutStillHovers(inputs: InputEntry[]): InputEntry[] {
-  let last: InputEntry["pointer"];
+function withoutStillHovers(
+  inputs: InputEntry[],
+  pointerBefore?: InputEntry["pointer"],
+): InputEntry[] {
+  let last = pointerBefore;
   return inputs.filter((e) => {
     const p = e.pointer;
     const still =
       (e.kind === "hover" || e.kind === "unhover") &&
+      !e.scrolled &&
       !!p &&
       !!last &&
       Math.abs(p.x - last.x) < STILL_PX &&
@@ -291,7 +318,7 @@ export function findTriggers(
     } else groups.push({ el: a.el, startedAt: a.startedAt, names: [a.name] });
   }
 
-  const inputs = withoutStillHovers(log.inputs);
+  const inputs = withoutStillHovers(log.inputs, log.pointerBefore);
   const byInput = new Map<InputEntry | null, { at: number; links: TriggerLink[] }>();
   for (const g of groups.sort((a, b) => a.startedAt - b.startedAt)) {
     // The DOM change on the element (or an ancestor, or its mount) just before it started.
