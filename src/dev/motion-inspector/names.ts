@@ -64,15 +64,19 @@ const sameShape = (a: LabelParts, b: LabelParts) =>
 export function distinctLabeller(list: LabelParts[]): (p: LabelParts) => string {
   // One element per key; a key from another page load (a saved capture) is an
   // element already listed when one has the same tag, id, classes and position.
+  // One to one: two alike elements of one load are never both taken for the same listed one.
   const elementOf = new Map<string, string>();
   const shapes = new Map<string, LabelParts>();
+  const taken = new Set<string>();
   for (const p of list) {
     if (elementOf.has(p.key)) continue;
+    const load = loadOf(p.key);
     const alike = Array.from(shapes).find(
-      ([key, q]) => loadOf(key) !== loadOf(p.key) && sameShape(p, q),
+      ([key, q]) => loadOf(key) !== load && sameShape(p, q) && !taken.has(`${load} ${key}`),
     );
     elementOf.set(p.key, alike ? alike[0] : p.key);
-    if (!alike) shapes.set(p.key, p);
+    if (alike) taken.add(`${load} ${alike[0]}`);
+    else shapes.set(p.key, p);
   }
   const element = (p: LabelParts) => elementOf.get(p.key) ?? p.key;
   const steps = new Map<string, number>();
@@ -100,11 +104,17 @@ export function distinctLabeller(list: LabelParts[]): (p: LabelParts) => string 
         moved = true;
       }
   }
+  // Numbers run through everything that shares a label apart from its text, so
+  // an element that clashes with one neighbour, then another, repeats no number.
   const number = new Map<string, number>();
+  const used = new Map<string, number>();
   for (const ids of clashes())
-    Array.from(ids).forEach((id, i) => {
-      if (!number.has(id)) number.set(id, i + 1);
-    });
+    for (const id of ids) {
+      if (number.has(id)) continue;
+      const head = labelOf({ ...shapes.get(id)!, text: "" }, steps.get(id) ?? 0);
+      used.set(head, (used.get(head) ?? 0) + 1);
+      number.set(id, used.get(head)!);
+    }
   return (p) => {
     const n = number.get(element(p));
     return n ? `${label(p)} (${n})` : label(p);

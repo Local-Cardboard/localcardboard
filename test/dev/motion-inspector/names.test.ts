@@ -111,6 +111,31 @@ describe("distinctLabeller", () => {
   });
 });
 
+describe("distinctLabeller, cases Greptile raised on #267", () => {
+  const badge = (key: string, text = "") => parts({ key, tag: "span", classes: ["badge"], text });
+
+  it("matches saved elements to current ones one to one", () => {
+    // Two alike badges now (in different parents), and both saved in an earlier page load.
+    const list = [badge("now:1"), badge("now:2"), badge("old:1"), badge("old:2")];
+    const label = distinctLabeller(list);
+    expect(label(list[2]!)).toBe(label(list[0]!));
+    expect(label(list[3]!)).toBe(label(list[1]!));
+    expect(label(list[2]!)).not.toBe(label(list[3]!));
+  });
+
+  it("numbers overlapping clashes without repeating a number", () => {
+    // B reads "5" beside A, then "6" beside C: three elements, three labels at each moment.
+    const a = badge("x:1", "5");
+    const b5 = badge("x:2", "5");
+    const b6 = badge("x:2", "6");
+    const c = badge("x:3", "6");
+    const label = distinctLabeller([a, b5, b6, c]);
+    expect(label(a)).not.toBe(label(b5));
+    expect(label(b6)).not.toBe(label(c));
+    expect(new Set([label(a), label(b6), label(c)].map((l) => l.replace(/"\d"/, ""))).size).toBe(3);
+  });
+});
+
 describe("selectorHook", () => {
   it("keeps the data attribute, id or role in the selector", () => {
     expect(selectorHook([{ name: "data-account-menu", value: "" }], "", null)).toBe(
