@@ -1,6 +1,6 @@
 // Lapse-format markdown export. Pure: snapshots in, text out.
 
-import { distinctLabels, labelOf } from "./names";
+import { distinctLabeller, labelOf, type LabelParts } from "./names";
 import { costLabel, type PerfSummary } from "./perf";
 import type { TriggerSummary } from "./triggers";
 import type {
@@ -386,25 +386,25 @@ const LONG_FRAME_MS = 50;
 /** `div.menu "Account menu" animates opacity (composite); 6 × div.row animates transform (composite)` */
 export function propertyCosts(elements: ElementSnap[]): string | null {
   // Alike elements are grouped under the label they share before the copy tells them apart.
-  const groups = new Map<string, { who: string; one: string; what: string; count: number }>();
+  const groups = new Map<string, { shared: string; single: string; what: string; count: number }>();
   for (const el of elements) {
     const props = new Map<string, boolean>(); // property → JS-driven
     for (const a of el.anims)
       for (const p of a.properties)
         props.set(p.property, (props.get(p.property) ?? false) || a.kind === "js");
     if (!props.size) continue;
-    const who = el.parts ? labelOf(el.parts) : el.label;
+    const shared = sharedLabel(el);
     const what = Array.from(props, ([p, js]) => `${p} (${costLabel(p, js)})`).join(", ");
-    const key = `${who}|${what}`;
+    const key = `${shared}|${what}`;
     const g = groups.get(key);
     if (g) g.count++;
-    else groups.set(key, { who, one: el.label, what, count: 1 });
+    else groups.set(key, { shared, single: el.label, what, count: 1 });
   }
   if (!groups.size) return null;
-  return Array.from(
-    groups.values(),
-    (g) => `${g.count > 1 ? `${g.count} × ${g.who}` : g.one} animates ${g.what}`,
-  ).join("; ");
+  return Array.from(groups.values(), (g) => {
+    const who = g.count > 1 ? `${g.count} × ${g.shared}` : g.single;
+    return `${who} animates ${g.what}`;
+  }).join("; ");
 }
 
 function performanceLines(perf: PerfSummary, frame: FrameSnapshot): string[] {
@@ -493,41 +493,44 @@ export function inspectLines(el: ElementSnap): string[] {
 
 /** The label, then the selector when it carries a stable hook: `div.menu "Account menu" — [data-account-menu]`. */
 function withHook(el: ElementSnap): string {
-  return /^[[#]/.test(el.selector) ? `${el.label} — ${el.selector}` : el.label;
+  if (!/^[[#]/.test(el.selector)) return el.label;
+  // `b#inside` already shows its hook, and so does a label saved with it in front.
+  const shown =
+    el.label.split(" ")[0]!.endsWith(el.selector) || el.label.startsWith(`${el.selector} `);
+  return shown ? el.label : `${el.label} — ${el.selector}`;
 }
 
-/** Every element the copy names, relabelled so that no two share a label (names.ts). */
-function relabel(
+/** The label alike elements share before the copy tells them apart. */
+function sharedLabel(el: ElementSnap): string {
+  return el.parts ? labelOf(el.parts) : el.label;
+}
+
+/** The copy's input with `fn` applied to every element it prints, and to no other. */
+function mapPrinted(
   frame: FrameSnapshot,
   annotations: ExportAnnotation[],
+  filter: AmbientFilter,
+  fn: (el: ElementSnap) => ElementSnap,
 ): { frame: FrameSnapshot; annotations: ExportAnnotation[] } {
-  const named = [
-    ...frame.elements,
-    ...frame.ambient,
-    ...annotations.flatMap((a) =>
-      a.capture
-        ? [...(a.capture.target ? [a.capture.target] : []), ...a.capture.snapshot.elements]
-        : [],
-    ),
-  ];
-  const labels = distinctLabels(named.flatMap((el) => (el.parts ? [el.parts] : [])));
-  const fix = (el: ElementSnap): ElementSnap =>
-    el.parts ? { ...el, label: labels.get(el.parts.key)! } : el;
-  const fixFrame = (f: FrameSnapshot): FrameSnapshot => ({
-    ...f,
-    elements: f.elements.map(fix),
-    ambient: f.ambient.map(fix),
+  // An annotation prints its element and what was animating at its moment.
+  const atMoment = (s: FrameSnapshot): FrameSnapshot => ({
+    ...s,
+    elements: s.elements.map((el) => (el.anims.length ? fn(el) : el)),
   });
   return {
-    frame: fixFrame(frame),
+    frame: {
+      ...frame,
+      elements: frame.elements.map(fn),
+      ambient: filter === "involved" ? frame.ambient : frame.ambient.map(fn),
+    },
     annotations: annotations.map((a) =>
       a.capture
         ? {
             ...a,
             capture: {
               ...a.capture,
-              target: a.capture.target && fix(a.capture.target),
-              snapshot: fixFrame(a.capture.snapshot),
+              target: a.capture.target && fn(a.capture.target),
+              snapshot: atMoment(a.capture.snapshot),
             },
           }
         : a,
@@ -535,11 +538,28 @@ function relabel(
   };
 }
 
+/** Every element the copy prints, relabelled so that no two share a label (names.ts). */
+function relabel(
+  frame: FrameSnapshot,
+  annotations: ExportAnnotation[],
+  filter: AmbientFilter,
+): { frame: FrameSnapshot; annotations: ExportAnnotation[] } {
+  const printed: LabelParts[] = [];
+  mapPrinted(frame, annotations, filter, (el) => {
+    if (el.parts) printed.push(el.parts);
+    return el;
+  });
+  const label = distinctLabeller(printed);
+  return mapPrinted(frame, annotations, filter, (el) =>
+    el.parts ? { ...el, label: label(el.parts) } : el,
+  );
+}
+
 // ---- entry point ----
 
 export function formatExport(input: ExportInput): string {
   const { detail, filter = "involved" } = input;
-  const { frame, annotations } = relabel(input.frame, input.annotations);
+  const { frame, annotations } = relabel(input.frame, input.annotations, filter);
   const digits = atLeast(detail, "detailed") ? 3 : 2;
   const seenKeyframes = new Set<string>();
   const blocks: string[][] = [[header(frame)]];

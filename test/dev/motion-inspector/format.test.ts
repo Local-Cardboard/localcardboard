@@ -111,7 +111,7 @@ const frame = (over: Partial<FrameSnapshot> = {}): FrameSnapshot => ({
   elements: [{ ...menu, relation: "page" }],
   ambient: [pulse],
   trackedElements: 4,
-  interaction: { hovered: '"Account"', focused: '"Account"' },
+  interaction: { hovered: 'button.trigger "Account"', focused: 'button.trigger "Account"' },
   ...over,
 });
 
@@ -154,7 +154,9 @@ describe("formatExport (moderate)", () => {
     expect(text.startsWith("# Animation State at 328ms (frozen at 0.25×, no recording)\n")).toBe(
       true,
     );
-    expect(text).toContain('Interaction state:\n- Hovered: "Account"\n- Focused: "Account"');
+    expect(text).toContain(
+      'Interaction state:\n- Hovered: button.trigger "Account"\n- Focused: button.trigger "Account"',
+    );
     expect(text).toContain(
       '## div.menu "Account menu" — [data-account-menu]\n\nTransitions: opacity 500ms cubic-bezier(0.7, 0, 0.84, 0)\n\n- opacity: 0.92 [1 → 0] (500ms cubic-bezier(0.7, 0, 0.84, 0) @ 8%)',
     );
@@ -180,7 +182,9 @@ describe("formatExport (other levels)", () => {
     expect(text).toContain(
       '- 1. "feels heavy on the way out" @ 328ms — [data-account-menu]: opacity @ 8%; transform @ done',
     );
-    expect(text).toContain('Interaction state: hovered "Account", focused "Account"');
+    expect(text).toContain(
+      'Interaction state: hovered button.trigger "Account", focused button.trigger "Account"',
+    );
     expect(text).toContain("> Withheld at brief detail: elements (4 tracked)");
     expect(text).toContain(
       '- div.menu "Account menu" — [data-account-menu]: opacity @ 8%; transform @ done',
@@ -243,7 +247,7 @@ describe("formatExport (other levels)", () => {
       annotations: [],
     });
     expect(text).toBe(
-      '# Animation State (live at 1×, no recording)\n\nInteraction state:\n- Hovered: "Account"\n- Focused: "Account"\n\nNothing is animating at this frame.\n',
+      '# Animation State (live at 1×, no recording)\n\nInteraction state:\n- Hovered: button.trigger "Account"\n- Focused: button.trigger "Account"\n\nNothing is animating at this frame.\n',
     );
     const missing = formatExport({
       frame: frame(),
@@ -363,7 +367,7 @@ describe("triggers", () => {
       annotations: [],
     });
     expect(text).toContain(
-      '- Focused: "Account"\n\n## Triggers (evidence-graded, not causation claims)\n\n- click on "Account" @ 0ms\n  - data-state changed on Account menu (open → closed) (+4ms, handler) → "opacity", "transform" started',
+      '- Focused: button.trigger "Account"\n\n## Triggers (evidence-graded, not causation claims)\n\n- click on "Account" @ 0ms\n  - data-state changed on Account menu (open → closed) (+4ms, handler) → "opacity", "transform" started',
     );
   });
 });
@@ -498,6 +502,47 @@ describe("names in the copy", () => {
     expect(text).toContain("## div.card:nth-child(2)\n");
   });
 
+  it("tells apart only what the copy prints: a card left in the ambient summary adds nothing", () => {
+    const text = formatExport({
+      frame: frame({ elements: [card(1)], ambient: [card(2)] }),
+      detail: "moderate",
+      annotations: [],
+    });
+    expect(text).toContain("## div.card\n");
+  });
+
+  it("prints a hook the label already shows once", () => {
+    const inside: ElementSnap = {
+      ...card(1),
+      label: "b#inside",
+      parts: { key: "b", tag: "b", id: "inside", classes: [], text: "", nth: 1 },
+      selector: "#inside",
+    };
+    const text = formatExport({
+      frame: frame({ elements: [inside], ambient: [] }),
+      detail: "moderate",
+      annotations: [],
+    });
+    expect(text).toContain("## b#inside\n");
+  });
+
+  it("keeps each moment's own text: a badge that read 5 at the note and 6 in the frame", () => {
+    const badge = (text: string, nth: number): ElementSnap => ({
+      ...card(nth),
+      label: `span.badge "${text}"`,
+      parts: { key: `badge${nth}`, tag: "span", id: "", classes: ["badge"], text, nth },
+    });
+    const c = { ...capture, target: badge("5", 1), snapshot: frame({ elements: [badge("5", 1)] }) };
+    const text = formatExport({
+      frame: frame({ elements: [badge("6", 1), badge("6", 2)], ambient: [] }),
+      detail: "moderate",
+      annotations: [{ number: 1, comment: "x", capture: c }],
+    });
+    expect(text).toContain('- Element: span.badge:nth-child(1) "5"\n');
+    expect(text).toContain('## span.badge:nth-child(1) "6"\n');
+    expect(text).toContain('## span.badge:nth-child(2) "6"\n');
+  });
+
   it("never names an element by its text alone in the performance line", () => {
     const badge: ElementSnap = {
       ...card(1),
@@ -545,8 +590,6 @@ describe("names in the copy", () => {
       detail: "moderate",
       annotations: [{ number: 1, comment: "x", capture: c }],
     });
-    expect(text).toContain(
-      "- Element: [data-account-menu] Account menu div.menu — [data-account-menu]\n",
-    );
+    expect(text).toContain("- Element: [data-account-menu] Account menu div.menu\n");
   });
 });

@@ -1,6 +1,6 @@
 // DOM helpers shared by the engine, capture and shortcuts.
 
-import { labelOf, selectorHook, type LabelParts } from "./names";
+import { labelOf, selectorHook, TEXT_LIMIT, type LabelParts } from "./names";
 
 /** Our panel's host element carries this attribute. */
 export const PANEL_ATTR = "data-motion-inspector";
@@ -57,8 +57,6 @@ export function deepActiveElement(): Element | null {
   while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
   return el;
 }
-
-const TEXT_LIMIT = 40;
 
 function visibleText(el: Element): string {
   const raw = el instanceof HTMLElement ? el.innerText : el.textContent;
@@ -134,7 +132,7 @@ export function elementLabel(el: Element): string {
   return labelOf(labelParts(el));
 }
 
-/** Short quoted name for interaction state: `"Account"` or `"div.card"`. */
+/** Short quoted name for a trigger's input: `"Account"` or `"div.card"`. */
 export function interactionName(el: Element): string {
   const name = elementName(el);
   return `"${name || tagWithClass(el)}"`;

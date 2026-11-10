@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  distinctLabels,
+  distinctLabeller,
   labelOf,
   localClass,
   selectorHook,
@@ -56,43 +56,58 @@ describe("labelOf", () => {
   });
 });
 
-describe("distinctLabels", () => {
+describe("distinctLabeller", () => {
+  const labelAll = (list: LabelParts[]) => list.map(distinctLabeller(list));
+
   it("gives five sibling div.card elements five different labels", () => {
-    const cards = [1, 2, 3, 4, 5].map((nth) =>
-      parts({ key: `card${nth}`, classes: ["card"], nth }),
-    );
-    const labels = distinctLabels(cards);
-    expect(new Set(labels.values()).size).toBe(5);
-    expect(labels.get("card1")).toBe("div.card:nth-child(1)");
-    expect(labels.get("card5")).toBe("div.card:nth-child(5)");
+    const cards = [1, 2, 3, 4, 5].map((nth) => parts({ key: `p:${nth}`, classes: ["card"], nth }));
+    expect(labelAll(cards)).toEqual([1, 2, 3, 4, 5].map((n) => `div.card:nth-child(${n})`));
   });
 
   it("adds the next class before the position", () => {
-    const labels = distinctLabels([
-      parts({ key: "a", classes: ["card", "top"], nth: 1 }),
-      parts({ key: "b", classes: ["card", "middle"], nth: 2 }),
+    const labels = labelAll([
+      parts({ key: "p:1", classes: ["card", "top"], nth: 1 }),
+      parts({ key: "p:2", classes: ["card", "middle"], nth: 2 }),
     ]);
-    expect(labels.get("a")).toBe("div.card.top");
-    expect(labels.get("b")).toBe("div.card.middle");
+    expect(labels).toEqual(["div.card.top", "div.card.middle"]);
   });
 
   it("leaves labels that already differ alone, and one element keeps one label", () => {
-    const labels = distinctLabels([
-      parts({ key: "a", tag: "span", classes: ["badge"], text: "5", nth: 2 }),
-      parts({ key: "a", tag: "span", classes: ["badge"], text: "5", nth: 2 }),
-      parts({ key: "b", tag: "span", classes: ["badge"], text: "6", nth: 3 }),
+    const labels = labelAll([
+      parts({ key: "p:1", tag: "span", classes: ["badge"], text: "5", nth: 2 }),
+      parts({ key: "p:1", tag: "span", classes: ["badge"], text: "5", nth: 2 }),
+      parts({ key: "p:2", tag: "span", classes: ["badge"], text: "6", nth: 3 }),
     ]);
-    expect(labels.get("a")).toBe('span.badge "5"');
-    expect(labels.get("b")).toBe('span.badge "6"');
+    expect(labels).toEqual(['span.badge "5"', 'span.badge "5"', 'span.badge "6"']);
+  });
+
+  it("keeps each moment's text, and what tells elements apart stays with the element", () => {
+    const labels = labelAll([
+      parts({ key: "p:1", tag: "span", classes: ["badge"], text: "5", nth: 1 }),
+      parts({ key: "p:1", tag: "span", classes: ["badge"], text: "6", nth: 1 }),
+      parts({ key: "p:2", tag: "span", classes: ["badge"], text: "6", nth: 2 }),
+    ]);
+    expect(labels).toEqual([
+      'span.badge:nth-child(1) "5"',
+      'span.badge:nth-child(1) "6"',
+      'span.badge:nth-child(2) "6"',
+    ]);
+  });
+
+  it("takes an element saved in an earlier page load for the same one when nothing differs", () => {
+    const labels = labelAll([
+      parts({ key: "old:1", classes: ["menu"], text: "Account menu", nth: 2 }),
+      parts({ key: "new:9", classes: ["menu"], text: "Account menu", nth: 2 }),
+    ]);
+    expect(labels).toEqual(['div.menu "Account menu"', 'div.menu "Account menu"']);
   });
 
   it("numbers elements that nothing else tells apart", () => {
-    const labels = distinctLabels([
-      parts({ key: "a", classes: ["dot"], nth: 1 }),
-      parts({ key: "b", classes: ["dot"], nth: 1 }),
+    const labels = labelAll([
+      parts({ key: "p:1", classes: ["dot"], nth: 1 }),
+      parts({ key: "p:2", classes: ["dot"], nth: 1 }),
     ]);
-    expect(labels.get("a")).toBe("div.dot:nth-child(1) (1)");
-    expect(labels.get("b")).toBe("div.dot:nth-child(1) (2)");
+    expect(labels).toEqual(["div.dot:nth-child(1) (1)", "div.dot:nth-child(1) (2)"]);
   });
 });
 

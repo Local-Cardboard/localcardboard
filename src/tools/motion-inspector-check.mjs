@@ -2046,6 +2046,12 @@ section("step-3", async () => {
     inspectCard.startsWith('div.menu "Account menu"') && /opacity @ \d+%/.test(inspectCard),
     inspectCard.slice(0, 120),
   );
+  const focusExport = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  check(
+    "the copy's interaction state names the focused element by its label",
+    focusExport.includes('- Focused: button.account-trigger "Account"'),
+    focusExport.match(/Interaction state:[^#]*/)?.[0],
+  );
   check("inspect: no shield, the frozen page gets hover and clicks", !(await shadowHas(".shield")));
   await page.keyboard.press("Shift+KeyI");
   await page.keyboard.press("Alt+KeyP");
