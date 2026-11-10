@@ -98,49 +98,6 @@
   }
 }
 
-/* Before and after, side by side; stacked on a phone. */
-.pair {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.side {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-width: 100%;
-}
-
-.side > .label {
-  padding: 2px 8px;
-  font-size: 12px;
-}
-
-/* Before: the colour roles, and the search bar's use of them, as they stood in
-   the drawing of Nov 9 (commit 252fe7f). For this comparison only: delete with
-   the `before` flag in approved.tsx. */
-.before {
-  --color-bg: oklch(0.165 0.014 167.532);
-  --color-surface: oklch(0.22 0.014 167.532);
-  --color-surface-raised: oklch(0.295 0.013 167.532);
-  --color-border: oklch(0.37 0.012 167.532);
-  --color-border-strong: oklch(0.52 0.01 167.532);
-  --color-text-muted: oklch(0.745 0.007 167.532);
-  --color-primary-bright: var(--color-teal-400);
-  --color-focus: var(--color-teal-400);
-}
-
-.before form[role="search"] {
-  --sb-bar: var(--color-surface);
-  --sb-bar-text: var(--color-text);
-  --sb-button-icon: var(--color-text-muted);
-  --sb-count: var(--color-primary);
-  --sb-count-text: var(--color-on-primary);
-  --sb-more: var(--color-text);
-  --sb-found-ground: transparent;
-}
-
 /* The list of colour roles: a label, so in the labels' own look. */
 .label h3 {
   margin: 0 0 6px;

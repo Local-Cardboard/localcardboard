@@ -3,33 +3,28 @@
    frame without the interaction. */
 
 /* Which colour role each part uses (DESIGN.md § Color; roles in tokens.css).
-   Every colour below goes through one of these names. */
+   Every colour below goes through one of these names. Green is in three small
+   places only: the outline while typing, the caret and the filter count. */
 .search {
-  /* The bar is a quiet gray surface, never a colour fill (Ronny, Nov 9). */
-  --sb-bar: var(--color-surface);
+  --sb-bar: var(--color-surface); /* a quiet gray surface, never a colour fill */
   --sb-bar-text: var(--color-text);
   --sb-placeholder: var(--color-text-muted);
   --sb-icon: var(--color-text-muted); /* the magnifier, the deck's top card, the clear button */
   --sb-found: var(--color-accent); /* the found card: Wheat */
-  --sb-found-ground: var(--color-surface-warm); /* Coffee behind the found card */
-  /* Green means "you can tap this". */
   --sb-caret: var(--color-primary-bright);
   --sb-focus: var(--color-focus);
   --sb-button: var(--color-surface);
   --sb-button-pressed: var(--color-surface-raised);
-  --sb-button-icon: var(--color-primary-bright);
-  --sb-count: var(--color-primary-wash);
-  --sb-count-text: var(--color-primary-bright);
-  --sb-more: var(--color-primary-bright); /* "+4 more" and the open arrow */
-  --sb-action: var(--color-primary-bright); /* "Clear filters" */
-  --sb-action-pressed: var(--color-primary-wash);
-  /* Reading text and its quiet labels. */
-  --sb-line-text: var(--color-text);
-  --sb-line-label: var(--color-text-muted); /* field names; and / or / not */
+  --sb-button-icon: var(--color-text-muted);
+  --sb-count: var(--color-primary-bright);
+  --sb-count-text: var(--color-on-primary-bright);
+  --sb-line-text: var(--color-text); /* values, "+4 more" */
+  --sb-line-label: var(--color-text-muted); /* field names; and / or / not; the open arrow */
   --sb-line-pressed: var(--color-surface);
   --sb-panel: var(--color-surface-raised);
   --sb-panel-edge: var(--color-border);
-  --sb-panel-text: var(--color-text);
+  --sb-panel-text: var(--color-text); /* values, "Clear filters" */
+  --sb-action-pressed: var(--color-border);
   --sb-shadow: var(--color-shadow);
 }
 
@@ -81,7 +76,7 @@
   }
 }
 
-/* The count: green text on a faint green wash. */
+/* The count: a small solid green dot with a dark number. */
 .badge {
   position: absolute;
   top: -2px;
@@ -91,8 +86,7 @@
   box-sizing: border-box;
   padding: 0 5px;
   border-radius: 10px;
-  /* The wash is see-through, so the button's own colour sits under it. */
-  background: linear-gradient(var(--sb-count), var(--sb-count)) var(--sb-button);
+  background: var(--sb-count);
   color: var(--sb-count-text);
   font-size: 0.75rem;
   font-weight: 600;
@@ -260,17 +254,6 @@
   transition: opacity 200ms var(--ease);
 }
 
-/* The warm ground behind the found card. */
-.warm {
-  fill: var(--sb-found-ground);
-  opacity: 0;
-  transform: scale(0.6);
-  transform-origin: 10px 8px;
-  transition:
-    opacity 200ms var(--ease),
-    transform 250ms var(--ease);
-}
-
 .icon[data-state="rest"] .card {
   opacity: 0;
 }
@@ -395,18 +378,13 @@
   }
 }
 
-/* Found: the top card lifts 5px, clear of the stack, and turns Wheat on a warm ground. */
+/* Found: the top card lifts 5px, clear of the stack, and turns Wheat. */
 .icon[data-state="found"] .top {
   transform: translate(3px, -1px);
 }
 
 .icon[data-state="found"] .top .over {
   opacity: 1;
-}
-
-.icon[data-state="found"] .warm {
-  opacity: 1;
-  transform: scale(1);
 }
 
 .under {
@@ -459,7 +437,6 @@
 .more {
   flex: none;
   white-space: nowrap;
-  color: var(--sb-more);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -471,7 +448,7 @@
   width: 24px;
   height: 24px;
   margin-inline-start: auto;
-  color: var(--sb-more);
+  color: var(--sb-line-label);
   transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
@@ -521,7 +498,7 @@
   padding: 0 4px 4px;
 }
 
-/* An action written as text: green, never underlined (an underline means a link to somewhere). */
+/* An action written as text: white and semibold, never underlined (an underline means a link to somewhere). */
 .textButton {
   position: relative;
   height: 36px;
@@ -529,7 +506,7 @@
   border: 0;
   border-radius: 12px;
   background: transparent;
-  color: var(--sb-action);
+  color: var(--sb-panel-text);
   font: inherit;
   font-size: 0.875rem;
   font-weight: 600;
@@ -595,8 +572,7 @@
   .chevron,
   .glass,
   .card,
-  .over,
-  .warm {
+  .over {
     transition: none;
   }
 

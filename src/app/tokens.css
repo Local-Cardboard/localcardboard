@@ -2,41 +2,36 @@
    use these names, never a palette step or a hex, so a role can change in one
    place. DESIGN.md § Color lists the contrast each pairing gets.
 
-   The site is a native dark mode, and green is its signature, used the way a
-   tint colour is: confident in the right places, never the background.
+   The site is a native dark mode. Green is its signature, used the way a tint
+   colour is: small, pure and in few places, never a background.
    - Grays carry only a whisper of green.
-   - Green means "you can tap this": primary-bright is on everything
-     interactive or selected, and on nothing else.
-   - One bold green moment per screen: the most important thing carries
-     primary as a real fill. Elsewhere a green thing sits on primary-wash.
-   - Wheat, Cinnamon and Coffee are warm highlights in a few small places. */
+   - Green marks a state: where you are typing, what is selected, what is
+     counted. Ordinary actions are white.
+   - One bold green moment per screen: the most important thing may carry
+     primary as a real fill. Never the search bar.
+   - Wheat and Cinnamon are warm highlights in a few small places. */
 :root {
   /* Surfaces, darkest first. Each layer up is one step lighter. */
   --color-bg: var(--color-neutral-1000); /* the page */
   --color-surface: var(--color-neutral-950); /* bars, buttons, cards */
   --color-surface-raised: var(--color-neutral-900); /* panels and sheets; a pressed surface */
-  --color-border: var(--color-neutral-800); /* the edge of a raised surface */
+  --color-border: var(
+    --color-neutral-800
+  ); /* the edge of a raised surface; a pressed raised surface */
   --color-border-strong: var(--color-neutral-600); /* an edge that must be seen: 3:1 on the page */
-  --color-surface-warm: var(
-    --color-coffee
-  ); /* Dark Coffee: a small warm ground behind a highlight */
 
   /* Text */
   --color-text: var(--color-wheat-50); /* a warm white from Wheat's ramp */
   --color-text-muted: var(--color-neutral-300); /* placeholders, labels, resting icons */
 
-  /* Primary: Dark Teal */
-  --color-primary: var(--color-teal); /* the one bold fill on a screen */
-  --color-primary-pressed: var(--color-teal-700);
+  /* Primary: Dark Green */
+  --color-primary: var(--color-green); /* the one bold fill on a screen */
+  --color-primary-pressed: var(--color-green-700);
   --color-on-primary: var(--color-wheat-50); /* text and icons on a primary fill */
-  /* The green you can tap: focus rings, links, carets, counts. Teal 400 with a
-     fifth of gray stirred in, so it doesn't glow on a dark screen. */
-  --color-primary-bright: color-mix(in oklch, var(--color-teal-400) 78%, var(--color-neutral-300));
-  --color-primary-wash: color-mix(
-    in oklch,
-    var(--color-primary-bright) 16%,
-    transparent
-  ); /* a faint green behind green text */
+  --color-primary-bright: var(
+    --color-leaf
+  ); /* the green of a small mark: a focus outline, a caret, a count */
+  --color-on-primary-bright: var(--color-neutral-1000); /* a number on a green dot */
   --color-focus: var(--color-primary-bright);
 
   /* Warm accents, in small places */

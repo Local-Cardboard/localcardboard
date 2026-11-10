@@ -68,28 +68,8 @@ export default function PreviewPage() {
               {component.states.map((state) => (
                 <figure key={state.label} className={styles.state}>
                   <figcaption className={styles.label}>{state.label}</figcaption>
-                  <div className={styles.pair}>
-                    {/* With a comparison on, every frame is drawn twice: as it was, and as it is. */}
-                    {component.before && (
-                      <div className={`${styles.side} ${styles.before}`}>
-                        <span className={styles.label}>Before</span>
-                        <div
-                          className={styles.frame}
-                          style={{ ...siteFont, minHeight: state.height }}
-                        >
-                          {state.render()}
-                        </div>
-                      </div>
-                    )}
-                    <div className={styles.side}>
-                      {component.before && <span className={styles.label}>After</span>}
-                      <div
-                        className={styles.frame}
-                        style={{ ...siteFont, minHeight: state.height }}
-                      >
-                        {state.render()}
-                      </div>
-                    </div>
+                  <div className={styles.frame} style={{ ...siteFont, minHeight: state.height }}>
+                    {state.render()}
                   </div>
                 </figure>
               ))}

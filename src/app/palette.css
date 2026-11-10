@@ -4,7 +4,7 @@
    950 = 0.22, even steps), chroma inside sRGB at every step. The step nearest
    Sev's colour is Sev's colour exactly. Prussian Blue and Dark Coffee have no
    ramp: stretched, they turn electric blue and orange. Neutral is the grays,
-   with a whisper of Dark Teal's hue; Neutral 1000 is the ground, darker
+   with a whisper of Dark Green's hue; Neutral 1000 is the ground, darker
    than every ramp. Named for a Tailwind @theme block. Components don't use
    these directly: they use the roles in tokens.css. */
 :root {
@@ -12,7 +12,7 @@
   --color-wheat: var(--color-wheat-100); /* Wheat #EFD6AC */
   --color-brick: var(--color-brick-600); /* Brick Red #BE2323 */
   --color-cinnamon: var(--color-cinnamon-500); /* Cinnamon Wood #B96538 */
-  --color-teal: var(--color-teal-800); /* Dark Teal #164233 */
+  --color-green: var(--color-green-800); /* Dark Green #164233 */
   --color-prussian: oklch(0.14 0.062 264.385); /* Prussian Blue #010622 */
   --color-coffee: oklch(0.258 0.046 63.048); /* Dark Coffee #331E09 */
 
@@ -55,21 +55,28 @@
   --color-cinnamon-900: oklch(0.295 0.043 47.221);
   --color-cinnamon-950: oklch(0.22 0.027 47.221);
 
-  /* Dark Teal, hue 167.532. Sev's hex was first sent as #164244 (hue 199, too
-     blue); #164233 is the right one (Ronny, Nov 9). */
-  --color-teal-50: oklch(0.97 0.014 167.532);
-  --color-teal-100: oklch(0.895 0.087 167.532);
-  --color-teal-200: oklch(0.82 0.116 167.532);
-  --color-teal-300: oklch(0.745 0.127 167.532);
-  --color-teal-400: oklch(0.67 0.13 167.532);
-  --color-teal-500: oklch(0.595 0.119 167.532);
-  --color-teal-600: oklch(0.52 0.104 167.532);
-  --color-teal-700: oklch(0.445 0.084 167.532);
-  --color-teal-800: oklch(0.344 0.056 167.532); /* Sev's Dark Teal */
-  --color-teal-900: oklch(0.295 0.042 167.532);
-  --color-teal-950: oklch(0.22 0.026 167.532);
+  /* Dark Green, hue 167.532. It was first sent as #164244 and called Dark
+     Teal; Sev has no teal (Ronny, Nov 9). Brightened, this hue turns minty and
+     reads as teal, so steps 50 to 600 are not for marks or text: the bright
+     green is Leaf, below. */
+  --color-green-50: oklch(0.97 0.014 167.532);
+  --color-green-100: oklch(0.895 0.087 167.532);
+  --color-green-200: oklch(0.82 0.116 167.532);
+  --color-green-300: oklch(0.745 0.127 167.532);
+  --color-green-400: oklch(0.67 0.13 167.532);
+  --color-green-500: oklch(0.595 0.119 167.532);
+  --color-green-600: oklch(0.52 0.104 167.532);
+  --color-green-700: oklch(0.445 0.084 167.532);
+  --color-green-800: oklch(0.344 0.056 167.532); /* Sev's Dark Green */
+  --color-green-900: oklch(0.295 0.042 167.532);
+  --color-green-950: oklch(0.22 0.026 167.532);
 
-  /* Neutral: grays with a whisper of Dark Teal's hue, so they feel related to
+  /* Leaf: the bright green for small marks (a focus outline, a caret, a count).
+     Not one of Sev's six: Dark Green's own hue turns teal when brightened, so
+     this sits nearer true green. Provisional until Ronny confirms it. */
+  --color-leaf: oklch(0.72 0.14 150);
+
+  /* Neutral: grays with a whisper of Dark Green's hue, so they feel related to
      the brand without reading as green (Ronny, Nov 9). */
   --color-neutral-50: oklch(0.97 0.002 167.532);
   --color-neutral-100: oklch(0.895 0.002 167.532);

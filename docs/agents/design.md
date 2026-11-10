@@ -43,7 +43,7 @@ One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. 
 ## Who decides
 
 - **Ronny** designs the screens and decides the look. Put choices to him, each with a recommendation.
-- **Sev** does the logo, mascot, wordmark and palette. **Colour is in from Nov 9, 2026.** Components use the colour roles in `src/app/tokens.css` (`--color-bg`, `--color-text`, `--color-primary`…), never a palette step or a new hex, and keep to the contrast limits in `DESIGN.md` § Color. The look is a native dark mode: near-black ground, gray surfaces, Dark Teal as the primary, the other colours as sparing accents. Ronny decides which colour does which job, component by component: show him the role-to-colour mapping as a short table before changing styles, then the result on `/preview`.
+- **Sev** does the logo, mascot, wordmark and palette. **Colour is in from Nov 9, 2026.** Components use the colour roles in `src/app/tokens.css` (`--color-bg`, `--color-text`, `--color-primary`…), never a palette step or a new hex, and keep to the contrast limits in `DESIGN.md` § Color. The look is a native dark mode: near-black ground, gray surfaces, and colour in few, small places (§ Color's four rules). Sev's green is Dark Green; she has no teal. Ronny decides which colour does which job, component by component: show him the role-to-colour mapping as a short table before changing styles, then the result on `/preview`.
 - **Sev's logo is never textured.** Showing Sev's black artwork in light gray on the dark ground is allowed; it isn't a colour change.
 
 ## Paper

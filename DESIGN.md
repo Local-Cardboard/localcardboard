@@ -160,23 +160,23 @@ Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243), and colour go
 **The look (Ronny, Nov 9):** a native dark mode that doesn't throw colour in your face. Green is the site's signature, used the way Apple's dark mode uses a tint colour: confident in the right places, never the background.
 
 1. **Grays with a whisper of green.** Ground, surfaces and edges lean green just enough to feel related to the brand. The screen must not read as green before an accent appears.
-2. **Green means "you can tap this".** `primary-bright` is on everything interactive or selected (focus ring, links, the caret, counts, "+4 more") and on nothing else, so players learn that green is the thing to press.
-3. **One bold green moment per screen.** The single most important thing carries `primary` (Dark Teal) as a real fill. That is never the search bar, which stays a gray surface (Ronny, Nov 9); which thing it is on the search screen is still open. Elsewhere a green thing sits on `primary-wash`, a faint green behind green text.
-4. **Warm colours are support.** Reading text is Wheat 50. Wheat, Cinnamon and Coffee are highlights in a few small places, never large areas, so the green has something warm to sit against.
+2. **Green marks a state, in few places.** It shows where you are typing, what is selected and what is counted: on the search bar, the outline while typing, the caret and the filter count. Ordinary actions ("+4 more", "Clear filters") are white. Green on everything tappable was tried the same night and looked tacky; the dark-mode apps on Mobbin (Letterboxd, alias, WHOOP, Suno, Spotify) all keep the search bar gray and put their colour in one or two small spots.
+3. **One bold green moment per screen.** The single most important thing may carry `primary` (Dark Green) as a real fill. That is never the search bar, which stays a gray surface (Ronny, Nov 9); which thing it is on the search screen is still open.
+4. **Warm colours are support.** Reading text is Wheat 50. Wheat and Cinnamon are highlights in a few small places, never large areas. Dark Coffee has no role yet: a Coffee disc behind the found card was tried and dropped (Ronny).
 
 | Sev's colour | Hex | OKLCH | In the ramps | Standing |
 | --- | --- | --- | --- | --- |
-| Dark Teal | `#164233` | `oklch(0.344 0.056 167.532)` | Teal 800 | primary |
+| Dark Green | `#164233` | `oklch(0.344 0.056 167.532)` | Green 800 | primary |
 | Wheat | `#EFD6AC` | `oklch(0.886 0.062 80.582)` | Wheat 100 | primary |
 | Cinnamon Wood | `#B96538` | `oklch(0.595 0.123 47.221)` | Cinnamon 500 | primary |
 | Brick Red | `#BE2323` | `oklch(0.52 0.19 26.999)` | Brick 600 | secondary |
 | Prussian Blue | `#010622` | `oklch(0.14 0.062 264.385)` | no ramp | secondary |
 | Dark Coffee | `#331E09` | `oklch(0.258 0.046 63.048)` | no ramp | secondary |
 
-Dark Teal was first sent as `#164244`, which is bluer; `#164233` is the right one (Ronny, Nov 9).
+Dark Green was first sent as `#164244` and called Dark Teal. Sev has no teal anywhere: `#164233` is the colour (Ronny, Nov 9). Brightened, its hue (167.5) turns minty and reads as teal, so the Green ramp's light steps (50 to 600) aren't used for marks or text. The bright green is **Leaf**, `oklch(0.72 0.14 150)`, nearer true green; it isn't one of Sev's six and is provisional until Ronny confirms it.
 
-- **Ramps:** Wheat, Brick, Cinnamon and Teal, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). Sev's colour is a step of its own ramp, unchanged; the other steps are worked out from it and stay inside sRGB.
-- **Neutral:** the grays, with a whisper of Dark Teal's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 167.532)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
+- **Ramps:** Wheat, Brick, Cinnamon and Green, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). Sev's colour is a step of its own ramp, unchanged; the other steps are worked out from it and stay inside sRGB.
+- **Neutral:** the grays, with a whisper of Dark Green's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 167.532)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
 - **No ramp for Prussian Blue or Dark Coffee:** stretched, they turn electric blue and orange, which Sev didn't pick.
 - **Not in the palette:** a green for "in stock" that isn't the brand's, and a yellow. The Wheat ramp's middle steps are a gold that could carry warnings.
 - A new colour is written as `oklch()`, never hex, and comes from a ramp.
@@ -190,14 +190,13 @@ Dark Teal was first sent as `#164244`, which is bluer; `#164233` is the right on
 | `surface-raised` | Neutral 900 | panels and sheets; a pressed surface | |
 | `border` | Neutral 800 | the edge of a raised surface | |
 | `border-strong` | Neutral 600 | an edge that must be seen | 3.50:1 on the page |
-| `surface-warm` | Dark Coffee | a small warm ground behind a highlight (the found card) or behind Cinnamon text | Wheat 11.16:1, Cinnamon 300 6.73:1 on it |
 | `text` | Wheat 50 | all reading text | 17.64:1 on the page, 15.84:1 on a surface, 12.69:1 raised |
 | `text-muted` | Neutral 300 | placeholders, labels, resting icons | 8.51:1, 7.64:1, 6.12:1; 4.98:1 on a primary fill |
-| `primary` | Dark Teal | the one bold fill on a screen | |
-| `primary-pressed` | Teal 700 | a pressed primary fill | |
+| `primary` | Dark Green | the one bold fill on a screen | |
+| `primary-pressed` | Green 700 | a pressed primary fill | |
 | `on-primary` | Wheat 50 | text on a primary fill | 10.32:1 (6.66:1 pressed) |
-| `primary-bright`, `focus` | Teal 400 with a fifth of Neutral 300 stirred in, so it doesn't glow | the green you can tap: focus rings, links, carets, counts | 7.18:1 on the page, 6.45:1 on a surface, 5.17:1 raised; 4.20:1 as a ring on a primary fill |
-| `primary-wash` | `primary-bright` at 16% | a faint green behind green text | green text on it: 5.14:1 over a surface |
+| `primary-bright`, `focus` | Leaf | the green of a small mark: a focus outline, a caret, a count | 8.21:1 on the page, 7.37:1 on a surface, 5.90:1 raised |
+| `on-primary-bright` | Neutral 1000 | a number on a green dot | 8.21:1 |
 | `accent` | Wheat | a highlight | 13.60:1 on the page |
 | `accent-warm` | Cinnamon 300 | Cinnamon as text or a small mark | 8.21:1 on the page, 5.89:1 raised |
 | `accent-fill` | Cinnamon Wood | Cinnamon as a small fill | |
@@ -219,6 +218,7 @@ A component lists which role each of its parts uses at the top of its stylesheet
 - Nov 9, 2026: the search bar's version is kept, not yet approved (Ronny, "Search bar", #235), after six rounds in the browser. The bar holds only what the player typed, with the round advanced-search button outside it (his mark on the Etsy reference). Filters set in advanced search never go into the bar: one line under it shows the first as "Type: Creature AND Legendary" and "+4 more", and a tap opens a panel over the page, so nothing below moves. The panel is a two-column ledger: field names on the left, values on the right, Scryfall's syntax in plain words, AND / OR / NOT as small capitals, and Clear all. The rounds are listed in `src/app/prototypes/search-bar/Harness.tsx`.
 - Nov 9, 2026: three rules for the search bar's ledger (Ronny). It explains only the filters picked in advanced search; whether syntax typed into the bar is explained too is decided when advanced search is designed. A ledger too long for its panel scrolls inside it; it does not grow into a full-height sheet. A filter that joins two different fields with OR gets a row named "Any of" ("Any of: Power: 4 or more OR Toughness: 5 or more").
 - Nov 9, 2026: the site's font is Bricolage Grotesque at 95% width (Ronny), picked on the search bar from twelve fonts, then from six widths. At 100% it was the widest of the twelve; at 95% "Garruk, Veiled Butcher // Garruk, Curse Breaker" fits one line at 375px.
-- Nov 9, 2026: colour is in (Ronny). Sev's palette goes into the site starting with the search bar, through named roles (`src/app/tokens.css`), never a new hex. The direction changed twice the same evening and settled here: a native dark mode on a near-black ground, Dark Teal (`#164233`, corrected from `#164244`) as the primary colour, the rest as accents, grays and blacks welcome (§ Color). The grayscale rule ends here.
+- Nov 9, 2026: colour is in (Ronny). Sev's palette goes into the site starting with the search bar, through named roles (`src/app/tokens.css`), never a new hex. The direction changed twice the same evening and settled here: a native dark mode on a near-black ground, Dark Green (`#164233`, corrected from `#164244`) as the primary colour, the rest as accents, grays and blacks welcome (§ Color). The grayscale rule ends here.
 - Nov 9, 2026: icons are made by Ronny and Claude together (Ronny), no longer by Ronny alone in Quiver. The first is his deck-search icon, which sits in the bar next to "Search cards": a magnifier at rest, as players expect, that turns into three stacked cards when the player taps the bar. The cards shuffle twice and settle, shuffle while a search loads, and "find" a card when it completes: the top card lifts and stays lifted.
-- Nov 9, 2026: green as a tint, the four rules in § Color (Ronny): quieter grays, green only on what can be tapped, one bold green per screen (not the search bar: Ronny rejected a green bar the same night), warm colours as small highlights. Dark Coffee gets a role, `surface-warm`: the small warm ground behind the found card.
+- Nov 9, 2026: green as a tint, first try (Ronny's five points): quieter grays, green on everything tappable, the search bar as the one bold green, a Coffee ground behind the found card. Ronny disliked the bright green and the green bar; the next entry replaces it.
+- Nov 9, 2026, later: the search bar's colour is cut back after Ronny saw it ("tacky") and the Mobbin references. Green is in three small places only (the outline while typing, the caret, the filter count as a solid dot); "+4 more", "Clear filters" and the icons are white and gray; the Coffee disc is gone. The ramp is renamed Green and Sev's colour Dark Green (Sev has no teal). Leaf is the provisional bright green.

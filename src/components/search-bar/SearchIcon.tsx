@@ -24,7 +24,6 @@ export function SearchIcon({
   return (
     // Decoration: the field beside it is already labelled "Search cards".
     <svg className={styles.icon} data-state={state} viewBox="0 0 20 20" aria-hidden="true">
-      <circle className={styles.warm} cx="10" cy="8" r="13" />
       <g className={styles.glass}>
         <circle cx="9" cy="9" r="5.25" />
         <path d="M13.25 13.25 17 17" />
