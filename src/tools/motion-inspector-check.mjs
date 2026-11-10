@@ -2311,6 +2311,46 @@ try {
   await mp.waitForTimeout(300);
   const tapOutline = await outlinedBy(".inspect-box", mp);
   check("touch: a tap 10px from the tiny shape picks it", tapOutline === "dot", `${tapOutline}`);
+  // A keyboard connected to the phone: ↑ and ↓ step the tapped element's outline, as on the Mac.
+  const lensTap = await mp.evaluate(() => {
+    const r = document.querySelector("[data-pick='lens']").getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  const coverSpot = await mp.evaluate(() => {
+    const r = document.querySelector("[data-pick='cover']").getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  const tapThenOutline = async (spot) => {
+    await mp.touchscreen.tap(spot.x, spot.y);
+    await mp.waitForTimeout(300);
+    return outlinedBy(".inspect-box", mp);
+  };
+  const pressThenOutline = async (key) => {
+    await mp.keyboard.press(key);
+    await mp.waitForTimeout(200);
+    return outlinedBy(".inspect-box", mp);
+  };
+  const touchSteps = {
+    tapped: await tapThenOutline(lensTap),
+    up: await pressThenOutline("ArrowUp"),
+    down: await pressThenOutline("ArrowDown"),
+    upAgain: await pressThenOutline("ArrowUp"),
+    elsewhere: await tapThenOutline(coverSpot),
+    back: await tapThenOutline(lensTap),
+  };
+  check(
+    "touch with a keyboard: ↑ and ↓ step the tapped element's outline, and a tap elsewhere resets the step",
+    JSON.stringify(touchSteps) ===
+      JSON.stringify({
+        tapped: "lens",
+        up: "icon",
+        down: "lens",
+        upAgain: "icon",
+        elsewhere: "cover",
+        back: "lens",
+      }),
+    JSON.stringify(touchSteps),
+  );
   // While annotating, the first tap goes through: Agentation opens its note box on the tapped element.
   await mp.locator("[data-motion-inspector] button[aria-label='Annotate']").tap();
   await mp.waitForTimeout(500);

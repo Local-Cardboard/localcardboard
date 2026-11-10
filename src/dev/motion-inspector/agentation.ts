@@ -275,6 +275,8 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
     }
     if (!isAgentationActive()) return;
     if (path.some((t) => t instanceof Element && isToolUI(t))) return;
+    // A tap while only annotating has no outline to show a step, so it never carries one.
+    if (pointerOf(e) === "touch" && !engine.getState().inspect) engine.clearSteps();
     const picked = engine.pick(e.clientX, e.clientY, pointerOf(e));
     engine.beginClickCapture(picked, { x: e.clientX, y: e.clientY });
     // ⌘/Ctrl-click is Agentation's multi-select: left to its own picking.

@@ -996,6 +996,15 @@ export class Engine {
     return from && stepOut(from, this.stepped.levels);
   }
 
+  /**
+   * The pick as it stands: the last one, with the steps taken on it since. A tapped
+   * element has no pointer to ask again, so its outline follows this.
+   */
+  currentPick(): Element | null {
+    const { from, levels } = this.stepped;
+    return from && stepOut(from, levels);
+  }
+
   /** ↑ (1): out to the parent. ↓ (-1): back in, as far as the picker's own pick. */
   stepPick(direction: 1 | -1): void {
     const { from, levels } = this.stepped;

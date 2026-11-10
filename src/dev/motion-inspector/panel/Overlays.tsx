@@ -88,11 +88,13 @@ export function Overlays({
     }
     // Mouse: follow the pointer. Touch: lock onto the tapped element, so the outline
     // stays on it while it moves or the page scrolls under a still finger position.
-    let locked: Element | null = null;
+    // The lock is the engine's current pick, so ↑ and ↓ from a keyboard connected
+    // to the phone step it too.
+    let tapped = false;
     const onMove = (e: PointerEvent) => {
       if (e.pointerType !== "mouse") return;
       point.current = { x: e.clientX, y: e.clientY };
-      locked = null;
+      tapped = false;
     };
     const onLeave = (e: PointerEvent) => {
       if (e.pointerType === "mouse") point.current = null;
@@ -107,8 +109,8 @@ export function Overlays({
       if (e.pointerType === "mouse" || !inspecting) return;
       if (e.composedPath().some((t) => t instanceof Element && isToolUI(t))) return;
       const el = engine.pick(e.clientX, e.clientY, pointerOf(e));
-      swallowClick = el !== locked && !annotating;
-      locked = el;
+      swallowClick = el !== currentRef.current && !annotating; // not the one outlined already
+      tapped = true;
       point.current = null;
     };
     const onCancel = () => {
@@ -129,7 +131,8 @@ export function Overlays({
     const targetNow = (): Element | null => {
       const p = point.current;
       if (p) return engine.pick(p.x, p.y);
-      return locked?.isConnected ? locked : null;
+      const el = tapped ? engine.currentPick() : null;
+      return el?.isConnected ? el : null;
     };
 
     let handle = 0;
