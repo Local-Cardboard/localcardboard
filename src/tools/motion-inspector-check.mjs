@@ -2303,6 +2303,40 @@ section("one-trigger", async () => {
   await page.waitForSelector(".feedback-trigger");
   await wait(500);
 
+  // Enter again, after the pointer came in at the button's edge and moved to its
+  // middle: the log holds a position only where the pointer crossed into an
+  // element, so the page-made hover is away from the last one logged (Greptile, #267).
+  const trigger = await page.locator(".feedback-trigger").boundingBox();
+  await page.mouse.move(trigger.x - 20.3, trigger.y + 5.2);
+  await page.mouse.move(trigger.x + 0.4, trigger.y + 5.2);
+  await page.mouse.move(trigger.x + trigger.width / 2 + 0.3, trigger.y + trigger.height / 2 + 0.6, {
+    steps: 3,
+  });
+  await page.focus(".feedback-trigger");
+  await setSpeed(0.1);
+  await engine(() => window.__motionInspector.startRecording());
+  await wait(100);
+  await page.keyboard.press("Enter");
+  await wait(1500);
+  await engine(() => window.__motionInspector.stopRecording());
+  await engine(() => window.__motionInspector.seek(100));
+  const afterMove = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const movedInputs = (afterMove.split("## Triggers")[1]?.split("\n\n")[1] ?? "")
+    .split("\n")
+    .filter((l) => l.startsWith("- "));
+  check(
+    "…and with Enter after the pointer moved inside the button, one trigger, not the hover",
+    movedInputs.length === 1 && !movedInputs[0].includes("hover"),
+    movedInputs.join(" | ") || "no Triggers section",
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await setSpeed(1);
+  await page.waitForSelector(".feedback-cancel");
+  await wait(500);
+  await page.click(".feedback-cancel");
+  await page.waitForSelector(".feedback-trigger");
+  await wait(500);
+
   // A wheel scroll that brings a card under the still pointer: its hover lift is
   // the hover's, not the click's from just before it.
   const cardTop = await engine(

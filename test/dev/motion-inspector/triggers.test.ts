@@ -128,4 +128,39 @@ describe("findTriggers", () => {
 
     expect(triggers.map((t) => t.input)).toEqual(['click on "Feedback"']);
   });
+  // Greptile on #267. The log holds a position only where the pointer crossed
+  // into an element, so comparing those misses moves inside one. The log now
+  // notes, as it records a hover, whether the pointer had moved to get there.
+  it("a pointer that moved inside an element and left where it came in did leave", () => {
+    const card = el("Card");
+    const inputs: InputEntry[] = [
+      { t: 0, kind: "hover", target: card, pointer: { x: 100.4, y: 50 }, moved: true },
+      { t: 500, kind: "unhover", target: card, pointer: { x: 99.6, y: 50 }, moved: true },
+      { t: 500, kind: "hover", target: panel, pointer: { x: 99.6, y: 50 }, moved: true },
+    ];
+    const started: StartedAnimation[] = [{ el: card, name: "transform", startedAt: 502 }];
+
+    const triggers = findTriggers(started, { inputs, changes: [] }, 0);
+
+    expect(triggers.map((t) => t.input)).toEqual(['pointer left "Card"']);
+  });
+
+  it("a hover the page made is dropped wherever the pointer last crossed into an element", () => {
+    // The pointer came in at the button's edge, moved to its middle and rested
+    // (longer than the log is kept, even); Enter then opens the form under it.
+    const key: InputEntry = { t: 0, kind: "keydown", target: button, key: "Enter" };
+    const inputs: InputEntry[] = [
+      { t: -900, kind: "hover", target: button, pointer: { x: 550.4, y: 385.5 }, moved: true },
+      key,
+      { t: 1, kind: "click", target: button },
+      { t: 12, kind: "unhover", target: button, pointer: { x: 600.3, y: 400.1 }, moved: false },
+      { t: 12, kind: "hover", target: textarea, pointer: { x: 600.3, y: 400.1 }, moved: false },
+    ];
+    const changes: ChangeEntry[] = [{ t: 11, kind: "mount", el: form, sameTaskAs: key }];
+    const started: StartedAnimation[] = [{ el: form, name: "opacity", startedAt: 12 }];
+
+    const triggers = findTriggers(started, { inputs, changes }, 0);
+
+    expect(triggers.map((t) => t.input)).toEqual(['click on "Feedback"']);
+  });
 });

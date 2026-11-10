@@ -19,6 +19,14 @@ export interface InputEntry {
   pointer?: { x: number; y: number };
   /** For hover and pointer-left: a wheel or trackpad scrolled since the last click, key or press. */
   scrolled?: true;
+  /**
+   * For hover and pointer-left: whether the pointer had moved to get there,
+   * known as it is logged. The browser sends a move with every real hover; the
+   * hover it makes when the page changes under a still pointer comes alone, at
+   * exactly the pointer's last position. Unset when that position wasn't known
+   * (and in made-up logs): then the entries' own positions are compared.
+   */
+  moved?: boolean;
 }
 
 export interface ChangeEntry {
@@ -82,6 +90,8 @@ const FOCUS_FOLLOWS_MS = 100;
  * fractions (599.99, 449.5).
  */
 const STILL_PX = 1;
+/** Two pointer events this close are at one spot: the page-made hover repeats the last position exactly. */
+const SAME_SPOT_PX = 0.01;
 const TRACKED_ATTR = /^(class|open|hidden|checked|disabled|aria-.+|data-.+)$/;
 
 /** Short name for an element: aria-label, else its stable hook, else its text, else tag.class. */
@@ -108,6 +118,8 @@ export class TriggerLog {
   private taskEnd = new MessageChannel();
   /** A wheel or trackpad scroll since the last click, key or press: it moved the page under the pointer. */
   private scrolled = false;
+  /** Where the last pointer event had the pointer, moves included. */
+  private pointer: InputEntry["pointer"];
 
   constructor(private readonly now: () => number) {
     this.taskEnd.port1.onmessage = () => {
@@ -118,6 +130,14 @@ export class TriggerLog {
       if (!(target instanceof Element) || isToolUI(target)) return;
       const scrolled = this.scrolled ? (true as const) : undefined;
       if (kind !== "hover") this.scrolled = false;
+      // A click's position is rounded to whole pixels, so it isn't kept.
+      const pointer = pointerAt(e);
+      const moved =
+        kind === "hover" && pointer && this.pointer
+          ? Math.abs(pointer.x - this.pointer.x) > SAME_SPOT_PX ||
+            Math.abs(pointer.y - this.pointer.y) > SAME_SPOT_PX
+          : undefined;
+      if (pointer && kind !== "click") this.pointer = pointer;
       if (kind === "hover") {
         if (target === this.lastHover) return;
         if (this.lastHover)
@@ -125,8 +145,9 @@ export class TriggerLog {
             t: this.now(),
             kind: "unhover",
             target: this.lastHover,
-            pointer: pointerAt(e),
+            pointer,
             scrolled,
+            moved,
           });
         this.lastHover = target;
       }
@@ -135,8 +156,9 @@ export class TriggerLog {
         kind,
         target,
         key: e instanceof KeyboardEvent ? e.key : undefined,
-        pointer: pointerAt(e),
+        pointer,
         scrolled: kind === "hover" ? scrolled : undefined,
+        moved,
       });
     };
     window.addEventListener("pointerdown", add("pointerdown"), true);
@@ -152,6 +174,12 @@ export class TriggerLog {
       if (target instanceof Element && !isToolUI(target)) this.scrolled = true;
     };
     window.addEventListener("wheel", onWheel, { capture: true, passive: true });
+    // Moves inside one element aren't logged, only remembered: Chrome sends a
+    // hover before the move that caused it, so a real hover is away from here.
+    const onMove = (e: PointerEvent) => {
+      this.pointer = { x: e.clientX, y: e.clientY };
+    };
+    window.addEventListener("pointermove", onMove, { capture: true, passive: true });
 
     new MutationObserver((records) => {
       const t = this.now();
@@ -277,13 +305,13 @@ function withoutStillHovers(
   let last = pointerBefore;
   return inputs.filter((e) => {
     const p = e.pointer;
+    const sameAsLast =
+      !!p && !!last && Math.abs(p.x - last.x) < STILL_PX && Math.abs(p.y - last.y) < STILL_PX;
     const still =
       (e.kind === "hover" || e.kind === "unhover") &&
       !e.scrolled &&
-      !!p &&
-      !!last &&
-      Math.abs(p.x - last.x) < STILL_PX &&
-      Math.abs(p.y - last.y) < STILL_PX;
+      // Known when it was logged; else told from the positions in the log.
+      (e.moved === undefined ? sameAsLast : !e.moved);
     // A pointer-left entry shares its position with the hover logged with it.
     if (p && e.kind !== "unhover") last = p;
     return !still;
