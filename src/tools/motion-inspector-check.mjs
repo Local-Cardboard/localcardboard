@@ -980,7 +980,7 @@ section("bar", async () => {
   );
   check(
     "the click picked a menu item, with the closing menu it rides in caught mid-fade",
-    /opacity \(500ms cubic-bezier\(0\.7, 0, 0\.84, 0\) @ \d+%\) \(on ancestor div\.menu\)/.test(
+    /opacity \(500ms cubic-bezier\(0\.7, 0, 0\.84, 0\) @ \d+%\) \(on ancestor div\.menu "Account menu"\)/.test(
       text,
     ),
   );
@@ -1699,7 +1699,7 @@ section("picking", async () => {
     "with Annotate on, hovering shows one outline and a name chip, and none of Agentation's own",
     annotateOutline === "fading" &&
       (await overlayCount(".inspect-box")) === 1 &&
-      chip.includes('[data-pick="fading"]') &&
+      chip.startsWith("div.pick-fading") &&
       (await agentationHover()) === 0,
     JSON.stringify({ annotateOutline, chip, agentationHover: await agentationHover() }),
   );
@@ -1891,7 +1891,7 @@ section("picking", async () => {
     "↑ outlines the parent and the chip names it; ↓ returns to the first pick; ↓ there does nothing",
     firstPick === "lens" &&
       steppedOut === "icon" &&
-      steppedChip.includes('[data-pick="icon"]') &&
+      steppedChip.startsWith("svg.pick-icon") &&
       steppedIn === "lens" &&
       atFirstPick === "lens",
     JSON.stringify({ firstPick, steppedOut, steppedChip, steppedIn, atFirstPick }),
@@ -2003,7 +2003,7 @@ section("picking", async () => {
   );
   check(
     "the picker looks through an open shadow root",
-    inShadow.startsWith("#inside b#inside"),
+    inShadow.startsWith("b#inside"),
     inShadow.slice(0, 40),
   );
   await engine(() => window.__motionInspector.toggleInspect());
@@ -2043,9 +2043,14 @@ section("step-3", async () => {
   const inspectCard = (await shadowText(".inspect-card")) ?? "";
   check(
     "inspect: card for the closing menu under the pointer (pointer-events: none)",
-    inspectCard.startsWith("[data-account-menu] Account menu div.menu") &&
-      /opacity @ \d+%/.test(inspectCard),
+    inspectCard.startsWith('div.menu "Account menu"') && /opacity @ \d+%/.test(inspectCard),
     inspectCard.slice(0, 120),
+  );
+  const focusExport = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  check(
+    "the copy's interaction state names the focused element by its label",
+    focusExport.includes('- Focused: button.account-trigger "Account"'),
+    focusExport.match(/Interaction state:[^#]*/)?.[0],
   );
   check("inspect: no shield, the frozen page gets hover and clicks", !(await shadowHas(".shield")));
   await page.keyboard.press("Shift+KeyI");

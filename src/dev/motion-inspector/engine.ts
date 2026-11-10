@@ -12,7 +12,7 @@ import {
   type FrameItem,
 } from "./capture";
 import { describeAnimation } from "./describe";
-import { animationTarget, deepActiveElement, interactionName, isToolUI } from "./dom";
+import { animationTarget, deepActiveElement, elementLabel, isToolUI } from "./dom";
 import { estimateTokens, formatExport, inspectLines } from "./format";
 import { creatingGhost, isGhost } from "./ghosts";
 import {
@@ -455,12 +455,12 @@ export class Engine {
   }
 
   interaction(): InteractionState {
-    const hovered = this.lastHovered?.isConnected ? interactionName(this.lastHovered) : null;
+    const hovered = this.lastHovered?.isConnected ? elementLabel(this.lastHovered) : null;
     const active = deepActiveElement();
     let focused: string | null = null;
-    if (active && active !== document.body && !isToolUI(active)) focused = interactionName(active);
+    if (active && active !== document.body && !isToolUI(active)) focused = elementLabel(active);
     else if (active && isToolUI(active) && this.lastFocused?.isConnected)
-      focused = interactionName(this.lastFocused);
+      focused = elementLabel(this.lastFocused);
     return { hovered, focused };
   }
 
@@ -527,8 +527,8 @@ export class Engine {
   private recordedInteraction(take: Take, t: number): InteractionState {
     const s = interactionAt(take, t);
     return {
-      hovered: s?.hovered ? interactionName(s.hovered) : null,
-      focused: s?.focused ? interactionName(s.focused) : null,
+      hovered: s?.hovered ? elementLabel(s.hovered) : null,
+      focused: s?.focused ? elementLabel(s.focused) : null,
     };
   }
 

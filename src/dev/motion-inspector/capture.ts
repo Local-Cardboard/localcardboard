@@ -1,15 +1,9 @@
 // Build a FrameSnapshot: every relevant animation at this moment, grouped by element.
 
 import { animationConfig, describeAnimation, describeJsMotion, transitionConfig } from "./describe";
-import {
-  animationTarget,
-  elementLabel,
-  elementName,
-  isToolUI,
-  shortSelector,
-  tagWithClass,
-} from "./dom";
+import { animationTarget, isToolUI, labelParts, shortSelector, tagWithClass } from "./dom";
 import { isGhost } from "./ghosts";
+import { labelOf } from "./names";
 import type { Registry } from "./registry";
 import {
   findTriggers,
@@ -72,9 +66,10 @@ function rectContains(el: Element, p: { x: number; y: number }): boolean {
 
 export function snapElement(el: Element, relation: Relation, anims: AnimInfo[]): ElementSnap {
   const r = el.getBoundingClientRect();
+  const parts = labelParts(el);
   return {
-    label: elementLabel(el),
-    name: elementName(el),
+    label: labelOf(parts),
+    parts,
     tagClass: tagWithClass(el),
     selector: shortSelector(el),
     relation,
