@@ -40,8 +40,10 @@ export function SearchIcon({
       .find((a) => "animationName" in a && a.playState === "running");
     const timing = run?.effect?.getComputedTiming();
     if (run && timing && typeof timing.duration === "number" && timing.duration > 0) {
-      const into = Number(run.currentTime ?? 0) % timing.duration;
-      wait = (timing.duration - into) / (run.playbackRate || 1);
+      // In the animation's own time: not divided by its playbackRate. A page slowed by
+      // the motion inspector slows that rate and this timer alike, so dividing counted
+      // the slow-down twice (16× at 0.25×); nothing else on the site changes the rate.
+      wait = timing.duration - (Number(run.currentTime ?? 0) % timing.duration);
     }
     const timer = setTimeout(() => setDrawn(state), wait);
     return () => clearTimeout(timer);

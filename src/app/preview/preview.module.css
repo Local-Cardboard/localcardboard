@@ -75,7 +75,9 @@
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow: hidden;
+  /* Clipped sideways only: an opened ledger is a panel over the page, as on the
+     site, so it hangs out below a frame that has no room reserved for it. */
+  overflow-x: clip;
 }
 
 /* A component that sits in the page's 16px side margins. */

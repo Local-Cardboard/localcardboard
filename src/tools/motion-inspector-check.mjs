@@ -1378,90 +1378,6 @@ section("record", async () => {
   await setSpeed(1);
 });
 
-// ================================================================ a take's notes stay with that take, across reloads
-section("take-ids", async () => {
-  const pinCount = async () => (await state()).replay?.pins?.length ?? 0;
-  const take = async () => {
-    await engine(() => window.__motionInspector.startRecording());
-    await page.click(".account-trigger");
-    await wait(500);
-    await engine(() => window.__motionInspector.stopRecording());
-    await wait(300);
-  };
-  const annotating = async () =>
-    (await inPanel("button[aria-label='Annotate']").getAttribute("aria-pressed")) === "true";
-  const annotate = async (text, nth) => {
-    if (!(await annotating())) await page.keyboard.press("Shift+KeyA");
-    await wait(400);
-    // By position: on the timeline the page's frames are held, so Playwright's
-    // "stable" test for a locator click never passes.
-    const card = await page.locator(".card").nth(nth).boundingBox();
-    await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
-    await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
-    await wait(300);
-    await page.keyboard.type(text);
-    await page.keyboard.press("Enter");
-    await wait(400);
-    if (await annotating()) await page.keyboard.press("Shift+KeyA");
-    await wait(400);
-  };
-  await take();
-  await annotate("a note on this take", 1);
-  const pinsBefore = await pinCount();
-  await engine(() => window.__motionInspector.exitReplay());
-  await page.reload();
-  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
-  await wait(1500);
-  await take();
-  await annotate("a note on the new take", 2); // another card: the same one edits its note
-  const pinsAfter = await pinCount();
-  await engine(() => window.__motionInspector.exitReplay());
-  await page.click(".account-trigger"); // close the menu again
-  await wait(500);
-  check(
-    "a new take after a reload doesn't get the last session's notes",
-    pinsBefore === 1 && pinsAfter === 1,
-    JSON.stringify({ pinsBefore, pinsAfter }),
-  );
-});
-
-// ================================================================ a stopped take lets go of the page's animations
-section("take-cleanup", async () => {
-  // The listeners takes put on a long-lived script animation, counted after three takes.
-  const cdp = await context.newCDPSession(page);
-  await engine(() => {
-    window.__endless = document
-      .querySelector(".card")
-      .animate([{ outlineColor: "transparent" }, { outlineColor: "transparent" }], {
-        duration: 1000,
-        iterations: Infinity,
-      });
-  });
-  const listenersOnEndless = async () => {
-    const { result } = await cdp.send("Runtime.evaluate", { expression: "window.__endless" });
-    const { listeners } = await cdp.send("DOMDebugger.getEventListeners", {
-      objectId: result.objectId,
-    });
-    return listeners.filter((l) => ["finish", "cancel", "remove"].includes(l.type)).length;
-  };
-  for (let i = 0; i < 3; i++) {
-    await engine(() => window.__motionInspector.startRecording());
-    await wait(200);
-    await engine(() => window.__motionInspector.stopRecording());
-    await wait(100);
-    await engine(() => window.__motionInspector.exitReplay());
-    await wait(100);
-  }
-  const left = await listenersOnEndless();
-  await engine(() => window.__endless.cancel());
-  await cdp.detach();
-  check(
-    "a stopped take leaves no listeners on the page's animations",
-    left === 0,
-    `${left} listeners`,
-  );
-});
-
 // ================================================================ true distances at any density and zoom
 section("distances", async () => {
   // Chromium reports a CSS transition's transform keyframes in device pixels: the test
@@ -3103,6 +3019,64 @@ section("touch", async () => {
     JSON.stringify({ touchBarRest, touchBarZoomed, touchBarBack }),
   );
 
+  // A tap that inspects under 2× zoom: the outline hugs what was tapped, and the card
+  // is on screen at its normal size (#247: the card, chip and outline stay in view at
+  // normal size under pinch zoom on touch too).
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+  await mp.waitForTimeout(600);
+  await mp.evaluate(() => window.__motionInspector.toggleInspect());
+  // A third of the way down the middle of what is on screen (touch points are given
+  // in screen px, from the visible area's corner).
+  const tapAt = await mp.evaluate(() => ({
+    x: (visualViewport.width / 2) * visualViewport.scale,
+    y: (visualViewport.height / 3) * visualViewport.scale,
+  }));
+  await fingers("touchStart", [[tapAt.x, tapAt.y]]);
+  await fingers("touchEnd", []);
+  await mp.waitForTimeout(500);
+  const tapOverlays = await mp.evaluate(() => {
+    const v = visualViewport;
+    const root = document.querySelector("[data-motion-inspector]").shadowRoot;
+    const box = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left, y: r.top, w: r.width, h: r.height };
+    };
+    const outline = box(root.querySelector(".inspect-box"));
+    const card = box(root.querySelector(".inspect-card"));
+    const same = (el) => {
+      const r = el.getBoundingClientRect();
+      return ["x", "y", "w", "h"].every(
+        (k) => Math.abs({ x: r.left, y: r.top, w: r.width, h: r.height }[k] - outline[k]) < 1,
+      );
+    };
+    return {
+      scale: v.scale,
+      outline,
+      card,
+      hugs: !!outline && [...document.querySelectorAll("body *")].some(same),
+      cardOnScreen: card && {
+        width: Math.round(card.w * v.scale),
+        inView:
+          card.x >= v.offsetLeft - 0.5 &&
+          card.y >= v.offsetTop - 0.5 &&
+          card.x + card.w <= v.offsetLeft + v.width + 0.5 &&
+          card.y + card.h <= v.offsetTop + v.height + 0.5,
+      },
+    };
+  });
+  await mp.evaluate(() => window.__motionInspector.toggleInspect());
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+  await mp.waitForTimeout(500);
+  check(
+    "touch, 2× zoom: a tap with Inspect on outlines what was tapped, and the card is on screen at its normal size",
+    tapOverlays.scale === 2 &&
+      tapOverlays.hugs &&
+      Math.abs(tapOverlays.cardOnScreen?.width - 300) <= 2 &&
+      tapOverlays.cardOnScreen?.inView,
+    JSON.stringify(tapOverlays),
+  );
+
   // Picking by tap must not take the keyboard: the search bar focuses its field on a
   // press on its icon or its edge, and a tap that only inspects or annotates is not a
   // press on the page (Ronny's iPhone, Nov 10, 2026: the keyboard came up).
@@ -3410,6 +3384,82 @@ section("reduced-motion", async () => {
     JSON.stringify(calmMotion),
   );
   await calm.close();
+});
+
+// ================================================================ the search bar's icon on a slowed page (/preview)
+section("search-icon", async () => {
+  // The deck finishes the shuffle it is in before it takes a new state. On a slowed
+  // page that wait was counted slow twice (16× at 0.25×), so the icon switched in
+  // a later run, or long after a single run ended. Watched every real frame.
+  await page.goto(`${BASE}/preview`);
+  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await wait(1500);
+  await setSpeed(0.25);
+  const field = page.locator("input[value='Sol Ring']").first();
+  await field.focus();
+  await page.keyboard.press("Enter");
+  const frames = await field.evaluate(async (input) => {
+    const real = window.__motionInspectorReal;
+    const svg = input.closest("form").querySelector("svg[data-state]");
+    const seen = [];
+    const start = real.now();
+    while (real.now() - start < 15_000) {
+      await new Promise((r) => real.requestAnimationFrame(r));
+      const run = svg
+        .getAnimations({ subtree: true })
+        .find((a) => "animationName" in a && a.playState === "running");
+      const d = run?.effect?.getComputedTiming().duration;
+      seen.push({
+        state: svg.dataset.state,
+        phase: run && d > 0 ? (Number(run.currentTime) % d) / d : null,
+      });
+      if (svg.dataset.state !== seen[0].state) break;
+    }
+    return seen;
+  });
+  await setSpeed(1);
+  await page.goto(TEST_PAGE);
+  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await wait(1500);
+  // The first switch away from the shuffling it starts in (the focus starts a shuffle):
+  // it should come as that run ends, not after frames of a finished, still deck.
+  const from = frames[0]?.state;
+  const ran = frames.some((f) => f.state === from && f.phase !== null);
+  const stillFrames = frames.filter((f) => f.state === from && f.phase === null).length;
+  const switched = ["shuffle", "load"].includes(from) && frames.at(-1)?.state !== from;
+  check(
+    "slowed 0.25×, the search icon takes its new state as its shuffle ends, not long after",
+    switched && ran && stillFrames <= 3,
+    JSON.stringify({ from, to: frames.at(-1)?.state, ran, stillFrames, frames: frames.length }),
+  );
+});
+
+// ================================================================ /preview: a ledger opened in any frame can be read
+section("preview-ledger", async () => {
+  await page.goto(`${BASE}/preview`);
+  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await wait(1500);
+  // A handle, not a locator: a locator would find the next closed one after the click.
+  const toggle = await page.locator("form button[aria-expanded='false']").first().elementHandle();
+  await toggle.scrollIntoViewIfNeeded();
+  await toggle.click();
+  await wait(600);
+  // Its last row is what a press at that spot reaches: not cut off by the frame.
+  const lastRow = await toggle.evaluate((b) => {
+    const dd = [...b.closest("[class*=frame]").querySelectorAll("dl dd")].at(-1);
+    if (!dd) return { found: false };
+    const r = dd.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + 4, r.top + r.height / 2);
+    return { found: true, reachable: !!hit && dd.contains(hit) };
+  });
+  await page.goto(TEST_PAGE);
+  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await wait(1500);
+  check(
+    "/preview: a ledger opened in a frame without reserved room shows all its rows",
+    lastRow.found && lastRow.reachable,
+    JSON.stringify(lastRow),
+  );
 });
 
 // ================================================================ pinch zoom with a mouse or trackpad
@@ -3792,6 +3842,30 @@ section("zoom", async () => {
       (await state()).frozen === false,
     JSON.stringify({ barDragged, barTop }),
   );
+  // A wheel pan in the middle of a drag: the pointer stays put on screen, so the bar does too.
+  const grab = await onScreen(".clip");
+  const gx = grab.left + 20;
+  const gy = grab.top + 24;
+  await page.mouse.move(gx, gy);
+  await page.mouse.down();
+  await page.mouse.move(gx + 60, gy + 80, { steps: 6 });
+  await wait(100);
+  const midDrag = await onScreen(".clip");
+  const viewTop = () => page.evaluate(() => visualViewport.offsetTop);
+  const topBefore = await viewTop();
+  await page.mouse.wheel(0, 120);
+  await wait(300);
+  const panBy = (await viewTop()) - topBefore;
+  const midPan = await onScreen(".clip");
+  await page.mouse.up();
+  await wait(500);
+  check(
+    "zoomed: a wheel pan in the middle of a drag leaves the bar under the pointer",
+    panBy > 10 &&
+      Math.abs(midPan.left - midDrag.left) <= 2 &&
+      Math.abs(midPan.top - midDrag.top) <= 2,
+    JSON.stringify({ panBy, midDrag, midPan }),
+  );
   await page.mouse.move(200, 150);
   await page.mouse.wheel(-120, -80);
   await wait(300);
@@ -3934,6 +4008,103 @@ section("zoom", async () => {
   await engine(() => window.__motionInspector.exitReplay());
   await page.click(".account-trigger"); // close the menu again
   await wait(700);
+});
+
+// ================================================================ a take's notes stay with that take, across reloads
+// (Last, with the next one: they reload the page and animate a card.)
+section("take-ids", async () => {
+  const pinCount = async () => (await state()).replay?.pins?.length ?? 0;
+  const take = async () => {
+    await engine(() => window.__motionInspector.startRecording());
+    await page.click(".account-trigger");
+    await wait(500);
+    await engine(() => window.__motionInspector.stopRecording());
+    await wait(300);
+  };
+  const annotating = async () =>
+    (await inPanel("button[aria-label='Annotate']").getAttribute("aria-pressed")) === "true";
+  const annotate = async (text, nth) => {
+    if (!(await annotating())) await page.keyboard.press("Shift+KeyA");
+    await wait(400);
+    // On an element of its own: an earlier section's note on a card would be edited
+    // instead. By position: on the timeline the page's frames are held, so
+    // Playwright's "stable" test for a locator click never passes.
+    const target = await page.evaluate((nth) => {
+      const el = document.createElement("div");
+      el.dataset.takeIdsTarget = "";
+      el.textContent = `take-ids target ${nth}`;
+      el.style.cssText = `position:fixed;left:${40 + nth * 120}px;top:200px;width:100px;height:40px;background:#333;z-index:10`;
+      document.body.append(el);
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, nth);
+    await page.mouse.click(target.x, target.y);
+    await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+    await wait(300);
+    await page.keyboard.type(text);
+    await page.keyboard.press("Enter");
+    await wait(400);
+    if (await annotating()) await page.keyboard.press("Shift+KeyA");
+    await wait(400);
+  };
+  await take();
+  await annotate("a note on this take", 1);
+  const pinsBefore = await pinCount();
+  await engine(() => window.__motionInspector.exitReplay());
+  await page.reload();
+  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await wait(1500);
+  await take();
+  await annotate("a note on the new take", 2); // another card: the same one edits its note
+  const pinsAfter = await pinCount();
+  await engine(() => window.__motionInspector.exitReplay());
+  await page.click(".account-trigger"); // close the menu again
+  await engine(() =>
+    document.querySelectorAll("[data-take-ids-target]").forEach((e) => e.remove()),
+  );
+  await wait(500);
+  check(
+    "a new take after a reload doesn't get the last session's notes",
+    pinsBefore === 1 && pinsAfter === 1,
+    JSON.stringify({ pinsBefore, pinsAfter }),
+  );
+});
+
+// ================================================================ a stopped take lets go of the page's animations
+section("take-cleanup", async () => {
+  // The listeners takes put on a long-lived script animation, counted after three takes.
+  const cdp = await context.newCDPSession(page);
+  await engine(() => {
+    window.__endless = document
+      .querySelector(".card")
+      .animate([{ outlineColor: "transparent" }, { outlineColor: "transparent" }], {
+        duration: 1000,
+        iterations: Infinity,
+      });
+  });
+  const listenersOnEndless = async () => {
+    const { result } = await cdp.send("Runtime.evaluate", { expression: "window.__endless" });
+    const { listeners } = await cdp.send("DOMDebugger.getEventListeners", {
+      objectId: result.objectId,
+    });
+    return listeners.filter((l) => ["finish", "cancel", "remove"].includes(l.type)).length;
+  };
+  for (let i = 0; i < 3; i++) {
+    await engine(() => window.__motionInspector.startRecording());
+    await wait(200);
+    await engine(() => window.__motionInspector.stopRecording());
+    await wait(100);
+    await engine(() => window.__motionInspector.exitReplay());
+    await wait(100);
+  }
+  const left = await listenersOnEndless();
+  await engine(() => window.__endless.cancel());
+  await cdp.detach();
+  check(
+    "a stopped take leaves no listeners on the page's animations",
+    left === 0,
+    `${left} listeners`,
+  );
 });
 
 try {
