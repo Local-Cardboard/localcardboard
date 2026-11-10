@@ -233,7 +233,8 @@ export class TriggerLog {
   }
 }
 
-function inputText(e: InputEntry): string {
+/** `click on "Undo"`: an input as the copy words it. */
+export function inputText(e: InputEntry): string {
   const who = interactionName(e.target);
   switch (e.kind) {
     case "keydown":
@@ -298,43 +299,39 @@ export interface StartedAnimation {
   startedAt: number;
 }
 
-/**
- * Link animations that started to the DOM change and the input just before them.
- * `base` is the time that prints as 0ms.
- */
-export function findTriggers(
-  started: StartedAnimation[],
-  log: TriggerLogData,
-  base: number,
-): TriggerSummary[] {
-  // Animations that started together on one element are one link.
-  const groups: { el: Element; startedAt: number; names: string[] }[] = [];
-  for (const a of started) {
-    const g = groups.find(
-      (x) => x.el === a.el && Math.abs(x.startedAt - a.startedAt) < START_SLACK_MS,
-    );
-    if (g) {
-      if (!g.names.includes(a.name)) g.names.push(a.name);
-    } else groups.push({ el: a.el, startedAt: a.startedAt, names: [a.name] });
-  }
+/** What set off animations that started on one element at one moment. */
+export interface StartLink {
+  /** The input, or null when nothing the user did came shortly before. */
+  input: InputEntry | null;
+  /** The DOM change on the element (or an ancestor, or its mount) just before it started. */
+  change: ChangeEntry | null;
+  /** When it was set off: the input's time, else the change's, else the start. */
+  at: number;
+  delta: number;
+  grade: TriggerLink["grade"];
+}
 
+/**
+ * The one rule that links an animation to the change and the input just
+ * before it, for the Triggers section and the Sequence alike: the log's inputs
+ * without the hovers a still pointer made, read once per log.
+ */
+export function startLinker(log: TriggerLogData): (el: Element, startedAt: number) => StartLink {
   const inputs = withoutStillHovers(log.inputs, log.pointerBefore);
-  const byInput = new Map<InputEntry | null, { at: number; links: TriggerLink[] }>();
-  for (const g of groups.sort((a, b) => a.startedAt - b.startedAt)) {
-    // The DOM change on the element (or an ancestor, or its mount) just before it started.
+  return (el, startedAt) => {
     let change: ChangeEntry | null = null;
     for (const c of log.changes) {
-      if (c.t > g.startedAt + SAME_FRAME_MS || c.t < g.startedAt - LOOKBACK_MS) continue;
-      if (c.el === g.el || c.el.contains(g.el)) change = c; // latest wins (sorted by time)
+      if (c.t > startedAt + SAME_FRAME_MS || c.t < startedAt - LOOKBACK_MS) continue;
+      if (c.el === el || c.el.contains(el)) change = c; // latest wins (sorted by time)
     }
-    const pivot = change ? change.t : g.startedAt;
+    const pivot = change ? change.t : startedAt;
     let input: InputEntry | null = null;
     for (const e of inputs) {
       if (e.t > pivot + 2 || e.t < pivot - LOOKBACK_MS) continue;
       // Hover only counts on a related element; clicks and keys count anywhere.
       if (
         (e.kind === "hover" || e.kind === "unhover") &&
-        !related(e.target, g.el) &&
+        !related(e.target, el) &&
         !(change && related(e.target, change.el))
       )
         continue;
@@ -360,18 +357,49 @@ export function findTriggers(
       if (cause) input = cause;
     }
     const delta = Math.max(0, Math.round(pivot - (input ? input.t : pivot)));
+    return {
+      input,
+      change,
+      at: input ? input.t : pivot,
+      delta: input ? delta : Math.round(startedAt - (change?.t ?? startedAt)),
+      grade: input ? grade(delta, !!change && change.sameTaskAs === input) : "async",
+    };
+  };
+}
+
+/**
+ * Link animations that started to the DOM change and the input just before them.
+ * `base` is the time that prints as 0ms.
+ */
+export function findTriggers(
+  started: StartedAnimation[],
+  log: TriggerLogData,
+  base: number,
+): TriggerSummary[] {
+  // Animations that started together on one element are one link.
+  const groups: { el: Element; startedAt: number; names: string[] }[] = [];
+  for (const a of started) {
+    const g = groups.find(
+      (x) => x.el === a.el && Math.abs(x.startedAt - a.startedAt) < START_SLACK_MS,
+    );
+    if (g) {
+      if (!g.names.includes(a.name)) g.names.push(a.name);
+    } else groups.push({ el: a.el, startedAt: a.startedAt, names: [a.name] });
+  }
+
+  const linkOf = startLinker(log);
+  const byInput = new Map<InputEntry | null, { at: number; links: TriggerLink[] }>();
+  for (const g of groups.sort((a, b) => a.startedAt - b.startedAt)) {
+    const { input, change, at, delta, grade } = linkOf(g.el, g.startedAt);
     const link: TriggerLink = {
       change: change ? changeText(change) : null,
-      delta: input ? delta : Math.round(g.startedAt - (change?.t ?? g.startedAt)),
-      grade: input ? grade(delta, !!change && change.sameTaskAs === input) : "async",
+      delta,
+      grade,
       started: g.names,
       on: shortName(g.el),
       onOther: change !== null && change.el !== g.el,
     };
-    const entry = byInput.get(input) ?? {
-      at: Math.round((input ? input.t : pivot) - base),
-      links: [],
-    };
+    const entry = byInput.get(input) ?? { at: Math.round(at - base), links: [] };
     const same = entry.links.find(
       (l) =>
         l.change === link.change &&

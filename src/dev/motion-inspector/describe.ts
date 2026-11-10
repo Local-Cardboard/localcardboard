@@ -3,7 +3,14 @@
 import { transformFactor, trueValue } from "./density";
 import { animationTarget, camelToKebab } from "./dom";
 import { parseEasing } from "./easing";
-import type { AnimInfo, AnimKind, KeyframeInfo, Phase, PropertyState } from "./types";
+import type {
+  AnimInfo,
+  AnimKind,
+  KeyframeInfo,
+  Phase,
+  PropertyRange,
+  PropertyState,
+} from "./types";
 
 const META_KEYS = new Set(["offset", "computedOffset", "easing", "composite"]);
 
@@ -67,6 +74,49 @@ function phaseOf(anim: Animation, timing: ComputedEffectTiming): Phase {
   return "active";
 }
 
+/** An effect's keyframes, kebab-case, with transform lengths divided by `factor` (density.ts). */
+export function keyframeInfos(raw: Keyframe[], factor: number): KeyframeInfo[] {
+  return raw.map((kf) => {
+    const values: Record<string, string> = {};
+    for (const [key, value] of Object.entries(kf)) {
+      if (META_KEYS.has(key) || value === undefined || value === null) continue;
+      values[camelToKebab(key)] = String(trueValue(key, value, factor));
+    }
+    return {
+      offset: (kf.computedOffset as number | undefined) ?? (kf.offset as number | null) ?? 0,
+      easing: (kf.easing as string | undefined) ?? "linear",
+      values,
+    };
+  });
+}
+
+/** Each property's first and last value, and every distinct value in order when there are more than two. */
+export function propertyRanges(keyframes: KeyframeInfo[]): PropertyRange[] {
+  const names = Array.from(new Set(keyframes.flatMap((kf) => Object.keys(kf.values))));
+  return names.map((property) => {
+    const seq = keyframes.filter((kf) => property in kf.values).map((kf) => kf.values[property]!);
+    const distinct = seq.filter((v, i) => i === 0 || v !== seq[i - 1]);
+    return {
+      property,
+      from: seq.length > 1 ? seq[0]! : null, // a lone keyframe animates from the current value
+      to: seq.length > 0 ? seq[seq.length - 1]! : null,
+      path: distinct.length > 2 ? distinct : null,
+    };
+  });
+}
+
+/**
+ * The easing that shapes the motion. Chromium reports CSS transition/animation
+ * easing on the effect, Firefox on the keyframes; WAAPI can use either. Prefer
+ * whichever isn't linear.
+ */
+export function motionEasing(effectEasing: string, keyframes: KeyframeInfo[]): string {
+  if (effectEasing !== "linear") return effectEasing;
+  const segments = keyframes.slice(0, -1).map((kf) => kf.easing);
+  const uniform = segments.length > 0 && segments.every((e) => e === segments[0]);
+  return uniform ? segments[0]! : "per-keyframe";
+}
+
 export interface DescribeOptions {
   startedAt: number | null;
   withKeyframesSource?: boolean;
@@ -86,45 +136,16 @@ export function describeAnimation(anim: Animation, opts: DescribeOptions): AnimI
   // A live transition's distances; a ghost is no transition, and its keyframes are already true.
   const factor = transformFactor(anim, target);
 
-  const keyframes: KeyframeInfo[] = rawKeyframes.map((kf) => {
-    const values: Record<string, string> = {};
-    for (const [key, value] of Object.entries(kf)) {
-      if (META_KEYS.has(key) || value === undefined || value === null) continue;
-      values[camelToKebab(key)] = String(trueValue(key, value, factor));
-    }
-    return {
-      offset: (kf.computedOffset as number | undefined) ?? (kf.offset as number | null) ?? 0,
-      easing: (kf.easing as string | undefined) ?? "linear",
-      values,
-    };
-  });
-
-  const propNames = Array.from(new Set(keyframes.flatMap((kf) => Object.keys(kf.values))));
+  const keyframes = keyframeInfos(rawKeyframes, factor);
+  const ranges = propertyRanges(keyframes);
+  const propNames = ranges.map((r) => r.property);
   const style = getComputedStyle(target, effect.pseudoElement ?? undefined);
-  const properties: PropertyState[] = propNames.map((property) => {
-    const seq = keyframes.filter((kf) => property in kf.values).map((kf) => kf.values[property]!);
-    const distinct = seq.filter((v, i) => i === 0 || v !== seq[i - 1]);
-    return {
-      property,
-      from: seq.length > 1 ? seq[0]! : null, // a lone keyframe animates from the current value
-      to: seq.length > 0 ? seq[seq.length - 1]! : null,
-      path: distinct.length > 2 ? distinct : null,
-      current: style.getPropertyValue(property),
-    };
-  });
-
-  // The easing that shapes the motion: CSS puts it on keyframes, WAAPI usually on the effect.
+  const properties: PropertyState[] = ranges.map((r) => ({
+    ...r,
+    current: style.getPropertyValue(r.property),
+  }));
   const effectEasing = timing.easing ?? "linear";
-  const segmentEasings = keyframes.slice(0, -1).map((kf) => kf.easing);
-  const uniformSegment =
-    segmentEasings.length > 0 && segmentEasings.every((e) => e === segmentEasings[0])
-      ? segmentEasings[0]
-      : null;
-  // Chromium reports CSS transition/animation easing on the effect, Firefox on
-  // the keyframes; WAAPI can use either. Prefer whichever isn't linear.
-  let easing: string;
-  if (effectEasing !== "linear") easing = effectEasing;
-  else easing = uniformSegment ?? "per-keyframe";
+  const easing = motionEasing(effectEasing, keyframes);
 
   const progress = computed.progress ?? null;
   let easedProgress = progress;
