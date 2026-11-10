@@ -678,3 +678,76 @@ describe("values as translate, scale and rotate", () => {
     expect(inspectLines(card)[0]).toBe("transform: translateY(-3.1px) [translateY(-4px) → none]");
   });
 });
+
+// ---- the stylesheet rule behind each motion (#260) ----
+describe("the stylesheet rule", () => {
+  const lift = anim({
+    name: "transform",
+    duration: 150,
+    easing: "ease-out",
+    properties: [
+      { property: "transform", from: "none", to: "translateY(-2px)", path: null, current: "none" },
+    ],
+  });
+  const card = (anims: AnimInfo[]): ElementSnap => ({
+    ...menu,
+    label: "div.card",
+    parts: { key: "card", tag: "div", id: "", classes: ["card"], text: "", nth: 1 },
+    selector: "div.card",
+    anims,
+  });
+  const copyOf = (el: ElementSnap) =>
+    formatExport({
+      frame: frame({ elements: [el], ambient: [] }),
+      detail: "moderate",
+      annotations: [
+        {
+          number: 1,
+          comment: "lift",
+          capture: { ...capture, target: el, snapshot: frame({ elements: [el] }) },
+        },
+      ],
+    });
+
+  it("names a global rule by its selector alone, on the element's line and the annotation's", () => {
+    const text = copyOf(card([{ ...lift, rule: { selector: ".card", file: null } }]));
+    expect(text).toContain("Transitions: transform 150ms ease-out — set by .card\n");
+    expect(text).toContain("  - transform (150ms ease-out @ 8%) — set by .card\n");
+  });
+
+  it("names a CSS module's file", () => {
+    const rule = { selector: ".line:hover", file: "search-bar.module.css" };
+    expect(copyOf(card([{ ...lift, rule }]))).toContain(
+      "Transitions: transform 150ms ease-out — set by .line:hover in search-bar.module.css\n",
+    );
+  });
+
+  it("names each motion's rule when the element's motions come from different rules", () => {
+    const fade = anim({
+      name: "opacity",
+      easing: "ease-out",
+      rule: { selector: ".card", file: null },
+    });
+    const text = copyOf(card([fade, { ...lift, rule: { selector: ".card:hover", file: null } }]));
+    expect(text).toContain(
+      "Transitions: opacity 500ms ease-out (set by .card), transform 150ms ease-out (set by .card:hover)\n",
+    );
+  });
+
+  it("puts the rule after the element's relation", () => {
+    const text = copyOf({
+      ...card([{ ...lift, rule: { selector: ".menu", file: null } }]),
+      relation: "ancestor",
+    });
+    expect(text).toContain(
+      "  - transform (150ms ease-out @ 8%) (on ancestor div.card) — set by .menu\n",
+    );
+  });
+
+  it("prints nothing extra when no rule was found", () => {
+    const text = copyOf(card([{ ...lift, rule: null }, anim({ kind: "waapi", name: "slide" })]));
+    expect(text).toContain("Transitions: transform 150ms ease-out\n");
+    expect(text).toContain("Web Animations: slide 500ms linear\n");
+    expect(text).not.toContain("set by");
+  });
+});

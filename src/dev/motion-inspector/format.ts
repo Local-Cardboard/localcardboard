@@ -210,7 +210,7 @@ function animLines(
       lines.push(`${indent}- ${p.property} (JS): ${valueText(p.current, digits)}${rel}`);
     return lines;
   }
-  lines.push(`${indent}- ${a.name} (${timingText(a)})${rel}`);
+  lines.push(`${indent}- ${a.name} (${timingText(a)})${rel}${ruleNote(a, " — ")}`);
   for (const p of a.properties) {
     const range = valueRange(p, digits);
     lines.push(
@@ -228,6 +228,12 @@ function animLines(
     lines.push(`${indent}  - keyframes: ${keyframesText(a, digits)}`);
   }
   return lines;
+}
+
+/** `set by .line in search-bar.module.css` after `lead`; "" when no rule was found. */
+function ruleNote(a: AnimInfo, lead: string): string {
+  if (!a.rule) return "";
+  return `${lead}set by ${a.rule.selector}${a.rule.file ? ` in ${a.rule.file}` : ""}`;
 }
 
 // ---- sections ----
@@ -334,14 +340,16 @@ function elementSection(
     lines.push(`Selector: ${el.selector} · Position: ${rectText(el)}`, "");
   }
   const byKind = (kind: AnimInfo["kind"]) => shown.filter((a) => a.kind === kind);
-  const summary = (list: AnimInfo[]) =>
-    list
-      .map((a) =>
-        `${a.name} ${a.duration !== null ? ms(a.duration) : ""} ${a.easing}${a.iterations === "infinite" ? " infinite" : ""}`
-          .replace(/\s+/g, " ")
-          .trim(),
-      )
-      .join(", ");
+  const summary = (list: AnimInfo[]) => {
+    const text = (a: AnimInfo) =>
+      `${a.name} ${a.duration !== null ? ms(a.duration) : ""} ${a.easing}${a.iterations === "infinite" ? " infinite" : ""}`
+        .replace(/\s+/g, " ")
+        .trim();
+    // One rule for them all is said once, at the end; otherwise each says its own.
+    const rules = new Set(list.map((a) => ruleNote(a, "")));
+    if (rules.size === 1) return `${list.map(text).join(", ")}${ruleNote(list[0]!, " — ")}`;
+    return list.map((a) => `${text(a)}${a.rule ? ` (${ruleNote(a, "")})` : ""}`).join(", ");
+  };
   const kinds: [AnimInfo["kind"], string][] = [
     ["css-transition", "Transitions"],
     ["css-animation", "Animations"],

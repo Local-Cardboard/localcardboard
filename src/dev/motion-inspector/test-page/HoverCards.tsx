@@ -1,3 +1,5 @@
+import styles from "./hover-cards.module.css";
+
 const CARDS = [
   { title: "Projects", body: "12 active" },
   { title: "Reviews", body: "3 waiting" },
@@ -19,6 +21,8 @@ export function HoverCards() {
       <button type="button" className="button focus-lift">
         Tab to me
       </button>
+      {/* Set by a CSS-module rule, where the rest of the page is global. */}
+      <span className={styles.nudge}>Hover to nudge</span>
     </>
   );
 }

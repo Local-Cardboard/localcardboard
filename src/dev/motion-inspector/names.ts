@@ -24,6 +24,28 @@ export function localClass(cls: string): string {
   return /^[\w-]+-module__[\w-]+?__(?!_)(.+)$/.exec(cls)?.[1] ?? cls;
 }
 
+/** The file a CSS-module class comes from (`search-bar-module__BvPSCq__line` → `search-bar.module.css`); null for a global class. */
+export function moduleFile(cls: string): string | null {
+  const name = /^([\w-]+)-module__[\w-]+?__(?!_)./.exec(cls)?.[1];
+  return name ? `${name}.module.css` : null;
+}
+
+const CLASS_IN_SELECTOR = /\.(-?[_a-zA-Z][\w-]*)/g;
+
+/** A selector with each CSS-module class by its local name: `.bar:hover > .line`. */
+export function localSelector(selector: string): string {
+  return selector.replace(CLASS_IN_SELECTOR, (_, cls: string) => `.${localClass(cls)}`);
+}
+
+/** The CSS module a selector's classes come from; null for a global selector. */
+export function selectorFile(selector: string): string | null {
+  for (const [, cls] of selector.matchAll(CLASS_IN_SELECTOR)) {
+    const file = moduleFile(cls!);
+    if (file) return file;
+  }
+  return null;
+}
+
 /** Local class names worth printing: no one- or two-letter utilities, no generated hashes. */
 function meaningfulClasses(classes: string[]): string[] {
   return classes.map(localClass).filter((c) => c.length > 2 && !/[A-Z0-9]{5,}|_{3}/.test(c));

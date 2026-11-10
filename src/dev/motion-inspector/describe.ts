@@ -3,7 +3,7 @@
 import { transformFactor, trueValue } from "./density";
 import { animationTarget, camelToKebab } from "./dom";
 import { parseEasing } from "./easing";
-import type { AnimInfo, AnimKind, KeyframeInfo, Phase, PropertyState } from "./types";
+import type { AnimInfo, AnimKind, KeyframeInfo, Phase, PropertyState, StyleRule } from "./types";
 
 const META_KEYS = new Set(["offset", "computedOffset", "easing", "composite"]);
 
@@ -72,6 +72,8 @@ export interface DescribeOptions {
   withKeyframesSource?: boolean;
   /** For replay ghosts: what the recorded animation really was. */
   override?: { kind: AnimKind; name: string; playbackRate: number };
+  /** The stylesheet rule that set it, read when it started (rule.ts). */
+  rule?: StyleRule | null;
 }
 
 export function describeAnimation(anim: Animation, opts: DescribeOptions): AnimInfo | null {
@@ -172,6 +174,7 @@ export function describeAnimation(anim: Animation, opts: DescribeOptions): AnimI
     keyframes,
     keyframesSource:
       kind === "css-animation" && opts.withKeyframesSource ? findKeyframesSource(name) : null,
+    rule: opts.rule ?? null,
   };
 }
 

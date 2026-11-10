@@ -499,6 +499,7 @@ export class Engine {
           name: rec.name,
           playbackRate: seg && seg.rate !== 0 ? seg.rate : 1,
         },
+        rule: rec.rule,
       });
       if (!info || ct === null) continue;
       items.push({ anim: ghost, info });

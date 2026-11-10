@@ -53,6 +53,8 @@ export interface AnimInfo {
   startedAt: number | null; // virtual ms
   keyframes: KeyframeInfo[];
   keyframesSource: string | null; // @keyframes rule text, CSS animations only
+  /** The rule that set it, read when it started; missing on script animations and older captures. */
+  rule?: StyleRule | null;
 }
 
 export interface Rect {
@@ -123,4 +125,14 @@ export interface EngineState {
   speed: number;
   frozen: boolean;
   detail: DetailLevel;
+}
+
+// ---- the stylesheet rule behind a motion (#260) ----
+
+/** The stylesheet rule that sets a CSS transition or animation (rule.ts). */
+export interface StyleRule {
+  /** The part of its selector that matched, CSS-module classes by their local names: `.line:hover`. */
+  selector: string;
+  /** Its CSS module's file (`search-bar.module.css`); null for a global stylesheet. */
+  file: string | null;
 }

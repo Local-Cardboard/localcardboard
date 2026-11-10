@@ -15,8 +15,9 @@ import { pageFactor, transformFactor, trueValue } from "./density";
 import { animationTarget, isToolUI } from "./dom";
 import { isGhost } from "./ghosts";
 import { realToRecording, type PerfSummary } from "./perf";
+import { styleRuleOf } from "./rule";
 import type { TriggerLogData } from "./triggers";
-import type { AnimKind } from "./types";
+import type { AnimKind, StyleRule } from "./types";
 
 export type Op =
   | {
@@ -80,6 +81,8 @@ export interface AnimRecord {
    */
   heldUntil: number | null;
   segments: Segment[];
+  /** The stylesheet rule that set it, read when it was noted: replay can't put the hover back. */
+  rule: StyleRule | null;
 }
 
 export interface InteractionSample {
@@ -377,6 +380,7 @@ export class Recorder {
       endedAt: null,
       heldUntil: null,
       segments: [],
+      rule: styleRuleOf(anim),
     };
     this.records.set(anim, rec);
     this.take.anims.push(rec);
