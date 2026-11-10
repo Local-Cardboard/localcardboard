@@ -11,6 +11,7 @@
 // Times are recording time: virtual ms since the take started, so a take
 // recorded at 0.25× is measured in animation time, like the export.
 
+import { correctTransformList, pageFactor, transformFactor } from "./density";
 import { animationTarget, isToolUI } from "./dom";
 import { isGhost } from "./ghosts";
 import { realToRecording, type PerfSummary } from "./perf";
@@ -226,6 +227,7 @@ export class Recorder {
   ) {
     this.onLimit = onLimit;
     this.firstPaint = opts.firstPaint ?? null;
+    pageFactor(true); // measured as the take starts, before the observer below is listening
     const startedAt = opts.origin ?? host.now();
     this.take = {
       id: ++takeIds,
@@ -322,10 +324,13 @@ export class Recorder {
     if (!inScope(this.host.scope, target)) return;
     let keyframes: Keyframe[];
     try {
+      // The ghosts are built from these, so the take moves as far as the page did.
+      const factor = transformFactor(anim, target);
       keyframes = effect.getKeyframes().map((kf) => {
         const copy: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(kf))
-          if (k !== "computedOffset" && v !== undefined) copy[k] = v;
+          if (k !== "computedOffset" && v !== undefined)
+            copy[k] = k === "transform" ? correctTransformList(String(v), factor) : v;
         return copy as Keyframe;
       });
     } catch {

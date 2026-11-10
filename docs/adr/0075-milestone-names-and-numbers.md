@@ -12,3 +12,4 @@ Milestones are named `M<n>: <short name>`, and a number, once given, never chang
 **Changes:**
 
 - Nov 4, 2026, widened (Ronny, after making the whole-repo deepening its own milestone, M10): work of several tickets gets a milestone, upkeep included, because issues in a milestone are easier for Ronny to find and track; a finished milestone is closed, as M0 to M3 were and M8 was on Nov 4
+- Nov 10, 2026, an exception for M11, the motion inspector's polish (Ronny): it is built on `design`, where the inspector lives, slice by slice with no build PR, so its GitHub milestone closes when Ronny accepts the last slice; and the version stays at 0.5.0, because M11 changes nothing in the app or in what Scryfall and MTGJSON see, and a step taken on `design` would collide with the next milestone built from `main`

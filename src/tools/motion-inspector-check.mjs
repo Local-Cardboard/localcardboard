@@ -5,6 +5,11 @@
 //
 //   npm run motion:check
 //
+// Every check runs twice, side by side: at screen density 1, and at a real
+// density of 2 (a Retina screen), where Chromium reports a transition's
+// distances doubled (README.md, "Density"). MOTION_CHECK_DENSITY=1 or =2 runs
+// one of the two.
+//
 // It uses the dev server already on 127.0.0.1:3000, and starts one for the run
 // when there is none. MOTION_CHECK_URL points it at a dev server elsewhere.
 // CHROMIUM_PATH picks the browser; otherwise the newest Chromium under
@@ -20,6 +25,8 @@ import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { motionInspector } from "../dev/motion-inspector/playwright.ts";
 
@@ -28,6 +35,8 @@ const TEST_PAGE = `${BASE}/motion-test`;
 // Agentation keeps a page's annotations under its path.
 const ANNOTATIONS_KEY = "feedback-annotations-/motion-test";
 const VERBOSE = !!process.env.MOTION_CHECK_VERBOSE;
+// Unset: this process only starts one run per density (below).
+const DENSITY = process.env.MOTION_CHECK_DENSITY ? Number(process.env.MOTION_CHECK_DENSITY) : null;
 
 function findChromium() {
   if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
@@ -83,15 +92,39 @@ if (!(await serverUp())) {
     await new Promise((r) => setTimeout(r, 500));
   }
 }
+
+if (DENSITY === null) {
+  const run = (density) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], {
+        env: { ...process.env, MOTION_CHECK_DENSITY: String(density), MOTION_CHECK_URL: BASE },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      for (const stream of [child.stdout, child.stderr])
+        createInterface({ input: stream }).on("line", (line) =>
+          console.log(`[density ${density}] ${line}`),
+        );
+      child.on("exit", (code) => resolve(code ?? 1));
+    });
+  const codes = await Promise.all([1, 2].map(run));
+  if (ownServer) process.kill(-ownServer.pid);
+  process.exit(codes.some((code) => code !== 0) ? 1 : 0);
+}
+
 // Video takes: accept the "share this tab" prompt automatically.
 const browser = await chromium.launch({
   executablePath: findChromium(),
   args: [
     "--auto-accept-this-tab-capture",
     "--auto-select-tab-capture-source-by-title=Motion test page",
+    // The browser's own scale factor: Playwright's emulated deviceScaleFactor
+    // doesn't show the doubled distances, and an emulated viewport would hide them.
+    ...(DENSITY > 1 ? [`--force-device-scale-factor=${DENSITY}`, "--window-size=1200,900"] : []),
   ],
 });
-const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+const context = await browser.newContext({
+  viewport: DENSITY > 1 ? null : { width: 1200, height: 900 },
+});
 await context.grantPermissions(["clipboard-read", "clipboard-write"], {
   origin: new URL(BASE).origin,
 });
@@ -142,9 +175,10 @@ try {
   await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
   await wait(400);
   const box = await panel.boundingBox();
+  const windowHeight = await page.evaluate(() => innerHeight); // the real window's, at density 2
   check(
     "one bar, centered at the bottom",
-    box && Math.abs(box.x + box.width / 2 - 600) <= 2 && box.y > 800,
+    box && Math.abs(box.x + box.width / 2 - 600) <= 2 && box.y > windowHeight - 100,
     JSON.stringify(box),
   );
   const idleButtons = await page.evaluate(() =>
@@ -897,6 +931,63 @@ try {
   );
   await engine(() => window.__motionInspector.exitReplay());
   await setSpeed(1);
+
+  // ================================================================ true distances at any density and zoom
+  // Chromium reports a CSS transition's transform keyframes in device pixels: the test
+  // page's 2px hover lift read as 4px at density 2, and scrubbed to 3.98px.
+  const liftCard = page.locator(".card").first();
+  const cardLift = () =>
+    engine(() => -new DOMMatrix(getComputedStyle(document.querySelector(".card")).transform).m42);
+  const says2px = (copy) => /transform: [^\n]*\[none → translateY\(-2px\)\]/.test(copy);
+  const liftLine = (copy) =>
+    copy.match(/transform: [^\n]*\[none → [^\n]*/)?.[0] ?? "no lift in the copy";
+  // Records a hover on the first card and leaves the take on the timeline, at the lift's peak.
+  const hoverTake = async () => {
+    await page.mouse.move(5, 5);
+    await liftCard.scrollIntoViewIfNeeded();
+    await engine(() => window.__motionInspector.startRecording());
+    await liftCard.hover();
+    await wait(500);
+    await engine(() => window.__motionInspector.stopRecording());
+    const hoverAt = (await state()).replay.markers[0];
+    await engine((t) => window.__motionInspector.seek(t), hoverAt + 140);
+    return {
+      hoverAt,
+      lift: await cardLift(),
+      copy: await engine(() => window.__motionInspector.buildExport([], "moderate")),
+    };
+  };
+  const lifted = await hoverTake();
+  check(
+    "a scrubbed hover lifts the card 2px, and the copy says 2px",
+    Math.abs(lifted.lift - 2) < 0.25 && says2px(lifted.copy),
+    `${lifted.lift.toFixed(2)}px, ${liftLine(lifted.copy)}`,
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await engine(() => (document.querySelector(".cards").style.zoom = "2"));
+  const zoomed = await hoverTake();
+  check(
+    "…and the same with CSS zoom 2 on a parent",
+    Math.abs(zoomed.lift - 2) < 0.25 && says2px(zoomed.copy),
+    `${zoomed.lift.toFixed(2)}px, ${liftLine(zoomed.copy)}`,
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await engine(() => (document.querySelector(".cards").style.zoom = ""));
+  // A live copy, slowed and frozen with no take. Inspect is on so that the frozen
+  // page keeps its hover (the shield would take it).
+  await page.mouse.move(5, 5);
+  await engine(() => window.__motionInspector.toggleInspect());
+  await setSpeed(0.1);
+  await liftCard.hover();
+  await wait(400); // 40ms into the 150ms lift
+  await page.keyboard.press("Alt+KeyP");
+  const liveLift = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  check("a live copy, slowed and frozen, says 2px too", says2px(liveLift), liftLine(liveLift));
+  await page.keyboard.press("Alt+KeyP");
+  await setSpeed(1);
+  await engine(() => window.__motionInspector.toggleInspect());
+  await page.mouse.move(5, 5);
+  await wait(300);
 
   // ================================================================ step 3 and fixes
   const shadowHas = (sel) =>

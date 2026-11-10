@@ -5,6 +5,7 @@ export const PANEL_ATTR = "data-motion-inspector";
 
 const TOOL_UI_SELECTOR = [
   `[${PANEL_ATTR}]`,
+  "[data-motion-inspector-probe]", // density.ts
   "agentation-toolbar",
   "[data-agentation-portal]",
   "[data-agentation-root]",

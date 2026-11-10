@@ -1,5 +1,6 @@
 // Turn live Animation objects (and JS-driven style changes) into AnimInfo.
 
+import { correctTransformList, transformFactor } from "./density";
 import { animationTarget, camelToKebab } from "./dom";
 import { parseEasing } from "./easing";
 import type { AnimInfo, AnimKind, KeyframeInfo, Phase, PropertyState } from "./types";
@@ -82,12 +83,15 @@ export function describeAnimation(anim: Animation, opts: DescribeOptions): AnimI
   const timing = effect.getTiming();
   const computed = effect.getComputedTiming();
   const rawKeyframes = effect.getKeyframes();
+  // A live transition's distances; a ghost is no transition, and its keyframes are already true.
+  const factor = transformFactor(anim, target);
 
   const keyframes: KeyframeInfo[] = rawKeyframes.map((kf) => {
     const values: Record<string, string> = {};
     for (const [key, value] of Object.entries(kf)) {
       if (META_KEYS.has(key) || value === undefined || value === null) continue;
-      values[camelToKebab(key)] = String(value);
+      values[camelToKebab(key)] =
+        key === "transform" ? correctTransformList(String(value), factor) : String(value);
     }
     return {
       offset: (kf.computedOffset as number | undefined) ?? (kf.offset as number | null) ?? 0,
