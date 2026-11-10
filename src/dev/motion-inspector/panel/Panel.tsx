@@ -393,8 +393,11 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
   // Agentation's settings hang off ⋯, so the bar keeps them while those are open.
   const expanded = state.mode === "replay" || annotating || annotationCount > 0 || settingsOpen;
   // ⋯ leaves the bar when the last annotation goes or Annotate is turned off (⇧A).
+  // Their buttons unmount under the pointer, so no pointerleave comes for a tooltip.
   useEffect(() => {
-    if (!expanded) setMenu((m) => (m === "more" ? null : m));
+    if (expanded) return;
+    setMenu((m) => (m === "more" ? null : m));
+    setTip((t) => (t && (t.id === "detail" || t.id === "copy" || t.id === "more") ? null : t));
   }, [expanded]);
 
   // ---- drag anywhere on the bar (except the track) to move it; snap to the nearest slot ----
@@ -415,7 +418,9 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
 
       const onMove = (ev: PointerEvent) => {
         if (!moved) {
-          if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_THRESHOLD) return;
+          // The threshold is in px on screen; the pointer's are layout px.
+          if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_THRESHOLD * barScale())
+            return;
           moved = true;
           el.removeAttribute("data-settling");
           setOffset(el, 0, 0);
@@ -957,8 +962,9 @@ function Track({ engine, rs }: { engine: Engine; rs: ReplayState }) {
     const el = ref.current;
     if (!el) return 0;
     const r = el.getBoundingClientRect();
-    const usable = r.width - TRACK_PAD * 2;
-    const f = Math.min(Math.max((clientX - r.left - TRACK_PAD) / usable, 0), 1);
+    const pad = TRACK_PAD * barScale(); // the track's box is in layout px, smaller under pinch zoom
+    const usable = r.width - pad * 2;
+    const f = Math.min(Math.max((clientX - r.left - pad) / usable, 0), 1);
     return f * rs.duration;
   };
   const xOf = (t: number) =>
@@ -1003,7 +1009,8 @@ function Track({ engine, rs }: { engine: Engine; rs: ReplayState }) {
     }
     // Fine scrubbing: the playhead moves 1/8 as fast as the pointer. Hold Shift while
     // dragging, or on touch press and hold still for HOLD_MS before dragging.
-    const msPerPx = rs.duration / Math.max(1, el.getBoundingClientRect().width - TRACK_PAD * 2);
+    const msPerPx =
+      rs.duration / Math.max(1, el.getBoundingClientRect().width - TRACK_PAD * 2 * barScale());
     let fine = e.shiftKey;
     let held = false;
     let anchor = { x: e.clientX, t: engine.getState().replay?.time ?? 0 };

@@ -46,7 +46,7 @@ export const PANEL_CSS = `
 .panel[data-ready] { visibility: visible; }
 .panel[data-settling] { transition: transform 260ms var(--ease-out), opacity 160ms var(--ease-out), translate var(--lift-ms) var(--ease-out); }
 /* The lift eases in (touch). The zoom placement follows the fingers, so it never eases. */
-@media (pointer: fine) { .panel { --lift-ms: 0ms; } }
+@media not (pointer: coarse) { .panel { --lift-ms: 0ms; } }
 .panel[data-hidden] { opacity: 0; pointer-events: none; }
 .vv-probe { position: fixed; left: 0; bottom: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; }
 /* ?mi-debug=viewport: the numbers behind the lift, for checking on a real phone. */

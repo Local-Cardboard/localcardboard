@@ -255,12 +255,29 @@ try {
     expandedWidth > slimWidth + 80 && openInsets.some((x) => x !== null && x > 1 && x < side - 1),
     `${slimWidth} → ${expandedWidth}, insets ${openInsets.filter((x) => x !== null).map(Math.round)}`,
   );
-  await inPanel("button[aria-label='Annotate']").click();
-  await wait(500);
+  // A tooltip on a button that is about to leave must leave with it.
+  await inPanel("button[aria-label='Annotate']").hover();
+  await inPanel("button[aria-label='Copy animation state']").hover();
+  await wait(100);
+  const copyTip = await inPanel(".tip").textContent();
+  await page.keyboard.press("Shift+KeyA");
+  const closeInsets = [];
+  for (let i = 0; i < 25; i++) {
+    closeInsets.push(await clipInsets());
+    await wait(16);
+  }
+  await wait(400);
   check(
     "Annotate off again with no annotation: five buttons",
     same(await barButtons(), SLIM),
     `${await barButtons()}`,
+  );
+  check(
+    "…the bar morphs back, and the tooltip of a button that left goes with it",
+    copyTip === "Copy⇧C" &&
+      (await inPanel(".tip").count()) === 0 &&
+      closeInsets.some((x) => x !== null && x > 1 && x < side - 1),
+    `${copyTip}, insets ${closeInsets.filter((x) => x !== null).map(Math.round)}`,
   );
   await page.mouse.move(600, 300); // off the bar: a hovered button's tooltip comes first
   await page.keyboard.press("Shift+KeyD");
@@ -2770,7 +2787,7 @@ try {
     }, t);
     await page.mouse.move(2, 2);
     await page.keyboard.press(key);
-    await wait(400);
+    await wait(800); // Annotate off: the bar has morphed back to slim
     return boxes;
   };
   const within = (b, view) =>
@@ -2779,7 +2796,7 @@ try {
   // The outline hugs the element with a 1.5px line; the card is 300px wide, 8px
   // under the element; the chip is 14px right of the pointer and 18px below it,
   // or 14px to the other side of it near the window's edge.
-  const overlaysRight = (o, chipHeight) =>
+  const overlaysRight = (o, cardHeight) =>
     o.outline &&
     o.card &&
     ["x", "y", "w", "h"].every((k) => close(o.outline[k], o.target[k])) &&
@@ -2788,7 +2805,7 @@ try {
     close(o.card.x, Math.min(Math.max(8, o.target.x), o.view.w - 308)) &&
     close(o.card.y, o.target.y + o.target.h + 8) &&
     within(o.card, o.view) &&
-    (chipHeight === undefined || close(o.card.h, chipHeight));
+    (cardHeight === undefined || close(o.card.h, cardHeight));
   const chipRight = (o, rest) =>
     o.chip &&
     (close(o.chip.x, o.pointer.x + 14) || close(o.chip.x + o.chip.w, o.pointer.x - 14)) &&
@@ -2932,6 +2949,33 @@ try {
     near(barLoadedZoomed, barRest) && near(barBack, barRest, 0.5),
     JSON.stringify({ barLoadedZoomed, barBack }),
   );
+
+  // Scrubbing while zoomed: a press on the track seeks to the time drawn there.
+  await engine(() => window.__motionInspector.startRecording());
+  await page.click(".account-trigger");
+  await wait(700);
+  await engine(() => window.__motionInspector.stopRecording());
+  await wait(500);
+  await zoom(3);
+  const quarter = await page.evaluate(() => {
+    const r = document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector(".track")
+      .getBoundingClientRect();
+    const pad = 10 / visualViewport.scale; // the track's 10px inner pad, as laid out
+    return { x: r.left + pad + (r.width - 2 * pad) * 0.25, y: r.top + r.height / 2 };
+  });
+  await mouseAt(quarter.x, quarter.y, "click");
+  const zoomSeek = (await state()).replay;
+  check(
+    "zoomed: a press a quarter of the way along the track seeks to a quarter of the take",
+    Math.abs(zoomSeek.time / zoomSeek.duration - 0.25) < 0.01,
+    `${(zoomSeek.time / zoomSeek.duration).toFixed(3)}`,
+  );
+  await zoom(1);
+  await engine(() => window.__motionInspector.exitReplay());
+  await page.click(".account-trigger"); // close the menu again
+  await wait(700);
 
   // The MCP bridge's checks stay in ~/agentation-motion until the bridge is brought over (README.md).
 
