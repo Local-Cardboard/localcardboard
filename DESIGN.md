@@ -157,7 +157,12 @@ Filled in as components are designed ("Type, spacing and gray systems", #229).
 
 Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243), and colour goes into the components from that day (Ronny), starting with the search bar. The palette is `src/app/palette.css`, in OKLCH. Components never use it directly: they use the **roles** in `src/app/tokens.css`.
 
-**The look (Ronny, Nov 9):** a native dark mode that doesn't throw colour in your face. A near-black ground, quiet gray surfaces, Dark Teal as the primary colour, and the other colours as accents. Shades of white, gray and black are welcome.
+**The look (Ronny, Nov 9):** a native dark mode that doesn't throw colour in your face. Green is the site's signature, used the way Apple's dark mode uses a tint colour: confident in the right places, never the background.
+
+1. **Grays with a whisper of green.** Ground, surfaces and edges lean green just enough to feel related to the brand. The screen must not read as green before an accent appears.
+2. **Green means "you can tap this".** `primary-bright` is on everything interactive or selected (focus ring, links, the caret, counts, "+4 more") and on nothing else, so players learn that green is the thing to press.
+3. **One bold green moment per screen.** The single most important thing carries `primary` (Dark Teal) as a real fill; on the search screen that is the search bar. Elsewhere a green thing sits on `primary-wash`, a faint green behind green text.
+4. **Warm colours are support.** Reading text is Wheat 50. Wheat, Cinnamon and Coffee are highlights in a few small places, never large areas, so the green has something warm to sit against.
 
 | Sev's colour | Hex | OKLCH | In the ramps | Standing |
 | --- | --- | --- | --- | --- |
@@ -171,7 +176,7 @@ Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243), and colour go
 Dark Teal was first sent as `#164244`, which is bluer; `#164233` is the right one (Ronny, Nov 9).
 
 - **Ramps:** Wheat, Brick, Cinnamon and Teal, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). Sev's colour is a step of its own ramp, unchanged; the other steps are worked out from it and stay inside sRGB.
-- **Neutral:** the grays, in Dark Teal's hue and barely tinted. Neutral 1000 (`oklch(0.165 0.014 167.532)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
+- **Neutral:** the grays, with a whisper of Dark Teal's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 167.532)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
 - **No ramp for Prussian Blue or Dark Coffee:** stretched, they turn electric blue and orange, which Sev didn't pick.
 - **Not in the palette:** a green for "in stock" that isn't the brand's, and a yellow. The Wheat ramp's middle steps are a gold that could carry warnings.
 - A new colour is written as `oklch()`, never hex, and comes from a ramp.
@@ -184,19 +189,23 @@ Dark Teal was first sent as `#164244`, which is bluer; `#164233` is the right on
 | `surface` | Neutral 950 | bars, buttons, cards | |
 | `surface-raised` | Neutral 900 | panels and sheets; a pressed surface | |
 | `border` | Neutral 800 | the edge of a raised surface | |
-| `border-strong` | Neutral 600 | an edge that must be seen | 3.51:1 on the page |
-| `text` | Wheat 50 | all reading text | 17.61:1 on the page, 15.80:1 on a surface, 12.65:1 raised |
-| `text-muted` | Neutral 300 | placeholders, labels, resting icons | 8.51:1, 7.63:1, 6.11:1 |
-| `primary` | Dark Teal | fills: main buttons, counts, selection | |
+| `border-strong` | Neutral 600 | an edge that must be seen | 3.50:1 on the page |
+| `surface-warm` | Dark Coffee | a small warm ground behind a highlight (the found card) or behind Cinnamon text | Wheat 11.16:1, Cinnamon 300 6.73:1 on it |
+| `text` | Wheat 50 | all reading text | 17.64:1 on the page, 15.84:1 on a surface, 12.69:1 raised |
+| `text-muted` | Neutral 300 | placeholders, labels, resting icons | 8.51:1, 7.64:1, 6.12:1; 4.98:1 on a primary fill |
+| `primary` | Dark Teal | the one bold fill on a screen | |
 | `primary-pressed` | Teal 700 | a pressed primary fill | |
 | `on-primary` | Wheat 50 | text on a primary fill | 10.32:1 (6.66:1 pressed) |
-| `primary-bright`, `focus` | Teal 400 | the green as a line or as text: focus rings, links, carets | 6.83:1, 6.12:1, 4.90:1 |
+| `primary-bright`, `focus` | Teal 400 with a fifth of Neutral 300 stirred in, so it doesn't glow | the green you can tap: focus rings, links, carets, counts | 7.18:1 on the page, 6.45:1 on a surface, 5.17:1 raised; 4.20:1 as a ring on a primary fill |
+| `primary-wash` | `primary-bright` at 16% | a faint green behind green text | green text on it: 5.14:1 over a surface |
 | `accent` | Wheat | a highlight | 13.60:1 on the page |
 | `accent-warm` | Cinnamon 300 | Cinnamon as text or a small mark | 8.21:1 on the page, 5.89:1 raised |
-| `accent-fill` | Cinnamon Wood | Cinnamon as a fill | |
+| `accent-fill` | Cinnamon Wood | Cinnamon as a small fill | |
 | `on-accent-fill` | Prussian Blue | text on Cinnamon Wood (Wheat is 2.99:1 there) | 4.74:1 |
 | `danger` | Brick 400 | red as text (Brick Red itself is 3.29:1 on dark) | 5.89:1 on the page, 5.29:1 on a surface |
 | `shadow` | Neutral 1000, see-through | under a raised surface | |
+
+A component lists which role each of its parts uses at the top of its stylesheet (`src/components/search-bar/search-bar.module.css`), and `/preview` shows the same list with swatches.
 
 ### Depth
 ### Shape
@@ -212,3 +221,4 @@ Dark Teal was first sent as `#164244`, which is bluer; `#164233` is the right on
 - Nov 9, 2026: the site's font is Bricolage Grotesque at 95% width (Ronny), picked on the search bar from twelve fonts, then from six widths. At 100% it was the widest of the twelve; at 95% "Garruk, Veiled Butcher // Garruk, Curse Breaker" fits one line at 375px.
 - Nov 9, 2026: colour is in (Ronny). Sev's palette goes into the site starting with the search bar, through named roles (`src/app/tokens.css`), never a new hex. The direction changed twice the same evening and settled here: a native dark mode on a near-black ground, Dark Teal (`#164233`, corrected from `#164244`) as the primary colour, the rest as accents, grays and blacks welcome (§ Color). The grayscale rule ends here.
 - Nov 9, 2026: icons are made by Ronny and Claude together (Ronny), no longer by Ronny alone in Quiver. The first is his deck-search icon, which sits in the bar next to "Search cards": a magnifier at rest, as players expect, that turns into three stacked cards when the player taps the bar. The cards shuffle twice and settle, shuffle while a search loads, and "find" a card when it completes: the top card lifts and stays lifted.
+- Nov 9, 2026: green as a tint, the four rules in § Color (Ronny): quieter grays, green only on what can be tapped, one bold green per screen (the search bar), warm colours as small highlights. Dark Coffee gets a role, `surface-warm`: the small warm ground behind the found card.

@@ -4,7 +4,7 @@
    950 = 0.22, even steps), chroma inside sRGB at every step. The step nearest
    Sev's colour is Sev's colour exactly. Prussian Blue and Dark Coffee have no
    ramp: stretched, they turn electric blue and orange. Neutral is the grays,
-   in Dark Teal's hue and barely tinted; Neutral 1000 is the ground, darker
+   with a whisper of Dark Teal's hue; Neutral 1000 is the ground, darker
    than every ramp. Named for a Tailwind @theme block. Components don't use
    these directly: they use the roles in tokens.css. */
 :root {
@@ -69,17 +69,18 @@
   --color-teal-900: oklch(0.295 0.042 167.532);
   --color-teal-950: oklch(0.22 0.026 167.532);
 
-  /* Neutral: grays in Dark Teal's hue, a little greener as they darken. */
-  --color-neutral-50: oklch(0.97 0.004 167.532);
-  --color-neutral-100: oklch(0.895 0.005 167.532);
-  --color-neutral-200: oklch(0.82 0.006 167.532);
-  --color-neutral-300: oklch(0.745 0.007 167.532);
-  --color-neutral-400: oklch(0.67 0.008 167.532);
-  --color-neutral-500: oklch(0.595 0.009 167.532);
-  --color-neutral-600: oklch(0.52 0.01 167.532);
-  --color-neutral-700: oklch(0.445 0.011 167.532);
-  --color-neutral-800: oklch(0.37 0.012 167.532);
-  --color-neutral-900: oklch(0.295 0.013 167.532);
-  --color-neutral-950: oklch(0.22 0.014 167.532);
-  --color-neutral-1000: oklch(0.165 0.014 167.532); /* the ground: darker than every ramp */
+  /* Neutral: grays with a whisper of Dark Teal's hue, so they feel related to
+     the brand without reading as green (Ronny, Nov 9). */
+  --color-neutral-50: oklch(0.97 0.002 167.532);
+  --color-neutral-100: oklch(0.895 0.002 167.532);
+  --color-neutral-200: oklch(0.82 0.003 167.532);
+  --color-neutral-300: oklch(0.745 0.003 167.532);
+  --color-neutral-400: oklch(0.67 0.004 167.532);
+  --color-neutral-500: oklch(0.595 0.004 167.532);
+  --color-neutral-600: oklch(0.52 0.004 167.532);
+  --color-neutral-700: oklch(0.445 0.005 167.532);
+  --color-neutral-800: oklch(0.37 0.005 167.532);
+  --color-neutral-900: oklch(0.295 0.005 167.532);
+  --color-neutral-950: oklch(0.22 0.005 167.532);
+  --color-neutral-1000: oklch(0.165 0.005 167.532); /* the ground: darker than every ramp */
 }

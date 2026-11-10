@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FilterGroup } from "./filters";
 import { ExprText, Ledger } from "./Ledger";
+import { SearchIcon, type SearchIconState } from "./SearchIcon";
 import styles from "./search-bar.module.css";
 
 // The search bar (DESIGN.md § Components, Search). Kept by Ronny on Nov 9,
@@ -10,8 +11,12 @@ import styles from "./search-bar.module.css";
 //   sits outside it and carries the count of filters that are on.
 // - Filters from advanced search never go into the bar. One line under it shows
 //   the first ("Type: Creature AND Legendary") and how many more there are.
+// - The icon rests as a magnifier. When the bar is tapped it turns into a deck
+//   of cards and shuffles twice; it shuffles while a search loads; and when the
+//   search is done its top card lifts and stays lifted until the bar is tapped
+//   again.
 // - A tap on the line opens the ledger in a panel over the page, so nothing
-//   below moves: every filter in plain words, and Clear all. A press outside
+//   below moves: every filter in plain words, and "Clear filters". A press outside
 //   or Escape closes it.
 //
 // It uses state and effects, so it renders inside a client component; it takes
@@ -26,6 +31,10 @@ export interface SearchBarProps {
   onClearFilters: () => void;
   /** The round button outside the bar. */
   onAdvancedSearch: () => void;
+  /** The player pressed the keyboard's search key. */
+  onSearch?: () => void;
+  /** Where the search stands, for the icon. Left out, the bar is idle. */
+  status?: "idle" | "searching" | "found";
   /** Set to hold the ledger open or shut from outside; leave out and the line toggles it. */
   ledgerOpen?: boolean;
   /** Design frames only: draw this state without the interaction. */
@@ -63,9 +72,13 @@ export function SearchBar({
   filters,
   onClearFilters,
   onAdvancedSearch,
+  onSearch,
+  status = "idle",
   ledgerOpen,
   show,
 }: SearchBarProps) {
+  const [focused, setFocused] = useState(false);
+  const [shuffling, setShuffling] = useState(false);
   const [toggled, setToggled] = useState(false);
   const open = (ledgerOpen ?? toggled) && filters.length > 0;
   const close = useCallback(() => setToggled(false), []);
@@ -97,6 +110,16 @@ export function SearchBar({
     };
   }, [open, close]);
 
+  // The icon follows the bar: in use it is the deck; idle and empty, the magnifier.
+  let icon: SearchIconState;
+  if (focused || show === "focused") {
+    icon = status === "searching" ? "load" : shuffling ? "shuffle" : "deck";
+  } else if (status !== "idle") {
+    icon = status === "searching" ? "load" : "found";
+  } else {
+    icon = value === "" ? "rest" : "deck";
+  }
+
   const [first] = filters;
   const more = filters.length - 1;
   const typed = value !== "";
@@ -106,11 +129,15 @@ export function SearchBar({
       role="search"
       className={styles.search}
       data-show={show}
-      onSubmit={(e) => e.preventDefault()}
+      onSubmit={(e) => {
+        e.preventDefault();
+        input.current?.blur();
+        onSearch?.();
+      }}
     >
       <div className={styles.row}>
         <div className={styles.bar}>
-          <IconSlot name="search" size={20} />
+          <SearchIcon state={icon} onShuffled={() => setShuffling(false)} />
           <input
             {...fieldProps}
             ref={input}
@@ -118,6 +145,14 @@ export function SearchBar({
             className={styles.input}
             value={value}
             onChange={(e) => onChange(e.target.value)}
+            onFocus={() => {
+              setFocused(true);
+              setShuffling(true);
+            }}
+            onBlur={() => {
+              setFocused(false);
+              setShuffling(false);
+            }}
           />
           {/* The press never takes focus, so the keyboard stays up. */}
           <button
@@ -167,7 +202,7 @@ export function SearchBar({
             </span>
             {more > 0 && <span className={styles.more}>+{more} more</span>}
             <span className={styles.chevron}>
-              <IconSlot name="open" size={12} />
+              <IconSlot name="open" size={16} />
             </span>
           </button>
           {open && (
@@ -177,7 +212,7 @@ export function SearchBar({
               </div>
               <div className={styles.foot}>
                 <button type="button" className={styles.textButton} onClick={onClearFilters}>
-                  Clear all
+                  Clear filters
                 </button>
               </div>
             </div>

@@ -1,16 +1,47 @@
 /* The search bar: the bar and round button, the summary line under them, and
-   the ledger panel the line opens. Grays only; the values are this
-   component's until the scales are written (#229). [data-show] draws a state
-   for a design frame without the interaction. */
+   the ledger panel the line opens. [data-show] draws a state for a design
+   frame without the interaction. */
+
+/* Which colour role each part uses (DESIGN.md § Color; roles in tokens.css).
+   Every colour below goes through one of these names. */
+.search {
+  /* The bar is this screen's one bold green: the primary fill. */
+  --sb-bar: var(--color-primary);
+  --sb-bar-text: var(--color-on-primary);
+  --sb-placeholder: var(--color-text-muted);
+  --sb-icon: var(--color-text-muted); /* the magnifier, the deck's top card, the clear button */
+  --sb-found: var(--color-accent); /* the found card: Wheat */
+  --sb-found-ground: var(--color-surface-warm); /* Coffee behind the found card */
+  /* Green means "you can tap this". */
+  --sb-caret: var(--color-primary-bright);
+  --sb-focus: var(--color-focus);
+  --sb-button: var(--color-surface);
+  --sb-button-pressed: var(--color-surface-raised);
+  --sb-button-icon: var(--color-primary-bright);
+  --sb-count: var(--color-primary-wash);
+  --sb-count-text: var(--color-primary-bright);
+  --sb-more: var(--color-primary-bright); /* "+4 more" and the open arrow */
+  --sb-action: var(--color-primary-bright); /* "Clear filters" */
+  --sb-action-pressed: var(--color-primary-wash);
+  /* Reading text and its quiet labels. */
+  --sb-line-text: var(--color-text);
+  --sb-line-label: var(--color-text-muted); /* field names; and / or / not */
+  --sb-line-pressed: var(--color-surface);
+  --sb-panel: var(--color-surface-raised);
+  --sb-panel-edge: var(--color-border);
+  --sb-panel-text: var(--color-text);
+  --sb-shadow: var(--color-shadow);
+}
 
 .iconSlot {
   flex: none;
   display: block;
   box-sizing: border-box;
-  border: 1px dashed #9b9b9b;
+  border: 1px dashed currentColor;
   border-radius: 3px;
 }
 
+/* The round advanced-search button. */
 .filterButton {
   position: relative;
   flex: none;
@@ -21,31 +52,36 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: #232323;
-  color: inherit;
+  background: var(--sb-button);
+  color: var(--sb-button-icon);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   transition: transform 140ms ease-out;
 }
 
+/* A press shrinks it and lightens it, the moment the finger lands. */
 .filterButton:active,
 .search[data-show="pressed"] .filterButton {
-  transform: scale(0.95);
+  background: var(--sb-button-pressed);
+  transform: scale(0.96);
 }
 
 .filterButton:focus-visible,
-.clear:focus-visible {
-  outline: 2px solid #d9d9d9;
+.clear:focus-visible,
+.line:focus-visible,
+.textButton:focus-visible {
+  outline: 2px solid var(--sb-focus);
   outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .filterButton:hover {
-    background: #2e2e2e;
+    background: var(--sb-button-pressed);
   }
 }
 
+/* The count: green text on a faint green wash. */
 .badge {
   position: absolute;
   top: -2px;
@@ -55,8 +91,9 @@
   box-sizing: border-box;
   padding: 0 5px;
   border-radius: 10px;
-  background: #f2f2f2;
-  color: #111;
+  /* The wash is see-through, so the button's own colour sits under it. */
+  background: linear-gradient(var(--sb-count), var(--sb-count)) var(--sb-button);
+  color: var(--sb-count-text);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1;
@@ -84,6 +121,7 @@
   border: 0;
   border-radius: 50%;
   background: transparent;
+  color: var(--sb-icon);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
@@ -105,17 +143,6 @@
   transform: scale(0.9);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .filterButton,
-  .clear {
-    transition-property: opacity;
-  }
-
-  .badge {
-    animation: none;
-  }
-}
-
 /* The bar: icon, field, clear. */
 .bar {
   flex: 1;
@@ -126,12 +153,12 @@
   box-sizing: border-box;
   padding: 0 2px 0 14px;
   border-radius: 24px;
-  background: #232323;
+  background: var(--sb-bar);
 }
 
 .bar:focus-within,
 .search[data-show="focused"] .bar {
-  box-shadow: inset 0 0 0 1.5px #bdbdbd;
+  box-shadow: inset 0 0 0 1.5px var(--sb-focus);
 }
 
 .input {
@@ -143,16 +170,17 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: #f2f2f2;
+  color: var(--sb-bar-text);
+  caret-color: var(--sb-caret);
   font: inherit;
   /* Never under 16px, whatever the reader's text size: smaller, and iPhones zoom the page on focus. */
   font-size: max(1rem, 16px);
   /* A long search fades out before the clear button instead of being cut. */
-  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
 }
 
 .input::placeholder {
-  color: #9b9b9b;
+  color: var(--sb-placeholder);
   opacity: 1;
 }
 
@@ -160,6 +188,225 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* The icon: a magnifier at rest. When the bar is tapped the lens lays flat
+   into the top card of a deck and two cards fan out under it. Drawn on a 20px
+   grid; the cards run two across for one down, so their edges land on pixels. */
+.icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  overflow: visible;
+  --ease: cubic-bezier(0.25, 0.1, 0, 1);
+}
+
+.glass {
+  fill: none;
+  stroke: var(--sb-icon);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  transform-origin: 9px 9px;
+  transition:
+    opacity 200ms var(--ease),
+    transform 300ms var(--ease);
+}
+
+.card {
+  transition:
+    transform 300ms var(--ease),
+    opacity 200ms var(--ease);
+}
+
+.top {
+  transform: translate(3px, 4px);
+}
+
+.mid {
+  transform: translate(3px, 7px);
+  transition-delay: 30ms;
+}
+
+.low {
+  transform: translate(3px, 10px);
+  transition-delay: 60ms;
+}
+
+.incoming {
+  transform: translate(5px, 11px);
+  opacity: 0;
+}
+
+/* Three tones of one colour: the lower cards are the icon colour sunk into the bar. */
+.tone1 {
+  fill: var(--sb-icon);
+}
+
+.tone2 {
+  fill: color-mix(in oklch, var(--sb-icon) 62%, var(--sb-bar));
+}
+
+.tone3 {
+  fill: color-mix(in oklch, var(--sb-icon) 36%, var(--sb-bar));
+}
+
+.foundTone {
+  fill: var(--sb-found);
+}
+
+/* A card changes tone by fading a copy in over itself: only opacity moves. */
+.over {
+  opacity: 0;
+  transition: opacity 200ms var(--ease);
+}
+
+/* The warm ground behind the found card. */
+.warm {
+  fill: var(--sb-found-ground);
+  opacity: 0;
+  transform: scale(0.6);
+  transform-origin: 10px 8px;
+  transition:
+    opacity 200ms var(--ease),
+    transform 250ms var(--ease);
+}
+
+.icon[data-state="rest"] .card {
+  opacity: 0;
+}
+
+.icon[data-state="rest"] .mid,
+.icon[data-state="rest"] .low {
+  transform: translate(3px, 4px);
+  transition-delay: 0ms;
+}
+
+.icon:not([data-state="rest"]) .glass {
+  opacity: 0;
+  transform: translate(1px, -1px) scale(1.2, 0.5);
+}
+
+/* One shuffle is 400ms: 320ms of movement, after which the cards are back
+   where they started, one step on. Twice when the bar is tapped; without end
+   while a search loads. Each run ends in the resting arrangement, so stopping
+   it moves nothing. */
+.icon[data-state="shuffle"] {
+  --runs: 2;
+}
+
+.icon[data-state="load"] {
+  --runs: infinite;
+}
+
+.icon:is([data-state="shuffle"], [data-state="load"]) .top {
+  animation: deckTop 400ms var(--runs);
+}
+
+.icon:is([data-state="shuffle"], [data-state="load"]) .mid {
+  animation: deckMid 400ms var(--runs);
+}
+
+.icon:is([data-state="shuffle"], [data-state="load"]) .low {
+  animation: deckLow 400ms var(--runs);
+}
+
+.icon:is([data-state="shuffle"], [data-state="load"]) .incoming {
+  animation: deckIn 400ms var(--runs);
+}
+
+.icon:is([data-state="shuffle"], [data-state="load"]) :is(.mid, .low) .over {
+  animation: deckOver 400ms var(--runs);
+}
+
+/* The leaving card speeds away. */
+@keyframes deckTop {
+  0% {
+    transform: translate(3px, 4px);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.5, 0, 1, 1);
+  }
+  80% {
+    transform: translate(5px, 5px);
+    opacity: 0;
+  }
+  80.01%,
+  100% {
+    transform: translate(3px, 4px);
+    opacity: 1;
+  }
+}
+
+@keyframes deckMid {
+  0% {
+    transform: translate(3px, 7px);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1);
+  }
+  80% {
+    transform: translate(3px, 4px);
+  }
+  80.01%,
+  100% {
+    transform: translate(3px, 7px);
+  }
+}
+
+@keyframes deckLow {
+  0% {
+    transform: translate(3px, 10px);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1);
+  }
+  80% {
+    transform: translate(3px, 7px);
+  }
+  80.01%,
+  100% {
+    transform: translate(3px, 10px);
+  }
+}
+
+/* The arriving card starts fast and settles. */
+@keyframes deckIn {
+  0% {
+    transform: translate(5px, 11px);
+    opacity: 0;
+    animation-timing-function: cubic-bezier(0.25, 0.1, 0, 1);
+  }
+  80% {
+    transform: translate(3px, 10px);
+    opacity: 1;
+  }
+  80.01%,
+  100% {
+    transform: translate(5px, 11px);
+    opacity: 0;
+  }
+}
+
+@keyframes deckOver {
+  0% {
+    opacity: 0;
+  }
+  80% {
+    opacity: 1;
+  }
+  80.01%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Found: the top card lifts 5px, clear of the stack, and turns Wheat on a warm ground. */
+.icon[data-state="found"] .top {
+  transform: translate(3px, -1px);
+}
+
+.icon[data-state="found"] .top .over {
+  opacity: 1;
+}
+
+.icon[data-state="found"] .warm {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .under {
@@ -179,7 +426,7 @@
   border: 0;
   border-radius: 12px;
   background: transparent;
-  color: #f2f2f2;
+  color: var(--sb-line-text);
   font: inherit;
   font-size: 0.875rem;
   text-align: start;
@@ -199,13 +446,7 @@
 }
 
 .line:active {
-  background: rgb(255 255 255 / 0.05);
-}
-
-.line:focus-visible,
-.textButton:focus-visible {
-  outline: 2px solid #d9d9d9;
-  outline-offset: 2px;
+  background: var(--sb-line-pressed);
 }
 
 .lineWords {
@@ -218,6 +459,7 @@
 .more {
   flex: none;
   white-space: nowrap;
+  color: var(--sb-more);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -229,6 +471,7 @@
   width: 24px;
   height: 24px;
   margin-inline-start: auto;
+  color: var(--sb-more);
   transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
@@ -237,17 +480,17 @@
 }
 
 /* The panel floats over the page and grows from the line that opened it. A
-   very long set scrolls inside it; Clear all stays in reach. */
+   very long set scrolls inside it; "Clear filters" stays in reach. */
 .panel {
   position: absolute;
   z-index: 1;
   top: calc(100% + 4px);
   left: 0;
   right: 0;
-  border: 1px solid #3d3d3d;
+  border: 1px solid var(--sb-panel-edge);
   border-radius: 16px;
-  background: #262626;
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.55);
+  background: var(--sb-panel);
+  box-shadow: 0 12px 32px var(--sb-shadow);
   transform-origin: 24px 0;
   animation: panelIn 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
@@ -263,10 +506,10 @@
 .body {
   max-height: 300px;
   padding: 14px 14px 18px;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 18px), transparent);
   overflow-y: auto;
   overscroll-behavior: contain;
-  color: #f2f2f2;
+  color: var(--sb-panel-text);
   font-size: 0.875rem;
   line-height: 1.5;
 }
@@ -278,23 +521,26 @@
   padding: 0 4px 4px;
 }
 
+/* An action written as text: green, never underlined (an underline means a link to somewhere). */
 .textButton {
   position: relative;
   height: 36px;
   padding: 0 10px;
   border: 0;
-  border-radius: 18px;
+  border-radius: 12px;
   background: transparent;
-  color: #e6e6e6;
+  color: var(--sb-action);
   font: inherit;
   font-size: 0.875rem;
+  font-weight: 600;
   user-select: none;
   -webkit-user-select: none;
-  text-decoration: underline;
-  text-decoration-thickness: from-font;
-  text-underline-offset: 3px;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+}
+
+.textButton:active {
+  background: var(--sb-action-pressed);
 }
 
 .textButton::after {
@@ -305,7 +551,7 @@
 
 /* Field names and joining words, one step back from the values. */
 .quiet {
-  color: #a8a8a8;
+  color: var(--sb-line-label);
 }
 
 /* Ledger: fields left, values right. */
@@ -321,7 +567,7 @@
 }
 
 .ledger dt {
-  color: #a8a8a8;
+  color: var(--sb-line-label);
 }
 
 /* A value wraps without stranding one word, and a long unbroken word can't push the panel wider. */
@@ -332,23 +578,32 @@
   text-wrap: pretty;
 }
 
-/* and / or / not: written lower-case, shown as small capitals. None of the
-   fonts tried has drawn small caps, so these are capitals a size down, opened up. */
+/* and / or / not: written lower-case, shown as small capitals. The font has
+   no drawn small caps, so these are capitals a size down, opened up. */
 .keyword {
-  color: #a8a8a8;
+  color: var(--sb-line-label);
   font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
 
+/* Reduced motion: nothing moves, shuffles or fades; states swap. */
 @media (prefers-reduced-motion: reduce) {
-  .line,
-  .panel {
-    animation: none;
+  .filterButton,
+  .clear,
+  .chevron,
+  .glass,
+  .card,
+  .over,
+  .warm {
+    transition: none;
   }
 
-  .chevron {
-    transition: none;
+  .badge,
+  .line,
+  .panel,
+  .icon * {
+    animation: none !important;
   }
 }

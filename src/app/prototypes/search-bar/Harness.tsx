@@ -68,6 +68,8 @@ export function Harness() {
   // Which sample set the round button turns on, and whether it's on.
   const [setKey, setSetKey] = useState("and-or");
   const [on, setOn] = useState(true);
+  // Search isn't wired up here, so Enter pretends: it "loads" for a moment, then "finds".
+  const [status, setStatus] = useState<"idle" | "searching" | "found">("idle");
 
   const filters = on ? filterSet(setKey) : [];
 
@@ -81,7 +83,15 @@ export function Harness() {
         <div className={styles.searchArea}>
           <SearchBar
             value={text}
-            onChange={setText}
+            onChange={(next) => {
+              setText(next);
+              setStatus("idle");
+            }}
+            onSearch={() => {
+              setStatus("searching");
+              setTimeout(() => setStatus("found"), 1200);
+            }}
+            status={status}
             filters={filters}
             onClearFilters={() => setOn(false)}
             onAdvancedSearch={() => setOn(!on)}

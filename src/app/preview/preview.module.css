@@ -64,14 +64,14 @@
   gap: 8px;
 }
 
-/* The phone: 375px wide on the dark ground the site uses, in the site's font
-   (the page sets it). A missing weight must show, never be faked. */
+/* The phone: 375px wide on the site's ground, in the site's font (the page
+   sets it) and its colour roles. A missing weight must show, never be faked. */
 .frame {
   width: 375px;
   max-width: 100%;
   box-sizing: border-box;
-  background: #111;
-  color: #f2f2f2;
+  background: var(--color-bg);
+  color: var(--color-text);
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -96,4 +96,92 @@
   .state {
     max-width: 100%;
   }
+}
+
+/* Before and after, side by side; stacked on a phone. */
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.side > .label {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+/* Before: the colour roles, and the search bar's use of them, as they stood in
+   the drawing of Nov 9 (commit 252fe7f). For this comparison only: delete with
+   the `before` flag in approved.tsx. */
+.before {
+  --color-bg: oklch(0.165 0.014 167.532);
+  --color-surface: oklch(0.22 0.014 167.532);
+  --color-surface-raised: oklch(0.295 0.013 167.532);
+  --color-border: oklch(0.37 0.012 167.532);
+  --color-border-strong: oklch(0.52 0.01 167.532);
+  --color-text-muted: oklch(0.745 0.007 167.532);
+  --color-primary-bright: var(--color-teal-400);
+  --color-focus: var(--color-teal-400);
+}
+
+.before form[role="search"] {
+  --sb-bar: var(--color-surface);
+  --sb-bar-text: var(--color-text);
+  --sb-button-icon: var(--color-text-muted);
+  --sb-count: var(--color-primary);
+  --sb-count-text: var(--color-on-primary);
+  --sb-more: var(--color-text);
+  --sb-found-ground: transparent;
+}
+
+/* The list of colour roles: a label, so in the labels' own look. */
+.label h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.roles {
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.roles td {
+  padding: 3px 16px 3px 0;
+  vertical-align: middle;
+}
+
+.role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 12px;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* A swatch shows its role over the page's ground, so a see-through role reads true. */
+.swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border: 1px solid #8a8a8a;
+  border-radius: 4px;
+  background: var(--color-bg);
+  overflow: hidden;
+}
+
+.swatch span {
+  display: block;
+  width: 100%;
+  height: 100%;
 }

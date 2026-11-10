@@ -38,12 +38,58 @@ export default function PreviewPage() {
               </h2>
               {component.note && <p>{component.note}</p>}
             </div>
+
+            {component.roles && (
+              <div className={styles.label}>
+                <h3>Which colour role each part uses</h3>
+                <table className={styles.roles}>
+                  <tbody>
+                    {component.roles.map((row) => (
+                      <tr key={row.part}>
+                        <td>{row.part}</td>
+                        <td>
+                          {row.roles.map((role) => (
+                            <span key={role} className={styles.role}>
+                              <span className={styles.swatch}>
+                                <span style={{ background: `var(--color-${role})` }} />
+                              </span>
+                              {role}
+                            </span>
+                          ))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
             <div className={styles.states}>
               {component.states.map((state) => (
                 <figure key={state.label} className={styles.state}>
                   <figcaption className={styles.label}>{state.label}</figcaption>
-                  <div className={styles.frame} style={{ ...siteFont, minHeight: state.height }}>
-                    {state.render()}
+                  <div className={styles.pair}>
+                    {/* With a comparison on, every frame is drawn twice: as it was, and as it is. */}
+                    {component.before && (
+                      <div className={`${styles.side} ${styles.before}`}>
+                        <span className={styles.label}>Before</span>
+                        <div
+                          className={styles.frame}
+                          style={{ ...siteFont, minHeight: state.height }}
+                        >
+                          {state.render()}
+                        </div>
+                      </div>
+                    )}
+                    <div className={styles.side}>
+                      {component.before && <span className={styles.label}>After</span>}
+                      <div
+                        className={styles.frame}
+                        style={{ ...siteFont, minHeight: state.height }}
+                      >
+                        {state.render()}
+                      </div>
+                    </div>
                   </div>
                 </figure>
               ))}

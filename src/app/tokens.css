@@ -1,9 +1,15 @@
 /* Colour roles (Ronny, Nov 9, 2026): what each palette colour is for. Components
    use these names, never a palette step or a hex, so a role can change in one
-   place. The site is a native dark mode: a near-black ground, quiet gray
-   surfaces, Dark Teal as the primary colour, and Wheat, Cinnamon and Brick as
-   accents that are used sparingly. DESIGN.md § Color lists the contrast each
-   pairing gets. */
+   place. DESIGN.md § Color lists the contrast each pairing gets.
+
+   The site is a native dark mode, and green is its signature, used the way a
+   tint colour is: confident in the right places, never the background.
+   - Grays carry only a whisper of green.
+   - Green means "you can tap this": primary-bright is on everything
+     interactive or selected, and on nothing else.
+   - One bold green moment per screen: the most important thing carries
+     primary as a real fill. Elsewhere a green thing sits on primary-wash.
+   - Wheat, Cinnamon and Coffee are warm highlights in a few small places. */
 :root {
   /* Surfaces, darkest first. Each layer up is one step lighter. */
   --color-bg: var(--color-neutral-1000); /* the page */
@@ -11,24 +17,32 @@
   --color-surface-raised: var(--color-neutral-900); /* panels and sheets; a pressed surface */
   --color-border: var(--color-neutral-800); /* the edge of a raised surface */
   --color-border-strong: var(--color-neutral-600); /* an edge that must be seen: 3:1 on the page */
+  --color-surface-warm: var(
+    --color-coffee
+  ); /* Dark Coffee: a small warm ground behind a highlight */
 
   /* Text */
   --color-text: var(--color-wheat-50); /* a warm white from Wheat's ramp */
   --color-text-muted: var(--color-neutral-300); /* placeholders, labels, resting icons */
 
   /* Primary: Dark Teal */
-  --color-primary: var(--color-teal); /* fills: main buttons, counts, selection */
+  --color-primary: var(--color-teal); /* the one bold fill on a screen */
   --color-primary-pressed: var(--color-teal-700);
   --color-on-primary: var(--color-wheat-50); /* text and icons on a primary fill */
-  --color-primary-bright: var(
-    --color-teal-400
-  ); /* the green as a line or as text on dark: focus rings, links, carets */
+  /* The green you can tap: focus rings, links, carets, counts. Teal 400 with a
+     fifth of gray stirred in, so it doesn't glow on a dark screen. */
+  --color-primary-bright: color-mix(in oklch, var(--color-teal-400) 78%, var(--color-neutral-300));
+  --color-primary-wash: color-mix(
+    in oklch,
+    var(--color-primary-bright) 16%,
+    transparent
+  ); /* a faint green behind green text */
   --color-focus: var(--color-primary-bright);
 
-  /* Accents, sparingly */
+  /* Warm accents, in small places */
   --color-accent: var(--color-wheat); /* a highlight: the found card */
   --color-accent-warm: var(--color-cinnamon-300); /* Cinnamon as text or a small mark on dark */
-  --color-accent-fill: var(--color-cinnamon); /* Cinnamon Wood as a fill */
+  --color-accent-fill: var(--color-cinnamon); /* Cinnamon Wood as a small fill */
   --color-on-accent-fill: var(--color-prussian); /* text on Cinnamon Wood; Wheat fails there */
   --color-danger: var(
     --color-brick-400

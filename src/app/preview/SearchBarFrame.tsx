@@ -14,10 +14,13 @@ import styles from "./preview.module.css";
 export function SearchBarFrame({
   text = "",
   filters = [],
+  status,
   ledgerOpen,
   show,
 }: {
   text?: string;
+  /** Where the search stands, for the icon. */
+  status?: "searching" | "found";
   filters?: FilterGroup[];
   /** Pins the ledger open, so the frame keeps showing it whatever is pressed. */
   ledgerOpen?: boolean;
@@ -34,6 +37,8 @@ export function SearchBarFrame({
         filters={on ? filters : []}
         onClearFilters={() => setOn(false)}
         onAdvancedSearch={() => setOn(!on)}
+        // Typing something new puts the bar back to idle, as the site would.
+        status={value === text ? status : "idle"}
         ledgerOpen={ledgerOpen}
         show={show}
       />
