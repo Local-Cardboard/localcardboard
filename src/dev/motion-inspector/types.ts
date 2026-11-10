@@ -3,7 +3,7 @@
 
 import type { LabelParts } from "./names";
 import type { PerfSummary } from "./perf";
-import type { TriggerSummary } from "./triggers";
+import type { TriggerLink, TriggerSummary } from "./triggers";
 
 export type DetailLevel = "brief" | "moderate" | "detailed" | "granular";
 /** Which ambient (uninvolved) animations the export lists: Lapse's filter. */
@@ -135,4 +135,47 @@ export interface StyleRule {
   selector: string;
   /** Its CSS module's file (`search-bar.module.css`); null for a global stylesheet. */
   file: string | null;
+}
+
+// ---- The Sequence (sequence.ts): everything that moved in a take, under what set it off ----
+
+/** One property's values as authored, after the density correction. */
+export type PropertyRange = Omit<PropertyState, "current">;
+
+export interface SequenceMotion {
+  /** The element; the copy names it through `distinctLabeller`. */
+  element: LabelParts;
+  /** `::before` when the motion runs on a pseudo-element. */
+  pseudo?: string;
+  kind: AnimKind;
+  /** The change that set it off added the element (or the subtree it is in) to the page. */
+  mounted?: true;
+  properties: PropertyRange[];
+  /** Take time (ms) it starts moving, after its delay. */
+  start: number;
+  /** Take time it ends: its last iteration's end, or earlier when cut short. */
+  end: number;
+  /** One iteration, ms; null when unknown. */
+  duration: number | null;
+  easing: string;
+  delay: number;
+  /** Still running at the end of the take or of the trim range. */
+  running: boolean;
+  /** Canceled before its end (a hover left half-way): `to` is where it was going, `end` where it stopped. */
+  interrupted?: true;
+  /** Siblings with this same motion, one after another: how many, and ms between starts. */
+  stagger?: { count: number; spacing: number };
+  /** Script-driven: measured from the recorded frames, not read from an animation. */
+  measured?: true;
+}
+
+export interface SequenceGroup {
+  /** Take time (ms) of the input, or of the first motion when there is none. */
+  at: number;
+  /**
+   * What the user did, in the Triggers section's words (`click on "Undo"`), the
+   * element it was on, and the evidence grade; null: no input came shortly before.
+   */
+  input: { text: string; element: LabelParts; grade: TriggerLink["grade"] } | null;
+  motions: SequenceMotion[];
 }

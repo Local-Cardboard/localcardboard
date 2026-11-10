@@ -19,6 +19,14 @@ export interface InputEntry {
   pointer?: { x: number; y: number };
   /** For hover and pointer-left: a wheel or trackpad scrolled since the last click, key or press. */
   scrolled?: true;
+  /**
+   * For hover and pointer-left: whether the pointer had moved to get there,
+   * known as it is logged. The browser sends a move with every real hover; the
+   * hover it makes when the page changes under a still pointer comes alone, at
+   * exactly the pointer's last position. Unset when that position wasn't known
+   * (and in made-up logs): then the entries' own positions are compared.
+   */
+  moved?: boolean;
 }
 
 export interface ChangeEntry {
@@ -82,6 +90,8 @@ const FOCUS_FOLLOWS_MS = 100;
  * fractions (599.99, 449.5).
  */
 const STILL_PX = 1;
+/** Two pointer events this close are at one spot: the page-made hover repeats the last position exactly. */
+const SAME_SPOT_PX = 0.01;
 const TRACKED_ATTR = /^(class|open|hidden|checked|disabled|aria-.+|data-.+)$/;
 
 /** Short name for an element: aria-label, else its stable hook, else its text, else tag.class. */
@@ -108,6 +118,8 @@ export class TriggerLog {
   private taskEnd = new MessageChannel();
   /** A wheel or trackpad scroll since the last click, key or press: it moved the page under the pointer. */
   private scrolled = false;
+  /** Where the last pointer event had the pointer, moves included. */
+  private pointer: InputEntry["pointer"];
 
   constructor(private readonly now: () => number) {
     this.taskEnd.port1.onmessage = () => {
@@ -118,6 +130,14 @@ export class TriggerLog {
       if (!(target instanceof Element) || isToolUI(target)) return;
       const scrolled = this.scrolled ? (true as const) : undefined;
       if (kind !== "hover") this.scrolled = false;
+      // A click's position is rounded to whole pixels, so it isn't kept.
+      const pointer = pointerAt(e);
+      const moved =
+        kind === "hover" && pointer && this.pointer
+          ? Math.abs(pointer.x - this.pointer.x) > SAME_SPOT_PX ||
+            Math.abs(pointer.y - this.pointer.y) > SAME_SPOT_PX
+          : undefined;
+      if (pointer && kind !== "click") this.pointer = pointer;
       if (kind === "hover") {
         if (target === this.lastHover) return;
         if (this.lastHover)
@@ -125,8 +145,9 @@ export class TriggerLog {
             t: this.now(),
             kind: "unhover",
             target: this.lastHover,
-            pointer: pointerAt(e),
+            pointer,
             scrolled,
+            moved,
           });
         this.lastHover = target;
       }
@@ -135,8 +156,9 @@ export class TriggerLog {
         kind,
         target,
         key: e instanceof KeyboardEvent ? e.key : undefined,
-        pointer: pointerAt(e),
+        pointer,
         scrolled: kind === "hover" ? scrolled : undefined,
+        moved,
       });
     };
     window.addEventListener("pointerdown", add("pointerdown"), true);
@@ -152,6 +174,12 @@ export class TriggerLog {
       if (target instanceof Element && !isToolUI(target)) this.scrolled = true;
     };
     window.addEventListener("wheel", onWheel, { capture: true, passive: true });
+    // Moves inside one element aren't logged, only remembered: Chrome sends a
+    // hover before the move that caused it, so a real hover is away from here.
+    const onMove = (e: PointerEvent) => {
+      this.pointer = { x: e.clientX, y: e.clientY };
+    };
+    window.addEventListener("pointermove", onMove, { capture: true, passive: true });
 
     new MutationObserver((records) => {
       const t = this.now();
@@ -233,7 +261,8 @@ export class TriggerLog {
   }
 }
 
-function inputText(e: InputEntry): string {
+/** `click on "Undo"`: an input as the copy words it. */
+export function inputText(e: InputEntry): string {
   const who = interactionName(e.target);
   switch (e.kind) {
     case "keydown":
@@ -276,13 +305,13 @@ function withoutStillHovers(
   let last = pointerBefore;
   return inputs.filter((e) => {
     const p = e.pointer;
+    const sameAsLast =
+      !!p && !!last && Math.abs(p.x - last.x) < STILL_PX && Math.abs(p.y - last.y) < STILL_PX;
     const still =
       (e.kind === "hover" || e.kind === "unhover") &&
       !e.scrolled &&
-      !!p &&
-      !!last &&
-      Math.abs(p.x - last.x) < STILL_PX &&
-      Math.abs(p.y - last.y) < STILL_PX;
+      // Known when it was logged; else told from the positions in the log.
+      (e.moved === undefined ? sameAsLast : !e.moved);
     // A pointer-left entry shares its position with the hover logged with it.
     if (p && e.kind !== "unhover") last = p;
     return !still;
@@ -298,43 +327,40 @@ export interface StartedAnimation {
   startedAt: number;
 }
 
-/**
- * Link animations that started to the DOM change and the input just before them.
- * `base` is the time that prints as 0ms.
- */
-export function findTriggers(
-  started: StartedAnimation[],
-  log: TriggerLogData,
-  base: number,
-): TriggerSummary[] {
-  // Animations that started together on one element are one link.
-  const groups: { el: Element; startedAt: number; names: string[] }[] = [];
-  for (const a of started) {
-    const g = groups.find(
-      (x) => x.el === a.el && Math.abs(x.startedAt - a.startedAt) < START_SLACK_MS,
-    );
-    if (g) {
-      if (!g.names.includes(a.name)) g.names.push(a.name);
-    } else groups.push({ el: a.el, startedAt: a.startedAt, names: [a.name] });
-  }
+/** What set off animations that started on one element at one moment. */
+export interface StartLink {
+  /** The input, or null when nothing the user did came shortly before. */
+  input: InputEntry | null;
+  /** The DOM change on the element (or an ancestor, or its mount) just before it started. */
+  change: ChangeEntry | null;
+  /** When it was set off: the input's time, else the change's, else the start. */
+  at: number;
+  /** ms from the input to the change (or to the start, without a change); without an input, from the change to the start. */
+  delta: number;
+  grade: TriggerLink["grade"];
+}
 
+/**
+ * The one rule that links an animation to the change and the input just
+ * before it, for the Triggers section and the Sequence alike: the log's inputs
+ * without the hovers a still pointer made, read once per log.
+ */
+export function startLinker(log: TriggerLogData): (el: Element, startedAt: number) => StartLink {
   const inputs = withoutStillHovers(log.inputs, log.pointerBefore);
-  const byInput = new Map<InputEntry | null, { at: number; links: TriggerLink[] }>();
-  for (const g of groups.sort((a, b) => a.startedAt - b.startedAt)) {
-    // The DOM change on the element (or an ancestor, or its mount) just before it started.
+  return (el, startedAt) => {
     let change: ChangeEntry | null = null;
     for (const c of log.changes) {
-      if (c.t > g.startedAt + SAME_FRAME_MS || c.t < g.startedAt - LOOKBACK_MS) continue;
-      if (c.el === g.el || c.el.contains(g.el)) change = c; // latest wins (sorted by time)
+      if (c.t > startedAt + SAME_FRAME_MS || c.t < startedAt - LOOKBACK_MS) continue;
+      if (c.el === el || c.el.contains(el)) change = c; // latest wins (sorted by time)
     }
-    const pivot = change ? change.t : g.startedAt;
+    const pivot = change ? change.t : startedAt;
     let input: InputEntry | null = null;
     for (const e of inputs) {
       if (e.t > pivot + 2 || e.t < pivot - LOOKBACK_MS) continue;
       // Hover only counts on a related element; clicks and keys count anywhere.
       if (
         (e.kind === "hover" || e.kind === "unhover") &&
-        !related(e.target, g.el) &&
+        !related(e.target, el) &&
         !(change && related(e.target, change.el))
       )
         continue;
@@ -360,18 +386,49 @@ export function findTriggers(
       if (cause) input = cause;
     }
     const delta = Math.max(0, Math.round(pivot - (input ? input.t : pivot)));
+    return {
+      input,
+      change,
+      at: input ? input.t : pivot,
+      delta: input ? delta : Math.round(startedAt - (change?.t ?? startedAt)),
+      grade: input ? grade(delta, !!change && change.sameTaskAs === input) : "async",
+    };
+  };
+}
+
+/**
+ * Link animations that started to the DOM change and the input just before them.
+ * `base` is the time that prints as 0ms.
+ */
+export function findTriggers(
+  started: StartedAnimation[],
+  log: TriggerLogData,
+  base: number,
+): TriggerSummary[] {
+  // Animations that started together on one element are one link.
+  const groups: { el: Element; startedAt: number; names: string[] }[] = [];
+  for (const a of started) {
+    const g = groups.find(
+      (x) => x.el === a.el && Math.abs(x.startedAt - a.startedAt) < START_SLACK_MS,
+    );
+    if (g) {
+      if (!g.names.includes(a.name)) g.names.push(a.name);
+    } else groups.push({ el: a.el, startedAt: a.startedAt, names: [a.name] });
+  }
+
+  const linkOf = startLinker(log);
+  const byInput = new Map<InputEntry | null, { at: number; links: TriggerLink[] }>();
+  for (const g of groups.sort((a, b) => a.startedAt - b.startedAt)) {
+    const { input, change, at, delta, grade } = linkOf(g.el, g.startedAt);
     const link: TriggerLink = {
       change: change ? changeText(change) : null,
-      delta: input ? delta : Math.round(g.startedAt - (change?.t ?? g.startedAt)),
-      grade: input ? grade(delta, !!change && change.sameTaskAs === input) : "async",
+      delta,
+      grade,
       started: g.names,
       on: shortName(g.el),
       onOther: change !== null && change.el !== g.el,
     };
-    const entry = byInput.get(input) ?? {
-      at: Math.round((input ? input.t : pivot) - base),
-      links: [],
-    };
+    const entry = byInput.get(input) ?? { at: Math.round(at - base), links: [] };
     const same = entry.links.find(
       (l) =>
         l.change === link.change &&

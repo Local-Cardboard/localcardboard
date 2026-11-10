@@ -70,10 +70,16 @@ export function valueText(value: string, digits: number): string {
     [deg, sx, sy] = a < 0 && d < 0 ? [180, -a, -d] : [0, a, d];
   } else {
     sx = Math.hypot(a, b);
-    sy = (a * d - b * c) / sx;
-    // A skew leaves the two axes at other than a right angle.
-    if (Math.abs(a * c + b * d) > 1e-4 * sx * Math.hypot(c, d)) return roundValue(value, digits);
-    deg = (Math.atan2(b, a) * 180) / Math.PI;
+    if (sx < NOISE) {
+      // X scaled to nothing (`rotate(30deg) scaleX(0)`): the turn reads from the Y axis.
+      [sx, sy] = [0, Math.hypot(c, d)];
+      deg = (Math.atan2(-c, d) * 180) / Math.PI;
+    } else {
+      sy = (a * d - b * c) / sx;
+      // A skew leaves the two axes at other than a right angle.
+      if (Math.abs(a * c + b * d) > 1e-4 * sx * Math.hypot(c, d)) return roundValue(value, digits);
+      deg = (Math.atan2(b, a) * 180) / Math.PI;
+    }
   }
   const [tx, ty, turn, scaleX, scaleY] = [x, y, deg, sx, sy].map(round) as number[];
   const parts: string[] = [];

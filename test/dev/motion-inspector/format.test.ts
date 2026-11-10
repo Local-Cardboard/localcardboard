@@ -605,6 +605,11 @@ describe("values as translate, scale and rotate", () => {
     expect(valueText("matrix(1, 0, 0, 1, 3, -4)", 2)).toBe("translate(3px, -4px)");
   });
 
+  it("keeps the turn when one axis is scaled to nothing", () => {
+    // rotate(30deg) scaleX(0), as the browser computes it (Greptile on #267).
+    expect(valueText("matrix(0, 0, -0.5, 0.866025, 0, 0)", 2)).toBe("rotate(30deg) scaleX(0)");
+  });
+
   it("prints a move with a scale, or with a turn, as translate plus scale or rotate, rounded", () => {
     expect(valueText("matrix(0.979999, 0, 0, 0.98, 0, -4.0001)", 2)).toBe(
       "translateY(-4px) scale(0.98)",
