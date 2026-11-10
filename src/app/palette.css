@@ -1,0 +1,82 @@
+/* Sev's palette in OKLCH (Nov 9, 2026). Dark only: Prussian Blue is the ground.
+   Six colours from Sev, each the exact OKLCH of the hex in the comment.
+   Ramps: one hue each, the same lightness per step number (50 = 0.97 down to
+   950 = 0.22, even steps), chroma inside sRGB at every step. The step nearest
+   Sev's colour is Sev's colour exactly. Prussian Blue and Dark Coffee have no
+   ramp: stretched, they turn electric blue and orange. Neutral is the grays,
+   in Prussian Blue's hue, bluer as they darken. Named for a Tailwind @theme
+   block. Nothing uses these yet: components stay gray until Ronny says. */
+:root {
+  /* Sev's six */
+  --color-wheat: var(--color-wheat-100); /* Wheat #EFD6AC */
+  --color-brick: var(--color-brick-600); /* Brick Red #BE2323 */
+  --color-cinnamon: var(--color-cinnamon-500); /* Cinnamon Wood #B96538 */
+  --color-teal: var(--color-teal-800); /* Dark Teal #164244 */
+  --color-prussian: oklch(0.14 0.062 264.385); /* Prussian Blue #010622 */
+  --color-coffee: oklch(0.258 0.046 63.048); /* Dark Coffee #331E09 */
+
+  /* Wheat, hue 80.582 */
+  --color-wheat-50: oklch(0.97 0.01 80.582);
+  --color-wheat-100: oklch(0.886 0.062 80.582); /* Sev's Wheat */
+  --color-wheat-200: oklch(0.82 0.123 80.582);
+  --color-wheat-300: oklch(0.745 0.134 80.582);
+  --color-wheat-400: oklch(0.67 0.136 80.582);
+  --color-wheat-500: oklch(0.595 0.121 80.582);
+  --color-wheat-600: oklch(0.52 0.105 80.582);
+  --color-wheat-700: oklch(0.445 0.089 80.582);
+  --color-wheat-800: oklch(0.37 0.067 80.582);
+  --color-wheat-900: oklch(0.295 0.044 80.582);
+  --color-wheat-950: oklch(0.22 0.028 80.582);
+
+  /* Brick Red, hue 26.999 */
+  --color-brick-50: oklch(0.97 0.005 26.999);
+  --color-brick-100: oklch(0.895 0.026 26.999);
+  --color-brick-200: oklch(0.82 0.064 26.999);
+  --color-brick-300: oklch(0.745 0.117 26.999);
+  --color-brick-400: oklch(0.67 0.188 26.999);
+  --color-brick-500: oklch(0.595 0.218 26.999);
+  --color-brick-600: oklch(0.52 0.19 26.999); /* Sev's Brick Red */
+  --color-brick-700: oklch(0.445 0.153 26.999);
+  --color-brick-800: oklch(0.37 0.115 26.999);
+  --color-brick-900: oklch(0.295 0.076 26.999);
+  --color-brick-950: oklch(0.22 0.047 26.999);
+
+  /* Cinnamon Wood, hue 47.221 */
+  --color-cinnamon-50: oklch(0.97 0.004 47.221);
+  --color-cinnamon-100: oklch(0.895 0.024 47.221);
+  --color-cinnamon-200: oklch(0.82 0.058 47.221);
+  --color-cinnamon-300: oklch(0.745 0.106 47.221);
+  --color-cinnamon-400: oklch(0.67 0.134 47.221);
+  --color-cinnamon-500: oklch(0.595 0.123 47.221); /* Sev's Cinnamon Wood */
+  --color-cinnamon-600: oklch(0.52 0.108 47.221);
+  --color-cinnamon-700: oklch(0.445 0.087 47.221);
+  --color-cinnamon-800: oklch(0.37 0.065 47.221);
+  --color-cinnamon-900: oklch(0.295 0.043 47.221);
+  --color-cinnamon-950: oklch(0.22 0.027 47.221);
+
+  /* Dark Teal, hue 199.379 */
+  --color-teal-50: oklch(0.97 0.013 199.379);
+  --color-teal-100: oklch(0.895 0.072 199.379);
+  --color-teal-200: oklch(0.82 0.098 199.379);
+  --color-teal-300: oklch(0.745 0.106 199.379);
+  --color-teal-400: oklch(0.67 0.109 199.379);
+  --color-teal-500: oklch(0.595 0.099 199.379);
+  --color-teal-600: oklch(0.52 0.087 199.379);
+  --color-teal-700: oklch(0.445 0.071 199.379);
+  --color-teal-800: oklch(0.35 0.048 199.379); /* Sev's Dark Teal */
+  --color-teal-900: oklch(0.295 0.035 199.379);
+  --color-teal-950: oklch(0.22 0.022 199.379);
+
+  /* Neutral */
+  --color-neutral-50: oklch(0.97 0.006 264.385);
+  --color-neutral-100: oklch(0.895 0.009 264.385);
+  --color-neutral-200: oklch(0.82 0.011 264.385);
+  --color-neutral-300: oklch(0.745 0.014 264.385);
+  --color-neutral-400: oklch(0.67 0.016 264.385);
+  --color-neutral-500: oklch(0.595 0.019 264.385);
+  --color-neutral-600: oklch(0.52 0.022 264.385);
+  --color-neutral-700: oklch(0.445 0.024 264.385);
+  --color-neutral-800: oklch(0.37 0.027 264.385);
+  --color-neutral-900: oklch(0.295 0.029 264.385);
+  --color-neutral-950: oklch(0.22 0.032 264.385);
+}

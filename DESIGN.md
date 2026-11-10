@@ -154,6 +154,29 @@ Filled in as components are designed ("Type, spacing and gray systems", #229).
 
 ### Spacing and sizing
 ### Color
+
+Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243). The values are in `src/app/palette.css`, in OKLCH. Nothing uses them yet: components stay gray until Ronny says.
+
+| Sev's colour | Hex | OKLCH | In the ramps |
+| --- | --- | --- | --- |
+| Wheat | `#EFD6AC` | `oklch(0.886 0.062 80.582)` | Wheat 100 |
+| Brick Red | `#BE2323` | `oklch(0.52 0.19 26.999)` | Brick 600 |
+| Cinnamon Wood | `#B96538` | `oklch(0.595 0.123 47.221)` | Cinnamon 500 |
+| Dark Teal | `#164244` | `oklch(0.35 0.048 199.379)` | Teal 800 |
+| Prussian Blue | `#010622` | `oklch(0.14 0.062 264.385)` | the page ground, below every ramp |
+| Dark Coffee | `#331E09` | `oklch(0.258 0.046 63.048)` | a second dark ground, no ramp |
+
+- **Ramps:** Wheat, Brick, Cinnamon and Teal, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). Sev's colour is a step of its own ramp, unchanged; the other steps are worked out from it and stay inside sRGB.
+- **Neutral:** the grays, in Prussian Blue's hue, bluer as they darken. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
+- **No ramp for Prussian Blue or Dark Coffee:** stretched, they turn electric blue and orange, which Sev didn't pick.
+- **Contrast** (4.5:1 for text, 3:1 for large text and icons):
+  - On the Prussian Blue ground: Wheat 14.17:1, Neutral 300 8.80:1, Cinnamon Wood 4.74:1. Brick Red is 3.29:1, so red text is Brick 400 (6.12:1).
+  - On Brick Red: Wheat is 4.31:1, large text only. Small labels use Wheat 50 (5.59:1), or the fill is Brick 700 (Wheat 5.85:1).
+  - On Cinnamon Wood: Wheat is 2.99:1, never text. Labels are Prussian Blue (4.74:1).
+  - On Dark Teal: Wheat 7.85:1. On Dark Coffee: Wheat 11.19:1.
+- **Not in the palette:** a green and a yellow. The Wheat ramp's middle steps are a gold that could carry warnings.
+- A new colour is written as `oklch()`, never hex, and comes from a ramp.
+
 ### Depth
 ### Shape
 
