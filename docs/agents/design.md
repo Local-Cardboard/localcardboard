@@ -31,6 +31,20 @@ One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. 
 - **Fonts** are picked on the first component (the search bar): once a version is kept, the picker shows it in 2–3 fonts. Load Emil's `typography` skill for this and for the scales. Once three components are approved, "Type, spacing and gray systems" (#229) turns the values they used into scales; later components follow them. Claude picks the grays.
 - **Screens.** Where whole screens are put together (Paper's `20 Screens`, or a page in the browser) is decided when the first screen opens, after the search area. Until then: a component not designed yet is a labelled gray box roughly the size it'll need, and a component Ronny names later gets a box the day he names it.
 
+## Motion
+
+Emil's skills are the authority on motion; Ronny defers to them (Nov 9, 2026). Build with `emil:animate`, and hold every animation to `emil:review-animations` and its `STANDARDS.md` before Ronny sees it. Where two of Emil's skills disagree, `STANDARDS.md` decides.
+
+- **Timing.** What enters or leaves starts fast and settles (`--sb-ease-out`, `cubic-bezier(0.23, 1, 0.32, 1)`), under 300ms, and leaves quicker than it came. A slower or constant-speed version is shown only as a named alternative beside the one that follows the rule.
+- **Reduced motion keeps the fades.** Movement, shuffles and blur go; opacity changes that show a state change stay. Twelve places in Emil's skills say "gentler, not zero"; `emil:animations` § 9 alone says to switch everything off, and loses.
+- **Measure before showing.** Print the moving element's position and opacity frame by frame (a `requestAnimationFrame` loop reading `getComputedStyle`, run through Playwright) and read the numbers: a jump, an uneven distance or a fade that is over before it is seen shows there first. Ronny's slowed-down recordings found three of these on Nov 9 that a sample would have.
+- **Things the search bar taught:**
+  - Chrome starts no transition on a property a keyframe animation was just driving, so the value jumps. A change that follows a keyframe animation is its own keyframe (`deckLift`).
+  - A looping keyframe is left only at the end of a run (`SearchIcon.tsx` waits for it); cut mid-run, the parts snap back.
+  - Two things that trade places share one duration and one gentle curve, with a 2px blur; a fast fade-out under a fast, sliding fade-in shows both at once.
+  - On the strong curve a fade is nine-tenths done in its first quarter. Something that travels while it fades holds its opacity for the first half, or it is gone before it is seen.
+  - One thing at a time: a second animation starts when the first has finished (the deck forms, then shuffles).
+
 ## Colour and look-wide changes
 
 A change that reaches past one component (colour, type, spacing, the feel of the whole site) follows the same order as a component: **references, then a small proposal, then the real thing**. On Nov 9 colour took four tries because the proposals came first.
