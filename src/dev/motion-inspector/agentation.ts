@@ -5,6 +5,9 @@
 // - copy: Agentation's markdown first, our export appended,
 // - one toolbar: Agentation's own bar is hidden (its popup and markers stay)
 //   and our bar drives it: annotate, markers, clear, settings.
+// - one picking rule: for the length of one click, Agentation's "what is at this
+//   point" lookup is answered with the picker's element, so the note lands on
+//   the element our overlay outlined. Its own hover outline and label are hidden.
 
 import { loadAnnotations, type AgentationProps, type Annotation } from "agentation";
 import { isToolUI } from "./dom";
@@ -26,6 +29,7 @@ function toolbarRoot(): ShadowRoot | null {
 // to our bar: fixed, right-aligned with our bar, just above (or below) it. Our panel sets
 // the --mi-anchor-* variables on the host (see Panel.tsx).
 const REVEAL_ATTR = "data-motion-inspector-reveal";
+const MULTI_ATTR = "data-motion-inspector-multi";
 const SETTINGS = "[data-agentation-settings-panel]";
 const HIDE_CSS = `
 :host(:not([${REVEAL_ATTR}])) :is([data-agentation-toolbar], [data-agentation-toolbar] *),
@@ -48,7 +52,12 @@ const HIDE_CSS = `
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 8px 24px rgb(0 0 0 / 0.28) !important;
 }
 [data-agentation-theme=dark] ${SETTINGS}::before { background: linear-gradient(to right, #161616, transparent) !important; }
-[data-agentation-theme=dark] ${SETTINGS}::after { background: linear-gradient(to left, #161616, transparent) !important; }`;
+[data-agentation-theme=dark] ${SETTINGS}::after { background: linear-gradient(to left, #161616, transparent) !important; }
+/* The hover outline and label are ours (panel/Overlays.tsx), on the picker's element. Agentation's
+   own show only while ⌘ or Ctrl is held: multi-select picks by its own rule. */
+:host(:not([${MULTI_ATTR}])) :is([class*="__hoverHighlight_"], [class*="__hoverTooltip_"]) {
+  display: none !important;
+}`;
 
 /** Inject the hide rule into Agentation's shadow root (once it exists). */
 function hideNativeToolbar(): () => void {
@@ -90,6 +99,47 @@ function agentationAnnotations(): Annotation[] {
   } catch {
     return [];
   }
+}
+
+/** ⌘ or Ctrl is held while annotating: Agentation's multi-select, which picks and outlines by its own rule. */
+export function multiSelectHeld(): boolean {
+  return document.querySelector("agentation-toolbar")?.hasAttribute(MULTI_ATTR) ?? false;
+}
+
+/** Agentation's note box is open: a click now edits or shakes it, and picks nothing. */
+export function annotationPopupOpen(): boolean {
+  const popup = "[data-annotation-popup]";
+  return !!(toolbarRoot()?.querySelector(popup) ?? document.querySelector(popup));
+}
+
+let restoreTimer: number | null = null;
+
+function restoreLookup(): void {
+  // The own property goes; the document's real elementFromPoint is on its prototype.
+  delete (document as Partial<Document>).elementFromPoint;
+  window.removeEventListener("click", restoreLookup);
+  if (restoreTimer !== null) realTime.clearTimeout(restoreTimer);
+  restoreTimer = null;
+}
+
+/**
+ * For the length of one click, answer `document.elementFromPoint` at the click
+ * point with the picker's element. Agentation 3.1.2 finds a plain click's target
+ * with that call (its deepElementFromPoint), and builds the annotation's name,
+ * React components, source and marker from what it returns.
+ *
+ * Called from our click listener, which is on `window` and so runs before
+ * Agentation's on `document`. The lookup is put back when the click has finished
+ * travelling: by a listener at the end of its path, and by a timer, because
+ * Agentation stops the click at the document when "block interactions" is on. A
+ * microtask would run before Agentation's listener: too early.
+ */
+function answerLookupForThisClick(el: Element, x: number, y: number): void {
+  restoreLookup();
+  const real = Document.prototype.elementFromPoint;
+  document.elementFromPoint = (px, py) => (px === x && py === y ? el : real.call(document, px, py));
+  window.addEventListener("click", restoreLookup);
+  restoreTimer = realTime.setTimeout(restoreLookup, 0);
 }
 
 function isPauseButton(path: EventTarget[]): boolean {
@@ -227,11 +277,18 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
     }
     if (!isAgentationActive()) return;
     if (path.some((t) => t instanceof Element && isToolUI(t))) return;
-    engine.beginClickCapture(pickAt(e.clientX, e.clientY, pointerOf(e)), {
-      x: e.clientX,
-      y: e.clientY,
-    });
+    const picked = pickAt(e.clientX, e.clientY, pointerOf(e));
+    engine.beginClickCapture(picked, { x: e.clientX, y: e.clientY });
+    // ⌘/Ctrl-click is Agentation's multi-select: left to its own picking.
+    if (picked && !e.metaKey && !e.ctrlKey) answerLookupForThisClick(picked, e.clientX, e.clientY);
   };
+
+  // Agentation's own hover outline shows only while its multi-select modifier is held.
+  const onModifier = (e: KeyboardEvent | PointerEvent | FocusEvent) =>
+    document
+      .querySelector("agentation-toolbar")
+      ?.toggleAttribute(MULTI_ATTR, "metaKey" in e && (e.metaKey || e.ctrlKey));
+  const modifierTypes = ["keydown", "keyup", "pointermove", "blur"] as const;
 
   const onKeyDown = (e: KeyboardEvent) => {
     // Agentation's plain P → our freeze (only when its toolbar is open, like its own shortcut).
@@ -278,6 +335,7 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
 
   window.addEventListener("click", onClick, true);
   window.addEventListener("keydown", onKeyDown, true);
+  for (const type of modifierTypes) window.addEventListener(type, onModifier, true);
   for (const type of blockedTypes) window.addEventListener(type, onBlockable, true);
 
   const props: AgentationProps = {
@@ -332,6 +390,8 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
     dispose() {
       window.removeEventListener("click", onClick, true);
       window.removeEventListener("keydown", onKeyDown, true);
+      for (const type of modifierTypes) window.removeEventListener(type, onModifier, true);
+      restoreLookup();
       for (const type of blockedTypes) window.removeEventListener(type, onBlockable, true);
       stopHiding();
       stopWatching();

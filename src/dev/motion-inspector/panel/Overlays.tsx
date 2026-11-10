@@ -1,11 +1,14 @@
 // Page overlays drawn from the panel's shadow root (pointer-events: none):
 // - inspect: outline the element under the pointer (or the one tapped, on touch)
 //   and show what it's doing at this frame;
+// - annotate: the same one outline, on the element a click will annotate, and a
+//   small chip by the pointer that names it (the card needs Inspect);
 // - scope: dashed outlines on scoped elements, and the hover target while S is held.
 
 import { useEffect, useRef, useState } from "react";
+import { annotationPopupOpen, multiSelectHeld } from "../agentation";
 import type { Engine, EngineSnapshot, InspectInfo } from "../engine";
-import { isToolUI } from "../dom";
+import { elementLabel, isToolUI } from "../dom";
 import { pickAt, pointerOf } from "../picker";
 import { realTime } from "../realtime";
 import type { Rect } from "../types";
@@ -23,6 +26,19 @@ const boxStyle = (r: Rect) => ({
   width: r.width,
   height: r.height,
 });
+
+interface Chip {
+  label: string;
+  x: number;
+  y: number;
+}
+
+/** Below and right of the pointer; on the other side near the window's edge. */
+function chipStyle({ x, y }: Chip) {
+  const dx = x > window.innerWidth - 260 ? "calc(-100% - 14px)" : "14px";
+  const dy = y > window.innerHeight - 60 ? "calc(-100% - 14px)" : "18px";
+  return { transform: `translate(${x}px, ${y}px) translate(${dx}, ${dy})` };
+}
 
 function placeBox(box: HTMLElement | null, el: Element | null): void {
   if (!box || !el) return;
@@ -43,7 +59,7 @@ export function Overlays({
 }) {
   const inspecting = state.inspect;
   const scoping = state.mode !== "replay" && (state.scopePicking || state.scopeCount > 0);
-  const active = inspecting || scoping;
+  const active = inspecting || scoping || annotating;
 
   const point = useRef<{ x: number; y: number } | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -55,12 +71,14 @@ export function Overlays({
   const [hoverRect, setHoverRect] = useState<Rect | null>(null);
   const [scopeRects, setScopeRects] = useState<Rect[]>([]);
   const [info, setInfo] = useState<InspectInfo | null>(null);
+  const [chip, setChip] = useState<Chip | null>(null);
 
   useEffect(() => {
     if (!active) {
       setHoverRect(null);
       setScopeRects([]);
       setInfo(null);
+      setChip(null);
       return;
     }
     // Mouse: follow the pointer. Touch: lock onto the tapped element, so the outline
@@ -116,13 +134,19 @@ export function Overlays({
     let alive = true;
     const loop = () => {
       const el = targetNow();
+      // Annotating, a click picks nothing while the note box is open, and ⌘/Ctrl
+      // hands the pick (and its outline) to Agentation's multi-select.
+      const picking =
+        !(annotating && multiSelectHeld()) &&
+        (inspecting || state.scopePicking || (annotating && !annotationPopupOpen()));
       const show =
-        el &&
-        (inspecting || state.scopePicking) &&
-        el !== document.body &&
-        el !== document.documentElement
-          ? el
-          : null;
+        el && picking && el !== document.body && el !== document.documentElement ? el : null;
+      const p = point.current;
+      setChip(
+        show && p && annotating && !inspecting
+          ? { label: elementLabel(show), x: p.x, y: p.y }
+          : null,
+      );
       currentRef.current = show;
       setHoverRect(show ? rectOf(show) : null);
       placeBox(boxRef.current, show);
@@ -160,7 +184,7 @@ export function Overlays({
       window.removeEventListener("click", onClick, true);
       document.documentElement.removeEventListener("pointerleave", onLeave);
     };
-  }, [active, inspecting, scoping, state.scopePicking, engine]);
+  }, [active, inspecting, annotating, scoping, state.scopePicking, engine]);
 
   if (!active) return null;
 
@@ -203,8 +227,13 @@ export function Overlays({
             boxRef.current = node;
             placeBox(node, currentRef.current);
           }}
-          className={inspecting ? "inspect-box" : "scope-box picking"}
+          className={inspecting || annotating ? "inspect-box" : "scope-box picking"}
         />
+      )}
+      {chip && (
+        <div className="pick-chip" style={chipStyle(chip)}>
+          {chip.label}
+        </div>
       )}
       {card}
     </div>

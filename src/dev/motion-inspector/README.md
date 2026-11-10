@@ -71,10 +71,10 @@ To see the density bug, the density has to be real. Playwright's `deviceScaleFac
 
 | File | Role |
 |---|---|
-| `agentation.ts` | Agentation bridge: capture at the click, its pause/P routed to our freeze, combined copy, `toggleAnnotate`. Hides Agentation's own toolbar and exposes its controls (count, markers, clear all, settings) to our bar. Blocks page clicks while scrubbing with inspect on. |
+| `agentation.ts` | Agentation bridge: capture at the click, its pause/P routed to our freeze, combined copy, `toggleAnnotate`. Answers Agentation's element lookup with the picker's element for the length of one click (see Annotate). Hides Agentation's own toolbar, hover outline and hover label, and exposes its controls (count, markers, clear all, settings) to our bar. Blocks page clicks while scrubbing with inspect on. |
 | `picker.ts` | The one picking rule (see Picking): a point in, an element out. Used by Inspect, hold-S scope picking and the capture at an annotating click. |
 | `shortcuts.ts` | All keyboard shortcuts, plus hold-S scope picking. |
-| `panel/Panel.tsx`, `panel/styles.ts`, `panel/Overlays.tsx`, `panel/mount.tsx` | The one centered bar in a shadow root. Overlays: inspect outline/card, scope outlines. The host carries `data-feedback-toolbar`, so Agentation ignores it. |
+| `panel/Panel.tsx`, `panel/styles.ts`, `panel/Overlays.tsx`, `panel/mount.tsx` | The one centered bar in a shadow root. Overlays: the one outline for Inspect and Annotate, Inspect's card, Annotate's name chip, scope outlines. The host carries `data-feedback-toolbar`, so Agentation ignores it. |
 | `index.ts` | `useMotionInspector()`: the bar, shortcuts and Agentation props. |
 | `wants.ts`, `install.ts`, `boot.tsx`, `inspector.tsx` | Start-up in this repo (see Wiring). |
 | `panel/viewport.ts` | iOS 26 Safari toolbar lift, and "typing in a field" detection (the bar hides while the keyboard is up on touch). |
@@ -123,6 +123,11 @@ To see the density bug, the density has to be real. Playwright's `deviceScaleFac
 - **Inspect:** hover outlines the picked element and shows a card with its state at this frame. On touch, a tap locks onto the element (first tap inspects, second clicks; while annotating, taps go through). Starting a take turns inspect off; it toggles on the timeline too. The outline is placed directly (not via React) and re-placed after the page's rAF callbacks (`clock.onAfterFrame`), so it tracks JS-driven motion without a frame of lag.
   - While frozen, clicks reach the page.
   - While scrubbing, clicks are blocked, because the app's state is at the end of the take.
+- **Annotate:** there is one outline, drawn by our overlay on the element the picker gives, and a small name chip by the pointer naming what a click will pick. It follows a moving element every frame, like Inspect's. A click saves the annotation on that element: its name, React components, source and marker are that element's, and so is our capture. With Inspect on too there is still one outline, and the state card takes the chip's place. Nothing is outlined while the note box is open.
+  - How: Agentation 3.1.2 finds a plain click's target with `document.elementFromPoint` (its `deepElementFromPoint`). Our click listener is on `window`, so it runs before Agentation's on `document`; for the length of that one click it answers that call, at the click point, with the picker's element (`agentation.ts`, `answerLookupForThisClick`). The lookup is put back when the click has finished travelling: by a listener at the end of its path and by a timer, because Agentation stops the click at the document when "block interactions" is on. A microtask would run before Agentation's listener.
+  - Agentation's own hover outline and label are hidden by a rule in its shadow root that matches their class names (`__hoverHighlight_`, `__hoverTooltip_`).
+  - ⌘/Ctrl-click multi-select and drag-area select are Agentation's own: while ⌘ or Ctrl is held its outline shows and ours steps aside, and its lookup is left alone. Their capture is made when the note is saved.
+  - Agentation is pinned at 3.1.2, and none of its code is copied here. Its original sources are in `node_modules/agentation/dist/index.mjs.map` (`src/utils/hit-testing.ts`, `src/components/page-toolbar-css/index.tsx`). The checks in `npm run motion:check` are what catch a change in these internals.
 
 **Video takes:** the DOM recorder runs underneath, so markers, export ("(video take)" in the header), pins and inspect work as usual. The video plays in a click-through layer (z 99989, below the shield and Agentation) seeked with the playhead. The page underneath is the DOM replay at the same moment, so annotating and inspecting hit the real elements.
 

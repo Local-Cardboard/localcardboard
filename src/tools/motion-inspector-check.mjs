@@ -1198,23 +1198,224 @@ try {
   );
   await engine(() => document.getElementById("near-miss-fixture").remove());
 
-  // The capture at an annotating click is of the element the picker gives.
-  await page.mouse.click(...middleOf(await pickBox("fading")));
+  // ---- Annotate picks by the same rule: for the length of one click the inspector
+  // answers Agentation's "what is at this point" with the picker's element.
+  const overlayText = (selector) =>
+    engine(
+      (selector) =>
+        document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(selector)
+          ?.textContent ?? null,
+      selector,
+    );
+  const overlayCount = (selector) =>
+    engine(
+      (selector) =>
+        document.querySelector("[data-motion-inspector]").shadowRoot.querySelectorAll(selector)
+          .length,
+      selector,
+    );
+  // Agentation's own hover outline and label, where they show.
+  const agentationHover = () =>
+    engine(
+      () =>
+        [
+          ...document
+            .querySelector("agentation-toolbar")
+            .shadowRoot.querySelectorAll('[class*="hoverHighlight"], [class*="hoverTooltip"]'),
+        ].filter((el) => getComputedStyle(el).display !== "none").length,
+    );
+  const lastAnnotation = async () =>
+    (await engine((key) => JSON.parse(localStorage.getItem(key) ?? "[]"), ANNOTATIONS_KEY)).at(-1);
+  const lastCapture = async () =>
+    (await engine(() => window.__motionInspector.captures.all())).at(-1);
+  // Agentation saves the box of the element it annotated, in page coordinates.
+  const annotationOn = async (annotation, name) => {
+    const b = await pickBox(name);
+    const top = b.y + (await engine(() => scrollY));
+    const a = annotation?.boundingBox;
+    return (
+      !!a &&
+      Math.abs(a.x - b.x) < 1 &&
+      Math.abs(a.y - top) < 1 &&
+      Math.abs(a.width - b.w) < 1 &&
+      Math.abs(a.height - b.h) < 1
+    );
+  };
+  const annotateAt = async (x, y, note) => {
+    await page.mouse.click(x, y);
+    await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+    await wait(300);
+    await page.keyboard.type(note);
+    await page.keyboard.press("Enter");
+    await wait(400);
+  };
+  const lookupRestored = () => engine(() => !Object.hasOwn(document, "elementFromPoint"));
+
+  await engine(() => window.__motionInspector.toggleInspect()); // Annotate alone
+  const fading = await pickBox("fading");
+  const annotateOutline = await outlinedAt(...middleOf(fading));
+  const chip = (await overlayText(".pick-chip")) ?? "";
+  check(
+    "with Annotate on, hovering shows one outline and a name chip, and none of Agentation's own",
+    annotateOutline === "fading" &&
+      (await overlayCount(".inspect-box")) === 1 &&
+      chip.includes('[data-pick="fading"]') &&
+      (await agentationHover()) === 0,
+    JSON.stringify({ annotateOutline, chip, agentationHover: await agentationHover() }),
+  );
+  check("…and no state card with Annotate alone", (await overlayCount(".inspect-card")) === 0);
+  await annotateAt(...middleOf(fading), "leaving too fast");
+  const fadingNote = await lastAnnotation();
+  const fadingCapture = await lastCapture();
+  check(
+    "a click saves the annotation on the outlined element (the fading one, clicks off), and the capture is of it",
+    fadingNote?.comment === "leaving too fast" &&
+      (await annotationOn(fadingNote, "fading")) &&
+      fadingNote.element.includes("Leaving") &&
+      fadingCapture?.target?.selector === '[data-pick="fading"]',
+    `${fadingNote?.element} ${JSON.stringify(fadingNote?.boundingBox)}, capture ${fadingCapture?.target?.selector}`,
+  );
+  const restoredBlocking = await lookupRestored();
+  await annotateAt(stroke.x + 6, stroke.y - 2, "thicker");
+  const strokeNote = await lastAnnotation();
+  check(
+    "a click 2px beside the thin stroke annotates the stroke",
+    strokeNote?.comment === "thicker" && (await annotationOn(strokeNote, "stroke")),
+    `${strokeNote?.element} ${JSON.stringify(strokeNote?.boundingBox)}`,
+  );
+  await engine(() => window.__motionInspector.toggleInspect());
+  await wait(100); // the overlay starts listening once Inspect is on
+  await page.mouse.move(5, 5);
+  await outlinedAt(...middleOf(await pickBox("cover"))); // the fading one now carries a marker
+  await wait(300);
+  const both = {
+    outlines: await overlayCount(".inspect-box"),
+    cards: await overlayCount(".inspect-card"),
+    chips: await overlayCount(".pick-chip"),
+    agentation: await agentationHover(),
+  };
+  check(
+    "with Inspect and Annotate both on: one outline, and the state card in place of the chip",
+    both.outlines === 1 && both.cards === 1 && both.chips === 0 && both.agentation === 0,
+    JSON.stringify(both),
+  );
+  await engine(() => window.__motionInspector.toggleInspect());
+
+  // On a slowed page the outline follows the lifting card every frame, the pointer still.
+  await page.mouse.move(5, 5);
+  await liftCard.scrollIntoViewIfNeeded();
+  await setSpeed(0.1);
+  const cardBox = await liftCard.boundingBox();
+  await page.mouse.move(cardBox.x + 8, cardBox.y + cardBox.height - 8); // its padding
+  const tops = () =>
+    engine(() => ({
+      outline: document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(".inspect-box")
+        ?.getBoundingClientRect().top,
+      card: document.querySelector(".card").getBoundingClientRect().top,
+    }));
+  await wait(400);
+  const early = await tops();
+  await wait(600);
+  const late = await tops();
+  check(
+    "on a slowed page the outline tracks a moving element with the pointer still",
+    Math.abs(early.outline - early.card) < 0.3 &&
+      Math.abs(late.outline - late.card) < 0.3 &&
+      early.card - late.card > 0.3,
+    JSON.stringify({ early, late }),
+  );
+  // A note on a small part carries the motion of the group it rides in.
+  const titleBox = await liftCard.locator("h3").boundingBox();
+  await annotateAt(titleBox.x + 10, titleBox.y + titleBox.height / 2, "title rides the lift");
+  const titleCapture = await lastCapture();
+  check(
+    "an annotation on a small part of a moving group carries the group's motion in its capture",
+    titleCapture?.target?.tagClass === "h3" &&
+      titleCapture.snapshot.elements.some(
+        (el) =>
+          el.relation === "ancestor" &&
+          el.tagClass === "div.card" &&
+          el.anims.some((a) => a.name === "transform"),
+      ),
+    `${titleCapture?.target?.tagClass}: ${titleCapture?.snapshot.elements.map((el) => `${el.relation} ${el.tagClass}`).join(", ")}`,
+  );
+  await setSpeed(1);
+  await page.mouse.move(5, 5);
+  await wait(300);
+
+  // With "block interactions" off the click travels on to the page; the lookup is put back all the same.
+  const setBlocking = (on) =>
+    engine((on) => {
+      const root = document.querySelector("agentation-toolbar").shadowRoot;
+      const label = [...root.querySelectorAll("label")].find(
+        (l) => l.textContent === "Block page interactions",
+      );
+      const box = root.getElementById(label.htmlFor);
+      if (box.checked !== on) box.click();
+      return box.checked;
+    }, on);
+  const blockingOff = await setBlocking(false);
+  await wait(200);
+  await page.locator("[data-pick='icon']").scrollIntoViewIfNeeded();
+  await annotateAt(...middleOf(await pickBox("dot")), "bigger dot");
+  const dotNote = await lastAnnotation();
+  const restoredTravelling = await lookupRestored();
+  check(
+    "the document's own lookup is restored after the click, with block interactions on and off",
+    restoredBlocking &&
+      blockingOff === false &&
+      dotNote?.comment === "bigger dot" &&
+      (await annotationOn(dotNote, "dot")) &&
+      restoredTravelling,
+    JSON.stringify({ restoredBlocking, blockingOff, restoredTravelling, dot: dotNote?.element }),
+  );
+  await setBlocking(true);
+  await wait(200);
+
+  // ⌘/Ctrl-click multi-select stays Agentation's own: its hover shows, ours steps aside.
+  // (Two targets that carry no marker yet: a marker would take the click.)
+  const cover = await pickBox("cover");
+  const base = await pickBox("base");
+  await page.mouse.move(...middleOf(cover));
+  await wait(200);
+  const plainHover = {
+    ours: await overlayCount(".inspect-box"),
+    agentation: await agentationHover(),
+  };
+  await page.keyboard.down("Control");
+  await wait(200);
+  const multiHover = {
+    ours: await overlayCount(".inspect-box"),
+    agentation: await agentationHover(),
+  };
+  await page.mouse.click(...middleOf(cover));
+  await page.mouse.click(base.x + 10, base.y + 10);
+  await page.keyboard.up("Control");
   await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
   await wait(300);
-  await page.keyboard.type("leaving too fast");
+  await page.keyboard.type("these two");
   await page.keyboard.press("Enter");
   await wait(400);
-  const clickCapture = (await engine(() => window.__motionInspector.captures.all())).at(-1);
+  const multiNote = await lastAnnotation();
   check(
-    "the capture at a click is of the picked element (the fading one, clicks off)",
-    clickCapture?.comment === "leaving too fast" &&
-      clickCapture.target?.selector === '[data-pick="fading"]',
-    `${clickCapture?.comment}: ${clickCapture?.target?.selector}`,
+    "Ctrl-click multi-select is still Agentation's own, with its own hover outline",
+    plainHover.ours === 1 &&
+      plainHover.agentation === 0 &&
+      multiHover.ours === 0 &&
+      multiHover.agentation > 0 &&
+      multiNote?.comment === "these two" &&
+      multiNote.isMultiSelect === true,
+    JSON.stringify({
+      plainHover,
+      multiHover,
+      multi: multiNote?.isMultiSelect,
+      comment: multiNote?.comment,
+    }),
   );
   await page.keyboard.press("Shift+KeyA");
   await wait(300);
-  await engine(() => window.__motionInspector.toggleInspect());
   // Hold S + click scopes what the picker gives.
   await page.keyboard.down("s");
   await page.mouse.click(...middleOf(await pickBox("lens")));
