@@ -51,20 +51,24 @@ export interface SearchBarProps {
 const UNDO_MS = 8000;
 /** How long a fade-out takes; the stylesheet's `--sb-leave` is the same number. */
 const LEAVE_MS = 120;
+/** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
+const SWAP_MS = 220;
+/** The magnifier takes 300ms to turn into the deck; the shuffle waits for it. */
+const MORPH_MS = 300;
 
 /**
  * Keeps something in the page while it fades out. `mounted` says whether to
  * render it, `leaving` that it is on its way out (its `data-leaving`). Shown
  * again mid-fade, it turns round from where it is.
  */
-function usePresence(shown: boolean): { mounted: boolean; leaving: boolean } {
+function usePresence(shown: boolean, ms = LEAVE_MS): { mounted: boolean; leaving: boolean } {
   const [mounted, setMounted] = useState(shown);
   if (shown && !mounted) setMounted(true);
   useEffect(() => {
     if (shown || !mounted) return;
-    const timer = setTimeout(() => setMounted(false), LEAVE_MS);
+    const timer = setTimeout(() => setMounted(false), ms);
     return () => clearTimeout(timer);
-  }, [shown, mounted]);
+  }, [shown, mounted, ms]);
   return { mounted: mounted || shown, leaving: mounted && !shown };
 }
 
@@ -127,14 +131,16 @@ export function SearchBar({
     return () => clearTimeout(timer);
   }, [cleared]);
 
-  const lineHere = usePresence(filters.length > 0);
+  const lineHere = usePresence(filters.length > 0, SWAP_MS);
   const panelHere = usePresence(open);
-  const noticeHere = usePresence(noticeUp);
+  const noticeHere = usePresence(noticeUp, SWAP_MS);
 
   const input = useRef<HTMLInputElement>(null);
   const under = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
+  const shuffleSoon = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(shuffleSoon.current), []);
 
   // Focus follows the swap: to Undo when "Clear filters" goes, and back to the
   // line when Undo goes. Only when the button that went had it.
@@ -207,9 +213,14 @@ export function SearchBar({
             onChange={(e) => onChange(e.target.value)}
             onFocus={() => {
               setFocused(true);
-              setShuffling(true);
+              // One thing at a time: from the magnifier, the deck forms first
+              // and then shuffles. A deck that is already there shuffles at once.
+              if (icon === "rest") {
+                shuffleSoon.current = setTimeout(() => setShuffling(true), MORPH_MS);
+              } else setShuffling(true);
             }}
             onBlur={() => {
+              clearTimeout(shuffleSoon.current);
               setFocused(false);
               setShuffling(false);
             }}

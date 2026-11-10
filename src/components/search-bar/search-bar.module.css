@@ -67,7 +67,7 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  transition: transform 140ms ease-out;
+  transition: transform 140ms var(--sb-ease-out);
 }
 
 /* A press shrinks it and lightens it, the moment the finger lands. */
@@ -119,13 +119,13 @@
 @starting-style {
   .badge {
     opacity: 0;
-    transform: scale(0.6);
+    transform: scale(0.85);
   }
 }
 
 .badge[data-leaving] {
   opacity: 0;
-  transform: scale(0.6);
+  transform: scale(0.85);
   transition-duration: var(--sb-leave);
 }
 
@@ -148,8 +148,8 @@
   transform: scale(0.8);
   pointer-events: none;
   transition:
-    opacity 120ms ease-out,
-    transform 120ms ease-out;
+    opacity 120ms var(--sb-ease-out),
+    transform 120ms var(--sb-ease-out);
 }
 
 .clear[data-shown] {
@@ -403,9 +403,19 @@
   }
 }
 
-/* Found: the top card lifts 5px, clear of the stack, and turns Wheat. */
+/* Found: the top card lifts 2px off the stack, inside the icon's own box, and
+   turns Wheat. (At 5px it left the box and read as a jump: Ronny, Nov 9.) */
 .icon[data-state="found"] .top {
-  transform: translate(3px, -1px);
+  transform: translate(3px, 2px);
+  /* A keyframe, not the card's transition: straight after a shuffle (also
+     keyframes) the browser starts no transition, and the card jumped. */
+  animation: deckLift 300ms var(--ease);
+}
+
+@keyframes deckLift {
+  from {
+    transform: translate(3px, 4px);
+  }
 }
 
 .icon[data-state="found"] .top .over {
@@ -450,6 +460,7 @@
     transform 200ms var(--sb-ease-out);
 }
 
+/* Filters coming on: the line drops in from the bar. */
 @starting-style {
   .line {
     opacity: 0;
@@ -457,13 +468,38 @@
   }
 }
 
-.line[data-leaving] {
+/* The line and the notice trade places as one soft crossfade: the same 200ms
+   and the same gentle curve for both, nothing sliding, and a 2px blur at the
+   faint end so the two lines of words read as one changing into the other.
+   (A fast fade-out under a fast, sliding fade-in showed both at once.) */
+.under:has(.notice) > .line,
+.notice {
+  transition:
+    opacity 200ms ease,
+    filter 200ms ease;
+}
+
+@starting-style {
+  .under:has(.notice) > .line,
+  .notice {
+    opacity: 0;
+    transform: none;
+    filter: blur(2px);
+  }
+}
+
+.line[data-leaving],
+.notice[data-leaving] {
   opacity: 0;
-  transform: translateY(-4px);
+  filter: blur(2px);
+}
+
+/* With no notice to trade with, the line just fades, quickly. */
+.under:not(:has(.notice)) > .line[data-leaving] {
   transition-duration: var(--sb-leave);
 }
 
-/* "Filters cleared" and Undo, where the line was. It only fades. */
+/* "Filters cleared" and Undo, where the line was. */
 .notice {
   display: flex;
   align-items: center;
@@ -472,18 +508,6 @@
   padding: 0 4px 0 14px;
   color: var(--sb-line-label);
   font-size: 0.875rem;
-  transition: opacity 200ms var(--sb-ease-out);
-}
-
-@starting-style {
-  .notice {
-    opacity: 0;
-  }
-}
-
-.notice[data-leaving] {
-  opacity: 0;
-  transition-duration: var(--sb-leave);
 }
 
 .line:active {
@@ -636,18 +660,15 @@
   text-transform: uppercase;
 }
 
-/* Reduced motion: nothing moves, shuffles or fades; states swap. */
+/* Reduced motion: nothing moves or shuffles. What comes and goes still fades,
+   so a change is seen; presses and the icon swap at once. */
 @media (prefers-reduced-motion: reduce) {
   .filterButton,
   .clear,
   .chevron,
   .glass,
   .card,
-  .over,
-  .badge,
-  .line,
-  .notice,
-  .panel {
+  .over {
     transition: none;
   }
 
@@ -655,8 +676,27 @@
     animation: none !important;
   }
 
-  /* What is leaving goes at once. */
-  .search [data-leaving] {
-    display: none;
+  .badge,
+  .line,
+  .panel {
+    transition-property: opacity;
+  }
+
+  .badge[data-leaving],
+  .panel[data-leaving] {
+    transform: none;
+  }
+
+  .under > :is(.line, .notice)[data-leaving] {
+    filter: none;
+  }
+
+  @starting-style {
+    .badge,
+    .panel,
+    .under > :is(.line, .notice) {
+      transform: none;
+      filter: none;
+    }
   }
 }

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import styles from "./search-bar.module.css";
 
 /**
@@ -21,9 +22,30 @@ export function SearchIcon({
   state: SearchIconState;
   onShuffled?: () => void;
 }) {
+  // A shuffle is never cut off part-way, which would snap the cards back: the
+  // icon finishes the run it is in (400ms at most) and then takes its new state.
+  const top = useRef<SVGGElement>(null);
+  const [drawn, setDrawn] = useState(state);
+  const shuffles = drawn === "shuffle" || drawn === "load";
+  if (state !== drawn && !shuffles) setDrawn(state);
+  useEffect(() => {
+    if (state === drawn) return;
+    let wait = 0;
+    const run = top.current
+      ?.getAnimations()
+      .find((a) => "animationName" in a && a.playState === "running");
+    const timing = run?.effect?.getComputedTiming();
+    if (run && timing && typeof timing.duration === "number" && timing.duration > 0) {
+      const into = Number(run.currentTime ?? 0) % timing.duration;
+      wait = (timing.duration - into) / (run.playbackRate || 1);
+    }
+    const timer = setTimeout(() => setDrawn(state), wait);
+    return () => clearTimeout(timer);
+  }, [state, drawn]);
+
   return (
     // Decoration: the field beside it is already labelled "Search cards".
-    <svg className={styles.icon} data-state={state} viewBox="0 0 20 20" aria-hidden="true">
+    <svg className={styles.icon} data-state={drawn} viewBox="0 0 20 20" aria-hidden="true">
       <g className={styles.glass}>
         <circle cx="9" cy="9" r="5.25" />
         <path d="M13.25 13.25 17 17" />
@@ -40,6 +62,7 @@ export function SearchIcon({
         <polygon className={`${styles.tone1} ${styles.over}`} points={CARD} />
       </g>
       <g
+        ref={top}
         className={`${styles.card} ${styles.top}`}
         // Only this group's own animation counts: the two shuffles are done.
         onAnimationEnd={(e) => {
