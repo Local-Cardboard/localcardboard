@@ -343,6 +343,14 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     setMenuOpen(false);
     setTip(null);
   }, [state.mode]);
+  // Detail, copy and ⋯ show when there is something to copy: Annotate on, an
+  // annotation on this page, or a take on the timeline. Their shortcuts always work.
+  // Agentation's settings hang off ⋯, so the bar keeps them while those are open.
+  const expanded = state.mode === "replay" || annotating || annotationCount > 0 || settingsOpen;
+  // ⋯ leaves the bar when the last annotation goes or Annotate is turned off (⇧A).
+  useEffect(() => {
+    if (!expanded) setMenu((m) => (m === "more" ? null : m));
+  }, [expanded]);
 
   // ---- drag anywhere on the bar (except the track) to move it; snap to the nearest slot ----
   // Imperative: --dx/--dy offset the bar from its CSS anchor while dragging, and a
@@ -486,7 +494,8 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
           ? { text: tipText("copy"), x: null }
           : null;
 
-  // Annotate (Agentation), detail, copy and "more": the same on idle and the timeline.
+  // Annotate (Agentation), then detail, copy and "more" when the bar is expanded:
+  // the same on idle and the timeline.
   const annotationGroup = (
     <>
       <button
@@ -503,43 +512,47 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
         <CommentIcon />
         {annotationCount > 0 && <span className="badge">{annotationCount}</span>}
       </button>
-      <button
-        type="button"
-        className="btn btn-detail"
-        aria-label={`Detail level: ${DETAIL_LABEL[state.detail]}`}
-        onClick={() => engine.cycleDetail()}
-        {...tipHandlers("detail")}
-      >
-        <DetailIcon level={state.detail} />
-      </button>
-      <button
-        type="button"
-        className="btn"
-        aria-label="Copy animation state"
-        onClick={copy}
-        {...tipHandlers("copy")}
-      >
-        {copied?.ok ? <CopiedIcon key="ok" /> : <CopyIcon key="copy" />}
-      </button>
-      <button
-        type="button"
-        ref={moreRef}
-        className="btn"
-        aria-label={settingsOpen ? "Close Agentation settings" : "More"}
-        aria-haspopup={settingsOpen ? undefined : "menu"}
-        aria-expanded={menu === "more" || settingsOpen}
-        data-settings-toggle=""
-        onClick={() => {
-          // While Agentation's settings hang off this button, it closes them.
-          if (settingsOpen) {
-            agentation.closeSettings();
-            setSettingsOpen(false);
-          } else setMenu((m) => (m === "more" ? null : "more"));
-        }}
-        {...tipHandlers("more")}
-      >
-        <MoreIcon />
-      </button>
+      {expanded && (
+        <>
+          <button
+            type="button"
+            className="btn btn-detail"
+            aria-label={`Detail level: ${DETAIL_LABEL[state.detail]}`}
+            onClick={() => engine.cycleDetail()}
+            {...tipHandlers("detail")}
+          >
+            <DetailIcon level={state.detail} />
+          </button>
+          <button
+            type="button"
+            className="btn"
+            aria-label="Copy animation state"
+            onClick={copy}
+            {...tipHandlers("copy")}
+          >
+            {copied?.ok ? <CopiedIcon key="ok" /> : <CopyIcon key="copy" />}
+          </button>
+          <button
+            type="button"
+            ref={moreRef}
+            className="btn"
+            aria-label={settingsOpen ? "Close Agentation settings" : "More"}
+            aria-haspopup={settingsOpen ? undefined : "menu"}
+            aria-expanded={menu === "more" || settingsOpen}
+            data-settings-toggle=""
+            onClick={() => {
+              // While Agentation's settings hang off this button, it closes them.
+              if (settingsOpen) {
+                agentation.closeSettings();
+                setSettingsOpen(false);
+              } else setMenu((m) => (m === "more" ? null : "more"));
+            }}
+            {...tipHandlers("more")}
+          >
+            <MoreIcon />
+          </button>
+        </>
+      )}
     </>
   );
 
@@ -690,7 +703,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
           </div>
         )}
 
-        {menu === "more" && mode !== "recording" && (
+        {menu === "more" && expanded && mode !== "recording" && (
           <div className="menu menu-right" role="menu" data-side={below ? "below" : "above"}>
             {/* Narrow touch screens move detail here (CSS shows one or the other). It stays open to cycle. */}
             <button

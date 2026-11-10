@@ -183,26 +183,24 @@ try {
     box && Math.abs(box.x + box.width / 2 - 600) <= 2 && box.y > windowHeight - 100,
     JSON.stringify(box),
   );
-  const idleButtons = await page.evaluate(() =>
-    [
-      ...document
-        .querySelector("[data-motion-inspector]")
-        .shadowRoot.querySelectorAll(".content button"),
-    ].map((b) => b.getAttribute("aria-label")),
-  );
+  // The bar's buttons that show, in order (narrow phones hide detail with CSS).
+  const barButtons = (p = page) =>
+    p.evaluate(() =>
+      [
+        ...document
+          .querySelector("[data-motion-inspector]")
+          .shadowRoot.querySelectorAll(".content button"),
+      ]
+        .filter((b) => b.offsetParent)
+        .map((b) => b.getAttribute("aria-label")),
+    );
+  const SLIM = ["Record", "Freeze", "Speed 1×", "Inspect", "Annotate"];
+  const EXPANDED = [...SLIM, "Detail level: Moderate", "Copy animation state", "More"];
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const idleButtons = await barButtons();
   check(
-    "idle bar: record, freeze, speed, inspect | annotate, detail, copy, more",
-    JSON.stringify(idleButtons) ===
-      JSON.stringify([
-        "Record",
-        "Freeze",
-        "Speed 1×",
-        "Inspect",
-        "Annotate",
-        "Detail level: Moderate",
-        "Copy animation state",
-        "More",
-      ]),
+    "idle bar with no annotation: record, freeze, speed, inspect | annotate",
+    same(idleButtons, SLIM),
     JSON.stringify(idleButtons),
   );
   check(
@@ -223,6 +221,64 @@ try {
     (await inPanel(".tip").textContent()) === "Record⇧R",
   );
   await page.mouse.move(600, 300);
+
+  // ---------------------------------------------------------------- the slim idle bar
+  // Detail, copy and ⋯ show when there is something to copy: Annotate on, an
+  // annotation on this page, or a take on the timeline.
+  const clipInsets = () =>
+    page.evaluate(() => {
+      const clip = document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(".clip");
+      const m = /inset\(\S+ (\S+)px/.exec(getComputedStyle(clip).clipPath);
+      return m ? Number(m[1]) : null;
+    });
+  const slimWidth = (await inPanel(".clip").boundingBox()).width;
+  await inPanel("button[aria-label='Annotate']").click();
+  // The morph: the bar takes the wider size at once and a clip-path inset opens to it.
+  const openInsets = [];
+  for (let i = 0; i < 25; i++) {
+    openInsets.push(await clipInsets());
+    await wait(16);
+  }
+  await wait(400);
+  const expandedButtons = await barButtons();
+  const expandedWidth = (await inPanel(".clip").boundingBox()).width;
+  check(
+    "Annotate on: detail, copy and ⋯ appear",
+    same(expandedButtons, EXPANDED),
+    `${expandedButtons}`,
+  );
+  const side = (expandedWidth - slimWidth) / 2;
+  check(
+    "…with the bar's morph, not a jump between the two widths",
+    expandedWidth > slimWidth + 80 && openInsets.some((x) => x !== null && x > 1 && x < side - 1),
+    `${slimWidth} → ${expandedWidth}, insets ${openInsets.filter((x) => x !== null).map(Math.round)}`,
+  );
+  await inPanel("button[aria-label='Annotate']").click();
+  await wait(500);
+  check(
+    "Annotate off again with no annotation: five buttons",
+    same(await barButtons(), SLIM),
+    `${await barButtons()}`,
+  );
+  await page.mouse.move(600, 300); // off the bar: a hovered button's tooltip comes first
+  await page.keyboard.press("Shift+KeyD");
+  const slimDetail = (await state()).detail;
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+KeyD"); // back round to Moderate
+  await page.keyboard.press("Shift+KeyC");
+  await wait(300);
+  check(
+    "⇧D and ⇧C work from the five-button bar",
+    slimDetail === "detailed" &&
+      (await state()).detail === "moderate" &&
+      ((await engine(() => window.__motionInspector.lastCopy))?.text ?? "").startsWith(
+        "# Animation State",
+      ) &&
+      ((await inPanel(".tip").textContent()) ?? "").startsWith("Copied"),
+    `${slimDetail}`,
+  );
+  await wait(1900); // the "Copied" tooltip goes
 
   // ---------------------------------------------------------------- shortcuts: speed and detail
   await page.keyboard.press("Shift+KeyS");
@@ -678,13 +734,7 @@ try {
     st.replay.markers.length >= 3,
     st.replay.markers.map(Math.round).join(", "),
   );
-  const replayButtons = await page.evaluate(() =>
-    [
-      ...document
-        .querySelector("[data-motion-inspector]")
-        .shadowRoot.querySelectorAll(".content button"),
-    ].map((b) => b.getAttribute("aria-label")),
-  );
+  const replayButtons = await barButtons();
   check(
     "timeline bar: back, play, track, inspect, annotate, detail, copy, more",
     JSON.stringify(replayButtons) ===
@@ -1898,6 +1948,11 @@ try {
       (await inPanel("[aria-label='Annotate'] .badge").textContent()) === String(count0),
     `${count0}`,
   );
+  check(
+    "a saved annotation on this page: detail, copy and ⋯ show with Annotate off",
+    same(await barButtons(), EXPANDED),
+    `${await barButtons()}`,
+  );
   await inPanel("button[aria-label='More']").click();
   await wait(200);
   const moreItems = await page.evaluate(() =>
@@ -2085,6 +2140,7 @@ try {
     (await annotationCount()) === 0 &&
       (await inPanel("[aria-label='Annotate'] .badge").count()) === 0,
   );
+  check("…and the bar is slim again", same(await barButtons(), SLIM), `${await barButtons()}`);
   check(
     "…and leaves annotate mode off, as it was",
     await engine(
@@ -2124,6 +2180,13 @@ try {
       };
     });
   const idleTouch = await touchLayout();
+  const idleTouchButtons = await barButtons(mp);
+  await mp.locator("[data-motion-inspector] button[aria-label='Annotate']").tap();
+  await mp.waitForTimeout(700);
+  const expandedTouch = await touchLayout();
+  const expandedTouchButtons = await barButtons(mp);
+  await mp.locator("[data-motion-inspector] button[aria-label='Annotate']").tap();
+  await mp.waitForTimeout(500);
   await mp.evaluate(() => window.__motionInspector.startRecording());
   await mp.waitForTimeout(300);
   await mp.evaluate(() => window.__motionInspector.stopRecording());
@@ -2174,10 +2237,22 @@ try {
     )) === 0,
   );
   check(
-    "touch: every bar button is 44px+, with 16px+ margins at 375px (idle and timeline)",
-    [idleTouch, timelineTouch].every((t) => t.small === 0 && t.left >= 16 && t.right >= 16) &&
-      idleTouch.height === 48,
-    JSON.stringify({ idleTouch, timelineTouch }),
+    "touch: every bar button is 44px+, with 16px+ margins at 375px (idle, expanded and timeline)",
+    [idleTouch, expandedTouch, timelineTouch].every(
+      (t) => t.small === 0 && t.left >= 16 && t.right >= 16,
+    ) && idleTouch.height === 48,
+    JSON.stringify({ idleTouch, expandedTouch, timelineTouch }),
+  );
+  check(
+    "touch: the idle bar is slim, and at 375px the expanded bar keeps detail inside ⋯",
+    same(idleTouchButtons, SLIM) &&
+      same(
+        expandedTouchButtons,
+        EXPANDED.filter((b) => !b.startsWith("Detail")),
+      ) &&
+      expandedTouch.left > 16 &&
+      expandedTouch.left < idleTouch.left,
+    JSON.stringify({ idleTouchButtons, expandedTouchButtons }),
   );
   check(
     "touch: on a phone the timeline is two rows, the track full width over the controls",
@@ -2402,8 +2477,10 @@ try {
 
   // ================================================================ step 5: video takes (⇧V)
   await page.evaluate(() => window.scrollTo(0, 0));
+  const beforeVideo = await barButtons();
   await page.keyboard.press("Shift+KeyV");
   await until(() => window.__motionInspector.getState().video?.status === "recording");
+  check("⇧V works from the five-button bar", same(beforeVideo, SLIM), `${beforeVideo}`);
   check(
     "⇧V starts a video take (tab capture) with the DOM recorder underneath",
     (await state()).mode === "recording",
