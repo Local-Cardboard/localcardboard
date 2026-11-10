@@ -1,17 +1,18 @@
-/* Sev's palette in OKLCH (Nov 9, 2026). Dark only: Prussian Blue is the ground.
+/* Sev's palette in OKLCH (Nov 9, 2026). Dark only.
    Six colours from Sev, each the exact OKLCH of the hex in the comment.
    Ramps: one hue each, the same lightness per step number (50 = 0.97 down to
    950 = 0.22, even steps), chroma inside sRGB at every step. The step nearest
    Sev's colour is Sev's colour exactly. Prussian Blue and Dark Coffee have no
    ramp: stretched, they turn electric blue and orange. Neutral is the grays,
-   in Prussian Blue's hue, bluer as they darken. Named for a Tailwind @theme
-   block. Nothing uses these yet: components stay gray until Ronny says. */
+   in Dark Teal's hue and barely tinted; Neutral 1000 is the ground, darker
+   than every ramp. Named for a Tailwind @theme block. Components don't use
+   these directly: they use the roles in tokens.css. */
 :root {
   /* Sev's six */
   --color-wheat: var(--color-wheat-100); /* Wheat #EFD6AC */
   --color-brick: var(--color-brick-600); /* Brick Red #BE2323 */
   --color-cinnamon: var(--color-cinnamon-500); /* Cinnamon Wood #B96538 */
-  --color-teal: var(--color-teal-800); /* Dark Teal #164244 */
+  --color-teal: var(--color-teal-800); /* Dark Teal #164233 */
   --color-prussian: oklch(0.14 0.062 264.385); /* Prussian Blue #010622 */
   --color-coffee: oklch(0.258 0.046 63.048); /* Dark Coffee #331E09 */
 
@@ -54,29 +55,31 @@
   --color-cinnamon-900: oklch(0.295 0.043 47.221);
   --color-cinnamon-950: oklch(0.22 0.027 47.221);
 
-  /* Dark Teal, hue 199.379 */
-  --color-teal-50: oklch(0.97 0.013 199.379);
-  --color-teal-100: oklch(0.895 0.072 199.379);
-  --color-teal-200: oklch(0.82 0.098 199.379);
-  --color-teal-300: oklch(0.745 0.106 199.379);
-  --color-teal-400: oklch(0.67 0.109 199.379);
-  --color-teal-500: oklch(0.595 0.099 199.379);
-  --color-teal-600: oklch(0.52 0.087 199.379);
-  --color-teal-700: oklch(0.445 0.071 199.379);
-  --color-teal-800: oklch(0.35 0.048 199.379); /* Sev's Dark Teal */
-  --color-teal-900: oklch(0.295 0.035 199.379);
-  --color-teal-950: oklch(0.22 0.022 199.379);
+  /* Dark Teal, hue 167.532. Sev's hex was first sent as #164244 (hue 199, too
+     blue); #164233 is the right one (Ronny, Nov 9). */
+  --color-teal-50: oklch(0.97 0.014 167.532);
+  --color-teal-100: oklch(0.895 0.087 167.532);
+  --color-teal-200: oklch(0.82 0.116 167.532);
+  --color-teal-300: oklch(0.745 0.127 167.532);
+  --color-teal-400: oklch(0.67 0.13 167.532);
+  --color-teal-500: oklch(0.595 0.119 167.532);
+  --color-teal-600: oklch(0.52 0.104 167.532);
+  --color-teal-700: oklch(0.445 0.084 167.532);
+  --color-teal-800: oklch(0.344 0.056 167.532); /* Sev's Dark Teal */
+  --color-teal-900: oklch(0.295 0.042 167.532);
+  --color-teal-950: oklch(0.22 0.026 167.532);
 
-  /* Neutral */
-  --color-neutral-50: oklch(0.97 0.006 264.385);
-  --color-neutral-100: oklch(0.895 0.009 264.385);
-  --color-neutral-200: oklch(0.82 0.011 264.385);
-  --color-neutral-300: oklch(0.745 0.014 264.385);
-  --color-neutral-400: oklch(0.67 0.016 264.385);
-  --color-neutral-500: oklch(0.595 0.019 264.385);
-  --color-neutral-600: oklch(0.52 0.022 264.385);
-  --color-neutral-700: oklch(0.445 0.024 264.385);
-  --color-neutral-800: oklch(0.37 0.027 264.385);
-  --color-neutral-900: oklch(0.295 0.029 264.385);
-  --color-neutral-950: oklch(0.22 0.032 264.385);
+  /* Neutral: grays in Dark Teal's hue, a little greener as they darken. */
+  --color-neutral-50: oklch(0.97 0.004 167.532);
+  --color-neutral-100: oklch(0.895 0.005 167.532);
+  --color-neutral-200: oklch(0.82 0.006 167.532);
+  --color-neutral-300: oklch(0.745 0.007 167.532);
+  --color-neutral-400: oklch(0.67 0.008 167.532);
+  --color-neutral-500: oklch(0.595 0.009 167.532);
+  --color-neutral-600: oklch(0.52 0.01 167.532);
+  --color-neutral-700: oklch(0.445 0.011 167.532);
+  --color-neutral-800: oklch(0.37 0.012 167.532);
+  --color-neutral-900: oklch(0.295 0.013 167.532);
+  --color-neutral-950: oklch(0.22 0.014 167.532);
+  --color-neutral-1000: oklch(0.165 0.014 167.532); /* the ground: darker than every ramp */
 }

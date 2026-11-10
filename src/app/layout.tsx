@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { earlyScript } from "@/dev/motion-inspector/early";
 import "./globals.css";
 import "./palette.css";
+import "./tokens.css";
 
 export const metadata: Metadata = {
   title: "Local Cardboard",

@@ -155,29 +155,48 @@ Filled in as components are designed ("Type, spacing and gray systems", #229).
 ### Spacing and sizing
 ### Color
 
-Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243). The values are in `src/app/palette.css`, in OKLCH. Colour goes into the components from Nov 9, 2026 (Ronny), starting with the search bar; each component takes it as it is designed.
+Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243), and colour goes into the components from that day (Ronny), starting with the search bar. The palette is `src/app/palette.css`, in OKLCH. Components never use it directly: they use the **roles** in `src/app/tokens.css`.
 
-| Sev's colour | Hex | OKLCH | In the ramps |
-| --- | --- | --- | --- |
-| Wheat | `#EFD6AC` | `oklch(0.886 0.062 80.582)` | Wheat 100 |
-| Brick Red | `#BE2323` | `oklch(0.52 0.19 26.999)` | Brick 600 |
-| Cinnamon Wood | `#B96538` | `oklch(0.595 0.123 47.221)` | Cinnamon 500 |
-| Dark Teal | `#164244` | `oklch(0.35 0.048 199.379)` | Teal 800 |
-| Prussian Blue | `#010622` | `oklch(0.14 0.062 264.385)` | a secondary dark, below every ramp |
-| Dark Coffee | `#331E09` | `oklch(0.258 0.046 63.048)` | a secondary dark, no ramp |
+**The look (Ronny, Nov 9):** a native dark mode that doesn't throw colour in your face. A near-black ground, quiet gray surfaces, Dark Teal as the primary colour, and the other colours as accents. Shades of white, gray and black are welcome.
 
-- **Primary and secondary** (Sev's proposal; Ronny, Nov 9, 2026): the primary colours are Wheat, Dark Teal and Cinnamon Wood; Brick Red, Prussian Blue and Dark Coffee are secondary. **Dark Teal is the page ground**, not Prussian Blue, and the browns (Cinnamon, Dark Coffee) are meant to be seen, not saved for accents.
+| Sev's colour | Hex | OKLCH | In the ramps | Standing |
+| --- | --- | --- | --- | --- |
+| Dark Teal | `#164233` | `oklch(0.344 0.056 167.532)` | Teal 800 | primary |
+| Wheat | `#EFD6AC` | `oklch(0.886 0.062 80.582)` | Wheat 100 | primary |
+| Cinnamon Wood | `#B96538` | `oklch(0.595 0.123 47.221)` | Cinnamon 500 | primary |
+| Brick Red | `#BE2323` | `oklch(0.52 0.19 26.999)` | Brick 600 | secondary |
+| Prussian Blue | `#010622` | `oklch(0.14 0.062 264.385)` | no ramp | secondary |
+| Dark Coffee | `#331E09` | `oklch(0.258 0.046 63.048)` | no ramp | secondary |
+
+Dark Teal was first sent as `#164244`, which is bluer; `#164233` is the right one (Ronny, Nov 9).
+
 - **Ramps:** Wheat, Brick, Cinnamon and Teal, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). Sev's colour is a step of its own ramp, unchanged; the other steps are worked out from it and stay inside sRGB.
-- **Neutral:** the grays, in Prussian Blue's hue, bluer as they darken. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
+- **Neutral:** the grays, in Dark Teal's hue and barely tinted. Neutral 1000 (`oklch(0.165 0.014 167.532)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
 - **No ramp for Prussian Blue or Dark Coffee:** stretched, they turn electric blue and orange, which Sev didn't pick.
-- **Contrast** (4.5:1 for text, 3:1 for large text and icons):
-  - On the Dark Teal ground: Wheat 7.85:1, Cinnamon 300 4.73:1. Cinnamon Wood is 2.62:1 there, so it is a fill, never text.
-  - On Prussian Blue: Wheat 14.17:1, Neutral 300 8.80:1, Cinnamon Wood 4.74:1. Brick Red is 3.29:1, so red text is Brick 400 (6.12:1).
-  - On Brick Red: Wheat is 4.31:1, large text only. Small labels use Wheat 50 (5.59:1), or the fill is Brick 700 (Wheat 5.85:1).
-  - On Cinnamon Wood: Wheat is 2.99:1, never text. Labels are Prussian Blue (4.74:1).
-  - On Dark Teal: Wheat 7.85:1. On Dark Coffee: Wheat 11.19:1.
-- **Not in the palette:** a green and a yellow. The Wheat ramp's middle steps are a gold that could carry warnings.
+- **Not in the palette:** a green for "in stock" that isn't the brand's, and a yellow. The Wheat ramp's middle steps are a gold that could carry warnings.
 - A new colour is written as `oklch()`, never hex, and comes from a ramp.
+
+**Roles** (`--color-…` in `tokens.css`). The contrast is against the surface each one sits on; the limits are 4.5:1 for text and 3:1 for large text, icons and focus rings.
+
+| Role | Palette colour | What it's for | Contrast |
+| --- | --- | --- | --- |
+| `bg` | Neutral 1000 | the page | |
+| `surface` | Neutral 950 | bars, buttons, cards | |
+| `surface-raised` | Neutral 900 | panels and sheets; a pressed surface | |
+| `border` | Neutral 800 | the edge of a raised surface | |
+| `border-strong` | Neutral 600 | an edge that must be seen | 3.51:1 on the page |
+| `text` | Wheat 50 | all reading text | 17.61:1 on the page, 15.80:1 on a surface, 12.65:1 raised |
+| `text-muted` | Neutral 300 | placeholders, labels, resting icons | 8.51:1, 7.63:1, 6.11:1 |
+| `primary` | Dark Teal | fills: main buttons, counts, selection | |
+| `primary-pressed` | Teal 700 | a pressed primary fill | |
+| `on-primary` | Wheat 50 | text on a primary fill | 10.32:1 (6.66:1 pressed) |
+| `primary-bright`, `focus` | Teal 400 | the green as a line or as text: focus rings, links, carets | 6.83:1, 6.12:1, 4.90:1 |
+| `accent` | Wheat | a highlight | 13.60:1 on the page |
+| `accent-warm` | Cinnamon 300 | Cinnamon as text or a small mark | 8.21:1 on the page, 5.89:1 raised |
+| `accent-fill` | Cinnamon Wood | Cinnamon as a fill | |
+| `on-accent-fill` | Prussian Blue | text on Cinnamon Wood (Wheat is 2.99:1 there) | 4.74:1 |
+| `danger` | Brick 400 | red as text (Brick Red itself is 3.29:1 on dark) | 5.89:1 on the page, 5.29:1 on a surface |
+| `shadow` | Neutral 1000, see-through | under a raised surface | |
 
 ### Depth
 ### Shape
@@ -191,5 +210,5 @@ Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243). The values ar
 - Nov 9, 2026: the search bar's version is kept, not yet approved (Ronny, "Search bar", #235), after six rounds in the browser. The bar holds only what the player typed, with the round advanced-search button outside it (his mark on the Etsy reference). Filters set in advanced search never go into the bar: one line under it shows the first as "Type: Creature AND Legendary" and "+4 more", and a tap opens a panel over the page, so nothing below moves. The panel is a two-column ledger: field names on the left, values on the right, Scryfall's syntax in plain words, AND / OR / NOT as small capitals, and Clear all. The rounds are listed in `src/app/prototypes/search-bar/Harness.tsx`.
 - Nov 9, 2026: three rules for the search bar's ledger (Ronny). It explains only the filters picked in advanced search; whether syntax typed into the bar is explained too is decided when advanced search is designed. A ledger too long for its panel scrolls inside it; it does not grow into a full-height sheet. A filter that joins two different fields with OR gets a row named "Any of" ("Any of: Power: 4 or more OR Toughness: 5 or more").
 - Nov 9, 2026: the site's font is Bricolage Grotesque at 95% width (Ronny), picked on the search bar from twelve fonts, then from six widths. At 100% it was the widest of the twelve; at 95% "Garruk, Veiled Butcher // Garruk, Curse Breaker" fits one line at 375px.
-- Nov 9, 2026: colour is in (Ronny). Sev's palette goes into the site starting with the search bar. First asked for with Prussian Blue as the ground; the same evening Ronny made Dark Teal the primary colour and the ground, with Wheat as the text and more of the browns (§ Color). Variables only, never a new hex, inside § Color's contrast limits. The grayscale rule ends here.
+- Nov 9, 2026: colour is in (Ronny). Sev's palette goes into the site starting with the search bar, through named roles (`src/app/tokens.css`), never a new hex. The direction changed twice the same evening and settled here: a native dark mode on a near-black ground, Dark Teal (`#164233`, corrected from `#164244`) as the primary colour, the rest as accents, grays and blacks welcome (§ Color). The grayscale rule ends here.
 - Nov 9, 2026: icons are made by Ronny and Claude together (Ronny), no longer by Ronny alone in Quiver. The first is his deck-search icon, which sits in the bar next to "Search cards": a magnifier at rest, as players expect, that turns into three stacked cards when the player taps the bar. The cards shuffle twice and settle, shuffle while a search loads, and "find" a card when it completes: the top card lifts and stays lifted.
