@@ -1,16 +1,8 @@
-// The sample filters the prototype is tried with: what the advanced search
-// (not designed yet) would set, written the way a player reads it.
+import type { Expr, FilterGroup } from "@/components/search-bar/filters";
 
-/** A value ("Legendary"), a negation, or values joined by and / or; these nest. (CSS shows the joining words as capitals.) */
-export type Expr = string | { not: Expr } | { joiner: "and" | "or"; items: Expr[] };
-
-/** One row of the ledger: a field and what it's filtered to. "Type: Creature AND Legendary". */
-export interface FilterGroup {
-  field: string;
-  expr: Expr;
-  /** Scryfall's words for it, which is what the search would run. */
-  syntax: string;
-}
+// What the search bar's frames are filled with: stand-ins for the filters
+// advanced search (not designed yet) would set, and the typed text from
+// DESIGN.md § Known hard content.
 
 const and = (...items: Expr[]): Expr => ({ joiner: "and", items });
 const or = (...items: Expr[]): Expr => ({ joiner: "or", items });
@@ -38,8 +30,8 @@ export const FILTER_SETS: { key: string; label: string; filters: FilterGroup[] }
     ],
   },
   {
-    // The stress test: nested AND / OR / NOT, an OR across two different fields,
-    // long values, and fifteen rows.
+    // The stress test: nested AND / OR / NOT, an OR across two different fields
+    // ("Any of"), long values, and fifteen rows.
     key: "stress",
     label: "Long and complex",
     filters: [
@@ -87,7 +79,16 @@ export const FILTER_SETS: { key: string; label: string; filters: FilterGroup[] }
   },
 ];
 
-/** The stress set as a player would type it, for the bar. */
-export const STRESS_SYNTAX = FILTER_SETS.find((s) => s.key === "stress")!
-  .filters.map((f) => f.syntax)
+/** A sample set's filters by key. */
+export const filterSet = (key: string): FilterGroup[] =>
+  FILTER_SETS.find((s) => s.key === key)?.filters ?? [];
+
+/** The stress set as a player would type it. */
+export const STRESS_SYNTAX = filterSet("stress")
+  .map((f) => f.syntax)
   .join(" ");
+
+export const TWO_FACED_NAME = "Garruk, Veiled Butcher // Garruk, Curse Breaker";
+
+export const LONGEST_NAME =
+  "Our Market Research Shows That Players Like Really Long Card Names So We Made this Card to Have the Absolute Longest Card Name Ever Elemental";

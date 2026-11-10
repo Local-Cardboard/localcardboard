@@ -20,7 +20,7 @@ One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. 
    - its motion, which follows Emil's craft rules, reviewed with the motion inspector (below);
    - the failure-checklist lines that apply, 44px tap targets and AA contrast included;
    - Ronny says "approved".
-4. **The preview page.** `/preview` shows each approved component in 375px frames, one per state; add an entry to `src/app/preview/approved.tsx`. Production builds answer 404 there; give the picker page the same `notFound()` guard. The picker page is deleted once its component is approved.
+4. **The preview page.** `/preview` shows each kept component in 375px frames, one per state, with its status ("kept, not approved yet" or "approved") in its heading. Once Ronny keeps a version, move the component to `src/components/<component>/` and add an entry to `src/app/preview/approved.tsx`; its sample content goes beside it in `src/app/preview/`. A frame is live, and `height` makes room for anything that floats. Both design pages load their content with `require()` inside a development check, as `/motion-test` does, so production builds answer 404 and never fetch the site font (`src/components/site-font.ts`). The picker page is deleted once its component is approved.
 5. **Copy it into Paper.** Paper only loads images from public addresses, so a screenshot can't go in. Instead, write the approved component's rendered HTML into its row as `<Component> / Approved` (one 375px artboard per state, static), so `10 Components` shows every component at a glance.
 6. **Write it down.** Add its entry to `DESIGN.md` § Components (job, parts, states, sizes and type, icons, where it is in code and Paper), and its values to the notes card.
 

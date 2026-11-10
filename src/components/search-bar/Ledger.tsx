@@ -1,14 +1,12 @@
-import type { Expr, FilterGroup } from "../filters";
-import styles from "./panel.module.css";
+import type { Expr, FilterGroup } from "./filters";
+import styles from "./search-bar.module.css";
 
-const NBSP = "\u00a0";
-
-// The ledger (Ronny's pick, round 5): field names down the left, values on the
-// right, and AND / OR / NOT as small capital keywords.
+const NBSP = " ";
 
 /**
- * A filter's values with their keywords. A group inside another gets
- * parentheses. A keyword never ends a line: it's tied to the value after it.
+ * A filter's values with their keywords (and / or / not, shown as small
+ * capitals). A group inside another gets parentheses. A keyword never ends a
+ * line: it's tied to the value after it.
  */
 export function ExprText({ expr, nested }: { expr: Expr; nested?: boolean }) {
   if (typeof expr === "string") return expr;
@@ -41,7 +39,7 @@ export function ExprText({ expr, nested }: { expr: Expr; nested?: boolean }) {
   );
 }
 
-/** The panel's body: every filter, one row each. */
+/** Every filter, one row each: field names down the left, values on the right. */
 export function Ledger({ filters }: { filters: FilterGroup[] }) {
   return (
     <dl className={styles.ledger}>

@@ -1,0 +1,42 @@
+"use client";
+
+import { useState } from "react";
+import type { FilterGroup } from "@/components/search-bar/filters";
+import { SearchBar } from "@/components/search-bar/SearchBar";
+import styles from "./preview.module.css";
+
+/**
+ * The search bar inside a frame, with the phone's 16px margins, starting in
+ * one state. It is live: type in it, clear it, open the ledger. The round
+ * button turns the frame's sample filters off and on, since advanced search
+ * isn't designed yet.
+ */
+export function SearchBarFrame({
+  text = "",
+  filters = [],
+  ledgerOpen,
+  show,
+}: {
+  text?: string;
+  filters?: FilterGroup[];
+  /** Pins the ledger open, so the frame keeps showing it whatever is pressed. */
+  ledgerOpen?: boolean;
+  show?: "focused" | "pressed";
+}) {
+  const [value, setValue] = useState(text);
+  const [on, setOn] = useState(true);
+
+  return (
+    <div className={styles.inset}>
+      <SearchBar
+        value={value}
+        onChange={setValue}
+        filters={on ? filters : []}
+        onClearFilters={() => setOn(false)}
+        onAdvancedSearch={() => setOn(!on)}
+        ledgerOpen={ledgerOpen}
+        show={show}
+      />
+    </div>
+  );
+}

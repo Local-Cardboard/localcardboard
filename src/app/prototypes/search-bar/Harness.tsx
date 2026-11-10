@@ -1,14 +1,21 @@
 "use client";
 
-import { Bricolage_Grotesque } from "next/font/google";
 import { useState } from "react";
-import { FILTER_SETS, STRESS_SYNTAX } from "./filters";
-import { FirstRow } from "./variants/FirstRow";
+import {
+  FILTER_SETS,
+  LONGEST_NAME,
+  STRESS_SYNTAX,
+  TWO_FACED_NAME,
+  filterSet,
+} from "@/app/preview/search-bar-samples";
+import { SearchBar } from "@/components/search-bar/SearchBar";
+import { siteFont } from "@/components/site-font";
 import styles from "./harness.module.css";
 
 // The search bar Ronny kept (docs/agents/design.md § Designing a component,
 // step 2), on a page for trying it with hard content. The picker is gone:
-// nothing is left to flip. Next it goes to /preview, one frame per state.
+// nothing is left to flip. The component itself is in src/components/search-bar,
+// and /preview shows it one frame per state.
 //
 // How it got here (Nov 9), each round a riff on Ronny's pick from the one before:
 // 1. Gives way, Wraps, Chips → Chips: the bar holds only what was typed; the
@@ -31,21 +38,13 @@ import styles from "./harness.module.css";
 // steps between 100% and 87.5%: 95%. At 100% it was the widest of the twelve;
 // at 95% the two-faced Garruk name fits one line at 375px. 85% was "too squeezed".
 
-// The width axis carries the 95%; the optical-size axis gives small text the
-// shapes drawn for small text.
-const bricolage = Bricolage_Grotesque({ subsets: ["latin"], axes: ["opsz", "wdth"] });
-const siteFont = { fontFamily: bricolage.style.fontFamily, fontStretch: "95%" };
-
 // DESIGN.md § Known hard content, the lines that fit a search bar.
 const SAMPLES = [
   { label: "Empty", text: "" },
   { label: "Sol Ring", text: "Sol Ring" },
   { label: "Long typed syntax", text: STRESS_SYNTAX },
-  { label: "Two-faced name", text: "Garruk, Veiled Butcher // Garruk, Curse Breaker" },
-  {
-    label: "Longest name",
-    text: "Our Market Research Shows That Players Like Really Long Card Names So We Made this Card to Have the Absolute Longest Card Name Ever Elemental",
-  },
+  { label: "Two-faced name", text: TWO_FACED_NAME },
+  { label: "Longest name", text: LONGEST_NAME },
 ];
 
 // Real card names with accents, digits and look-alike letters (I, l, 1), the
@@ -59,8 +58,8 @@ const SPECIMEN_NAMES = [
   "Ill-Gotten Gains",
   "Llanowar Elves",
   "Borrowing 100,000 Arrows",
-  "Garruk, Veiled Butcher // Garruk, Curse Breaker",
-  SAMPLES.at(-1)!.text,
+  TWO_FACED_NAME,
+  LONGEST_NAME,
 ];
 const SPECIMEN_PRICES = ["$0.25", "$1.11", "$14.99", "$1,111.00", "$24,999.99"];
 
@@ -70,7 +69,7 @@ export function Harness() {
   const [setKey, setSetKey] = useState("and-or");
   const [on, setOn] = useState(true);
 
-  const filters = on ? (FILTER_SETS.find((s) => s.key === setKey)?.filters ?? []) : [];
+  const filters = on ? filterSet(setKey) : [];
 
   return (
     <div className={styles.page}>
@@ -80,12 +79,12 @@ export function Harness() {
           Top bar
         </div>
         <div className={styles.searchArea}>
-          <FirstRow
+          <SearchBar
             value={text}
             onChange={setText}
             filters={filters}
             onClearFilters={() => setOn(false)}
-            onFilterButton={() => setOn(!on)}
+            onAdvancedSearch={() => setOn(!on)}
           />
         </div>
         <div className={styles.box} style={{ height: 480, margin: "0 16px" }}>
