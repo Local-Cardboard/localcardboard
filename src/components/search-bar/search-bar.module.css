@@ -5,9 +5,9 @@
 /* Which colour role each part uses (DESIGN.md § Color; roles in tokens.css).
    Every colour below goes through one of these names. */
 .search {
-  /* The bar is this screen's one bold green: the primary fill. */
-  --sb-bar: var(--color-primary);
-  --sb-bar-text: var(--color-on-primary);
+  /* The bar is a quiet gray surface, never a colour fill (Ronny, Nov 9). */
+  --sb-bar: var(--color-surface);
+  --sb-bar-text: var(--color-text);
   --sb-placeholder: var(--color-text-muted);
   --sb-icon: var(--color-text-muted); /* the magnifier, the deck's top card, the clear button */
   --sb-found: var(--color-accent); /* the found card: Wheat */
