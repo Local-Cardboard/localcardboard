@@ -2190,8 +2190,9 @@ section("page-load", async () => {
   await engine((t) => window.__motionInspector.seek(t), plState.duration);
   const barEnd = await bootBar();
   check(
-    "page-load take starts at first paint: the pre-JS boot bar is mid-fill at 0ms and gone at the end",
-    bar0 !== null && bar0 > 0 && bar0 < 0.9 && barEnd === null,
+    // 0 is its first painted frame; a take that started late, at boot, shows it full.
+    "page-load take starts at first paint: the pre-JS boot bar is still filling at 0ms and gone at the end",
+    bar0 !== null && bar0 >= 0 && bar0 < 0.9 && barEnd === null,
     `scaleX at 0ms ${bar0?.toFixed(2)}, at end ${barEnd}`,
   );
   await engine(() => window.__motionInspector.seek(150));

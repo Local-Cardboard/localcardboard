@@ -153,6 +153,8 @@ let takeIds = 0;
 const MAX_OPS = 60_000;
 const MAX_DURATION = 120_000;
 const DRIFT_MS = 2;
+/** One frame at 60Hz. */
+const FRAME_MS = 1000 / 60;
 
 function kindOf(anim: Animation): AnimKind {
   if (typeof CSSTransition !== "undefined" && anim instanceof CSSTransition)
@@ -219,6 +221,8 @@ function isToolNode(node: Node): boolean {
 export class Recorder {
   private take: Take;
   private records = new Map<Animation, AnimRecord>();
+  /** Page-load take: on the page before the engine booted (seen early, or found at boot). */
+  private onPageAtBoot = new WeakSet<AnimRecord>();
   private seq = 0;
   private observer: MutationObserver;
   private frameHandle: number | null = null;
@@ -362,6 +366,7 @@ export class Recorder {
     this.records.set(anim, rec);
     this.take.anims.push(rec);
     if (seed) {
+      this.onPageAtBoot.add(rec);
       // Seen by the early script, or back-dated at boot: its clock was at ct then; if it has finished since, say when.
       const rate = this.host.baseRate(anim) || 1;
       rec.segments.push({ t: seed.t, ct: seed.ct, rate });
@@ -546,8 +551,15 @@ export class Recorder {
       if (this.frameHandle !== null) this.host.cancelFrame(this.frameHandle);
       this.take.duration = Math.max(t, this.take.frames[this.take.frames.length - 1] ?? 0);
       const fp = this.firstPaint?.();
-      if (fp !== null && fp !== undefined)
+      if (fp !== null && fp !== undefined) {
         this.rebase(realToRecording(this.take.framesReal, this.take.frames, fp));
+        // An animation on the page from the start whose clock began within a frame
+        // after first paint was in that paint (as its first keyframe, or its backwards
+        // fill); its clock just starts on the next tick. Without this, 0ms shows it
+        // not yet born: the boot bar full instead of empty.
+        for (const rec of this.take.anims)
+          if (this.onPageAtBoot.has(rec) && rec.bornAt > 0 && rec.bornAt < FRAME_MS) rec.bornAt = 0;
+      }
       this.take.triggers = this.host.triggerSlice(
         this.take.startedAt,
         this.take.startedAt + this.take.duration,
