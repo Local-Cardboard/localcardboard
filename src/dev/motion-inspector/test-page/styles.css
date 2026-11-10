@@ -389,8 +389,10 @@ button {
 }
 
 .pick-tray {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px; /* two dots, each within a near miss of the other */
   width: 48px;
   height: 48px;
   border: 1px solid #e4e4e0;

@@ -8,6 +8,10 @@
 //    transparent, itself or through an ancestor.
 // 2. Inside it, the smallest visible element whose box contains the point: a
 //    shape in an icon paints only its stroke, so the browser's hit is the icon.
+// 3. A near miss: if that pick is not itself small, a small or thin element
+//    within FORGIVENESS of the point wins, when it is what the rule above picks
+//    at its own nearest point. So a near miss never reaches anything invisible,
+//    covered or part of the interface, and a big neighbour never gains by it.
 //
 // The browser can't hit-test an element with clicks off, and forcing clicks on
 // with a stylesheet doesn't reach `inert`. So whether such an element paints over
@@ -19,12 +23,35 @@ import { isToolUI, parentCrossingShadow } from "./dom";
 
 const SHIELD_CLASS = "shield"; // panel/Panel.tsx: covers a frozen or scrubbed page
 
+/** How far a near miss may be from a small or thin element, in px. Starting values: Ronny tunes them. */
+export const FORGIVENESS = { mouse: 4, touch: 12 } as const;
+/** Small or thin: under this many px on a side. */
+export const SMALL_SIDE = 16;
+
+export type Pointer = keyof typeof FORGIVENESS;
+
+/** Which forgiveness an event's pointer gets: a finger's, or a mouse's. */
+export function pointerOf(e: Event): Pointer {
+  return (e as PointerEvent).pointerType === "touch" ? "touch" : "mouse";
+}
+
 function isVisible(el: Element): boolean {
   return el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
 }
 
 function boxContains(r: DOMRect, x: number, y: number): boolean {
   return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+/** Something to pick by its box. A shape in an icon may be flat (a level line is 0px tall); an empty element is nothing. */
+function hasBox(el: Element, r: DOMRect): boolean {
+  return el instanceof SVGGraphicsElement
+    ? r.width > 0 || r.height > 0
+    : r.width > 0 && r.height > 0;
+}
+
+function isSmall(r: DOMRect): boolean {
+  return Math.min(r.width, r.height) < SMALL_SIDE;
 }
 
 /** The pointer is on the inspector's bar or Agentation's interface, not on the page. */
@@ -103,8 +130,8 @@ function paintsAbove(a: Element, b: Element): boolean {
   return !!(b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING);
 }
 
-/** The element the pointer picks at a viewport point; null on the tool's own interface. */
-export function pickAt(x: number, y: number): Element | null {
+/** Steps 1 and 2: the pick with no forgiveness. */
+function pickExact(x: number, y: number): Element | null {
   const hit = hitAt(x, y);
   if (!hit) return null;
 
@@ -117,7 +144,7 @@ export function pickAt(x: number, y: number): Element | null {
   for (const el of Array.from(root.querySelectorAll("*"))) {
     if (el === hit) continue;
     const r = el.getBoundingClientRect();
-    if (!boxContains(r, x, y)) continue;
+    if (!hasBox(el, r) || !boxContains(r, x, y)) continue;
     const within = hit.contains(el);
     const off = clicksOff(el);
     if (!within && !off) continue; // the browser's hit already answered for it
@@ -128,4 +155,27 @@ export function pickAt(x: number, y: number): Element | null {
     } else if (within && area <= insideArea) [inside, insideArea] = [el, area];
   }
   return above ?? inside ?? hit;
+}
+
+/** The element the pointer picks at a viewport point; null on the tool's own interface. */
+export function pickAt(x: number, y: number, pointer: Pointer = "mouse"): Element | null {
+  const exact = pickExact(x, y);
+  if (!exact || isSmall(exact.getBoundingClientRect())) return exact;
+
+  const reach = FORGIVENESS[pointer];
+  const near: { el: Element; x: number; y: number; distance: number; area: number }[] = [];
+  const root = exact.getRootNode() as Document | ShadowRoot;
+  for (const el of Array.from(root.querySelectorAll("*"))) {
+    const r = el.getBoundingClientRect();
+    if (!hasBox(el, r) || !isSmall(r)) continue;
+    // The point of its box nearest the pointer.
+    const nx = Math.min(Math.max(x, r.left), r.right);
+    const ny = Math.min(Math.max(y, r.top), r.bottom);
+    const distance = Math.hypot(x - nx, y - ny);
+    // At 0 its box holds the point, and the rule above has already had its say.
+    if (distance > 0 && distance <= reach)
+      near.push({ el, x: nx, y: ny, distance, area: r.width * r.height });
+  }
+  near.sort((a, b) => a.distance - b.distance || a.area - b.area);
+  return near.find((n) => pickExact(n.x, n.y) === n.el)?.el ?? exact;
 }

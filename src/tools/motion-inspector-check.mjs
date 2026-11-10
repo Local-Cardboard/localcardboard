@@ -1147,6 +1147,57 @@ try {
   );
   await page.keyboard.press("Escape");
   await wait(300);
+
+  // A near miss picks a thin or tiny shape (4px with a mouse), and only those.
+  const stroke = await pickBox("stroke");
+  const besideStroke = await outlinedAt(stroke.x + 6, stroke.y - 2);
+  check(
+    "aiming 2px beside the thin stroke outlines the stroke, not the icon",
+    besideStroke === "stroke",
+    `${besideStroke}`,
+  );
+  const dot = await pickBox("dot");
+  const besideDot = await outlinedAt(dot.x - 3, dot.y + dot.h / 2);
+  check("aiming 3px beside the tiny shape outlines it", besideDot === "dot", `${besideDot}`);
+  const tray = await pickBox("tray");
+  const besideTray = await outlinedAt(tray.x - 2, tray.y + tray.h / 2);
+  check(
+    "aiming 2px outside a large element (over 16px on both sides) does not pick it",
+    besideTray === "other",
+    `${besideTray}`,
+  );
+  const insideDot = await outlinedAt(dot.x + dot.w - 1, dot.y + dot.h / 2); // 3px from the second dot
+  check(
+    "a point inside one small element and within forgiveness of another picks the one it is inside",
+    insideDot === "dot",
+    `${insideDot}`,
+  );
+  // Tiny things a near miss must not reach: a transparent one, a covered one, and
+  // one that belongs to Agentation's interface (its markers carry this attribute).
+  await engine(() => {
+    const tiny = "position: absolute; top: 20px; width: 6px; height: 6px; background: #e8590c;";
+    const wrap = document.createElement("div");
+    wrap.id = "near-miss-fixture";
+    wrap.dataset.pick = "fixture";
+    wrap.style.cssText =
+      "position: fixed; left: 20px; top: 200px; width: 240px; height: 46px; background: #eee;";
+    wrap.innerHTML = `
+      <i data-pick="tiny-unseen" style="${tiny} left: 20px; opacity: 0"></i>
+      <i data-pick="tiny-covered" style="${tiny} left: 90px"></i>
+      <b data-pick="tiny-cover" style="position: absolute; left: 80px; top: 10px; width: 26px; height: 26px; background: #333"></b>
+      <i data-pick="tiny-tool" data-annotation-marker style="${tiny} left: 160px"></i>`;
+    document.body.appendChild(wrap);
+  });
+  const nearUnseen = await outlinedAt(20 + 20 - 3, 200 + 23);
+  const nearCovered = await outlinedAt(20 + 80 - 3, 200 + 23); // 3px outside its cover too
+  const nearTool = await outlinedAt(20 + 160 - 3, 200 + 23);
+  check(
+    "a near miss never reaches something invisible, covered, or part of Agentation's interface",
+    nearUnseen === "fixture" && nearCovered === "fixture" && nearTool === "fixture",
+    JSON.stringify({ nearUnseen, nearCovered, nearTool }),
+  );
+  await engine(() => document.getElementById("near-miss-fixture").remove());
+
   // The capture at an annotating click is of the element the picker gives.
   await page.mouse.click(...middleOf(await pickBox("fading")));
   await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
@@ -1916,6 +1967,29 @@ try {
   );
   await mp.touchscreen.tap(acct.x + acct.width / 2, acct.y + acct.height / 2); // close it again
   await mp.waitForTimeout(300);
+  // A finger gets 12px of forgiveness around a tiny shape.
+  await mp.locator("[data-pick='dot']").scrollIntoViewIfNeeded();
+  const tapped = await mp.evaluate(() => {
+    const r = document.querySelector("[data-pick='dot']").getBoundingClientRect();
+    return { x: r.left - 10, y: r.top + r.height / 2 };
+  });
+  await mp.touchscreen.tap(tapped.x, tapped.y);
+  await mp.waitForTimeout(300);
+  const tapOutline = await mp.evaluate(() => {
+    const box = document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector(".inspect-box");
+    if (!box) return null;
+    const o = box.getBoundingClientRect();
+    const same = (el) => {
+      const r = el.getBoundingClientRect();
+      return ["left", "top", "width", "height"].every((k) => Math.abs(r[k] - o[k]) < 0.5);
+    };
+    return [...document.querySelectorAll("[data-pick]")].find(same)?.dataset.pick ?? "other";
+  });
+  check("touch: a tap 10px from the tiny shape picks it", tapOutline === "dot", `${tapOutline}`);
+  await mp.evaluate(() => window.scrollTo(0, 0));
+  await mp.waitForTimeout(200);
   // A scroll starts on a new element but never clicks: it must not eat the next tap on the bar.
   const sy = 400;
   await cdp.send("Input.dispatchTouchEvent", {

@@ -145,7 +145,7 @@ export function MotionTestPage() {
         <section className="section">
           <h2>9. Picking</h2>
           <p>
-            No motion: things that are hard to point at. A thin-stroke icon, a tiny dot, a notice
+            No motion: things that are hard to point at. A thin-stroke icon, two tiny dots, a notice
             caught mid-fade with clicks switched off, a covered element, and three that can&apos;t
             be seen.
           </p>

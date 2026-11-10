@@ -21,7 +21,7 @@
 
 import { isToolUI, isTypingTarget } from "./dom";
 import type { Engine } from "./engine";
-import { pickAt } from "./picker";
+import { pickAt, pointerOf } from "./picker";
 
 export interface ShortcutActions {
   copy(): void;
@@ -105,7 +105,7 @@ export function installShortcuts(engine: Engine, actions: ShortcutActions): () =
     if (t instanceof Element && isToolUI(t)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === "click") engine.toggleScope(pickAt(e.clientX, e.clientY));
+    if (e.type === "click") engine.toggleScope(pickAt(e.clientX, e.clientY, pointerOf(e)));
   };
   const pointerTypes = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const;
 

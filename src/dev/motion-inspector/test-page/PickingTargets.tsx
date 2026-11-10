@@ -21,6 +21,7 @@ export function PickingTargets() {
 
       <div className="pick-tray" data-pick="tray">
         <span className="pick-dot" data-pick="dot" />
+        <span className="pick-dot" data-pick="dot-2" />
       </div>
 
       {/* Caught mid-fade with clicks switched off, over the text it is leaving. */}

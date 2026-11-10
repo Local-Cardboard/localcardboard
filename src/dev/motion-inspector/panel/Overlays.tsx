@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Engine, EngineSnapshot, InspectInfo } from "../engine";
 import { isToolUI } from "../dom";
-import { pickAt } from "../picker";
+import { pickAt, pointerOf } from "../picker";
 import { realTime } from "../realtime";
 import type { Rect } from "../types";
 
@@ -83,7 +83,7 @@ export function Overlays({
       swallowClick = false; // a scroll or long-press never clicks; don't let it eat the next tap
       if (e.pointerType === "mouse" || !inspecting) return;
       if (e.composedPath().some((t) => t instanceof Element && isToolUI(t))) return;
-      const el = pickAt(e.clientX, e.clientY);
+      const el = pickAt(e.clientX, e.clientY, pointerOf(e));
       swallowClick = el !== locked && !annotatingRef.current;
       locked = el;
       point.current = null;
