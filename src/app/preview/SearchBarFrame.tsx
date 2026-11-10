@@ -24,10 +24,11 @@ export function SearchBarFrame({
   filters?: FilterGroup[];
   /** Pins the ledger open, so the frame keeps showing it whatever is pressed. */
   ledgerOpen?: boolean;
-  show?: "focused" | "pressed";
+  show?: "focused" | "pressed" | "cleared";
 }) {
   const [value, setValue] = useState(text);
-  const [on, setOn] = useState(true);
+  // The "cleared" frame starts with its filters already off.
+  const [on, setOn] = useState(show !== "cleared");
 
   return (
     <div className={styles.inset}>
@@ -36,6 +37,7 @@ export function SearchBarFrame({
         onChange={setValue}
         filters={on ? filters : []}
         onClearFilters={() => setOn(false)}
+        onUndoClear={() => setOn(true)}
         onAdvancedSearch={() => setOn(!on)}
         // Typing something new puts the bar back to idle, as the site would.
         status={value === text ? status : "idle"}

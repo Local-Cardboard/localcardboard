@@ -18,6 +18,10 @@ import styles from "./search-bar.module.css";
 // - A tap on the line opens the ledger in a panel over the page, so nothing
 //   below moves: every filter in plain words, and "Clear filters". A press outside
 //   or Escape closes it.
+// - "Clear filters" can be undone: the line's place says "Filters cleared" with
+//   an Undo button for eight seconds.
+// - What leaves fades out (the ledger, the line, the count, the notice), faster
+//   than it came in. Each stays in the page until its fade is over.
 //
 // It uses state and effects, so it renders inside a client component; it takes
 // its font from the page around it.
@@ -29,6 +33,8 @@ export interface SearchBarProps {
   /** The filters set in advanced search, in the order the ledger lists them. */
   filters: FilterGroup[];
   onClearFilters: () => void;
+  /** The player took "Clear filters" back: put these filters on again. */
+  onUndoClear: (filters: FilterGroup[]) => void;
   /** The round button outside the bar. */
   onAdvancedSearch: () => void;
   /** The player pressed the keyboard's search key. */
@@ -38,7 +44,28 @@ export interface SearchBarProps {
   /** Set to hold the ledger open or shut from outside; leave out and the line toggles it. */
   ledgerOpen?: boolean;
   /** Design frames only: draw this state without the interaction. */
-  show?: "focused" | "pressed";
+  show?: "focused" | "pressed" | "cleared";
+}
+
+/** How long "Filters cleared · Undo" stays. */
+const UNDO_MS = 8000;
+/** How long a fade-out takes; the stylesheet's `--sb-leave` is the same number. */
+const LEAVE_MS = 120;
+
+/**
+ * Keeps something in the page while it fades out. `mounted` says whether to
+ * render it, `leaving` that it is on its way out (its `data-leaving`). Shown
+ * again mid-fade, it turns round from where it is.
+ */
+function usePresence(shown: boolean): { mounted: boolean; leaving: boolean } {
+  const [mounted, setMounted] = useState(shown);
+  if (shown && !mounted) setMounted(true);
+  useEffect(() => {
+    if (shown || !mounted) return;
+    const timer = setTimeout(() => setMounted(false), LEAVE_MS);
+    return () => clearTimeout(timer);
+  }, [shown, mounted]);
+  return { mounted: mounted || shown, leaving: mounted && !shown };
 }
 
 /** What the text field carries (DESIGN.md § Failure checklist, Input). */
@@ -71,6 +98,7 @@ export function SearchBar({
   onChange,
   filters,
   onClearFilters,
+  onUndoClear,
   onAdvancedSearch,
   onSearch,
   status = "idle",
@@ -83,9 +111,41 @@ export function SearchBar({
   const open = (ledgerOpen ?? toggled) && filters.length > 0;
   const close = useCallback(() => setToggled(false), []);
 
+  // The last filters that were on: what the line, the ledger and the count
+  // show while they fade out.
+  const [kept, setKept] = useState(filters);
+  if (filters.length > 0 && filters !== kept) setKept(filters);
+  const shown = filters.length > 0 ? filters : kept;
+
+  // The filters "Clear filters" took off, while Undo can still bring them back.
+  const [cleared, setCleared] = useState<FilterGroup[] | null>(null);
+  if (cleared && filters.length > 0) setCleared(null);
+  const noticeUp = filters.length === 0 && (cleared !== null || show === "cleared");
+  useEffect(() => {
+    if (!cleared) return;
+    const timer = setTimeout(() => setCleared(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [cleared]);
+
+  const lineHere = usePresence(filters.length > 0);
+  const panelHere = usePresence(open);
+  const noticeHere = usePresence(noticeUp);
+
   const input = useRef<HTMLInputElement>(null);
   const under = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLButtonElement>(null);
+  const undo = useRef<HTMLButtonElement>(null);
+
+  // Focus follows the swap: to Undo when "Clear filters" goes, and back to the
+  // line when Undo goes. Only when the button that went had it.
+  const focusNext = useRef<"undo" | "line" | null>(null);
+  useEffect(() => {
+    if (focusNext.current === "undo" && noticeUp) undo.current?.focus({ preventScroll: true });
+    else if (focusNext.current === "line" && filters.length > 0)
+      line.current?.focus({ preventScroll: true });
+    else return;
+    focusNext.current = null;
+  }, [noticeUp, filters.length]);
 
   // While the ledger is open, a press outside it or Escape closes it; Escape
   // also hands focus back to the line.
@@ -120,8 +180,8 @@ export function SearchBar({
     icon = value === "" ? "rest" : "deck";
   }
 
-  const [first] = filters;
-  const more = filters.length - 1;
+  const [first] = shown;
+  const more = shown.length - 1;
   const typed = value !== "";
 
   return (
@@ -179,39 +239,86 @@ export function SearchBar({
           onClick={onAdvancedSearch}
         >
           <IconSlot name="advanced search" size={20} />
-          {filters.length > 0 && (
-            <span className={styles.badge} aria-hidden="true">
-              {filters.length}
+          {lineHere.mounted && (
+            <span
+              className={styles.badge}
+              data-leaving={lineHere.leaving || undefined}
+              aria-hidden="true"
+            >
+              {shown.length}
             </span>
           )}
         </button>
       </div>
 
-      {first && (
+      {/* Said aloud once; the words on screen are for the eyes. */}
+      <span className={styles.srOnly} role="status">
+        {noticeUp ? "Filters cleared" : ""}
+      </span>
+
+      {(lineHere.mounted || noticeHere.mounted) && (
         <div ref={under} className={styles.under}>
-          <button
-            ref={line}
-            type="button"
-            className={styles.line}
-            aria-expanded={open}
-            onClick={() => setToggled(!open)}
-          >
-            <span className={styles.lineWords}>
-              <span className={styles.quiet}>{first.field}: </span>
-              <ExprText expr={first.expr} />
-            </span>
-            {more > 0 && <span className={styles.more}>+{more} more</span>}
-            <span className={styles.chevron}>
-              <IconSlot name="open" size={16} />
-            </span>
-          </button>
-          {open && (
-            <div className={styles.panel}>
+          {lineHere.mounted && first && (
+            <button
+              ref={line}
+              type="button"
+              className={styles.line}
+              data-leaving={lineHere.leaving || undefined}
+              inert={lineHere.leaving}
+              aria-expanded={open}
+              onClick={() => setToggled(!open)}
+            >
+              <span className={styles.lineWords}>
+                <span className={styles.quiet}>{first.field}: </span>
+                <ExprText expr={first.expr} />
+              </span>
+              {more > 0 && <span className={styles.more}>+{more} more</span>}
+              <span className={styles.chevron}>
+                <IconSlot name="open" size={16} />
+              </span>
+            </button>
+          )}
+          {noticeHere.mounted && (
+            <div
+              className={styles.notice}
+              data-leaving={noticeHere.leaving || undefined}
+              inert={noticeHere.leaving}
+            >
+              <span aria-hidden="true">Filters cleared</span>
+              <button
+                ref={undo}
+                type="button"
+                className={styles.textButton}
+                onClick={() => {
+                  focusNext.current = "line";
+                  setCleared(null);
+                  onUndoClear(cleared ?? []);
+                }}
+              >
+                Undo
+              </button>
+            </div>
+          )}
+          {panelHere.mounted && (
+            <div
+              className={styles.panel}
+              data-leaving={panelHere.leaving || undefined}
+              inert={panelHere.leaving}
+            >
               <div className={styles.body}>
-                <Ledger filters={filters} />
+                <Ledger filters={shown} />
               </div>
               <div className={styles.foot}>
-                <button type="button" className={styles.textButton} onClick={onClearFilters}>
+                <button
+                  type="button"
+                  className={styles.textButton}
+                  onClick={() => {
+                    focusNext.current = "undo";
+                    setCleared(filters);
+                    setToggled(false);
+                    onClearFilters();
+                  }}
+                >
                   Clear filters
                 </button>
               </div>

@@ -94,6 +94,7 @@ export function Harness() {
             status={status}
             filters={filters}
             onClearFilters={() => setOn(false)}
+            onUndoClear={() => setOn(true)}
             onAdvancedSearch={() => setOn(!on)}
           />
         </div>
