@@ -29,6 +29,7 @@ import {
 import { TriggerLog } from "./triggers";
 import { Replay } from "./replay";
 import { PAGE_LOAD_KEY } from "./early";
+import { pickAt } from "./picker";
 import {
   describeScript,
   droppedClusters,
@@ -1085,7 +1086,7 @@ export class Engine {
               a.boundingBox.height / 2,
           }
         : null;
-      const element = point ? pageElementAt(point.x, point.y) : null;
+      const element = point ? pickAt(point.x, point.y) : null;
       result = await this.captureFrame({ element, point });
     }
     this.captures.set({
@@ -1153,38 +1154,6 @@ export class Engine {
     this.setState({ copyCount: this.state.copyCount + 1, lastCopyTokens: tokens, lastCopyOk: ok });
     return ok;
   }
-}
-
-/**
- * Element to inspect at a point: the hit-tested element, unless an animating
- * element inside it covers the point (closing menus have pointer-events: none,
- * so hit-testing skips them). Includes replay ghosts' targets.
- */
-export function inspectTargetAt(x: number, y: number): Element | null {
-  const hit = pageElementAt(x, y);
-  let best: Element | null = null;
-  let bestArea = Infinity;
-  for (const anim of document.getAnimations()) {
-    const t = animationTarget(anim);
-    if (!t || !t.isConnected || isToolUI(t) || t === hit) continue;
-    if (hit && !hit.contains(t)) continue;
-    const r = t.getBoundingClientRect();
-    if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
-    const area = r.width * r.height;
-    if (area > 0 && area < bestArea) {
-      best = t;
-      bestArea = area;
-    }
-  }
-  return best ?? hit;
-}
-
-/** Topmost page element at a viewport point, skipping Agentation and our panel. */
-export function pageElementAt(x: number, y: number): Element | null {
-  for (const el of document.elementsFromPoint(x, y)) {
-    if (!isToolUI(el)) return el;
-  }
-  return null;
 }
 
 function copyWithExecCommand(text: string): boolean {

@@ -374,3 +374,74 @@ button {
     transform: translateY(8px);
   }
 }
+
+/* 9. Picking */
+.pick {
+  display: flex;
+  flex-wrap: wrap; /* a phone-width page must not scroll sideways */
+  align-items: center;
+  gap: 24px;
+}
+
+.pick-icon {
+  flex: none;
+  color: #1a1a1a;
+}
+
+.pick-tray {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid #e4e4e0;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.pick-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e8590c;
+}
+
+.pick-slot {
+  position: relative;
+  padding: 12px 0;
+}
+
+.pick-fading,
+.pick-cover {
+  position: absolute;
+  inset: 4px 0;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #1a1a1a;
+  color: #fff;
+}
+
+.pick-fading {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.pick-covered {
+  pointer-events: none;
+}
+
+.pick-base {
+  position: relative;
+  width: 120px;
+  height: 40px;
+  border-radius: 8px;
+  background: #dbe4ff;
+}
+
+.pick-unseen {
+  position: absolute;
+  top: 0;
+  width: 40px;
+  height: 40px;
+  background: #e8590c;
+}

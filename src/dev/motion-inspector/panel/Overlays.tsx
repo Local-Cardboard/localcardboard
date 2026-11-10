@@ -4,14 +4,9 @@
 // - scope: dashed outlines on scoped elements, and the hover target while S is held.
 
 import { useEffect, useRef, useState } from "react";
-import {
-  inspectTargetAt,
-  pageElementAt,
-  type Engine,
-  type EngineSnapshot,
-  type InspectInfo,
-} from "../engine";
+import type { Engine, EngineSnapshot, InspectInfo } from "../engine";
 import { isToolUI } from "../dom";
+import { pickAt } from "../picker";
 import { realTime } from "../realtime";
 import type { Rect } from "../types";
 
@@ -88,7 +83,7 @@ export function Overlays({
       swallowClick = false; // a scroll or long-press never clicks; don't let it eat the next tap
       if (e.pointerType === "mouse" || !inspecting) return;
       if (e.composedPath().some((t) => t instanceof Element && isToolUI(t))) return;
-      const el = inspectTargetAt(e.clientX, e.clientY);
+      const el = pickAt(e.clientX, e.clientY);
       swallowClick = el !== locked && !annotatingRef.current;
       locked = el;
       point.current = null;
@@ -110,7 +105,7 @@ export function Overlays({
 
     const targetNow = (): Element | null => {
       const p = point.current;
-      if (p) return inspecting ? inspectTargetAt(p.x, p.y) : pageElementAt(p.x, p.y);
+      if (p) return pickAt(p.x, p.y);
       return locked?.isConnected ? locked : null;
     };
 

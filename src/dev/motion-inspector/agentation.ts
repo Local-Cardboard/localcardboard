@@ -8,8 +8,9 @@
 
 import { loadAnnotations, type AgentationProps, type Annotation } from "agentation";
 import { isToolUI } from "./dom";
-import { pageElementAt, type Engine } from "./engine";
+import type { Engine } from "./engine";
 import { combineWithAgentation } from "./format";
+import { pickAt } from "./picker";
 import { realTime } from "./realtime";
 
 const COPY_FALLBACK_MS = 150;
@@ -226,7 +227,7 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
     }
     if (!isAgentationActive()) return;
     if (path.some((t) => t instanceof Element && isToolUI(t))) return;
-    engine.beginClickCapture(pageElementAt(e.clientX, e.clientY), { x: e.clientX, y: e.clientY });
+    engine.beginClickCapture(pickAt(e.clientX, e.clientY), { x: e.clientX, y: e.clientY });
   };
 
   const onKeyDown = (e: KeyboardEvent) => {

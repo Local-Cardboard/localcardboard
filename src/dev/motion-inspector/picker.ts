@@ -1,0 +1,131 @@
+// One picking rule: a point in, an element out. Inspect, the hold-S scope picker
+// and the capture at an annotating click all use it.
+//
+// 1. What is on top at the point: the browser's own hit, or an element with
+//    clicks switched off that paints over it (`pointer-events: none` or `inert`:
+//    a leaving notice, a closing menu). Never the inspector's or Agentation's
+//    interface, and never anything invisible: not displayed, hidden, or fully
+//    transparent, itself or through an ancestor.
+// 2. Inside it, the smallest visible element whose box contains the point: a
+//    shape in an icon paints only its stroke, so the browser's hit is the icon.
+//
+// The browser can't hit-test an element with clicks off, and forcing clicks on
+// with a stylesheet doesn't reach `inert`. So whether such an element paints over
+// the hit is read from the stacking rules (`paintsAbove`): z-index, positioned
+// over in-flow content, then document order. A known limit: a click-through
+// layer over the whole page (a texture, a vignette) is what gets picked.
+
+import { isToolUI, parentCrossingShadow } from "./dom";
+
+const SHIELD_CLASS = "shield"; // panel/Panel.tsx: covers a frozen or scrubbed page
+
+function isVisible(el: Element): boolean {
+  return el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+}
+
+function boxContains(r: DOMRect, x: number, y: number): boolean {
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+/** The pointer is on the inspector's bar or Agentation's interface, not on the page. */
+function onInterface(top: Element | undefined, x: number, y: number): boolean {
+  if (!top || !isToolUI(top)) return false;
+  // Our shield is tool UI too, but it stands for the page under it.
+  return !top.shadowRoot?.elementFromPoint(x, y)?.classList.contains(SHIELD_CLASS);
+}
+
+/** The browser's topmost visible page element at the point, followed into open shadow roots. */
+function hitAt(x: number, y: number): Element | null {
+  const stack = document.elementsFromPoint(x, y);
+  if (onInterface(stack[0], x, y)) return null;
+  let hit = stack.find((el) => !isToolUI(el) && isVisible(el)) ?? null;
+  for (let root = hit?.shadowRoot; hit && root; root = hit.shadowRoot) {
+    const inner = root.elementsFromPoint(x, y).find((el) => el.getRootNode() === root);
+    if (!inner || !isVisible(inner)) break;
+    hit = inner;
+  }
+  return hit;
+}
+
+function clicksOff(el: Element): boolean {
+  return el.closest("[inert]") !== null || getComputedStyle(el).pointerEvents === "none";
+}
+
+/** Cut off at the point by an ancestor that clips its overflow (a scrolled-away row, an off-screen slide). */
+function clippedAt(el: Element, x: number, y: number): boolean {
+  for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+    const s = getComputedStyle(a);
+    if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+    if (!boxContains(a.getBoundingClientRect(), x, y)) return true;
+  }
+  return false;
+}
+
+/** The element and its ancestors, outermost last. */
+function lineage(el: Element): Element[] {
+  const out: Element[] = [];
+  for (let cur: Element | null = el; cur; cur = parentCrossingShadow(cur)) out.push(cur);
+  return out;
+}
+
+/**
+ * Where a branch sits among its siblings' branches: its outermost z-index, 0 for
+ * positioned or otherwise stacked content, just under 0 for content in the flow.
+ * `branch` runs from the element up to the branch's root.
+ */
+function stackLevel(branch: Element[]): number {
+  let level = -0.5;
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const s = getComputedStyle(branch[i]!);
+    const positioned = s.position !== "static";
+    const z = Number(s.zIndex);
+    if (positioned && !Number.isNaN(z)) return z; // a stacking context: nothing inside leaves its level
+    if (s.opacity !== "1" || s.transform !== "none" || s.filter !== "none") return 0; // one too, at 0
+    if (positioned) level = 0;
+  }
+  return level;
+}
+
+/** Does `a` paint over `b` where they overlap? */
+function paintsAbove(a: Element, b: Element): boolean {
+  if (b.contains(a)) return true;
+  if (a.contains(b)) return false;
+  const la = lineage(a);
+  const lb = lineage(b);
+  // Drop the ancestors they share; what is left are their two branches.
+  while (la.length && lb.length && la[la.length - 1] === lb[lb.length - 1]) {
+    la.pop();
+    lb.pop();
+  }
+  const levelA = stackLevel(la);
+  const levelB = stackLevel(lb);
+  if (levelA !== levelB) return levelA > levelB;
+  return !!(b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+/** The element the pointer picks at a viewport point; null on the tool's own interface. */
+export function pickAt(x: number, y: number): Element | null {
+  const hit = hitAt(x, y);
+  if (!hit) return null;
+
+  // The smallest box wins; of two the same size, the later (inner) one.
+  let above: Element | null = null; // clicks off, painting over the hit
+  let aboveArea = Infinity;
+  let inside: Element | null = null; // inside the hit, its box around the point
+  let insideArea = Infinity;
+  const root = hit.getRootNode() as Document | ShadowRoot;
+  for (const el of Array.from(root.querySelectorAll("*"))) {
+    if (el === hit) continue;
+    const r = el.getBoundingClientRect();
+    if (!boxContains(r, x, y)) continue;
+    const within = hit.contains(el);
+    const off = clicksOff(el);
+    if (!within && !off) continue; // the browser's hit already answered for it
+    if (isToolUI(el) || !isVisible(el) || clippedAt(el, x, y)) continue;
+    const area = r.width * r.height;
+    if (off && paintsAbove(el, hit)) {
+      if (area <= aboveArea) [above, aboveArea] = [el, area];
+    } else if (within && area <= insideArea) [inside, insideArea] = [el, area];
+  }
+  return above ?? inside ?? hit;
+}

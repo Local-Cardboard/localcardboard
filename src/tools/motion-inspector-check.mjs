@@ -376,9 +376,10 @@ try {
     }),
   );
   await page.keyboard.press("Shift+KeyI");
+  // The menu's own padding: over an item, the item is picked.
   const mb = await engine(() => {
     const r = document.querySelector(".menu").getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    return { x: r.left + r.width / 2, y: r.top + 2 };
   });
   await page.mouse.move(mb.x, mb.y);
   await wait(400);
@@ -547,8 +548,8 @@ try {
     /- Transitions: transform 150ms ease-out, box-shadow 150ms ease-out/.test(text),
   );
   check(
-    "closing menu caught under the click point, mid-fade",
-    /opacity \(500ms cubic-bezier\(0\.7, 0, 0\.84, 0\) @ \d+%\) \(under click point: \[data-account-menu\]/.test(
+    "the click picked a menu item, with the closing menu it rides in caught mid-fade",
+    /opacity \(500ms cubic-bezier\(0\.7, 0, 0\.84, 0\) @ \d+%\) \(on ancestor div\.menu\)/.test(
       text,
     ),
   );
@@ -1069,6 +1070,140 @@ try {
   );
   await engine(() => window.__motionInspector.exitReplay());
 
+  // ================================================================ picking: one rule (picker.ts)
+  // The smallest visible thing under the pointer. The test page's picking section
+  // marks every target with data-pick; `outlinedAt` names the one Inspect outlines.
+  await page.locator("[data-pick='icon']").scrollIntoViewIfNeeded();
+  await wait(800); // leaving the timeline replays the sections' intro: let them come to rest
+  const pickBox = (name) =>
+    engine((name) => {
+      const r = document.querySelector(`[data-pick="${name}"]`).getBoundingClientRect();
+      return { x: r.left, y: r.top, w: r.width, h: r.height };
+    }, name);
+  const middleOf = (b) => [b.x + b.w / 2, b.y + b.h / 2];
+  // The data-pick name of the element under the overlay box `selector`; "other" for
+  // an element with no name, null when nothing is outlined.
+  const outlinedBy = (selector) =>
+    engine((selector) => {
+      const box = document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(selector);
+      if (!box) return null;
+      const o = box.getBoundingClientRect();
+      const same = (el) => {
+        const r = el.getBoundingClientRect();
+        return ["left", "top", "width", "height"].every((k) => Math.abs(r[k] - o[k]) < 0.5);
+      };
+      return [...document.querySelectorAll("[data-pick]")].find(same)?.dataset.pick ?? "other";
+    }, selector);
+  const outlinedAt = async (x, y) => {
+    await page.mouse.move(x, y);
+    await wait(100);
+    return outlinedBy(".inspect-box");
+  };
+  await engine(() => window.__motionInspector.toggleInspect());
+  const icon = await pickBox("icon");
+  const inLens = await outlinedAt(...middleOf(await pickBox("lens")));
+  const onHandle = await outlinedAt(...middleOf(await pickBox("handle")));
+  const inCorner = await outlinedAt(icon.x + icon.w - 3, icon.y + 3);
+  check(
+    "pointing at a part inside the icon outlines that part, not the icon",
+    inLens === "lens" && onHandle === "handle" && inCorner === "icon",
+    JSON.stringify({ inLens, onHandle, inCorner }),
+  );
+  const onFading = await outlinedAt(...middleOf(await pickBox("fading")));
+  check(
+    "pointing at the fading element with clicks off outlines it",
+    onFading === "fading",
+    `${onFading}`,
+  );
+  const onCover = await outlinedAt(...middleOf(await pickBox("cover")));
+  check(
+    "the covered element is never outlined; what covers it is",
+    onCover === "cover",
+    `${onCover}`,
+  );
+  const unseen = [];
+  for (const name of ["hidden", "transparent", "in-transparent"])
+    unseen.push(await outlinedAt(...middleOf(await pickBox(name))));
+  check(
+    "an element that is hidden or fully transparent (itself or through an ancestor) is never outlined",
+    unseen.every((name) => name === "base"),
+    JSON.stringify(unseen),
+  );
+  const barBox = await inPanel(".clip").boundingBox();
+  const onBar = await outlinedAt(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2);
+  await page.keyboard.press("Shift+KeyA");
+  await wait(400);
+  await page.mouse.click(...middleOf(await pickBox("base")));
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(300);
+  const popupBox = await page.locator("[data-annotation-popup]").boundingBox();
+  const onPopup = await outlinedAt(popupBox.x + 12, popupBox.y + 12);
+  check(
+    "pointing at the inspector's bar or Agentation's interface outlines nothing",
+    onBar === null && onPopup === null,
+    JSON.stringify({ onBar, onPopup }),
+  );
+  await page.keyboard.press("Escape");
+  await wait(300);
+  // The capture at an annotating click is of the element the picker gives.
+  await page.mouse.click(...middleOf(await pickBox("fading")));
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(300);
+  await page.keyboard.type("leaving too fast");
+  await page.keyboard.press("Enter");
+  await wait(400);
+  const clickCapture = (await engine(() => window.__motionInspector.captures.all())).at(-1);
+  check(
+    "the capture at a click is of the picked element (the fading one, clicks off)",
+    clickCapture?.comment === "leaving too fast" &&
+      clickCapture.target?.selector === '[data-pick="fading"]',
+    `${clickCapture?.comment}: ${clickCapture?.target?.selector}`,
+  );
+  await page.keyboard.press("Shift+KeyA");
+  await wait(300);
+  await engine(() => window.__motionInspector.toggleInspect());
+  // Hold S + click scopes what the picker gives.
+  await page.keyboard.down("s");
+  await page.mouse.click(...middleOf(await pickBox("lens")));
+  await page.keyboard.up("s");
+  await wait(100);
+  const scopedPart = await outlinedBy(".scope-box");
+  check(
+    "hold S + click scopes the picked element (the lens, not the icon)",
+    (await state()).scopeCount === 1 && scopedPart === "lens",
+    `${scopedPart}`,
+  );
+  await page.keyboard.down("s");
+  await page.mouse.click(10, 300);
+  await page.keyboard.up("s");
+  // An open shadow root in the page: the picker looks inside it.
+  await engine(() => {
+    const host = document.createElement("div");
+    host.id = "pick-shadow-host";
+    host.style.cssText = "position: fixed; left: 20px; top: 200px; width: 120px; height: 60px;";
+    host.attachShadow({ mode: "open" }).innerHTML =
+      '<div style="width: 120px; height: 60px; background: #ccc"><b id="inside" style="display: block; width: 40px; height: 20px; background: #333"></b></div>';
+    document.body.appendChild(host);
+  });
+  await engine(() => window.__motionInspector.toggleInspect());
+  await page.mouse.move(30, 210);
+  await wait(400);
+  const inShadow = await page.evaluate(
+    () =>
+      document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".inspect-card")
+        ?.textContent ?? "",
+  );
+  check(
+    "the picker looks through an open shadow root",
+    inShadow.startsWith("#inside b#inside"),
+    inShadow.slice(0, 40),
+  );
+  await engine(() => window.__motionInspector.toggleInspect());
+  await engine(() => document.getElementById("pick-shadow-host").remove());
+  await page.mouse.move(5, 5);
+
   // ================================================================ step 3 and fixes
   const shadowHas = (sel) =>
     page.evaluate(
@@ -1108,7 +1243,7 @@ try {
   );
   await page.keyboard.press("Shift+KeyI");
   const mBox = await page.locator(".menu").boundingBox();
-  await page.mouse.move(mBox.x + 20, mBox.y + 20);
+  await page.mouse.move(mBox.x + mBox.width / 2, mBox.y + 2); // its padding, not an item
   await wait(400);
   const inspectCard = (await shadowText(".inspect-card")) ?? "";
   check(
@@ -1347,8 +1482,8 @@ try {
     plExport.match(/## Performance[\s\S]*?\n\n/)?.[0],
   );
   check(
-    "triggers collapse repeated elements (8 × section.section)",
-    /started on 8 × section\.section/.test(plExport),
+    "triggers collapse repeated elements (9 × section.section)",
+    /started on 9 × section\.section/.test(plExport),
   );
   check(
     "brief withholds performance",

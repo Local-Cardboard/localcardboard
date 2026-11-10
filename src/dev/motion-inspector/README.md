@@ -19,8 +19,8 @@ Keep it private: Agentation is PolyForm Shield 1.0.0 (fine as internal dev tooli
 - **The address:** Ronny opens the design pages at the HTTPS tailnet address (`CLAUDE.local.md` § Network; `tailscale serve` forwards it to `127.0.0.1:3000`). Copy and video takes need a secure page. `next.config.ts` allows that host in `allowedDevOrigins`.
 - **Next's dev badge is off** (`devIndicators: false` in `next.config.ts`): on a phone it sat on top of the bar and took its taps. Errors still show.
 - **Lint:** two React hooks rules are off for this folder (`eslint.config.mjs` says why). `!` marks were added for our `noUncheckedIndexedAccess`; nothing else changed from the original apart from the start-up files.
-- **Tests:** the unit tests are in `test/dev/motion-inspector/` (part of `npm test`). `npm run motion:check` (`src/tools/motion-inspector-check.mjs`, usage at its top) runs the browser checks in headless Chromium against the test page: which pages get the inspector, then speed, freeze, annotations, copy, record and scrub, true distances, scope, page-load takes, the touch bar at 375px, video takes and the Playwright adapter. Every check runs twice, side by side: at screen density 1 and at a real density of 2 (see Density). Run it after any change here; it is no part of `npm test` or CI.
-- **The test page:** `/motion-test` (`test-page/`, development only): eight kinds of motion and a page-load intro; its hover section also has a button that lifts on keyboard focus. Its class names and data attributes are the check's selectors.
+- **Tests:** the unit tests are in `test/dev/motion-inspector/` (part of `npm test`). `npm run motion:check` (`src/tools/motion-inspector-check.mjs`, usage at its top) runs the browser checks in headless Chromium against the test page: which pages get the inspector, then speed, freeze, annotations, copy, record and scrub, true distances, held hovers, picking, scope, page-load takes, the touch bar at 375px, video takes and the Playwright adapter. Every check runs twice, side by side: at screen density 1 and at a real density of 2 (see Density). Run it after any change here; it is no part of `npm test` or CI.
+- **The test page:** `/motion-test` (`test-page/`, development only): eight kinds of motion and a page-load intro; its hover section also has a button that lifts on keyboard focus, and a last section holds things that are hard to pick (a thin-stroke icon, a tiny dot, a fading notice with clicks off, a covered element, three invisible ones), each marked `data-pick`. Its class names and data attributes are the check's selectors.
 - **After changing the engine,** reload the page: the engine lives on `window`, so hot reload keeps the old one.
 
 ## Not brought over yet
@@ -72,6 +72,7 @@ To see the density bug, the density has to be real. Playwright's `deviceScaleFac
 | File | Role |
 |---|---|
 | `agentation.ts` | Agentation bridge: capture at the click, its pause/P routed to our freeze, combined copy, `toggleAnnotate`. Hides Agentation's own toolbar and exposes its controls (count, markers, clear all, settings) to our bar. Blocks page clicks while scrubbing with inspect on. |
+| `picker.ts` | The one picking rule (see Picking): a point in, an element out. Used by Inspect, hold-S scope picking and the capture at an annotating click. |
 | `shortcuts.ts` | All keyboard shortcuts, plus hold-S scope picking. |
 | `panel/Panel.tsx`, `panel/styles.ts`, `panel/Overlays.tsx`, `panel/mount.tsx` | The one centered bar in a shadow root. Overlays: inspect outline/card, scope outlines. The host carries `data-feedback-toolbar`, so Agentation ignores it. |
 | `index.ts` | `useMotionInspector()`: the bar, shortcuts and Agentation props. |
@@ -114,11 +115,12 @@ To see the density bug, the density has to be real. Playwright's `deviceScaleFac
 | ⇧A | Annotate (Agentation mode) |
 | ← → | On the timeline: step a recorded frame. While frozen: → steps the live page one frame. |
 | Shift-drag | Fine scrubbing (8×) |
-| Hold S + click | Scope the next take; clicking the page background clears it. Only active while Agentation's mode is off. |
+| Hold S + click | Scope the next take to the picked element; clicking the page background clears it. Only active while Agentation's mode is off. |
 
 **Behavior**
 - **Shield:** frozen or scrubbing pages ignore hover and clicks, unless ⇧I or Agentation's mode is on.
-- **Inspect:** hover outlines an element and shows a card with its state at this frame. On touch, a tap locks onto the element (first tap inspects, second clicks; while annotating, taps go through). Starting a take turns inspect off; it toggles on the timeline too. The outline is placed directly (not via React) and re-placed after the page's rAF callbacks (`clock.onAfterFrame`), so it tracks JS-driven motion without a frame of lag.
+- **Picking:** the smallest visible thing under the pointer (`picker.ts`). First what is on top at the point: the browser's own hit, or an element with clicks switched off that paints over it (`pointer-events: none` or `inert`: a leaving notice, a closing menu, an icon laid over a field). Then, inside that, the smallest visible element whose box contains the point, so pointing inside an icon's unfilled shape picks the shape. Never anything invisible (not displayed, hidden, or fully transparent itself or through an ancestor), never something covered, and never the bar or Agentation's interface: pointing at those outlines nothing. It looks into the page's open shadow roots. The browser can't hit-test an element with clicks off, so whether one paints over the hit is read from the stacking rules (z-index, positioned over in-flow content, then document order).
+- **Inspect:** hover outlines the picked element and shows a card with its state at this frame. On touch, a tap locks onto the element (first tap inspects, second clicks; while annotating, taps go through). Starting a take turns inspect off; it toggles on the timeline too. The outline is placed directly (not via React) and re-placed after the page's rAF callbacks (`clock.onAfterFrame`), so it tracks JS-driven motion without a frame of lag.
   - While frozen, clicks reach the page.
   - While scrubbing, clicks are blocked, because the app's state is at the end of the take.
 
@@ -132,5 +134,6 @@ To see the density bug, the density has to be real. Playwright's `deviceScaleFac
 - Replay doesn't cover the page's own shadow roots, scroll position, canvas, or values set by code without an input event. CSS loop animations resume from their recorded time.
 - In a page-load take, the first few hundred ms run at 1× (before the engine boots), and dropped frames before boot aren't measured (LoAF is).
 - Scoping an element that later unmounts empties the scope.
+- **Picking:** a click-through layer that covers the page (a texture, a vignette with `pointer-events: none`) is on top everywhere, so it is what gets picked. Elements with clicks off inside the page's own shadow roots are not found.
 - **Video takes:** Chromium desktop only (no `getDisplayMedia` on iOS). The video can trail the DOM timeline by a frame or two of capture latency (about 50ms measured in headless; less on a real GPU). Chrome's "sharing this tab" bar may resize the viewport as the take starts. Our own bar shows in the video.
 - **Check flake (seen in the original repo):** "recorded triggers: click on Feedback → data-stage change → morph" failed twice in about 20 runs (a hover event got in first); not investigated.

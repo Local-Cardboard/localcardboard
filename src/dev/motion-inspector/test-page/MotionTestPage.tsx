@@ -2,7 +2,7 @@
 
 // The inspector's own test page (/motion-test, development only): eight kinds
 // of motion and a page-load intro, each one a case the inspector has to slow,
-// freeze, record and describe. `npm run motion:check` drives it; its class
+// freeze, record and describe, and a section of things that are hard to pick. `npm run motion:check` drives it; its class
 // names and data attributes are that script's selectors. Copied from
 // ~/agentation-motion (README.md, "Where it came from").
 
@@ -11,6 +11,7 @@ import { AccountMenu } from "./AccountMenu";
 import { DismissNotice } from "./DismissNotice";
 import { FeedbackWidget } from "./FeedbackWidget";
 import { HoverCards } from "./HoverCards";
+import { PickingTargets } from "./PickingTargets";
 import { RafBox } from "./RafBox";
 import { SpringToggle } from "./SpringToggle";
 import { SyncBadge } from "./SyncBadge";
@@ -139,6 +140,16 @@ export function MotionTestPage() {
             blur crossfades all come back.
           </p>
           <FeedbackWidget />
+        </section>
+
+        <section className="section">
+          <h2>9. Picking</h2>
+          <p>
+            No motion: things that are hard to point at. A thin-stroke icon, a tiny dot, a notice
+            caught mid-fade with clicks switched off, a covered element, and three that can&apos;t
+            be seen.
+          </p>
+          <PickingTargets />
         </section>
       </main>
     </>
