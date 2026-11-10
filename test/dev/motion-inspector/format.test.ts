@@ -71,8 +71,8 @@ const transform = anim({
 });
 
 const menu: ElementSnap = {
-  label: "[data-account-menu] Account menu div.menu",
-  name: "Account menu",
+  label: 'div.menu "Account menu"',
+  parts: { key: "menu", tag: "div", id: "", classes: ["menu"], text: "Account menu", nth: 2 },
   tagClass: "div.menu",
   selector: "[data-account-menu]",
   relation: "self",
@@ -86,7 +86,7 @@ const menu: ElementSnap = {
 const pulse: ElementSnap = {
   ...menu,
   label: "span.sync-dot",
-  name: "",
+  parts: { key: "dot", tag: "span", id: "", classes: ["sync-dot"], text: "", nth: 1 },
   tagClass: "span.sync-dot",
   selector: "section.section > span.sync-dot",
   relation: "page",
@@ -138,7 +138,7 @@ describe("formatExport (moderate)", () => {
     expect(text).toContain(
       [
         '### 1. "feels heavy on the way out" — at 328ms (frozen at 0.25×)',
-        "- Element: [data-account-menu] Account menu div.menu",
+        '- Element: div.menu "Account menu" — [data-account-menu]',
         "- Source: src/components/AccountMenu.tsx:37 · <App> <AccountMenu>",
         "- Position: 165×102 at (155, 48) viewport, in its 328ms state",
         "- Animation state at 328ms:",
@@ -156,12 +156,12 @@ describe("formatExport (moderate)", () => {
     );
     expect(text).toContain('Interaction state:\n- Hovered: "Account"\n- Focused: "Account"');
     expect(text).toContain(
-      '## "Account menu" div.menu\n\nTransitions: opacity 500ms cubic-bezier(0.7, 0, 0.84, 0)\n\n- opacity: 0.92 [1 → 0] (500ms cubic-bezier(0.7, 0, 0.84, 0) @ 8%)',
+      '## div.menu "Account menu" — [data-account-menu]\n\nTransitions: opacity 500ms cubic-bezier(0.7, 0, 0.84, 0)\n\n- opacity: 0.92 [1 → 0] (500ms cubic-bezier(0.7, 0, 0.84, 0) @ 8%)',
     );
   });
 
   it("leaves finished animations out of element sections at moderate", () => {
-    const section = text.slice(text.indexOf('## "Account menu"'));
+    const section = text.slice(text.indexOf('## div.menu "Account menu"'));
     expect(section).not.toContain("transform");
   });
 
@@ -182,7 +182,9 @@ describe("formatExport (other levels)", () => {
     );
     expect(text).toContain('Interaction state: hovered "Account", focused "Account"');
     expect(text).toContain("> Withheld at brief detail: elements (4 tracked)");
-    expect(text).toContain("- div.menu — [data-account-menu]: opacity @ 8%; transform @ done");
+    expect(text).toContain(
+      '- div.menu "Account menu" — [data-account-menu]: opacity @ 8%; transform @ done',
+    );
   });
 
   it("detailed adds timing details and the config; granular adds keyframes", () => {
@@ -300,7 +302,7 @@ describe("formatExport (a moment of a recording)", () => {
   it("uses Lapse's header and annotation line", () => {
     expect(text.startsWith("# Animation State at 328ms into 620ms recording\n")).toBe(true);
     expect(text).toContain(
-      '### 1. "feels heavy on the way out" — at 328ms\n- Element: [data-account-menu] Account menu div.menu',
+      '### 1. "feels heavy on the way out" — at 328ms\n- Element: div.menu "Account menu" — [data-account-menu]',
     );
     expect(text).toContain("- Position: 165×102 at (155, 48) viewport, in its 328ms state");
   });
@@ -370,7 +372,8 @@ describe("performance section", () => {
   it("matches Lapse's layout, with property costs grouped per element", () => {
     const loading: ElementSnap = {
       ...menu,
-      name: "Loading row",
+      label: 'div.row "Loading row"',
+      parts: { key: "row", tag: "div", id: "", classes: ["row"], text: "Loading row", nth: 1 },
       tagClass: "div.row",
       relation: "page",
       anims: [
@@ -403,7 +406,7 @@ describe("performance section", () => {
         "",
         "- No long frames (≥50ms) observed",
         "- No dropped-frame clusters detected",
-        "- Animated property costs: Account menu animates opacity (composite), transform (composite); 6 × Loading row animates transform (composite)",
+        '- Animated property costs: div.menu "Account menu" animates opacity (composite), transform (composite); 6 × div.row "Loading row" animates transform (composite)',
       ].join("\n"),
     );
   });
@@ -452,6 +455,98 @@ describe("performance section", () => {
     });
     expect(brief).toContain(
       "> Frame spacing: recorded frames were up to 37ms apart on this heavy page — scrub granularity is coarser.",
+    );
+  });
+});
+
+describe("names in the copy", () => {
+  const lift = anim({
+    name: "transform",
+    properties: [
+      { property: "transform", from: "none", to: "translateY(-2px)", path: null, current: "x" },
+    ],
+  });
+  const card = (nth: number): ElementSnap => ({
+    ...menu,
+    label: "div.card",
+    parts: { key: `card${nth}`, tag: "div", id: "", classes: ["card"], text: "", nth },
+    tagClass: "div.card",
+    selector: `div.cards > div.card:nth-child(${nth})`,
+    relation: "page",
+    anims: [lift],
+  });
+
+  it("gives five sibling cards five different labels", () => {
+    const text = formatExport({
+      frame: frame({ elements: [1, 2, 3, 4, 5].map(card), ambient: [] }),
+      detail: "moderate",
+      annotations: [],
+    });
+    const titles = text.split("\n").filter((l) => l.startsWith("## div.card"));
+    expect(titles).toEqual([1, 2, 3, 4, 5].map((n) => `## div.card:nth-child(${n})`));
+  });
+
+  it("names an element the same way in its annotation and in the frame, apart from its siblings", () => {
+    const c = { ...capture, target: card(1), snapshot: frame({ elements: [card(1)] }) };
+    const text = formatExport({
+      frame: frame({ elements: [card(1), card(2)], ambient: [] }),
+      detail: "moderate",
+      annotations: [{ number: 1, comment: "x", capture: c }],
+    });
+    expect(text).toContain("- Element: div.card:nth-child(1)\n");
+    expect(text).toContain("## div.card:nth-child(1)\n");
+    expect(text).toContain("## div.card:nth-child(2)\n");
+  });
+
+  it("never names an element by its text alone in the performance line", () => {
+    const badge: ElementSnap = {
+      ...card(1),
+      label: 'span.badge "5"',
+      parts: {
+        key: "badge",
+        tag: "span",
+        id: "",
+        classes: ["search-bar-module__BvPSCq__badge"],
+        text: "5",
+        nth: 2,
+      },
+    };
+    const text = formatExport({
+      frame: frame({
+        elements: [badge],
+        ambient: [],
+        performance: {
+          tier: "LoAF",
+          speed: 1,
+          live: true,
+          refreshHz: 60,
+          longFrames: [],
+          dropped: [],
+          maxFrameGap: 9,
+        },
+      }),
+      detail: "moderate",
+      annotations: [],
+    });
+    expect(text).toContain(
+      '- Animated property costs: span.badge "5" animates transform (composite)',
+    );
+  });
+
+  it("prints a capture saved before labels had parts by its saved label", () => {
+    const old: ElementSnap = {
+      ...menu,
+      parts: undefined,
+      label: "[data-account-menu] Account menu div.menu",
+    };
+    const c = { ...capture, target: old };
+    const text = formatExport({
+      frame: frame(),
+      detail: "moderate",
+      annotations: [{ number: 1, comment: "x", capture: c }],
+    });
+    expect(text).toContain(
+      "- Element: [data-account-menu] Account menu div.menu — [data-account-menu]\n",
     );
   });
 });

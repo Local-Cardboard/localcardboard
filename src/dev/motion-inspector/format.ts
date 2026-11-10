@@ -1,5 +1,6 @@
 // Lapse-format markdown export. Pure: snapshots in, text out.
 
+import { distinctLabels, labelOf } from "./names";
 import { costLabel, type PerfSummary } from "./perf";
 import type { TriggerSummary } from "./triggers";
 import type {
@@ -80,9 +81,9 @@ function valueRange(p: AnimInfo["properties"][number], digits: number): string {
 function relationNote(el: ElementSnap, brief: boolean): string {
   switch (el.relation) {
     case "child":
-      return brief ? " (on child)" : ` (on child ${el.tagClass})`;
+      return brief ? " (on child)" : ` (on child ${el.label})`;
     case "ancestor":
-      return brief ? " (on ancestor)" : ` (on ancestor ${el.tagClass})`;
+      return brief ? " (on ancestor)" : ` (on ancestor ${el.label})`;
     case "under-point":
       return brief ? " (under click point)" : ` (under click point: ${el.label})`;
     default:
@@ -226,7 +227,7 @@ function annotationEntry(
         `### ${a.number}. ${quote} — ${s.frameTime !== null ? `at ${ms(s.frameTime)}` : "no running animation"} (${captureMode(s)})`,
       ];
   const target = c.target;
-  lines.push(`- Element: ${target ? target.label : c.element}`);
+  lines.push(`- Element: ${target ? withHook(target) : c.element}`);
   if (c.sourceFile || c.reactComponents) {
     lines.push(`- Source: ${[c.sourceFile, c.reactComponents].filter(Boolean).join(" · ")}`);
   }
@@ -287,10 +288,7 @@ function elementSection(
   seenKeyframes: Set<string>,
 ): string[] {
   const shown = sectionAnims(el, detail);
-  // Unnamed elements lead with their stable hook when they have one: "[data-feedback] div.feedback".
-  const hook = /^[[#]/.test(el.selector) && !el.selector.includes(" ") ? `${el.selector} ` : "";
-  const title = el.name ? `"${el.name}" ${el.tagClass}` : `${hook}${el.tagClass}`;
-  const lines = [`## ${title}`, ""];
+  const lines = [`## ${withHook(el)}`, ""];
   if (atLeast(detail, "detailed")) {
     lines.push(`Selector: ${el.selector} · Position: ${rectText(el)}`, "");
   }
@@ -373,7 +371,7 @@ function ambientSection(frame: FrameSnapshot, filter: AmbientFilter): string[] {
   const lines = [`## Ambient animations (filter: ${title})`, ""];
   if (!listed.length) lines.push("- none active at this frame");
   for (const el of listed)
-    lines.push(`- ${el.tagClass} — ${el.selector}: ${briefAnims(el, false).join("; ")}`);
+    lines.push(`- ${el.label} — ${el.selector}: ${briefAnims(el, false).join("; ")}`);
   const hidden = anims - listed.reduce((n, e) => n + e.anims.length, 0);
   if (hidden > 0)
     lines.push(
@@ -385,26 +383,27 @@ function ambientSection(frame: FrameSnapshot, filter: AmbientFilter): string[] {
 
 const LONG_FRAME_MS = 50;
 
-/** "Account menu animates opacity (composite), transform (composite); 6 × Loading row animates transform (composite)" */
+/** `div.menu "Account menu" animates opacity (composite); 6 × div.row animates transform (composite)` */
 export function propertyCosts(elements: ElementSnap[]): string | null {
-  const groups = new Map<string, { who: string; what: string; count: number }>();
+  // Alike elements are grouped under the label they share before the copy tells them apart.
+  const groups = new Map<string, { who: string; one: string; what: string; count: number }>();
   for (const el of elements) {
     const props = new Map<string, boolean>(); // property → JS-driven
     for (const a of el.anims)
       for (const p of a.properties)
         props.set(p.property, (props.get(p.property) ?? false) || a.kind === "js");
     if (!props.size) continue;
-    const who = el.name || el.tagClass;
+    const who = el.parts ? labelOf(el.parts) : el.label;
     const what = Array.from(props, ([p, js]) => `${p} (${costLabel(p, js)})`).join(", ");
     const key = `${who}|${what}`;
     const g = groups.get(key);
     if (g) g.count++;
-    else groups.set(key, { who, what, count: 1 });
+    else groups.set(key, { who, one: el.label, what, count: 1 });
   }
   if (!groups.size) return null;
   return Array.from(
     groups.values(),
-    (g) => `${g.count > 1 ? `${g.count} × ` : ""}${g.who} animates ${g.what}`,
+    (g) => `${g.count > 1 ? `${g.count} × ${g.who}` : g.one} animates ${g.what}`,
   ).join("; ");
 }
 
@@ -490,14 +489,57 @@ export function inspectLines(el: ElementSnap): string[] {
   return lines;
 }
 
+// ---- names ----
+
+/** The label, then the selector when it carries a stable hook: `div.menu "Account menu" — [data-account-menu]`. */
+function withHook(el: ElementSnap): string {
+  return /^[[#]/.test(el.selector) ? `${el.label} — ${el.selector}` : el.label;
+}
+
+/** Every element the copy names, relabelled so that no two share a label (names.ts). */
+function relabel(
+  frame: FrameSnapshot,
+  annotations: ExportAnnotation[],
+): { frame: FrameSnapshot; annotations: ExportAnnotation[] } {
+  const named = [
+    ...frame.elements,
+    ...frame.ambient,
+    ...annotations.flatMap((a) =>
+      a.capture
+        ? [...(a.capture.target ? [a.capture.target] : []), ...a.capture.snapshot.elements]
+        : [],
+    ),
+  ];
+  const labels = distinctLabels(named.flatMap((el) => (el.parts ? [el.parts] : [])));
+  const fix = (el: ElementSnap): ElementSnap =>
+    el.parts ? { ...el, label: labels.get(el.parts.key)! } : el;
+  const fixFrame = (f: FrameSnapshot): FrameSnapshot => ({
+    ...f,
+    elements: f.elements.map(fix),
+    ambient: f.ambient.map(fix),
+  });
+  return {
+    frame: fixFrame(frame),
+    annotations: annotations.map((a) =>
+      a.capture
+        ? {
+            ...a,
+            capture: {
+              ...a.capture,
+              target: a.capture.target && fix(a.capture.target),
+              snapshot: fixFrame(a.capture.snapshot),
+            },
+          }
+        : a,
+    ),
+  };
+}
+
 // ---- entry point ----
 
-export function formatExport({
-  frame,
-  annotations,
-  detail,
-  filter = "involved",
-}: ExportInput): string {
+export function formatExport(input: ExportInput): string {
+  const { detail, filter = "involved" } = input;
+  const { frame, annotations } = relabel(input.frame, input.annotations);
   const digits = atLeast(detail, "detailed") ? 3 : 2;
   const seenKeyframes = new Set<string>();
   const blocks: string[][] = [[header(frame)]];
@@ -516,7 +558,7 @@ export function formatExport({
       ]);
     }
     const list = frame.elements.map(
-      (el) => `- ${el.tagClass} — ${el.selector}: ${briefAnims(el, false).join("; ")}`,
+      (el) => `- ${el.label} — ${el.selector}: ${briefAnims(el, false).join("; ")}`,
     );
     if (list.length) blocks.push(list);
     else if (!annotations.length) blocks.push(["Nothing is animating at this frame."]);

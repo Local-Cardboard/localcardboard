@@ -1,5 +1,7 @@
 // DOM helpers shared by the engine, capture and shortcuts.
 
+import { labelOf, selectorHook, type LabelParts } from "./names";
+
 /** Our panel's host element carries this attribute. */
 export const PANEL_ATTR = "data-motion-inspector";
 
@@ -58,67 +60,78 @@ export function deepActiveElement(): Element | null {
 
 const TEXT_LIMIT = 40;
 
-/** Visible text if it's short enough to be a name; containers with lots of text get none. */
-function shortText(el: Element): string {
+function visibleText(el: Element): string {
   const raw = el instanceof HTMLElement ? el.innerText : el.textContent;
-  const text = (raw ?? "").replace(/\s+/g, " ").trim();
-  return text.length > TEXT_LIMIT ? "" : text;
+  return (raw ?? "").replace(/\s+/g, " ").trim();
 }
 
 const CONTROLS = "button, input, textarea, select, a[href], [role='button']";
 
 /**
- * Accessible-ish name: aria-label, then short text content. Containers that
- * hold controls get no text name: their text is just their buttons' labels
- * glued together ("Feedback Cancel Send").
+ * aria-label, then text. Containers that hold controls get no text: their text
+ * is just their buttons' labels glued together ("Feedback Cancel Send").
+ * `short` drops text over 40 characters; a label cuts it instead.
  */
-export function elementName(el: Element): string {
+function nameText(el: Element, short: boolean): string {
+  const fit = (text: string) => (short && text.length > TEXT_LIMIT ? "" : text);
   const aria = el.getAttribute("aria-label");
   if (aria) return aria.trim();
   const labelledBy = el.getAttribute("aria-labelledby");
   if (labelledBy) {
     const label = document.getElementById(labelledBy);
-    if (label) return shortText(label);
+    if (label) return fit(visibleText(label));
   }
   if (el.querySelector(CONTROLS)) return "";
-  return shortText(el);
+  return fit(visibleText(el));
 }
 
-/** `div.menu`: tag plus first meaningful class (skipping hashed module classes). */
+/** Accessible-ish name: aria-label, then text of at most 40 characters. */
+export function elementName(el: Element): string {
+  return nameText(el, true);
+}
+
+const keys = new WeakMap<Element, string>();
+/** Saved captures outlive the page load, so keys carry this load's mark. */
+const session = Math.random().toString(36).slice(2, 8);
+let nextKey = 1;
+
+function elementKey(el: Element): string {
+  let key = keys.get(el);
+  if (!key) {
+    key = `${session}:${nextKey++}`;
+    keys.set(el, key);
+  }
+  return key;
+}
+
+/** What `labelOf` and `distinctLabels` name an element from. */
+export function labelParts(el: Element): LabelParts {
+  const parent = el.parentElement;
+  return {
+    key: elementKey(el),
+    tag: el.tagName.toLowerCase(),
+    id: el.id,
+    classes: Array.from(el.classList),
+    // labelOf cuts it at 40; this only bounds a big container's text.
+    text: nameText(el, false).slice(0, 200),
+    nth: parent ? Array.from(parent.children).indexOf(el) + 1 : 0,
+  };
+}
+
+/** `div.menu`: tag plus `#id` or its first meaningful class, as its local name. */
 export function tagWithClass(el: Element): string {
   const tag = el.tagName.toLowerCase();
-  if (el.id) return `${tag}#${el.id}`;
-  const cls = Array.from(el.classList).find((c) => c.length > 2 && !/[A-Z0-9]{5,}|_{3}/.test(c));
-  return cls ? `${tag}.${cls}` : tag;
+  return labelOf({ key: "", tag, id: el.id, classes: Array.from(el.classList), text: "", nth: 0 });
 }
 
 /** First stable hook on the element itself: data-* attribute, id or role. */
 export function stableAttribute(el: Element): string | null {
-  for (const attr of Array.from(el.attributes)) {
-    if (!attr.name.startsWith("data-")) continue;
-    if (attr.name === "data-state" || attr.name.startsWith("data-agentation")) continue;
-    // Library bookkeeping, not app hooks (Motion's popLayout adds data-motion-pop-id).
-    if (attr.name.startsWith("data-motion-") || attr.name.startsWith("data-framer-")) continue;
-    // React renders a bare boolean data attribute as "true".
-    return attr.value && attr.value !== "true"
-      ? `[${attr.name}="${attr.value}"]`
-      : `[${attr.name}]`;
-  }
-  if (el.id) return `#${el.id}`;
-  const role = el.getAttribute("role");
-  if (role) return `[role=${role}]`;
-  return null;
+  return selectorHook(Array.from(el.attributes), el.id, el.getAttribute("role"));
 }
 
-/** Lapse-style label: `[data-account-menu] Account menu div.menu`. */
+/** `span.badge "5"`: tag and class, then its name or text in quotes. */
 export function elementLabel(el: Element): string {
-  const parts: string[] = [];
-  const stable = stableAttribute(el);
-  if (stable) parts.push(stable);
-  const name = elementName(el);
-  if (name) parts.push(name);
-  parts.push(tagWithClass(el));
-  return parts.join(" ");
+  return labelOf(labelParts(el));
 }
 
 /** Short quoted name for interaction state: `"Account"` or `"div.card"`. */

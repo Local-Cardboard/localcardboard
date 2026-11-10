@@ -1,6 +1,7 @@
 // Serializable snapshot types. Snapshots are stored in localStorage, so no
 // element references here: elements are described by labels and selectors.
 
+import type { LabelParts } from "./names";
 import type { PerfSummary } from "./perf";
 import type { TriggerSummary } from "./triggers";
 
@@ -62,8 +63,9 @@ export interface Rect {
 }
 
 export interface ElementSnap {
-  label: string; // [data-account-menu] Account menu div.menu
-  name: string; // Account menu
+  label: string; // div.menu "Account menu"; the copy tells alike labels apart (names.ts)
+  /** What the label is made from. Missing on captures saved before Nov 10, 2026. */
+  parts?: LabelParts;
   tagClass: string; // div.menu
   selector: string; // [data-account-menu]
   relation: Relation;

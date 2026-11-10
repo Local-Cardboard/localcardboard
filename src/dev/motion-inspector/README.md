@@ -66,6 +66,9 @@ To see the density bug, the density has to be real. Playwright's `deviceScaleFac
 | `perf.ts` | LoAF/long-task, refresh Hz, dropped-frame clusters, per-property cost (composite/paint/layout). |
 | `format.ts` | Lapse-format markdown: header, annotations, interaction, Performance, Triggers, element sections, ambient filter text, brief mode; inspect-card lines. |
 | `types.ts`, `easing.ts`, `dom.ts`, `store.ts` | Snapshot types; CSS easing evaluator; element naming/selectors/tool-UI detection; annotation capture storage (localStorage). |
+| `names.ts` | What the copy calls an element (see Names), with no DOM: `dom.ts` reads an element's parts, the formatter labels them. |
+
+**Names.** An element's label is its tag and its `#id` or first class, then its name in quotes: `span.badge "5"`, `div.menu "Account menu"`. The name is its `aria-label`, else its visible text, cut at 40 characters; a container of buttons gets none. A CSS-module class prints as its local name (`search-bar-module__BvPSCq__line` → `line`), so the label can be found in the stylesheet, and a number is never the whole name. Within one copy no two elements share a label: before printing, `format.ts` gives every element of a shared label its next class, then its position among its siblings (`div.card:nth-child(2)`), and numbers any still alike. The same element keeps one label across the annotations and the frame. A stable hook (a data attribute, id or role) stays in the selector, printed after the label: `div.menu "Account menu" — [data-account-menu]`. The inspect card and the name chip show the label alone. Captures saved before Nov 10, 2026 print their old label. Interaction state and the Triggers section still use the old short names (`"Account"`); the Sequence (#263) replaces Triggers.
 
 **Panel, input and Agentation**
 
