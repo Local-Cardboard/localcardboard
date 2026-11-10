@@ -22,13 +22,13 @@ A one-card search goes straight to that card's view (players expect this from Sc
 
 ## First feature to design
 
-Find a card: search page → results → card view → shop page, all the way through, in grayscale, before any other flow.
+Find a card: search page → results → card view → shop page, all the way through, before any other flow.
 
 ## Working rules for the look
 
 The look itself is open and is built up one component at a time. These rules stand meanwhile:
 
-- **Grayscale** until Ronny says otherwise. Colour is Sev's, delivered with the brand package.
+- **Colour** is in from Nov 9, 2026: Sev's palette (§ Systems, Color), starting with the search bar. A component takes colour as it is designed. Every colour is a palette variable, never a new hex, inside the contrast limits listed there. Before Nov 9 the look was grayscale.
 - **Dark only** at launch.
 - **Sev's logo is never textured:** it stays as Sev made it.
 - **Wording** is plain, short and friendly. On screen it's always "shop", never "store" or "LGS", and data never gets exclamation marks. Card words players use (NM, foil) need no explanation. The full voice comes from the "Voice and wording" ticket.
@@ -139,7 +139,7 @@ Find a card's components, in the order they're designed (Ronny may move one ahea
 
 A component named later (such as the shop picker) is added to its screen's list the day Ronny names it.
 
-**Icons** are Ronny's, made in Quiver; a labelled placeholder stands in until each arrives. **Card symbols** are Scryfall's, shown unchanged and in their own colours, like card images.
+**Icons** are made by Ronny and Claude together (from Nov 9, 2026; before that they were Ronny's alone, from Quiver); a labelled placeholder stands in until each is made. **Card symbols** are Scryfall's, shown unchanged and in their own colours, like card images.
 
 Each approved component gets an entry below: its job, parts, states, sizes and type, the icons it uses, and where it lives in Paper.
 
@@ -155,7 +155,7 @@ Filled in as components are designed ("Type, spacing and gray systems", #229).
 ### Spacing and sizing
 ### Color
 
-Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243). The values are in `src/app/palette.css`, in OKLCH. Nothing uses them yet: components stay gray until Ronny says.
+Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243). The values are in `src/app/palette.css`, in OKLCH. Colour goes into the components from Nov 9, 2026 (Ronny), starting with the search bar; each component takes it as it is designed.
 
 | Sev's colour | Hex | OKLCH | In the ramps |
 | --- | --- | --- | --- |
@@ -189,3 +189,5 @@ Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243). The values ar
 - Nov 9, 2026: the search bar's version is kept, not yet approved (Ronny, "Search bar", #235), after six rounds in the browser. The bar holds only what the player typed, with the round advanced-search button outside it (his mark on the Etsy reference). Filters set in advanced search never go into the bar: one line under it shows the first as "Type: Creature AND Legendary" and "+4 more", and a tap opens a panel over the page, so nothing below moves. The panel is a two-column ledger: field names on the left, values on the right, Scryfall's syntax in plain words, AND / OR / NOT as small capitals, and Clear all. The rounds are listed in `src/app/prototypes/search-bar/Harness.tsx`.
 - Nov 9, 2026: three rules for the search bar's ledger (Ronny). It explains only the filters picked in advanced search; whether syntax typed into the bar is explained too is decided when advanced search is designed. A ledger too long for its panel scrolls inside it; it does not grow into a full-height sheet. A filter that joins two different fields with OR gets a row named "Any of" ("Any of: Power: 4 or more OR Toughness: 5 or more").
 - Nov 9, 2026: the site's font is Bricolage Grotesque at 95% width (Ronny), picked on the search bar from twelve fonts, then from six widths. At 100% it was the widest of the twelve; at 95% "Garruk, Veiled Butcher // Garruk, Curse Breaker" fits one line at 375px.
+- Nov 9, 2026: colour is in (Ronny). Sev's palette goes into the site starting with the search bar: Prussian Blue as the ground, Wheat as the text, the Neutral ramp for surfaces and quiet text. Variables only, never a new hex, inside § Color's contrast limits. The grayscale rule ends here.
+- Nov 9, 2026: icons are made by Ronny and Claude together (Ronny), no longer by Ronny alone in Quiver. The first is his deck-search icon, which sits in the bar next to "Search cards": three stacked cards that shuffle when the player taps the bar and "find" a card when a search completes.

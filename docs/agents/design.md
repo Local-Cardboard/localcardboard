@@ -15,7 +15,7 @@ One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. 
 1. **References first.** Gather 4–6 real examples of just this component and place them in the row's references slot on `10 Components`. Mobbin is the source that works: Paper only loads images from public addresses, and a Mobbin result's short link (`https://mobbin.com/api/mcp/short/<id>`) is one. Make each example a 375px-wide artboard with that link as its `backgroundImage` (`backgroundSize: contain`, `backgroundPosition: 50% 0%`, `backgroundRepeat: no-repeat`, the height from the image's shape). Paper keeps its own copy, so the link's 30-day expiry doesn't matter. An example from a site Mobbin doesn't have (Scryfall, TCGplayer, Moxfield) needs a public screenshot link from Ronny: tell him which one is missing and ask for it. Ronny marks what he likes, with Paper comments or by drawing on them. If he brings his own sketch instead, start from that. No version is built before one of the two.
 2. **Versions, in the browser.** Ronny types `/emil:prototype <component>`. It builds 3 genuinely different versions (up to 5 if he asks), each exploring around what he marked, behind a picker on a dev-only page (`/prototypes/<component>` on `design`). Start the dev site and send him `/prototypes/<component>` at its HTTPS tailnet address (`CLAUDE.local.md` § Network has both, and how to stop the server when he's done); the motion inspector's copy needs HTTPS. He keeps one (`keep <name>`) or asks for another round around one (`riff <name>`). After the keep, changes to it go one at a time, each shown before the next, on `/preview`.
 3. **Done** means all of these, checked on `/preview` before calling it finished:
-   - 375px, dark ground, grays only;
+   - 375px, on the Prussian Blue ground, in the palette's colours (`DESIGN.md` § Color);
    - every state it has (normal, pressed, loading, empty, error, huge), tried with the `DESIGN.md` § Known hard content that fits it, each its own frame;
    - its motion, which follows Emil's craft rules, reviewed with the motion inspector (below);
    - the failure-checklist lines that apply, 44px tap targets and AA contrast included;
@@ -26,8 +26,8 @@ One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. 
 
 - **Reviewing motion.** `/prototypes/*` and `/preview` carry the motion inspector's bar at the bottom, in development only (`src/dev/motion-inspector/README.md`, #240). Ronny slows a version down (⇧S), freezes it (⌥P), records and scrubs an interaction (⇧R), inspects an element (⇧I) or annotates a frame (⇧A), then copies (⇧C) and pastes the text into the chat: each moving property with its timing, easing and value at that frame. Read it against Emil's rules before changing the motion. On the phone only the bar's buttons work. After any change to the inspector or how it loads, run `npm run motion:check`: its browser checks, against its own test page (`/motion-test`).
 - **Pieces** (price, freshness, distance, quantity, buttons) are settled inside their first component, then get their own row and are reused unchanged.
-- **Icons** are Ronny's, made in Quiver. Until one arrives, use a square slot of the icon's size labelled `Icon · Quiver · <name>`, and list every icon a component needs on its notes card.
-- **Card symbols** (mana and other symbols) are Scryfall's SVGs, unchanged and in their own colours even in grayscale.
+- **Icons** are made by Ronny and Claude together (from Nov 9, 2026; before that Ronny made them alone in Quiver). Until one is made, use a square slot of the icon's size labelled `Icon · <name>`, and list every icon a component needs on its notes card.
+- **Card symbols** (mana and other symbols) are Scryfall's SVGs, unchanged and in their own colours.
 - **Fonts** are picked on the first component (the search bar): once a version is kept, the picker shows it in 2–3 fonts. Load Emil's `typography` skill for this and for the scales. Once three components are approved, "Type, spacing and gray systems" (#229) turns the values they used into scales; later components follow them. Claude picks the grays.
 - **Screens.** Where whole screens are put together (Paper's `20 Screens`, or a page in the browser) is decided when the first screen opens, after the search area. Until then: a component not designed yet is a labelled gray box roughly the size it'll need, and a component Ronny names later gets a box the day he names it.
 
@@ -43,7 +43,7 @@ One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. 
 ## Who decides
 
 - **Ronny** designs the screens and decides the look. Put choices to him, each with a recommendation.
-- **Sev** does the logo, mascot, wordmark and colour. Design in **grayscale** until Ronny says otherwise, and never ask Ronny about colour. Choose gray values yourself.
+- **Sev** does the logo, mascot, wordmark and palette. **Colour is in from Nov 9, 2026.** Use the palette's `--color-*` variables (`src/app/palette.css`), never a new hex, and keep to the contrast limits in `DESIGN.md` § Color. Ronny decides which colour does which job, component by component: show him the role-to-colour mapping as a short table before changing styles, then the result on `/preview`.
 - **Sev's logo is never textured.** Showing Sev's black artwork in light gray on the dark ground is allowed; it isn't a colour change.
 
 ## Paper
