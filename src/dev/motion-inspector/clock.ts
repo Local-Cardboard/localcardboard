@@ -41,6 +41,8 @@ export class VirtualClock {
   private nextId = ID_BASE;
   private timers = new Map<number, VirtualTimer>();
   private rafCallbacks = new Map<number, (ts: number) => void>();
+  /** The frame being run, so a callback in it can cancel a later one (dispatchFrame). */
+  private dispatching: Map<number, (ts: number) => void> | null = null;
   private afterFrameHooks = new Set<() => void>();
   private rafRealHandle: number | null = null;
 
@@ -206,18 +208,8 @@ export class VirtualClock {
     }
     this.anchorVirtual = target;
     this.anchorReal = this.real.now();
-    const callbacks = this.rafCallbacks;
-    this.rafCallbacks = new Map();
     this.lastRafTs = Math.max(this.lastRafTs, target);
-    for (const cb of callbacks.values()) {
-      try {
-        cb(target);
-      } catch (err) {
-        queueMicrotask(() => {
-          throw err;
-        });
-      }
-    }
+    this.dispatchFrame(target);
   }
 
   // ---- requestAnimationFrame ----
@@ -231,7 +223,28 @@ export class VirtualClock {
 
   /** Returns false if the ID isn't one of ours. */
   cancelAnimationFrame(id: number): boolean {
-    return this.rafCallbacks.delete(id);
+    // A callback may cancel one queued after it in the frame being run.
+    const inFrame = this.dispatching?.delete(id) ?? false;
+    return this.rafCallbacks.delete(id) || inFrame;
+  }
+
+  /** Runs this frame's rAF callbacks; one cancelled by an earlier one doesn't run. */
+  private dispatchFrame(ts: number): void {
+    const callbacks = this.rafCallbacks;
+    this.rafCallbacks = new Map();
+    this.dispatching = callbacks;
+    // A Map's iteration skips entries deleted before they are reached.
+    for (const cb of callbacks.values()) {
+      try {
+        cb(ts);
+      } catch (err) {
+        // Match the browser: one failing callback doesn't stop the others.
+        queueMicrotask(() => {
+          throw err;
+        });
+      }
+    }
+    this.dispatching = null;
   }
 
   /**
@@ -255,18 +268,7 @@ export class VirtualClock {
     // rAF timestamps are the frame start, so they can trail now(); keep them monotonic.
     const ts = Math.max(this.toVirtual(Math.min(realTs, this.real.now())), this.lastRafTs);
     this.lastRafTs = ts;
-    const callbacks = this.rafCallbacks;
-    this.rafCallbacks = new Map();
-    for (const cb of callbacks.values()) {
-      try {
-        cb(ts);
-      } catch (err) {
-        // Match the browser: one failing callback doesn't stop the others.
-        queueMicrotask(() => {
-          throw err;
-        });
-      }
-    }
+    this.dispatchFrame(ts);
     for (const fn of this.afterFrameHooks) fn();
   }
 }

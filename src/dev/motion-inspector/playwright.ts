@@ -142,12 +142,15 @@ export function motionInspector(page: Page): MotionInspector {
       // Page-side functions are serialized by Playwright, so each one is self-contained.
       const status = () =>
         (window as unknown as W).__motionInspector.getState().video?.status ?? null;
-      // Our shortcuts ignore keys typed into a field: take focus out of any first.
-      await page.evaluate(() => {
-        let a = document.activeElement;
-        while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
-        (a as HTMLElement | null)?.blur?.();
-      });
+      // Our shortcuts ignore keys typed into a field: take focus out of any first,
+      // when starting and again when stopping (the interaction may focus one).
+      const blurField = () =>
+        page.evaluate(() => {
+          let a = document.activeElement;
+          while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+          (a as HTMLElement | null)?.blur?.();
+        });
+      await blurField();
       await page.keyboard.press("Shift+KeyV");
       await until(
         page,
@@ -159,7 +162,10 @@ export function motionInspector(page: Page): MotionInspector {
         await interaction();
         await page.waitForTimeout(settleMs);
       } finally {
-        if ((await page.evaluate(status)) === "recording") await page.keyboard.press("Shift+KeyV");
+        if ((await page.evaluate(status)) === "recording") {
+          await blurField();
+          await page.keyboard.press("Shift+KeyV");
+        }
       }
       await until(
         page,

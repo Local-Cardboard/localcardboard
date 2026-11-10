@@ -279,7 +279,7 @@ async function runSections() {
     const problem = await Promise.race([
       s.run().then(
         () => null,
-        (e) => e.message.split("\n")[0],
+        (e) => (process.env.MOTION_CHECK_DEBUG ? e.message : e.message.split("\n")[0]),
       ),
       new Promise((resolve) => {
         timer = setTimeout(
@@ -1376,6 +1376,90 @@ section("record", async () => {
   );
   await engine(() => window.__motionInspector.exitReplay());
   await setSpeed(1);
+});
+
+// ================================================================ a take's notes stay with that take, across reloads
+section("take-ids", async () => {
+  const pinCount = async () => (await state()).replay?.pins?.length ?? 0;
+  const take = async () => {
+    await engine(() => window.__motionInspector.startRecording());
+    await page.click(".account-trigger");
+    await wait(500);
+    await engine(() => window.__motionInspector.stopRecording());
+    await wait(300);
+  };
+  const annotating = async () =>
+    (await inPanel("button[aria-label='Annotate']").getAttribute("aria-pressed")) === "true";
+  const annotate = async (text, nth) => {
+    if (!(await annotating())) await page.keyboard.press("Shift+KeyA");
+    await wait(400);
+    // By position: on the timeline the page's frames are held, so Playwright's
+    // "stable" test for a locator click never passes.
+    const card = await page.locator(".card").nth(nth).boundingBox();
+    await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
+    await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+    await wait(300);
+    await page.keyboard.type(text);
+    await page.keyboard.press("Enter");
+    await wait(400);
+    if (await annotating()) await page.keyboard.press("Shift+KeyA");
+    await wait(400);
+  };
+  await take();
+  await annotate("a note on this take", 1);
+  const pinsBefore = await pinCount();
+  await engine(() => window.__motionInspector.exitReplay());
+  await page.reload();
+  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await wait(1500);
+  await take();
+  await annotate("a note on the new take", 2); // another card: the same one edits its note
+  const pinsAfter = await pinCount();
+  await engine(() => window.__motionInspector.exitReplay());
+  await page.click(".account-trigger"); // close the menu again
+  await wait(500);
+  check(
+    "a new take after a reload doesn't get the last session's notes",
+    pinsBefore === 1 && pinsAfter === 1,
+    JSON.stringify({ pinsBefore, pinsAfter }),
+  );
+});
+
+// ================================================================ a stopped take lets go of the page's animations
+section("take-cleanup", async () => {
+  // The listeners takes put on a long-lived script animation, counted after three takes.
+  const cdp = await context.newCDPSession(page);
+  await engine(() => {
+    window.__endless = document
+      .querySelector(".card")
+      .animate([{ outlineColor: "transparent" }, { outlineColor: "transparent" }], {
+        duration: 1000,
+        iterations: Infinity,
+      });
+  });
+  const listenersOnEndless = async () => {
+    const { result } = await cdp.send("Runtime.evaluate", { expression: "window.__endless" });
+    const { listeners } = await cdp.send("DOMDebugger.getEventListeners", {
+      objectId: result.objectId,
+    });
+    return listeners.filter((l) => ["finish", "cancel", "remove"].includes(l.type)).length;
+  };
+  for (let i = 0; i < 3; i++) {
+    await engine(() => window.__motionInspector.startRecording());
+    await wait(200);
+    await engine(() => window.__motionInspector.stopRecording());
+    await wait(100);
+    await engine(() => window.__motionInspector.exitReplay());
+    await wait(100);
+  }
+  const left = await listenersOnEndless();
+  await engine(() => window.__endless.cancel());
+  await cdp.detach();
+  check(
+    "a stopped take leaves no listeners on the page's animations",
+    left === 0,
+    `${left} listeners`,
+  );
 });
 
 // ================================================================ true distances at any density and zoom
@@ -3250,6 +3334,30 @@ section("adapter", async () => {
   await mi.exitReplay();
   await page.click(".account-trigger");
   await wait(700);
+  // An interaction that leaves a field focused: ⇧V typed into it would be text.
+  const miFormVideo = await mi
+    .videoTake(
+      async () => {
+        await page.click(".feedback-trigger");
+        await page.waitForSelector(".feedback-input");
+        await page.focus(".feedback-input");
+        await page.keyboard.type("x");
+      },
+      { settleMs: 300, timeoutMs: 3000 },
+    )
+    .then(
+      (s) => s.video?.status ?? "no video",
+      (e) => e.message.split("\n")[0],
+    );
+  if ((await state()).mode === "replay") await mi.exitReplay();
+  await page.click(".feedback-send");
+  await page.waitForSelector(".feedback-trigger");
+  await wait(500);
+  check(
+    "adapter: videoTake() stops even when the interaction leaves a field focused",
+    miFormVideo === "ready",
+    miFormVideo,
+  );
   const miErr = await mi.seek(10).then(
     () => "no error",
     (e) => e.message,

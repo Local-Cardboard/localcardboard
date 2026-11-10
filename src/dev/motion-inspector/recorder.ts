@@ -148,7 +148,13 @@ export interface RecorderOptions {
   firstPaint?: () => number | null;
 }
 
-let takeIds = 0;
+/**
+ * Take IDs, unique across reloads: saved annotations keep the ID of the take they
+ * were pinned to, so a count that restarted at 1 gave a new take the last
+ * session's pins. Starts from the clock and counts up.
+ */
+let lastTakeId = 0;
+const nextTakeId = () => (lastTakeId = Math.max(lastTakeId + 1, Date.now()));
 
 const MAX_OPS = 60_000;
 const MAX_DURATION = 120_000;
@@ -221,6 +227,8 @@ function isToolNode(node: Node): boolean {
 export class Recorder {
   private take: Take;
   private records = new Map<Animation, AnimRecord>();
+  /** Removes the listeners noteAnimation put on the page's animations. */
+  private unlisten: (() => void)[] = [];
   /** Page-load take: on the page before the engine booted (seen early, or found at boot). */
   private onPageAtBoot = new WeakSet<AnimRecord>();
   private seq = 0;
@@ -242,7 +250,7 @@ export class Recorder {
     pageFactor(true); // measured as the take starts, before the observer below is listening
     const startedAt = opts.origin ?? host.now();
     this.take = {
-      id: ++takeIds,
+      id: nextTakeId(),
       pageLoad: !!opts.early,
       framesReal: [host.realNow()],
       startedAt,
@@ -386,9 +394,17 @@ export class Recorder {
       if (finished) rec.finishedAt ??= t;
       else rec.endedAt ??= t;
     };
-    anim.addEventListener("finish", end(true));
-    anim.addEventListener("cancel", end(false));
-    anim.addEventListener("remove", end(false));
+    const onFinish = end(true);
+    const onEnd = end(false);
+    anim.addEventListener("finish", onFinish);
+    anim.addEventListener("cancel", onEnd);
+    anim.addEventListener("remove", onEnd);
+    // Taken off at stop: a long-lived animation would otherwise keep every take alive.
+    this.unlisten.push(() => {
+      anim.removeEventListener("finish", onFinish);
+      anim.removeEventListener("cancel", onEnd);
+      anim.removeEventListener("remove", onEnd);
+    });
   }
 
   /** Keep the animation's time map accurate: add a segment when it drifts (pause, seek, rate change). */
@@ -548,6 +564,8 @@ export class Recorder {
       this.observer.disconnect();
       window.removeEventListener("input", this.onInput, true);
       window.removeEventListener("change", this.onInput, true);
+      for (const off of this.unlisten) off();
+      this.unlisten = [];
       if (this.frameHandle !== null) this.host.cancelFrame(this.frameHandle);
       this.take.duration = Math.max(t, this.take.frames[this.take.frames.length - 1] ?? 0);
       const fp = this.firstPaint?.();

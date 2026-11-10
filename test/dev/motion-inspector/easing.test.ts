@@ -23,6 +23,17 @@ describe("parseEasing", () => {
     expect(parseEasing("step-start")(0.01)).toBe(1);
   });
 
+  it("steps() jumps at the start and on each boundary, as CSS does", () => {
+    expect(parseEasing("step-start")(0)).toBe(1);
+    expect(parseEasing("steps(4, jump-start)")(0)).toBe(0.25);
+    expect(parseEasing("steps(4, jump-start)")(0.25)).toBe(0.5);
+    expect(parseEasing("steps(4)")(0.25)).toBe(0.25);
+    expect(parseEasing("steps(4, jump-both)")(0)).toBe(0.2);
+    expect(parseEasing("steps(4, jump-both)")(0.5)).toBe(0.6);
+    expect(parseEasing("steps(5, jump-none)")(0.2)).toBe(0.25);
+    expect(parseEasing("steps(5, jump-none)")(0)).toBe(0);
+  });
+
   it("handles linear() with and without stops", () => {
     expect(parseEasing("linear(0, 1)")(0.25)).toBeCloseTo(0.25);
     expect(parseEasing("linear(0, 0.5 80%, 1)")(0.4)).toBeCloseTo(0.25);

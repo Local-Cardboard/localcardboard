@@ -28,25 +28,16 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): Eas
   };
 }
 
+/** CSS steps(): the steps taken so far, one more for a jump at the start, over the jumps. */
 function steps(count: number, position: string): EasingFn {
   const n = Math.max(1, Math.floor(count));
+  const atStart = position === "jump-start" || position === "start" || position === "jump-both";
+  const jumps = position === "jump-none" ? n - 1 : position === "jump-both" ? n + 1 : n;
   return (t) => {
     if (t >= 1) return 1;
-    if (t <= 0)
-      return position === "jump-start" || position === "start" || position === "jump-both"
-        ? 1 / (n + 1)
-        : 0;
-    switch (position) {
-      case "jump-start":
-      case "start":
-        return Math.min(1, Math.ceil(t * n) / n);
-      case "jump-none":
-        return n === 1 ? 0 : Math.min(1, Math.floor(t * n) / (n - 1));
-      case "jump-both":
-        return Math.min(1, (Math.floor(t * n) + 1) / (n + 1));
-      default:
-        return Math.floor(t * n) / n;
-    }
+    if (jumps <= 0) return 0;
+    const step = Math.floor(Math.max(0, t) * n) + (atStart ? 1 : 0);
+    return Math.min(step, jumps) / jumps;
   };
 }
 

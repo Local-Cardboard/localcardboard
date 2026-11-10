@@ -58,6 +58,16 @@ export class VideoCapture {
       selfBrowserSurface: "include",
       surfaceSwitching: "exclude",
     } as DisplayMediaStreamOptions);
+    try {
+      return await VideoCapture.record(stream);
+    } catch (err) {
+      // The tab is shared by now: a recorder that can't start must not leave it so.
+      for (const t of stream.getTracks()) t.stop();
+      throw err;
+    }
+  }
+
+  private static async record(stream: MediaStream): Promise<VideoCapture> {
     const mimeType = pickMimeType();
     const recorder = new MediaRecorder(stream, {
       mimeType: mimeType || undefined,

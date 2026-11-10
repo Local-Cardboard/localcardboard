@@ -162,6 +162,28 @@ describe("VirtualClock", () => {
     expect(ran).toBe(false);
   });
 
+  it("cancels a callback from an earlier one in the same frame, stepped or not", () => {
+    const { real, clock } = setup();
+    const ran: string[] = [];
+    let b = 0;
+    clock.requestAnimationFrame(() => {
+      ran.push("a");
+      expect(clock.cancelAnimationFrame(b)).toBe(true);
+    });
+    b = clock.requestAnimationFrame(() => ran.push("b"));
+    real.frame();
+    expect(ran).toEqual(["a"]);
+
+    clock.setFrozen(true);
+    clock.requestAnimationFrame(() => {
+      ran.push("c");
+      clock.cancelAnimationFrame(b);
+    });
+    b = clock.requestAnimationFrame(() => ran.push("d"));
+    clock.stepFrozen(16);
+    expect(ran).toEqual(["a", "c"]);
+  });
+
   it("rejects non-positive speeds", () => {
     const { clock } = setup();
     expect(() => clock.setSpeed(0)).toThrow();
