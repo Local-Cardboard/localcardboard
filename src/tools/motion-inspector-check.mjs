@@ -935,12 +935,32 @@ try {
   await engine(() => window.__motionInspector.exitReplay());
   await setSpeed(1);
 
+  // What the inspector's own shadow root holds.
+  const shadowHas = (sel) =>
+    page.evaluate(
+      (sel) => !!document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel),
+      sel,
+    );
+  const shadowText = (sel) =>
+    page.evaluate(
+      (sel) =>
+        document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel)
+          ?.textContent ?? null,
+      sel,
+    );
+
   // ================================================================ true distances at any density and zoom
   // Chromium reports a CSS transition's transform keyframes in device pixels: the test
   // page's 2px hover lift read as 4px at density 2, and scrubbed to 3.98px.
   const liftCard = page.locator(".card").first();
-  const cardLift = () =>
-    engine(() => -new DOMMatrix(getComputedStyle(document.querySelector(".card")).transform).m42);
+  // How far up (px) the first element matching `selector` sits from its resting place.
+  const liftOf = (selector) =>
+    engine(
+      (selector) =>
+        -new DOMMatrix(getComputedStyle(document.querySelector(selector)).transform).m42,
+      selector,
+    );
+  const cardLift = () => liftOf(".card");
   const says2px = (copy) => /transform: [^\n]*\[none → translateY\(-2px\)\]/.test(copy);
   const liftLine = (copy) =>
     copy.match(/transform: [^\n]*\[none → [^\n]*/)?.[0] ?? "no lift in the copy";
@@ -1062,9 +1082,7 @@ try {
   await engine(() => document.activeElement.blur());
   const focusedAt = (await state()).replay.markers[0];
   await seekTo(focusedAt + 400);
-  const focusLift = await engine(
-    () => -new DOMMatrix(getComputedStyle(document.querySelector(".focus-lift")).transform).m42,
-  );
+  const focusLift = await liftOf(".focus-lift");
   check(
     "a keyboard-focused look reached through a transition holds the same way",
     focusVisible && Math.abs(focusLift - 2) < 0.01,
@@ -1085,8 +1103,8 @@ try {
   const middleOf = (b) => [b.x + b.w / 2, b.y + b.h / 2];
   // The data-pick name of the element under the overlay box `selector`; "other" for
   // an element with no name, null when nothing is outlined.
-  const outlinedBy = (selector) =>
-    engine((selector) => {
+  const outlinedBy = (selector, on = page) =>
+    on.evaluate((selector) => {
       const box = document
         .querySelector("[data-motion-inspector]")
         .shadowRoot.querySelector(selector);
@@ -1221,13 +1239,6 @@ try {
 
   // ---- Annotate picks by the same rule: for the length of one click the inspector
   // answers Agentation's "what is at this point" with the picker's element.
-  const overlayText = (selector) =>
-    engine(
-      (selector) =>
-        document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(selector)
-          ?.textContent ?? null,
-      selector,
-    );
   const overlayCount = (selector) =>
     engine(
       (selector) =>
@@ -1275,7 +1286,7 @@ try {
   await engine(() => window.__motionInspector.toggleInspect()); // Annotate alone
   const fading = await pickBox("fading");
   const annotateOutline = await outlinedAt(...middleOf(fading));
-  const chip = (await overlayText(".pick-chip")) ?? "";
+  const chip = (await shadowText(".pick-chip")) ?? "";
   check(
     "with Annotate on, hovering shows one outline and a name chip, and none of Agentation's own",
     annotateOutline === "fading" &&
@@ -1461,7 +1472,7 @@ try {
   await page.keyboard.press("ArrowUp");
   await wait(100);
   const steppedOut = await outlinedBy(".inspect-box");
-  const steppedChip = (await overlayText(".pick-chip")) ?? "";
+  const steppedChip = (await shadowText(".pick-chip")) ?? "";
   await page.keyboard.press("ArrowDown");
   await wait(100);
   const steppedIn = await outlinedBy(".inspect-box");
@@ -1592,19 +1603,6 @@ try {
   await page.mouse.move(5, 5);
 
   // ================================================================ step 3 and fixes
-  const shadowHas = (sel) =>
-    page.evaluate(
-      (sel) => !!document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel),
-      sel,
-    );
-  const shadowText = (sel) =>
-    page.evaluate(
-      (sel) =>
-        document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel)
-          ?.textContent ?? null,
-      sel,
-    );
-
   // Frozen: → steps the page one frame; inspect shows the element under the pointer.
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.click(".account-trigger");
@@ -2311,18 +2309,7 @@ try {
   });
   await mp.touchscreen.tap(tapped.x, tapped.y);
   await mp.waitForTimeout(300);
-  const tapOutline = await mp.evaluate(() => {
-    const box = document
-      .querySelector("[data-motion-inspector]")
-      .shadowRoot.querySelector(".inspect-box");
-    if (!box) return null;
-    const o = box.getBoundingClientRect();
-    const same = (el) => {
-      const r = el.getBoundingClientRect();
-      return ["left", "top", "width", "height"].every((k) => Math.abs(r[k] - o[k]) < 0.5);
-    };
-    return [...document.querySelectorAll("[data-pick]")].find(same)?.dataset.pick ?? "other";
-  });
+  const tapOutline = await outlinedBy(".inspect-box", mp);
   check("touch: a tap 10px from the tiny shape picks it", tapOutline === "dot", `${tapOutline}`);
   // While annotating, the first tap goes through: Agentation opens its note box on the tapped element.
   await mp.locator("[data-motion-inspector] button[aria-label='Annotate']").tap();
