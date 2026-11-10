@@ -26,8 +26,6 @@ export const PANEL_CSS = `
      The origin is the anchor point: the bar's centre, at the edge it is pinned to. */
   scale: var(--vs, 1);
   --lift-ms: 240ms;
-  /* One gentle curve for the bar coming back after a pinch (touch): on the strong
-     curve a fade is nine-tenths done in its first quarter, which reads as a pop. */
   transition: opacity 160ms var(--ease-out), translate var(--lift-ms) var(--ease-out), scale var(--lift-ms) var(--ease-out);
   z-index: 2147483000;
   font: 500 12px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;

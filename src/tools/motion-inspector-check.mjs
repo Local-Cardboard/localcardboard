@@ -430,6 +430,22 @@ section("bar", async () => {
     stepsInMenu === 0,
     `${stepsInMenu} steps`,
   );
+  // Inspect switched on by a click leaves focus on its button: ↑ still steps out.
+  await inPanel("button[aria-label='Inspect']").click();
+  await page.mouse.move(600, 300);
+  await wait(200);
+  await page.keyboard.press("ArrowUp");
+  const stepsFromButton = await engine(() => window.__motionInspector.stepped.levels);
+  await inPanel("button[aria-label='Inspect']").click();
+  await page.mouse.move(600, 300);
+  await page.evaluate(() =>
+    document.querySelector("[data-motion-inspector]").shadowRoot.activeElement?.blur(),
+  );
+  check(
+    "with focus on a bar button and no menu open, ↑ still steps the outline out",
+    stepsFromButton === 1,
+    `${stepsFromButton} steps`,
+  );
   // Only a shortcut switches the bar's motion off: not Shift alone, not a letter typed on the page.
   const instantAfter = async (key) => {
     await page.keyboard.press(key);
@@ -3791,7 +3807,12 @@ section("zoom", async () => {
       .find((b) => b.textContent === "Agentation settings")
       .click(),
   );
-  await wait(700);
+  // Measured once they are shown (the reveal is what places them on the bar): a fixed
+  // wait came too early under load, with both densities running.
+  await until(() =>
+    document.querySelector("agentation-toolbar")?.hasAttribute("data-motion-inspector-reveal"),
+  );
+  await wait(300);
   const zoomSettings = await inAgentation("[data-agentation-settings-panel]");
   const zoomSettingsBar = await onScreen(".clip");
   await page.mouse.wheel(60, -40); // and it stays on the bar through a pan

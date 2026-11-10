@@ -92,6 +92,16 @@ describe("startAtFirstPaint", () => {
     expect(currentTimeAt(r, 19)).toBe(17);
   });
 
+  it("runs from its real start, not from a first sample taken late (found when the engine started)", () => {
+    // Began 5ms after first paint; the engine booted 300ms after it and read it 295ms in.
+    const r = rec({ kind: "css-animation", bornAt: 5, segments: [{ t: 300, ct: 295, rate: 1 }] });
+    startAtFirstPaint(r);
+    expect(currentTimeAt(r, 0)).toBe(0);
+    expect(currentTimeAt(r, 100)).toBe(95);
+    expect(currentTimeAt(r, 300)).toBe(295);
+    expect(startTimeOf(r)).toBe(5);
+  });
+
   it("leaves an animation that started a frame or more after first paint as it was", () => {
     const r = rec({ bornAt: 40, segments: [{ t: 40, ct: 0, rate: 1 }] });
     startAtFirstPaint(r);

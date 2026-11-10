@@ -32,25 +32,25 @@ export interface ShortcutActions {
   isAnnotating(): boolean;
 }
 
-/** Shift + these letters are the inspector's (the switch below). */
-const SHIFT_LETTERS = new Set([
-  "KeyS",
-  "KeyD",
-  "KeyL",
-  "KeyR",
-  "KeyI",
-  "KeyA",
-  "KeyF",
-  "KeyV",
-  "KeyC",
-]);
+/** The inspector's Shift + letter shortcuts, by physical key. */
+const SHIFT_KEYS: Record<string, (engine: Engine, actions: ShortcutActions) => void> = {
+  KeyS: (engine) => engine.cycleSpeed(),
+  KeyD: (engine) => engine.cycleDetail(),
+  KeyL: (engine) => engine.startPageLoadTake(), // cancelled, which also keeps Agentation's L (layout mode) off
+  KeyR: (engine) => engine.toggleRecording(),
+  KeyI: (engine) => engine.toggleInspect(),
+  KeyA: (_, actions) => actions.toggleAnnotate(),
+  KeyF: (engine) => engine.cycleFilter(),
+  KeyV: (engine) => engine.videoShortcut(), // in the keydown: tab capture needs the user gesture
+  KeyC: (_, actions) => actions.copy(),
+};
 
 /** A key the inspector acts on with Shift or Alt: the bar changes at once for these. */
 export function isBarShortcut(e: KeyboardEvent): boolean {
   if (e.isComposing || e.metaKey || e.ctrlKey) return false;
   if (isTypingTarget(e.composedPath()[0] ?? null)) return false;
   if (e.altKey && !e.shiftKey) return e.code === "KeyP";
-  return e.shiftKey && !e.altKey && SHIFT_LETTERS.has(e.code);
+  return e.shiftKey && !e.altKey && e.code in SHIFT_KEYS;
 }
 
 export function installShortcuts(engine: Engine, actions: ShortcutActions): () => void {
@@ -61,9 +61,13 @@ export function installShortcuts(engine: Engine, actions: ShortcutActions): () =
 
     if (!e.shiftKey && !e.altKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
       if (!engine.getState().inspect && !actions.isAnnotating()) return;
-      // From the bar's own controls they are the bar's: its menus move through their rows.
+      // From the bar while one of its menus is open they are the menu's: they move
+      // through its rows (the first one comes from the button that opened it).
       const from = e.composedPath()[0];
-      if (from instanceof Element && isToolUI(from)) return;
+      if (from instanceof Element && isToolUI(from)) {
+        const root = from.getRootNode();
+        if (root instanceof ShadowRoot && root.querySelector(".menu")) return;
+      }
       // Taken from the page, a held key too: it would scroll the page under the outline.
       e.preventDefault();
       e.stopPropagation();
@@ -90,44 +94,11 @@ export function installShortcuts(engine: Engine, actions: ShortcutActions): () =
       return;
     }
     if (!e.shiftKey || e.altKey) return;
-    switch (e.code) {
-      case "KeyS":
-        e.preventDefault();
-        engine.cycleSpeed();
-        break;
-      case "KeyD":
-        e.preventDefault();
-        engine.cycleDetail();
-        break;
-      case "KeyL":
-        e.preventDefault(); // also keeps Agentation's L (layout mode) off
-        engine.startPageLoadTake();
-        break;
-      case "KeyR":
-        e.preventDefault();
-        engine.toggleRecording();
-        break;
-      case "KeyI":
-        e.preventDefault();
-        engine.toggleInspect();
-        break;
-      case "KeyA":
-        e.preventDefault();
-        actions.toggleAnnotate();
-        break;
-      case "KeyF":
-        e.preventDefault();
-        engine.cycleFilter();
-        break;
-      case "KeyV":
-        e.preventDefault();
-        engine.videoShortcut(); // in this keydown: tab capture needs the user gesture
-        break;
-      case "KeyC":
-        // Not cancelled: Agentation's C copies if it has annotations, and its onCopy appends ours.
-        actions.copy();
-        break;
-    }
+    const run = SHIFT_KEYS[e.code];
+    if (!run) return;
+    // ⇧C is not cancelled: Agentation's C copies if it has annotations, and its onCopy appends ours.
+    if (e.code !== "KeyC") e.preventDefault();
+    run(engine, actions);
   };
   const onKeyUp = (e: KeyboardEvent) => {
     if (e.code === "KeyS") engine.setScopePicking(false);

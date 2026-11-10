@@ -154,7 +154,14 @@ export interface RecorderOptions {
  * session's pins. Starts from the clock and counts up.
  */
 let lastTakeId = 0;
-const nextTakeId = () => (lastTakeId = Math.max(lastTakeId + 1, Date.now()));
+// Real time: the page's Date.now is the inspector's, which runs ahead at 2× and would
+// let a reload start below the last session's IDs. Read at call time (realtime.ts
+// saves the real one on window), so this module loads without a window in tests.
+const realDateNow = () =>
+  (
+    globalThis as { __motionInspectorReal?: { dateNow(): number } }
+  ).__motionInspectorReal?.dateNow() ?? Date.now();
+const nextTakeId = () => (lastTakeId = Math.max(lastTakeId + 1, realDateNow()));
 
 const MAX_OPS = 60_000;
 const MAX_DURATION = 120_000;
@@ -624,13 +631,17 @@ export function currentTimeAt(rec: AnimRecord, t: number): number | null {
  * Page-load take, for an animation on the page before the engine booted: if its clock
  * began within a frame after first paint (take time 0), it was already in that paint
  * at its first keyframe; the clock only starts on the next tick. So it is born at 0
- * and its clock holds at 0 until its first sample. Without this, 0ms showed it not
+ * and its clock holds at 0 until it began. Without this, 0ms showed it not
  * yet born, or before its start: the test page's boot bar full instead of empty.
  */
 export function startAtFirstPaint(rec: AnimRecord): void {
-  if (!(rec.bornAt > 0 && rec.bornAt < FRAME_MS)) return;
+  const start = rec.bornAt;
+  if (!(start > 0 && start < FRAME_MS)) return;
+  // Held at its first keyframe until its clock began, then running from there: its
+  // first sample may come much later (found when the engine started).
+  const rate = rec.segments.find((s) => s.rate > 0)?.rate ?? 1;
   rec.bornAt = 0;
-  rec.segments.unshift({ t: 0, ct: 0, rate: 0 });
+  rec.segments.unshift({ t: 0, ct: 0, rate: 0 }, { t: start, ct: 0, rate });
 }
 
 /** Recording time at which the animation's currentTime was 0 (its start), if it ran forwards. */
