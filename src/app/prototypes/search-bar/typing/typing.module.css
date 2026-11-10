@@ -1,0 +1,114 @@
+/* The three "starts to type" versions: layers over the kept search bar. The
+   stage wraps the bar exactly, so 0,0 is the bar's top-left corner. The bar is
+   48px tall and ends 56px before the stage's right edge (the round button and
+   its gap); its icon is 24px, 12px in; typed text starts 44px in. */
+.stage {
+  position: relative;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* Deal: a copy of the deck's top card (18×9, sitting 3px across and 4px down
+   inside the icon) hops 10px toward the text and fades. It stops short of
+   the first letter, so it never covers what is being typed. */
+.deal {
+  position: absolute;
+  left: 15px;
+  top: 16px;
+  width: 18px;
+  height: 9px;
+  overflow: visible;
+  pointer-events: none;
+  fill: var(--color-text-muted);
+  opacity: 0;
+  animation: deal 300ms var(--ease-out);
+}
+
+/* It stays solid for the first half of the slide, so it is seen leaving. */
+@keyframes deal {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  50% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(10px, -5px);
+  }
+}
+
+/* Handoff: our own "Search cards" over the field, so it can leave with a
+   movement. The field's own placeholder is hidden while this version is on. */
+.handoffStage input::placeholder {
+  color: transparent;
+}
+
+.handoff {
+  position: absolute;
+  left: 44px;
+  top: 0;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  color: var(--color-text-muted);
+  font-size: max(1rem, 16px);
+  /* Coming back (the bar was cleared): a little slower than leaving. */
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out);
+}
+
+.handoff[data-typed] {
+  opacity: 0;
+  transform: translateY(-8px);
+  transition-duration: 150ms;
+}
+
+/* Pulse: a ring the bar's own shape and the outline's own green, growing 6px
+   on every side as it fades. */
+.pulse {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(100% - 56px);
+  height: 48px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--color-primary-bright);
+  border-radius: 24px;
+  pointer-events: none;
+  opacity: 0;
+  animation: pulse 300ms var(--ease-out);
+}
+
+/* The ring holds its green while it grows, then fades. */
+@keyframes pulse {
+  from {
+    opacity: 0.9;
+    transform: none;
+  }
+  50% {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.04, 1.25);
+  }
+}
+
+/* Reduced motion: nothing travels. The placeholder still fades. */
+@media (prefers-reduced-motion: reduce) {
+  .deal,
+  .pulse {
+    animation: none;
+  }
+
+  .handoff {
+    transition-property: opacity;
+  }
+
+  .handoff[data-typed] {
+    transform: none;
+  }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   FILTER_SETS,
   LONGEST_NAME,
@@ -11,11 +11,17 @@ import {
 import { SearchBar } from "@/components/search-bar/SearchBar";
 import { siteFont } from "@/components/site-font";
 import styles from "./harness.module.css";
+import { Picker } from "./typing/Picker";
+import { TYPING_VARIANTS, stageClass } from "./typing/variants";
 
 // The search bar Ronny kept (docs/agents/design.md § Designing a component,
 // step 2), on a page for trying it with hard content. The picker is gone:
 // nothing is left to flip. The component itself is in src/components/search-bar,
 // and /preview shows it one frame per state.
+//
+// The picker is back for one question (Ronny, Nov 9, late): what happens the
+// moment a player starts to type a card name? Three versions, in ./typing, each
+// a layer over the kept bar. Deleted, or folded into the bar, once he keeps one.
 //
 // How it got here (Nov 9), each round a riff on Ronny's pick from the one before:
 // 1. Gives way, Wraps, Chips → Chips: the bar holds only what was typed; the
@@ -63,8 +69,38 @@ const SPECIMEN_NAMES = [
 ];
 const SPECIMEN_PRICES = ["$0.25", "$1.11", "$14.99", "$1,111.00", "$24,999.99"];
 
-export function Harness() {
+export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
   const [text, setText] = useState("");
+  // Which "starts to type" version is showing; `run` re-mounts it for a replay.
+  const [variant, setVariant] = useState(
+    initialVariant >= 0 && initialVariant < TYPING_VARIANTS.length ? initialVariant : 0,
+  );
+  const [run, setRun] = useState(0);
+  // Counts each time the bar goes from empty to typed.
+  const [started, setStarted] = useState(0);
+  const type = (next: string) => {
+    if (text === "" && next !== "") setStarted((n) => n + 1);
+    setText(next);
+  };
+  const pick = useCallback((index: number) => {
+    setVariant(index);
+    setRun((n) => n + 1);
+    setStarted(0);
+    const url = new URL(window.location.href);
+    url.searchParams.set("v", String(index + 1));
+    window.history.replaceState(null, "", url);
+  }, []);
+  // Replay: the bar is emptied, then a first letter is typed for you.
+  const replay = useCallback(() => {
+    setRun((n) => n + 1);
+    setStarted(0);
+    setText("");
+    setTimeout(() => {
+      setText("S");
+      setStarted(1);
+    }, 400);
+  }, []);
+  const { Layer, className: variantClass } = TYPING_VARIANTS[variant] ?? TYPING_VARIANTS[0]!;
   // Which sample set the round button turns on, and whether it's on.
   const [setKey, setSetKey] = useState("and-or");
   const [on, setOn] = useState(true);
@@ -75,28 +111,37 @@ export function Harness() {
 
   return (
     <div className={styles.page}>
+      <Picker
+        names={TYPING_VARIANTS.map((v) => v.name)}
+        current={variant}
+        onPick={pick}
+        onReplay={replay}
+      />
       {/* The phone: 375px, dark ground. Parts not designed yet are labelled boxes. */}
       <div className={styles.phone} style={siteFont}>
         <div className={styles.box} style={{ height: 56 }}>
           Top bar
         </div>
         <div className={styles.searchArea}>
-          <SearchBar
-            value={text}
-            onChange={(next) => {
-              setText(next);
-              setStatus("idle");
-            }}
-            onSearch={() => {
-              setStatus("searching");
-              setTimeout(() => setStatus("found"), 1200);
-            }}
-            status={status}
-            filters={filters}
-            onClearFilters={() => setOn(false)}
-            onUndoClear={() => setOn(true)}
-            onAdvancedSearch={() => setOn(!on)}
-          />
+          <div key={run} className={`${stageClass} ${variantClass ?? ""}`}>
+            <SearchBar
+              value={text}
+              onChange={(next) => {
+                type(next);
+                setStatus("idle");
+              }}
+              onSearch={() => {
+                setStatus("searching");
+                setTimeout(() => setStatus("found"), 1200);
+              }}
+              status={status}
+              filters={filters}
+              onClearFilters={() => setOn(false)}
+              onUndoClear={() => setOn(true)}
+              onAdvancedSearch={() => setOn(!on)}
+            />
+            <Layer started={started} typed={text !== ""} />
+          </div>
         </div>
         <div className={styles.box} style={{ height: 480, margin: "0 16px" }}>
           Trending shelf
@@ -154,7 +199,7 @@ export function Harness() {
         </p>
         <div className={styles.samples}>
           {SAMPLES.map((s) => (
-            <button key={s.label} type="button" onClick={() => setText(s.text)}>
+            <button key={s.label} type="button" onClick={() => type(s.text)}>
               {s.label}
             </button>
           ))}
