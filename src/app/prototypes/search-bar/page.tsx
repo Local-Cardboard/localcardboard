@@ -12,18 +12,12 @@ export const metadata: Metadata = {
   robots: { index: false },
 };
 
-export default async function SearchBarPrototypePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ v?: string }>;
-}) {
-  // ?v=2 opens the second "starts to type" version (the picker keeps it in the address).
-  const { v } = await searchParams;
+export default function SearchBarPrototypePage() {
   if (process.env.NODE_ENV === "development") {
     /* eslint-disable @typescript-eslint/no-require-imports -- loaded only in development, see above */
     const { Harness } = require("./Harness") as typeof import("./Harness");
     /* eslint-enable @typescript-eslint/no-require-imports */
-    return <Harness initialVariant={(parseInt(v ?? "1", 10) || 1) - 1} />;
+    return <Harness />;
   }
   notFound();
 }

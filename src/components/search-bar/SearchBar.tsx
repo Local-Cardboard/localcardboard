@@ -18,6 +18,10 @@ import styles from "./search-bar.module.css";
 // - A tap on the line opens the ledger in a panel over the page, so nothing
 //   below moves: every filter in plain words, and "Clear filters". A press outside
 //   or Escape closes it.
+// - "Search cards" in the empty bar is our own words, not the field's
+//   placeholder, so they can move: the first letter sends them 15px up and out,
+//   and clearing the bar brings them back up from 15px below (Ronny's "Through
+//   15", Nov 9). On first paint they are simply there.
 // - "Clear filters" can be undone: the line's place says "Filters cleared" with
 //   an Undo button for eight seconds.
 // - What leaves fades out (the ledger, the line, the count, the notice), faster
@@ -53,6 +57,8 @@ const UNDO_MS = 8000;
 const LEAVE_MS = 120;
 /** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
 const SWAP_MS = 220;
+/** "Search cards" takes 300ms to leave (the stylesheet's `.words`). */
+const WORDS_MS = 300;
 /** The magnifier takes 300ms to turn into the deck; the shuffle waits for it. */
 const MORPH_MS = 300;
 
@@ -131,6 +137,12 @@ export function SearchBar({
     return () => clearTimeout(timer);
   }, [cleared]);
 
+  // "Search cards": there while the bar is empty. Once something has been
+  // typed, it comes back with a movement; before that it is just there.
+  const wordsHere = usePresence(value === "", WORDS_MS);
+  const [hasTyped, setHasTyped] = useState(value !== "");
+  if (value !== "" && !hasTyped) setHasTyped(true);
+
   const lineHere = usePresence(filters.length > 0, SWAP_MS);
   const panelHere = usePresence(open);
   const noticeHere = usePresence(noticeUp, SWAP_MS);
@@ -203,7 +215,16 @@ export function SearchBar({
       }}
     >
       <div className={styles.row}>
-        <div className={styles.bar}>
+        <div
+          className={styles.bar}
+          // A press on the icon or the bar's edge is a press on the field. It is
+          // the mouse-down that would take focus away again, so that is the one stopped.
+          onMouseDown={(e) => {
+            if ((e.target as Element).closest("input, button")) return;
+            e.preventDefault();
+            input.current?.focus();
+          }}
+        >
           <SearchIcon state={icon} onShuffled={() => setShuffling(false)} />
           <input
             {...fieldProps}
@@ -226,6 +247,16 @@ export function SearchBar({
               setShuffling(false);
             }}
           />
+          {wordsHere.mounted && (
+            <span
+              className={styles.words}
+              data-leaving={wordsHere.leaving || undefined}
+              data-returning={hasTyped || undefined}
+              aria-hidden="true"
+            >
+              {fieldProps.placeholder}
+            </span>
+          )}
           {/* The press never takes focus, so the keyboard stays up. */}
           <button
             type="button"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import {
   FILTER_SETS,
   LONGEST_NAME,
@@ -11,21 +11,11 @@ import {
 import { SearchBar } from "@/components/search-bar/SearchBar";
 import { siteFont } from "@/components/site-font";
 import styles from "./harness.module.css";
-import { Picker } from "./typing/Picker";
-import { TYPING_VARIANTS, stageClass } from "./typing/variants";
 
 // The search bar Ronny kept (docs/agents/design.md § Designing a component,
 // step 2), on a page for trying it with hard content. The picker is gone:
 // nothing is left to flip. The component itself is in src/components/search-bar,
 // and /preview shows it one frame per state.
-//
-// The picker is back for one question (Ronny, Nov 9, late): what happens the
-// moment a player starts to type a card name? Round 1 (Deal, Handoff, Pulse) →
-// Handoff: the words "Search cards" answer. Round 2 (Lift, Push, Wipe,
-// Scatter) → Lift. Round 3, from a component Ronny brought as the base
-// (Original, Tuned, Rotate, Crumble, Vanish) → Original. Round 4, in ./typing,
-// riffs on it: the words leave and come back over the same distance. Folded
-// into the bar once he keeps one.
 //
 // How it got here (Nov 9), each round a riff on Ronny's pick from the one before:
 // 1. Gives way, Wraps, Chips → Chips: the bar holds only what was typed; the
@@ -47,6 +37,12 @@ import { TYPING_VARIANTS, stageClass } from "./typing/variants";
 // Projekt Blackbird. Ronny picked Bricolage Grotesque, then its width from six
 // steps between 100% and 87.5%: 95%. At 100% it was the widest of the twelve;
 // at 95% the two-faced Garruk name fits one line at 375px. 85% was "too squeezed".
+// 7. Starting to type, four rounds: Deal, Handoff, Pulse → Handoff (the words
+//    "Search cards" answer the first letter); Lift, Push, Wipe, Scatter → Lift;
+//    Original, Tuned, Rotate, Crumble, Vanish (from Aceternity UI's "Placeholders
+//    and Vanish Input", which Ronny brought) → Original; Back 15, Back 5, Through
+//    15, Through 5 → Through 15, kept: the words leave 15px upward and come
+//    back up from 15px below, 300ms at a constant speed.
 
 // DESIGN.md § Known hard content, the lines that fit a search bar.
 const SAMPLES = [
@@ -73,26 +69,8 @@ const SPECIMEN_NAMES = [
 ];
 const SPECIMEN_PRICES = ["$0.25", "$1.11", "$14.99", "$1,111.00", "$24,999.99"];
 
-export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
+export function Harness() {
   const [text, setText] = useState("");
-  // Which "starts to type" version is showing; `run` re-mounts it for a replay.
-  const [variant, setVariant] = useState(
-    initialVariant >= 0 && initialVariant < TYPING_VARIANTS.length ? initialVariant : 0,
-  );
-  const [run, setRun] = useState(0);
-  const pick = useCallback((index: number) => {
-    setVariant(index);
-    setRun((n) => n + 1);
-    const url = new URL(window.location.href);
-    url.searchParams.set("v", String(index + 1));
-    window.history.replaceState(null, "", url);
-  }, []);
-  // Replay starts the version over with an empty bar. It types nothing: you do.
-  const replay = useCallback(() => {
-    setRun((n) => n + 1);
-    setText("");
-  }, []);
-  const { Layer } = TYPING_VARIANTS[variant] ?? TYPING_VARIANTS[0]!;
   // Which sample set the round button turns on, and whether it's on.
   const [setKey, setSetKey] = useState("and-or");
   const [on, setOn] = useState(true);
@@ -103,37 +81,28 @@ export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
 
   return (
     <div className={styles.page}>
-      <Picker
-        names={TYPING_VARIANTS.map((v) => v.name)}
-        current={variant}
-        onPick={pick}
-        onReplay={replay}
-      />
       {/* The phone: 375px, dark ground. Parts not designed yet are labelled boxes. */}
       <div className={styles.phone} style={siteFont}>
         <div className={styles.box} style={{ height: 56 }}>
           Top bar
         </div>
         <div className={styles.searchArea}>
-          <div key={run} className={stageClass}>
-            <SearchBar
-              value={text}
-              onChange={(next) => {
-                setText(next);
-                setStatus("idle");
-              }}
-              onSearch={() => {
-                setStatus("searching");
-                setTimeout(() => setStatus("found"), 1200);
-              }}
-              status={status}
-              filters={filters}
-              onClearFilters={() => setOn(false)}
-              onUndoClear={() => setOn(true)}
-              onAdvancedSearch={() => setOn(!on)}
-            />
-            <Layer text={text} />
-          </div>
+          <SearchBar
+            value={text}
+            onChange={(next) => {
+              setText(next);
+              setStatus("idle");
+            }}
+            onSearch={() => {
+              setStatus("searching");
+              setTimeout(() => setStatus("found"), 1200);
+            }}
+            status={status}
+            filters={filters}
+            onClearFilters={() => setOn(false)}
+            onUndoClear={() => setOn(true)}
+            onAdvancedSearch={() => setOn(!on)}
+          />
         </div>
         <div className={styles.box} style={{ height: 480, margin: "0 16px" }}>
           Trending shelf

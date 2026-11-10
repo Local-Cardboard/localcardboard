@@ -24,7 +24,7 @@ export const previewComponents: PreviewComponent[] = [
   {
     name: "Search bar",
     status: "kept Nov 9 · not approved yet",
-    note: "Every frame is live: type, clear, open the ledger, clear the filters and undo. The round button turns a frame's sample filters off and on. Colour is in three small places: the outline while typing, the caret and the filter count. The bar has no loading, empty or error state of its own; those belong to autocomplete and the status panel.",
+    note: "Every frame is live: type, clear, open the ledger, clear the filters and undo. Type a first letter in an empty bar to see “Search cards” leave, and clear it to see the words come back. The round button turns a frame's sample filters off and on. Colour is in three small places: the outline while typing, the caret and the filter count. The bar has no loading, empty or error state of its own; those belong to autocomplete and the status panel.",
     roles: [
       { part: "The page", roles: ["bg"] },
       { part: "The bar, the round button", roles: ["surface"] },

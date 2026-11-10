@@ -159,7 +159,7 @@
 }
 
 .clear[data-shown]:active {
-  transform: scale(0.9);
+  transform: scale(0.96);
 }
 
 /* The bar: icon, field, clear. */
@@ -173,6 +173,9 @@
   padding: 0 2px 0 12px;
   border-radius: 24px;
   background: var(--sb-bar);
+  position: relative;
+  /* A press beside the field goes to the field (SearchBar.tsx). */
+  cursor: text;
 }
 
 .bar:focus-within,
@@ -198,9 +201,45 @@
   mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
 }
 
+/* The field's own placeholder is kept for what reads the page without our
+   styles, and hidden: `.words` draws it, so it can move. */
 .input::placeholder {
+  color: transparent;
+}
+
+/* "Search cards", exactly where typed text starts. The first letter sends it
+   15px up and out; when the bar is cleared it comes back up from 15px below
+   (Ronny's "Through 15", Nov 9, from Aceternity UI's vanish input). 300ms at a
+   constant speed, both ways: his pick over a quicker, eased version. */
+.words {
+  position: absolute;
+  left: 44px;
+  top: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  white-space: nowrap;
   color: var(--sb-placeholder);
-  opacity: 1;
+  font-size: max(1rem, 16px);
+  transition:
+    opacity 300ms linear,
+    transform 300ms linear;
+}
+
+.words[data-leaving] {
+  opacity: 0;
+  transform: translateY(-15px);
+}
+
+/* Only after something has been typed: on first paint the words don't move. */
+@starting-style {
+  .words[data-returning] {
+    opacity: 0;
+    transform: translateY(15px);
+  }
 }
 
 .row {
@@ -627,6 +666,7 @@
   -webkit-user-select: none;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 .textButton:active {
@@ -696,8 +736,13 @@
 
   .badge,
   .line,
-  .panel {
+  .panel,
+  .words {
     transition-property: opacity;
+  }
+
+  .words[data-leaving] {
+    transform: none;
   }
 
   .badge[data-leaving],
@@ -712,6 +757,7 @@
   @starting-style {
     .badge,
     .panel,
+    .words[data-returning],
     .under > :is(.line, .notice) {
       transform: none;
       filter: none;
