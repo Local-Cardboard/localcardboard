@@ -48,6 +48,47 @@ export function roundValue(value: string, digits: number): string {
   });
 }
 
+const MATRIX_2D = /^matrix\(([^)]*)\)$/;
+/** Below this, a matrix entry is the browser's noise (`1.22465e-16` in a half turn), not a turn. */
+const NOISE = 1e-6;
+
+/**
+ * A value as the copy prints it. A computed `matrix()` that is a plain 2D move,
+ * scale and turn reads as `translate… rotate… scale…` (CSS applies them in that
+ * order), so a distance needs no decoding; the identity reads `none`. A skew or a
+ * `matrix3d()` stays as it is. Every other value is only rounded.
+ */
+export function valueText(value: string, digits: number): string {
+  const args = MATRIX_2D.exec(value.trim())?.[1]?.split(",").map(Number);
+  if (args?.length !== 6 || !args.every(Number.isFinite)) return roundValue(value, digits);
+  const [a, b, c, d, x, y] = args as [number, number, number, number, number, number];
+  // `|| 0` turns -0 into 0; toFixed also rounds what the browser writes as `1e-7`.
+  const round = (v: number) => Number(v.toFixed(digits)) || 0;
+  let deg: number, sx: number, sy: number;
+  if (Math.abs(b) < NOISE && Math.abs(c) < NOISE) {
+    // No turn: a flip keeps its sign, and both axes flipped read as a half turn.
+    [deg, sx, sy] = a < 0 && d < 0 ? [180, -a, -d] : [0, a, d];
+  } else {
+    sx = Math.hypot(a, b);
+    sy = (a * d - b * c) / sx;
+    // A skew leaves the two axes at other than a right angle.
+    if (Math.abs(a * c + b * d) > 1e-4 * sx * Math.hypot(c, d)) return roundValue(value, digits);
+    deg = (Math.atan2(b, a) * 180) / Math.PI;
+  }
+  const [tx, ty, turn, scaleX, scaleY] = [x, y, deg, sx, sy].map(round) as number[];
+  const parts: string[] = [];
+  if (tx && ty) parts.push(`translate(${tx}px, ${ty}px)`);
+  else if (tx) parts.push(`translateX(${tx}px)`);
+  else if (ty) parts.push(`translateY(${ty}px)`);
+  if (turn) parts.push(`rotate(${turn}deg)`);
+  if (scaleX === scaleY) {
+    if (scaleX !== 1) parts.push(`scale(${scaleX})`);
+  } else if (scaleY === 1) parts.push(`scaleX(${scaleX})`);
+  else if (scaleX === 1) parts.push(`scaleY(${scaleY})`);
+  else parts.push(`scale(${scaleX}, ${scaleY})`);
+  return parts.join(" ") || "none";
+}
+
 export function speedLabel(speed: number): string {
   return `${speed}×`;
 }
@@ -166,14 +207,14 @@ function animLines(
   const rel = relationNote(el, false);
   if (a.kind === "js") {
     for (const p of a.properties)
-      lines.push(`${indent}- ${p.property} (JS): ${roundValue(p.current, digits)}${rel}`);
+      lines.push(`${indent}- ${p.property} (JS): ${valueText(p.current, digits)}${rel}`);
     return lines;
   }
   lines.push(`${indent}- ${a.name} (${timingText(a)})${rel}`);
   for (const p of a.properties) {
     const range = valueRange(p, digits);
     lines.push(
-      `${indent}- ${p.property}: ${roundValue(p.current, digits)}${range ? ` ${range}` : ""}`,
+      `${indent}- ${p.property}: ${valueText(p.current, digits)}${range ? ` ${range}` : ""}`,
     );
   }
   if (atLeast(detail, "detailed")) {
@@ -328,13 +369,13 @@ function elementSection(
   for (const a of shown) {
     if (a.kind === "js") {
       for (const p of a.properties)
-        lines.push(`- ${p.property} (JS): ${roundValue(p.current, digits)}`);
+        lines.push(`- ${p.property} (JS): ${valueText(p.current, digits)}`);
       continue;
     }
     for (const p of a.properties) {
       const range = valueRange(p, digits);
       lines.push(
-        `- ${p.property}: ${roundValue(p.current, digits)}${range ? ` ${range}` : ""} (${timingText(a)})`,
+        `- ${p.property}: ${valueText(p.current, digits)}${range ? ` ${range}` : ""} (${timingText(a)})`,
       );
     }
     if (atLeast(detail, "detailed")) {
@@ -469,12 +510,12 @@ export function inspectLines(el: ElementSnap): string[] {
   const lines: string[] = [];
   for (const a of el.anims) {
     if (a.kind === "js") {
-      for (const p of a.properties) lines.push(`${p.property}: ${roundValue(p.current, 2)} (JS)`);
+      for (const p of a.properties) lines.push(`${p.property}: ${valueText(p.current, 2)} (JS)`);
       continue;
     }
     for (const p of a.properties) {
       const range = valueRange(p, 2);
-      lines.push(`${p.property}: ${roundValue(p.current, 2)}${range ? ` ${range}` : ""}`);
+      lines.push(`${p.property}: ${valueText(p.current, 2)}${range ? ` ${range}` : ""}`);
     }
     const timing = [a.duration !== null ? ms(a.duration) : null, a.easing]
       .filter(Boolean)
