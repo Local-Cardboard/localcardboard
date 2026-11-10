@@ -2,6 +2,8 @@
 
 Shows Magic players which local game shops have a card in stock, then sends them to the shop. Pilot: Tulsa.
 
+This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it. That covers technical and code decisions; features, costs and outside rules stay Ronny's (Workflow, below).
+
 Before design or data-model work, read the ADRs your task cites (decision 49 is `docs/adr/0049-*.md`) and the `docs/architecture.md` sections they name; read the whole of `docs/architecture.md` only for new design. It holds the design, the trade-offs and the open questions. Ask Ronny before re-deciding an ADR about a feature, a cost or an outside rule; re-decide a technical one yourself, saying why in it. Update the ADR in the same PR whenever a decision changes.
 
 ## Stack
