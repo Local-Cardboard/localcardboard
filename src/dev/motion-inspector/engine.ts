@@ -29,7 +29,7 @@ import {
 import { TriggerLog } from "./triggers";
 import { Replay } from "./replay";
 import { PAGE_LOAD_KEY } from "./early";
-import { pickAt } from "./picker";
+import { pickAt, stepOut, type Pointer } from "./picker";
 import {
   describeScript,
   droppedClusters,
@@ -200,6 +200,9 @@ export class Engine {
   /** Annotations in display order (Agentation's, via the bridge); defaults to our captures. */
   private annotationSource: () => AnnotationRef[] = () =>
     this.captures.all().map((c) => ({ id: c.id, comment: c.comment }));
+
+  /** ↑ and ↓ while picking: how many levels above the picker's own pick the outline sits. */
+  private stepped: { from: Element | null; levels: number } = { from: null, levels: 0 };
 
   /** Last copied text, for the smoke test and debugging. */
   lastCopy: { text: string; ok: boolean } | null = null;
@@ -978,6 +981,29 @@ export class Engine {
       rect: { x: r.left, y: r.top, width: r.width, height: r.height },
       lines: snap ? inspectLines(snap) : [],
     };
+  }
+
+  // ---- picking (Inspect, Annotate, scope) ----
+
+  /**
+   * The element a click at this point picks: the picker's, moved out by the ↑ steps
+   * taken on it. The overlay's outline and the click both ask here, so what is
+   * outlined is what gets picked. The steps reset when the picker's own pick changes.
+   */
+  pick(x: number, y: number, pointer: Pointer = "mouse"): Element | null {
+    const from = pickAt(x, y, pointer);
+    if (from !== this.stepped.from) this.stepped = { from, levels: 0 };
+    return from && stepOut(from, this.stepped.levels);
+  }
+
+  /** ↑ (1): out to the parent. ↓ (-1): back in, as far as the picker's own pick. */
+  stepPick(direction: 1 | -1): void {
+    const { from, levels } = this.stepped;
+    const next = levels + direction;
+    if (!from || next < 0) return;
+    // Nothing further out than the last element below the body: don't count a step that goes nowhere.
+    if (direction > 0 && stepOut(from, next) === stepOut(from, levels)) return;
+    this.stepped.levels = next;
   }
 
   // ---- ambient filter ----

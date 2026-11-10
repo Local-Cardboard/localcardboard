@@ -12,6 +12,8 @@
 //   ⇧V     video take: start (the browser asks to share this tab), stop; on a
 //          video take's timeline, switch between the video and the replayed page
 //   ← →    on the timeline: previous / next recorded frame; frozen: → steps one frame
+//   ↑ ↓    while Inspect or Annotate is on: step the outline out to the parent and
+//          back in (the page no longer scrolls by these keys; the trackpad still does)
 //   hold S + click   scope the next take to elements (click the page background to
 //          clear). Only while Agentation's toolbar is closed, which is exactly when
 //          its own S shortcut is inactive.
@@ -21,7 +23,7 @@
 
 import { isToolUI, isTypingTarget } from "./dom";
 import type { Engine } from "./engine";
-import { pickAt, pointerOf } from "./picker";
+import { pointerOf } from "./picker";
 
 export interface ShortcutActions {
   copy(): void;
@@ -32,9 +34,19 @@ export interface ShortcutActions {
 
 export function installShortcuts(engine: Engine, actions: ShortcutActions): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || e.isComposing || e.repeat) return;
+    if (e.defaultPrevented || e.isComposing) return;
     if (isTypingTarget(e.composedPath()[0] ?? null)) return;
     if (e.metaKey || e.ctrlKey) return;
+
+    if (!e.shiftKey && !e.altKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
+      if (!engine.getState().inspect && !actions.isAnnotating()) return;
+      // Taken from the page, a held key too: it would scroll the page under the outline.
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) engine.stepPick(e.code === "ArrowUp" ? 1 : -1);
+      return;
+    }
+    if (e.repeat) return;
 
     if (e.code === "KeyS" && !e.shiftKey && !e.altKey) {
       if (engine.getState().mode === "idle" && !actions.isAnnotating())
@@ -105,7 +117,7 @@ export function installShortcuts(engine: Engine, actions: ShortcutActions): () =
     if (t instanceof Element && isToolUI(t)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === "click") engine.toggleScope(pickAt(e.clientX, e.clientY, pointerOf(e)));
+    if (e.type === "click") engine.toggleScope(engine.pick(e.clientX, e.clientY, pointerOf(e)));
   };
   const pointerTypes = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const;
 

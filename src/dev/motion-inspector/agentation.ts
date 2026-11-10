@@ -13,7 +13,7 @@ import { loadAnnotations, type AgentationProps, type Annotation } from "agentati
 import { isToolUI } from "./dom";
 import type { Engine } from "./engine";
 import { combineWithAgentation } from "./format";
-import { pickAt, pointerOf } from "./picker";
+import { pointerOf } from "./picker";
 import { realTime } from "./realtime";
 
 const COPY_FALLBACK_MS = 150;
@@ -277,7 +277,7 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
     }
     if (!isAgentationActive()) return;
     if (path.some((t) => t instanceof Element && isToolUI(t))) return;
-    const picked = pickAt(e.clientX, e.clientY, pointerOf(e));
+    const picked = engine.pick(e.clientX, e.clientY, pointerOf(e));
     engine.beginClickCapture(picked, { x: e.clientX, y: e.clientY });
     // ⌘/Ctrl-click is Agentation's multi-select: left to its own picking.
     if (picked && !e.metaKey && !e.ctrlKey) answerLookupForThisClick(picked, e.clientX, e.clientY);

@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { annotationPopupOpen, multiSelectHeld } from "../agentation";
 import type { Engine, EngineSnapshot, InspectInfo } from "../engine";
 import { elementLabel, isToolUI } from "../dom";
-import { pickAt, pointerOf } from "../picker";
+import { pointerOf } from "../picker";
 import { realTime } from "../realtime";
 import type { Rect } from "../types";
 
@@ -101,7 +101,7 @@ export function Overlays({
       swallowClick = false; // a scroll or long-press never clicks; don't let it eat the next tap
       if (e.pointerType === "mouse" || !inspecting) return;
       if (e.composedPath().some((t) => t instanceof Element && isToolUI(t))) return;
-      const el = pickAt(e.clientX, e.clientY, pointerOf(e));
+      const el = engine.pick(e.clientX, e.clientY, pointerOf(e));
       swallowClick = el !== locked && !annotatingRef.current;
       locked = el;
       point.current = null;
@@ -123,7 +123,7 @@ export function Overlays({
 
     const targetNow = (): Element | null => {
       const p = point.current;
-      if (p) return pickAt(p.x, p.y);
+      if (p) return engine.pick(p.x, p.y);
       return locked?.isConnected ? locked : null;
     };
 

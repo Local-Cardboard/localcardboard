@@ -1414,8 +1414,104 @@ try {
       comment: multiNote?.comment,
     }),
   );
+
+  // ---- ↑ steps out to the parent, ↓ back in (Annotate is on, Inspect off)
+  const lens = await pickBox("lens");
+  await page.mouse.move(5, 5);
+  const firstPick = await outlinedAt(...middleOf(lens));
+  await page.keyboard.press("ArrowUp");
+  await wait(100);
+  const steppedOut = await outlinedBy(".inspect-box");
+  const steppedChip = (await overlayText(".pick-chip")) ?? "";
+  await page.keyboard.press("ArrowDown");
+  await wait(100);
+  const steppedIn = await outlinedBy(".inspect-box");
+  await page.keyboard.press("ArrowDown");
+  await wait(100);
+  const atFirstPick = await outlinedBy(".inspect-box");
+  check(
+    "↑ outlines the parent and the chip names it; ↓ returns to the first pick; ↓ there does nothing",
+    firstPick === "lens" &&
+      steppedOut === "icon" &&
+      steppedChip.includes('[data-pick="icon"]') &&
+      steppedIn === "lens" &&
+      atFirstPick === "lens",
+    JSON.stringify({ firstPick, steppedOut, steppedChip, steppedIn, atFirstPick }),
+  );
+  for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowUp");
+  await wait(100);
+  const outermost = await engine(() => {
+    const box = document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector(".inspect-box")
+      ?.getBoundingClientRect();
+    let el = document.querySelector("[data-pick='icon']");
+    while (el.parentElement !== document.body) el = el.parentElement;
+    const r = el.getBoundingClientRect();
+    return !!box && ["left", "top", "width", "height"].every((k) => Math.abs(r[k] - box[k]) < 0.5);
+  });
+  check("↑ repeated stops at the last element below the page body", outermost);
+  const trayBox = await pickBox("tray");
+  const movedAway = await outlinedAt(trayBox.x + 4, trayBox.y + 4); // clear of the dots and their marker
+  const movedBack = await outlinedAt(...middleOf(lens));
+  check(
+    "moving the pointer to another element resets the step",
+    movedAway === "tray" && movedBack === "lens",
+    JSON.stringify({ movedAway, movedBack }),
+  );
+  // A click after stepping out annotates the element stepped to. In the note box,
+  // ↑ moves the text cursor: from the end of the second line to the end of the first.
+  await page.keyboard.press("ArrowUp");
+  await wait(100);
+  await page.mouse.click(...middleOf(lens));
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(300);
+  await page.keyboard.type("one");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("two");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.type("!");
+  await page.keyboard.press("Enter");
+  await wait(400);
+  const iconNote = await lastAnnotation();
+  check(
+    "with Annotate on, a click after ↑ saves the annotation on the parent",
+    await annotationOn(iconNote, "icon"),
+    `${iconNote?.element} ${JSON.stringify(iconNote?.boundingBox)}`,
+  );
+  check(
+    "with the annotation's note box focused, ↑ and ↓ are left to the box",
+    iconNote?.comment === "one!\ntwo",
+    JSON.stringify(iconNote?.comment),
+  );
+  // The arrows are taken only while picking; the wheel always scrolls the page.
+  await engine(() => {
+    window.__arrowsSeen = [];
+    document.addEventListener("keydown", (e) => {
+      if (e.key.startsWith("Arrow")) window.__arrowsSeen.push(e.key);
+    });
+  });
+  await page.mouse.move(...middleOf(await pickBox("cover")));
+  const scrollBefore = await engine(() => scrollY);
+  await page.keyboard.press("ArrowUp");
+  await page.mouse.wheel(0, -120);
+  await wait(300);
+  const whilePicking = {
+    arrows: await engine(() => window.__arrowsSeen.length),
+    scrolled: scrollBefore - (await engine(() => scrollY)),
+  };
   await page.keyboard.press("Shift+KeyA");
   await wait(300);
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowDown");
+  await wait(100);
+  const bothOff = await engine(() => window.__arrowsSeen.join(","));
+  check(
+    "with Inspect and Annotate both off, ↑ and ↓ reach the page; the wheel scrolls throughout",
+    whilePicking.arrows === 0 && whilePicking.scrolled > 50 && bothOff === "ArrowUp,ArrowDown",
+    JSON.stringify({ whilePicking, bothOff }),
+  );
+  await page.locator("[data-pick='icon']").scrollIntoViewIfNeeded();
   // Hold S + click scopes what the picker gives.
   await page.keyboard.down("s");
   await page.mouse.click(...middleOf(await pickBox("lens")));

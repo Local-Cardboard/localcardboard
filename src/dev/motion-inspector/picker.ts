@@ -12,6 +12,8 @@
 //    within FORGIVENESS of the point wins, when it is what the rule above picks
 //    at its own nearest point. So a near miss never reaches anything invisible,
 //    covered or part of the interface, and a big neighbour never gains by it.
+// 4. Each step out (↑) moves to the parent, stopping at the last element below
+//    the page body (`stepOut`; the engine keeps the count, see Engine.pick).
 //
 // The browser can't hit-test an element with clicks off, and forcing clicks on
 // with a stylesheet doesn't reach `inert`. So whether such an element paints over
@@ -178,4 +180,15 @@ export function pickAt(x: number, y: number, pointer: Pointer = "mouse"): Elemen
   }
   near.sort((a, b) => a.distance - b.distance || a.area - b.area);
   return near.find((n) => pickExact(n.x, n.y) === n.el)?.el ?? exact;
+}
+
+/** `steps` levels out from an element, stopping at the last one below the page body. */
+export function stepOut(el: Element, steps: number): Element {
+  let cur = el;
+  for (let i = 0; i < steps; i++) {
+    const parent = parentCrossingShadow(cur);
+    if (!parent || parent === document.body || parent === document.documentElement) break;
+    cur = parent;
+  }
+  return cur;
 }
