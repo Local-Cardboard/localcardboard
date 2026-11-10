@@ -26,7 +26,10 @@ export const PANEL_CSS = `
      The origin is the anchor point: the bar's centre, at the edge it is pinned to. */
   scale: var(--vs, 1);
   --lift-ms: 240ms;
-  transition: opacity 160ms var(--ease-out), translate var(--lift-ms) var(--ease-out);
+  /* One gentle curve for the bar coming back after a pinch (touch): on the strong
+     curve a fade is nine-tenths done in its first quarter, which reads as a pop. */
+  --ease-return: cubic-bezier(0.33, 1, 0.68, 1);
+  transition: opacity 160ms var(--ease-out), translate var(--lift-ms) var(--ease-out), scale var(--lift-ms) var(--ease-out);
   z-index: 2147483000;
   font: 500 12px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-variant-numeric: tabular-nums;
@@ -44,15 +47,23 @@ export const PANEL_CSS = `
 .panel[data-slot="bottom-center"] { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); translate: var(--vx, 0px) calc(var(--vy, 0px) - var(--lift, 0px) * var(--lift-on, 1)); transform-origin: 0 100%; }
 .panel[data-slot="top-center"] { top: calc(16px + env(safe-area-inset-top, 0px)); translate: var(--vx, 0px) var(--vy, 0px); transform-origin: 0 0; }
 .panel[data-ready] { visibility: visible; }
-.panel[data-settling] { transition: transform 260ms var(--ease-out), opacity 160ms var(--ease-out), translate var(--lift-ms) var(--ease-out); }
-/* The lift eases in (touch). The zoom placement follows the fingers, so it never eases:
-   Panel.tsx sets --lift-ms to 0 while zoomed, and with a mouse it is always 0. */
+.panel[data-settling] { transition: transform 260ms var(--ease-out), opacity 160ms var(--ease-out), translate var(--lift-ms) var(--ease-out), scale var(--lift-ms) var(--ease-out); }
+/* On touch a change of place eases (the lift, and Safari's toolbar resizing after a
+   pinch); Panel.tsx sets --lift-ms to 0 for the moment the bar is put back in place.
+   With a mouse the bar follows the zoom every frame, so it never eases. */
 @media not (pointer: coarse) { .panel { --lift-ms: 0ms; } }
 .panel[data-hidden] { opacity: 0; pointer-events: none; }
 /* Touch, while a pinch or a zoomed pan is moving the view (Panel.tsx): gone at once
    (a fade would show the bar at the page's size for longer), and back in on the
    bar's own 160ms once the view is still. Opacity only. */
 .panel[data-moving] { opacity: 0; pointer-events: none; transition: none; }
+/* ...and back: it fades and grows in from slightly small, toward the edge it is
+   pinned to, both on one duration and one curve (Panel.tsx sets data-returning). */
+.shell { transform-origin: 50% 100%; }
+.panel[data-slot="top-center"] .shell { transform-origin: 50% 0; }
+.panel[data-moving] .shell { transform: scale(0.96); }
+.panel[data-returning] { transition: opacity 240ms var(--ease-return); }
+.panel[data-returning] .shell { transition: transform 240ms var(--ease-return); }
 .vv-probe { position: fixed; left: 0; bottom: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; }
 /* The layout viewport's corner, for telling where client coordinates start (viewport.ts). */
 .vv-origin { top: 0; bottom: auto; }
@@ -480,5 +491,8 @@ svg { width: 18px; height: 18px; flex: none; }
   .content, .swap-in, .menu { animation: none; }
   .stop-square { animation: none; }
   .btn { transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out); }
+  /* Reduced motion keeps the fade and drops the movement. */
+  .panel[data-returning] { transition: opacity 240ms var(--ease-return); }
+  .panel[data-moving] .shell { transform: none; }
 }
 `;

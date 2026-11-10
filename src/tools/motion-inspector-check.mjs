@@ -2587,9 +2587,51 @@ try {
   await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 3 });
   await mp.waitForTimeout(500);
   const heldAtThree = await barStyle();
+  const shell = () =>
+    mp.evaluate(() => {
+      const r = document.querySelector("[data-motion-inspector]").shadowRoot;
+      const t = getComputedStyle(r.querySelector(".shell")).transform;
+      return {
+        opacity: Number(getComputedStyle(r.querySelector(".panel")).opacity),
+        scale: t === "none" ? 1 : Number(t.slice(7).split(",")[0]),
+      };
+    });
+  const shellAway = await shell();
   await fingers("touchEnd", []);
-  await mp.waitForTimeout(500);
+  // The return, sampled as it happens: it fades and grows in together.
+  const returning = [];
+  for (let i = 0; i < 40; i++) {
+    returning.push(await shell());
+    await mp.waitForTimeout(12);
+  }
+  await mp.waitForTimeout(400);
   const fingerUp = await barStyle();
+  const shellBack = await shell();
+  check(
+    "touch: the bar comes back eased, growing in from slightly small as it fades in",
+    shellAway.scale === 0.96 &&
+      shellBack.scale === 1 &&
+      shellBack.opacity === 1 &&
+      returning.some((f) => f.opacity > 0.05 && f.opacity < 0.95 && f.scale > 0.96 && f.scale < 1),
+    JSON.stringify({
+      shellAway,
+      mid: returning.filter((f) => f.opacity > 0 && f.opacity < 1).slice(0, 6),
+    }),
+  );
+  // Safari keeps resizing its toolbar after the fingers lift: the view changes with
+  // no touch and no change of zoom. The bar glides to its new place; it doesn't blink out.
+  await mp.setViewportSize({ width: 375, height: 640 });
+  await mp.waitForTimeout(50);
+  const afterResize = await barStyle();
+  await mp.waitForTimeout(600);
+  const glided = await touchBar();
+  await mp.setViewportSize({ width: 375, height: 700 });
+  await mp.waitForTimeout(600);
+  check(
+    "touch: a change of view with no touch and the same zoom moves the bar without hiding it",
+    !afterResize.away && afterResize.opacity === "1" && Math.abs(glided.bottom - 16) <= 1.5,
+    JSON.stringify({ afterResize, glided }),
+  );
   check(
     "touch: a zoomed pan hides the bar; it stays put and away while the finger is down, then returns placed for the new zoom",
     !zoomedStill.away &&

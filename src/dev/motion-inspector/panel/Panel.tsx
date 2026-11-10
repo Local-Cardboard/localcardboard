@@ -101,7 +101,7 @@ function measurePlacement(
   el: HTMLElement,
   slot: Slot,
   probe: HTMLElement | null,
-): { key: string; apply(): void } {
+): { key: string; scale: number; apply(): void } {
   const top = slot === "top-center";
   // Fixed elements are placed from the layout viewport's corner, which client
   // coordinates don't always start at (viewport.ts): measure from the corner.
@@ -122,16 +122,13 @@ function measurePlacement(
   );
   return {
     key: `${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.scale.toFixed(3)}`,
+    scale: p.scale,
     apply() {
-      const zoomed = p.scale !== 1;
       el.style.setProperty("--vx", `${p.x}px`);
       el.style.setProperty("--vy", `${p.y}px`);
       el.style.setProperty("--vs", `${p.scale}`);
-      // Zoomed, the visible area stops above Safari's toolbar by itself, and the
-      // bar is put in place, never eased there.
-      el.style.setProperty("--lift-on", zoomed ? "0" : "1");
-      if (zoomed) el.style.setProperty("--lift-ms", "0ms");
-      else el.style.removeProperty("--lift-ms");
+      // Zoomed, the visible area stops above Safari's toolbar by itself.
+      el.style.setProperty("--lift-on", p.scale !== 1 ? "0" : "1");
     },
   };
 }
@@ -140,8 +137,8 @@ function measurePlacement(
 const STILL_FRAMES = 6;
 /** Touch: with every finger up, the bar returns after this long whatever the view reports. */
 const RETURN_CAP_MS = 1200;
-/** Matches the bar's opacity transition in styles.ts. */
-const RETURN_FADE_MS = 160;
+/** Matches .panel[data-returning] in styles.ts. */
+const RETURN_FADE_MS = 240;
 
 /** The bar's own px are this many layout px: 1, or 1/zoom while pinch-zoomed. */
 const barScale = () => 1 / visibleArea().scale;
@@ -165,6 +162,8 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
   const contentRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const probeRef = useRef<HTMLDivElement>(null);
+  /** Samples the Safari toolbar lift now (set by the lift effect, used when the bar returns). */
+  const sampleLift = useRef<(() => void) | null>(null);
   const [typing, setTyping] = useState(false);
   const [viewportDebug, setViewportDebug] = useState<string | null>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
@@ -255,6 +254,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       timer = realTime.setTimeout(measure, debug ? 0 : 150);
     };
     measure();
+    sampleLift.current = measure;
     const late = realTime.setTimeout(measure, 600); // after the first layout settles
     vv?.addEventListener("resize", settle);
     vv?.addEventListener("scroll", settle);
@@ -287,12 +287,18 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     // - while it is away its placement is not touched, so nothing moves mid-exit;
     // - it returns only with every finger up and the view unchanged for
     //   STILL_FRAMES frames, never while Safari is bouncing back from below 1x;
-    // - it returns in place (no slide), fading in on the bar's own 160ms.
+    // - it returns in place (no slide), fading and growing in over 240ms on one
+    //   gentle curve; the Safari toolbar lift is sampled first, so it doesn't
+    //   arrive after the bar and move it;
+    // - once back, a change of place with no touch and the same zoom (Safari still
+    //   resizing its toolbar) eases to the new place instead of blinking the bar
+    //   out: that blink read as jumping up and down (Ronny, Nov 10, 2026).
     const probe = () => probeRef.current;
     const coarse = window.matchMedia("(pointer: coarse)");
     const first = measurePlacement(el, slot, probe());
     first.apply();
     let placed = first.key;
+    let placedScale = first.scale;
     let away = false;
     let fingers = 0;
     let frame: number | null = null;
@@ -318,19 +324,24 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
         if (still && armed) {
           frame = null;
           away = false;
+          el.setAttribute("data-returning", "");
           el.removeAttribute("data-moving");
-          // The lift's ease is back once the fade is done.
+          // Easing of later changes of place is back once the bar is in.
           restore = realTime.setTimeout(() => {
             restore = null;
-            if (!away) measurePlacement(el, slot, probe()).apply();
+            el.removeAttribute("data-returning");
+            el.style.removeProperty("--lift-ms");
+            place();
           }, RETURN_FADE_MS + 40);
           return;
         }
         armed = still;
         if (still) {
+          el.style.setProperty("--lift-ms", "0ms"); // in place, not sliding there
+          sampleLift.current?.();
           m.apply();
           placed = m.key;
-          el.style.setProperty("--lift-ms", "0ms"); // in place, not sliding there
+          placedScale = m.scale;
         }
         frame = realTime.requestAnimationFrame(tick);
       };
@@ -340,6 +351,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       if (restore !== null) realTime.clearTimeout(restore);
       restore = null;
       away = true;
+      el.removeAttribute("data-returning");
       el.setAttribute("data-moving", "");
       watch();
     };
@@ -347,9 +359,12 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       if (away) return; // frozen until it returns
       const m = measurePlacement(el, slot, probe());
       if (m.key === placed) return;
-      if (coarse.matches) return hide(); // the fallback: the view moved with no touch seen
+      // Touch, and the zoom changed with no touch seen: the fallback for a pinch.
+      if (coarse.matches && Math.abs(m.scale / placedScale - 1) > 0.02) return hide();
+      // Otherwise move there: every frame with a mouse, eased on touch (--lift-ms).
       m.apply();
       placed = m.key;
+      placedScale = m.scale;
     };
     const zoomed = () => Math.abs((window.visualViewport?.scale ?? 1) - 1) > 0.01;
     const onBar = (e: Event) => e.composedPath().includes(el);
@@ -378,6 +393,8 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       if (frame !== null) realTime.cancelAnimationFrame(frame);
       if (restore !== null) realTime.clearTimeout(restore);
       el.removeAttribute("data-moving");
+      el.removeAttribute("data-returning");
+      el.style.removeProperty("--lift-ms");
       vv?.removeEventListener("resize", place);
       vv?.removeEventListener("scroll", place);
       window.removeEventListener("resize", place);
