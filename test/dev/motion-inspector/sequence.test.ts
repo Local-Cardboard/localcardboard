@@ -287,4 +287,59 @@ describe("buildSequence", () => {
       ["Notice", undefined],
     ]);
   });
+
+  it("a hover cut during its delay never moved and is not listed; one cut half-way is marked", () => {
+    const card = el("Card");
+    const inputs: InputEntry[] = [
+      { t: 100, kind: "hover", target: card, pointer: { x: 1, y: 1 } },
+      { t: 150, kind: "unhover", target: card, pointer: { x: 90, y: 90 } },
+      { t: 600, kind: "hover", target: card, pointer: { x: 3, y: 3 } },
+      { t: 700, kind: "unhover", target: card, pointer: { x: 90, y: 90 } },
+    ];
+    const hover = { duration: 200, delay: 100, iterations: 1, easing: "ease-out" };
+    const anims = [
+      rec(card, 100, { timing: hover, finishedAt: null, endedAt: 150 }), // left before it moved
+      rec(card, 600, { timing: hover, finishedAt: null, endedAt: 750 }), // left half-way
+    ];
+
+    const groups = buildSequence(take(anims, inputs), { parts });
+
+    expect(
+      groups.map((g) => [g.input?.text, g.motions.map((m) => [m.start, m.end, m.interrupted])]),
+    ).toEqual([['hover on "Card"', [[700, 750, true]]]]);
+  });
+
+  it("motions are listed by when they start moving, and only evenly spaced siblings make a stagger", () => {
+    const inputs: InputEntry[] = [{ t: 211, kind: "click", target: undo, pointer: { x: 1, y: 1 } }];
+    const rows = [1, 2, 3, 4].map((n) => el(`Row ${n}`, list));
+    const timing = (delay: number) => ({ duration: 200, delay, iterations: 1, easing: "ease-out" });
+    const anims = [
+      rec(notice, 211, { timing: timing(300) }, { opacity: ["1", "0"] }), // made first, moves at 511
+      ...[0, 30, 60].map((d, i) => rec(rows[i]!, 212, { timing: timing(d) })),
+      rec(rows[3]!, 212, { timing: timing(600) }), // the same motion, but long after the others
+    ];
+
+    const [group] = buildSequence(take(anims, inputs), { parts });
+
+    expect(group!.motions.map((m) => [m.element.text, m.start, m.stagger])).toEqual([
+      ["Row 1", 212, { count: 3, spacing: 30 }],
+      ["Notice", 511, undefined],
+      ["Row 4", 812, undefined],
+    ]);
+  });
+
+  it("an animation the page plays at half speed takes twice as long in the take", () => {
+    const anims = [
+      rec(notice, 100, {
+        timing: { duration: 200, delay: 50, iterations: 1 },
+        segments: [{ t: 100, ct: 0, rate: 0.5 }],
+      }),
+    ];
+
+    const [group] = buildSequence(take(anims), { parts });
+
+    expect(group!.motions.map((m) => [m.start, m.end, m.duration, m.delay])).toEqual([
+      [200, 600, 200, 50],
+    ]);
+  });
 });

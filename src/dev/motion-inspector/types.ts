@@ -149,6 +149,8 @@ export interface SequenceMotion {
   delay: number;
   /** Still running at the end of the take or of the trim range. */
   running: boolean;
+  /** Canceled before its end (a hover left half-way): `to` is where it was going, `end` where it stopped. */
+  interrupted?: true;
   /** Siblings with this same motion, one after another: how many, and ms between starts. */
   stagger?: { count: number; spacing: number };
   /** Script-driven: measured from the recorded frames, not read from an animation. */
@@ -158,7 +160,10 @@ export interface SequenceMotion {
 export interface SequenceGroup {
   /** Take time (ms) of the input, or of the first motion when there is none. */
   at: number;
-  /** e.g. `click on "Undo"` and its evidence grade; null: no input came shortly before. */
-  input: { text: string; grade: TriggerLink["grade"] } | null;
+  /**
+   * What the user did, in the Triggers section's words (`click on "Undo"`), the
+   * element it was on, and the evidence grade; null: no input came shortly before.
+   */
+  input: { text: string; element: LabelParts; grade: TriggerLink["grade"] } | null;
   motions: SequenceMotion[];
 }

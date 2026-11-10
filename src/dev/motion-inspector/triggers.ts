@@ -307,6 +307,7 @@ export interface StartLink {
   change: ChangeEntry | null;
   /** When it was set off: the input's time, else the change's, else the start. */
   at: number;
+  /** ms from the input to the change (or to the start, without a change); without an input, from the change to the start. */
   delta: number;
   grade: TriggerLink["grade"];
 }
