@@ -72,6 +72,10 @@ export function Overlays({
   const active = inspecting || scoping || annotating;
 
   const point = useRef<{ x: number; y: number } | null>(null);
+  // Where the visible area was when the pointer last moved. A pan or a zoom under a
+  // still mouse sends no pointer event, yet the pointer is over another part of the
+  // page: its place is kept as a place on screen and worked out again each frame.
+  const pointArea = useRef<VisibleArea | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const currentRef = useRef<Element | null>(null);
   // The box is positioned directly (not through React state) so it can be re-placed
@@ -98,6 +102,7 @@ export function Overlays({
     const onMove = (e: PointerEvent) => {
       if (e.pointerType !== "mouse") return;
       point.current = { x: e.clientX, y: e.clientY };
+      pointArea.current = visibleArea();
       tapped = false;
     };
     const onLeave = (e: PointerEvent) => {
@@ -154,7 +159,18 @@ export function Overlays({
     window.addEventListener("click", onClick, true);
     document.documentElement.addEventListener("pointerleave", onLeave);
 
+    const pointerNow = () => {
+      const p = point.current;
+      const was = pointArea.current;
+      if (!p || !was) return;
+      const now = visibleArea();
+      if (now.left === was.left && now.top === was.top && now.scale === was.scale) return;
+      const k = was.scale / now.scale;
+      point.current = { x: now.left + (p.x - was.left) * k, y: now.top + (p.y - was.top) * k };
+      pointArea.current = now;
+    };
     const targetNow = (): Element | null => {
+      pointerNow();
       const p = point.current;
       if (p) return engine.pick(p.x, p.y);
       const el = tapped ? engine.currentPick() : null;

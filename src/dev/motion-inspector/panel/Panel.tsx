@@ -181,7 +181,10 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
   const [annotationCount, setAnnotationCount] = useState(0);
   const [markersHidden, setMarkersHidden] = useState<boolean | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [tip, setTip] = useState<{ id: TipId; x: number } | null>(null);
+  const [tip, setTip] = useState<{ id: TipId; el: HTMLElement } | null>(null);
+  const [tipX, setTipX] = useState<number | null>(null);
+  /** The bar is zoomed into view (pinch zoom): Agentation's settings are pinned by agentation.ts then. */
+  const [zoomed, setZoomed] = useState(false);
   const [copied, setCopied] = useState<{ tokens: number | null; ok: boolean } | null>(null);
   const [annotating, setAnnotating] = useState(false);
   const [flash, setFlash] = useState<{ text: string; key: string } | null>(null);
@@ -298,6 +301,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     const coarse = window.matchMedia("(pointer: coarse)");
     const first = measurePlacement(el, slot, probe());
     first.apply();
+    setZoomed(first.scale !== 1);
     let placed = first.key;
     let placedScale = first.scale;
     let away = false;
@@ -343,6 +347,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
           m.apply();
           placed = m.key;
           placedScale = m.scale;
+          setZoomed(m.scale !== 1);
         }
         frame = realTime.requestAnimationFrame(tick);
       };
@@ -366,6 +371,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       m.apply();
       placed = m.key;
       placedScale = m.scale;
+      setZoomed(m.scale !== 1);
     };
     const zoomed = () => Math.abs((window.visualViewport?.scale ?? 1) - 1) > 0.01;
     const onBar = (e: Event) => e.composedPath().includes(el);
@@ -473,6 +479,15 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     [],
   );
 
+  // ---- the tooltip sits over its button, and stays over it when the bar changes width ----
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!tip || !panel || !tip.el.isConnected) return setTipX(null);
+    const b = tip.el.getBoundingClientRect();
+    const p = panel.getBoundingClientRect();
+    setTipX((b.left + b.width / 2 - p.left) / barScale());
+  }, [tip, size, contentSize]);
+
   // ---- copy feedback: the copy icon turns into a check, the tooltip shows the tokens ----
   const lastCopy = useRef(state.copyCount);
   useEffect(() => {
@@ -500,7 +515,8 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
   // ---- Agentation's settings panel opens against our bar: right edges aligned, just above (or below) it ----
   useEffect(() => {
     const host = document.querySelector<HTMLElement>("agentation-toolbar");
-    if (!host || contentWidth === null) return;
+    // Pinch-zoomed, agentation.ts pins the popover to where the bar really is.
+    if (!host || contentWidth === null || zoomed) return;
     const top = slot.startsWith("top");
     const barHeight = size?.h ?? 36; // 48 on touch screens
     const vars: Record<string, string> = {
@@ -513,7 +529,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       "--mi-anchor-offset-y": top ? "-4px" : "4px",
     };
     for (const [k, v] of Object.entries(vars)) host.style.setProperty(k, v);
-  }, [contentWidth, size, slot, settingsOpen]);
+  }, [contentWidth, size, slot, settingsOpen, zoomed]);
 
   // Escape closes Agentation's settings, and Agentation then focuses its own (hidden)
   // settings button, which drops focus to the page. Put it back on ⋯.
@@ -532,8 +548,32 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     const onPointer = (e: PointerEvent) => {
       if (!e.composedPath().includes(panelRef.current as EventTarget)) setMenuOpen(false);
     };
+    // From the keyboard: ↓ and ↑ move through the menu, and Escape hands focus back
+    // to the button that opened it (the focused row unmounts with the menu).
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      const panel = panelRef.current;
+      const root = panel?.getRootNode() as ShadowRoot | undefined;
+      const focused = root?.activeElement ?? null;
+      if (!panel || !focused || !panel.contains(focused)) {
+        if (e.key === "Escape") setMenuOpen(false);
+        return;
+      }
+      if (e.key === "Escape") {
+        panel.querySelector<HTMLElement>('.content [aria-expanded="true"]')?.focus();
+        setMenuOpen(false);
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const rows = [...panel.querySelectorAll<HTMLElement>(".menu button")].filter(
+          (b) => b.offsetParent && !b.classList.contains("disabled"),
+        );
+        if (!rows.length) return;
+        const at = rows.indexOf(focused as HTMLElement);
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        const next =
+          at < 0 ? (step > 0 ? 0 : rows.length - 1) : (at + step + rows.length) % rows.length;
+        rows[next]!.focus();
+        e.preventDefault(); // the page doesn't scroll
+        e.stopPropagation(); // nor does the outline step out or in
+      }
     };
     window.addEventListener("pointerdown", onPointer, true);
     window.addEventListener("keydown", onKey, true);
@@ -644,16 +684,19 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
 
   // ---- tooltips: instant, centered above (or below) the hovered button ----
   const tipHandlers = (id: TipId) => ({
-    onPointerEnter: (e: ReactPointerEvent<HTMLElement>) => {
+    // Over and out, not enter and leave: React works those out from the element the
+    // pointer came from, and across the bar's shadow root that is a page element, so
+    // a pointer landing on a button straight from the page never "entered" it.
+    onPointerOver: (e: ReactPointerEvent<HTMLElement>) => {
       // Mouse only: on touch, enter/leave wrap every tap (a flash), and shortcuts don't apply.
       if (dragging || e.pointerType !== "mouse") return;
-      const panel = panelRef.current;
-      if (!panel) return;
-      const b = e.currentTarget.getBoundingClientRect();
-      const p = panel.getBoundingClientRect();
-      setTip({ id, x: (b.left + b.width / 2 - p.left) / barScale() });
+      const el = e.currentTarget;
+      setTip((t) => (t?.id === id && t.el === el ? t : { id, el }));
     },
-    onPointerLeave: () => setTip((t) => (t?.id === id ? null : t)),
+    onPointerOut: (e: ReactPointerEvent<HTMLElement>) => {
+      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return; // still on the button
+      setTip((t) => (t?.id === id ? null : t));
+    },
   });
 
   const below = slot.startsWith("top");
@@ -706,8 +749,8 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
   // and short messages from the engine (⇧F, scope changes).
   const floatingCopied = copied && !(tip?.id === "copy") && mode !== "recording";
   const shown: { text: [string, string]; x: number | null } | null =
-    tip && !menuOpen && !settingsOpen
-      ? { text: tipText(tip.id), x: tip.x }
+    tip && tipX !== null && !menuOpen && !settingsOpen
+      ? { text: tipText(tip.id), x: tipX }
       : flash
         ? { text: [flash.text, flash.key], x: null }
         : floatingCopied

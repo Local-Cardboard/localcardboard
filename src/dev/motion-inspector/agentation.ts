@@ -14,6 +14,7 @@ import { isToolUI } from "./dom";
 import type { Engine } from "./engine";
 import { combineWithAgentation } from "./format";
 import { pointerOf } from "./picker";
+import { layoutOrigin, layoutSize, visibleArea } from "./panel/viewport";
 import { realTime } from "./realtime";
 
 const COPY_FALLBACK_MS = 150;
@@ -32,7 +33,20 @@ const REVEAL_ATTR = "data-motion-inspector-reveal";
 const MULTI_ATTR = "data-motion-inspector-multi";
 const NOTE_BOX = "[data-annotation-popup]";
 const SETTINGS = "[data-agentation-settings-panel]";
+const ZOOM_ATTR = "data-motion-inspector-zoomed";
+const MARKERS = ":is([data-annotation-marker], [data-annotation-pending])";
 const HIDE_CSS = `
+/* Pinch zoom (followZoom below): Agentation places its note box, markers and settings
+   as if nothing were zoomed, so they come out magnified. --mi-k is 1/zoom: each is
+   scaled back about the point Agentation anchors it at, and the note box is moved
+   into what is on screen. */
+:host([${ZOOM_ATTR}]) ${NOTE_BOX} {
+  transform-origin: 0 0 !important;
+  scale: var(--mi-k, 1);
+  translate: var(--mi-note-x, 0px) var(--mi-note-y, 0px);
+}
+:host([${ZOOM_ATTR}]) ${MARKERS} { transform-origin: 0 0 !important; scale: var(--mi-k, 1); }
+:host([${ZOOM_ATTR}]) ${SETTINGS} { scale: var(--mi-k, 1); }
 :host(:not([${REVEAL_ATTR}])) :is([data-agentation-toolbar], [data-agentation-toolbar] *),
 :host([${REVEAL_ATTR}]) :is([data-agentation-toolbar], [data-agentation-toolbar] *):not(${SETTINGS}, ${SETTINGS} *) {
   visibility: hidden !important;
@@ -94,6 +108,97 @@ function hideNativeToolbar(): () => void {
     seen.disconnect();
     realTime.clearInterval(id);
     guard.remove();
+  };
+}
+
+/**
+ * Pinch zoom: keep Agentation's own pieces at their size and on screen, as our bar
+ * and overlays are (panel/viewport.ts). Its note box is placed from the click and
+ * kept inside the window, not inside what is on screen; its settings are pinned to
+ * where our bar is laid out, not to where the bar has been moved to. None of its
+ * code is ours to change, so its host gets the scale and the places as variables
+ * for the rules in HIDE_CSS.
+ */
+function followZoom(): () => void {
+  const GAP = 8; // between our bar and the settings, as in Panel.tsx
+  const sync = () => {
+    const host = document.querySelector<HTMLElement>("agentation-toolbar");
+    const root = host?.shadowRoot;
+    if (!host || !root) return;
+    const area = visibleArea();
+    const zoomed = area.scale !== 1;
+    host.toggleAttribute(ZOOM_ATTR, zoomed);
+    if (!zoomed) return;
+    const k = 1 / area.scale;
+    host.style.setProperty("--mi-k", `${k}`);
+    // Client coordinates don't always start at the corner fixed elements are placed
+    // from (Safari; viewport.ts): `origin` is that corner in client coordinates.
+    const origin = layoutOrigin();
+
+    // The settings: right edges aligned with the bar, a gap above (or below) it.
+    const bar = document
+      .querySelector("[data-motion-inspector]")
+      ?.shadowRoot?.querySelector<HTMLElement>(".panel");
+    const clip = bar?.querySelector(".clip")?.getBoundingClientRect();
+    if (bar && clip && host.hasAttribute(REVEAL_ATTR)) {
+      const layout = layoutSize();
+      const top = bar.dataset.slot === "top-center";
+      host.style.setProperty("--mi-anchor-right", `${layout.width - (clip.right - origin.x)}px`);
+      host.style.setProperty(
+        "--mi-anchor-top",
+        top ? `${clip.bottom - origin.y + GAP * k}px` : "auto",
+      );
+      host.style.setProperty(
+        "--mi-anchor-bottom",
+        top ? "auto" : `${layout.height - (clip.top - origin.y) + GAP * k}px`,
+      );
+    }
+
+    // The note box: where Agentation put it, moved by the least that brings it
+    // inside what is on screen (and, in Safari, to the coordinates it meant).
+    const note = root.querySelector<HTMLElement>(NOTE_BOX);
+    if (!note) return;
+    const read = (name: string) => parseFloat(host.style.getPropertyValue(name)) || 0;
+    const moved = { x: read("--mi-note-x"), y: read("--mi-note-y") };
+    const r = note.getBoundingClientRect();
+    const pad = 8 * k;
+    // Where it would be with no move of ours, corrected for the corner.
+    const left = r.left - moved.x - origin.x;
+    const top = r.top - moved.y - origin.y;
+    const fit = (at: number, size: number, from: number, extent: number) =>
+      Math.min(Math.max(at, from + pad), Math.max(from + pad, from + extent - size - pad));
+    const x = fit(left, r.width, area.left, area.width) - (r.left - moved.x);
+    const y = fit(top, r.height, area.top, area.height) - (r.top - moved.y);
+    if (Math.abs(x - moved.x) > 0.1) host.style.setProperty("--mi-note-x", `${x}px`);
+    if (Math.abs(y - moved.y) > 0.1) host.style.setProperty("--mi-note-y", `${y}px`);
+  };
+  const vv = window.visualViewport;
+  vv?.addEventListener("resize", sync);
+  vv?.addEventListener("scroll", sync);
+  // The note box and the settings appear after a click: look again as Agentation changes.
+  let watched: ShadowRoot | null = null;
+  const changes = new MutationObserver(sync);
+  const watch = () => {
+    const root = toolbarRoot();
+    if (root && root !== watched) {
+      watched = root;
+      changes.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["style", "class", "aria-hidden"],
+      });
+      changes.observe(root.host, { attributes: true, attributeFilter: [REVEAL_ATTR] });
+    }
+    sync();
+  };
+  watch();
+  const id = realTime.setInterval(watch, 500);
+  return () => {
+    vv?.removeEventListener("resize", sync);
+    vv?.removeEventListener("scroll", sync);
+    changes.disconnect();
+    realTime.clearInterval(id);
   };
 }
 
@@ -198,6 +303,7 @@ export interface AgentationControls {
 export function createAgentationBridge(engine: Engine): AgentationBridge {
   let pendingCopy: number | null = null;
   const stopHiding = hideNativeToolbar();
+  const stopFollowingZoom = followZoom();
   let revealTimer: number | null = null;
 
   const agentation: AgentationControls = {
@@ -416,6 +522,7 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
       restoreLookup();
       for (const type of blockedTypes) window.removeEventListener(type, onBlockable, true);
       stopHiding();
+      stopFollowingZoom();
       stopWatching();
       if (pendingCopy !== null) realTime.clearTimeout(pendingCopy);
     },

@@ -221,6 +221,52 @@ try {
     (await inPanel(".tip").textContent()) === "Record⇧R",
   );
   await page.mouse.move(600, 300);
+  // Straight from the page onto a button, in one step: a quick mouse skips the bar's
+  // 2px edge, and the tooltip must still come.
+  const freezeAt = await inPanel("button[aria-label='Freeze']").boundingBox();
+  await page.mouse.move(freezeAt.x + freezeAt.width / 2, freezeAt.y + freezeAt.height / 2);
+  await wait(100);
+  check(
+    "a pointer arriving straight from the page gets the tooltip too",
+    (await inPanel(".tip").count()) === 1 && (await inPanel(".tip").textContent()) === "Freeze⌥P",
+    `${await inPanel(".tip").count()}`,
+  );
+  await page.mouse.move(600, 300);
+  // The speed menu from the keyboard: arrows move through it, Escape hands focus back.
+  const focusedInBar = () =>
+    page.evaluate(() => {
+      const a = document.querySelector("[data-motion-inspector]").shadowRoot.activeElement;
+      return a ? (a.getAttribute("aria-label") ?? a.textContent) : null;
+    });
+  await page.evaluate(() =>
+    document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector("button[aria-label^='Speed']")
+      .focus(),
+  );
+  await page.keyboard.press("Enter");
+  await wait(150);
+  await page.keyboard.press("ArrowDown");
+  const menuFirst = await focusedInBar();
+  await page.keyboard.press("ArrowDown");
+  const menuSecond = await focusedInBar();
+  await page.keyboard.press("ArrowUp");
+  const menuBack = await focusedInBar();
+  await page.keyboard.press("Escape");
+  await wait(100);
+  const afterEscape = await focusedInBar();
+  check(
+    "speed menu by keyboard: ↓ and ↑ move through the speeds, Escape closes it and returns focus to Speed",
+    menuFirst === "1×normal" &&
+      menuSecond === "0.5×" &&
+      menuBack === "1×normal" &&
+      afterEscape === "Speed 1×" &&
+      (await inPanel(".menu").count()) === 0,
+    JSON.stringify({ menuFirst, menuSecond, menuBack, afterEscape }),
+  );
+  await page.evaluate(() =>
+    document.querySelector("[data-motion-inspector]").shadowRoot.activeElement?.blur(),
+  );
 
   // ---------------------------------------------------------------- the slim idle bar
   // Detail, copy and ⋯ show when there is something to copy: Annotate on, an
@@ -255,6 +301,27 @@ try {
     expandedWidth > slimWidth + 80 && openInsets.some((x) => x !== null && x > 1 && x < side - 1),
     `${slimWidth} → ${expandedWidth}, insets ${openInsets.filter((x) => x !== null).map(Math.round)}`,
   );
+  // A button hovered while the bar is shrinking: the bar settles to its new width
+  // under a still pointer, and the tooltip must still sit over its button.
+  await page.keyboard.press("Shift+KeyA"); // Annotate off: the bar starts to slim
+  for (let i = 0; i < 80 && (await clipInsets()) === null; i++) await wait(10); // …and is slimming
+  await inPanel("button[aria-label='Record']").hover();
+  await inPanel("button[aria-label='Freeze']").hover();
+  await wait(700);
+  const tipOff = await page.evaluate(() => {
+    const r = document.querySelector("[data-motion-inspector]").shadowRoot;
+    const t = r.querySelector(".tip")?.getBoundingClientRect();
+    const b = r.querySelector("button[aria-label='Freeze']").getBoundingClientRect();
+    return t ? Math.round(t.left + t.width / 2 - (b.left + b.width / 2)) : null;
+  });
+  check(
+    "a tooltip stays over its button when the bar settles to a new width under it",
+    tipOff !== null && Math.abs(tipOff) <= 1,
+    `${tipOff}px off`,
+  );
+  await page.mouse.move(600, 300);
+  await inPanel("button[aria-label='Annotate']").click();
+  await wait(700);
   // A tooltip on a button that is about to leave must leave with it.
   await inPanel("button[aria-label='Annotate']").hover();
   await inPanel("button[aria-label='Copy animation state']").hover();
@@ -3149,9 +3216,132 @@ try {
       besideBar(zoomMoreMenu, zoomWideBar),
     JSON.stringify({ zoomSpeedMenu, zoomMoreMenu }),
   );
+  // A pan with a still mouse: the browser sends no pointer move, but what is under
+  // the pointer changed. The name chip stays by the pointer and names the new element.
+  await page.keyboard.press("Shift+KeyA");
+  await wait(500);
+  await mouseAt(
+    ...Object.values(
+      await page.evaluate(() => {
+        const v = visualViewport;
+        return { x: v.offsetLeft + 150, y: v.offsetTop + 120 };
+      }),
+    ),
+  );
+  await page.mouse.move(150.5, 120.5);
+  await wait(300);
+  await page.mouse.wheel(-90, 150);
+  await wait(400);
+  const chipAfterPan = await page.evaluate(() => {
+    const v = visualViewport;
+    const chip = document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector(".pick-chip")
+      ?.getBoundingClientRect();
+    // The mouse is 150.5, 120.5 px from the visible area's corner, whatever the pan.
+    return chip
+      ? {
+          dx: Math.round((chip.left - v.offsetLeft - 150.5) * v.scale),
+          dy: Math.round((chip.top - v.offsetTop - 120.5) * v.scale),
+        }
+      : null;
+  });
+  check(
+    "zoomed: after a pan with a still mouse, the name chip is still by the pointer",
+    chipAfterPan &&
+      (chipAfterPan.dx === 14 || chipAfterPan.dx < -14) &&
+      (chipAfterPan.dy === 18 || chipAfterPan.dy < -14),
+    JSON.stringify(chipAfterPan),
+  );
+  // Agentation's own pieces under zoom: its note box and marker at their normal size,
+  // on screen; its settings on our bar, as with no zoom.
+  const inAgentation = (sel) =>
+    page.evaluate((sel) => {
+      const v = visualViewport;
+      const el = document.querySelector("agentation-toolbar").shadowRoot.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const round = (n) => Math.round(n * 10) / 10;
+      return {
+        left: round((r.left - v.offsetLeft) * v.scale),
+        right: round((v.offsetLeft + v.width - r.right) * v.scale),
+        top: round((r.top - v.offsetTop) * v.scale),
+        bottom: round((v.offsetTop + v.height - r.bottom) * v.scale),
+        width: round(r.width * v.scale),
+        height: round(r.height * v.scale),
+      };
+    }, sel);
+  await page.mouse.click(150.5, 120.5);
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(500);
+  const zoomNote = await inAgentation("[data-annotation-popup]");
+  const zoomPending = await inAgentation("[data-annotation-pending]");
+  await page.keyboard.press("Escape");
+  await wait(300);
+  check(
+    "zoomed: Agentation's note box and its marker are on screen at their normal size, by the click",
+    inside(zoomNote) &&
+      Math.abs(zoomNote.width - 280) <= 2 &&
+      zoomPending &&
+      zoomPending.width < 30 &&
+      // The mouse is driven in layout px from the visible corner: 150.5 is 451.5 on screen.
+      Math.abs(zoomPending.left + zoomPending.width / 2 - 451.5) <= 3 &&
+      Math.abs(zoomPending.top + zoomPending.height / 2 - 361.5) <= 3 &&
+      Math.abs(zoomNote.left + zoomNote.width / 2 - 451.5) <= 160 &&
+      zoomNote.top - 361.5 < 60,
+    JSON.stringify({ zoomNote, zoomPending }),
+  );
+  await page.evaluate(() =>
+    document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector("button[aria-label='More']")
+      .click(),
+  );
+  await wait(250);
+  await page.evaluate(() =>
+    [
+      ...document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelectorAll(".menu-right button"),
+    ]
+      .find((b) => b.textContent === "Agentation settings")
+      .click(),
+  );
+  await wait(700);
+  const zoomSettings = await inAgentation("[data-agentation-settings-panel]");
+  const zoomSettingsBar = await onScreen(".clip");
+  await page.mouse.wheel(60, -40); // and it stays on the bar through a pan
+  await wait(400);
+  const pannedSettings = await inAgentation("[data-agentation-settings-panel]");
+  await inPanel("[data-settings-toggle]").evaluate((b) => b.click());
+  await wait(600);
+  const settingsOnBar = (panel, bar) =>
+    inside(panel) &&
+    Math.abs(panel.width - 253) <= 3 &&
+    Math.abs(panel.right - bar.right) <= 2 &&
+    panel.bottom - (bar.bottom + bar.height) >= 4 &&
+    panel.bottom - (bar.bottom + bar.height) <= 12;
+  check(
+    "zoomed: Agentation's settings open on our bar at their normal size, and stay there through a pan",
+    settingsOnBar(zoomSettings, zoomSettingsBar) && settingsOnBar(pannedSettings, zoomSettingsBar),
+    JSON.stringify({ zoomSettings, pannedSettings, bar: zoomSettingsBar }),
+  );
+  if (
+    await engine(
+      () =>
+        document
+          .querySelector("agentation-toolbar")
+          .shadowRoot.querySelector('[aria-keyshortcuts*="Shift+F"]')
+          .getAttribute("aria-expanded") === "true",
+    )
+  ) {
+    await page.keyboard.press("Shift+KeyA");
+    await wait(500);
+  }
   // Drag works against what is on screen: up to the top of it, and the bar settles there.
   const corner = await page.evaluate(() => [visualViewport.offsetLeft, visualViewport.offsetTop]);
-  await mouseAt(freezeButton.x, freezeButton.y);
+  const freezeNow = await buttonCentre("Freeze"); // the view was panned since
+  await mouseAt(freezeNow.x, freezeNow.y);
   await page.mouse.down();
   await mouseAt(corner[0] + 1, corner[1] + 1, "move", { steps: 8 }); // past the corner: it stops at the edges
   const barDragged = await onScreen(".clip");
