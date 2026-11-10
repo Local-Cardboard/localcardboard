@@ -2311,7 +2311,7 @@ try {
     delete visualViewport.height;
     visualViewport.dispatchEvent(new Event("resize"));
   });
-  await mp.waitForTimeout(300);
+  await mp.waitForTimeout(600); // quiet for 150ms, then a 240ms ease
   const stillBottom = await barBottom();
   await mp.evaluate(() => {
     Object.defineProperty(visualViewport, "height", {
@@ -2327,8 +2327,8 @@ try {
     visualViewport.dispatchEvent(new Event("resize"));
   });
   check(
-    "touch: the lift stays put when the toolbar collapses, and ignores implausible jumps",
-    Math.round(stillBottom) === 106 && Math.round(glitchBottom) === 106,
+    "touch: the lift goes when the overlap goes, and ignores implausible jumps",
+    Math.round(stillBottom) === 16 && Math.round(glitchBottom) === 16,
     `${stillBottom} / ${glitchBottom}`,
   );
   await mp.setViewportSize({ width: 380, height: 700 }); // rotation-like width change resets it

@@ -3,7 +3,7 @@ import {
   barPlacement,
   chromeLiftSample,
   MAX_CHROME_LIFT,
-  stickyLift,
+  settledLift,
 } from "@/dev/motion-inspector/panel/viewport";
 
 describe("chromeLiftSample", () => {
@@ -27,11 +27,15 @@ describe("chromeLiftSample", () => {
   });
 });
 
-describe("stickyLift", () => {
-  it("only grows, so the bar stays put while the toolbar collapses", () => {
-    let lift = 0;
-    for (const sample of [90, 40, null, 0, 95]) lift = stickyLift(lift, sample);
-    expect(lift).toBe(95);
+describe("settledLift", () => {
+  it("follows each sample it can trust, down as well as up", () => {
+    // Ronny's iPhone, Nov 10, 2026: a lift of 93 was kept while the sample was 0,
+    // and the bar floated mid-screen.
+    expect(settledLift(93, 0)).toBe(0);
+    expect(settledLift(0, 93)).toBe(93);
+  });
+  it("keeps the lift when a sample can't be trusted", () => {
+    expect(settledLift(93, null)).toBe(93);
   });
 });
 

@@ -6,11 +6,13 @@
 // a zero-size fixed probe at `bottom: 0` and lift the bar by it.
 //
 // While scrolling, Safari collapses and expands the toolbar and its viewport
-// numbers swing (offsetTop especially), so following them makes the bar jump.
-// Instead the lift only grows: it settles at the expanded toolbar's height and
-// stays there while the toolbar collapses (the bar just floats a little higher).
-// Samples are taken once scrolling has been quiet, implausible ones are dropped,
-// and the lift resets when the width changes (rotation). Elsewhere the gap is 0.
+// numbers swing (offsetTop especially), so following them live makes the bar jump.
+// Samples are taken once things have been quiet, implausible ones are dropped, and
+// the lift follows the latest trusted sample, down as well as up. It used to only
+// grow, on the idea that the gap under an expanded toolbar is always the same. It
+// isn't: on Ronny's iPhone (Nov 10, 2026) Safari also lays the fixed layout out
+// above the toolbar (gap 0), and a 93px lift kept from earlier left the bar
+// floating mid-screen. Elsewhere the gap is 0.
 
 /** Larger gaps are the keyboard or a mid-scroll glitch, not the toolbar. */
 export const MAX_CHROME_LIFT = 160;
@@ -31,9 +33,9 @@ export function chromeLiftSample(
   return gap >= 0 && gap <= MAX_CHROME_LIFT ? gap : null;
 }
 
-/** The lift only grows, so the bar stays put while Safari's toolbar comes and goes. */
-export function stickyLift(current: number, sample: number | null): number {
-  return sample === null ? current : Math.max(current, sample);
+/** The lift follows each sample it can trust; one it can't (null) leaves it as it is. */
+export function settledLift(current: number, sample: number | null): number {
+  return sample === null ? current : sample;
 }
 
 // ---- pinch zoom: the bar and the overlays stay in view ----

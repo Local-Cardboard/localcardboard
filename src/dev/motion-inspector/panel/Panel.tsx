@@ -20,7 +20,7 @@ import {
   layoutOrigin,
   layoutSize,
   setOriginProbe,
-  stickyLift,
+  settledLift,
   visibleArea,
 } from "./viewport";
 
@@ -228,7 +228,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       }
       const fixedBottom = probe.getBoundingClientRect().top;
       const sample = chromeLiftSample(fixedBottom, vv, isTypingInPage());
-      lift = stickyLift(lift, sample);
+      lift = settledLift(lift, sample);
       apply();
       if (debug) {
         setViewportDebug(
@@ -245,6 +245,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     const late = realTime.setTimeout(measure, 600); // after the first layout settles
     vv?.addEventListener("resize", settle);
     vv?.addEventListener("scroll", settle);
+    window.addEventListener("touchend", settle, { passive: true, capture: true }); // Safari re-lays out without an event
     window.addEventListener("resize", settle);
     window.addEventListener("scroll", settle, { passive: true, capture: true });
     return () => {
@@ -252,6 +253,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       realTime.clearTimeout(late);
       vv?.removeEventListener("resize", settle);
       vv?.removeEventListener("scroll", settle);
+      window.removeEventListener("touchend", settle, true);
       window.removeEventListener("resize", settle);
       window.removeEventListener("scroll", settle, true);
     };
