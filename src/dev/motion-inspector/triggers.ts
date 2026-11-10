@@ -16,8 +16,7 @@ export interface InputEntry {
   /** For keydown: the key. */
   key?: string;
   /** For pointer inputs: where the pointer was (client coordinates). */
-  x?: number;
-  y?: number;
+  pointer?: { x: number; y: number };
 }
 
 export interface ChangeEntry {
@@ -73,6 +72,12 @@ const SAME_FRAME_MS = 16;
 export const START_SLACK_MS = 40;
 /** A focus this soon after a click or key was caused by it. */
 const FOCUS_FOLLOWS_MS = 100;
+/**
+ * A pointer less than this far from where the last input had it hasn't moved.
+ * Chrome reports a click at whole pixels (599, 449) and its pointer events at
+ * fractions (599.99, 449.5).
+ */
+const STILL_PX = 1;
 const TRACKED_ATTR = /^(class|open|hidden|checked|disabled|aria-.+|data-.+)$/;
 
 /** Short name for an element: aria-label, else its stable hook, else its text, else tag.class. */
@@ -82,7 +87,14 @@ export function shortName(el: Element): string {
   return stableAttribute(el) ?? (elementName(el) || tagWithClass(el));
 }
 
-const at = (e: Event) => (e instanceof MouseEvent ? { x: e.clientX, y: e.clientY } : {});
+/**
+ * Where the pointer was for this event. A click the keyboard or code fired
+ * (detail 0) reports (0, 0), which isn't where the pointer is.
+ */
+function pointerAt(e: Event): InputEntry["pointer"] {
+  if (!(e instanceof MouseEvent) || (e.type === "click" && e.detail === 0)) return undefined;
+  return { x: e.clientX, y: e.clientY };
+}
 
 export class TriggerLog {
   data: TriggerLogData = { inputs: [], changes: [] };
@@ -101,7 +113,12 @@ export class TriggerLog {
       if (kind === "hover") {
         if (target === this.lastHover) return;
         if (this.lastHover)
-          this.push({ t: this.now(), kind: "unhover", target: this.lastHover, ...at(e) });
+          this.push({
+            t: this.now(),
+            kind: "unhover",
+            target: this.lastHover,
+            pointer: pointerAt(e),
+          });
         this.lastHover = target;
       }
       this.push({
@@ -109,7 +126,7 @@ export class TriggerLog {
         kind,
         target,
         key: e instanceof KeyboardEvent ? e.key : undefined,
-        ...at(e),
+        pointer: pointerAt(e),
       });
     };
     window.addEventListener("pointerdown", add("pointerdown"), true);
@@ -228,19 +245,19 @@ function grade(delta: number, sameTask: boolean): TriggerLink["grade"] {
  * pointer moved since the last input that knew where it was: one made by the
  * page changing under a still pointer (the browser re-checks what is under it)
  * is dropped, so the click or key that changed the page owns what follows.
- * Within a pixel is still: Chrome reports a click at whole pixels (599, 449)
- * and its pointer events at fractions (599.99, 449.5).
  */
-function movedInputs(inputs: InputEntry[]): InputEntry[] {
-  let last: InputEntry | null = null;
+function withoutStillHovers(inputs: InputEntry[]): InputEntry[] {
+  let last: InputEntry["pointer"];
   return inputs.filter((e) => {
+    const p = e.pointer;
     const still =
       (e.kind === "hover" || e.kind === "unhover") &&
-      last !== null &&
-      Math.abs(e.x! - last.x!) < 1 &&
-      Math.abs(e.y! - last.y!) < 1;
+      !!p &&
+      !!last &&
+      Math.abs(p.x - last.x) < STILL_PX &&
+      Math.abs(p.y - last.y) < STILL_PX;
     // A pointer-left entry shares its position with the hover logged with it.
-    if (e.x !== undefined && e.kind !== "unhover") last = e;
+    if (p && e.kind !== "unhover") last = p;
     return !still;
   });
 }
@@ -274,7 +291,7 @@ export function findTriggers(
     } else groups.push({ el: a.el, startedAt: a.startedAt, names: [a.name] });
   }
 
-  const inputs = movedInputs(log.inputs);
+  const inputs = withoutStillHovers(log.inputs);
   const byInput = new Map<InputEntry | null, { at: number; links: TriggerLink[] }>();
   for (const g of groups.sort((a, b) => a.startedAt - b.startedAt)) {
     // The DOM change on the element (or an ancestor, or its mount) just before it started.

@@ -2251,6 +2251,34 @@ section("one-trigger", async () => {
   await page.click(".feedback-cancel");
   await page.waitForSelector(".feedback-trigger");
   await wait(500);
+
+  // The same with Enter, the pointer resting on the button: a click the keyboard
+  // fires reports the pointer at (0, 0), which isn't where it is.
+  await page.hover(".feedback-trigger");
+  await page.focus(".feedback-trigger");
+  await setSpeed(0.1);
+  await engine(() => window.__motionInspector.startRecording());
+  await wait(100);
+  await page.keyboard.press("Enter");
+  await wait(1500);
+  await engine(() => window.__motionInspector.stopRecording());
+  await engine(() => window.__motionInspector.seek(100));
+  const byKey = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const keyInputs = (byKey.split("## Triggers")[1]?.split("\n\n")[1] ?? "")
+    .split("\n")
+    .filter((l) => l.startsWith("- "));
+  check(
+    "…and with Enter on the button, one trigger, not the hover",
+    keyInputs.length === 1 && !keyInputs[0].includes("hover"),
+    keyInputs.join(" | ") || "no Triggers section",
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await setSpeed(1);
+  await page.waitForSelector(".feedback-cancel");
+  await wait(500);
+  await page.click(".feedback-cancel");
+  await page.waitForSelector(".feedback-trigger");
+  await wait(500);
 });
 
 // ================================================================ step 4: performance and page-load takes

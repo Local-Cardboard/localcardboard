@@ -28,15 +28,15 @@ const textarea = el("Note", form);
 describe("findTriggers", () => {
   it("a click that changes the page under a still pointer is the one trigger", () => {
     // Chrome reports a click at whole pixels and pointer events at fractions.
-    const click: InputEntry = { t: 1, kind: "click", target: button, x: 599, y: 449 };
+    const click: InputEntry = { t: 1, kind: "click", target: button, pointer: { x: 599, y: 449 } };
     const inputs: InputEntry[] = [
-      { t: -300, kind: "hover", target: button, x: 599.99, y: 449.5 },
-      { t: 0, kind: "pointerdown", target: button, x: 599.99, y: 449.5 },
+      { t: -300, kind: "hover", target: button, pointer: { x: 599.99, y: 449.5 } },
+      { t: 0, kind: "pointerdown", target: button, pointer: { x: 599.99, y: 449.5 } },
       click,
       { t: 3, kind: "focus", target: textarea },
       // The form now sits under the pointer, which hasn't moved.
-      { t: 12, kind: "unhover", target: button, x: 599.99, y: 449.5 },
-      { t: 12, kind: "hover", target: textarea, x: 599.99, y: 449.5 },
+      { t: 12, kind: "unhover", target: button, pointer: { x: 599.99, y: 449.5 } },
+      { t: 12, kind: "hover", target: textarea, pointer: { x: 599.99, y: 449.5 } },
     ];
     const changes: ChangeEntry[] = [
       {
@@ -78,11 +78,11 @@ describe("findTriggers", () => {
   it("a hover after the pointer moved is still a trigger, and so is leaving", () => {
     const card = el("Card");
     const inputs: InputEntry[] = [
-      { t: 0, kind: "click", target: button, x: 40, y: 20 },
-      { t: 500, kind: "unhover", target: button, x: 300, y: 200 },
-      { t: 500, kind: "hover", target: card, x: 300, y: 200 },
-      { t: 900, kind: "unhover", target: card, x: 600, y: 200 },
-      { t: 900, kind: "hover", target: panel, x: 600, y: 200 },
+      { t: 0, kind: "click", target: button, pointer: { x: 40, y: 20 } },
+      { t: 500, kind: "unhover", target: button, pointer: { x: 300, y: 200 } },
+      { t: 500, kind: "hover", target: card, pointer: { x: 300, y: 200 } },
+      { t: 900, kind: "unhover", target: card, pointer: { x: 600, y: 200 } },
+      { t: 900, kind: "hover", target: panel, pointer: { x: 600, y: 200 } },
     ];
     const started: StartedAnimation[] = [
       { el: card, name: "transform", startedAt: 502 },
