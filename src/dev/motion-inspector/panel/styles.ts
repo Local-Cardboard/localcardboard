@@ -21,7 +21,12 @@ export const PANEL_CSS = `
   --dx: 0px;
   --dy: 0px;
   transform: translate3d(calc(-50% + var(--dx)), var(--dy), 0);
-  transition: opacity 160ms var(--ease-out), translate 240ms var(--ease-out);
+  /* Pinch zoom with a mouse or trackpad: --vx, --vy and --vs (set from JS, viewport.ts)
+     move the bar into the visible area and scale it back to its normal size on screen.
+     The origin is the anchor point: the bar's centre, at the edge it is pinned to. */
+  scale: var(--vs, 1);
+  --lift-ms: 240ms;
+  transition: opacity 160ms var(--ease-out), translate var(--lift-ms) var(--ease-out);
   z-index: 2147483000;
   font: 500 12px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-variant-numeric: tabular-nums;
@@ -36,10 +41,12 @@ export const PANEL_CSS = `
 
 /* --lift is set from JS: how far Safari's floating toolbar overlaps the fixed layout (viewport.ts). */
 /* The lift is its own property (translate), so it can ease without touching drag/settle (transform). */
-.panel[data-slot="bottom-center"] { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); translate: 0 calc(-1 * var(--lift, 0px)); }
-.panel[data-slot="top-center"] { top: calc(16px + env(safe-area-inset-top, 0px)); }
+.panel[data-slot="bottom-center"] { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); translate: var(--vx, 0px) calc(var(--vy, 0px) - var(--lift, 0px)); transform-origin: 0 100%; }
+.panel[data-slot="top-center"] { top: calc(16px + env(safe-area-inset-top, 0px)); translate: var(--vx, 0px) var(--vy, 0px); transform-origin: 0 0; }
 .panel[data-ready] { visibility: visible; }
-.panel[data-settling] { transition: transform 260ms var(--ease-out), opacity 160ms var(--ease-out), translate 240ms var(--ease-out); }
+.panel[data-settling] { transition: transform 260ms var(--ease-out), opacity 160ms var(--ease-out), translate var(--lift-ms) var(--ease-out); }
+/* The lift eases in (touch). The zoom placement follows the fingers, so it never eases. */
+@media (pointer: fine) { .panel { --lift-ms: 0ms; } }
 .panel[data-hidden] { opacity: 0; pointer-events: none; }
 .vv-probe { position: fixed; left: 0; bottom: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; }
 /* ?mi-debug=viewport: the numbers behind the lift, for checking on a real phone. */

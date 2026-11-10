@@ -36,6 +36,67 @@ export function stickyLift(current: number, sample: number | null): number {
   return sample === null ? current : Math.max(current, sample);
 }
 
+// ---- pinch zoom with a mouse or trackpad: the bar and the overlays stay in view ----
+//
+// Fixed elements are laid out against the whole window (the layout viewport). A
+// pinch zoom shows only a piece of it, magnified, so a bar anchored at the bottom
+// ends up off screen and three times too big. The visible area says which piece is
+// on screen; what must stay readable is moved into it and scaled by 1/zoom.
+// On touch nothing here applies: a phone's zoom is left as it was tuned (see above).
+
+/** The piece of the layout viewport that is on screen, in layout px, and its zoom. */
+export interface VisibleArea {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  scale: number;
+}
+
+const ZOOM_SLACK = 0.01;
+
+/** The area the bar and overlays are placed in: the whole window on touch or with no zoom. */
+export function visibleArea(): VisibleArea {
+  const whole = { left: 0, top: 0, ...layoutSize(), scale: 1 };
+  const vv = window.visualViewport;
+  if (!vv || Math.abs(vv.scale - 1) <= ZOOM_SLACK) return whole;
+  if (window.matchMedia("(pointer: coarse)").matches) return whole;
+  return {
+    left: vv.offsetLeft,
+    top: vv.offsetTop,
+    width: vv.width,
+    height: vv.height,
+    scale: vv.scale,
+  };
+}
+
+/** The size of the layout viewport that fixed elements are placed in (no scrollbars). */
+export function layoutSize(): { width: number; height: number } {
+  const root = document.documentElement;
+  return { width: root.clientWidth, height: root.clientHeight };
+}
+
+/**
+ * How to move and scale the bar from its CSS anchor (centred, `margin` from the
+ * bottom or top of the layout viewport) so it sits the same way in the visible
+ * area, at its normal size on screen. With no zoom: no move, scale 1.
+ */
+export function barPlacement(
+  layout: { width: number; height: number },
+  area: VisibleArea,
+  slot: "top" | "bottom",
+  margin = 16,
+): { x: number; y: number; scale: number } {
+  if (Math.abs(area.scale - 1) <= ZOOM_SLACK) return { x: 0, y: 0, scale: 1 };
+  const scale = 1 / area.scale;
+  const x = area.left + area.width / 2 - layout.width / 2;
+  const y =
+    slot === "bottom"
+      ? area.top + area.height - margin * scale - (layout.height - margin)
+      : area.top + margin * scale - margin;
+  return { x, y, scale };
+}
+
 /** The focused element, looking through open shadow roots. */
 function deepActiveElement(): Element | null {
   let el: Element | null = document.activeElement;

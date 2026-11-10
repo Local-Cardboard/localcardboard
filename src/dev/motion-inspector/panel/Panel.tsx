@@ -13,7 +13,14 @@ import { SPEEDS, type Engine, type ReplayState } from "../engine";
 import { realTime } from "../realtime";
 import { DETAIL_LEVELS, type AmbientFilter, type DetailLevel } from "../types";
 import { Overlays } from "./Overlays";
-import { chromeLiftSample, isTypingInPage, stickyLift } from "./viewport";
+import {
+  barPlacement,
+  chromeLiftSample,
+  isTypingInPage,
+  layoutSize,
+  stickyLift,
+  visibleArea,
+} from "./viewport";
 
 export interface PanelProps {
   engine: Engine;
@@ -74,10 +81,31 @@ function loadSlot(): Slot {
   return DEFAULT_SLOT;
 }
 
-/** Top slot if the bar's center is in the upper half of the viewport. */
+/** Top slot if the bar's center is in the upper half of what is on screen. */
 function nearestSlot(cy: number): Slot {
-  return cy < window.innerHeight / 2 ? "top-center" : "bottom-center";
+  const area = visibleArea();
+  return cy < area.top + area.height / 2 ? "top-center" : "bottom-center";
 }
+
+/**
+ * Pinch zoom with a mouse or trackpad: move the bar from its CSS anchor into the
+ * visible area and scale it back to its normal size on screen (viewport.ts). Its
+ * tooltips and menus are its children, so they come with it.
+ */
+function placeInView(el: HTMLElement, slot: Slot): void {
+  const p = barPlacement(
+    layoutSize(),
+    visibleArea(),
+    slot === "top-center" ? "top" : "bottom",
+    MARGIN,
+  );
+  el.style.setProperty("--vx", `${p.x}px`);
+  el.style.setProperty("--vy", `${p.y}px`);
+  el.style.setProperty("--vs", `${p.scale}`);
+}
+
+/** The bar's own px are this many layout px: 1, or 1/zoom while pinch-zoomed. */
+const barScale = () => 1 / visibleArea().scale;
 
 // The bar is anchored with CSS (left: 50%, and bottom or top: BAR_INSET), not
 // positioned from window.innerHeight: iOS Safari's toolbar grows and shrinks while
@@ -202,6 +230,23 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       window.removeEventListener("scroll", settle, true);
     };
   }, []);
+
+  // ---- pinch zoom (mouse or trackpad): keep the bar in view at its normal size ----
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    const place = () => placeInView(el, slot);
+    place();
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", place);
+    vv?.addEventListener("scroll", place);
+    window.addEventListener("resize", place);
+    return () => {
+      vv?.removeEventListener("resize", place);
+      vv?.removeEventListener("scroll", place);
+      window.removeEventListener("resize", place);
+    };
+  }, [slot]);
 
   // ---- touch: step aside while the keyboard is up ----
   // Safari's URL pill and the keyboard bar take the space the bar would use, and
@@ -380,10 +425,19 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
           setMenuOpen(false);
           setTip(null);
         }
-        const x = Math.min(Math.max(ev.clientX - grab.x, 0), window.innerWidth - el.offsetWidth);
-        const y = Math.min(Math.max(ev.clientY - grab.y, 0), window.innerHeight - el.offsetHeight);
+        // Kept inside what is on screen. The offsets are in the bar's own px.
+        const area = visibleArea();
+        const x = Math.min(
+          Math.max(ev.clientX - grab.x, area.left),
+          area.left + area.width - rect.width,
+        );
+        const y = Math.min(
+          Math.max(ev.clientY - grab.y, area.top),
+          area.top + area.height - rect.height,
+        );
         last = { x, y };
-        setOffset(el, x - base.x, y - base.y);
+        const k = barScale();
+        setOffset(el, (x - base.x) / k, (y - base.y) / k);
       };
       // Snap from the last move position: pointerup/pointercancel coordinates can be 0.
       const onUp = () => {
@@ -398,12 +452,14 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
         };
         el.addEventListener("click", swallow, { capture: true, once: true });
         realTime.setTimeout(() => el.removeEventListener("click", swallow, true), 0);
-        const next = nearestSlot(last.y + el.offsetHeight / 2);
+        const next = nearestSlot(last.y + rect.height / 2);
         // FLIP: move the anchor, offset back to where the bar is, then animate the offset to 0.
         el.dataset.slot = next;
+        placeInView(el, next);
         setOffset(el, 0, 0);
         const b = el.getBoundingClientRect();
-        setOffset(el, last.x - b.left, last.y - b.top);
+        const k = barScale();
+        setOffset(el, (last.x - b.left) / k, (last.y - b.top) / k);
         void el.offsetWidth;
         el.setAttribute("data-settling", "");
         setOffset(el, 0, 0);
@@ -431,7 +487,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       if (!panel) return;
       const b = e.currentTarget.getBoundingClientRect();
       const p = panel.getBoundingClientRect();
-      setTip({ id, x: b.left + b.width / 2 - p.left });
+      setTip({ id, x: (b.left + b.width / 2 - p.left) / barScale() });
     },
     onPointerLeave: () => setTip((t) => (t?.id === id ? null : t)),
   });

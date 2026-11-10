@@ -2473,6 +2473,28 @@ try {
     (await mp.evaluate(() => window.__motionInspector.getState().inspect)) === false,
   );
 
+  // Pinch zoom on touch is left as it is: the bar stays with the layout, unscaled.
+  const touchBar = () =>
+    mp.evaluate(() => {
+      const p = document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(".panel");
+      const r = p.getBoundingClientRect();
+      return [r.left, r.top, r.width, r.height, visualViewport.scale].map(Math.round).join(" ");
+    });
+  await mp.evaluate(() => window.scrollTo(0, 0));
+  await mp.waitForTimeout(300);
+  const touchBarRest = await touchBar();
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+  await mp.waitForTimeout(400);
+  const touchBarZoomed = await touchBar();
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+  check(
+    "touch: pinch zoom leaves the bar where the layout puts it",
+    touchBarRest.endsWith(" 1") && touchBarZoomed === touchBarRest.replace(/ 1$/, " 2"),
+    `${touchBarRest} → ${touchBarZoomed}`,
+  );
+
   await phone.close();
 
   // ================================================================ step 5: video takes (⇧V)
@@ -2650,6 +2672,159 @@ try {
   );
   await page.click(".account-trigger");
   await wait(700);
+
+  // ================================================================ pinch zoom with a mouse or trackpad
+  // The page scale is the pinch zoom: the window shows a piece of the page, magnified.
+  // Fixed elements are laid out against the whole window, so without help the bar is
+  // outside that piece and three times its size.
+  const pageCdp = await context.newCDPSession(page);
+  const zoom = async (factor) => {
+    await pageCdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: factor });
+    await wait(300);
+  };
+  // The mouse is driven in px from the visible area's corner; the page's own
+  // coordinates (client px) start at the window's corner.
+  const mouseAt = async (clientX, clientY, how = "move", options) => {
+    const o = await page.evaluate(() => [visualViewport.offsetLeft, visualViewport.offsetTop]);
+    await page.mouse[how](clientX - o[0], clientY - o[1], options);
+  };
+  // A box of ours as it is on screen: px from the visible area's edges, at screen size.
+  const onScreen = (sel) =>
+    page.evaluate((sel) => {
+      const v = visualViewport;
+      const el = document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const round = (n) => Math.round(n * 10) / 10;
+      return {
+        left: round((r.left - v.offsetLeft) * v.scale),
+        right: round((v.offsetLeft + v.width - r.right) * v.scale),
+        top: round((r.top - v.offsetTop) * v.scale),
+        bottom: round((v.offsetTop + v.height - r.bottom) * v.scale),
+        width: round(r.width * v.scale),
+        height: round(r.height * v.scale),
+      };
+    }, sel);
+  const near = (a, b, slack = 1.5) =>
+    a && b && Object.keys(a).every((k) => Math.abs(a[k] - b[k]) <= slack);
+  const inside = (b) => b && b.left >= 0 && b.right >= 0 && b.top >= 0 && b.bottom >= 0;
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.mouse.move(600, 300);
+  const barRest = await onScreen(".clip");
+  await zoom(3);
+  const barZoomed = await onScreen(".clip");
+  check(
+    "3× pinch zoom: the bar is at the bottom centre of what is on screen, at its normal size",
+    barRest.bottom === 16 && near(barZoomed, barRest),
+    JSON.stringify({ barRest, barZoomed }),
+  );
+  await page.mouse.move(200, 150);
+  await page.mouse.wheel(300, 200); // zoomed in, the wheel pans the visible area first
+  await wait(300);
+  const panned = await page.evaluate(() => [visualViewport.offsetLeft, visualViewport.offsetTop]);
+  const barPanned = await onScreen(".clip");
+  check(
+    "…and still there after panning",
+    panned[0] > 50 && panned[1] > 50 && near(barPanned, barRest),
+    JSON.stringify({ panned, barPanned }),
+  );
+  // Tooltips and menus are part of the bar: they move and scale with it.
+  const centreOf = (b) => b.left + b.width / 2;
+  const buttonCentre = (label) =>
+    page.evaluate((label) => {
+      const r = document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(`button[aria-label^='${label}']`)
+        .getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, label);
+  const speedButton = await buttonCentre("Speed");
+  const freezeButton = await buttonCentre("Freeze");
+  await mouseAt(freezeButton.x, freezeButton.y); // onto the bar first, as a real pointer arrives
+  await mouseAt(speedButton.x, speedButton.y);
+  await wait(150);
+  const zoomTip = await onScreen(".tip");
+  const zoomSpeed = await onScreen("button[aria-label^='Speed']");
+  check(
+    "zoomed: a tooltip sits over its button, on screen",
+    inside(zoomTip) && Math.abs(centreOf(zoomTip) - centreOf(zoomSpeed)) <= 2,
+    JSON.stringify({ zoomTip, zoomSpeed }),
+  );
+  await mouseAt(speedButton.x, speedButton.y, "click");
+  await wait(300);
+  const zoomSpeedMenu = await onScreen(".menu");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+KeyA");
+  await wait(500);
+  await page.evaluate(() =>
+    document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector("button[aria-label='More']")
+      .click(),
+  );
+  await wait(300);
+  const zoomMoreMenu = await onScreen(".menu-right");
+  const zoomWideBar = await onScreen(".clip");
+  await page.evaluate(() =>
+    document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector("button[aria-label='More']")
+      .click(),
+  );
+  await page.keyboard.press("Shift+KeyA");
+  await wait(500);
+  const besideBar = (menu, bar) => menu && Math.abs(bar.bottom + bar.height + 6 - menu.bottom) <= 2;
+  check(
+    "zoomed: the speed menu and the ⋯ menu open next to the bar, on screen",
+    inside(zoomSpeedMenu) &&
+      inside(zoomMoreMenu) &&
+      besideBar(zoomSpeedMenu, barRest) &&
+      besideBar(zoomMoreMenu, zoomWideBar),
+    JSON.stringify({ zoomSpeedMenu, zoomMoreMenu }),
+  );
+  // Drag works against what is on screen: up to the top of it, and the bar settles there.
+  const corner = await page.evaluate(() => [visualViewport.offsetLeft, visualViewport.offsetTop]);
+  await mouseAt(freezeButton.x, freezeButton.y);
+  await page.mouse.down();
+  await mouseAt(corner[0] + 1, corner[1] + 1, "move", { steps: 8 }); // past the corner: it stops at the edges
+  const barDragged = await onScreen(".clip");
+  await page.mouse.up();
+  await wait(500);
+  const topRest = { ...barRest, top: barRest.bottom, bottom: barRest.top };
+  const barTop = await onScreen(".clip");
+  check(
+    "zoomed: a drag keeps the bar on screen and settles it at the top centre of what is on screen",
+    inside(barDragged) &&
+      barDragged.left <= 2 &&
+      near(barTop, topRest) &&
+      (await engine(() => localStorage.getItem("motion-inspector:panel-slot"))) === "top-center" &&
+      (await state()).frozen === false,
+    JSON.stringify({ barDragged, barTop }),
+  );
+  await page.mouse.move(200, 150);
+  await page.mouse.wheel(-120, -80);
+  await wait(300);
+  const barTopPanned = await onScreen(".clip");
+  await zoom(1);
+  const barTopBack = await onScreen(".clip");
+  check(
+    "top slot: still there after panning, and at its usual place zoomed back out",
+    near(barTopPanned, topRest) && near(barTopBack, topRest, 0.5),
+    JSON.stringify({ barTopPanned, barTopBack }),
+  );
+  await zoom(3);
+  await engine(() => localStorage.setItem("motion-inspector:panel-slot", "bottom-center"));
+  await page.reload();
+  await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await wait(1500);
+  const barLoadedZoomed = await onScreen(".clip");
+  await zoom(1);
+  const barBack = await onScreen(".clip");
+  check(
+    "bottom slot: right on a page opened zoomed, and at its usual place zoomed back out",
+    near(barLoadedZoomed, barRest) && near(barBack, barRest, 0.5),
+    JSON.stringify({ barLoadedZoomed, barBack }),
+  );
 
   // The MCP bridge's checks stay in ~/agentation-motion until the bridge is brought over (README.md).
 
