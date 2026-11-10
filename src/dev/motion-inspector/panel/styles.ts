@@ -81,7 +81,11 @@ export const PANEL_CSS = `
   font: 500 11px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
   pointer-events: none;
 }
-.panel[data-dragging] { cursor: grabbing; }
+.panel[data-dragging], .panel[data-dragging] * { cursor: grabbing; }
+/* A shortcut changed the bar (Panel.tsx sets data-instant): it changes at once.
+   Keyboard actions get no animation; a click keeps the morph and the fade. */
+.panel[data-instant] .clip[data-animate] { transition: none; }
+.panel[data-instant] .content { animation: none; }
 
 .clip {
   position: relative;
@@ -140,12 +144,17 @@ button:focus-visible { outline: 2px solid rgb(255 255 255 / 0.7); outline-offset
   color: var(--icon);
   transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), transform 100ms var(--ease-out);
 }
-.btn:active { transform: scale(0.96); }
+.btn:active { transform: scale(0.97); }
+/* No dead strips: a button answers in the 2px between it and its neighbours and in
+   the bar's 2px edge above and below it. Nothing is drawn. */
+.btn { position: relative; }
+.btn::before { content: ""; position: absolute; inset: -2px -1px; }
 .btn[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); }
 .btn[aria-expanded="true"] { background: var(--hover); color: var(--icon-hover); }
 @media (hover: hover) and (pointer: fine) {
   .btn:hover { background: var(--hover); color: var(--icon-hover); }
-  .btn[aria-pressed="true"]:hover { background: var(--accent-bg); color: var(--accent); }
+  /* A toggle that is on still answers to hover: a step brighter. */
+  .btn[aria-pressed="true"]:hover { background: rgb(96 165 250 / 0.26); color: var(--accent); }
 }
 
 svg { width: 18px; height: 18px; flex: none; }
@@ -487,8 +496,10 @@ svg { width: 18px; height: 18px; flex: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .panel, .panel[data-settling], .clip[data-animate], .btn { transition: none; }
-  .content, .swap-in, .menu { animation: none; }
+  /* Movement goes; the fades that show a change of state stay (docs/agents/design.md, Motion). */
+  .panel, .panel[data-settling] { transition: opacity 160ms var(--ease-out); }
+  .clip[data-animate], .btn { transition: none; }
+  .content, .swap-in, .menu { animation-name: content-in-fade; }
   .stop-square { animation: none; }
   .btn { transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out); }
   /* Reduced motion keeps the fade and drops the movement. */

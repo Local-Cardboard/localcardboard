@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEvent as ReactFocusEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -413,6 +414,26 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     };
   }, [slot]);
 
+  // ---- a shortcut changes the bar at once ----
+  // Keyboard-initiated actions get no animation (emil:review-animations, standard 2):
+  // for a moment after a key the bar's morph and its content's fade are off. Long
+  // enough for Annotate's state, which is read from Agentation on a 150ms tick.
+  useEffect(() => {
+    let timer: number | null = null;
+    const onKey = () => {
+      const el = panelRef.current;
+      if (!el) return;
+      el.setAttribute("data-instant", "");
+      if (timer !== null) realTime.clearTimeout(timer);
+      timer = realTime.setTimeout(() => el.removeAttribute("data-instant"), 400);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      if (timer !== null) realTime.clearTimeout(timer);
+    };
+  }, []);
+
   // ---- touch: step aside while the keyboard is up ----
   // Safari's URL pill and the keyboard bar take the space the bar would use, and
   // nothing on the bar is needed mid-sentence. Pointer-gated: desktops keep it.
@@ -697,6 +718,12 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       if (e.currentTarget.contains(e.relatedTarget as Node | null)) return; // still on the button
       setTip((t) => (t?.id === id ? null : t));
     },
+    // From the keyboard too: the name and the shortcut aren't for the mouse alone.
+    onFocus: (e: ReactFocusEvent<HTMLElement>) => {
+      const el = e.currentTarget;
+      if (el.matches(":focus-visible")) setTip({ id, el });
+    },
+    onBlur: () => setTip((t) => (t?.id === id ? null : t)),
   });
 
   const below = slot.startsWith("top");

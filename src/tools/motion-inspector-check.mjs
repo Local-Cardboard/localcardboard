@@ -267,6 +267,92 @@ try {
   await page.evaluate(() =>
     document.querySelector("[data-motion-inspector]").shadowRoot.activeElement?.blur(),
   );
+  // The bar's look with a mouse and keyboard (the desktop look list, #257).
+  await page.evaluate(() =>
+    document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector("button[aria-label='Record']")
+      .focus(),
+  );
+  await page.keyboard.press("Tab");
+  await wait(100);
+  check(
+    "a button focused from the keyboard shows its tooltip too",
+    (await focusedInBar()) === "Freeze" &&
+      (await inPanel(".tip").count()) === 1 &&
+      (await inPanel(".tip").textContent()) === "Freeze⌥P",
+    `${await focusedInBar()}, ${await inPanel(".tip").count()} tooltip`,
+  );
+  await page.evaluate(() =>
+    document.querySelector("[data-motion-inspector]").shadowRoot.activeElement?.blur(),
+  );
+  const look = await page.evaluate(() => {
+    const r = document.querySelector("[data-motion-inspector]").shadowRoot;
+    const a = r.querySelector("button[aria-label='Record']").getBoundingClientRect();
+    const b = r.querySelector("button[aria-label='Freeze']").getBoundingClientRect();
+    const at = (x, y) =>
+      r.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label") ?? null;
+    return {
+      // The 2px strip between two buttons, and the bar's 2px edge above one.
+      between: at((a.right + b.left) / 2, a.top + a.height / 2),
+      edge: at(a.left + a.width / 2, a.top - 1),
+    };
+  });
+  check(
+    "no dead strips: the gap between two buttons and the bar's edge above a button press a button",
+    look.between !== null && look.edge === "Record",
+    JSON.stringify(look),
+  );
+  const freezeBox = await inPanel("button[aria-label='Freeze']").boundingBox();
+  await page.mouse.move(freezeBox.x + 16, freezeBox.y + 16);
+  await page.mouse.down();
+  await wait(200);
+  const pressed = await inPanel("button[aria-label='Freeze']").evaluate(
+    (b) => getComputedStyle(b).transform,
+  );
+  await page.mouse.up();
+  await wait(200);
+  await page.keyboard.press("Alt+KeyP"); // the press froze the page: undo it
+  check("a pressed button scales to 0.97", pressed === "matrix(0.97, 0, 0, 0.97, 0, 0)", pressed);
+  await page.keyboard.press("Shift+KeyI");
+  await page.mouse.move(600, 300);
+  await wait(250);
+  const background = () =>
+    inPanel("button[aria-label='Inspect']").evaluate((b) => getComputedStyle(b).backgroundColor);
+  const onRest = await background();
+  await inPanel("button[aria-label='Speed 1×']").hover();
+  await inPanel("button[aria-label='Inspect']").hover();
+  await wait(250);
+  const onHover = await background();
+  await page.keyboard.press("Shift+KeyI");
+  await page.mouse.move(600, 300);
+  check("a toggle that is on still answers to hover", onRest !== onHover, `${onRest} / ${onHover}`);
+  // A shortcut changes the bar at once: no morph, no fade. A click keeps both.
+  await page.keyboard.press("Shift+KeyR");
+  const byKey = [];
+  for (let i = 0; i < 12; i++) {
+    byKey.push(
+      await page.evaluate(() => {
+        const r = document.querySelector("[data-motion-inspector]").shadowRoot;
+        const m = /inset\(\S+ (\S+)px/.exec(getComputedStyle(r.querySelector(".clip")).clipPath);
+        return [
+          m ? Math.round(Number(m[1])) : null,
+          getComputedStyle(r.querySelector(".content")).opacity,
+        ];
+      }),
+    );
+    await wait(16);
+  }
+  await page.keyboard.press("Shift+KeyR");
+  await wait(400);
+  await engine(() => window.__motionInspector.exitReplay());
+  await wait(500);
+  const insetsByKey = [...new Set(byKey.map((f) => f[0]).filter((x) => x !== null))];
+  check(
+    "a shortcut changes the bar at once: no morph and no fade",
+    insetsByKey.length <= 1 && byKey.every((f) => f[1] === "1"),
+    JSON.stringify(byKey),
+  );
 
   // ---------------------------------------------------------------- the slim idle bar
   // Detail, copy and ⋯ show when there is something to copy: Annotate on, an
@@ -340,10 +426,11 @@ try {
     `${await barButtons()}`,
   );
   check(
-    "…the bar morphs back, and the tooltip of a button that left goes with it",
+    "…the bar slims at once for a shortcut, and the tooltip of a button that left goes with it",
     copyTip === "Copy⇧C" &&
       (await inPanel(".tip").count()) === 0 &&
-      closeInsets.some((x) => x !== null && x > 1 && x < side - 1),
+      // ⇧A is a shortcut: the bar slims at once, with no shape in between.
+      closeInsets.every((x) => x === null || x >= side - 1),
     `${copyTip}, insets ${closeInsets.filter((x) => x !== null).map(Math.round)}`,
   );
   await page.mouse.move(600, 300); // off the bar: a hovered button's tooltip comes first
@@ -772,6 +859,10 @@ try {
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
   await page.mouse.down();
   await page.mouse.move(1100, 60, { steps: 8 });
+  check(
+    "dragging the bar from a button shows the grabbing cursor",
+    (await grip.evaluate((b) => getComputedStyle(b).cursor)) === "grabbing",
+  );
   await page.mouse.up();
   await wait(400);
   const after = await panel.boundingBox();
@@ -2991,6 +3082,45 @@ try {
   );
   await page.click(".account-trigger");
   await wait(700);
+
+  // ================================================================ reduced motion keeps the fades
+  const calm = await browser.newContext({
+    viewport: { width: 1200, height: 900 },
+    reducedMotion: "reduce",
+  });
+  const cp = await calm.newPage();
+  await cp.goto(TEST_PAGE);
+  await cp.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await cp.waitForTimeout(1200);
+  await cp.evaluate(() =>
+    document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector("button[aria-label^='Speed']")
+      .click(),
+  );
+  await cp.waitForTimeout(100);
+  const calmMotion = await cp.evaluate(() => {
+    const r = document.querySelector("[data-motion-inspector]").shadowRoot;
+    const fades = (el) => {
+      const c = getComputedStyle(el);
+      return c.animationName !== "none" && parseFloat(c.animationDuration) > 0;
+    };
+    return {
+      content: fades(r.querySelector(".content")),
+      menu: fades(r.querySelector(".menu")),
+      morph: getComputedStyle(r.querySelector(".clip")).transitionDuration,
+      panel: getComputedStyle(r.querySelector(".panel")).transitionProperty,
+    };
+  });
+  check(
+    "reduced motion: the menu and the bar's content still fade; the morph and all movement are off",
+    calmMotion.content &&
+      calmMotion.menu &&
+      calmMotion.morph === "0s" &&
+      calmMotion.panel === "opacity",
+    JSON.stringify(calmMotion),
+  );
+  await calm.close();
 
   // ================================================================ pinch zoom with a mouse or trackpad
   // The page scale is the pinch zoom: the window shows a piece of the page, magnified.
