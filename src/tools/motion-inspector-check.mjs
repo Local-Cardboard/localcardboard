@@ -2490,26 +2490,43 @@ try {
     (await mp.evaluate(() => window.__motionInspector.getState().inspect)) === false,
   );
 
-  // Pinch zoom on touch is left as it is: the bar stays with the layout, unscaled.
+  // Pinch zoom on touch: the bar stays at the bottom centre of what is on screen, at
+  // its normal size, as with a mouse (Ronny, Nov 10, 2026).
   const touchBar = () =>
     mp.evaluate(() => {
-      const p = document
+      const v = visualViewport;
+      const r = document
         .querySelector("[data-motion-inspector]")
-        .shadowRoot.querySelector(".panel");
-      const r = p.getBoundingClientRect();
-      return [r.left, r.top, r.width, r.height, visualViewport.scale].map(Math.round).join(" ");
+        .shadowRoot.querySelector(".clip")
+        .getBoundingClientRect();
+      const round = (n) => Math.round(n * 10) / 10;
+      return {
+        left: round((r.left - v.offsetLeft) * v.scale),
+        right: round((v.offsetLeft + v.width - r.right) * v.scale),
+        bottom: round((v.offsetTop + v.height - r.bottom) * v.scale),
+        width: round(r.width * v.scale),
+        height: round(r.height * v.scale),
+      };
     });
   await mp.evaluate(() => window.scrollTo(0, 0));
   await mp.waitForTimeout(300);
   const touchBarRest = await touchBar();
   await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
-  await mp.waitForTimeout(400);
+  await mp.waitForTimeout(500);
+  const touchScale = await mp.evaluate(() => visualViewport.scale);
   const touchBarZoomed = await touchBar();
   await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+  await mp.waitForTimeout(500);
+  const touchBarBack = await touchBar();
+  const sameBar = (a, b) => Object.keys(a).every((k) => Math.abs(a[k] - b[k]) <= 1.5);
   check(
-    "touch: pinch zoom leaves the bar where the layout puts it",
-    touchBarRest.endsWith(" 1") && touchBarZoomed === touchBarRest.replace(/ 1$/, " 2"),
-    `${touchBarRest} → ${touchBarZoomed}`,
+    "touch: under 2× pinch zoom the bar is at the bottom centre of what is on screen, at its normal size, and back in place after",
+    touchScale === 2 &&
+      touchBarRest.bottom === 16 &&
+      touchBarRest.height === 48 &&
+      sameBar(touchBarZoomed, touchBarRest) &&
+      sameBar(touchBarBack, touchBarRest),
+    JSON.stringify({ touchBarRest, touchBarZoomed, touchBarBack }),
   );
 
   await phone.close();

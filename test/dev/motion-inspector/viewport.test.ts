@@ -52,6 +52,11 @@ describe("barPlacement", () => {
     expect(p.y).toBeCloseTo(361.6667 - 884, 3);
     expect(p.scale).toBeCloseTo(1 / 3, 5);
   });
+  it("a phone's safe area moves the anchor, not the 16 on-screen px under zoom", () => {
+    // Anchored at bottom 850 (16 + a 34px safe area). Wanted: bottom 361.67, as above.
+    const p = barPlacement(layout, zoomed, "bottom", 16, 50);
+    expect(p.y).toBeCloseTo(361.6667 - 850, 3);
+  });
   it("top slot: 16 on-screen px below the visible area's top", () => {
     const p = barPlacement(layout, zoomed, "top");
     // Anchored at top 16. Wanted: top 72.33 (67 + 16/3).

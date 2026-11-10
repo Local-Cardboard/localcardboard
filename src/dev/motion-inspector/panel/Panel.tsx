@@ -88,20 +88,34 @@ function nearestSlot(cy: number): Slot {
 }
 
 /**
- * Pinch zoom with a mouse or trackpad: move the bar from its CSS anchor into the
- * visible area and scale it back to its normal size on screen (viewport.ts). Its
- * tooltips and menus are its children, so they come with it.
+ * Pinch zoom: move the bar from its CSS anchor into the visible area and scale it
+ * back to its normal size on screen (viewport.ts). Its tooltips and menus are its
+ * children, so they come with it. `probe` is the fixed probe at the layout's bottom:
+ * on iOS Safari the fixed layout runs further down than the document does.
  */
-function placeInView(el: HTMLElement, slot: Slot): void {
+function placeInView(el: HTMLElement, slot: Slot, probe: HTMLElement | null): void {
+  const top = slot === "top-center";
+  const layout = layoutSize();
+  if (probe) layout.height = probe.getBoundingClientRect().top;
+  // The CSS anchor: 16px plus the phone's safe area.
+  const style = getComputedStyle(el);
+  const inset = parseFloat(top ? style.top : style.bottom);
   const p = barPlacement(
-    layoutSize(),
+    layout,
     visibleArea(),
-    slot === "top-center" ? "top" : "bottom",
+    top ? "top" : "bottom",
     MARGIN,
+    Number.isFinite(inset) ? inset : MARGIN,
   );
+  const zoomed = p.scale !== 1;
   el.style.setProperty("--vx", `${p.x}px`);
   el.style.setProperty("--vy", `${p.y}px`);
   el.style.setProperty("--vs", `${p.scale}`);
+  // Zoomed, the visible area stops above Safari's toolbar by itself, and the bar
+  // follows the fingers instead of easing after them.
+  el.style.setProperty("--lift-on", zoomed ? "0" : "1");
+  if (zoomed) el.style.setProperty("--lift-ms", "0ms");
+  else el.style.removeProperty("--lift-ms");
 }
 
 /** The bar's own px are this many layout px: 1, or 1/zoom while pinch-zoomed. */
@@ -231,11 +245,11 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     };
   }, []);
 
-  // ---- pinch zoom (mouse or trackpad): keep the bar in view at its normal size ----
+  // ---- pinch zoom: keep the bar in view at its normal size ----
   useEffect(() => {
     const el = panelRef.current;
     if (!el) return;
-    const place = () => placeInView(el, slot);
+    const place = () => placeInView(el, slot, probeRef.current);
     place();
     const vv = window.visualViewport;
     vv?.addEventListener("resize", place);
@@ -460,7 +474,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
         const next = nearestSlot(last.y + rect.height / 2);
         // FLIP: move the anchor, offset back to where the bar is, then animate the offset to 0.
         el.dataset.slot = next;
-        placeInView(el, next);
+        placeInView(el, next, probeRef.current);
         setOffset(el, 0, 0);
         const b = el.getBoundingClientRect();
         const k = barScale();

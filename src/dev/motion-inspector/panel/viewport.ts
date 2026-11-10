@@ -36,13 +36,15 @@ export function stickyLift(current: number, sample: number | null): number {
   return sample === null ? current : Math.max(current, sample);
 }
 
-// ---- pinch zoom with a mouse or trackpad: the bar and the overlays stay in view ----
+// ---- pinch zoom: the bar and the overlays stay in view ----
 //
 // Fixed elements are laid out against the whole window (the layout viewport). A
 // pinch zoom shows only a piece of it, magnified, so a bar anchored at the bottom
 // ends up off screen and three times too big. The visible area says which piece is
 // on screen; what must stay readable is moved into it and scaled by 1/zoom.
-// On touch nothing here applies: a phone's zoom is left as it was tuned (see above).
+// The same on touch (Ronny, Nov 10, 2026: zoomed in on his phone, the bar was gone).
+// While zoomed the visible area already stops above Safari's toolbar, so the lift
+// above is switched off (Panel.tsx).
 
 /** The piece of the layout viewport that is on screen, in layout px, and its zoom. */
 export interface VisibleArea {
@@ -55,12 +57,11 @@ export interface VisibleArea {
 
 const ZOOM_SLACK = 0.01;
 
-/** The area the bar and overlays are placed in: the whole window on touch or with no zoom. */
+/** The area the bar and overlays are placed in: the whole window when nothing is zoomed. */
 export function visibleArea(): VisibleArea {
   const whole = { left: 0, top: 0, ...layoutSize(), scale: 1 };
   const vv = window.visualViewport;
   if (!vv || Math.abs(vv.scale - 1) <= ZOOM_SLACK) return whole;
-  if (window.matchMedia("(pointer: coarse)").matches) return whole;
   return {
     left: vv.offsetLeft,
     top: vv.offsetTop,
@@ -77,23 +78,25 @@ export function layoutSize(): { width: number; height: number } {
 }
 
 /**
- * How to move and scale the bar from its CSS anchor (centred, `margin` from the
- * bottom or top of the layout viewport) so it sits the same way in the visible
- * area, at its normal size on screen. With no zoom: no move, scale 1.
+ * How to move and scale the bar from its CSS anchor (centred, `inset` from the
+ * bottom or top of the layout viewport: the margin plus a phone's safe area) so it
+ * sits centred in the visible area, `margin` px on screen from its edge, at its
+ * normal size on screen. With no zoom: no move, scale 1.
  */
 export function barPlacement(
   layout: { width: number; height: number },
   area: VisibleArea,
   slot: "top" | "bottom",
   margin = 16,
+  inset = margin,
 ): { x: number; y: number; scale: number } {
   if (Math.abs(area.scale - 1) <= ZOOM_SLACK) return { x: 0, y: 0, scale: 1 };
   const scale = 1 / area.scale;
   const x = area.left + area.width / 2 - layout.width / 2;
   const y =
     slot === "bottom"
-      ? area.top + area.height - margin * scale - (layout.height - margin)
-      : area.top + margin * scale - margin;
+      ? area.top + area.height - margin * scale - (layout.height - inset)
+      : area.top + margin * scale - inset;
   return { x, y, scale };
 }
 

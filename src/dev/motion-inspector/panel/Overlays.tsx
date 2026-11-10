@@ -200,7 +200,7 @@ export function Overlays({
 
   if (!active) return null;
 
-  // Pinch zoom with a mouse or trackpad (viewport.ts): the card and the chip are
+  // Pinch zoom (viewport.ts): the card and the chip are
   // placed inside what is on screen and scaled by k = 1/zoom, so they keep their size
   // on screen; the outline stays on the element and only its line is scaled. This
   // runs every frame while something is outlined (the loop above sets state).
