@@ -22,9 +22,10 @@ import { TYPING_VARIANTS, stageClass } from "./typing/variants";
 // The picker is back for one question (Ronny, Nov 9, late): what happens the
 // moment a player starts to type a card name? Round 1 (Deal, Handoff, Pulse) →
 // Handoff: the words "Search cards" answer. Round 2 (Lift, Push, Wipe,
-// Scatter) → Lift. Round 3, in ./typing, riffs on Lift from a component Ronny
-// brought as the base: Original, Tuned, Rotate, Crumble, Vanish. Folded into
-// the bar once he keeps one.
+// Scatter) → Lift. Round 3, from a component Ronny brought as the base
+// (Original, Tuned, Rotate, Crumble, Vanish) → Original. Round 4, in ./typing,
+// riffs on it: the words leave and come back over the same distance. Folded
+// into the bar once he keeps one.
 //
 // How it got here (Nov 9), each round a riff on Ronny's pick from the one before:
 // 1. Gives way, Wraps, Chips → Chips: the bar holds only what was typed; the
@@ -86,11 +87,10 @@ export function Harness({ initialVariant = 0 }: { initialVariant?: number }) {
     url.searchParams.set("v", String(index + 1));
     window.history.replaceState(null, "", url);
   }, []);
-  // Replay: the bar is emptied, then a first letter is typed for you.
+  // Replay starts the version over with an empty bar. It types nothing: you do.
   const replay = useCallback(() => {
     setRun((n) => n + 1);
     setText("");
-    setTimeout(() => setText("S"), 600);
   }, []);
   const { Layer } = TYPING_VARIANTS[variant] ?? TYPING_VARIANTS[0]!;
   // Which sample set the round button turns on, and whether it's on.

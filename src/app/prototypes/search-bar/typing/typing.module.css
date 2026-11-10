@@ -1,10 +1,8 @@
-/* The "starts to type" versions, round 3: riffs on Lift, from the component
-   Ronny brought as the base. The stage wraps the kept search bar exactly, so
-   0,0 is the bar's top-left corner; the bar is 48px tall, typed text starts
-   44px in, and the field ends 44px (the clear button) and 56px (the round
-   button and its gap) before the stage's right edge. The field's own
-   placeholder is hidden; each version draws the words in its place. The
-   motion itself is in variants.tsx (Motion) and dissolve.ts (the particles). */
+/* The "starts to type" versions, round 4: riffs on Original. The stage wraps
+   the kept search bar exactly, so 0,0 is the bar's top-left corner; the bar is
+   48px tall and typed text starts 44px in. The field's own placeholder is
+   hidden; each version draws the words in its place. The motion itself is in
+   variants.tsx (Motion). */
 .stage {
   position: relative;
 }
@@ -24,25 +22,4 @@
   white-space: pre;
   color: var(--color-text-muted);
   font-size: max(1rem, 16px);
-}
-
-/* A copy that is measured, never seen. */
-.unseen {
-  visibility: hidden;
-}
-
-/* The copy that stands for typed text: the field's own colour. */
-.typedLike {
-  color: var(--color-text);
-}
-
-/* Where the particles are drawn: over the field's text, and no further than
-   the field, so dust never crosses the clear button. */
-.dust {
-  position: absolute;
-  left: 44px;
-  top: 0;
-  width: calc(100% - 144px);
-  height: 48px;
-  pointer-events: none;
 }

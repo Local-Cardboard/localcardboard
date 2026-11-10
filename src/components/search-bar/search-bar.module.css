@@ -210,7 +210,7 @@
 }
 
 /* The icon: a magnifier at rest. When the bar is tapped the lens lays flat
-   into the top card of a deck and two cards fan out under it. Drawn on a 24px
+   into the top card of a deck and two cards settle in under it. Drawn on a 24px
    grid; the cards run two across for one down, so their edges land on pixels.
    Typed text starts 44px into the bar: 12px, the icon, 8px. */
 .icon {
@@ -292,9 +292,16 @@
   opacity: 0;
 }
 
-.icon[data-state="rest"] .mid,
+/* At rest the lower cards wait 2px above their places, unseen, so they settle
+   in as they appear. (They used to wait under the lens and drop 4 and 8px,
+   which showed as a fall when slowed down: Ronny, Nov 9.) */
+.icon[data-state="rest"] .mid {
+  transform: translate(var(--x), calc(var(--y) + var(--step) - 2px));
+  transition-delay: 0ms;
+}
+
 .icon[data-state="rest"] .low {
-  transform: translate(var(--x), var(--y));
+  transform: translate(var(--x), calc(var(--y) + 2 * var(--step) - 2px));
   transition-delay: 0ms;
 }
 
