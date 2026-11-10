@@ -94,8 +94,9 @@ function nearestSlot(cy: number): Slot {
  * back to its normal size on screen (viewport.ts). Its tooltips and menus are its
  * children, so they come with it. `probe` is the fixed probe at the layout's bottom:
  * on iOS Safari the fixed layout runs further down than the document does.
+ * Returns the placement as text, to tell when it changed.
  */
-function placeInView(el: HTMLElement, slot: Slot, probe: HTMLElement | null): void {
+function placeInView(el: HTMLElement, slot: Slot, probe: HTMLElement | null): string {
   const top = slot === "top-center";
   // Fixed elements are placed from the layout viewport's corner, which client
   // coordinates don't always start at (viewport.ts): measure from the corner.
@@ -123,7 +124,11 @@ function placeInView(el: HTMLElement, slot: Slot, probe: HTMLElement | null): vo
   el.style.setProperty("--lift-on", zoomed ? "0" : "1");
   if (zoomed) el.style.setProperty("--lift-ms", "0ms");
   else el.style.removeProperty("--lift-ms");
+  return `${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.scale.toFixed(3)}`;
 }
+
+/** Touch: the view must be still this long before the bar comes back. */
+const VIEW_QUIET_MS = 160;
 
 /** The bar's own px are this many layout px: 1, or 1/zoom while pinch-zoomed. */
 const barScale = () => 1 / visibleArea().scale;
@@ -256,8 +261,28 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
   useEffect(() => {
     const el = panelRef.current;
     if (!el) return;
-    const place = () => placeInView(el, slot, probeRef.current);
-    place();
+    // With a mouse or trackpad the browser reports every frame of a pinch, and the
+    // bar follows it. On touch (Safari on the phone) the browser scales the page, bar
+    // included, by itself and reports late, so a bar that follows is a frame or two
+    // behind: it wobbles and changes size under the fingers (Ronny's recording,
+    // Nov 10, 2026). It can't be made to track, so there it steps out while the
+    // view is moving and eases back in at its new place once the view is still.
+    const coarse = window.matchMedia("(pointer: coarse)");
+    let placed = placeInView(el, slot, probeRef.current);
+    let quiet: number | null = null;
+    const place = () => {
+      const next = placeInView(el, slot, probeRef.current);
+      if (next === placed) return;
+      placed = next;
+      if (!coarse.matches) return;
+      el.setAttribute("data-moving", "");
+      if (quiet !== null) realTime.clearTimeout(quiet);
+      quiet = realTime.setTimeout(() => {
+        quiet = null;
+        placed = placeInView(el, slot, probeRef.current);
+        el.removeAttribute("data-moving");
+      }, VIEW_QUIET_MS);
+    };
     const vv = window.visualViewport;
     vv?.addEventListener("resize", place);
     vv?.addEventListener("scroll", place);
@@ -266,6 +291,8 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     window.addEventListener("touchmove", place, { passive: true, capture: true });
     window.addEventListener("touchend", place, { passive: true, capture: true });
     return () => {
+      if (quiet !== null) realTime.clearTimeout(quiet);
+      el.removeAttribute("data-moving");
       vv?.removeEventListener("resize", place);
       vv?.removeEventListener("scroll", place);
       window.removeEventListener("resize", place);

@@ -2511,8 +2511,34 @@ try {
   await mp.evaluate(() => window.scrollTo(0, 0));
   await mp.waitForTimeout(300);
   const touchBarRest = await touchBar();
+  // While the view is moving the bar steps out (on a phone it can't follow the
+  // fingers without wobbling), and it eases back in once the view is still.
+  const barAway = () =>
+    mp.evaluate(() =>
+      document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(".panel")
+        .hasAttribute("data-moving"),
+    );
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1.5 });
+  await mp.waitForTimeout(60);
   await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
-  await mp.waitForTimeout(500);
+  await mp.waitForTimeout(60);
+  const outWhileZooming = await barAway();
+  await mp.waitForTimeout(600);
+  const backWhenStill =
+    !(await barAway()) &&
+    (await mp.evaluate(
+      () =>
+        getComputedStyle(
+          document.querySelector("[data-motion-inspector]").shadowRoot.querySelector(".panel"),
+        ).opacity,
+    )) === "1";
+  check(
+    "touch: the bar steps out while the zoom is changing and is back once it is still",
+    outWhileZooming && backWhenStill,
+    JSON.stringify({ outWhileZooming, backWhenStill }),
+  );
   const touchScale = await mp.evaluate(() => visualViewport.scale);
   const touchBarZoomed = await touchBar();
   await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
@@ -2840,7 +2866,15 @@ try {
   const barZoomed = await onScreen(".clip");
   check(
     "3× pinch zoom: the bar is at the bottom centre of what is on screen, at its normal size",
-    barRest.bottom === 16 && near(barZoomed, barRest),
+    barRest.bottom === 16 &&
+      near(barZoomed, barRest) &&
+      // With a mouse the bar follows the zoom; it never steps out.
+      !(await page.evaluate(() =>
+        document
+          .querySelector("[data-motion-inspector]")
+          .shadowRoot.querySelector(".panel")
+          .hasAttribute("data-moving"),
+      )),
     JSON.stringify({ barRest, barZoomed }),
   );
   await page.mouse.move(200, 150);
