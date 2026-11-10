@@ -1,0 +1,198 @@
+/* The search bar: the bar row, the summary line under it, and the ledger panel it opens. */
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.under {
+  position: relative;
+  margin-top: 2px;
+}
+
+/* The summary line: 44px to press. */
+.line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  padding: 0 8px 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #f2f2f2;
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: start;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  animation: lineIn 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@keyframes lineIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.line:active {
+  background: rgb(255 255 255 / 0.05);
+}
+
+.line:focus-visible,
+.textButton:focus-visible {
+  outline: 2px solid #d9d9d9;
+  outline-offset: 2px;
+}
+
+.lineWords {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.more {
+  flex: none;
+  white-space: nowrap;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.chevron {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-inline-start: auto;
+  transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.line[aria-expanded="true"] > .chevron {
+  transform: rotate(180deg);
+}
+
+/* The panel floats over the page and grows from the line that opened it. A
+   very long set scrolls inside it; Clear all stays in reach. */
+.panel {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  border: 1px solid #3d3d3d;
+  border-radius: 16px;
+  background: #262626;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.55);
+  transform-origin: 24px 0;
+  animation: panelIn 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@keyframes panelIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* A set too long for the panel scrolls inside it; the fade at the bottom says there's more. */
+.body {
+  max-height: 300px;
+  padding: 14px 14px 18px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: #f2f2f2;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -8px;
+  padding: 0 4px 4px;
+}
+
+.textButton {
+  position: relative;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: #e6e6e6;
+  font: inherit;
+  font-size: 0.875rem;
+  user-select: none;
+  -webkit-user-select: none;
+  text-decoration: underline;
+  text-decoration-thickness: from-font;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.textButton::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+/* Field names and joining words, one step back from the values. */
+.quiet {
+  color: #a8a8a8;
+}
+
+/* Ledger: fields left, values right. */
+.ledger {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 0;
+}
+
+.ledgerRow {
+  display: contents;
+}
+
+.ledger dt {
+  color: #a8a8a8;
+}
+
+/* A value wraps without stranding one word, and a long unbroken word can't push the panel wider. */
+.ledger dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+/* and / or / not: written lower-case, shown as small capitals. None of the
+   fonts tried has drawn small caps, so these are capitals a size down, opened up. */
+.keyword {
+  color: #a8a8a8;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .line,
+  .panel {
+    animation: none;
+  }
+
+  .chevron {
+    transition: none;
+  }
+}

@@ -148,6 +148,10 @@ Each approved component gets an entry below: its job, parts, states, sizes and t
 Filled in as components are designed ("Type, spacing and gray systems", #229).
 
 ### Type
+
+- **Font:** Bricolage Grotesque at 95% width (Ronny, Nov 9, 2026), in two weights, regular (400) and semibold (600). One typeface for the whole site until Sev's brand package says otherwise.
+- **Sizes used so far** (the search bar): 16px for what a player types, 14px for the summary line and the filter ledger, 12px for the AND / OR / NOT keywords and the filter count. The scale is written once three components are approved.
+
 ### Spacing and sizing
 ### Color
 ### Depth
@@ -159,3 +163,6 @@ Filled in as components are designed ("Type, spacing and gray systems", #229).
 - Nov 7, 2026: WCAG 2.2 AA is the accessibility bar for every screen (Ronny, #228).
 - Nov 8, 2026: every decision about the look is rolled back (Ronny): the personality (print textures, ASCII and dither, the ASCII mascot, hard corners, motion style), his notes on the references, the card view's form and the floating buttons. Kept: grayscale with colour from Sev, dark only, the logo never textured, wording, and everything about users, tasks, principles, ethics, the phone floor and the failure checklist. The look is designed again one component at a time instead of a whole screen at once. The rolled-back text is in git history (`DESIGN.md` before this entry) and on "Style exploration: the site's look" (#228).
 - Nov 8, 2026: the look is designed one component at a time, in the order under Components, starting with the search bar (Ronny, #233). Fonts are picked on the search bar; the type and spacing scales are written once three components are approved. Ronny brings back a floating filter/sort button as a component of its own, starting fresh.
+- Nov 9, 2026: the search bar's version is kept, not yet approved (Ronny, "Search bar", #235), after six rounds in the browser. The bar holds only what the player typed, with the round advanced-search button outside it (his mark on the Etsy reference). Filters set in advanced search never go into the bar: one line under it shows the first as "Type: Creature AND Legendary" and "+4 more", and a tap opens a panel over the page, so nothing below moves. The panel is a two-column ledger: field names on the left, values on the right, Scryfall's syntax in plain words, AND / OR / NOT as small capitals, and Clear all. The rounds are listed in `src/app/prototypes/search-bar/Harness.tsx`.
+- Nov 9, 2026: three rules for the search bar's ledger (Ronny). It explains only the filters picked in advanced search; whether syntax typed into the bar is explained too is decided when advanced search is designed. A ledger too long for its panel scrolls inside it; it does not grow into a full-height sheet. A filter that joins two different fields with OR gets a row named "Any of" ("Any of: Power: 4 or more OR Toughness: 5 or more").
+- Nov 9, 2026: the site's font is Bricolage Grotesque at 95% width (Ronny), picked on the search bar from twelve fonts, then from six widths. At 100% it was the widest of the twelve; at 95% "Garruk, Veiled Butcher // Garruk, Curse Breaker" fits one line at 375px.
