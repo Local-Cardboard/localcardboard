@@ -57,8 +57,8 @@ const UNDO_MS = 8000;
 const LEAVE_MS = 120;
 /** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
 const SWAP_MS = 220;
-/** "Search cards" takes 300ms to leave (the stylesheet's `.words`). */
-const WORDS_MS = 300;
+/** "Search cards" takes 180ms to leave (the stylesheet's `.words`). */
+const WORDS_MS = 180;
 /** The magnifier takes 300ms to turn into the deck; the shuffle waits for it. */
 const MORPH_MS = 300;
 

@@ -28,11 +28,10 @@
   --color-primary: var(--color-green); /* the one bold fill on a screen */
   --color-primary-pressed: var(--color-green-700);
   --color-on-primary: var(--color-wheat-50); /* text and icons on a primary fill */
-  --color-primary-bright: var(
-    --color-leaf
-  ); /* the green of a small mark: a focus outline, a caret, a count */
+  --color-primary-bright: var(--color-leaf); /* the green of a small mark: a caret, a count */
   --color-on-primary-bright: var(--color-neutral-1000); /* a number on a green dot */
-  --color-focus: var(--color-primary-bright);
+  /* The outline of what has focus: a neutral gray, never green (Ronny, Nov 9). */
+  --color-focus: var(--color-neutral-300);
 
   /* Warm accents, in small places */
   --color-accent: var(--color-wheat); /* a highlight: the found card */

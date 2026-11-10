@@ -24,7 +24,7 @@ export const previewComponents: PreviewComponent[] = [
   {
     name: "Search bar",
     status: "kept Nov 9 · not approved yet",
-    note: "Every frame is live: type, clear, open the ledger, clear the filters and undo. Type a first letter in an empty bar to see “Search cards” leave, and clear it to see the words come back. The round button turns a frame's sample filters off and on. Colour is in three small places: the outline while typing, the caret and the filter count. The bar has no loading, empty or error state of its own; those belong to autocomplete and the status panel.",
+    note: "Every frame is live: type, clear, open the ledger, clear the filters and undo. Type a first letter in an empty bar to see “Search cards” leave, and clear it to see the words come back. The round button turns a frame's sample filters off and on. Colour is in two small places: the caret and the filter count. The outline while typing is a neutral gray. The bar has no loading, empty or error state of its own; those belong to autocomplete and the status panel.",
     roles: [
       { part: "The page", roles: ["bg"] },
       { part: "The bar, the round button", roles: ["surface"] },
@@ -37,7 +37,8 @@ export const previewComponents: PreviewComponent[] = [
         part: "Placeholder; field names; AND / OR / NOT; “Filters cleared”; magnifier, deck cards and the other icons",
         roles: ["text-muted"],
       },
-      { part: "Outline while typing, caret", roles: ["primary-bright"] },
+      { part: "Outline while typing; the outline of a focused button", roles: ["focus"] },
+      { part: "Caret", roles: ["primary-bright"] },
       {
         part: "Filter count: the dot, and its number",
         roles: ["primary-bright", "on-primary-bright"],

@@ -71,7 +71,7 @@
   --color-green-900: oklch(0.295 0.042 167.532);
   --color-green-950: oklch(0.22 0.026 167.532);
 
-  /* Leaf: the bright green for small marks (a focus outline, a caret, a count).
+  /* Leaf: the bright green for small marks (a caret, a count).
      Not one of Sev's six: Dark Green's own hue turns teal when brightened, so
      this sits nearer true green. Confirmed by Ronny, Nov 9 ("it works"). */
   --color-leaf: oklch(0.71 0.085 150); /* quietened from chroma 0.14 (Ronny, Nov 9) */

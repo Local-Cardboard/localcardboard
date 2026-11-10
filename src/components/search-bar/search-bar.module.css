@@ -3,8 +3,9 @@
    frame without the interaction. */
 
 /* Which colour role each part uses (DESIGN.md § Color; roles in tokens.css).
-   Every colour below goes through one of these names. Green is in three small
-   places only: the outline while typing, the caret and the filter count. */
+   Every colour below goes through one of these names. Green is in two small
+   places only: the caret and the filter count. The outline while typing, and
+   every focus outline, is a neutral gray. */
 .search {
   --sb-bar: var(--color-surface); /* a quiet gray surface, never a colour fill */
   --sb-bar-text: var(--color-text);
@@ -209,8 +210,8 @@
 
 /* "Search cards", exactly where typed text starts. The first letter sends it
    15px up and out; when the bar is cleared it comes back up from 15px below
-   (Ronny's "Through 15", Nov 9, from Aceternity UI's vanish input). 300ms at a
-   constant speed, both ways: his pick over a quicker, eased version. */
+   (Ronny's "Through 15", Nov 9, from Aceternity UI's vanish input). It starts
+   fast and settles: back in 250ms, out in 180ms (SearchBar.tsx's WORDS_MS). */
 .words {
   position: absolute;
   left: 44px;
@@ -225,13 +226,14 @@
   color: var(--sb-placeholder);
   font-size: max(1rem, 16px);
   transition:
-    opacity 300ms linear,
-    transform 300ms linear;
+    opacity 250ms var(--sb-ease-out),
+    transform 250ms var(--sb-ease-out);
 }
 
 .words[data-leaving] {
   opacity: 0;
   transform: translateY(-15px);
+  transition-duration: 180ms;
 }
 
 /* Only after something has been typed: on first paint the words don't move. */
