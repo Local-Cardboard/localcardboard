@@ -225,7 +225,7 @@ describe("formatExport (other levels)", () => {
     expect(brief).toContain("opacity @ 8% (on child)");
   });
 
-  it("an annotation with nothing animating prints the element, source and comment only", () => {
+  it("an annotation with nothing animating prints the element, its components and source, and the comment only", () => {
     const idle = { ...menu, anims: [] };
     const c = {
       ...capture,

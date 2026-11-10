@@ -245,7 +245,8 @@ function header(frame: FrameSnapshot, page: ExportPage | undefined): string {
   const title = headerTitle(frame);
   if (!page) return title;
   const size = `${Math.round(page.width)}×${Math.round(page.height)}`;
-  return `${title}\nPage: ${page.path} · viewport ${size} · density ${roundValue(String(page.density), 2)}×`;
+  const density = roundValue(String(page.density), 2);
+  return `${title}\nPage: ${page.path} · viewport ${size} · density ${density}×`;
 }
 
 function headerTitle(frame: FrameSnapshot): string {
@@ -278,22 +279,23 @@ function annotationEntry(
     ];
   const s = c.snapshot;
   const animated = s.elements.filter((e) => e.anims.length > 0);
-  // Plain feedback, with nothing animating, stays short below detailed: the comment,
-  // the element and its source (and, in a take, the moment, to find it on the timeline).
-  const short = animated.length === 0 && !atLeast(detail, "detailed");
+  // Plain feedback, with nothing animating, stays short below detailed: the comment, the
+  // element, its components and source (and, in a take, the moment, to find it on the timeline).
+  const plainFeedback = animated.length === 0 && !atLeast(detail, "detailed");
   // Pinned to a moment of a recording, Lapse-style; otherwise say how the live frame was taken.
+  const liveAt = s.frameTime !== null ? `at ${ms(s.frameTime)}` : "no running animation";
   const moment = s.recording
     ? ` — at ${ms(s.recording.time)}`
-    : short
+    : plainFeedback
       ? ""
-      : ` — ${s.frameTime !== null ? `at ${ms(s.frameTime)}` : "no running animation"} (${captureMode(s)})`;
+      : ` — ${liveAt} (${captureMode(s)})`;
   const lines = [`### ${a.number}. ${quote}${moment}`];
   const target = c.target;
   lines.push(`- Element: ${target ? withHook(target) : c.element}`);
   // Both as Agentation found them when the note was made.
   if (c.reactComponents) lines.push(`- React components: ${c.reactComponents}`);
   if (c.sourceFile) lines.push(`- Source: ${c.sourceFile}`);
-  if (short) return lines;
+  if (plainFeedback) return lines;
   if (target) {
     const state =
       s.frameTime !== null ? `in its ${ms(s.frameTime)} state` : "in its captured state";

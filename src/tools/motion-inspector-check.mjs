@@ -988,13 +988,16 @@ section("bar", async () => {
     text.slice(0, 300),
   );
   check("…copied once, not once by us and again by Agentation's C", combined.count === 1);
+  // The layout viewport in CSS pixels, as the header reads it (README, The copy and Agentation).
   const screen = await engine(
-    () => `viewport ${innerWidth}×${innerHeight} · density ${devicePixelRatio}×`,
+    () =>
+      `viewport ${document.documentElement.clientWidth}×${document.documentElement.clientHeight} · density ${devicePixelRatio}×`,
   );
+  const copiedAt = text.match(/^# Animation State at (\d+)ms/)?.[1];
   check(
     "…the header carries the page, the viewport size and the screen density",
     text.startsWith(
-      `# Animation State at ${text.match(/^# Animation State at (\d+)ms/)?.[1]}ms (frozen at 0.25×, no recording)\nPage: /motion-test · ${screen}\n`,
+      `# Animation State at ${copiedAt}ms (frozen at 0.25×, no recording)\nPage: /motion-test · ${screen}\n`,
     ),
     text.split("\n").slice(0, 2).join(" | "),
   );
