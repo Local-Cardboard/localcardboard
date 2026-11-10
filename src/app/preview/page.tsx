@@ -18,7 +18,7 @@ export default function PreviewPage() {
   // The whole page sits inside this check, so a production build drops it and its require()s.
   if (process.env.NODE_ENV === "development") {
     /* eslint-disable @typescript-eslint/no-require-imports -- loaded only in development, see above */
-    const { previewComponents } = require("./approved") as typeof import("./approved");
+    const { previewComponents } = require("./components") as typeof import("./components");
     const { siteFont } =
       require("@/components/site-font") as typeof import("@/components/site-font");
     /* eslint-enable @typescript-eslint/no-require-imports */

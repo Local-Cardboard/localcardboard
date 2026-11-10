@@ -20,7 +20,7 @@ One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. 
    - its motion, which follows Emil's craft rules, reviewed with the motion inspector (below);
    - the failure-checklist lines that apply, 44px tap targets and AA contrast included;
    - Ronny says "approved".
-4. **The preview page.** `/preview` shows each kept component in 375px frames, one per state, with its status ("kept, not approved yet" or "approved") in its heading. Once Ronny keeps a version, move the component to `src/components/<component>/` and add an entry to `src/app/preview/approved.tsx`; its sample content goes beside it in `src/app/preview/`. A frame is live, and `height` makes room for anything that floats. Both design pages load their content with `require()` inside a development check, as `/motion-test` does, so production builds answer 404 and never fetch the site font (`src/components/site-font.ts`). The picker page is deleted once its component is approved.
+4. **The preview page.** `/preview` shows each kept component in 375px frames, one per state, with its status ("kept, not approved yet" or "approved") in its heading. Once Ronny keeps a version, move the component to `src/components/<component>/` and add an entry to `src/app/preview/components.tsx`; its sample content goes beside it in `src/app/preview/`. A frame is live, and `height` makes room for anything that floats. Both design pages load their content with `require()` inside a development check, as `/motion-test` does, so production builds answer 404 and never fetch the site font (`src/components/site-font.ts`). The picker page is deleted once its component is approved.
 5. **Copy it into Paper.** Paper only loads images from public addresses, so a screenshot can't go in. Instead, write the approved component's rendered HTML into its row as `<Component> / Approved` (one 375px artboard per state, static), so `10 Components` shows every component at a glance.
 6. **Write it down.** Add its entry to `DESIGN.md` § Components (job, parts, states, sizes and type, icons, where it is in code and Paper), and its values to the notes card.
 
@@ -30,6 +30,22 @@ One component per session, in `DESIGN.md`'s order unless Ronny moves one ahead. 
 - **Card symbols** (mana and other symbols) are Scryfall's SVGs, unchanged and in their own colours.
 - **Fonts** are picked on the first component (the search bar): once a version is kept, the picker shows it in 2–3 fonts. Load Emil's `typography` skill for this and for the scales. Once three components are approved, "Type, spacing and gray systems" (#229) turns the values they used into scales; later components follow them. Claude picks the grays.
 - **Screens.** Where whole screens are put together (Paper's `20 Screens`, or a page in the browser) is decided when the first screen opens, after the search area. Until then: a component not designed yet is a labelled gray box roughly the size it'll need, and a component Ronny names later gets a box the day he names it.
+
+## Colour and look-wide changes
+
+A change that reaches past one component (colour, type, spacing, the feel of the whole site) follows the same order as a component: **references, then a small proposal, then the real thing**. On Nov 9 colour took four tries because the proposals came first.
+
+1. **References first.** Pull 6–10 dark-mode examples from Mobbin of the thing in question, link each one, and say in a short table what they have in common. Propose only after Ronny has seen them.
+2. **A colour is shown, never described.** Every colour put to Ronny is a swatch, small and in context: `html_render` in the chat, or a frame on `/preview`. A hex or a role name is a footnote to a swatch, never the proposal.
+3. **Confirm a colour when it arrives.** When Ronny or Sev sends a colour, show it back as a swatch and get a yes before building a ramp, a role or a doc line on it. Record it in `docs/brand/palette-from-sev.md`, which is the source `palette.css` is checked against. Use a name for it only if Sev or Ronny gave one.
+4. **Small and few.** Brand colour goes on small things in few places, and a search bar or other large surface stays gray (`DESIGN.md` § Color's rules). Start from the least colour that works and add on request.
+5. **One change at a time on `/preview`,** each shown before the next.
+
+## Keeping the record
+
+- Post a progress comment on the component's issue at each `keep` and each decision Ronny makes: what was decided, where the code is, and what's left. A fresh session starts from that comment.
+- Start a fresh session at each of these points, once the comment is posted and the work is pushed: after the `keep`, after the font or another look-wide choice, and after colour.
+- The dev site runs in tmux (`CLAUDE.local.md` § Network), so it outlives the two-hour limit on background commands.
 
 ## Read first
 
