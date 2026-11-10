@@ -2220,6 +2220,39 @@ section("step-3", async () => {
   check("S + click on the page background clears the scope", (await state()).scopeCount === 0);
 });
 
+// ================================================================ one click, one trigger (#261)
+section("one-trigger", async () => {
+  // Clicking Feedback mounts the form under the still pointer, and the browser
+  // logs a hover on it. At 0.1× that hover lands within a virtual millisecond
+  // of the click's change, which used to blame it every time.
+  await page.locator("[data-feedback]").scrollIntoViewIfNeeded();
+  const demo = await page.locator(".feedback-demo").boundingBox();
+  await page.mouse.move(demo.x + 10, demo.y + 10);
+  await setSpeed(0.1);
+  await engine(() => window.__motionInspector.startRecording());
+  await wait(100);
+  await page.click(".feedback-trigger");
+  await wait(1500);
+  await engine(() => window.__motionInspector.stopRecording());
+  await engine(() => window.__motionInspector.seek(100));
+  const text = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const inputs = (text.split("## Triggers")[1]?.split("\n\n")[1] ?? "")
+    .split("\n")
+    .filter((l) => l.startsWith("- "));
+  check(
+    "a click that mounts an element under the still pointer is one trigger, the click",
+    inputs.length === 1 && /^- click on "Feedback" @ \d+ms$/.test(inputs[0]),
+    inputs.join(" | ") || "no Triggers section",
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await setSpeed(1);
+  await page.waitForSelector(".feedback-cancel");
+  await wait(500);
+  await page.click(".feedback-cancel");
+  await page.waitForSelector(".feedback-trigger");
+  await wait(500);
+});
+
 // ================================================================ step 4: performance and page-load takes
 section("page-load", async () => {
   await page.keyboard.press("Alt+KeyP");

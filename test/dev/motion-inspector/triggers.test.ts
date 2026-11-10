@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import {
+  findTriggers,
+  type ChangeEntry,
+  type InputEntry,
+  type StartedAnimation,
+} from "@/dev/motion-inspector/triggers";
+
+// Made-up elements, no DOM: an aria-label names them, `contains` walks parents.
+function el(name: string, parent?: Element): Element {
+  const self = {
+    parent,
+    getAttribute: (attr: string) => (attr === "aria-label" ? name : null),
+    contains: (other: Element) => {
+      for (let e: Element | undefined = other; e; e = (e as unknown as { parent?: Element }).parent)
+        if (e === (self as unknown as Element)) return true;
+      return false;
+    },
+  };
+  return self as unknown as Element;
+}
+
+const panel = el("Panel");
+const button = el("Feedback", panel);
+const form = el("Form", panel);
+const textarea = el("Note", form);
+
+describe("findTriggers", () => {
+  it("a click that changes the page under a still pointer is the one trigger", () => {
+    // Chrome reports a click at whole pixels and pointer events at fractions.
+    const click: InputEntry = { t: 1, kind: "click", target: button, x: 599, y: 449 };
+    const inputs: InputEntry[] = [
+      { t: -300, kind: "hover", target: button, x: 599.99, y: 449.5 },
+      { t: 0, kind: "pointerdown", target: button, x: 599.99, y: 449.5 },
+      click,
+      { t: 3, kind: "focus", target: textarea },
+      // The form now sits under the pointer, which hasn't moved.
+      { t: 12, kind: "unhover", target: button, x: 599.99, y: 449.5 },
+      { t: 12, kind: "hover", target: textarea, x: 599.99, y: 449.5 },
+    ];
+    const changes: ChangeEntry[] = [
+      {
+        t: 11,
+        kind: "attr",
+        el: panel,
+        name: "data-stage",
+        old: "closed",
+        next: "open",
+        sameTaskAs: click,
+      },
+      { t: 11, kind: "mount", el: form, sameTaskAs: click },
+      {
+        t: 11,
+        kind: "attr",
+        el: button,
+        name: "data-pop",
+        old: null,
+        next: "1",
+        sameTaskAs: click,
+      },
+    ];
+    const started: StartedAnimation[] = [
+      { el: button, name: "opacity", startedAt: 12 },
+      { el: form, name: "opacity", startedAt: 12 },
+      { el: panel, name: "transform", startedAt: 12 },
+    ];
+
+    const triggers = findTriggers(started, { inputs, changes }, 0);
+
+    expect(triggers.map((t) => t.input)).toEqual(['click on "Feedback"']);
+    expect(triggers[0]!.links.map((l) => [l.on, l.grade])).toEqual([
+      ["Feedback", "handler"],
+      ["Form", "handler"],
+      ["Panel", "handler"],
+    ]);
+  });
+
+  it("a hover after the pointer moved is still a trigger, and so is leaving", () => {
+    const card = el("Card");
+    const inputs: InputEntry[] = [
+      { t: 0, kind: "click", target: button, x: 40, y: 20 },
+      { t: 500, kind: "unhover", target: button, x: 300, y: 200 },
+      { t: 500, kind: "hover", target: card, x: 300, y: 200 },
+      { t: 900, kind: "unhover", target: card, x: 600, y: 200 },
+      { t: 900, kind: "hover", target: panel, x: 600, y: 200 },
+    ];
+    const started: StartedAnimation[] = [
+      { el: card, name: "transform", startedAt: 502 },
+      { el: card, name: "transform", startedAt: 903 },
+    ];
+
+    const triggers = findTriggers(started, { inputs, changes: [] }, 0);
+
+    expect(triggers.map((t) => [t.input, t.at])).toEqual([
+      ['hover on "Card"', 500],
+      ['pointer left "Card"', 900],
+    ]);
+  });
+});

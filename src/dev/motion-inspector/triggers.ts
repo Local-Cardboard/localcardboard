@@ -15,6 +15,9 @@ export interface InputEntry {
   target: Element;
   /** For keydown: the key. */
   key?: string;
+  /** For pointer inputs: where the pointer was (client coordinates). */
+  x?: number;
+  y?: number;
 }
 
 export interface ChangeEntry {
@@ -79,6 +82,8 @@ export function shortName(el: Element): string {
   return stableAttribute(el) ?? (elementName(el) || tagWithClass(el));
 }
 
+const at = (e: Event) => (e instanceof MouseEvent ? { x: e.clientX, y: e.clientY } : {});
+
 export class TriggerLog {
   data: TriggerLogData = { inputs: [], changes: [] };
   private lastHover: Element | null = null;
@@ -95,7 +100,8 @@ export class TriggerLog {
       if (!(target instanceof Element) || isToolUI(target)) return;
       if (kind === "hover") {
         if (target === this.lastHover) return;
-        if (this.lastHover) this.push({ t: this.now(), kind: "unhover", target: this.lastHover });
+        if (this.lastHover)
+          this.push({ t: this.now(), kind: "unhover", target: this.lastHover, ...at(e) });
         this.lastHover = target;
       }
       this.push({
@@ -103,6 +109,7 @@ export class TriggerLog {
         kind,
         target,
         key: e instanceof KeyboardEvent ? e.key : undefined,
+        ...at(e),
       });
     };
     window.addEventListener("pointerdown", add("pointerdown"), true);
@@ -216,6 +223,28 @@ function grade(delta: number, sameTask: boolean): TriggerLink["grade"] {
   return "async";
 }
 
+/**
+ * The inputs that count. A hover or pointer-left entry counts only when the
+ * pointer moved since the last input that knew where it was: one made by the
+ * page changing under a still pointer (the browser re-checks what is under it)
+ * is dropped, so the click or key that changed the page owns what follows.
+ * Within a pixel is still: Chrome reports a click at whole pixels (599, 449)
+ * and its pointer events at fractions (599.99, 449.5).
+ */
+function movedInputs(inputs: InputEntry[]): InputEntry[] {
+  let last: InputEntry | null = null;
+  return inputs.filter((e) => {
+    const still =
+      (e.kind === "hover" || e.kind === "unhover") &&
+      last !== null &&
+      Math.abs(e.x! - last.x!) < 1 &&
+      Math.abs(e.y! - last.y!) < 1;
+    // A pointer-left entry shares its position with the hover logged with it.
+    if (e.x !== undefined && e.kind !== "unhover") last = e;
+    return !still;
+  });
+}
+
 const related = (a: Element, b: Element) => a === b || a.contains(b) || b.contains(a);
 
 export interface StartedAnimation {
@@ -245,6 +274,7 @@ export function findTriggers(
     } else groups.push({ el: a.el, startedAt: a.startedAt, names: [a.name] });
   }
 
+  const inputs = movedInputs(log.inputs);
   const byInput = new Map<InputEntry | null, { at: number; links: TriggerLink[] }>();
   for (const g of groups.sort((a, b) => a.startedAt - b.startedAt)) {
     // The DOM change on the element (or an ancestor, or its mount) just before it started.
@@ -255,7 +285,7 @@ export function findTriggers(
     }
     const pivot = change ? change.t : g.startedAt;
     let input: InputEntry | null = null;
-    for (const e of log.inputs) {
+    for (const e of inputs) {
       if (e.t > pivot + 2 || e.t < pivot - LOOKBACK_MS) continue;
       // Hover only counts on a related element; clicks and keys count anywhere.
       if (
@@ -266,7 +296,7 @@ export function findTriggers(
         continue;
       if (
         e.kind === "pointerdown" &&
-        log.inputs.some(
+        inputs.some(
           (x) => x.kind === "click" && x.target === e.target && x.t >= e.t && x.t <= pivot + 2,
         )
       )
@@ -275,7 +305,7 @@ export function findTriggers(
     }
     // A focus right after a click or key press is its consequence, not the cause.
     if (input?.kind === "focus") {
-      const cause = log.inputs
+      const cause = inputs
         .filter(
           (x) =>
             (x.kind === "click" || x.kind === "keydown" || x.kind === "pointerdown") &&
