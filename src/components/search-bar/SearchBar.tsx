@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import type { FilterGroup } from "./filters";
 import { ExprText, Ledger } from "./Ledger";
-import { SearchIcon, type SearchIconState } from "./SearchIcon";
+import { SearchIcon, type SearchIconSize, type SearchIconState } from "./SearchIcon";
 import styles from "./search-bar.module.css";
 
 // The search bar (DESIGN.md § Components, Search). Kept by Ronny on Nov 9,
@@ -45,6 +45,8 @@ export interface SearchBarProps {
   ledgerOpen?: boolean;
   /** Design frames only: draw this state without the interaction. */
   show?: "focused" | "pressed" | "cleared";
+  /** The icon's size in px. 24 unless a design frame is comparing sizes. */
+  iconSize?: SearchIconSize;
 }
 
 /** How long "Filters cleared · Undo" stays. */
@@ -108,6 +110,7 @@ export function SearchBar({
   status = "idle",
   ledgerOpen,
   show,
+  iconSize = 24,
 }: SearchBarProps) {
   const [focused, setFocused] = useState(false);
   const [shuffling, setShuffling] = useState(false);
@@ -143,7 +146,8 @@ export function SearchBar({
   useEffect(() => () => clearTimeout(shuffleSoon.current), []);
 
   // Focus follows the swap: to Undo when "Clear filters" goes, and back to the
-  // line when Undo goes. Only when the button that went had it.
+  // line when Undo goes. Only for a press from the keyboard: after a tap or a
+  // click, the focus outline would light up on a button nobody chose.
   const focusNext = useRef<"undo" | "line" | null>(null);
   useEffect(() => {
     if (focusNext.current === "undo" && noticeUp) undo.current?.focus({ preventScroll: true });
@@ -195,6 +199,7 @@ export function SearchBar({
       role="search"
       className={styles.search}
       data-show={show}
+      style={{ "--sb-icon-size": `${iconSize}px` } as CSSProperties}
       onSubmit={(e) => {
         e.preventDefault();
         input.current?.blur();
@@ -203,7 +208,7 @@ export function SearchBar({
     >
       <div className={styles.row}>
         <div className={styles.bar}>
-          <SearchIcon state={icon} onShuffled={() => setShuffling(false)} />
+          <SearchIcon state={icon} size={iconSize} onShuffled={() => setShuffling(false)} />
           <input
             {...fieldProps}
             ref={input}
@@ -300,8 +305,8 @@ export function SearchBar({
                 ref={undo}
                 type="button"
                 className={styles.textButton}
-                onClick={() => {
-                  focusNext.current = "line";
+                onClick={(e) => {
+                  if (e.detail === 0) focusNext.current = "line";
                   setCleared(null);
                   onUndoClear(cleared ?? []);
                 }}
@@ -323,8 +328,8 @@ export function SearchBar({
                 <button
                   type="button"
                   className={styles.textButton}
-                  onClick={() => {
-                    focusNext.current = "undo";
+                  onClick={(e) => {
+                    if (e.detail === 0) focusNext.current = "undo";
                     setCleared(filters);
                     setToggled(false);
                     onClearFilters();

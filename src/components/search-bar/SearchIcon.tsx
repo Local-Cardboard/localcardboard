@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import styles from "./search-bar.module.css";
 
 /**
@@ -11,17 +11,93 @@ import styles from "./search-bar.module.css";
  */
 export type SearchIconState = "rest" | "deck" | "shuffle" | "load" | "found";
 
-/** One card, seen at an angle: two across for one down, so its edges land on pixels. */
-const CARD = "8,0 14,3 6,7 0,4";
+export type SearchIconSize = 20 | 24 | 28;
+
+/**
+ * The icon at each size, drawn on that size's own grid (the viewBox is the
+ * size), so nothing lands between pixels:
+ * - `card`: one card seen at an angle, two across for one down;
+ * - `x`, `y`: where the top card sits; `step`: how far apart the cards are;
+ * - `fly`: how far a shuffled card travels, across and down;
+ * - `lift`: how high the found card rises;
+ * - the magnifier: its lens (centre `lens`, radius `r`), handle and line weight.
+ */
+const SIZES: Record<
+  SearchIconSize,
+  {
+    card: string;
+    x: number;
+    y: number;
+    step: number;
+    fly: [number, number];
+    lift: number;
+    lens: number;
+    r: number;
+    handle: [number, number];
+    stroke: number;
+  }
+> = {
+  20: {
+    card: "8,0 14,3 6,7 0,4",
+    x: 3,
+    y: 4,
+    step: 3,
+    fly: [2, 1],
+    lift: 2,
+    lens: 9,
+    r: 5.25,
+    handle: [13.25, 17],
+    stroke: 1.5,
+  },
+  24: {
+    card: "10,0 18,4 8,9 0,5",
+    x: 3,
+    y: 4,
+    step: 4,
+    fly: [4, 2],
+    lift: 3,
+    lens: 11,
+    r: 6.25,
+    handle: [16, 20.5],
+    stroke: 1.75,
+  },
+  28: {
+    card: "12,0 20,4 8,10 0,6",
+    x: 4,
+    y: 5,
+    step: 4,
+    fly: [4, 2],
+    lift: 4,
+    lens: 13,
+    r: 7.25,
+    handle: [18.5, 24],
+    stroke: 2,
+  },
+};
 
 /** The search bar's icon, made by Ronny and Claude (Nov 9, 2026) from Ronny's deck-search icon. */
 export function SearchIcon({
   state,
+  size = 24,
   onShuffled,
 }: {
   state: SearchIconState;
+  size?: SearchIconSize;
   onShuffled?: () => void;
 }) {
+  const g = SIZES[size];
+  const CARD = g.card;
+  const vars = {
+    "--x": `${g.x}px`,
+    "--y": `${g.y}px`,
+    "--step": `${g.step}px`,
+    "--fx": `${g.fly[0]}px`,
+    "--fy": `${g.fly[1]}px`,
+    "--lift": `${g.lift}px`,
+    "--lens": `${g.lens}px`,
+    "--stroke": g.stroke,
+  } as CSSProperties;
+
   // A shuffle is never cut off part-way, which would snap the cards back: the
   // icon finishes the run it is in (400ms at most) and then takes its new state.
   const top = useRef<SVGGElement>(null);
@@ -45,10 +121,16 @@ export function SearchIcon({
 
   return (
     // Decoration: the field beside it is already labelled "Search cards".
-    <svg className={styles.icon} data-state={drawn} viewBox="0 0 20 20" aria-hidden="true">
+    <svg
+      className={styles.icon}
+      data-state={drawn}
+      viewBox={`0 0 ${size} ${size}`}
+      style={vars}
+      aria-hidden="true"
+    >
       <g className={styles.glass}>
-        <circle cx="9" cy="9" r="5.25" />
-        <path d="M13.25 13.25 17 17" />
+        <circle cx={g.lens} cy={g.lens} r={g.r} />
+        <path d={`M${g.handle[0]} ${g.handle[0]} ${g.handle[1]} ${g.handle[1]}`} />
       </g>
       <g className={`${styles.card} ${styles.incoming}`}>
         <polygon className={styles.tone3} points={CARD} />

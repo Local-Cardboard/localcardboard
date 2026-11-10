@@ -27,6 +27,10 @@
   --sb-action-pressed: var(--color-border);
   --sb-shadow: var(--color-shadow);
 
+  /* The icon's size: 24px unless SearchBar is told otherwise. The bar and the
+     field give up the difference, so typed text starts 44px in at any size. */
+  --sb-icon-size: 24px;
+
   --sb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   /* How long anything takes to fade out: quicker than it came in. SearchBar.tsx
      takes it out of the page after the same time (LEAVE_MS). */
@@ -170,7 +174,7 @@
   align-items: center;
   height: 48px;
   box-sizing: border-box;
-  padding: 0 2px 0 14px;
+  padding: 0 2px 0 calc(24px - var(--sb-icon-size) / 2);
   border-radius: 24px;
   background: var(--sb-bar);
 }
@@ -185,7 +189,7 @@
   min-width: 0;
   height: 44px;
   margin: 0;
-  padding: 0 0 0 10px;
+  padding: 0 0 0 calc(20px - var(--sb-icon-size) / 2);
   border: 0;
   outline: 0;
   background: transparent;
@@ -210,12 +214,16 @@
 }
 
 /* The icon: a magnifier at rest. When the bar is tapped the lens lays flat
-   into the top card of a deck and two cards fan out under it. Drawn on a 20px
-   grid; the cards run two across for one down, so their edges land on pixels. */
+   into the top card of a deck and two cards fan out under it. It is drawn
+   afresh for each size (SearchIcon.tsx), on that size's own pixel grid, with
+   the cards running two across for one down, so their edges land on pixels.
+   The numbers a size brings: where the top card sits (--x, --y), how far
+   apart the cards are (--step), how far a shuffled card flies (--fx, --fy)
+   and how high the found card lifts (--lift). */
 .icon {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: var(--sb-icon-size);
+  height: var(--sb-icon-size);
   overflow: visible;
   --ease: cubic-bezier(0.25, 0.1, 0, 1);
 }
@@ -223,9 +231,9 @@
 .glass {
   fill: none;
   stroke: var(--sb-icon);
-  stroke-width: 1.5;
+  stroke-width: var(--stroke);
   stroke-linecap: round;
-  transform-origin: 9px 9px;
+  transform-origin: var(--lens) var(--lens);
   transition:
     opacity 200ms var(--ease),
     transform 300ms var(--ease);
@@ -238,21 +246,21 @@
 }
 
 .top {
-  transform: translate(3px, 4px);
+  transform: translate(var(--x), var(--y));
 }
 
 .mid {
-  transform: translate(3px, 7px);
+  transform: translate(var(--x), calc(var(--y) + var(--step)));
   transition-delay: 30ms;
 }
 
 .low {
-  transform: translate(3px, 10px);
+  transform: translate(var(--x), calc(var(--y) + 2 * var(--step)));
   transition-delay: 60ms;
 }
 
 .incoming {
-  transform: translate(5px, 11px);
+  transform: translate(calc(var(--x) + var(--fx)), calc(var(--y) + 2 * var(--step) + var(--fy)));
   opacity: 0;
 }
 
@@ -285,7 +293,7 @@
 
 .icon[data-state="rest"] .mid,
 .icon[data-state="rest"] .low {
-  transform: translate(3px, 4px);
+  transform: translate(var(--x), var(--y));
   transition-delay: 0ms;
 }
 
@@ -329,63 +337,63 @@
 /* The leaving card speeds away. */
 @keyframes deckTop {
   0% {
-    transform: translate(3px, 4px);
+    transform: translate(var(--x), var(--y));
     opacity: 1;
     animation-timing-function: cubic-bezier(0.5, 0, 1, 1);
   }
   80% {
-    transform: translate(5px, 5px);
+    transform: translate(calc(var(--x) + var(--fx)), calc(var(--y) + var(--fy)));
     opacity: 0;
   }
   80.01%,
   100% {
-    transform: translate(3px, 4px);
+    transform: translate(var(--x), var(--y));
     opacity: 1;
   }
 }
 
 @keyframes deckMid {
   0% {
-    transform: translate(3px, 7px);
+    transform: translate(var(--x), calc(var(--y) + var(--step)));
     animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1);
   }
   80% {
-    transform: translate(3px, 4px);
+    transform: translate(var(--x), var(--y));
   }
   80.01%,
   100% {
-    transform: translate(3px, 7px);
+    transform: translate(var(--x), calc(var(--y) + var(--step)));
   }
 }
 
 @keyframes deckLow {
   0% {
-    transform: translate(3px, 10px);
+    transform: translate(var(--x), calc(var(--y) + 2 * var(--step)));
     animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1);
   }
   80% {
-    transform: translate(3px, 7px);
+    transform: translate(var(--x), calc(var(--y) + var(--step)));
   }
   80.01%,
   100% {
-    transform: translate(3px, 10px);
+    transform: translate(var(--x), calc(var(--y) + 2 * var(--step)));
   }
 }
 
 /* The arriving card starts fast and settles. */
 @keyframes deckIn {
   0% {
-    transform: translate(5px, 11px);
+    transform: translate(calc(var(--x) + var(--fx)), calc(var(--y) + 2 * var(--step) + var(--fy)));
     opacity: 0;
     animation-timing-function: cubic-bezier(0.25, 0.1, 0, 1);
   }
   80% {
-    transform: translate(3px, 10px);
+    transform: translate(var(--x), calc(var(--y) + 2 * var(--step)));
     opacity: 1;
   }
   80.01%,
   100% {
-    transform: translate(5px, 11px);
+    transform: translate(calc(var(--x) + var(--fx)), calc(var(--y) + 2 * var(--step) + var(--fy)));
     opacity: 0;
   }
 }
@@ -403,10 +411,10 @@
   }
 }
 
-/* Found: the top card lifts 2px off the stack, inside the icon's own box, and
+/* Found: the top card lifts a little off the stack (2px at 20px), inside the icon's own box, and
    turns Wheat. (At 5px it left the box and read as a jump: Ronny, Nov 9.) */
 .icon[data-state="found"] .top {
-  transform: translate(3px, 2px);
+  transform: translate(var(--x), calc(var(--y) - var(--lift)));
   /* A keyframe, not the card's transition: straight after a shuffle (also
      keyframes) the browser starts no transition, and the card jumped. */
   animation: deckLift 300ms var(--ease);
@@ -414,7 +422,7 @@
 
 @keyframes deckLift {
   from {
-    transform: translate(3px, 4px);
+    transform: translate(var(--x), var(--y));
   }
 }
 
@@ -427,6 +435,8 @@
 .under {
   position: relative;
   display: grid;
+  /* One column that can shrink: a long first filter is cut with "…", it never widens the row. */
+  grid-template-columns: minmax(0, 1fr);
   margin-top: 2px;
 }
 
