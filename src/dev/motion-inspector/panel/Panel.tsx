@@ -220,7 +220,8 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     const debug = new URLSearchParams(location.search).get("mi-debug") === "viewport";
     let lift = 0;
     let applied = -1;
-    let width = window.innerWidth;
+    // The layout's width, not innerWidth: WebKit shrinks innerWidth while pinch-zoomed.
+    let width = layoutSize().width;
     let timer: number | null = null;
     const apply = () => {
       if (lift === applied) return;
@@ -234,8 +235,8 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       timer = null;
       const probe = probeRef.current;
       if (!probe) return;
-      if (window.innerWidth !== width) {
-        width = window.innerWidth; // rotated: the toolbar's height changed too
+      if (layoutSize().width !== width) {
+        width = layoutSize().width; // rotated: the toolbar's height changed too
         lift = 0;
       }
       const fixedBottom = probe.getBoundingClientRect().top;
