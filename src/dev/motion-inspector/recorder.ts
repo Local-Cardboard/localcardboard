@@ -15,7 +15,6 @@ import { pageFactor, transformFactor, trueValue } from "./density";
 import { animationTarget, isToolUI } from "./dom";
 import { isGhost } from "./ghosts";
 import { realToRecording, type PerfSummary } from "./perf";
-import { styleRuleOf } from "./rule";
 import type { TriggerLogData } from "./triggers";
 import type { AnimKind, StyleRule } from "./types";
 
@@ -131,6 +130,8 @@ export interface RecorderHost {
   triggerSlice(from: number, to: number): TriggerLogData;
   /** Real time (performance timeline), for frame timing. */
   realNow(): number;
+  /** The stylesheet rule that set an animation, read when it started (rule.ts). */
+  styleRule(anim: Animation): StyleRule | null;
 }
 
 /** What the early script (early.ts) collected before the engine booted. */
@@ -380,7 +381,7 @@ export class Recorder {
       endedAt: null,
       heldUntil: null,
       segments: [],
-      rule: styleRuleOf(anim),
+      rule: this.host.styleRule(anim),
     };
     this.records.set(anim, rec);
     this.take.anims.push(rec);

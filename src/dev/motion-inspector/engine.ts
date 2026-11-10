@@ -564,6 +564,8 @@ export class Engine {
         scope: this.scope.filter((el) => el.isConnected),
         triggerSlice: (from, to) => this.triggerLog.slice(from, to),
         realNow: () => realTime.now(),
+        // Read when the registry first saw it, which for one already running is before the take.
+        styleRule: (a) => (this.registry.get(a) ?? this.registry.add(a))?.rule ?? null,
       },
       () => queueMicrotask(() => this.stopRecording()),
       opts,

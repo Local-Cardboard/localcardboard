@@ -233,7 +233,8 @@ function animLines(
 /** `set by .line in search-bar.module.css` after `lead`; "" when no rule was found. */
 function ruleNote(a: AnimInfo, lead: string): string {
   if (!a.rule) return "";
-  return `${lead}set by ${a.rule.selector}${a.rule.file ? ` in ${a.rule.file}` : ""}`;
+  const where = a.rule.file ? ` in ${a.rule.file}` : "";
+  return `${lead}set by ${a.rule.selector}${where}`;
 }
 
 // ---- sections ----
@@ -347,8 +348,12 @@ function elementSection(
         .trim();
     // One rule for them all is said once, at the end; otherwise each says its own.
     const rules = new Set(list.map((a) => ruleNote(a, "")));
-    if (rules.size === 1) return `${list.map(text).join(", ")}${ruleNote(list[0]!, " — ")}`;
-    return list.map((a) => `${text(a)}${a.rule ? ` (${ruleNote(a, "")})` : ""}`).join(", ");
+    if (rules.size === 1) {
+      const motions = list.map(text).join(", ");
+      return `${motions}${ruleNote(list[0]!, " — ")}`;
+    }
+    const eachWithItsRule = list.map((a) => (a.rule ? `${text(a)} (${ruleNote(a, "")})` : text(a)));
+    return eachWithItsRule.join(", ");
   };
   const kinds: [AnimInfo["kind"], string][] = [
     ["css-transition", "Transitions"],

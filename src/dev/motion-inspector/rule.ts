@@ -10,13 +10,13 @@ import type { StyleRule } from "./types";
 type Specificity = [number, number, number];
 
 // A shorthand with a var() in it leaves its longhands empty in the CSSOM, so it counts as itself.
-const TRANSITION = [
+const TRANSITION_OWNERS = [
   "transition",
   "transition-property",
   "transition-duration",
   "transition-timing-function",
 ];
-const ANIMATION = [
+const ANIMATION_OWNERS = [
   "animation",
   "animation-name",
   "animation-duration",
@@ -64,7 +64,7 @@ export function selectorList(list: string): string[] {
 }
 
 const compare = (a: Specificity, b: Specificity) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-const most = (list: string[]): Specificity =>
+const mostSpecific = (list: string[]): Specificity =>
   list.map(specificity).reduce((m, x) => (compare(x, m) > 0 ? x : m), [0, 0, 0]);
 
 /** A selector's specificity, as Selectors Level 4 counts it. */
@@ -103,11 +103,12 @@ export function specificity(selector: string): Specificity {
       }
       if (element || LEGACY_ELEMENTS.has(pseudo)) s[2]++;
       else if (pseudo === "is" || pseudo === "not" || pseudo === "has")
-        add(most(selectorList(args)));
+        add(mostSpecific(selectorList(args)));
       else if (pseudo !== "where") {
         s[1]++;
         const of = /\sof\s/i.exec(args);
-        if (of && pseudo.startsWith("nth-")) add(most(selectorList(args.slice(of.index + 4))));
+        if (of && pseudo.startsWith("nth-"))
+          add(mostSpecific(selectorList(args.slice(of.index + 4))));
       }
     } else {
       NAME.lastIndex = i;
@@ -120,7 +121,7 @@ export function specificity(selector: string): Specificity {
   return s;
 }
 
-interface Winner {
+interface Candidate {
   selector: string;
   important: boolean;
   /** Layer order, compared item by item: unlayered is [Infinity]. */
@@ -129,27 +130,26 @@ interface Winner {
   order: number;
 }
 
-function beats(a: Winner, b: Winner): boolean {
+function beats(a: Candidate, b: Candidate): boolean {
   if (a.important !== b.important) return a.important;
   for (let k = 0; k < Math.max(a.layer.length, b.layer.length); k++) {
     const d = (a.layer[k] ?? -Infinity) - (b.layer[k] ?? -Infinity);
     // Important declarations reverse the layer order.
     if (d) return a.important ? d < 0 : d > 0;
   }
-  return (
-    compare(a.specificity, b.specificity) > 0 ||
-    (!compare(a.specificity, b.specificity) && a.order > b.order)
-  );
+  const bySpecificity = compare(a.specificity, b.specificity);
+  return bySpecificity > 0 || (bySpecificity === 0 && a.order > b.order);
 }
 
 /** Does `el` (or its `pseudo` element) match one selector of a rule? */
 function matches(el: Element, selector: string, pseudo: string | null): boolean {
   let own = selector;
   if (pseudo) {
-    // `.badge::before` styles the ::before of what `.badge` matches.
+    // `.badge::before` styles the ::before of what `.badge` matches; `.x ::before`, of what is inside `.x`.
     const tail = /::?([\w-]+(?:\([^)]*\))?)\s*$/.exec(selector);
     if (!tail || `::${tail[1]}` !== pseudo) return false;
-    own = selector.slice(0, tail.index) || "*";
+    own = selector.slice(0, tail.index);
+    if (!own.trim() || /[\s>+~]$/.test(own)) own += "*";
   }
   try {
     return el.matches(own);
@@ -160,97 +160,126 @@ function matches(el: Element, selector: string, pseudo: string | null): boolean 
 
 const mediaMatches = (media: MediaList) => !media.mediaText || matchMedia(media.mediaText).matches;
 
+interface Declarations {
+  style: CSSStyleDeclaration;
+  selectorText: string;
+  /** Its layer's place: each level's order of first appearance. */
+  layer: number[];
+}
+
+/**
+ * Every style rule's declarations in a document or shadow root, in cascade
+ * order. Rules inside @media, @supports, @layer, @import and @container count
+ * (a container query isn't tested), and @starting-style doesn't; a nested rule
+ * counts with its parent's selector.
+ */
+function* declarationsIn(root: Document | ShadowRoot): Generator<Declarations> {
+  const layers = new Map<string, number>(); // full layer name → order of first appearance
+  type Layer = { name: string; path: number[] };
+  const enter = (parent: Layer, name: string): Layer =>
+    // `@layer a.b` is sub-layer b of a; an anonymous layer is a layer of its own.
+    (name ? name.split(".") : [`\0${layers.size}`]).reduce((layer, part) => {
+      const full = layer.name ? `${layer.name}.${part}` : part;
+      if (!layers.has(full)) layers.set(full, layers.size);
+      return { name: full, path: [...layer.path, layers.get(full)!] };
+    }, parent);
+  function* visit(
+    rules: CSSRuleList,
+    parent: string | null,
+    layer: Layer,
+  ): Generator<Declarations> {
+    for (const rule of Array.from(rules)) {
+      if (rule instanceof CSSStyleRule) {
+        const own = rule.selectorText;
+        const text = !parent
+          ? own
+          : own.includes("&")
+            ? own.replace(/&/g, `:is(${parent})`)
+            : `:is(${parent}) ${own}`;
+        yield { style: rule.style, selectorText: text, layer: layer.path };
+        if (rule.cssRules?.length) yield* visit(rule.cssRules, text, layer);
+      } else if (rule instanceof CSSMediaRule) {
+        if (mediaMatches(rule.media)) yield* visit(rule.cssRules, parent, layer);
+      } else if (rule instanceof CSSSupportsRule) {
+        if (CSS.supports(rule.conditionText)) yield* visit(rule.cssRules, parent, layer);
+      } else if (rule instanceof CSSLayerBlockRule) {
+        yield* visit(rule.cssRules, parent, enter(layer, rule.name));
+      } else if (rule instanceof CSSLayerStatementRule) {
+        for (const name of rule.nameList) enter(layer, name);
+      } else if (rule instanceof CSSImportRule) {
+        if (!rule.styleSheet || !mediaMatches(rule.media)) continue;
+        const into = rule.layerName === null ? layer : enter(layer, rule.layerName);
+        const imported = readable(rule.styleSheet);
+        if (imported) yield* visit(imported, parent, into);
+      } else if ("style" in rule && parent) {
+        // Declarations mixed in among a parent's nested rules.
+        yield {
+          style: (rule as CSSNestedDeclarations).style,
+          selectorText: parent,
+          layer: layer.path,
+        };
+      } else if ("cssRules" in rule && !isStartingStyle(rule)) {
+        yield* visit((rule as CSSGroupingRule).cssRules, parent, layer);
+      }
+    }
+  }
+  for (const sheet of [...Array.from(root.styleSheets), ...(root.adoptedStyleSheets ?? [])]) {
+    if (sheet.disabled || !mediaMatches(sheet.media)) continue;
+    const rules = readable(sheet);
+    if (rules) yield* visit(rules, null, { name: "", path: [] });
+  }
+}
+
+/** A stylesheet's rules; null for a cross-origin one, which can't be read. */
+function readable(sheet: CSSStyleSheet): CSSRuleList | null {
+  try {
+    return sheet.cssRules;
+  } catch {
+    return null;
+  }
+}
+
+const isStartingStyle = (rule: CSSRule) =>
+  typeof CSSStartingStyleRule !== "undefined" && rule instanceof CSSStartingStyleRule;
+
 /** The rule that sets a CSS transition or animation at this moment; null for a script animation or none found. */
 export function styleRuleOf(anim: Animation): StyleRule | null {
   const owners =
     typeof CSSTransition !== "undefined" && anim instanceof CSSTransition
-      ? TRANSITION
+      ? TRANSITION_OWNERS
       : typeof CSSAnimation !== "undefined" && anim instanceof CSSAnimation
-        ? ANIMATION
+        ? ANIMATION_OWNERS
         : null;
   const effect = anim.effect as KeyframeEffect | null;
   const el = effect?.target;
   if (!owners || !el) return null;
   const pseudo = effect.pseudoElement;
-  const layers = new Map<string, number>(); // full layer name → order of first appearance
-  const layerOf = (parent: { name: string; path: number[] }, name: string) => {
-    const full = name ? (parent.name ? `${parent.name}.${name}` : name) : `\0${layers.size}`;
-    if (!layers.has(full)) layers.set(full, layers.size);
-    return { name: full, path: [...parent.path, layers.get(full)!] };
-  };
-  let best: Winner | null = null;
+  let best: Candidate | null = null;
   let order = 0;
-
-  const consider = (style: CSSStyleDeclaration, selectorText: string, layer: number[]) => {
+  for (const { style, selectorText, layer } of declarationsIn(
+    el.getRootNode() as Document | ShadowRoot,
+  )) {
     const declared = owners.filter((p) => style.getPropertyValue(p));
-    if (!declared.length) return;
+    if (!declared.length) continue;
     order++;
+    const important = declared.some((p) => style.getPropertyPriority(p) === "important");
     for (const selector of selectorList(selectorText)) {
       if (!matches(el, selector, pseudo)) continue;
-      const found: Winner = {
+      const found = {
         selector,
-        important: declared.some((p) => style.getPropertyPriority(p) === "important"),
+        important,
         layer: [...layer, Infinity],
         specificity: specificity(selector),
         order,
       };
       if (!best || beats(found, best)) best = found;
     }
-  };
-  // Rules inside @media, @supports, @layer, @import and @container count (a
-  // container query isn't tested); nested rules count under their parent.
-  type Layer = { name: string; path: number[] };
-  const visit = (rules: CSSRuleList, parent: string | null, layer: Layer) => {
-    for (const rule of Array.from(rules)) {
-      if (rule instanceof CSSStyleRule) {
-        const text = !parent
-          ? rule.selectorText
-          : rule.selectorText.includes("&")
-            ? rule.selectorText.replace(/&/g, `:is(${parent})`)
-            : `:is(${parent}) ${rule.selectorText}`;
-        consider(rule.style, text, layer.path);
-        if (rule.cssRules?.length) visit(rule.cssRules, text, layer);
-      } else if (rule instanceof CSSMediaRule) {
-        if (mediaMatches(rule.media)) visit(rule.cssRules, parent, layer);
-      } else if (rule instanceof CSSSupportsRule) {
-        if (CSS.supports(rule.conditionText)) visit(rule.cssRules, parent, layer);
-      } else if (rule instanceof CSSLayerBlockRule) {
-        visit(rule.cssRules, parent, layerOf(layer, rule.name));
-      } else if (rule instanceof CSSLayerStatementRule) {
-        for (const name of rule.nameList) layerOf(layer, name);
-      } else if (rule instanceof CSSImportRule) {
-        if (!rule.styleSheet || !mediaMatches(rule.media)) continue;
-        const into = rule.layerName === null ? layer : layerOf(layer, rule.layerName);
-        try {
-          visit(rule.styleSheet.cssRules, parent, into);
-        } catch {
-          // cross-origin
-        }
-      } else if ("style" in rule && parent) {
-        consider((rule as CSSNestedDeclarations).style, parent, layer.path);
-      } else if ("cssRules" in rule && rule.constructor.name !== "CSSStartingStyleRule") {
-        visit((rule as CSSGroupingRule).cssRules, parent, layer);
-      }
-    }
-  };
-
-  const root = el.getRootNode() as Document | ShadowRoot;
-  for (const sheet of [...Array.from(root.styleSheets), ...(root.adoptedStyleSheets ?? [])]) {
-    if (sheet.disabled || !mediaMatches(sheet.media)) continue;
-    let rules: CSSRuleList;
-    try {
-      rules = sheet.cssRules;
-    } catch {
-      continue; // a cross-origin stylesheet can't be read
-    }
-    visit(rules, null, { name: "", path: [] });
   }
-  const winner = best as Winner | null;
-  if (!winner) return null;
+  if (!best) return null;
   // The style attribute beats every rule but an !important one.
   const inline = !pseudo ? (el as HTMLElement).style : undefined;
   if (inline && owners.some((p) => inline.getPropertyValue(p))) {
-    if (!winner.important || owners.some((p) => inline.getPropertyPriority(p))) return null;
+    if (!best.important || owners.some((p) => inline.getPropertyPriority(p))) return null;
   }
-  return { selector: localSelector(winner.selector), file: selectorFile(winner.selector) };
+  return { selector: localSelector(best.selector), file: selectorFile(best.selector) };
 }
