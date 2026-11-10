@@ -28,7 +28,6 @@ export const PANEL_CSS = `
   --lift-ms: 240ms;
   /* One gentle curve for the bar coming back after a pinch (touch): on the strong
      curve a fade is nine-tenths done in its first quarter, which reads as a pop. */
-  --ease-return: cubic-bezier(0.33, 1, 0.68, 1);
   transition: opacity 160ms var(--ease-out), translate var(--lift-ms) var(--ease-out), scale var(--lift-ms) var(--ease-out);
   z-index: 2147483000;
   font: 500 12px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -54,16 +53,17 @@ export const PANEL_CSS = `
 @media not (pointer: coarse) { .panel { --lift-ms: 0ms; } }
 .panel[data-hidden] { opacity: 0; pointer-events: none; }
 /* Touch, while a pinch or a zoomed pan is moving the view (Panel.tsx): gone at once
-   (a fade would show the bar at the page's size for longer), and back in on the
-   bar's own 160ms once the view is still. Opacity only. */
+   (a fade would show the bar at the page's size for longer), and back in over 240ms
+   once the view is still (data-returning, below). */
 .panel[data-moving] { opacity: 0; pointer-events: none; transition: none; }
 /* ...and back: it fades and grows in from slightly small, toward the edge it is
-   pinned to, both on one duration and one curve (Panel.tsx sets data-returning). */
+   pinned to, both on one duration and the design guide's ease-out (Panel.tsx sets
+   data-returning). */
 .shell { transform-origin: 50% 100%; }
 .panel[data-slot="top-center"] .shell { transform-origin: 50% 0; }
 .panel[data-moving] .shell { transform: scale(0.96); }
-.panel[data-returning] { transition: opacity 240ms var(--ease-return); }
-.panel[data-returning] .shell { transition: transform 240ms var(--ease-return); }
+.panel[data-returning] { transition: opacity 240ms var(--ease-out); }
+.panel[data-returning] .shell { transition: transform 240ms var(--ease-out); }
 .vv-probe { position: fixed; left: 0; bottom: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; }
 /* The layout viewport's corner, for telling where client coordinates start (viewport.ts). */
 .vv-origin { top: 0; bottom: auto; }
@@ -503,7 +503,7 @@ svg { width: 18px; height: 18px; flex: none; }
   .stop-square { animation: none; }
   .btn { transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out); }
   /* Reduced motion keeps the fade and drops the movement. */
-  .panel[data-returning] { transition: opacity 240ms var(--ease-return); }
+  .panel[data-returning] { transition: opacity 240ms var(--ease-out); }
   .panel[data-moving] .shell { transform: none; }
 }
 `;

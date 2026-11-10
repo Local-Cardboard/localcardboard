@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   animActiveAt,
   currentTimeAt,
+  startAtFirstPaint,
   jsMotionAt,
   markerTimes,
   markHolds,
@@ -69,6 +70,33 @@ describe("currentTimeAt", () => {
     const r = rec({ bornAt: -Infinity, segments: [{ t: 0, ct: 900, rate: 1 }] });
     expect(currentTimeAt(r, 50)).toBe(950);
     expect(startTimeOf(r)).toBe(-900);
+  });
+});
+
+describe("startAtFirstPaint", () => {
+  // A page-load intro whose clock began 2ms after first paint (its first sample: 17ms in at 19ms).
+  const intro = () =>
+    rec({
+      kind: "css-animation",
+      bornAt: 2,
+      timing: { duration: 700, iterations: 1, fill: "none" },
+      segments: [{ t: 19, ct: 17, rate: 1 }],
+    });
+
+  it("starts it at 0ms on its first keyframe, with or without backwards fill", () => {
+    const r = intro();
+    startAtFirstPaint(r);
+    expect(r.bornAt).toBe(0);
+    expect(animActiveAt(r, 0)).toBe(true);
+    expect(currentTimeAt(r, 0)).toBe(0);
+    expect(currentTimeAt(r, 19)).toBe(17);
+  });
+
+  it("leaves an animation that started a frame or more after first paint as it was", () => {
+    const r = rec({ bornAt: 40, segments: [{ t: 40, ct: 0, rate: 1 }] });
+    startAtFirstPaint(r);
+    expect(r.bornAt).toBe(40);
+    expect(r.segments).toEqual([{ t: 40, ct: 0, rate: 1 }]);
   });
 });
 

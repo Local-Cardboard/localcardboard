@@ -32,6 +32,27 @@ export interface ShortcutActions {
   isAnnotating(): boolean;
 }
 
+/** Shift + these letters are the inspector's (the switch below). */
+const SHIFT_LETTERS = new Set([
+  "KeyS",
+  "KeyD",
+  "KeyL",
+  "KeyR",
+  "KeyI",
+  "KeyA",
+  "KeyF",
+  "KeyV",
+  "KeyC",
+]);
+
+/** A key the inspector acts on with Shift or Alt: the bar changes at once for these. */
+export function isBarShortcut(e: KeyboardEvent): boolean {
+  if (e.isComposing || e.metaKey || e.ctrlKey) return false;
+  if (isTypingTarget(e.composedPath()[0] ?? null)) return false;
+  if (e.altKey && !e.shiftKey) return e.code === "KeyP";
+  return e.shiftKey && !e.altKey && SHIFT_LETTERS.has(e.code);
+}
+
 export function installShortcuts(engine: Engine, actions: ShortcutActions): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing) return;
@@ -40,6 +61,9 @@ export function installShortcuts(engine: Engine, actions: ShortcutActions): () =
 
     if (!e.shiftKey && !e.altKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
       if (!engine.getState().inspect && !actions.isAnnotating()) return;
+      // From the bar's own controls they are the bar's: its menus move through their rows.
+      const from = e.composedPath()[0];
+      if (from instanceof Element && isToolUI(from)) return;
       // Taken from the page, a held key too: it would scroll the page under the outline.
       e.preventDefault();
       e.stopPropagation();

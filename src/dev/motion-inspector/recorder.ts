@@ -553,12 +553,7 @@ export class Recorder {
       const fp = this.firstPaint?.();
       if (fp !== null && fp !== undefined) {
         this.rebase(realToRecording(this.take.framesReal, this.take.frames, fp));
-        // An animation on the page from the start whose clock began within a frame
-        // after first paint was in that paint (as its first keyframe, or its backwards
-        // fill); its clock just starts on the next tick. Without this, 0ms shows it
-        // not yet born: the boot bar full instead of empty.
-        for (const rec of this.take.anims)
-          if (this.onPageAtBoot.has(rec) && rec.bornAt > 0 && rec.bornAt < FRAME_MS) rec.bornAt = 0;
+        for (const rec of this.take.anims) if (this.onPageAtBoot.has(rec)) startAtFirstPaint(rec);
       }
       this.take.triggers = this.host.triggerSlice(
         this.take.startedAt,
@@ -605,6 +600,19 @@ export function currentTimeAt(rec: AnimRecord, t: number): number | null {
     else break;
   }
   return seg!.ct + (t - seg!.t) * seg!.rate;
+}
+
+/**
+ * Page-load take, for an animation on the page before the engine booted: if its clock
+ * began within a frame after first paint (take time 0), it was already in that paint
+ * at its first keyframe; the clock only starts on the next tick. So it is born at 0
+ * and its clock holds at 0 until its first sample. Without this, 0ms showed it not
+ * yet born, or before its start: the test page's boot bar full instead of empty.
+ */
+export function startAtFirstPaint(rec: AnimRecord): void {
+  if (!(rec.bornAt > 0 && rec.bornAt < FRAME_MS)) return;
+  rec.bornAt = 0;
+  rec.segments.unshift({ t: 0, ct: 0, rate: 0 });
 }
 
 /** Recording time at which the animation's currentTime was 0 (its start), if it ran forwards. */

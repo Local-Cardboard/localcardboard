@@ -12,6 +12,7 @@ import {
 import type { AgentationControls } from "../agentation";
 import { SPEEDS, type Engine, type ReplayState } from "../engine";
 import { realTime } from "../realtime";
+import { isBarShortcut } from "../shortcuts";
 import { DETAIL_LEVELS, type AmbientFilter, type DetailLevel } from "../types";
 import { Overlays } from "./Overlays";
 import {
@@ -330,6 +331,13 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
         if (still && armed) {
           frame = null;
           away = false;
+          // After the cap the view may still be moving: come back where it is now.
+          if (m.key !== placed) {
+            m.apply();
+            placed = m.key;
+            placedScale = m.scale;
+            setZoomed(m.scale !== 1);
+          }
           el.setAttribute("data-returning", "");
           el.removeAttribute("data-moving");
           // Easing of later changes of place is back once the bar is in.
@@ -374,21 +382,42 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       placedScale = m.scale;
       setZoomed(m.scale !== 1);
     };
+    const touch = { passive: true, capture: true } as const;
     const zoomed = () => Math.abs((window.visualViewport?.scale ?? 1) - 1) > 0.01;
     const onBar = (e: Event) => e.composedPath().includes(el);
     const onTouchStart = (e: TouchEvent) => {
       fingers = e.touches.length;
+      // A touch's end goes to the element it started on. If that element leaves the
+      // page first, the end never reaches the window, so listen on the element too.
+      for (const t of Array.from(e.changedTouches)) {
+        if (touched.has(t.target)) continue;
+        touched.add(t.target);
+        t.target.addEventListener("touchend", onTouchEnd as EventListener, touch);
+        t.target.addEventListener("touchcancel", onTouchEnd as EventListener, touch);
+      }
       if (fingers >= 2 && !onBar(e)) hide();
     };
     const onTouchMove = (e: TouchEvent) => {
       fingers = e.touches.length;
       if (zoomed() && !onBar(e)) hide(); // a pan while zoomed
     };
+    const touched = new Set<EventTarget>();
+    const letGoOfTouched = () => {
+      for (const t of touched) {
+        t.removeEventListener("touchend", onTouchEnd as EventListener, true);
+        t.removeEventListener("touchcancel", onTouchEnd as EventListener, true);
+      }
+      touched.clear();
+    };
     const onTouchEnd = (e: TouchEvent) => {
       fingers = e.touches.length;
+      if (fingers === 0) letGoOfTouched();
+    };
+    // Desktop Safari sends it for a trackpad pinch too, where the bar follows instead.
+    const onGesture = () => {
+      if (coarse.matches) hide();
     };
     const vv = window.visualViewport;
-    const touch = { passive: true, capture: true } as const;
     vv?.addEventListener("resize", place);
     vv?.addEventListener("scroll", place);
     window.addEventListener("resize", place);
@@ -396,7 +425,7 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
     window.addEventListener("touchmove", onTouchMove, touch);
     window.addEventListener("touchend", onTouchEnd, touch);
     window.addEventListener("touchcancel", onTouchEnd, touch);
-    window.addEventListener("gesturestart", hide, true); // Safari's own pinch event
+    window.addEventListener("gesturestart", onGesture, true); // Safari's own pinch event
     return () => {
       if (frame !== null) realTime.cancelAnimationFrame(frame);
       if (restore !== null) realTime.clearTimeout(restore);
@@ -410,7 +439,8 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
       window.removeEventListener("touchmove", onTouchMove, true);
       window.removeEventListener("touchend", onTouchEnd, true);
       window.removeEventListener("touchcancel", onTouchEnd, true);
-      window.removeEventListener("gesturestart", hide, true);
+      window.removeEventListener("gesturestart", onGesture, true);
+      letGoOfTouched();
     };
   }, [slot]);
 
@@ -420,9 +450,9 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
   // enough for Annotate's state, which is read from Agentation on a 150ms tick.
   useEffect(() => {
     let timer: number | null = null;
-    const onKey = () => {
+    const onKey = (e: KeyboardEvent) => {
       const el = panelRef.current;
-      if (!el) return;
+      if (!el || !isBarShortcut(e)) return;
       el.setAttribute("data-instant", "");
       if (timer !== null) realTime.clearTimeout(timer);
       timer = realTime.setTimeout(() => el.removeAttribute("data-instant"), 400);
@@ -1093,8 +1123,14 @@ export function Panel({ engine, copy, toggleAnnotate, isAnnotating, agentation }
                 role="menuitemradio"
                 aria-checked={s === state.speed}
                 className={s === state.speed ? "on" : undefined}
-                onClick={() => {
+                onClick={(e) => {
                   engine.setSpeed(s);
+                  // Chosen from the keyboard (no pointer, detail 0): focus goes back to Speed,
+                  // as Escape does, since this row unmounts with the menu.
+                  if (e.detail === 0)
+                    panelRef.current
+                      ?.querySelector<HTMLElement>('.content [aria-expanded="true"]')
+                      ?.focus();
                   setMenuOpen(false);
                 }}
               >

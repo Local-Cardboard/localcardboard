@@ -398,6 +398,58 @@ section("bar", async () => {
       (await inPanel(".menu").count()) === 0,
     JSON.stringify({ menuFirst, menuSecond, menuBack, afterEscape }),
   );
+  // Choosing a speed from the keyboard hands focus back to Speed too.
+  await page.keyboard.press("Enter");
+  await wait(150);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await wait(100);
+  const afterPick = await focusedInBar();
+  await setSpeed(1);
+  check("a speed chosen by keyboard returns focus to Speed", afterPick === "Speed 0.5×", afterPick);
+  // With Inspect on, the menu's arrows are the menu's: the outline doesn't step out.
+  await page.keyboard.press("Shift+KeyI");
+  await page.mouse.move(600, 300);
+  await wait(200);
+  await page.evaluate(() =>
+    document
+      .querySelector("[data-motion-inspector]")
+      .shadowRoot.querySelector("button[aria-label^='Speed']")
+      .focus(),
+  );
+  await page.keyboard.press("Enter");
+  await wait(150);
+  for (const key of ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowUp"]) await page.keyboard.press(key);
+  const stepsInMenu = await engine(() => window.__motionInspector.stepped.levels);
+  await page.keyboard.press("Escape");
+  await wait(100);
+  await page.keyboard.press("Shift+KeyI");
+  check(
+    "with Inspect on, ↑ and ↓ in the speed menu don't step the outline",
+    stepsInMenu === 0,
+    `${stepsInMenu} steps`,
+  );
+  // Only a shortcut switches the bar's motion off: not Shift alone, not a letter typed on the page.
+  const instantAfter = async (key) => {
+    await page.keyboard.press(key);
+    return page.evaluate(() =>
+      document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(".panel")
+        .hasAttribute("data-instant"),
+    );
+  };
+  await wait(500);
+  const instantShift = await instantAfter("Shift");
+  await wait(500);
+  const instantLetter = await instantAfter("KeyX");
+  await wait(500);
+  check(
+    "Shift alone, or a key that is no shortcut, leaves the bar's morph and fade on",
+    !instantShift && !instantLetter,
+    JSON.stringify({ instantShift, instantLetter }),
+  );
   await page.evaluate(() =>
     document.querySelector("[data-motion-inspector]").shadowRoot.activeElement?.blur(),
   );
@@ -2859,6 +2911,29 @@ section("touch", async () => {
     twoDown.away && twoDown.opacity === "0" && twoHeld.away && !twoUp.away && twoUp.opacity === "1",
     JSON.stringify({ twoDown, twoHeld, twoUp }),
   );
+  // The fingers' element leaves the page mid-touch: its touchend never reaches the
+  // window, and the bar must come back all the same.
+  await mp.evaluate(() => {
+    const d = document.createElement("div");
+    d.id = "mi-gone-mid-touch";
+    d.style.cssText = "position:fixed;inset:0;z-index:2147483646";
+    document.body.append(d);
+  });
+  await fingers("touchStart", [
+    [120, 300],
+    [240, 420],
+  ]);
+  await mp.waitForTimeout(40);
+  const goneDown = await barStyle();
+  await mp.evaluate(() => document.getElementById("mi-gone-mid-touch").remove());
+  await fingers("touchEnd", []);
+  await mp.waitForTimeout(500);
+  const goneUp = await barStyle();
+  check(
+    "touch: the bar comes back when the touched element left the page before the fingers lifted",
+    goneDown.away && !goneUp.away && goneUp.opacity === "1",
+    JSON.stringify({ goneDown, goneUp }),
+  );
   await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
   await mp.waitForTimeout(600);
   const zoomedStill = await barStyle();
@@ -3374,6 +3449,18 @@ section("zoom", async () => {
           .hasAttribute("data-moving"),
       )),
     JSON.stringify({ barRest, barZoomed }),
+  );
+  // Safari sends gesturestart for a trackpad pinch too; with a mouse the bar keeps following.
+  await page.evaluate(() => window.dispatchEvent(new Event("gesturestart")));
+  await wait(100);
+  check(
+    "a trackpad pinch's gesturestart doesn't send the bar away",
+    !(await page.evaluate(() =>
+      document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelector(".panel")
+        .hasAttribute("data-moving"),
+    )),
   );
   await page.mouse.move(200, 150);
   await page.mouse.wheel(300, 200); // zoomed in, the wheel pans the visible area first
