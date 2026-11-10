@@ -60,19 +60,41 @@ const HIDE_CSS = `
   display: none !important;
 }`;
 
-/** Inject the hide rule into Agentation's shadow root (once it exists). */
+const STYLED_ATTR = "data-motion-inspector-styled";
+
+/**
+ * Inject the hide rule into Agentation's shadow root (once it exists). Until it is
+ * in, a rule in the page keeps the whole of Agentation invisible, and its mounting
+ * is watched for, so its own toolbar never shows: polling alone let its button
+ * flash beside our bar for up to half a second on every load (Ronny, Nov 10, 2026).
+ * Opacity, because Agentation's parts set their own visibility.
+ */
 function hideNativeToolbar(): () => void {
+  const guard = document.createElement("style");
+  guard.setAttribute("data-motion-inspector-guard", "");
+  guard.textContent = `agentation-toolbar:not([${STYLED_ATTR}]) { opacity: 0 !important; pointer-events: none !important; }`;
+  document.head.appendChild(guard);
   const apply = () => {
-    const root = toolbarRoot();
-    if (!root || root.querySelector("style[data-motion-inspector-hide]")) return;
-    const style = document.createElement("style");
-    style.setAttribute("data-motion-inspector-hide", "");
-    style.textContent = HIDE_CSS;
-    root.appendChild(style);
+    const host = document.querySelector("agentation-toolbar");
+    const root = host?.shadowRoot;
+    if (!host || !root) return;
+    if (!root.querySelector("style[data-motion-inspector-hide]")) {
+      const style = document.createElement("style");
+      style.setAttribute("data-motion-inspector-hide", "");
+      style.textContent = HIDE_CSS;
+      root.appendChild(style);
+    }
+    if (!host.hasAttribute(STYLED_ATTR)) host.setAttribute(STYLED_ATTR, "");
   };
   apply();
-  const id = realTime.setInterval(apply, 500); // Agentation may mount (or remount) later
-  return () => realTime.clearInterval(id);
+  const seen = new MutationObserver(apply); // Agentation mounts its host on the body
+  seen.observe(document.body, { childList: true });
+  const id = realTime.setInterval(apply, 500); // and may remount, or lose the rule, later
+  return () => {
+    seen.disconnect();
+    realTime.clearInterval(id);
+    guard.remove();
+  };
 }
 
 function agentationButton(label: string | RegExp): HTMLButtonElement | null {

@@ -718,10 +718,39 @@ try {
 
   // ================================================================ step 2: record and scrub
   await engine(() => localStorage.setItem("motion-inspector:panel-slot", "bottom-left"));
+  // Agentation's own toolbar must never show, not even while the page loads: watch
+  // every frame of the next load for it (its button flashed beside our bar on
+  // Ronny's phone, Nov 10, 2026).
+  await page.addInitScript(() => {
+    const until = performance.now() + 4000;
+    const look = () => {
+      const host = document.querySelector("agentation-toolbar");
+      const bar = host?.shadowRoot?.querySelector("[data-agentation-toolbar]");
+      if (
+        bar &&
+        getComputedStyle(bar).visibility !== "hidden" &&
+        getComputedStyle(host).opacity !== "0"
+      )
+        window.__agentationShowed = true;
+      window.__agentationSeen ||= !!bar;
+      if (performance.now() < until) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
   await page.reload();
   await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
   await wait(1500);
   await page.locator("[data-feedback]").scrollIntoViewIfNeeded();
+  check(
+    "Agentation's own toolbar never shows while the page loads",
+    await page.evaluate(() => window.__agentationSeen === true && !window.__agentationShowed),
+    JSON.stringify(
+      await page.evaluate(() => ({
+        seen: window.__agentationSeen,
+        showed: window.__agentationShowed,
+      })),
+    ),
+  );
 
   await page.keyboard.press("Shift+KeyR");
   await wait(100);
@@ -2660,6 +2689,63 @@ try {
       sameBar(touchBarBack, touchBarRest),
     JSON.stringify({ touchBarRest, touchBarZoomed, touchBarBack }),
   );
+
+  // Picking by tap must not take the keyboard: the search bar focuses its field on a
+  // press on its icon or its edge, and a tap that only inspects or annotates is not a
+  // press on the page (Ronny's iPhone, Nov 10, 2026: the keyboard came up).
+  await mp.goto(`${BASE}/preview`);
+  await mp.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
+  await mp.waitForTimeout(1500);
+  const iconPoint = await mp.evaluate(() => {
+    const input = document.querySelector("input");
+    input.scrollIntoView({ block: "center" });
+    const r = input.parentElement.querySelector("svg").getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  const focused = () => mp.evaluate(() => document.activeElement?.tagName ?? null);
+  await mp.touchscreen.tap(iconPoint.x, iconPoint.y);
+  await mp.waitForTimeout(300);
+  const plainTap = await focused();
+  await mp.evaluate(() => document.activeElement?.blur());
+  await mp.evaluate(() => window.__motionInspector.toggleInspect());
+  await mp.waitForTimeout(300);
+  await mp.touchscreen.tap(iconPoint.x, iconPoint.y);
+  await mp.waitForTimeout(400);
+  const inspectTap = {
+    focus: await focused(),
+    card: await mp.evaluate(
+      () =>
+        !!document
+          .querySelector("[data-motion-inspector]")
+          .shadowRoot.querySelector(".inspect-card"),
+    ),
+  };
+  await mp.evaluate(() => window.__motionInspector.toggleInspect());
+  await mp.evaluate(() => document.activeElement?.blur()); // the bar is away while a field has the keyboard
+  await mp.waitForTimeout(300);
+  await mp.keyboard.press("Shift+KeyA");
+  await mp.waitForTimeout(600);
+  await mp.touchscreen.tap(iconPoint.x, iconPoint.y);
+  const notePopup = await mp
+    .waitForSelector("[data-annotation-popup] textarea", { state: "visible", timeout: 2000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  const annotateTap = await mp.evaluate(() => {
+    const a = document.activeElement;
+    return a === document.querySelector("input") ? "the search field" : "elsewhere";
+  });
+  check(
+    "touch: a tap that inspects or annotates the search icon doesn't put the cursor in the search field",
+    plainTap === "INPUT" &&
+      inspectTap.focus !== "INPUT" &&
+      inspectTap.card &&
+      notePopup &&
+      annotateTap === "elsewhere",
+    JSON.stringify({ plainTap, inspectTap, notePopup, annotateTap }),
+  );
+  await mp.keyboard.press("Escape");
 
   await phone.close();
 

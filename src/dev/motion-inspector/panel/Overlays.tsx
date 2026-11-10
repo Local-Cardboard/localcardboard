@@ -107,20 +107,40 @@ export function Overlays({
     // element inspects it (its click is swallowed), a second tap on the same element
     // goes through to the page. While annotating, taps always go through (Agentation
     // needs them), and the element is still inspected.
+    //
+    // A tap that only picks (the first one while inspecting, any while annotating)
+    // is not a press on the page either: the mouse-down and mouse-up the browser
+    // makes from it are kept from the page, so nothing takes focus and no keyboard
+    // comes up. The search bar focuses its field on a press on its icon; on Ronny's
+    // iPhone that brought the keyboard up over what he was picking (Nov 10, 2026).
+    // Agentation annotates from the click, which still reaches it. A mouse is left
+    // alone: its presses reach the page as before (Agentation's drag-select needs them).
     let swallowClick = false;
+    let keepFocus = false;
     const onDown = (e: PointerEvent) => {
       swallowClick = false; // a scroll or long-press never clicks; don't let it eat the next tap
-      if (e.pointerType === "mouse" || !inspecting) return;
+      keepFocus = false;
+      if (e.pointerType === "mouse" || !(inspecting || annotating)) return;
       if (e.composedPath().some((t) => t instanceof Element && isToolUI(t))) return;
-      const el = engine.pick(e.clientX, e.clientY, pointerOf(e));
-      swallowClick = el !== currentRef.current && !annotating; // not the one outlined already
-      tapped = true;
-      point.current = null;
+      if (inspecting) {
+        const el = engine.pick(e.clientX, e.clientY, pointerOf(e));
+        swallowClick = el !== currentRef.current && !annotating; // not the one outlined already
+        tapped = true;
+        point.current = null;
+      }
+      keepFocus = annotating || swallowClick;
     };
     const onCancel = () => {
       swallowClick = false;
+      keepFocus = false;
+    };
+    const onPress = (e: MouseEvent) => {
+      if (!keepFocus) return;
+      e.preventDefault();
+      e.stopPropagation();
     };
     const onClick = (e: MouseEvent) => {
+      keepFocus = false;
       if (!swallowClick) return;
       swallowClick = false;
       e.preventDefault();
@@ -129,6 +149,8 @@ export function Overlays({
     window.addEventListener("pointermove", onMove, true);
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointercancel", onCancel, true);
+    window.addEventListener("mousedown", onPress, true);
+    window.addEventListener("mouseup", onPress, true);
     window.addEventListener("click", onClick, true);
     document.documentElement.addEventListener("pointerleave", onLeave);
 
@@ -193,6 +215,8 @@ export function Overlays({
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("pointercancel", onCancel, true);
+      window.removeEventListener("mousedown", onPress, true);
+      window.removeEventListener("mouseup", onPress, true);
       window.removeEventListener("click", onClick, true);
       document.documentElement.removeEventListener("pointerleave", onLeave);
     };
