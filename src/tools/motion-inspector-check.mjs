@@ -4813,8 +4813,26 @@ section("keep-take", async () => {
     `scoped ${plain2.replay.scoped}`,
   );
   await mi.exitReplay();
-  await page.click(".account-trigger"); // close the menu again
-  await wait(600);
+  // A take that records nothing is thrown away, and the scope waits for the next one.
+  const empty = await engine(() => {
+    const mi = window.__motionInspector;
+    mi.toggleScope(document.querySelector(".feedback-demo"));
+    mi.startRecording();
+    mi.stopRecording();
+    const s = mi.getState();
+    mi.toggleScope(document.querySelector(".feedback-demo")); // clear it again
+    return { mode: s.mode, scopeCount: s.scopeCount };
+  });
+  check(
+    "a take that records nothing keeps the scope for the next one",
+    empty.mode === "idle" && empty.scopeCount === 1,
+    JSON.stringify(empty),
+  );
+  // Leave the account menu closed, whichever way the takes toggled it.
+  if (await engine(() => document.querySelector(".account-trigger").ariaExpanded === "true")) {
+    await page.click(".account-trigger");
+    await wait(600);
+  }
 });
 
 try {

@@ -744,15 +744,16 @@ export class Engine {
     const capture = this.videoCapture;
     this.videoCapture = null;
     this.releaseScopeHolds();
-    // A scope is for one take: the next is the whole page unless it is scoped again.
-    this.scope = [];
-    if (this.state.scopeCount) this.setState({ scopeCount: 0 });
     take.perf = this.takePerformance(take);
     if (take.duration < 1) {
+      // Nothing was kept, so the scope waits for the next take.
       void capture?.stop().then((clip) => clip && URL.revokeObjectURL(clip.url));
       this.setState({ mode: "idle", video: null });
       return;
     }
+    // A scope is for one take: the next is the whole page unless it is scoped again.
+    this.scope = [];
+    if (this.state.scopeCount) this.setState({ scopeCount: 0 });
     this.freeze();
     const replay = new Replay(take);
     this.replay = replay;
@@ -823,6 +824,7 @@ export class Engine {
     }
     // A take on the timeline stays there until sharing is granted: a refused prompt
     // changes nothing (startRecording below leaves the timeline).
+    const replayAtPrompt = this.replay;
     this.videoStarting = true;
     let capture: VideoCapture;
     try {
@@ -839,9 +841,10 @@ export class Engine {
     } finally {
       this.videoStarting = false;
     }
-    // Something else started a take while the prompt was open.
-    if (this.recorder) {
+    // A take began or ended while the prompt was open: starting now would throw the new one away.
+    if (this.recorder || this.replay !== replayAtPrompt) {
       void capture.stop().then((clip) => clip && URL.revokeObjectURL(clip.url));
+      this.flashMessage("Video take cancelled: another take began first", "⇧V");
       return;
     }
     this.videoCapture = capture;
