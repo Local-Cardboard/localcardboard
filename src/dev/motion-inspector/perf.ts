@@ -155,7 +155,9 @@ export function droppedClusters(
   for (let i = 1; i < realFrames.length; i++) {
     const g = live[i]! - live[i - 1]!;
     // A freeze ends a cluster as a long pause does: the jank on either side is not one incident.
-    const afterFreeze = live !== realFrames && realFrames[i]! - realFrames[i - 1]! - g > 0.5;
+    const a = realFrames[i - 1]!;
+    const b = realFrames[i]!;
+    const afterFreeze = frozen.some((f) => f.from < b && f.to > a);
     if (afterFreeze && cur) {
       if (cur.frames >= MIN_CLUSTER_DROPS) push(cur);
       cur = null;

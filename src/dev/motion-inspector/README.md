@@ -119,7 +119,7 @@ A held value is not listed as running: the copy and the inspect card follow the 
   Motion runs a feature test (`canGroupTransform`) on a `<div>` it never adds, and every page-load take listed it as `div: opacity current → 0`.
   `noteAnimation` (`recorder.ts`) looks at `isConnected` once, when it first sees the animation; an element removed later in the take still counts.
   One the early script saw (⇧L) was in the page when it saw it, and is taken whatever has happened to it since.
-  An element animated before it is added (`el.animate()`, then `append`) is noted from the first frame it is in the page, up to a frame late.
+  An element animated before it is added (`el.animate()`, then `append`) is noted from the first frame it is in the page, up to a frame late; one added and removed again within a frame is not listed.
 - **A freeze is not a dropped-frame cluster.**
   The recorder keeps no frames while the page is frozen, so the frame before and the frame after are a freeze apart.
   `frame()` notes each stretch of real time the page was frozen (`Take.frozenSpans`, kept by `FrozenSpans` in `perf.ts`: from the first frame that saw it frozen to the first after it, or to the stop).

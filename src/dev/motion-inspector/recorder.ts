@@ -369,7 +369,8 @@ export class Recorder {
     anim: Animation,
     bornAt = this.t(),
     seed?: { t: number; ct: number },
-    wasInPage = !!seed,
+    /** The early script saw it start in the page, so its element is taken whatever has happened to it since. */
+    seenInPage = false,
   ): void {
     if (this.stopped || isGhost(anim) || this.records.has(anim)) return;
     const target = animationTarget(anim);
@@ -378,7 +379,7 @@ export class Recorder {
     // Never in the page when first seen: Motion's feature test animates a <div> it never
     // adds. Looked at once, here, so an element removed later in the take still counts.
     // One the early script saw was in the page when it saw it.
-    if (!wasInPage && !target.isConnected) return;
+    if (!seenInPage && !target.isConnected) return;
     if (!inScope(this.host.scope, target)) return;
     let keyframes: Keyframe[];
     try {
