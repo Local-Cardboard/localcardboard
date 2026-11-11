@@ -239,6 +239,7 @@ export async function captureFrame(
     const info = describeAnimation(anim, {
       startedAt: seen?.startedAt ?? null,
       withKeyframesSource: true,
+      rule: seen?.rule ?? null,
     });
     if (!info) continue;
     // A live animation knows exactly how far in it is; derive its start from that

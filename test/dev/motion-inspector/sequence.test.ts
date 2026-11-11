@@ -62,6 +62,7 @@ function rec(
     endedAt: null,
     heldUntil: null,
     segments: [{ t: at, ct: 0, rate: 1 }],
+    rule: null,
     ...over,
   };
 }

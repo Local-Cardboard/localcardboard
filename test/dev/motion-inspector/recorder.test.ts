@@ -30,6 +30,7 @@ function rec(over: Partial<AnimRecord>): AnimRecord {
     endedAt: null,
     heldUntil: null,
     segments: [{ t: 100, ct: 0, rate: 1 }],
+    rule: null,
     ...over,
   };
 }

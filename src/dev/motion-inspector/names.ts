@@ -18,10 +18,35 @@ export interface LabelParts {
 /** Longest name printed in a label; dom.ts drops longer text where it can't cut it. */
 export const TEXT_LIMIT = 40;
 
+/** Turbopack's CSS-module class: its file's name, a hash, its local name. */
+const CSS_MODULE_CLASS = /^([\w-]+)-module__[\w-]+?__(?!_)(.+)$/;
+
 /** A CSS-module class (`search-bar-module__BvPSCq__line`, Turbopack's form) → its local name (`line`). */
 export function localClass(cls: string): string {
   // The hash may end in "_"; the local names here never start with one.
-  return /^[\w-]+-module__[\w-]+?__(?!_)(.+)$/.exec(cls)?.[1] ?? cls;
+  return CSS_MODULE_CLASS.exec(cls)?.[2] ?? cls;
+}
+
+/** The file a CSS-module class comes from (`search-bar-module__BvPSCq__line` → `search-bar.module.css`); null for a global class. */
+export function moduleFile(cls: string): string | null {
+  const name = CSS_MODULE_CLASS.exec(cls)?.[1];
+  return name ? `${name}.module.css` : null;
+}
+
+const CLASS_IN_SELECTOR = /\.(-?[_a-zA-Z][\w-]*)/g;
+
+/** A selector with each CSS-module class by its local name: `.bar:hover > .line`. */
+export function localSelector(selector: string): string {
+  return selector.replace(CLASS_IN_SELECTOR, (_, cls: string) => `.${localClass(cls)}`);
+}
+
+/** The CSS module a selector's classes come from; null for a global selector. */
+export function selectorFile(selector: string): string | null {
+  for (const [, cls] of selector.matchAll(CLASS_IN_SELECTOR)) {
+    const file = moduleFile(cls!);
+    if (file) return file;
+  }
+  return null;
 }
 
 /** Local class names worth printing: no one- or two-letter utilities, no generated hashes. */

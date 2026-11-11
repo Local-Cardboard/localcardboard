@@ -79,10 +79,16 @@ export function valueText(value: string, digits: number): string {
     [deg, sx, sy] = a < 0 && d < 0 ? [180, -a, -d] : [0, a, d];
   } else {
     sx = Math.hypot(a, b);
-    sy = (a * d - b * c) / sx;
-    // A skew leaves the two axes at other than a right angle.
-    if (Math.abs(a * c + b * d) > 1e-4 * sx * Math.hypot(c, d)) return roundValue(value, digits);
-    deg = (Math.atan2(b, a) * 180) / Math.PI;
+    if (sx < NOISE) {
+      // X scaled to nothing (`rotate(30deg) scaleX(0)`): the turn reads from the Y axis.
+      [sx, sy] = [0, Math.hypot(c, d)];
+      deg = (Math.atan2(-c, d) * 180) / Math.PI;
+    } else {
+      sy = (a * d - b * c) / sx;
+      // A skew leaves the two axes at other than a right angle.
+      if (Math.abs(a * c + b * d) > 1e-4 * sx * Math.hypot(c, d)) return roundValue(value, digits);
+      deg = (Math.atan2(b, a) * 180) / Math.PI;
+    }
   }
   const [tx, ty, turn, scaleX, scaleY] = [x, y, deg, sx, sy].map(round) as number[];
   const parts: string[] = [];
@@ -219,7 +225,7 @@ function animLines(
       lines.push(`${indent}- ${p.property} (JS): ${valueText(p.current, digits)}${rel}`);
     return lines;
   }
-  lines.push(`${indent}- ${a.name} (${timingText(a)})${rel}`);
+  lines.push(`${indent}- ${a.name} (${timingText(a)})${rel}${ruleNote(a, " — ")}`);
   for (const p of a.properties) {
     const range = valueRange(p, digits);
     lines.push(
@@ -237,6 +243,13 @@ function animLines(
     lines.push(`${indent}  - keyframes: ${keyframesText(a, digits)}`);
   }
   return lines;
+}
+
+/** `set by .line in search-bar.module.css` after `lead`; "" when no rule was found. */
+function ruleNote(a: AnimInfo, lead: string): string {
+  if (!a.rule) return "";
+  const where = a.rule.file ? ` in ${a.rule.file}` : "";
+  return `${lead}set by ${a.rule.selector}${where}`;
 }
 
 // ---- sections ----
@@ -357,14 +370,20 @@ function elementSection(
     lines.push(`Selector: ${el.selector} · Position: ${rectText(el)}`, "");
   }
   const byKind = (kind: AnimInfo["kind"]) => shown.filter((a) => a.kind === kind);
-  const summary = (list: AnimInfo[]) =>
-    list
-      .map((a) =>
-        `${a.name} ${a.duration !== null ? ms(a.duration) : ""} ${a.easing}${a.iterations === "infinite" ? " infinite" : ""}`
-          .replace(/\s+/g, " ")
-          .trim(),
-      )
-      .join(", ");
+  const summary = (list: AnimInfo[]) => {
+    const text = (a: AnimInfo) =>
+      `${a.name} ${a.duration !== null ? ms(a.duration) : ""} ${a.easing}${a.iterations === "infinite" ? " infinite" : ""}`
+        .replace(/\s+/g, " ")
+        .trim();
+    // One rule for them all is said once, at the end; otherwise each says its own.
+    const rules = new Set(list.map((a) => ruleNote(a, "")));
+    if (rules.size === 1) {
+      const motions = list.map(text).join(", ");
+      return `${motions}${ruleNote(list[0]!, " — ")}`;
+    }
+    const eachWithItsRule = list.map((a) => (a.rule ? `${text(a)} (${ruleNote(a, "")})` : text(a)));
+    return eachWithItsRule.join(", ");
+  };
   const kinds: [AnimInfo["kind"], string][] = [
     ["css-transition", "Transitions"],
     ["css-animation", "Animations"],

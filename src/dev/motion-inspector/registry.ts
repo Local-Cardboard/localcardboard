@@ -4,6 +4,8 @@
 
 import { animationTarget, camelToKebab, isToolUI } from "./dom";
 import { realTime } from "./realtime";
+import { styleRuleOf } from "./rule";
+import type { StyleRule } from "./types";
 
 export interface SeenAnimation {
   anim: Animation;
@@ -12,6 +14,8 @@ export interface SeenAnimation {
   endedAt: number | null; // virtual ms
   endedReal: number | null;
   canceled: boolean;
+  /** The stylesheet rule that set it, read when it was first seen. */
+  rule: StyleRule | null;
 }
 
 interface JsProp {
@@ -52,6 +56,7 @@ export class Registry {
       endedAt: null,
       endedReal: null,
       canceled: false,
+      rule: styleRuleOf(anim),
     };
     this.seen.set(anim, entry);
     anim.finished.then(

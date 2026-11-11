@@ -3,6 +3,9 @@ import {
   distinctLabeller,
   labelOf,
   localClass,
+  localSelector,
+  moduleFile,
+  selectorFile,
   selectorHook,
   type LabelParts,
 } from "@/dev/motion-inspector/names";
@@ -163,5 +166,44 @@ describe("selectorHook", () => {
         null,
       ),
     ).toBeNull();
+  });
+});
+
+// ---- the stylesheet rule's file and selector (#260) ----
+describe("moduleFile", () => {
+  it("names the CSS module a class comes from", () => {
+    expect(moduleFile("search-bar-module__BvPSCq__line")).toBe("search-bar.module.css");
+    expect(moduleFile("HoverCards-module__x9_aQq__nudge")).toBe("HoverCards.module.css");
+    expect(moduleFile("preview-module___MLLqG__page")).toBe("preview.module.css");
+  });
+
+  it("is null for a global class", () => {
+    expect(moduleFile("card")).toBeNull();
+    expect(moduleFile("hover-card__title")).toBeNull();
+  });
+});
+
+describe("localSelector", () => {
+  it("prints each CSS-module class in a selector by its local name", () => {
+    expect(localSelector(".search-bar-module__BvPSCq__line")).toBe(".line");
+    expect(
+      localSelector(
+        ".search-bar-module__BvPSCq__bar:hover > .search-bar-module__BvPSCq__line[data-on]",
+      ),
+    ).toBe(".bar:hover > .line[data-on]");
+  });
+
+  it("leaves a global selector as it is", () => {
+    expect(localSelector('.menu[data-state="open"]')).toBe('.menu[data-state="open"]');
+    expect(localSelector(".card:hover")).toBe(".card:hover");
+  });
+});
+
+describe("selectorFile", () => {
+  it("is the file of the selector's CSS-module classes, or null for a global selector", () => {
+    expect(
+      selectorFile(".search-bar-module__BvPSCq__bar:hover > .search-bar-module__BvPSCq__line"),
+    ).toBe("search-bar.module.css");
+    expect(selectorFile(".card:hover")).toBeNull();
   });
 });

@@ -1546,6 +1546,86 @@ section("values", async () => {
   await wait(300);
 });
 
+// ================================================================ the stylesheet rule behind each motion
+section("rule", async () => {
+  // Each transition or animation in the copy names the rule that sets it (#260).
+  const elementLine = (copy, kind) =>
+    copy.match(new RegExp(`^${kind}: [^\\n]*`, "m"))?.[0] ?? `no ${kind} line in the copy`;
+  const cardCopy = (await hoverTake()).copy;
+  check(
+    "the hover lift's copy names the global rule that sets its transition, by its selector alone",
+    /^Transitions: [^\n]*transform 150ms ease-out — set by \.card$/m.test(cardCopy),
+    elementLine(cardCopy, "Transitions"),
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  // The module's hover rule shortens the base rule's 300ms transition, so it is the
+  // one named on the way in; on the way out the base rule (a var() shorthand) is.
+  await page.mouse.move(5, 5);
+  const nudge = page.locator("text=Hover to nudge");
+  await nudge.scrollIntoViewIfNeeded();
+  await engine(() => window.__motionInspector.startRecording());
+  await nudge.hover();
+  await wait(400);
+  await page.mouse.move(5, 5);
+  await wait(500);
+  await engine(() => window.__motionInspector.stopRecording());
+  const nudgeCopyAt = async (marker) => {
+    const t = (await state()).replay.markers[marker];
+    await engine((t) => window.__motionInspector.seek(t), t + 40);
+    return engine(() => window.__motionInspector.buildExport([], "moderate"));
+  };
+  const inCopy = await nudgeCopyAt(0);
+  check(
+    "a motion set by a CSS-module rule names the rule by its local name and the module's file",
+    /^Transitions: transform 120ms ease-out — set by \.nudge:hover in hover-cards\.module\.css$/m.test(
+      inCopy,
+    ),
+    elementLine(inCopy, "Transitions"),
+  );
+  const outCopy = await nudgeCopyAt(1);
+  check(
+    "…and the way back names the base rule, whose shorthand holds a var()",
+    /^Transitions: transform 300ms ease-out — set by \.nudge in hover-cards\.module\.css$/m.test(
+      outCopy,
+    ),
+    elementLine(outCopy, "Transitions"),
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  // A live frame, slowed and frozen with no take (Inspect keeps the frozen page's hover).
+  await page.mouse.move(5, 5);
+  await engine(() => window.__motionInspector.toggleInspect());
+  await setSpeed(0.1);
+  await liftCard.hover();
+  await wait(400);
+  await page.keyboard.press("Alt+KeyP");
+  const liveCopy = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  await page.keyboard.press("Alt+KeyP");
+  await setSpeed(1);
+  await engine(() => window.__motionInspector.toggleInspect());
+  check(
+    "a live copy names the rule too",
+    /^Transitions: [^\n]*transform 150ms ease-out — set by \.card$/m.test(liveCopy),
+    elementLine(liveCopy, "Transitions"),
+  );
+  await page.mouse.move(5, 5);
+  // The page's intro: `.section` sets the keyframes; `.section:nth-child(2)` only delays one.
+  await Promise.all([page.waitForEvent("load"), page.keyboard.press("Shift+KeyL")]);
+  await wait(1500);
+  await page.keyboard.press("Shift+KeyR");
+  await wait(150);
+  await engine(() => window.__motionInspector.seek(150));
+  const introCopy = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const introLines = introCopy.match(/^Animations: section-in [^\n]*/gm) ?? [];
+  check(
+    "a keyframes animation names the rule that sets `animation`, not one that only delays it",
+    introLines.length > 1 && introLines.every((l) => l.endsWith(" — set by .section")),
+    introLines.join(" | ") || elementLine(introCopy, "Animations"),
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await page.reload();
+  await wait(600);
+});
+
 // ================================================================ a finished hover holds in a take
 section("hover-holds", async () => {
   // Replay can't put the pointer back over an element, so the card dropped back to
@@ -2409,6 +2489,40 @@ section("one-trigger", async () => {
     "…and with Enter on the button, one trigger, not the hover",
     keyInputs.length === 1 && !keyInputs[0].includes("hover"),
     keyInputs.join(" | ") || "no Triggers section",
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await setSpeed(1);
+  await page.waitForSelector(".feedback-cancel");
+  await wait(500);
+  await page.click(".feedback-cancel");
+  await page.waitForSelector(".feedback-trigger");
+  await wait(500);
+
+  // Enter again, after the pointer came in at the button's edge and moved to its
+  // middle: the log holds a position only where the pointer crossed into an
+  // element, so the page-made hover is away from the last one logged (Greptile, #267).
+  const trigger = await page.locator(".feedback-trigger").boundingBox();
+  await page.mouse.move(trigger.x - 20.3, trigger.y + 5.2);
+  await page.mouse.move(trigger.x + 0.4, trigger.y + 5.2);
+  await page.mouse.move(trigger.x + trigger.width / 2 + 0.3, trigger.y + trigger.height / 2 + 0.6, {
+    steps: 3,
+  });
+  await page.focus(".feedback-trigger");
+  await setSpeed(0.1);
+  await engine(() => window.__motionInspector.startRecording());
+  await wait(100);
+  await page.keyboard.press("Enter");
+  await wait(1500);
+  await engine(() => window.__motionInspector.stopRecording());
+  await engine(() => window.__motionInspector.seek(100));
+  const afterMove = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const movedInputs = (afterMove.split("## Triggers")[1]?.split("\n\n")[1] ?? "")
+    .split("\n")
+    .filter((l) => l.startsWith("- "));
+  check(
+    "…and with Enter after the pointer moved inside the button, one trigger, not the hover",
+    movedInputs.length === 1 && !movedInputs[0].includes("hover"),
+    movedInputs.join(" | ") || "no Triggers section",
   );
   await engine(() => window.__motionInspector.exitReplay());
   await setSpeed(1);

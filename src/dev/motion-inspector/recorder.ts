@@ -16,7 +16,7 @@ import { animationTarget, isToolUI } from "./dom";
 import { isGhost } from "./ghosts";
 import { realToRecording, type PerfSummary } from "./perf";
 import type { TriggerLogData } from "./triggers";
-import type { AnimKind } from "./types";
+import type { AnimKind, StyleRule } from "./types";
 
 export type Op =
   | {
@@ -80,6 +80,8 @@ export interface AnimRecord {
    */
   heldUntil: number | null;
   segments: Segment[];
+  /** The stylesheet rule that set it, read when it was noted: replay can't put the hover back. */
+  rule: StyleRule | null;
 }
 
 export interface InteractionSample {
@@ -128,6 +130,8 @@ export interface RecorderHost {
   triggerSlice(from: number, to: number): TriggerLogData;
   /** Real time (performance timeline), for frame timing. */
   realNow(): number;
+  /** The stylesheet rule that set an animation, read when it started (rule.ts). */
+  styleRule(anim: Animation): StyleRule | null;
 }
 
 /** What the early script (early.ts) collected before the engine booted. */
@@ -377,6 +381,7 @@ export class Recorder {
       endedAt: null,
       heldUntil: null,
       segments: [],
+      rule: this.host.styleRule(anim),
     };
     this.records.set(anim, rec);
     this.take.anims.push(rec);
