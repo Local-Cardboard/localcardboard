@@ -565,6 +565,8 @@ export class Engine {
       () => queueMicrotask(() => this.stopRecording()),
       opts,
     );
+    // The take's Sequence needs every input in it, however long it runs.
+    this.triggerLog.keepFrom = this.clock.now();
     this.setState({ mode: "recording" });
     // Scoped take: everything else holds still while recording.
     for (const a of pageAnimations()) this.holdOutOfScope(a);
@@ -734,6 +736,7 @@ export class Engine {
     if (!recorder) return;
     this.recorder = null;
     const take = recorder.stop();
+    this.triggerLog.keepFrom = null;
     const capture = this.videoCapture;
     this.videoCapture = null;
     this.releaseScopeHolds();

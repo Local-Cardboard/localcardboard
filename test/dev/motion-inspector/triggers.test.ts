@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   findTriggers,
+  pruneCutoff,
   type ChangeEntry,
   type InputEntry,
   type StartedAnimation,
@@ -162,5 +163,18 @@ describe("findTriggers", () => {
     const triggers = findTriggers(started, { inputs, changes }, 0);
 
     expect(triggers.map((t) => t.input)).toEqual(['click on "Feedback"']);
+  });
+});
+
+// Greptile on #267: a take can run two minutes, and its Sequence needs every input in it.
+describe("pruneCutoff", () => {
+  it("keeps 30 seconds of the log when nothing is recording", () => {
+    expect(pruneCutoff(100_000, null)).toBe(70_000);
+  });
+
+  it("keeps everything a take that is recording will need, look-back included", () => {
+    expect(pruneCutoff(100_000, 10_000)).toBe(8_500);
+    // A take younger than the log's own reach changes nothing.
+    expect(pruneCutoff(100_000, 95_000)).toBe(70_000);
   });
 });

@@ -648,7 +648,7 @@ export function inspectLines(el: ElementSnap): string[] {
     const timing = [a.duration !== null ? ms(a.duration) : null, a.easing]
       .filter(Boolean)
       .join(" ");
-    lines.push(`  ${a.name} @ ${progressLabel(a)} · ${timing}`);
+    lines.push(`  ${animName(a)} @ ${progressLabel(a)} · ${timing}`);
   }
   if (!lines.length) {
     lines.push("Not animating at this frame");

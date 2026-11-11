@@ -1594,13 +1594,18 @@ section("measured", async () => {
     );
     const [start, end] = (m ?? []).slice(1, 3).map(Number);
     const [first, last] = [wrote.times[0], wrote.times.at(-1)].map((t) => t - takeStart);
+    // A frame is as long as this machine made it: with both densities running, the
+    // first or last frame of the box's run can be a long one (the check failed once
+    // in five full runs against the nominal 16.7ms, Nov 10, 2026).
+    const firstFrame = Math.max(frame, wrote.times[1] - wrote.times[0]);
+    const lastFrame = Math.max(frame, wrote.times.at(-1) - wrote.times.at(-2));
     check(
       `${speed}×: a take of the rAF box lists its motion in the Sequence, measured, starting and ending within a frame of when it moved`,
       !!m &&
-        Math.abs(start - first) <= frame &&
-        Math.abs(end - last) <= frame &&
+        Math.abs(start - first) <= firstFrame &&
+        Math.abs(end - last) <= lastFrame &&
         m[3] === wrote.last,
-      `a frame is ${frame.toFixed(1)}ms; the page wrote ${first.toFixed(0)}–${last.toFixed(0)}ms, ending at ${wrote.last}: ${sequence}`,
+      `its first frame took ${firstFrame.toFixed(1)}ms and its last ${lastFrame.toFixed(1)}ms; the page wrote ${first.toFixed(0)}–${last.toFixed(0)}ms, ending at ${wrote.last}: ${sequence}`,
     );
   }
   // Motion's layout morph is script-driven too: the Feedback click lists it.
@@ -2457,11 +2462,10 @@ section("step-3", async () => {
     `${Math.round(inPoint)}–${Math.round(outPoint)}ms: ${sequenceOf(trimmedCopy)}`,
   );
   await engine(() => window.__motionInspector.setTrim(0, Infinity));
+  const briefCopy = await engine(() => window.__motionInspector.buildExport([], "brief"));
   check(
     "brief withholds the Sequence",
-    (await engine(() => window.__motionInspector.buildExport([], "brief"))).includes(
-      "sequence, source files",
-    ),
+    briefCopy.includes("sequence, source files") && !briefCopy.includes("## Sequence"),
   );
 
   // Bigger track, Shift for fine scrubbing.

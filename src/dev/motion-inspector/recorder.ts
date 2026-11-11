@@ -12,9 +12,10 @@
 // recorded at 0.25× is measured in animation time, like the export.
 
 import { pageFactor, transformFactor, trueValue } from "./density";
-import { animationTarget, isToolUI } from "./dom";
+import { animationTarget, isToolUI, labelParts } from "./dom";
 import { isGhost } from "./ghosts";
 import { realToRecording, type PerfSummary } from "./perf";
+import type { LabelParts } from "./names";
 import type { TriggerLogData } from "./triggers";
 import type { AnimKind, StyleRule } from "./types";
 
@@ -37,6 +38,8 @@ export type Op =
       old: string | null;
       next: string | null;
       styleProps?: string[];
+      /** For a style change in a scoped take: was the element inside the scope when it happened? */
+      inScope?: boolean;
     }
   | { t: number; type: "text"; node: CharacterData; old: string; next: string }
   | {
@@ -64,6 +67,8 @@ export interface AnimRecord {
   pseudo: string | null;
   kind: AnimKind;
   name: string;
+  /** What names its element, read when it started: its text may change later in the take. */
+  parts?: LabelParts;
   keyframes: Keyframe[];
   timing: EffectTiming;
   /** First seen (recording time); -Infinity if it was already running when the take started. */
@@ -374,6 +379,7 @@ export class Recorder {
       pseudo: effect.pseudoElement ?? null,
       kind,
       name: nameOf(anim, kind, keyframes),
+      parts: labelParts(target),
       keyframes,
       timing: effect.getTiming(),
       bornAt,
@@ -506,8 +512,12 @@ export class Recorder {
         op.next = op.ns ? op.el.getAttributeNS(op.ns, op.name) : op.el.getAttribute(op.name);
     }
     for (const op of pendingText.values()) op.next = op.node.data;
-    for (const op of batchAttr)
-      if (op.name === "style") op.styleProps = changedStyleProps(op.old, op.next);
+    for (const op of batchAttr) {
+      if (op.name !== "style") continue;
+      op.styleProps = changedStyleProps(op.old, op.next);
+      // Noted now: by the time of a copy the replay may have taken the element off the page.
+      op.inScope = inScope(this.host.scope, op.el);
+    }
     if (ops.length > MAX_OPS) this.hitLimit();
   }
 
@@ -765,7 +775,7 @@ export function scriptMotions(take: Take): ScriptMotion[] {
   >();
   for (const op of take.ops) {
     if (op.type !== "attr" || op.name !== "style" || !op.styleProps) continue;
-    if (!inScope(take.scope, op.el)) continue;
+    if (!(op.inScope ?? inScope(take.scope, op.el))) continue;
     let el = byEl.get(op.el);
     if (!el) byEl.set(op.el, (el = { before: op.old, moments: [] }));
     const last = el.moments[el.moments.length - 1];

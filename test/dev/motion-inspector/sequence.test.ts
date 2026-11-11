@@ -273,6 +273,18 @@ describe("buildSequence", () => {
     ).toEqual([["click Save", [["Badge", true]]]]);
   });
 
+  // As built, and Ronny's to decide (Nov 10, 2026): the range keeps what is moving inside it.
+  it("a motion that started before the trim range and is still moving inside it is listed", () => {
+    const inputs: InputEntry[] = [{ t: 300, kind: "click", target: undo, pointer: { x: 1, y: 1 } }];
+    const anims = [rec(notice, 300, { timing: { duration: 300 } })]; // 300–600ms
+
+    const groups = buildSequence(take(anims, inputs), { parts, range: { from: 400, to: 1200 } });
+
+    expect(
+      groups.map((g) => [inputOf(g), g.motions.map((m) => [m.element.text, m.start, m.end])]),
+    ).toEqual([["click Undo", [["Notice", 300, 600]]]]);
+  });
+
   it("a motion on an element the change added to the page is marked mounted", () => {
     const form = el("Form");
     const field = el("Field", form);
@@ -582,5 +594,67 @@ describe("buildSequence: script-driven motion", () => {
       ["transform", "scale(0.34, 0.31)", "none"],
     ]);
     expect([motion!.start, motion!.end, motion!.duration]).toEqual([320, 384, 64]);
+  });
+});
+
+// Greptile's findings on the Sequence (#267).
+describe("buildSequence: Greptile's cases", () => {
+  const then = (e: Element, text: string): LabelParts => ({ ...parts(e), text });
+
+  it("names an input and a motion as they were when they happened, not at the playhead", () => {
+    // A button that reads "Show" when clicked and "Hide" by the time of the copy.
+    const toggle = el("Hide");
+    const click: InputEntry = {
+      t: 100,
+      kind: "click",
+      target: toggle,
+      pointer: { x: 1, y: 1 },
+      parts: then(toggle, "Show"),
+    };
+    const anims = [rec(toggle, 100, { parts: then(toggle, "Show") })];
+
+    const [group] = buildSequence(take(anims, [click]), { parts });
+
+    expect(group!.input!.element.text).toBe("Show");
+    expect(group!.motions[0]!.element.text).toBe("Show");
+  });
+
+  it("script-driven siblings that end together but last differently are not one stagger", () => {
+    const [a, b] = [el("A", list), el("B", list)];
+    const long: [number, string][] = [100, 200, 300, 400, 500].map((t, i) => [
+      t,
+      `opacity: ${[0.1, 0.5, 0.7, 0.9, 1][i]};`,
+    ]);
+    const short: [number, string][] = [
+      [400, "opacity: 0.1;"],
+      [450, "opacity: 0.5;"],
+      [500, "opacity: 1;"],
+    ];
+    const ops = [...styleFrames(a, long), ...styleFrames(b, short)].sort((x, y) => x.t - y.t);
+
+    const motions = buildSequence(scriptTake(ops), { parts }).flatMap((g) => g.motions);
+
+    expect(motions.map((m) => [m.element.text, m.duration, m.stagger])).toEqual([
+      ["A", 400, undefined],
+      ["B", 100, undefined],
+    ]);
+  });
+
+  it("a scoped take keeps a script-driven element that is off the page at the playhead", () => {
+    // Recorded inside the scope; at 0ms, where the playhead rests, it isn't mounted yet.
+    const scope = el("Panel");
+    const child = el("Late child");
+    const frames: [number, string][] = [
+      [300, "opacity: 0.2;"],
+      [320, "opacity: 0.6;"],
+      [340, "opacity: 1;"],
+    ];
+    const inside = styleFrames(child, frames).map((op) => ({ ...op, inScope: true }));
+    const outside = styleFrames(el("Elsewhere"), frames).map((op) => ({ ...op, inScope: false }));
+    const scoped = { ...scriptTake([...inside, ...outside]), scope: [scope] };
+
+    const motions = buildSequence(scoped, { parts }).flatMap((g) => g.motions);
+
+    expect(motions.map((m) => m.element.text)).toEqual(["Late child"]);
   });
 });

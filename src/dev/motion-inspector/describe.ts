@@ -3,6 +3,7 @@
 import { transformFactor, trueValue } from "./density";
 import { animationTarget, camelToKebab } from "./dom";
 import { parseEasing } from "./easing";
+import { localClass } from "./names";
 import type {
   AnimInfo,
   AnimKind,
@@ -268,7 +269,9 @@ export function animationConfig(el: Element): string | null {
   return names
     .map((name, i) => {
       const count = counts[i % counts.length];
-      return `${name} ${formatTime(durations[i % durations.length]!)} ${easings[i % easings.length]}${count === "1" ? "" : ` ${count === "infinite" ? "infinite" : `×${count}`}`}`;
+      // A CSS module's @keyframes by its local name, as everywhere in the copy.
+      const keyframes = localClass(name);
+      return `${keyframes} ${formatTime(durations[i % durations.length]!)} ${easings[i % easings.length]}${count === "1" ? "" : ` ${count === "infinite" ? "infinite" : `×${count}`}`}`;
     })
     .join(", ");
 }

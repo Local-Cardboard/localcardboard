@@ -3,9 +3,19 @@
 // evidence ("+4ms, handler"), not causation.
 //
 // The log always runs (rolling, in virtual time), so live frames get triggers
-// too; a take copies its window of the log in recording time.
+// too. A take copies its window of the log in take time, and its copy prints
+// the Sequence (sequence.ts) from it through the same linking rule, `startLinker`;
+// the Triggers section is for a frame with no take.
 
-import { elementName, interactionName, isToolUI, stableAttribute, tagWithClass } from "./dom";
+import {
+  elementName,
+  interactionName,
+  isToolUI,
+  labelParts,
+  stableAttribute,
+  tagWithClass,
+} from "./dom";
+import type { LabelParts } from "./names";
 
 export type InputKind = "click" | "pointerdown" | "keydown" | "focus" | "hover" | "unhover";
 
@@ -27,6 +37,13 @@ export interface InputEntry {
    * (and in made-up logs): then the entries' own positions are compared.
    */
   moved?: boolean;
+  /**
+   * What names its element, read as it is logged: a button may read "Show"
+   * when clicked and "Hide" later in the take. Not read for a hover or
+   * pointer-left (too many, and a big container's text is slow to read): the
+   * Sequence names those from the page at the playhead.
+   */
+  parts?: LabelParts;
 }
 
 export interface ChangeEntry {
@@ -66,7 +83,7 @@ export interface TriggerLink {
 export interface TriggerSummary {
   /** e.g. `click on "Account"`, or null when nothing the user did came shortly before. */
   input: string | null;
-  /** Frame-relative ms (recording time, or ms from the frame origin). */
+  /** ms from the frame's origin. */
   at: number;
   links: TriggerLink[];
 }
@@ -94,11 +111,18 @@ const STILL_PX = 1;
 const SAME_SPOT_PX = 0.01;
 const TRACKED_ATTR = /^(class|open|hidden|checked|disabled|aria-.+|data-.+)$/;
 
-/** Short name for an element: aria-label, else its stable hook, else its text, else tag.class. */
+/**
+ * Short name for an element: aria-label, else its stable hook, else tag.class
+ * with its text in quotes (a badge is `span.badge "5"`, never `5`).
+ */
 export function shortName(el: Element): string {
   const aria = el.getAttribute("aria-label");
   if (aria) return aria.trim();
-  return stableAttribute(el) ?? (elementName(el) || tagWithClass(el));
+  const hook = stableAttribute(el);
+  if (hook) return hook;
+  const text = elementName(el);
+  const tagClass = tagWithClass(el);
+  return text ? `${tagClass} "${text}"` : tagClass;
 }
 
 /**
@@ -159,6 +183,7 @@ export class TriggerLog {
         pointer,
         scrolled: kind === "hover" ? scrolled : undefined,
         moved,
+        parts: kind === "hover" ? undefined : labelParts(target),
       });
     };
     window.addEventListener("pointerdown", add("pointerdown"), true);
@@ -233,8 +258,11 @@ export class TriggerLog {
     this.prune();
   }
 
+  /** Virtual time a take that is recording started at; null when none is. Its inputs are kept until it stops. */
+  keepFrom: number | null = null;
+
   private prune(): void {
-    const cutoff = this.now() - KEEP_MS;
+    const cutoff = pruneCutoff(this.now(), this.keepFrom);
     const { inputs, changes } = this.data;
     while (inputs.length && inputs[0]!.t < cutoff) inputs.shift();
     while (changes.length && changes[0]!.t < cutoff) changes.shift();
@@ -261,8 +289,8 @@ export class TriggerLog {
   }
 }
 
-/** `click on "Undo"`: an input as the copy words it. */
-export function inputText(e: InputEntry): string {
+/** `click on "Undo"`: an input as a live frame's Triggers section words it. */
+function inputText(e: InputEntry): string {
   const who = interactionName(e.target);
   switch (e.kind) {
     case "keydown":
@@ -276,6 +304,15 @@ export function inputText(e: InputEntry): string {
     default:
       return `${e.kind} on ${who}`;
   }
+}
+
+/**
+ * Entries older than this go: 30 seconds back, or, while a take is recording
+ * (they can run two minutes), back to its start and the look-back before it.
+ */
+export function pruneCutoff(now: number, keepFrom: number | null): number {
+  const cutoff = now - KEEP_MS;
+  return keepFrom === null ? cutoff : Math.min(cutoff, keepFrom - LOOKBACK_MS);
 }
 
 function changeText(c: ChangeEntry): string {

@@ -125,6 +125,12 @@ const sameTiming = (a: SequenceMotion, b: SequenceMotion) =>
   // Measured properties of one change stop a frame or two apart.
   (a.measured ? Math.abs(a.end - b.end) < START_SLACK_MS : a.duration === b.duration);
 
+/** Measured spans are a frame or two off each other; the rest are the stylesheet's own. */
+const sameDuration = (a: SequenceMotion, b: SequenceMotion) =>
+  a.measured
+    ? Math.abs((a.duration ?? 0) - (b.duration ?? 0)) < START_SLACK_MS
+    : a.duration === b.duration;
+
 /**
  * Same element, started together with the same timing: one motion (opacity and
  * transform of one change). One that moves a property the other already does
@@ -139,6 +145,8 @@ const together = (a: SequenceMotion, b: SequenceMotion) =>
 /** The same motion, apart from when it starts: what staggered siblings share. */
 const sameMotion = (a: SequenceMotion, b: SequenceMotion) =>
   sameTiming(a, b) &&
+  // Siblings that only end together (one long, one short) are not one motion.
+  sameDuration(a, b) &&
   a.mounted === b.mounted &&
   a.interrupted === b.interrupted &&
   JSON.stringify(a.properties) === JSON.stringify(b.properties);
@@ -206,18 +214,22 @@ export function buildSequence(take: Take, opts: SequenceOptions = {}): SequenceG
       // Looping animations stay in the ambient summary.
       if (clock === null || rec.timing.iterations === Infinity) return [];
       // Linked at the moment its clock started, delay included: when the page changed.
-      return [{ el: rec.target, clock, timed: motionOf(rec, clock, take.duration, to) }];
+      const timed = motionOf(rec, clock, take.duration, to);
+      return [{ el: rec.target, named: rec.parts, clock, timed }];
     }),
     ...scriptMotions(take).map((m) => ({
       el: m.el,
+      // A script's element is named from the page at the playhead.
+      named: undefined,
       clock: m.start,
       timed: measuredOf(m, take.duration, to),
     })),
   ];
-  const linked = timedMotions.flatMap(({ el, clock, timed }) => {
+  const linked = timedMotions.flatMap(({ el, named, clock, timed }) => {
     if (!timed || timed.end < from || timed.start > to) return [];
     const link = linkOf(el, clock);
-    const motion: SequenceMotion = { element: parts(el), ...timed };
+    // As it was named when it started; else as the page names it now.
+    const motion: SequenceMotion = { element: named ?? parts(el), ...timed };
     if (link.change?.kind === "mount") motion.mounted = true;
     return [{ el, clock, motion, link }];
   });
@@ -238,7 +250,7 @@ export function buildSequence(take: Take, opts: SequenceOptions = {}): SequenceG
         ? {
             kind: link.input.kind,
             ...(link.input.key !== undefined ? { key: link.input.key } : {}),
-            element: parts(link.input.target),
+            element: link.input.parts ?? parts(link.input.target),
             grade: link.grade,
           }
         : null,

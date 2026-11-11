@@ -102,7 +102,7 @@ function elementKey(el: Element): string {
   return key;
 }
 
-/** What `labelOf` and `distinctLabels` name an element from. */
+/** What `labelOf` and `distinctLabeller` name an element from. */
 export function labelParts(el: Element): LabelParts {
   const parent = el.parentElement;
   return {
