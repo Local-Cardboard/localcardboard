@@ -30,6 +30,7 @@ import { buildSequence } from "./sequence";
 import { TriggerLog } from "./triggers";
 import { Replay } from "./replay";
 import { PAGE_LOAD_KEY } from "./early";
+import { wantsMotionInspector } from "./wants";
 import { pickAt, stepOut, type Pointer } from "./picker";
 import {
   describeScript,
@@ -220,7 +221,7 @@ export class Engine {
       () => this.clock.now(),
       () => this.clock.speed,
     );
-    this.captures = new CaptureStore(location.pathname);
+    this.captures = new CaptureStore();
     this.triggerLog = new TriggerLog(() => this.clock.now());
     this.state = {
       speed: 1,
@@ -578,16 +579,26 @@ export class Engine {
 
   // ---- page-load takes (⇧L) ----
 
-  /** ⇧L: reload with recording live from document_start (the early script in <head> starts it). */
-  startPageLoadTake(): void {
+  /** ⇧L: reload with recording live from document_start (the early script in <head> starts it). False: nothing was started. */
+  startPageLoadTake(): boolean {
+    // The reload would land on a page the clock never patches (after a router move to one):
+    // no engine would start there to clear the flag.
+    if (!wantsMotionInspector(location)) {
+      this.flashMessage("This page has no inspector clock: open it with ?motion first", "⇧L");
+      return false;
+    }
     try {
-      sessionStorage.setItem(PAGE_LOAD_KEY, JSON.stringify({ speed: this.state.speed }));
+      sessionStorage.setItem(
+        PAGE_LOAD_KEY,
+        JSON.stringify({ speed: this.state.speed, at: realTime.dateNow() }),
+      );
     } catch {
       console.warn("[motion-inspector] page-load takes need sessionStorage");
-      return;
+      return false;
     }
     if (this.replay) this.exitReplay();
     location.reload();
+    return true;
   }
 
   /** On boot: continue the page-load take the early script started. */
@@ -1134,6 +1145,7 @@ export class Engine {
   }
 
   async attachAnnotation(a: AnnotationInput): Promise<void> {
+    const path = location.pathname; // the page the note belongs to, whatever happens while we capture
     const match = pickPending(this.pending, Number(a.id));
     let capturedAt: AnnotationCapture["capturedAt"] = "click";
     let result: { snapshot: FrameSnapshot; target: ElementSnap | null };
@@ -1154,18 +1166,21 @@ export class Engine {
       const element = point ? pickAt(point.x, point.y) : null;
       result = await this.captureFrame({ element, point });
     }
-    this.captures.set({
-      id: a.id,
-      comment: a.comment,
-      element: a.element,
-      ...(a.isMultiSelect ? { multi: true as const } : {}),
-      elementPath: a.elementPath,
-      sourceFile: a.sourceFile,
-      reactComponents: a.reactComponents,
-      capturedAt,
-      target: result.target,
-      snapshot: result.snapshot,
-    });
+    this.captures.set(
+      {
+        id: a.id,
+        comment: a.comment,
+        element: a.element,
+        ...(a.isMultiSelect ? { multi: true as const } : {}),
+        elementPath: a.elementPath,
+        sourceFile: a.sourceFile,
+        reactComponents: a.reactComponents,
+        capturedAt,
+        target: result.target,
+        snapshot: result.snapshot,
+      },
+      path,
+    );
     this.setState({});
     this.refreshPins();
   }

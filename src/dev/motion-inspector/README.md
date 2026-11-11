@@ -30,9 +30,13 @@ This repo is private.
   It shows nothing on the server or on a page whose clock wasn't patched, and loads `inspector.tsx` (the bar and `<Agentation>`) in the browser only.
   A React root of its own, started from `instrumentation-client.ts`, stopped Next from hydrating the page most of the time: every button on the page was dead.
 - **⇧L:** the root layout puts `early.ts`'s script in `<head>` in development; it does nothing unless a page-load take was asked for.
+  The flag it reads (`motion-inspector:page-load-take`) carries the time ⇧L set it; a flag older than 10s, or with no time, is cleared and no take starts.
+  ⇧L on a page the clock wasn't patched for (the bar stays after a router move to one) reloads nothing and sets no flag: the bar says so.
 - **The address:** Ronny opens the design pages at the HTTPS tailnet address (`CLAUDE.local.md` § Network; `tailscale serve` forwards it to `127.0.0.1:3000`).
   Copy and video takes need a secure page.
   `next.config.ts` allows that host in `allowedDevOrigins`.
+- **Moving between pages in the app (#274):** a router move leaves the engine and the bar in place.
+  The saved captures (`store.ts`, `motion-inspector:captures:v1:<path>`) follow the path as Agentation reads it, on every call, so a note made after a move is stored under the page it was made on and found again on a reload there.
 - **Next's dev badge is off** (`devIndicators: false` in `next.config.ts`): on a phone it sat on top of the bar and took its taps.
   Errors still show.
 - **Lint:** two React hooks rules are off for this folder (`eslint.config.mjs` says why).
@@ -42,7 +46,7 @@ This repo is private.
   `npm run motion:check:webkit` runs two scripts in real WebKit: the pinch-zoom placement at a real pinch scale (`motion-inspector-webkit-check.py`, a view with no touch device), then the touch behaviour as an iPhone with no zoom (`motion-inspector-webkit-touch-check.mjs`: the slim bar, the bar away under two fingers and eased back, a pick-tap that leaves the search field alone, Agentation's toolbar never showing).
   Run it after a change to placement, the overlays or touch handling.
   `npm run motion:check` (`src/tools/motion-inspector-check.mjs`, usage at its top) is in named sections: `MOTION_CHECK_ONLY=touch,zoom` runs just those, in seconds, while working on one part; run the whole thing once before committing.
-  It runs the browser checks in headless Chromium against the test page: which pages get the inspector, then speed, freeze, annotations, copy, record and scrub, true distances, text sizes and weights, held hovers, picking, scope, page-load takes, the touch bar at 375px, video takes, the Playwright adapter and pinch zoom (the page scale set through the browser's debug protocol, `Emulation.setPageScaleFactor`; the mouse wheel then pans).
+  It runs the browser checks in headless Chromium against the test page: which pages get the inspector, then speed, freeze, annotations, copy, record and scrub, true distances, text sizes and weights, held hovers, picking, scope, page-load takes, moving between pages, the touch bar at 375px, video takes, the Playwright adapter and pinch zoom (the page scale set through the browser's debug protocol, `Emulation.setPageScaleFactor`; the mouse wheel then pans).
   Every check runs twice, side by side: at screen density 1 and at a real density of 2 (see Density).
   Run it after any change here; it is no part of `npm test` or CI.
   A full run takes about four minutes.

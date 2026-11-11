@@ -22,12 +22,30 @@ export function pickPending<T extends { stamp: number }>(
 
 const PREFIX = "motion-inspector:captures:v1:";
 
+/**
+ * The current page's captures. Agentation keeps a page's notes under the path
+ * it reads live, so a router move (no reload) changes the page under us:
+ * every call reads the path again and, when it moved, loads that page's
+ * captures (the last page's were saved on each change).
+ */
 export class CaptureStore {
   private captures = new Map<string, AnnotationCapture>();
-  private readonly key: string;
+  private path: string;
 
-  constructor(pathname: string) {
-    this.key = PREFIX + pathname;
+  constructor(private readonly currentPath: () => string = () => location.pathname) {
+    this.path = currentPath();
+    this.load();
+  }
+
+  private get key(): string {
+    return PREFIX + this.path;
+  }
+
+  /** Follows the route: a different path means that page's captures. */
+  private follow(path = this.currentPath()): void {
+    if (path === this.path) return;
+    this.path = path;
+    this.captures.clear();
     this.load();
   }
 
@@ -56,19 +74,24 @@ export class CaptureStore {
   }
 
   get(id: string): AnnotationCapture | undefined {
+    this.follow();
     return this.captures.get(id);
   }
 
   all(): AnnotationCapture[] {
+    this.follow();
     return Array.from(this.captures.values());
   }
 
-  set(capture: AnnotationCapture): void {
+  /** `path`: the page the note was made on, when the page may have moved since. */
+  set(capture: AnnotationCapture, path?: string): void {
+    this.follow(path);
     this.captures.set(capture.id, capture);
     this.save();
   }
 
   updateComment(id: string, comment: string): void {
+    this.follow();
     const c = this.captures.get(id);
     if (!c) return;
     c.comment = comment;
@@ -76,6 +99,7 @@ export class CaptureStore {
   }
 
   delete(ids: string[]): void {
+    this.follow();
     let changed = false;
     for (const id of ids) changed = this.captures.delete(id) || changed;
     if (changed) this.save();
@@ -83,6 +107,7 @@ export class CaptureStore {
 
   /** Drop captures whose annotation no longer exists in Agentation. */
   keepOnly(ids: Set<string>): void {
+    this.follow();
     this.delete(Array.from(this.captures.keys()).filter((id) => !ids.has(id)));
   }
 }
