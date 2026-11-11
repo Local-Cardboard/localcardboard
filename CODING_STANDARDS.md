@@ -19,6 +19,14 @@ For the Standards reviewer in `/code-review`, at review time. Each rule is a jud
 
 - **The usage comment keeps up with its script.** Each `src/imports/<name>.ts` opens with a comment saying what it loads, when it runs, and each flag with when a person uses it; CLAUDE.md sends agents there instead of listing flags. Flag a diff that changes a script's flags, schedule or behaviour without its comment. A test checks that the comment exists and names the shared flags; whether it is accurate is the reviewer's call. (Agreed Oct 29, 2026; PR #28.)
 
+## Motion inspector
+
+Three mistakes Greptile caught in M11's slice 3 after our own reviews had passed; most of its eleven real findings were one of them (PR #267; agreed with Ronny in the slice's retro, Nov 10, 2026). Flag code under `src/dev/motion-inspector/` that makes one:
+
+- **Read it when it happened.** A take's copy says what an element was called and what a value was at the moment of the input or motion it describes. Flag a label, text or value read from the page at copy time or at the playhead for something earlier in the take: a button that read "Show" when clicked has become "Hide".
+- **The element may be gone.** An element in a take or a saved capture may have left the page, or belong to an earlier page load. Flag a read that takes it for attached (its root's style sheets, its place among its siblings, the same object after a reload) and has no answer for one that isn't.
+- **Not every click has a pointer.** A click fired by Enter, Space or a script reports the pointer at (0, 0) and has no press before it. Flag pointer logic (comparing positions, pairing a click with a press) that treats every click as the pointer's.
+
 ## Names
 
 - **Code speaks the glossary.** `docs/agents/domain.md` asks every output to use `GLOSSARY.md`'s terms, and that includes names in code, tests and comments. Flag a new name that uses a word the glossary lists under _Avoid_, such as "card" for one printing (issues #21 and #30 renamed the old ones). Scryfall's and MTGJSON's own field names stay as they are, and so does the `card_` at the front of the catalogue tables (`card_printing`, `card_set`, `card_symbol`, `card_price`), which reads as "a card's" (agreed Oct 29, 2026; PR #34).

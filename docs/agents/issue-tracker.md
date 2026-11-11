@@ -16,6 +16,23 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
+## Ticket size
+
+CLAUDE.md asks for about 300 changed lines a ticket, sized from a past commit. Count everything the ticket's commits will hold: source, unit tests, browser checks, docs, and the fixes its review asks for. Source is about half. Measure a past ticket with `git show --numstat --format= <its commits>`.
+
+Motion inspector tickets, M11 slice 3 (Nov 10, 2026), were each estimated at 120 to 200 lines, 1,220 in all, and came to 4,900:
+
+| Ticket                                        | Built | Source | Unit tests | Browser checks |
+| --------------------------------------------- | ----- | ------ | ---------- | -------------- |
+| #259, one pure function                       | 202   | 81     | 99         | 18             |
+| #261, a rule change with a flaky check to fix | 392   | 118    | 151        | 111            |
+| #264, a change to what the copy prints        | 442   | 149    | 126        | 157            |
+| #265, a new kind of entry in the copy         | 575   | 214    | 252        | 90             |
+| #263, a new section of the copy               | 752   | 246    | 352        | 127            |
+| #260, #262, #258: a new module with its rules | 808 to 897 | 480 to 564 | 156 to 366 | 0 to 80 |
+
+A ticket that adds a module is two or three tickets: the data, then each thing built on it.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
