@@ -319,7 +319,11 @@ function annotationEntry(
       : ` — ${liveAt} (${captureMode(s)})`;
   const lines = [`### ${a.number}. ${quote}${moment}`];
   const target = c.target;
-  lines.push(`- Element: ${target ? withHook(target) : c.element}`);
+  if (c.multi) {
+    // Several elements: Agentation's own list of them, since our capture holds one.
+    lines.push(`- Elements: ${c.element}`);
+    if (target && !plainFeedback) lines.push(`- Motion read from: ${withHook(target)}`);
+  } else lines.push(`- Element: ${target ? withHook(target) : c.element}`);
   // Both as Agentation found them when the note was made.
   if (c.reactComponents) lines.push(`- React components: ${c.reactComponents}`);
   if (c.sourceFile) lines.push(`- Source: ${c.sourceFile}`);

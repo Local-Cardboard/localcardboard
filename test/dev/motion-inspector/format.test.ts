@@ -131,6 +131,27 @@ const capture: AnnotationCapture = {
   snapshot: frame({ elements: [menu] }),
 };
 
+// Greptile on #267: a note on several elements must still name them all.
+describe("formatExport, a multi-select note", () => {
+  const text = formatExport({
+    frame: frame(),
+    detail: "moderate",
+    annotations: [
+      {
+        number: 1,
+        comment: "these two",
+        capture: { ...capture, element: "2 elements: div.row, div.row", multi: true },
+      },
+    ],
+  });
+
+  it("names the whole selection, then the one element its motion was read from", () => {
+    expect(text).toContain("- Elements: 2 elements: div.row, div.row");
+    expect(text).toContain('- Motion read from: div.menu "Account menu" — [data-account-menu]');
+    expect(text).not.toContain("- Element: ");
+  });
+});
+
 const ANNOTATIONS_HEADING = "## Annotations (user feedback pinned to elements at timeline moments)";
 
 describe("formatExport (moderate)", () => {

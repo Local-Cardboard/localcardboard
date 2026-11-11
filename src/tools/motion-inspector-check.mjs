@@ -2084,9 +2084,11 @@ section("picking", async () => {
   await page.keyboard.press("Shift+KeyC");
   await wait(500);
   const pickedCopy = (await engine(() => window.__motionInspector.lastCopy))?.text ?? "";
-  const ownBlock = (comment) =>
+  // A note on several elements names them all, in Agentation's words (Greptile, #267);
+  // a drag over an area it calls "Area selection".
+  const ownBlock = (comment, elements) =>
     pickedCopy.split(`"${comment}"`).length === 2 &&
-    new RegExp(`### \\d+\\. "${comment}"[^\\n]*\\n- Element: \\S`).test(pickedCopy);
+    new RegExp(`### \\d+\\. "${comment}"[^\\n]*\\n- Elements: ${elements}`).test(pickedCopy);
   const savedAt = await engine(() =>
     window.__motionInspector.captures
       .all()
@@ -2095,8 +2097,10 @@ section("picking", async () => {
   );
   check(
     "multi-select and drag-area notes each print one block of their own in the copy",
-    ownBlock("these two") && ownBlock("dragged over") && savedAt.length === 2,
-    savedAt.join(", "),
+    ownBlock("these two", "2 elements: \\S") &&
+      ownBlock("dragged over", "\\S") &&
+      savedAt.length === 2,
+    `${savedAt.join(", ")} | ${pickedCopy.match(/- Elements?: [^\n]*/g)?.join(" | ")}`,
   );
 
   // ---- ↑ steps out to the parent, ↓ back in (Annotate is on, Inspect off)

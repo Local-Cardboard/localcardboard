@@ -135,6 +135,7 @@ export interface AnnotationInput {
   reactComponents?: string;
   boundingBox?: { x: number; y: number; width: number; height: number };
   isFixed?: boolean;
+  isMultiSelect?: boolean;
 }
 
 /** An annotation as the export numbers it: which capture, and the note. */
@@ -1130,6 +1131,7 @@ export class Engine {
       id: a.id,
       comment: a.comment,
       element: a.element,
+      ...(a.isMultiSelect ? { multi: true as const } : {}),
       elementPath: a.elementPath,
       sourceFile: a.sourceFile,
       reactComponents: a.reactComponents,

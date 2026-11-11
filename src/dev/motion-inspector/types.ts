@@ -111,7 +111,9 @@ export interface FrameSnapshot {
 export interface AnnotationCapture {
   id: string;
   comment: string;
-  element: string; // Agentation's element name
+  element: string; // Agentation's element name; for a multi-select note, its "2 elements: …"
+  /** A ⌘-click or drag-area note on several elements: `target` is only the one its motion was read from. */
+  multi?: true;
   elementPath: string;
   sourceFile?: string;
   reactComponents?: string;
