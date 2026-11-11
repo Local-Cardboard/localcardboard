@@ -1286,3 +1286,63 @@ describe("formatExport, from Ronny's try of slice 3", () => {
     expect(text).toContain("3038–3838ms g.card: opacity 0 → 1 (deckIn 400ms ×2 ease-out)");
   });
 });
+
+// ---- the speeds a take was recorded at (#270) ----
+
+describe("the speeds a take was recorded at", () => {
+  const header = (speeds: number[] | undefined, speed = 1) =>
+    formatExport({
+      frame: frame({
+        recording: { time: 0, duration: 900 },
+        performance: {
+          tier: "LoAF",
+          speed,
+          speeds,
+          live: false,
+          refreshHz: 60,
+          longFrames: [],
+          dropped: [],
+          maxFrameGap: 16,
+        },
+      }),
+      detail: "moderate",
+      annotations: [],
+    }).match(/^## Performance \(.*\)$/m)?.[0];
+
+  it("names the one speed", () => {
+    expect(header([0.25], 0.25)).toBe(
+      "## Performance (LoAF tier, recorded at 0.25×, display 60Hz)",
+    );
+  });
+  it("names every speed, in the order the take used them", () => {
+    expect(header([1, 0.1])).toBe(
+      "## Performance (LoAF tier, recorded at 1× and 0.1×, display 60Hz)",
+    );
+    expect(header([1, 0.1, 2])).toBe(
+      "## Performance (LoAF tier, recorded at 1×, 0.1× and 2×, display 60Hz)",
+    );
+  });
+  it("falls back to the speed at the end for a take with no list", () => {
+    expect(header(undefined, 0.5)).toBe(
+      "## Performance (LoAF tier, recorded at 0.5×, display 60Hz)",
+    );
+  });
+  it("a live frame still says live at its speed", () => {
+    const text = formatExport({
+      frame: frame({
+        performance: {
+          tier: "LoAF",
+          speed: 0.5,
+          live: true,
+          refreshHz: 60,
+          longFrames: [],
+          dropped: null,
+          maxFrameGap: null,
+        },
+      }),
+      detail: "moderate",
+      annotations: [],
+    });
+    expect(text).toContain("## Performance (LoAF tier, live at 0.5×, display 60Hz)");
+  });
+});

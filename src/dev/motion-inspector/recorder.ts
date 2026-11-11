@@ -15,7 +15,7 @@ import { pageFactor, transformFactor, trueValue } from "./density";
 import { trueFontKeyframes } from "./fonts";
 import { animationTarget, isToolUI, labelParts } from "./dom";
 import { isGhost } from "./ghosts";
-import { realToRecording, type PerfSummary } from "./perf";
+import { FrozenSpans, realToRecording, type FrozenSpan, type PerfSummary } from "./perf";
 import type { LabelParts } from "./names";
 import type { TriggerLogData } from "./triggers";
 import type { AnimKind, StyleRule } from "./types";
@@ -102,6 +102,10 @@ export interface Take {
   pageLoad: boolean;
   /** Real (performance timeline) timestamp of every recorded frame, paired with `frames`. */
   framesReal: number[];
+  /** Real time the page spent frozen during the take: no frames are kept in it. */
+  frozenSpans: FrozenSpan[];
+  /** Every speed the take was recorded at, in the order it first used them. */
+  speeds: number[];
   /** Virtual time when the take started. */
   startedAt: number;
   /** Inputs and DOM changes during the take (recording time), for triggers. */
@@ -136,6 +140,10 @@ export interface RecorderHost {
   triggerSlice(from: number, to: number): TriggerLogData;
   /** Real time (performance timeline), for frame timing. */
   realNow(): number;
+  /** The speed the page is running at now. */
+  speed(): number;
+  /** The page is frozen: the recorder keeps no frames while it is. */
+  frozen(): boolean;
   /** The stylesheet rule that set an animation, read when it started (rule.ts). */
   styleRule(anim: Animation): StyleRule | null;
 }
@@ -263,6 +271,7 @@ export class Recorder {
   private lastValues = new WeakMap<FormControl, string | boolean>();
   private stopped = false;
   private onLimit: () => void;
+  private frozen = new FrozenSpans();
 
   private firstPaint: (() => number | null) | null;
 
@@ -279,6 +288,8 @@ export class Recorder {
       id: nextTakeId(),
       pageLoad: !!opts.early,
       framesReal: [host.realNow()],
+      frozenSpans: this.frozen.spans,
+      speeds: [],
       startedAt,
       triggers: { inputs: [], changes: [] },
       scope: host.scope,
@@ -356,17 +367,28 @@ export class Recorder {
         a.anim,
         a.t - this.take.startedAt,
         a.ct === null ? undefined : { t: a.t - this.take.startedAt, ct: a.ct },
+        true,
       );
   }
 
   // ---- animations ----
 
   /** Called for every page animation the engine sees while recording. */
-  noteAnimation(anim: Animation, bornAt = this.t(), seed?: { t: number; ct: number }): void {
+  noteAnimation(
+    anim: Animation,
+    bornAt = this.t(),
+    seed?: { t: number; ct: number },
+    /** The early script saw it start in the page, so its element is taken whatever has happened to it since. */
+    seenInPage = false,
+  ): void {
     if (this.stopped || isGhost(anim) || this.records.has(anim)) return;
     const target = animationTarget(anim);
     const effect = anim.effect as KeyframeEffect | null;
     if (!target || !effect || isToolUI(target)) return;
+    // Never in the page when first seen: Motion's feature test animates a <div> it never
+    // adds. Looked at once, here, so an element removed later in the take still counts.
+    // One the early script saw was in the page when it saw it.
+    if (!seenInPage && !target.isConnected) return;
     if (!inScope(this.host.scope, target)) return;
     let keyframes: Keyframe[];
     try {
@@ -566,10 +588,17 @@ export class Recorder {
     if (this.stopped) return;
     const t = this.t();
     const frames = this.take.frames;
-    if (t > frames[frames.length - 1]!) {
+    const real = this.host.realNow();
+    const frozen = this.host.frozen();
+    const pushed = t > frames[frames.length - 1]!;
+    if (pushed) {
       frames.push(t);
-      this.take.framesReal.push(this.host.realNow());
+      this.take.framesReal.push(real);
+      // A step of a frozen page moves the clock by a fixed frame, whatever the speed.
+      const speed = this.host.speed();
+      if (!frozen && !this.take.speeds.includes(speed)) this.take.speeds.push(speed);
     }
+    this.frozen.note(frozen, real, pushed); // no frames in a freeze, and no dropped ones
     for (const anim of this.host.pageAnimations()) this.noteAnimation(anim);
     for (const rec of this.take.anims) this.sampleAnimation(rec, t);
     this.sampleInteraction(t);
@@ -603,6 +632,7 @@ export class Recorder {
       this.onMutations(this.observer.takeRecords());
       const t = this.t();
       this.frame();
+      this.frozen.end(this.host.realNow()); // stopped while frozen
       this.stopped = true;
       this.observer.disconnect();
       window.removeEventListener("input", this.onInput, true);
@@ -613,7 +643,9 @@ export class Recorder {
       this.take.duration = Math.max(t, this.take.frames[this.take.frames.length - 1] ?? 0);
       const fp = this.firstPaint?.();
       if (fp !== null && fp !== undefined) {
-        this.rebase(realToRecording(this.take.framesReal, this.take.frames, fp));
+        this.rebase(
+          realToRecording(this.take.framesReal, this.take.frames, fp, this.take.frozenSpans),
+        );
         for (const rec of this.take.anims) if (this.onPageAtBoot.has(rec)) startAtFirstPaint(rec);
       }
       this.take.triggers = this.host.triggerSlice(

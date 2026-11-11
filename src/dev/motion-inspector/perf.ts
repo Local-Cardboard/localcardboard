@@ -54,8 +54,10 @@ export interface DroppedCluster {
 
 export interface PerfSummary {
   tier: "LoAF" | "long-task" | "no long-frame API";
-  /** Speed while recording (or now, for a live frame). */
+  /** Speed now (live), or at the end of a take. */
   speed: number;
+  /** A take: every speed it was recorded at, in the order it first used them. */
+  speeds?: number[];
   live: boolean;
   refreshHz: number | null;
   longFrames: LongFrame[];
@@ -63,6 +65,51 @@ export interface PerfSummary {
   dropped: DroppedCluster[] | null;
   /** Largest gap between recorded frames (recording ms), for the brief sampling note. */
   maxFrameGap: number | null;
+}
+
+/** A stretch of real time (performance timeline) in which the page was frozen. */
+export interface FrozenSpan {
+  from: number;
+  to: number;
+}
+
+/**
+ * Real time with the frozen spans taken out: how much unfrozen time came before
+ * `real`. The recorder keeps no frames while the page is frozen, so a frozen
+ * span would read as one long gap between two frames.
+ */
+function unfrozen(real: number, spans: readonly FrozenSpan[]): number {
+  let out = real;
+  for (const s of spans) out -= Math.max(0, Math.min(real, s.to) - s.from);
+  return out;
+}
+
+/**
+ * Keeps the stretches a take's page was frozen, from what the recorder sees at each
+ * of its real frames. Stepping a frozen page (→) pushes a frame, and each one ends a
+ * span and starts the next, so the span a stepped frame follows is left out and the
+ * frame itself stays where the step put it.
+ */
+export class FrozenSpans {
+  readonly spans: FrozenSpan[] = [];
+  private since: number | null = null;
+
+  /** At a real frame (real time `real`); `pushed`: this frame was kept in the take. */
+  note(frozen: boolean, real: number, pushed: boolean): void {
+    if (!frozen) this.end(real);
+    else if (this.since === null) this.since = real;
+    else if (pushed) {
+      this.end(real);
+      this.since = real;
+    }
+  }
+
+  /** The page is no longer frozen, or the take stopped. */
+  end(real: number): void {
+    if (this.since === null) return;
+    this.spans.push({ from: this.since, to: real });
+    this.since = null;
+  }
 }
 
 const COMMON_HZ = [30, 48, 50, 60, 75, 90, 100, 120, 144, 165, 180, 240];
@@ -89,54 +136,78 @@ const PAUSE_MS = 1000; // longer gaps are a hidden tab or a freeze, not dropped 
 
 /**
  * Dropped-frame clusters from real frame timestamps. `toFrameTime` maps a real
- * timestamp to the time printed in the export.
+ * timestamp to the time printed in the export. Frozen spans are left out: a freeze
+ * is the user's pause, not frames the page failed to draw.
  */
 export function droppedClusters(
   realFrames: number[],
   hz: number,
   toFrameTime: (real: number) => number,
+  frozen: readonly FrozenSpan[] = [],
 ): DroppedCluster[] {
   const interval = 1000 / hz;
   const out: DroppedCluster[] = [];
-  let cur: { start: number; end: number; frames: number } | null = null;
+  // Real time with the freezes taken out, for the gaps; the printed times stay real.
+  const live = frozen.length ? realFrames.map((r) => unfrozen(r, frozen)) : realFrames;
+  let cur: { start: number; end: number; frames: number; at: number } | null = null;
+  const push = (c: NonNullable<typeof cur>) =>
+    out.push({ at: toFrameTime(c.at), frames: c.frames, span: c.end - c.start });
   for (let i = 1; i < realFrames.length; i++) {
-    const g = realFrames[i]! - realFrames[i - 1]!;
+    const g = live[i]! - live[i - 1]!;
+    // A freeze ends a cluster as a long pause does: the jank on either side is not one incident.
+    const a = realFrames[i - 1]!;
+    const b = realFrames[i]!;
+    const afterFreeze = frozen.some((f) => f.from < b && f.to > a);
+    if (afterFreeze && cur) {
+      if (cur.frames >= MIN_CLUSTER_DROPS) push(cur);
+      cur = null;
+    }
     if (g > PAUSE_MS) {
       // A pause ends the current cluster (keep it if it counts).
-      if (cur && cur.frames >= MIN_CLUSTER_DROPS)
-        out.push({ at: toFrameTime(cur.start), frames: cur.frames, span: cur.end - cur.start });
+      if (cur && cur.frames >= MIN_CLUSTER_DROPS) push(cur);
       cur = null;
       continue;
     }
     const dropped = Math.round(g / interval) - 1;
     if (dropped <= 0) continue;
-    const start = realFrames[i - 1]!;
+    const start = live[i - 1]!;
     if (cur && start - cur.end <= CLUSTER_GAP_MS) {
       cur.frames += dropped;
-      cur.end = realFrames[i]!;
+      cur.end = live[i]!;
     } else {
-      if (cur && cur.frames >= MIN_CLUSTER_DROPS)
-        out.push({ at: toFrameTime(cur.start), frames: cur.frames, span: cur.end - cur.start });
-      cur = { start, end: realFrames[i]!, frames: dropped };
+      if (cur && cur.frames >= MIN_CLUSTER_DROPS) push(cur);
+      cur = { start, end: live[i]!, frames: dropped, at: realFrames[i - 1]! };
     }
   }
-  if (cur && cur.frames >= MIN_CLUSTER_DROPS)
-    out.push({ at: toFrameTime(cur.start), frames: cur.frames, span: cur.end - cur.start });
+  if (cur && cur.frames >= MIN_CLUSTER_DROPS) push(cur);
   return out.map((c) => ({ ...c, at: Math.round(c.at), span: Math.round(c.span) }));
 }
 
-/** Linear map from real timestamps to recording time, through paired frame samples. */
-export function realToRecording(realFrames: number[], frames: number[], real: number): number {
+/**
+ * Linear map from real timestamps to recording time, through paired frame samples.
+ * A frozen span moved the recording by next to nothing, so it is taken out of the
+ * real time first: every moment in it maps to the moment it began.
+ */
+export function realToRecording(
+  realFrames: number[],
+  frames: number[],
+  realIn: number,
+  frozen: readonly FrozenSpan[] = [],
+): number {
+  const at = frozen.length
+    ? (i: number) => unfrozen(realFrames[i]!, frozen)
+    : (i: number) => realFrames[i]!;
+  const real = frozen.length ? unfrozen(realIn, frozen) : realIn;
   const n = Math.min(realFrames.length, frames.length);
   if (n === 0) return real;
-  if (n === 1 || real <= realFrames[0]!) return frames[0]! + (real - realFrames[0]!);
+  if (n === 1 || real <= at(0)) return frames[0]! + (real - at(0));
   for (let i = 1; i < n; i++) {
-    if (real <= realFrames[i]!) {
-      const f = (real - realFrames[i - 1]!) / Math.max(1e-6, realFrames[i]! - realFrames[i - 1]!);
+    if (real <= at(i)) {
+      const f = (real - at(i - 1)) / Math.max(1e-6, at(i) - at(i - 1));
       return frames[i - 1]! + f * (frames[i]! - frames[i - 1]!);
     }
   }
-  return frames[n - 1]! + (real - realFrames[n - 1]!);
+  return frames[n - 1]! + (real - at(n - 1));
 }
 
 /**

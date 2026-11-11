@@ -115,6 +115,13 @@ export function speedLabel(speed: number): string {
   return `${speed}×`;
 }
 
+/** "1×", "1× and 0.1×", "1×, 0.1× and 2×": every speed a take was recorded at. */
+export function speedsLabel(speeds: readonly number[]): string {
+  const labels = speeds.map(speedLabel);
+  if (labels.length < 2) return labels[0] ?? "";
+  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+}
+
 export function progressLabel(a: AnimInfo): string {
   if (a.kind === "js") return "JS";
   if (a.phase === "upcoming") return "upcoming";
@@ -530,7 +537,7 @@ export function propertyCosts(elements: ElementSnap[]): string | null {
 function performanceLines(perf: PerfSummary, frame: FrameSnapshot): string[] {
   const how = perf.live
     ? `live at ${speedLabel(perf.speed)}`
-    : `recorded at ${speedLabel(perf.speed)}`;
+    : `recorded at ${perf.speeds?.length ? speedsLabel(perf.speeds) : speedLabel(perf.speed)}`;
   const display = perf.refreshHz ? `, display ${perf.refreshHz}Hz` : "";
   const lines = [`## Performance (${perf.tier} tier, ${how}${display})`, ""];
   const window = perf.live ? " in the last 3s" : "";
