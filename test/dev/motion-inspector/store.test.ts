@@ -53,6 +53,25 @@ describe("CaptureStore across in-app page moves (#274)", () => {
     expect(store.all().map((c) => c.id)).toEqual(["a"]);
   });
 
+  it("on return reads what another tab saved for the page, keeping its own unsaved ones (Greptile, #267)", () => {
+    let path = "/motion-test";
+    const store = new CaptureStore(() => path);
+    store.set(capture("a"));
+    path = "/preview";
+    store.all();
+    // Another tab adds a note to /motion-test meanwhile.
+    data.set(
+      "motion-inspector:captures:v1:/motion-test",
+      JSON.stringify({ captures: [capture("a"), capture("other-tab")] }),
+    );
+    path = "/motion-test";
+    store.set(capture("c"));
+    const saved = JSON.parse(data.get("motion-inspector:captures:v1:/motion-test")!) as {
+      captures: { id: string }[];
+    };
+    expect(saved.captures.map((c) => c.id).sort()).toEqual(["a", "c", "other-tab"]);
+  });
+
   it("deletes from the current page's captures only", () => {
     let path = "/motion-test";
     const store = new CaptureStore(() => path);

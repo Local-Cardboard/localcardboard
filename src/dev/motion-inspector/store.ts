@@ -31,7 +31,7 @@ const PREFIX = "motion-inspector:captures:v1:";
 export class CaptureStore {
   private captures = new Map<string, AnnotationCapture>();
   private path: string;
-  /** Each page visited in this load, by path: what storage refused to save survives a move and back. */
+  /** Each page visited in this load, by path, so what storage refused to save survives a move and back. */
   private readonly pages = new Map<string, Map<string, AnnotationCapture>>();
 
   constructor(private readonly currentPath: () => string = () => location.pathname) {
@@ -48,12 +48,12 @@ export class CaptureStore {
     if (path === this.path) return;
     this.pages.set(this.path, this.captures);
     this.path = path;
+    // Storage first, since another tab may have saved notes for the page since; then
+    // what this tab held that storage hasn't (a save it refused).
     const known = this.pages.get(path);
-    if (known) this.captures = known;
-    else {
-      this.captures = new Map();
-      this.load();
-    }
+    this.captures = new Map();
+    this.load();
+    for (const [id, c] of known ?? []) if (!this.captures.has(id)) this.captures.set(id, c);
   }
 
   private load(): void {
