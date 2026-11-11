@@ -70,5 +70,8 @@
   "lint-staged": {
     "*": "prettier --check --ignore-unknown",
     "*.{ts,tsx,js,mjs}": "eslint --max-warnings 0 --no-warn-ignored"
+  },
+  "overrides": {
+    "minimatch@^10.0.0": "^11.0.1"
   }
 }
