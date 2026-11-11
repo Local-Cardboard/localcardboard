@@ -107,11 +107,11 @@ function paintsItself(el: Element): boolean {
 }
 
 /** Cut off at the point by an ancestor that clips its overflow (a scrolled-away row, an off-screen slide). */
-function clippedAt(el: Element, x: number, y: number): boolean {
+function clippedAt(el: Element, x: number, y: number, scan: Scan): boolean {
   for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
     const s = getComputedStyle(a);
     if (s.overflowX === "visible" && s.overflowY === "visible") continue;
-    if (!boxContains(a.getBoundingClientRect(), x, y)) return true;
+    if (!boxContains(scan.box(a), x, y)) return true;
   }
   return false;
 }
@@ -187,22 +187,43 @@ function smallest(candidates: Candidate[]): Element | null {
   return best?.el ?? null;
 }
 
+/**
+ * The page's elements and their boxes, read once for a whole pick. Nothing moves
+ * while one pick runs, so its near-miss probes share what the first scan read.
+ */
+class Scan {
+  private readonly lists = new Map<Document | ShadowRoot, Element[]>();
+  private readonly boxes = new Map<Element, DOMRect>();
+
+  all(root: Document | ShadowRoot): Element[] {
+    let list = this.lists.get(root);
+    if (!list) this.lists.set(root, (list = Array.from(root.querySelectorAll("*"))));
+    return list;
+  }
+
+  box(el: Element): DOMRect {
+    let r = this.boxes.get(el);
+    if (!r) this.boxes.set(el, (r = el.getBoundingClientRect()));
+    return r;
+  }
+}
+
 /** Steps 1 and 2: the pick with no forgiveness. */
-function pickExact(x: number, y: number): Element | null {
+function pickExact(x: number, y: number, scan: Scan): Element | null {
   const hit = hitAt(x, y);
   if (!hit) return null;
 
   const above: Candidate[] = []; // clicks off, painting over the hit
   const inside: Candidate[] = []; // inside the hit, a box of theirs around the point
   const root = hit.getRootNode() as Document | ShadowRoot;
-  for (const el of Array.from(root.querySelectorAll("*"))) {
+  for (const el of scan.all(root)) {
     if (el === hit) continue;
-    const r = el.getBoundingClientRect();
+    const r = scan.box(el);
     if (!hasBox(el, r) || !boxContains(r, x, y) || !boxesContain(el, x, y)) continue;
     const within = hit.contains(el);
     const off = clicksOff(el);
     if (!within && !off) continue; // the browser's hit already answered for it
-    if (isToolUI(el) || !isVisible(el) || clippedAt(el, x, y)) continue;
+    if (isToolUI(el) || !isVisible(el) || clippedAt(el, x, y, scan)) continue;
     const candidate = { el, area: r.width * r.height };
     if (!off) inside.push(candidate);
     else if (paintsItself(el) && paintsAbove(el, hit)) above.push(candidate);
@@ -234,14 +255,15 @@ function probesAlong(v: number, low: number, high: number): number[] {
 
 /** The element the pointer picks at a viewport point; null on the tool's own interface. */
 export function pickAt(x: number, y: number, pointer: Pointer = "mouse"): Element | null {
-  const exact = pickExact(x, y);
-  if (!exact || isSmall(exact.getBoundingClientRect())) return exact;
+  const scan = new Scan();
+  const exact = pickExact(x, y, scan);
+  if (!exact || isSmall(scan.box(exact))) return exact;
 
   const reach = FORGIVENESS[pointer];
   const near: (Candidate & { distance: number; probes: [number, number][] })[] = [];
   const root = exact.getRootNode() as Document | ShadowRoot;
-  for (const el of Array.from(root.querySelectorAll("*"))) {
-    const r = el.getBoundingClientRect();
+  for (const el of scan.all(root)) {
+    const r = scan.box(el);
     if (!hasBox(el, r) || !isSmall(r)) continue;
     const distance = Math.hypot(x - clamp(x, r.left, r.right), y - clamp(y, r.top, r.bottom));
     if (distance > reach) continue;
@@ -254,7 +276,7 @@ export function pickAt(x: number, y: number, pointer: Pointer = "mouse"): Elemen
   near.sort((a, b) => a.distance - b.distance || a.area - b.area);
   // A near miss is the element's when the rule above picks it somewhere on its own box.
   const picksIt = (n: (typeof near)[number]) =>
-    n.probes.some(([px, py]) => pickExact(px, py) === n.el);
+    n.probes.some(([px, py]) => pickExact(px, py, scan) === n.el);
   return near.find(picksIt)?.el ?? exact;
 }
 
