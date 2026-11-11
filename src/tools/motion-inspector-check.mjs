@@ -1560,33 +1560,47 @@ section("values", async () => {
 
 // ================================================================ script-driven motion, measured
 section("measured", async () => {
-  // The rAF box writes its transform each frame for 1000ms of the page's clock, from
-  // the first frame after the click (#265). Frames come in real time, so at 0.25× a
-  // frame is a quarter as long in take time.
+  // The rAF box writes its transform each frame for 1000ms of the page's clock
+  // (#265). The page notes, on that clock, when each write happened and what the
+  // last one was: what the Sequence's measured start, end and to must match.
+  // Frames come in real time, so at 0.25× a frame is a quarter as long in take time.
   for (const speed of [1, 0.25]) {
     const frame = (1000 / 60) * speed;
     await page.locator("[data-raf-box]").scrollIntoViewIfNeeded();
     await setSpeed(speed);
-    await engine(() => window.__motionInspector.startRecording());
+    const takeStart = await engine(() => {
+      const box = document.querySelector("[data-raf-box]");
+      window.__rafWrites = [];
+      window.__rafWatch = new MutationObserver(() => window.__rafWrites.push(performance.now()));
+      window.__rafWatch.observe(box, { attributeFilter: ["style"] });
+      window.__motionInspector.startRecording();
+      return performance.now();
+    });
     await wait(100);
     await page.click("text=Run rAF box");
     await wait(1300 / speed);
+    const wrote = await engine(() => {
+      window.__rafWatch.disconnect();
+      const last = document.querySelector("[data-raf-box]").style.transform;
+      return { times: window.__rafWrites, last };
+    });
     await engine(() => window.__motionInspector.stopRecording());
     const copy = await engine(() => window.__motionInspector.buildExport([], "moderate"));
     await engine(() => window.__motionInspector.exitReplay());
     await setSpeed(1);
     const sequence = sequenceOf(copy);
     const m = sequence.match(
-      /^- (\d+)ms click button\.button "Run rAF box" \([^)]+\)\n {2}- (\d+)–(\d+)ms div\.raf-box: transform translateX\([\d.]+px\) → translateX\([\d.]+px\) \((\d+)ms, measured\)$/m,
+      /^- \d+ms click button\.button "Run rAF box" \([^)]+\)\n {2}- (\d+)–(\d+)ms div\.raf-box: transform translateX\([\d.]+px\) → (translateX\([\d.]+px\)) \(\d+ms, measured\)$/m,
     );
-    const [clickAt, start, end] = (m ?? []).slice(1).map(Number);
+    const [start, end] = (m ?? []).slice(1, 3).map(Number);
+    const [first, last] = [wrote.times[0], wrote.times.at(-1)].map((t) => t - takeStart);
     check(
       `${speed}×: a take of the rAF box lists its motion in the Sequence, measured, starting and ending within a frame of when it moved`,
       !!m &&
-        start - clickAt >= 0 &&
-        start - clickAt <= frame + 2 &&
-        Math.abs(end - start - 1000) <= frame + 2,
-      `a frame is ${frame.toFixed(1)}ms: ${sequence}`,
+        Math.abs(start - first) <= frame &&
+        Math.abs(end - last) <= frame &&
+        m[3] === wrote.last,
+      `a frame is ${frame.toFixed(1)}ms; the page wrote ${first.toFixed(0)}–${last.toFixed(0)}ms, ending at ${wrote.last}: ${sequence}`,
     );
   }
   // Motion's layout morph is script-driven too: the Feedback click lists it.
