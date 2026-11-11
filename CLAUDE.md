@@ -27,7 +27,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 
 - Ronny decides features (what's added, and what players and shops see and do), costs, and how we follow outside rules (Scryfall's, MTGJSON's, Wizards', privacy). Decide everything else yourself: fix a bug and note it in the PR, and show technical choices as a short "Decided" list in the plan or PR, including any a skill says to check with the user. Ask a feature question the spec didn't settle when it comes up, and carry on with other tickets meanwhile.
 - One milestone per branch, through a PR that Ronny merges. Work of several tickets, upkeep included, gets a milestone of its own (decision 75).
-- Size each ticket to one behaviour, about 300 changed lines with tests. Base the estimate on a similar past commit's size (`git log --shortstat`), not a guess.
+- Size each ticket to one behaviour, about 300 changed lines with tests. Base the estimate on past tickets' whole size, checks and tests included: `docs/agents/issue-tracker.md`, "Ticket size".
 - Work on the branch the shared folder is on; switch it only when Ronny names the branch. Put side branches in a git worktree.
 - A milestone's branch is its integration branch, built by `/implement-spec` or `/implement`. Its one PR opens as a draft, labelled `build`, at the milestone's first push, and Greptile reviews every push; handle its comments, on side PRs too, per `docs/agents/greptile.md`.
 - `/implement-spec`: point each builder at `docs/agents/builder-brief.md`, and add only what's particular to its ticket.

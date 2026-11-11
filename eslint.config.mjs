@@ -2,6 +2,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import prettier from "eslint-config-prettier/flat";
+import globals from "globals";
 
 export default defineConfig([
   ...nextVitals,
@@ -32,6 +33,14 @@ export default defineConfig([
       "react-hooks/set-state-in-effect": "off",
       "react-hooks/refs": "off",
     },
+  },
+  {
+    // The motion inspector's browser checks are plain JavaScript, one file per
+    // section, each importing its helpers from harness.mjs. Nothing type-checks
+    // them, so a helper a section uses but didn't import is caught here.
+    files: ["src/tools/motion-inspector-check.mjs", "src/tools/motion-checks/**"],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+    rules: { "no-undef": "error" },
   },
   globalIgnores([
     ".claude/worktrees/**",

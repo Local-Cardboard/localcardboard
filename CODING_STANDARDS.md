@@ -21,10 +21,11 @@ For the Standards reviewer in `/code-review`, at review time. Each rule is a jud
 
 ## Motion inspector
 
-Three mistakes Greptile caught in M11's slice 3 after our own reviews had passed; most of its eleven real findings were one of them (PR #267; agreed with Ronny in the slice's retro, Nov 10, 2026). Flag code under `src/dev/motion-inspector/` that makes one:
+Three mistakes Greptile caught in M11's slice 3 after our own reviews had passed; most of its eleven real findings were one of them (PR #267; agreed with Ronny in the slice's retro, Nov 10, 2026). The fourth below came from slice 4. Flag code under `src/dev/motion-inspector/` that makes one:
 
 - **Read it when it happened.** A take's copy says what an element was called and what a value was at the moment of the input or motion it describes. Flag a label, text or value read from the page at copy time or at the playhead for something earlier in the take: a button that read "Show" when clicked has become "Hide".
 - **The element may be gone.** An element in a take or a saved capture may have left the page, or belong to an earlier page load. Flag a read that takes it for attached (its root's style sheets, its place among its siblings, the same object after a reload) and has no answer for one that isn't.
+- **A command that fails changes nothing.** A command or shortcut that turns its input down (a selector that matches nothing, a bad time, a refused prompt) leaves the take, the playhead, playback and the scope as they were. Flag one that stops playback, leaves the timeline or clears something before its last check, and a catch that puts back only part of what it changed. (Slice 4, Nov 11, 2026: findings 13 to 17 of #266, then the same mistake in the fix for one of Greptile's comments.)
 - **Not every click has a pointer.** A click fired by Enter, Space or a script reports the pointer at (0, 0) and has no press before it. Flag pointer logic (comparing positions, pairing a click with a press) that treats every click as the pointer's.
 
 ## Names
