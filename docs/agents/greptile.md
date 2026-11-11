@@ -23,8 +23,10 @@ Every ticket goes into `main` through its own PR, and you merge it yourself (dec
    - **Wrong, or not worth fixing:** reply in its thread with the reason (`gh api repos/Local-Cardboard/localcardboard/pulls/<n>/comments/<id>/replies -f body=…`). Greptile learns from replies, so give the real reason; don't brush a comment off without one.
    - **List each comment you turned down** for Ronny, with its link and your reason: in the PR's body under "Greptile comments turned down", and wherever the run records its guesses.
 3. **Merge it** once CI has passed and Greptile's review is dealt with, both on the same last commit. `main` has no branch protection, so nothing else stops a bad merge:
-   - `gh pr checks <n>` shows "CI" passed. Then `gh pr view <n> --json headRefOid -q .headRefOid` gives the commit you checked.
-   - `gh pr merge <n> --squash --delete-branch --match-head-commit <that commit>`. It refuses if anything was pushed after your check.
+   - Take the commit first: `gh pr view <n> --json headRefOid -q .headRefOid`. Check everything against that commit, not against the PR, since a push can land between two commands.
+   - CI passed on it: `gh api repos/Local-Cardboard/localcardboard/commits/<that commit>/check-runs --jq '.check_runs[]|select(.name=="CI")|"\(.status) \(.conclusion)"'` prints `completed success`.
+   - Greptile reviewed it: its summary's footer names that commit as "Last reviewed commit" (step 2), and you've dealt with its comments.
+   - `gh pr merge <n> --squash --delete-branch --match-head-commit <that commit>`. It refuses if anything was pushed after you took the commit.
    - Tickets blocked by this one can start now, from the new `main`.
 4. **The milestone's last ticket:** its PR also bumps the version (decision 36) and says `Closes #<plan issue>`. Then close the GitHub milestone and remind Ronny to type `/mattpocock-skills:ask-matt`.
 5. **When Ronny asks for leftover credits to be used**, comment `@greptileai review this at apex` on the PR he names, or on the biggest open one, as many times as he says. Greptile puts 👀 on the request when it starts and 👍 when it is done. If neither appears within 15 minutes, tell Ronny, who types the same comment himself (on PR #170, Nov 3, it obeyed our bot's request).
