@@ -57,4 +57,25 @@ describe("CaptureStore across in-app page moves (#274)", () => {
     expect(data.has("motion-inspector:captures:v1:/motion-test")).toBe(false);
     expect(data.has("motion-inspector:captures:v1:/preview")).toBe(true);
   });
+
+  it("prunes the page it is on after a move", () => {
+    let path = "/motion-test";
+    const store = new CaptureStore(() => path);
+    store.set(capture("a"));
+    path = "/preview";
+    store.set(capture("b"));
+    path = "/motion-test";
+    store.keepOnly(new Set(["zzz"]));
+    expect(data.has("motion-inspector:captures:v1:/motion-test")).toBe(false);
+    expect(data.has("motion-inspector:captures:v1:/preview")).toBe(true);
+  });
+
+  it("saves a capture under the page it was made on when the page moved meanwhile", () => {
+    let path = "/preview";
+    const store = new CaptureStore(() => path);
+    path = "/motion-test";
+    store.set(capture("a"), "/preview");
+    expect([...data.keys()]).toEqual(["motion-inspector:captures:v1:/preview"]);
+    expect(store.all()).toEqual([]);
+  });
 });

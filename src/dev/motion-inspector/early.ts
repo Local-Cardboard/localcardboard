@@ -25,7 +25,7 @@ export function earlyScript(): void {
   } catch {
     // unreadable: counts as stale
   }
-  if (!(Date.now() - at < 10_000)) {
+  if (!(Math.abs(Date.now() - at) < 10_000)) {
     try {
       sessionStorage.removeItem("motion-inspector:page-load-take");
     } catch {

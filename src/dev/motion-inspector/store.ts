@@ -42,8 +42,7 @@ export class CaptureStore {
   }
 
   /** Follows the route: a different path means that page's captures. */
-  private follow(): void {
-    const path = this.currentPath();
+  private follow(path = this.currentPath()): void {
     if (path === this.path) return;
     this.path = path;
     this.captures.clear();
@@ -84,8 +83,9 @@ export class CaptureStore {
     return Array.from(this.captures.values());
   }
 
-  set(capture: AnnotationCapture): void {
-    this.follow();
+  /** `path`: the page the note was made on, when the page may have moved since. */
+  set(capture: AnnotationCapture, path?: string): void {
+    this.follow(path);
     this.captures.set(capture.id, capture);
     this.save();
   }
@@ -107,6 +107,7 @@ export class CaptureStore {
 
   /** Drop captures whose annotation no longer exists in Agentation. */
   keepOnly(ids: Set<string>): void {
+    this.follow();
     this.delete(Array.from(this.captures.keys()).filter((id) => !ids.has(id)));
   }
 }

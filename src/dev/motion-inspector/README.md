@@ -34,9 +34,9 @@ This repo is private.
   ⇧L on a page the clock wasn't patched for (the bar stays after a router move to one) reloads nothing and sets no flag: the bar says so.
 - **The address:** Ronny opens the design pages at the HTTPS tailnet address (`CLAUDE.local.md` § Network; `tailscale serve` forwards it to `127.0.0.1:3000`).
   Copy and video takes need a secure page.
+  `next.config.ts` allows that host in `allowedDevOrigins`.
 - **Moving between pages in the app (#274):** a router move leaves the engine and the bar in place.
   The saved captures (`store.ts`, `motion-inspector:captures:v1:<path>`) follow the path as Agentation reads it, on every call, so a note made after a move is stored under the page it was made on and found again on a reload there.
-  `next.config.ts` allows that host in `allowedDevOrigins`.
 - **Next's dev badge is off** (`devIndicators: false` in `next.config.ts`): on a phone it sat on top of the bar and took its taps.
   Errors still show.
 - **Lint:** two React hooks rules are off for this folder (`eslint.config.mjs` says why).

@@ -45,4 +45,11 @@ describe("the early script's page-load flag (#274)", () => {
     expect(win.__motionInspectorEarly).toBeUndefined();
     expect(session.has(PAGE_LOAD_KEY)).toBe(false);
   });
+
+  it("ignores a flag stamped in the future", () => {
+    session.set(PAGE_LOAD_KEY, JSON.stringify({ speed: 1, at: Date.now() + 60_000 }));
+    earlyScript();
+    expect(win.__motionInspectorEarly).toBeUndefined();
+    expect(session.has(PAGE_LOAD_KEY)).toBe(false);
+  });
 });

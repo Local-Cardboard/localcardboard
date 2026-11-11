@@ -4,6 +4,7 @@
 
 import { SPEEDS, type Engine, type EngineSnapshot } from "./engine";
 import { realTime } from "./realtime";
+import { wantsMotionInspector } from "./wants";
 import { AMBIENT_FILTERS, DETAIL_LEVELS, type AmbientFilter, type DetailLevel } from "./types";
 
 /** What `state` returns: the engine state, trimmed to what a client can act on. */
@@ -231,7 +232,9 @@ export async function runCommand(
       });
 
     case "pageLoadTake":
-      // Reloads the page; the take shows up on the timeline once it loads.
+      // Reloads the page; the take shows up on the timeline once it loads. A page the
+      // clock wasn't patched for (after a router move to one) isn't reloaded.
+      if (!wantsMotionInspector(location)) return { reloading: false };
       void settle(50).then(() => engine.startPageLoadTake());
       return { reloading: true };
 
