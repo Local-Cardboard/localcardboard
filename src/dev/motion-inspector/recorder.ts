@@ -215,6 +215,15 @@ function valueProp(el: FormControl): "value" | "checked" {
     : "value";
 }
 
+/** The radios that share a name with `radio`: same form (or none) in the same tree. */
+function radioGroup(radio: HTMLInputElement): HTMLInputElement[] {
+  if (!radio.name) return [radio];
+  const root = radio.getRootNode() as Document | ShadowRoot;
+  return Array.from(root.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+    (r) => r.name === radio.name && r.form === radio.form,
+  );
+}
+
 /** "transform: x; opacity: 1" → Map */
 function parseStyle(text: string | null): Map<string, string> {
   const out = new Map<string, string>();
@@ -537,7 +546,18 @@ export class Recorder {
     const old = this.lastValues.has(el) ? this.lastValues.get(el)! : fallback;
     if (old === next) return;
     this.lastValues.set(el, next);
-    this.take.ops.push({ t: this.t(), type: "value", el, prop, old, next });
+    const t = this.t();
+    // The browser unchecked the group's other radio; scrubbing back must check it again.
+    if (el instanceof HTMLInputElement && el.type === "radio" && next === true) {
+      for (const other of radioGroup(el)) {
+        // A radio mounted after the take began has no noted value: its markup's.
+        const was = this.lastValues.has(other) ? this.lastValues.get(other) : other.defaultChecked;
+        if (other === el || was !== true) continue;
+        this.lastValues.set(other, false);
+        this.take.ops.push({ t, type: "value", el: other, prop, old: true, next: false });
+      }
+    }
+    this.take.ops.push({ t, type: "value", el, prop, old, next });
   };
 
   // ---- per frame ----

@@ -507,3 +507,16 @@ button {
 .text-variable[data-small] {
   font-variation-settings: "wght" 700;
 }
+
+/* The exit checks' radio group (#269) */
+.radio-choice {
+  display: flex;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+.radio-choice legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
