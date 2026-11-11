@@ -104,10 +104,15 @@ if (!IS_RUN && (DENSITY === null || REPEAT > 1)) {
       });
       const tag =
         REPEAT > 1 ? `[density ${density}, run ${round}/${REPEAT}]` : `[density ${density}]`;
+      let sawFail = false;
+      let errorLine = "";
       for (const stream of [child.stdout, child.stderr])
         createInterface({ input: stream }).on("line", (line) => {
           const failed = /^FAIL (.*?)(?: {2}— (.*))?$/.exec(line);
+          // The error's own line, not Node's version line after the stack.
+          if (!errorLine && /^\w*Error\b/.test(line.trim())) errorLine = line.trim().slice(0, 200);
           if (failed) {
+            sawFail = true;
             const seen = failures.get(density).get(failed[1]) ?? { count: 0, detail: "" };
             failures
               .get(density)
@@ -116,7 +121,15 @@ if (!IS_RUN && (DENSITY === null || REPEAT > 1)) {
           // A repeat prints each run's count, then the table below.
           if (REPEAT === 1 || !failed) console.log(`${tag} ${line}`);
         });
-      child.on("exit", (code) => resolve(code ?? 1));
+      child.on("exit", (code) => {
+        // A run that stopped before any check (no Chromium, an unknown section) prints no FAIL line.
+        if (code !== 0 && !sawFail) {
+          const name = `the run itself (exit ${code ?? "signal"}, no FAIL line)`;
+          const seen = failures.get(density).get(name) ?? { count: 0, detail: "" };
+          failures.get(density).set(name, { count: seen.count + 1, detail: errorLine });
+        }
+        resolve(code ?? 1);
+      });
     });
   const codes = [];
   for (let round = 1; round <= REPEAT; round++) {

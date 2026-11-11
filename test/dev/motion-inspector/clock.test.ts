@@ -127,7 +127,24 @@ describe("VirtualClock", () => {
     expect(c).toBe(b + 1);
     clock.setFrozen(false);
     real.advance(100);
-    expect(clock.dateNow()).toBe(a + 100); // the 1ms-per-call lead is gone
+    // The 1ms-per-call lead is kept, not repeated: it moves on from c.
+    expect(clock.dateNow()).toBe(c + 100);
+  });
+
+  it("never gives out a Date.now value twice across a freeze, a short run and a freeze (Greptile, #267)", () => {
+    const { real, clock } = setup();
+    clock.setSpeed(0.1);
+    clock.setFrozen(true);
+    const seen = new Set<number>();
+    for (let i = 0; i < 50; i++) seen.add(clock.dateNow());
+    clock.setFrozen(false);
+    real.advance(20); // 2 virtual ms at 0.1×
+    clock.setFrozen(true);
+    for (let i = 0; i < 50; i++) {
+      const v = clock.dateNow();
+      expect(seen.has(v)).toBe(false);
+      seen.add(v);
+    }
   });
 
   it("gives rAF callbacks virtual timestamps and holds them while frozen", () => {

@@ -34,7 +34,7 @@ export class VirtualClock {
   private frozen = false;
   private anchorReal: number;
   private anchorVirtual: number;
-  private readonly dateOffset: number;
+  private dateOffset: number;
   private lastDate = -Infinity;
   private lastRafTs = -Infinity;
 
@@ -77,8 +77,9 @@ export class VirtualClock {
   /**
    * Virtual Date.now(). Never goes backwards while running, and while frozen it
    * still increases by 1 per call, so IDs built from Date.now() (Agentation's
-   * annotation IDs) stay unique. Unfreezing drops that lead, or Date.now would
-   * stand still until virtual time caught up with it.
+   * annotation IDs) stay unique. Unfreezing moves that lead into the offset: Date.now
+   * goes on from the last value it gave, at the clock's pace, instead of standing still
+   * until virtual time caught up (#272) or going back and giving a value out twice.
    */
   dateNow(): number {
     let v = Math.floor(this.now() + this.dateOffset);
@@ -100,7 +101,10 @@ export class VirtualClock {
     if (frozen === this.frozen) return;
     this.reanchor();
     this.frozen = frozen;
-    if (!frozen) this.lastDate = -Infinity;
+    if (!frozen) {
+      const lead = this.lastDate - Math.floor(this.now() + this.dateOffset);
+      if (lead > 0) this.dateOffset += lead;
+    }
     this.rescheduleAll();
     if (!frozen && this.rafCallbacks.size > 0) this.requestRealFrame();
   }
