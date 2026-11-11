@@ -11,7 +11,7 @@ How a session works with Greptile, the outside code reviewer. The rules and thei
 
 ## The build PR
 
-1. **Open it at the milestone's first push**, as a draft: `gh pr create --draft --label build --milestone "<milestone>"`. Never mark it ready. Its body fills in as the build goes, and is finished after the last ticket ("Your decision, Ronny" and the rest).
+1. **Open it at the milestone's first push**: `gh pr create --label build --milestone "<milestone>"`. The repo's free GitHub plan has no drafts, so CI runs on every push too. Its body fills in as the build goes, and is finished after the last ticket ("Your decision, Ronny" and the rest).
 2. **Before merging the next ticket**, deal with the review of the last push:
    - `gh pr checks <n>` shows the check "Greptile Review". Still pending: carry on, and read it at the next stop. Don't wait for it. Its title names the tier that ran (`gh api repos/healingpro/localcardboard/commits/<sha>/check-runs --jq '.check_runs[]|select(.name=="Greptile Review")|.output.title'`): a build PR's should read "Plus review"; "Base review" means the `build` label is missing, so add it.
    - Greptile keeps one summary comment per PR (it starts `<!-- greptile_summary -->`) and edits it after every review: its footer reads "Reviews (n) · Last reviewed commit: …". A review that finds nothing new posts no new GitHub review and no new comment, so tell whether the last push was reviewed from that footer, not by counting reviews.
@@ -20,7 +20,7 @@ How a session works with Greptile, the outside code reviewer. The rules and thei
    - **Read once more after your last push.** A review lands five to ten minutes after its push, so the comments on a run's final push arrive after the run's last look. Read them before telling Ronny the work is done; slice 4's last two sat unanswered overnight.
    - **Wrong, or not worth fixing:** reply in its thread with the reason (`gh api repos/healingpro/localcardboard/pulls/<n>/comments/<id>/replies -f body=…`). Greptile learns from replies, so give the real reason; don't brush a comment off without one.
    - **List each comment you turned down** for Ronny, with its link and your reason: in the build PR's body under "Greptile comments turned down", and wherever the run records its guesses.
-3. **Before Ronny marks it ready**, once the last ticket is merged and its review dealt with, comment `@greptileai review this at apex`, wait for the review (it can take a while on a big PR), and deal with it as in step 2. Greptile puts 👀 on the request when it starts and 👍 when it is done. If neither appears within 15 minutes, say so to Ronny, who types the same comment (on PR #170, Nov 3, it obeyed our bot's request).
+3. **Before telling Ronny it is ready to merge**, once the last ticket is merged and its review dealt with, comment `@greptileai review this at apex`, wait for the review (it can take a while on a big PR), and deal with it as in step 2. Greptile puts 👀 on the request when it starts and 👍 when it is done. If neither appears within 15 minutes, say so to Ronny, who types the same comment (on PR #170, Nov 3, it obeyed our bot's request).
 4. **When Ronny asks for leftover credits to be used**, post the same Apex comment again, as many times as he says.
 
 ## Side PRs

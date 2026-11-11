@@ -21,7 +21,7 @@ Before design or data-model work, read the ADRs your task cites (decision 49 is 
 
 Settings come from environment variables; `.env.example` lists them.
 
-Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI runs on ready (non-draft) PRs and pushes to `main`; push work in progress without a PR, or as a draft, so it costs no CI minutes.
+Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI runs on every push to a PR and to `main`, on Blacksmith's runners (decision 21); push work in progress without a PR so it costs no CI minutes. `main` has no branch protection (decision 8): never push to it or merge; Ronny merges once CI passes.
 
 ## Workflow
 
@@ -29,12 +29,12 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 - One milestone per branch, through a PR that Ronny merges. Work of several tickets, upkeep included, gets a milestone of its own (decision 75).
 - Size each ticket to one behaviour, about 300 changed lines with tests. Base the estimate on past tickets' whole size, checks and tests included: `docs/agents/issue-tracker.md`, "Ticket size".
 - Work on the branch the shared folder is on; switch it only when Ronny names the branch. Put side branches in a git worktree.
-- A milestone's branch is its integration branch, built by `/implement-spec` or `/implement`. Its one PR opens as a draft, labelled `build`, at the milestone's first push, and Greptile reviews every push; handle its comments, on side PRs too, per `docs/agents/greptile.md`.
+- A milestone's branch is its integration branch, built by `/implement-spec` or `/implement`. Its one PR opens, labelled `build`, at the milestone's first push, and Greptile reviews every push; handle its comments, on side PRs too, per `docs/agents/greptile.md`.
 - `/implement-spec`: point each builder at `docs/agents/builder-brief.md`, and add only what's particular to its ticket.
 - `/implement`: every round of changes, Ronny's follow-ups included, ends with `/mattpocock-skills:code-review` from the last reviewed commit; name that commit in the round's report.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
 - If a change touches more than one container (web, database, imports), say so up front.
-- Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month.
+- Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month. The budget now is Blacksmith's 3,000 free minutes a month on the 2-CPU runner (decision 21).
 - When a milestone, PR or issue's work is done, remind Ronny to type `/mattpocock-skills:ask-matt`. Only remind him.
 
 ## Hard rules

@@ -2,7 +2,7 @@ name: CI
 
 # One workflow, one job, kept small on purpose: an earlier attempt at this
 # project spent about 11,500 Actions minutes in a month. Ask Ronny before
-# adding workflows, jobs, schedules, Docker builds or bots.
+# adding workflows, jobs, schedules, Docker builds or bots, or a bigger runner.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -21,7 +21,9 @@ jobs:
     name: CI
     # Drafts are work in progress; CI runs once the PR is marked ready.
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # Blacksmith's smallest runner: its free 3,000 minutes a month are counted
+    # in 2-CPU minutes, so a bigger runner spends them faster (decision 21).
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     env:
       # Throwaway credentials for the service container below; nothing real.
@@ -43,7 +45,7 @@ jobs:
           --health-retries 30
     steps:
       - name: Check out source
-        uses: useblacksmith/checkout@v1 # v7.0.1
+        uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
         with:
           persist-credentials: false
           fetch-depth: 0

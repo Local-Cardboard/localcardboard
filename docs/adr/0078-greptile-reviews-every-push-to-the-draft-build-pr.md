@@ -22,3 +22,4 @@ Greptile, an outside code reviewer, reviews our PRs on its startup program's 500
 
 - Nov 3, 2026, widened (Ronny, in the grilling after the architecture review of M8's search code): a branch of several tickets outside a milestone, first `search-deepening`, gets a build PR's reviews too
 - Nov 4, 2026, narrowed (Ronny, after making the whole-repo deepening its own milestone, M10): work of several tickets is now always a milestone (decision 75), so no new branch outside a milestone needs the widening above
+- Nov 11, 2026 (Ronny): no more drafts. The free GitHub organization the repo moved to (decision 21) has no draft PRs on a private repo, and CI on Blacksmith is cheap enough to run on every push. The build PR opens ready at the milestone's first push, CI runs on each push alongside Greptile's review, and the Apex review comes before Claude tells Ronny it is ready to merge.
