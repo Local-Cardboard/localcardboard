@@ -147,3 +147,170 @@ export function hookElementAnimate(onCreate: (anim: Animation) => void): void {
   };
   proto.__motionInspectorAnimate = true;
 }
+
+// ---- An animation's playbackRate: the page's value, and the browser's (#271) ----
+//
+// The browser runs a page animation at (the page's rate) × (our speed), so the
+// engine writes that product to `playbackRate`. A page that sets `playbackRate` or
+// calls `updatePlaybackRate` itself means its own rate, so these patches keep what
+// the page wrote as the base (the engine's `baseRate`) and hand the browser
+// base × speed; a page that reads `playbackRate` gets its own value back.
+// `applied` is the speed the browser's rate was last made for, so the page's
+// value is `rate / applied` even when the browser changed it itself (`reverse()`).
+
+interface RateConfig {
+  speed(): number;
+  isPageAnimation(anim: Animation): boolean;
+  base: WeakMap<Animation, number>;
+  applied: WeakMap<Animation, number>;
+  /** Animations with an `updatePlaybackRate` the browser hasn't applied yet. */
+  unsettled: WeakSet<Animation>;
+}
+
+interface RateOriginals {
+  get: () => number;
+  set: (value: unknown) => void;
+  update: (value: number) => void;
+  config: RateConfig | null;
+}
+
+type RateProto = Animation & { __motionInspectorRate?: RateOriginals };
+
+const RATE_EPSILON = 1e-9;
+
+/** The rate the browser runs the animation at (the page's rate × our speed). */
+export function rawPlaybackRate(anim: Animation): number {
+  const o = (Animation.prototype as RateProto).__motionInspectorRate;
+  return o ? o.get.call(anim) : anim.playbackRate;
+}
+
+export interface PlaybackRatePatch {
+  /** The browser's rate for the animation, not the page's. */
+  raw(anim: Animation): number;
+  /** Set the browser's rate (what the page reads is unchanged). */
+  setRaw(anim: Animation, rate: number): void;
+  /** False while an `updatePlaybackRate` the page made waits for the browser to apply it. */
+  settled(anim: Animation): boolean;
+}
+
+export function patchPlaybackRate(config: Omit<RateConfig, "unsettled">): PlaybackRatePatch | null {
+  const proto = Animation.prototype as RateProto;
+  const full: RateConfig = { ...config, unsettled: new WeakSet() };
+  let o = proto.__motionInspectorRate;
+  if (!o) {
+    const desc = Object.getOwnPropertyDescriptor(Animation.prototype, "playbackRate");
+    const update = Animation.prototype.updatePlaybackRate;
+    if (!desc?.get || !desc.set || !update) return null;
+    const orig: RateOriginals = {
+      get: desc.get as () => number,
+      set: desc.set as (value: unknown) => void,
+      update: update as (value: number) => void,
+      config: null,
+    };
+    o = orig;
+    // The page's rate for an animation we scale, or null for anything else.
+    const pageValue = (anim: Animation, c: RateConfig, raw: number): number | null => {
+      if (!c.isPageAnimation(anim)) return null;
+      const base = c.base.get(anim);
+      const applied = c.applied.get(anim);
+      if (base === undefined || applied === undefined) return null;
+      return Math.abs(raw - base * applied) <= RATE_EPSILON ? base : raw / applied;
+    };
+    // A page's value as a finite number, or null to let the browser handle (or reject) it.
+    const finite = (anim: Animation, c: RateConfig | null, value: unknown): number | null => {
+      if (!c || !c.isPageAnimation(anim)) return null;
+      const n = Number(value);
+      return Number.isFinite(n) ? n : null;
+    };
+    Object.defineProperty(Animation.prototype, "playbackRate", {
+      ...desc,
+      get(this: Animation) {
+        const raw = orig.get.call(this);
+        const c = orig.config;
+        return (c && pageValue(this, c, raw)) ?? raw;
+      },
+      set(this: Animation, value: unknown) {
+        const c = orig.config;
+        const n = finite(this, c, value);
+        if (!c || n === null) {
+          orig.set.call(this, value);
+          return;
+        }
+        const speed = c.speed();
+        orig.set.call(this, n * speed);
+        c.unsettled.delete(this);
+        c.base.set(this, n);
+        c.applied.set(this, speed);
+      },
+    });
+    Object.defineProperty(Animation.prototype, "updatePlaybackRate", {
+      configurable: true,
+      writable: true,
+      value: function updatePlaybackRate(this: Animation, value: number) {
+        const c = orig.config;
+        const n = finite(this, c, value);
+        if (!c || n === null) {
+          orig.update.call(this, value);
+          return;
+        }
+        const speed = c.speed();
+        orig.update.call(this, n * speed);
+        c.base.set(this, n);
+        c.applied.set(this, speed);
+        c.unsettled.add(this);
+      },
+    });
+    proto.__motionInspectorRate = orig;
+  }
+  o.config = full;
+  const read = o;
+  return {
+    raw: (anim) => read.get.call(anim),
+    setRaw: (anim, rate) => {
+      full.unsettled.delete(anim);
+      read.set.call(anim, rate);
+    },
+    settled: (anim) => {
+      if (!full.unsettled.has(anim)) return true;
+      const base = full.base.get(anim);
+      const applied = full.applied.get(anim);
+      if (
+        base !== undefined &&
+        applied !== undefined &&
+        Math.abs(read.get.call(anim) - base * applied) <= RATE_EPSILON
+      ) {
+        full.unsettled.delete(anim);
+        return true;
+      }
+      return false;
+    },
+  };
+}
+
+/**
+ * Tell the engine when the page itself calls `pause()` or `play()`, so a freeze
+ * doesn't undo it on unfreeze. The engine's own calls come through here too; it
+ * records an animation it paused only after pausing it.
+ */
+export function hookPageControl(onCall: (anim: Animation) => void): void {
+  const proto = Animation.prototype as Animation & {
+    __motionInspectorControl?: { onCall: (anim: Animation) => void };
+  };
+  if (proto.__motionInspectorControl) {
+    proto.__motionInspectorControl.onCall = onCall; // a new engine after a hot reload
+    return;
+  }
+  const hook = { onCall };
+  proto.__motionInspectorControl = hook;
+  for (const name of ["pause", "play"] as const) {
+    const original = Animation.prototype[name];
+    Animation.prototype[name] = function (this: Animation) {
+      original.call(this);
+      try {
+        hook.onCall(this);
+      } catch (err) {
+        console.warn("[motion-inspector] page control hook failed", err);
+      }
+    };
+  }
+}

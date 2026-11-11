@@ -3,6 +3,7 @@
 // inline style changes.
 
 import { animationTarget, camelToKebab, isToolUI } from "./dom";
+import { rawPlaybackRate } from "./patches";
 import { realTime } from "./realtime";
 import { styleRuleOf } from "./rule";
 import type { StyleRule } from "./types";
@@ -57,7 +58,7 @@ export class Registry {
     if (!target || isToolUI(target)) return null;
     const ct = typeof anim.currentTime === "number" ? anim.currentTime : 0;
     // Animation time runs at playbackRate per real ms; virtual time at speed per real ms.
-    const rate = anim.playbackRate || 1;
+    const rate = rawPlaybackRate(anim) || 1; // what the browser runs it at, our speed included
     const elapsedVirtual = (ct / rate) * this.speed();
     const entry: SeenAnimation = {
       anim,

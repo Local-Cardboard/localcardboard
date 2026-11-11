@@ -77,6 +77,12 @@ a delay is a 32-bit integer, so `Infinity`, `NaN`, 2³¹ms and a negative one fi
 a timer added while a frozen page is stepped waits for the next step (a callback that sets itself again with `setTimeout(fn, 0)` runs once per step, not forever);
 and `Date.now` called while frozen adds 1ms per call to stay unique, a lead it gives back on unfreeze.
 
+An animation runs in the browser at the page's rate × our speed, and the page sees only its own rate (#271).
+`playbackRate = 2` and `updatePlaybackRate(2)` on a page animation keep 2 as its base (`baseRate`) and give the browser 2 × speed; reading `playbackRate` gives 2 back, at any speed, and `reverse()` shows as -2.
+An animation the page pauses or plays while frozen leaves the list the freeze keeps, so unfreezing doesn't restart what the page stopped.
+Inspector code that needs the browser's rate (`registry.ts`, `capture.ts`, and the checks) reads it through `rawPlaybackRate`, since `anim.playbackRate` is the page's.
+Replay's ghost animations and the inspector's own UI animations are left alone.
+
 ### Recording and replay
 
 | File | Role |
