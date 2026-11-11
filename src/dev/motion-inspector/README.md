@@ -72,6 +72,12 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 | `registry.ts` | Every animation seen (kept 5s after finish, and until its element has been off the page for 5s, finished or not), plus JS-motion detection from inline style changes. |
 | `pick-watch.ts` | When a pick could answer differently (#275): a DOM mutation, a scroll or resize, a running or stepped animation that moves, resizes or fades its target near the pointer (any animation that is not transform, opacity or colour only counts every frame), and a refresh every 500ms. `Overlays` picks only then. |
 
+The virtual timers follow the browser's rules (#272):
+a timer's callback gets `window` as `this`;
+a delay is a 32-bit integer, so `Infinity`, `NaN`, 2³¹ms and a negative one fire at once (and 2³²+300 waits 300);
+a timer added while a frozen page is stepped waits for the next step (a callback that sets itself again with `setTimeout(fn, 0)` runs once per step, not forever);
+and `Date.now` called while frozen adds 1ms per call to stay unique, a lead it gives back on unfreeze.
+
 ### Recording and replay
 
 | File | Role |
