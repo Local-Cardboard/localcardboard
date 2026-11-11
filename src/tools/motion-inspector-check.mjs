@@ -11,10 +11,18 @@
 // one of the two.
 //
 // The checks are in named sections (`section("touch", …)` below). A full run takes
-// about two minutes; MOTION_CHECK_ONLY=touch,zoom runs just those sections, each
+// about four minutes; MOTION_CHECK_ONLY=touch,zoom runs just those sections, each
 // from a fresh page, in seconds. Use it while working on one part, then run the
 // whole thing once before committing. A section that throws or hangs stops the run
 // as a failed check that names the section and the last check it reached.
+//
+// A check that fails now and then: MOTION_CHECK_REPEAT=20 runs everything asked
+// for that many times and prints how often each check failed, with its last
+// failure text. Pair it with MOTION_CHECK_ONLY; twenty full runs take over an hour.
+// Timing checks fail more on a busy machine, and the two densities side by side
+// are half of that: MOTION_CHECK_SERIAL=1 runs density 1, then density 2. Set it
+// when something else heavy is running (another builder's checks, `npm test`),
+// and before calling a check flaky.
 //
 // It uses the dev server already on 127.0.0.1:3000, and starts one for the run
 // when there is none. MOTION_CHECK_URL points it at a dev server elsewhere.
@@ -28,12 +36,10 @@
 // Waits poll from Node, because a frozen page's own timers are frozen too.
 
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { findChromium } from "./chromium.mjs";
 import { motionInspector } from "../dev/motion-inspector/playwright.ts";
 
 const BASE = process.env.MOTION_CHECK_URL ?? "http://127.0.0.1:3000";
@@ -43,28 +49,10 @@ const ANNOTATIONS_KEY = "feedback-annotations-/motion-test";
 const VERBOSE = !!process.env.MOTION_CHECK_VERBOSE;
 // Unset: this process only starts one run per density (below).
 const DENSITY = process.env.MOTION_CHECK_DENSITY ? Number(process.env.MOTION_CHECK_DENSITY) : null;
-
-function findChromium() {
-  if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
-  const root = join(homedir(), ".cache", "ms-playwright");
-  const dirs = existsSync(root) ? readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)) : [];
-  dirs.sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
-  for (const d of dirs) {
-    for (const sub of [
-      "chrome-linux64",
-      "chrome-linux",
-      "chrome-mac/Chromium.app/Contents/MacOS",
-    ]) {
-      for (const bin of ["chrome", "Chromium"]) {
-        const p = join(root, d, sub, bin);
-        if (existsSync(p)) return p;
-      }
-    }
-  }
-  throw new Error(
-    "No Chromium found. Set CHROMIUM_PATH or run: npx playwright-core install chromium",
-  );
-}
+const REPEAT = Math.max(1, Number(process.env.MOTION_CHECK_REPEAT) || 1);
+const SERIAL = !!process.env.MOTION_CHECK_SERIAL;
+// Set on the runs this process starts, one per density and repeat.
+const IS_RUN = !!process.env.MOTION_CHECK_RUN;
 
 const results = [];
 function check(name, ok, detail = "") {
@@ -99,21 +87,57 @@ if (!(await serverUp())) {
   }
 }
 
-if (DENSITY === null) {
-  const run = (density) =>
+if (!IS_RUN && (DENSITY === null || REPEAT > 1)) {
+  const densities = DENSITY === null ? [1, 2] : [DENSITY];
+  // Per density, each check that failed: how often, and its last failure text.
+  const failures = new Map(densities.map((d) => [d, new Map()]));
+  const run = (density, round) =>
     new Promise((resolve) => {
       const child = spawn(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], {
-        env: { ...process.env, MOTION_CHECK_DENSITY: String(density), MOTION_CHECK_URL: BASE },
+        env: {
+          ...process.env,
+          MOTION_CHECK_DENSITY: String(density),
+          MOTION_CHECK_URL: BASE,
+          MOTION_CHECK_RUN: "1",
+        },
         stdio: ["ignore", "pipe", "pipe"],
       });
+      const tag =
+        REPEAT > 1 ? `[density ${density}, run ${round}/${REPEAT}]` : `[density ${density}]`;
       for (const stream of [child.stdout, child.stderr])
-        createInterface({ input: stream }).on("line", (line) =>
-          console.log(`[density ${density}] ${line}`),
-        );
+        createInterface({ input: stream }).on("line", (line) => {
+          const failed = /^FAIL (.*?)(?: {2}— (.*))?$/.exec(line);
+          if (failed) {
+            const seen = failures.get(density).get(failed[1]) ?? { count: 0, detail: "" };
+            failures
+              .get(density)
+              .set(failed[1], { count: seen.count + 1, detail: failed[2] ?? "" });
+          }
+          // A repeat prints each run's count, then the table below.
+          if (REPEAT === 1 || !failed) console.log(`${tag} ${line}`);
+        });
       child.on("exit", (code) => resolve(code ?? 1));
     });
-  const codes = await Promise.all([1, 2].map(run));
+  const codes = [];
+  for (let round = 1; round <= REPEAT; round++) {
+    if (SERIAL) for (const d of densities) codes.push(await run(d, round));
+    else codes.push(...(await Promise.all(densities.map((d) => run(d, round)))));
+  }
   if (ownServer) process.kill(-ownServer.pid);
+  if (REPEAT > 1) {
+    const rows = densities.flatMap((d) =>
+      Array.from(failures.get(d), ([name, f]) => ({ d, name, ...f })),
+    );
+    console.log(
+      rows.length
+        ? `\nFailed at least once in ${REPEAT} runs:`
+        : `\nNo check failed in ${REPEAT} runs.`,
+    );
+    for (const r of rows.sort((a, b) => b.count - a.count))
+      console.log(
+        `  [density ${r.d}] ${r.count}/${REPEAT}  ${r.name}${r.detail ? `  — ${r.detail}` : ""}`,
+      );
+  }
   process.exit(codes.some((code) => code !== 0) ? 1 : 0);
 }
 
