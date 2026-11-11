@@ -17,6 +17,22 @@ export function earlyScript(): void {
     return;
   }
   if (!flag) return;
+  // A flag older than a few seconds is left over from a reload that never started a take
+  // (this literal stays here: the layout injects only this function's text).
+  let at = 0;
+  try {
+    at = Number(JSON.parse(flag).at) || 0;
+  } catch {
+    // unreadable: counts as stale
+  }
+  if (!(Date.now() - at < 10_000)) {
+    try {
+      sessionStorage.removeItem("motion-inspector:page-load-take");
+    } catch {
+      // ignore
+    }
+    return;
+  }
   const early = {
     flag,
     records: [] as MutationRecord[],
