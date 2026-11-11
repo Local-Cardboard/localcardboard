@@ -52,6 +52,7 @@ function motionOf(
     kind: rec.kind,
     ...(rec.kind === "css-animation" ? { animation: rec.name } : {}),
     ...(rec.rule ? { rule: rec.rule } : {}),
+    ...((rec.timing.iterations ?? 1) !== 1 ? { iterations: rec.timing.iterations } : {}),
     properties: propertyRanges(keyframes),
     start,
     end,
@@ -121,6 +122,7 @@ const sameTiming = (a: SequenceMotion, b: SequenceMotion) =>
   a.rule?.selector === b.rule?.selector &&
   a.rule?.file === b.rule?.file &&
   a.easing === b.easing &&
+  a.iterations === b.iterations &&
   a.measured === b.measured &&
   // Measured properties of one change stop a frame or two apart.
   (a.measured ? Math.abs(a.end - b.end) < START_SLACK_MS : a.duration === b.duration);
@@ -204,6 +206,20 @@ function collapseSiblings(entries: Entry[]): SequenceMotion[] {
   });
 }
 
+/** A press and its click are this close at most; a longer hold is a press of its own. */
+const PRESS_TO_CLICK_MS = 1000;
+
+/** The pointerdown a click finished: the last one on its element, shortly before it. */
+function pressOf(click: InputEntry, take: Take): InputEntry | undefined {
+  return take.triggers.inputs.findLast(
+    (e) =>
+      e.kind === "pointerdown" &&
+      e.target === click.target &&
+      e.t <= click.t &&
+      click.t - e.t < PRESS_TO_CLICK_MS,
+  );
+}
+
 export function buildSequence(take: Take, opts: SequenceOptions = {}): SequenceGroup[] {
   const parts = opts.parts ?? labelParts;
   const { from, to } = opts.range ?? { from: 0, to: take.duration };
@@ -242,7 +258,11 @@ export function buildSequence(take: Take, opts: SequenceOptions = {}): SequenceG
     Omit<SequenceGroup, "motions"> & { entries: Entry[] }
   >();
   for (const { el, motion, link } of linked.sort((a, b) => a.clock - b.clock)) {
-    const key = link.input ?? noInputStretch(link.at);
+    // One press is one input: what a click's release starts joins the group its
+    // press already has (a field that reacts on the press, then again later).
+    const press = link.input?.kind === "click" ? pressOf(link.input, take) : undefined;
+    const input = press && groups.has(press) ? press : link.input;
+    const key = input ?? noInputStretch(link.at);
     const group = groups.get(key) ?? {
       at: link.at,
       // The grade of its first motion, the one closest to the input.

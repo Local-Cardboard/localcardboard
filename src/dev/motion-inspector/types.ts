@@ -163,6 +163,8 @@ export interface SequenceMotion {
   end: number;
   /** One iteration, ms; null when unknown. */
   duration: number | null;
+  /** How many times it runs, when more than once. */
+  iterations?: number;
   easing: string;
   delay: number;
   /** Still running at the end of the take or of the trim range. */

@@ -658,3 +658,38 @@ describe("buildSequence: Greptile's cases", () => {
     expect(motions.map((m) => m.element.text)).toEqual(["Late child"]);
   });
 });
+
+// Ronny's first paste of a slice 3 copy (Nov 10, 2026): one click on the search
+// bar read as two inputs, a pointerdown and then a click, each with its motions.
+describe("buildSequence: one press, one input", () => {
+  it("what a click's release starts joins the group its press already has", () => {
+    const press: InputEntry = {
+      t: 100,
+      kind: "pointerdown",
+      target: undo,
+      pointer: { x: 1, y: 1 },
+    };
+    const click: InputEntry = { t: 260, kind: "click", target: undo, pointer: { x: 1, y: 1 } };
+    const anims = [rec(notice, 105), rec(badge, 400)]; // one starts at the press, one after the release
+
+    const groups = buildSequence(take(anims, [press, click]), { parts });
+
+    expect(groups.map((g) => [inputOf(g), g.at, g.motions.map((m) => m.element.text)])).toEqual([
+      ["pointerdown Undo", 100, ["Notice", "Badge"]],
+    ]);
+  });
+
+  it("a click whose press started nothing is still the click", () => {
+    const press: InputEntry = {
+      t: 100,
+      kind: "pointerdown",
+      target: undo,
+      pointer: { x: 1, y: 1 },
+    };
+    const click: InputEntry = { t: 260, kind: "click", target: undo, pointer: { x: 1, y: 1 } };
+
+    const groups = buildSequence(take([rec(badge, 262)], [press, click]), { parts });
+
+    expect(groups.map(inputOf)).toEqual(["click Undo"]);
+  });
+});

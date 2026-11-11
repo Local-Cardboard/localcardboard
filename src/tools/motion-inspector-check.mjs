@@ -2760,7 +2760,7 @@ section("page-load", async () => {
   );
   check(
     "Performance section: Lapse layout with dropped frames and property costs",
-    /## Performance \(LoAF tier, recorded at 1×, display \d+Hz\)\n\n- (No long frames|\d+ long frames?)[^\n]*\n- (No dropped-frame clusters detected|Dropped-frame clusters: [^\n]+)\n- Animated property costs: [^\n]*section\.section animates transform \(composite\), opacity \(composite\)/.test(
+    /## Performance \(LoAF tier, recorded at 1×, display \d+Hz\)\n\n- (No long frames|\d+ long frames?)[^\n]*\n- (No dropped-frame clusters detected|Dropped-frame clusters: [^\n]+)\n- Animated property costs: [^\n]*section\.section animates opacity \(composite\), transform \(composite\)/.test(
       plExport,
     ),
     plExport.match(/## Performance[\s\S]*?\n\n/)?.[0],

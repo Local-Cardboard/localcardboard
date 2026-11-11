@@ -512,7 +512,9 @@ export function propertyCosts(elements: ElementSnap[]): string | null {
         props.set(p.property, (props.get(p.property) ?? false) || a.kind === "js");
     if (!props.size) continue;
     const shared = sharedLabel(el);
-    const what = Array.from(props, ([p, js]) => `${p} (${costLabel(p, js)})`).join(", ");
+    // In one order, so alike elements group whichever of their animations was seen first.
+    const sorted = Array.from(props).sort(([a], [b]) => a.localeCompare(b));
+    const what = sorted.map(([p, js]) => `${p} (${costLabel(p, js)})`).join(", ");
     const key = `${shared}|${what}`;
     const g = groups.get(key);
     if (g) g.count++;
@@ -589,6 +591,9 @@ function inputWords(input: NonNullable<SequenceGroup["input"]>, on: string): str
       return `key ${input.key === " " ? "Space" : input.key} on ${on}`;
     case "unhover":
       return `pointer left ${on}`;
+    case "pointerdown":
+      // The press of a click: what it starts comes before the click itself.
+      return `press ${on}`;
     default:
       return `${input.kind} ${on}`;
   }
@@ -613,6 +618,8 @@ function motionLine(m: SequenceMotion, label: (p: LabelParts) => string, digits:
   const timing = [
     m.animation ? localClass(m.animation) : "",
     m.duration !== null ? ms(m.duration) : "",
+    // A repeating one's span is its duration that many times over.
+    m.iterations ? `×${m.iterations}` : "",
     m.easing,
   ].filter(Boolean);
   const notes = [

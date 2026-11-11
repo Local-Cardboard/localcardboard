@@ -4,6 +4,7 @@ import {
   formatExport,
   inspectLines,
   progressLabel,
+  propertyCosts,
   roundValue,
   valueText,
 } from "@/dev/motion-inspector/format";
@@ -1230,5 +1231,58 @@ describe("the stylesheet rule", () => {
     expect(text).toContain("Transitions: transform 150ms ease-out\n");
     expect(text).toContain("Web Animations: slide 500ms linear\n");
     expect(text).not.toContain("set by");
+  });
+});
+
+// From Ronny's first paste of a slice 3 copy (Nov 10, 2026).
+describe("formatExport, from Ronny's try of slice 3", () => {
+  it("groups alike elements whatever order their properties come in", () => {
+    const card = (key: string, properties: string[]): ElementSnap => ({
+      ...menu,
+      label: "g.card",
+      parts: partsOf(key, "g", ["card"]),
+      anims: properties.map((property) =>
+        anim({
+          name: property,
+          properties: [{ property, current: "1", from: "0", to: "1", path: null }],
+        }),
+      ),
+    });
+    const elements = [card("a", ["transform", "opacity"]), card("b", ["opacity", "transform"])];
+
+    expect(propertyCosts(elements)).toBe(
+      "2 × g.card animates opacity (composite), transform (composite)",
+    );
+  });
+
+  it("says how many times a repeating animation runs, so its span adds up", () => {
+    // deckIn 400ms, twice: 3038–3838ms.
+    const text = formatExport({
+      frame: takeFrame(),
+      detail: "moderate",
+      annotations: [],
+      sequence: {
+        trimmed: null,
+        groups: [
+          {
+            at: 2898,
+            input: { kind: "click", element: undoButton, grade: "async" },
+            motions: [
+              motion({
+                element: partsOf("incoming", "g", ["card", "incoming"]),
+                kind: "css-animation",
+                animation: "search-bar-module__BvPSCq__deckIn",
+                start: 3038,
+                end: 3838,
+                duration: 400,
+                iterations: 2,
+              }),
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(text).toContain("3038–3838ms g.card: opacity 0 → 1 (deckIn 400ms ×2 ease-out)");
   });
 });
