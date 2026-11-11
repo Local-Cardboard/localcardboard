@@ -12,6 +12,7 @@
 //   ⇧V     video take: start (the browser asks to share this tab), stop; on a
 //          video take's timeline, switch between the video and the replayed page
 //   ← →    on the timeline: previous / next recorded frame; frozen: → steps one frame
+//          (held, they keep stepping, one frame per key repeat)
 //   ↑ ↓    while Inspect or Annotate is on: step the outline out to the parent and
 //          back in (the page no longer scrolls by these keys; the trackpad still does)
 //   hold S + click   scope the next take to elements (click the page background to
@@ -74,7 +75,9 @@ export function installShortcuts(engine: Engine, actions: ShortcutActions): () =
       if (!e.repeat) engine.stepPick(e.code === "ArrowUp" ? 1 : -1);
       return;
     }
-    if (e.repeat) return;
+    const arrow = !e.shiftKey && !e.altKey && (e.code === "ArrowLeft" || e.code === "ArrowRight");
+    // A held ← or → keeps stepping; every other shortcut ignores the repeats.
+    if (e.repeat && !arrow) return;
 
     if (e.code === "KeyS" && !e.shiftKey && !e.altKey) {
       if (engine.getState().mode === "idle" && !actions.isAnnotating())
@@ -86,7 +89,7 @@ export function installShortcuts(engine: Engine, actions: ShortcutActions): () =
       engine.toggleFreeze();
       return;
     }
-    if (!e.shiftKey && !e.altKey && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+    if (arrow) {
       const st = engine.getState();
       if (st.mode !== "replay" && !st.frozen) return;
       e.preventDefault();
