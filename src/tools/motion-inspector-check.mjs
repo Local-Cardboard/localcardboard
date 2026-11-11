@@ -49,6 +49,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { ensureDevServer } from "./dev-server.mjs";
 import { BASE, DENSITY, IS_RUN, REPEAT, SERIAL, TEST_PAGE, VERBOSE } from "./motion-checks/env.mjs";
 
 // The code as it stands: the commit, and the uncommitted changes under src/.
@@ -89,30 +90,7 @@ function finish(code) {
 }
 
 // The dev server: the one already running, or one of our own for this run.
-const serverUp = () =>
-  fetch(TEST_PAGE).then(
-    (r) => r.ok,
-    () => false,
-  );
-let ownServer = null;
-if (!(await serverUp())) {
-  if (process.env.MOTION_CHECK_URL) throw new Error(`No dev server answers at ${TEST_PAGE}.`);
-  // Its own process group, so stopping it takes Next's child processes too.
-  ownServer = spawn("npx", ["next", "dev", "-H", "127.0.0.1", "-p", "3000"], {
-    detached: true,
-    stdio: "ignore",
-  });
-  const giveUp = Date.now() + 90_000;
-  while (!(await serverUp())) {
-    if (Date.now() > giveUp) {
-      process.kill(-ownServer.pid);
-      throw new Error(
-        "The dev server didn't answer within 90s. Is port 3000 taken by something else?",
-      );
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-}
+const stopServer = await ensureDevServer(TEST_PAGE, { canStart: !process.env.MOTION_CHECK_URL });
 
 if (!IS_RUN && (DENSITY === null || REPEAT > 1)) {
   const densities = DENSITY === null ? [1, 2] : [DENSITY];
@@ -163,7 +141,7 @@ if (!IS_RUN && (DENSITY === null || REPEAT > 1)) {
     if (SERIAL) for (const d of densities) codes.push(await run(d, round));
     else codes.push(...(await Promise.all(densities.map((d) => run(d, round)))));
   }
-  if (ownServer) process.kill(-ownServer.pid);
+  stopServer();
   if (REPEAT > 1) {
     const rows = densities.flatMap((d) =>
       Array.from(failures.get(d), ([name, f]) => ({ d, name, ...f })),
@@ -247,7 +225,7 @@ try {
   check("no page errors or inspector warnings", errors.length === 0, errors.join(" | "));
 } finally {
   await browser.close();
-  if (ownServer) process.kill(-ownServer.pid);
+  stopServer();
 }
 
 const failed = results.filter((r) => !r.ok);

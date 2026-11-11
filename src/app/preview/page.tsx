@@ -68,7 +68,11 @@ export default function PreviewPage() {
               {component.states.map((state) => (
                 <figure key={state.label} className={styles.state}>
                   <figcaption className={styles.label}>{state.label}</figcaption>
-                  <div className={styles.frame} style={{ ...siteFont, minHeight: state.height }}>
+                  <div
+                    className={styles.frame}
+                    data-frame={state.label}
+                    style={{ ...siteFont, minHeight: state.height }}
+                  >
                     {state.render()}
                   </div>
                 </figure>
