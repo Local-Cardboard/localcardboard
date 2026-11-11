@@ -72,11 +72,22 @@ export class Registry {
       rule: ruleOrNone(anim),
     };
     this.seen.set(anim, entry);
-    anim.finished.then(
+    this.watchEnd(entry);
+    return entry;
+  }
+
+  private watchEnd(entry: SeenAnimation): void {
+    entry.anim.finished.then(
       () => this.markEnded(entry, false),
       () => this.markEnded(entry, true),
     );
-    return entry;
+  }
+
+  /** A finished animation played again is running, not finished: wait for its next end. */
+  private revive(entry: SeenAnimation): void {
+    entry.endedAt = entry.endedReal = null;
+    entry.canceled = false;
+    this.watchEnd(entry);
   }
 
   private markEnded(entry: SeenAnimation, canceled: boolean): void {
@@ -94,8 +105,8 @@ export class Registry {
     const now = this.now();
     const out: SeenAnimation[] = [];
     for (const entry of this.seen.values()) {
+      if (entry.endedAt !== null && entry.anim.playState === "running") this.revive(entry);
       if (entry.endedAt === null || entry.canceled) continue;
-      if (entry.anim.playState === "running") continue; // played again since it finished
       if (now - entry.endedAt > withinVirtualMs) continue;
       if (!entry.target.isConnected) continue;
       out.push(entry);
@@ -114,18 +125,14 @@ export class Registry {
   prune(): void {
     const real = realTime.now();
     for (const [anim, entry] of this.seen) {
+      if (entry.endedAt !== null && anim.playState === "running") this.revive(entry);
       // An element off the page for a while lets go of its animation, finished or not
       // (an endless script animation never finishes, and would keep the element alive).
       if (entry.target.isConnected) entry.offPageSince = null;
       else entry.offPageSince ??= real;
-      if (entry.offPageSince !== null && real - entry.offPageSince > KEEP_FINISHED_REAL_MS)
-        this.seen.delete(anim);
-      else if (
-        entry.endedReal !== null &&
-        real - entry.endedReal > KEEP_FINISHED_REAL_MS &&
-        anim.playState !== "running" // a finished animation played again is not old news
-      )
-        this.seen.delete(anim);
+      const gone = entry.offPageSince !== null && real - entry.offPageSince > KEEP_FINISHED_REAL_MS;
+      const old = entry.endedReal !== null && real - entry.endedReal > KEEP_FINISHED_REAL_MS;
+      if (gone || old) this.seen.delete(anim);
     }
     const now = this.now();
     for (const [el, props] of this.jsElements) {

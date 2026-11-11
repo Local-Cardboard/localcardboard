@@ -70,7 +70,7 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 | `realtime.ts`, `patches.ts` | Real-time functions; global patches; `Animation.startTime`/`document.timeline` in virtual time (for Motion); `Element.animate` hook. |
 | `engine.ts` | `Engine` / `getSharedEngine()`. Speed, freeze, detail, filter, mode (idle/recording/replay), inspect, scope, recording/replay control, page-load takes, performance, captures, export, clipboard. |
 | `registry.ts` | Every animation seen (kept 5s after finish, and until its element has been off the page for 5s, finished or not), plus JS-motion detection from inline style changes. |
-| `pick-watch.ts` | When a pick could answer differently (#275): a DOM mutation, a scroll or resize, a running animation that moves, resizes or fades its target near the pointer (or changes layout anywhere), and a refresh every 500ms. `Overlays` picks only then. |
+| `pick-watch.ts` | When a pick could answer differently (#275): a DOM mutation, a scroll or resize, a running or stepped animation that moves, resizes or fades its target near the pointer (any animation that is not transform, opacity or colour only counts every frame), and a refresh every 500ms. `Overlays` picks only then. |
 
 ### Recording and replay
 
@@ -425,7 +425,7 @@ The page underneath is the DOM replay at the same moment, so annotating and insp
   A container query's condition and an `@scope` rule's bounds aren't tested, so their rules always count.
   A nested rule prints with its parent's selector as `:is(parent) child`, which the file doesn't hold as written.
   The rule is read when the animation is first seen, so one already running when the inspector loads is named by the rules that apply then.
-- **Picking:** with the pointer still, a change `pick-watch.ts` cannot see (a font or image loading, a stylesheet rule swapped) is picked up within 500ms, not at once; an animation that only draws (transform, opacity, colour) far from the pointer is taken not to change the pick.
+- **Picking:** with the pointer still, a change `pick-watch.ts` cannot see (a font or image loading, a stylesheet rule swapped) is picked up within 500ms, not at once; an animation that only draws (transform, opacity, colour) is taken not to change the pick unless its target's box is near the pointer, so a child that overflows an animated parent's box and sweeps under a still pointer waits for that refresh too.
 - **Picking:** a click-through layer that covers the page and draws something (a texture, a vignette with `pointer-events: none`) is on top everywhere, so it is what gets picked.
   Whether a clicks-off element paints over the browser's hit is a reading of the stacking rules, not the browser's answer: unusual stacking (the top layer, `mix-blend-mode`, a negative z-index behind its own parent) can be read wrong.
   Elements with clicks off inside the page's own shadow roots are not found.

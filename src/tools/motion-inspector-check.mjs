@@ -4760,6 +4760,50 @@ section("cost", async () => {
     "a layout animation away from the pointer that pushes a box under it: the box is outlined",
     await sweeps("push"),
   );
+
+  // A frozen page stepped a frame at a time: the animation's time moves with nothing
+  // else changing, and the outline still follows it.
+  await engine(() => window.__motionInspector.toggleFreeze());
+  await wait(200);
+  await engine(
+    ({ spot }) => {
+      const el = document.createElement("div");
+      el.dataset.pick = "stepper";
+      el.style.cssText = `position:fixed;left:${spot.x - 150}px;top:${spot.y - 40}px;width:80px;height:80px;background:#c33;z-index:5;pointer-events:none`;
+      document.body.append(el);
+      el.animate([{ transform: "translateX(0)" }, { transform: "translateX(300px)" }], {
+        duration: 1000,
+        easing: "linear",
+      });
+    },
+    { spot },
+  );
+  // Outlined within a step or two of covering the pointer, not by the next refresh.
+  let steppedOver = false;
+  let coveredAt = null;
+  for (let i = 0; i < 60 && !steppedOver && (coveredAt === null || i - coveredAt <= 1); i++) {
+    await engine(() => window.__motionInspector.stepFrozen(16.7));
+    await wait(80);
+    const [outlined, covers] = await Promise.all([
+      outlinedBy(".inspect-box"),
+      engine(
+        ({ spot }) => {
+          const r = document.querySelector("[data-pick=stepper]").getBoundingClientRect();
+          return r.left < spot.x - 10 && r.right > spot.x + 10;
+        },
+        { spot },
+      ),
+    ]);
+    if (covers) coveredAt ??= i;
+    if (coveredAt !== null && i - coveredAt <= 1) steppedOver = outlined === "stepper";
+  }
+  check(
+    "stepping a frozen page a frame at a time, a box that slides under a still pointer is outlined",
+    steppedOver,
+  );
+  await engine(() => document.querySelector("[data-pick=stepper]").remove());
+  await engine(() => window.__motionInspector.toggleFreeze());
+  await wait(300);
   await engine(() => window.__motionInspector.toggleInspect());
   await page.mouse.move(5, 5);
 
@@ -4807,12 +4851,18 @@ section("cost", async () => {
     const whenFinished = listed();
     a.play();
     const result = { whenFinished, state: a.playState, whenPlayedAgain: listed() };
+    await a.finished;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    result.afterSecondFinish = listed();
     a.cancel();
     return result;
   });
   check(
-    "a finished animation played again is not in recentlyFinished",
-    again.whenFinished && again.state === "running" && !again.whenPlayedAgain,
+    "a finished animation played again is not in recentlyFinished until it ends again",
+    again.whenFinished &&
+      again.state === "running" &&
+      !again.whenPlayedAgain &&
+      again.afterSecondFinish,
     JSON.stringify(again),
   );
 });

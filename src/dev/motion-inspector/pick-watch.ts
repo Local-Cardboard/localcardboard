@@ -5,8 +5,9 @@
 // - the view scrolling (any scroller) or resizing;
 // - a running animation whose target moved, resized or faded, or an animation starting or ending.
 //   One that only draws (transform, opacity, colour) matters only near the pointer: a
-//   pulsing dot across the page cannot change the pick. One that changes layout
-//   (width, top, margin) can push anything, so it matters wherever it is;
+//   pulsing dot across the page cannot change the pick. Any other (width, top,
+//   clip-path, z-index, a variable) can change it anywhere, so it counts every frame.
+//   A frozen page's paused animations count when stepped or scrubbed;
 // - a safety refresh every REFRESH_MS, for what none of those sees (a font or image
 //   loading, a stylesheet change, a clip-path).
 
@@ -25,7 +26,6 @@ const DRAW_ONLY = new Set([
   "opacity",
   "visibility",
   "filter",
-  "clipPath",
   "color",
   "backgroundColor",
   "borderColor",
@@ -56,11 +56,13 @@ interface Look {
   box: DOMRect;
 }
 
-function lookOf(el: Element): Look {
+function lookOf(anim: Animation, el: Element): Look {
   const box = el.getBoundingClientRect();
   const s = getComputedStyle(el);
+  // A paused animation's time moves when the page is stepped or scrubbed.
+  const at = anim.playState === "running" ? "" : anim.currentTime;
   return {
-    key: `${box.left} ${box.top} ${box.width} ${box.height} ${s.opacity} ${s.visibility} ${s.display}`,
+    key: `${box.left} ${box.top} ${box.width} ${box.height} ${s.opacity} ${s.visibility} ${s.display} ${at}`,
     box,
   };
 }
@@ -101,22 +103,19 @@ export function watchPage(): PageWatch {
     const next = new Map<Animation, Look>();
     let moved = false;
     for (const anim of document.getAnimations()) {
-      if (anim.playState !== "running") continue;
+      if (anim.playState !== "running" && anim.playState !== "paused") continue;
       const target = animationTarget(anim);
       if (!target || isToolUI(target)) continue;
-      const look = lookOf(target);
+      const look = lookOf(anim, target);
       next.set(anim, look);
       const before = looks.get(anim);
+      if (!drawsOnly(anim)) {
+        if (anim.playState === "running" || before?.key !== look.key) moved = true;
+        continue;
+      }
       if (before?.key === look.key) continue;
       // A new one, or one that changed. A drawing-only one counts near the pointer.
-      if (
-        !before ||
-        !pointer ||
-        !drawsOnly(anim) ||
-        near(look.box, pointer) ||
-        near(before.box, pointer)
-      )
-        moved = true;
+      if (!before || !pointer || near(look.box, pointer) || near(before.box, pointer)) moved = true;
     }
     if (next.size !== looks.size) moved = true; // one ended
     looks = next;

@@ -185,7 +185,7 @@ export function Overlays({
         if (!pointerMoved && !viewMoved && !pageChanged) {
           // The outline is placed every frame below; only the pick is skipped.
           const last = engine.currentPick();
-          if (last?.isConnected) return last;
+          if (!last || last.isConnected) return last; // nothing under the pointer stays nothing
         }
         pointerMoved = false;
         return engine.pick(p.x, p.y);
