@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  correctTransformList,
-  roundFontValue,
-  trueFontKeyframes,
-} from "@/dev/motion-inspector/density";
+import { correctTransformList } from "@/dev/motion-inspector/density";
+import { roundFontValue, trueFontKeyframes } from "@/dev/motion-inspector/fonts";
 
 describe("correctTransformList", () => {
   it("divides lengths only: percentages, scale factors and angles stay", () => {
@@ -51,6 +48,7 @@ describe("roundFontValue", () => {
     expect(roundFontValue("16.0001px")).toBe("16px");
     expect(roundFontValue("699.9921875")).toBe("699.99");
     expect(roundFontValue('"wght" 699.992')).toBe('"wght" 699.99');
+    expect(roundFontValue('"XT01" 400.004, "opsz" 12.5')).toBe('"XT01" 400, "opsz" 12.5');
     expect(roundFontValue("20px")).toBe("20px");
     expect(roundFontValue("normal")).toBe("normal");
   });
@@ -116,6 +114,14 @@ describe("trueFontKeyframes", () => {
     const idle = new FakeTransition();
     idle.currentTime = null;
     expect(trueFontKeyframes(idle as unknown as Animation, {} as Element, plain)).toBe(plain);
+  });
+
+  it("keeps the reported keyframes where the browser gives no value", () => {
+    const anim = new FakeTransition();
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+    const plain = reported();
+    expect(trueFontKeyframes(anim as unknown as Animation, {} as Element, plain)).toBe(plain);
+    expect(anim.currentTime).toBe(150);
   });
 
   it("puts the time back when reading throws", () => {

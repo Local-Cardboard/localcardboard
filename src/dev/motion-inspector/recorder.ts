@@ -11,7 +11,8 @@
 // Times are recording time: virtual ms since the take started, so a take
 // recorded at 0.25× is measured in animation time, like the export.
 
-import { pageFactor, transformFactor, trueFontKeyframes, trueValue } from "./density";
+import { pageFactor, transformFactor, trueValue } from "./density";
+import { trueFontKeyframes } from "./fonts";
 import { animationTarget, isToolUI, labelParts } from "./dom";
 import { isGhost } from "./ghosts";
 import { realToRecording, type PerfSummary } from "./perf";

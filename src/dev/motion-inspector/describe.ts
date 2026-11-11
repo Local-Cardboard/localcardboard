@@ -1,6 +1,7 @@
 // Turn live Animation objects (and JS-driven style changes) into AnimInfo.
 
-import { transformFactor, trueFontKeyframes, trueValue } from "./density";
+import { transformFactor, trueValue } from "./density";
+import { trueFontKeyframes } from "./fonts";
 import { animationTarget, camelToKebab } from "./dom";
 import { parseEasing } from "./easing";
 import { localClass } from "./names";
