@@ -1,6 +1,6 @@
 // Turn live Animation objects (and JS-driven style changes) into AnimInfo.
 
-import { transformFactor, trueValue } from "./density";
+import { transformFactor, trueFontKeyframes, trueValue } from "./density";
 import { animationTarget, camelToKebab } from "./dom";
 import { parseEasing } from "./easing";
 import { localClass } from "./names";
@@ -136,7 +136,7 @@ export function describeAnimation(anim: Animation, opts: DescribeOptions): AnimI
   const kind = opts.override?.kind ?? kindOf(anim);
   const timing = effect.getTiming();
   const computed = effect.getComputedTiming();
-  const rawKeyframes = effect.getKeyframes();
+  const rawKeyframes = trueFontKeyframes(anim, target, effect.getKeyframes());
   // A live transition's distances; a ghost is no transition, and its keyframes are already true.
   const factor = transformFactor(anim, target);
 

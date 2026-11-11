@@ -79,7 +79,7 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 | `replay.ts` | Scrubbing on the real DOM. A freeze sheet (`transition/animation: none`), parked script animations (`effect = null`), undo/redo of ops to the playhead, and paused "ghost" WAAPI animations at their exact time, with held end values (below). Exit redoes ops to the end, flushes, removes the sheet, and resumes CSS animations where the take left them. |
 | `ghosts.ts` | Marks ghost animations so everything else ignores them. |
 | `early.ts` | ⇧L: a dev-only inline `<head>` script (injected by `src/app/layout.tsx`) that records DOM and CSS animations from document_start when the sessionStorage flag `motion-inspector:page-load-take` is set. |
-| `density.ts` | True distances for CSS transitions on `transform` (see Density): measures the page's factor with a hidden probe transition, and divides the lengths in a transform list by it. |
+| `density.ts` | True distances for CSS transitions on `transform` (see Density): measures the page's factor with a hidden probe transition, and divides the lengths in a transform list by it. Also the true ends of a transition on a font property (see Font properties). |
 
 #### Density
 
@@ -88,6 +88,15 @@ On a Retina screen a `translateY(-4px)` reads as `translateY(-8px)`, so a take m
 The page itself is right, and so are percentages, scale factors, every other property, CSS animations and script animations (measured in Chromium 156; the table is in #247).
 `density.ts` divides the lengths back wherever a transition's keyframes are read: when the recorder notes an animation (the ghosts are built from the corrected keyframes) and when a live frame is described.
 The factor is measured when a take starts and when the density changes.
+
+#### Font properties
+
+Chromium reports a CSS transition on `font-size`, `font-weight` or `font-variation-settings` as the same value at both ends (`0px → 0px`, `400 → 400`, `normal → normal`), at any density and with no inspector on the page (measured in Chromium 156).
+Left alone, a take's ghost made the text 0px tall, or never changed its weight, and the copy printed the same value twice.
+`trueFontKeyframes` (`density.ts`) reads the real ends: it seeks the transition to 0 and to its end, reads the element's computed style, and puts `currentTime` back in the same task, so no frame is drawn and the page gets no `transitionend` or `transitioncancel` from it.
+The values are rounded to two decimals (`16.0001px` → `16px`) and read once per transition.
+The recorder uses it when it notes an animation and `describe.ts` when it describes a live one; CSS animations, script animations and ghosts come back as they are.
+Line-height, padding in `em`, letter-spacing, word-spacing and margin in `rem` already read right and are left alone.
 
 #### Held end values
 
