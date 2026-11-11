@@ -66,14 +66,24 @@ function layoutProblems() {
   for (const frame of frames) {
     const label = `frame "${frame.dataset.frame}"`;
     const box = frame.getBoundingClientRect();
-    let shown = 0;
+    // Something to see: text, or an element that draws itself. A sized wrapper
+    // with nothing in it is not, and neither is text that CSS hides.
+    let shown = false;
+    const visible = (el) => el.checkVisibility({ visibilityProperty: true });
+    const texts = document.createTreeWalker(frame, NodeFilter.SHOW_TEXT);
+    for (let text = texts.nextNode(); text && !shown; text = texts.nextNode()) {
+      if (!text.data.trim() || !visible(text.parentElement)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const { width, height } = range.getBoundingClientRect();
+      shown = width > 0 && height > 0;
+    }
     // The widest overrun only: its children overrun too, and say nothing new.
     let worst = null;
     for (const el of frame.querySelectorAll("*")) {
       const rect = el.getBoundingClientRect();
-      if (!rect.width || !rect.height || !el.checkVisibility({ visibilityProperty: true }))
-        continue;
-      shown++;
+      if (!rect.width || !rect.height || !visible(el)) continue;
+      shown ||= el.matches("img, svg, canvas, video, input, textarea, select");
       // The part of the box a clipping parent inside the frame leaves showing.
       // A floating panel (position: absolute) is cut only by the parents it is
       // placed against, not by an unpositioned one in between.
@@ -91,7 +101,7 @@ function layoutProblems() {
       const over = Math.max(box.left - left, right - box.right);
       if (over > SLACK && right > left && (!worst || over > worst.over)) worst = { el, over };
     }
-    if (!shown && !frame.textContent.trim()) problems.push(`${label} is empty`);
+    if (!shown) problems.push(`${label} is empty`);
     if (worst)
       problems.push(
         `${label}: ${name(worst.el)} shows ${Math.round(worst.over)}px past the frame's edge`,
