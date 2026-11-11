@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { correctTransformList } from "@/dev/motion-inspector/density";
+import { roundFontValue, trueFontKeyframes } from "@/dev/motion-inspector/fonts";
 
 describe("correctTransformList", () => {
   it("divides lengths only: percentages, scale factors and angles stay", () => {
@@ -37,5 +38,101 @@ describe("correctTransformList", () => {
     );
     expect(correctTransformList("none", 2)).toBe("none");
     expect(correctTransformList("scale(0.98) rotate(45deg)", 2)).toBe("scale(0.98) rotate(45deg)");
+  });
+});
+
+// ---- font properties (#268) ----
+
+describe("roundFontValue", () => {
+  it("rounds to two decimals and drops trailing zeros", () => {
+    expect(roundFontValue("16.0001px")).toBe("16px");
+    expect(roundFontValue("699.9921875")).toBe("699.99");
+    expect(roundFontValue('"wght" 699.992')).toBe('"wght" 699.99');
+    expect(roundFontValue('"XT01" 400.004, "opsz" 12.5')).toBe('"XT01" 400, "opsz" 12.5');
+    expect(roundFontValue("20px")).toBe("20px");
+    expect(roundFontValue("normal")).toBe("normal");
+  });
+});
+
+describe("trueFontKeyframes", () => {
+  /** A CSSTransition on `fontSize` whose computed style follows `currentTime` (20px → 16px over 400ms). */
+  class FakeTransition {
+    currentTime: number | null = 150;
+    seeks: number[] = [];
+    effect = { getComputedTiming: () => ({ endTime: 400 }), pseudoElement: null };
+    readSize(): string {
+      this.seeks.push(this.currentTime ?? -1);
+      return `${(20 - (4 * (this.currentTime ?? 0)) / 400).toFixed(4)}px`;
+    }
+  }
+  const reported = (): Keyframe[] => [
+    { offset: 0, fontSize: "0px", computedOffset: 0 },
+    { offset: 1, fontSize: "0px", computedOffset: 1 },
+  ];
+
+  beforeEach(() => {
+    vi.stubGlobal("CSSTransition", FakeTransition);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubStyle(anim: FakeTransition) {
+    vi.stubGlobal("getComputedStyle", () => ({
+      getPropertyValue: (name: string) => (name === "font-size" ? anim.readSize() : ""),
+    }));
+  }
+
+  it("reads from and to by seeking to 0 and to the end, then puts the time back", () => {
+    const anim = new FakeTransition();
+    stubStyle(anim);
+    const result = trueFontKeyframes(anim as unknown as Animation, {} as Element, reported());
+    expect(result.map((kf) => kf.fontSize)).toEqual(["20px", "16px"]);
+    expect(result[0]).toMatchObject({ offset: 0, computedOffset: 0 });
+    expect(anim.seeks).toEqual([0, 400]);
+    expect(anim.currentTime).toBe(150);
+  });
+
+  it("reads a transition once", () => {
+    const anim = new FakeTransition();
+    stubStyle(anim);
+    trueFontKeyframes(anim as unknown as Animation, {} as Element, reported());
+    trueFontKeyframes(anim as unknown as Animation, {} as Element, reported());
+    expect(anim.seeks).toEqual([0, 400]);
+  });
+
+  it("leaves other properties, other animations and an idle transition as they are", () => {
+    const anim = new FakeTransition();
+    stubStyle(anim);
+    const opacity: Keyframe[] = [
+      { offset: 0, opacity: "0" },
+      { offset: 1, opacity: "1" },
+    ];
+    expect(trueFontKeyframes(anim as unknown as Animation, {} as Element, opacity)).toBe(opacity);
+    const plain = reported();
+    expect(trueFontKeyframes({} as Animation, {} as Element, plain)).toBe(plain);
+    const idle = new FakeTransition();
+    idle.currentTime = null;
+    expect(trueFontKeyframes(idle as unknown as Animation, {} as Element, plain)).toBe(plain);
+  });
+
+  it("keeps the reported keyframes where the browser gives no value", () => {
+    const anim = new FakeTransition();
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+    const plain = reported();
+    expect(trueFontKeyframes(anim as unknown as Animation, {} as Element, plain)).toBe(plain);
+    expect(anim.currentTime).toBe(150);
+  });
+
+  it("puts the time back when reading throws", () => {
+    const anim = new FakeTransition();
+    vi.stubGlobal("getComputedStyle", () => ({
+      getPropertyValue: () => {
+        throw new Error("no style");
+      },
+    }));
+    const plain = reported();
+    expect(trueFontKeyframes(anim as unknown as Animation, {} as Element, plain)).toBe(plain);
+    expect(anim.currentTime).toBe(150);
   });
 });

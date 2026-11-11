@@ -15,6 +15,7 @@ import { PickingTargets } from "./PickingTargets";
 import { RafBox } from "./RafBox";
 import { SpringToggle } from "./SpringToggle";
 import { SyncBadge } from "./SyncBadge";
+import { TextTransitions } from "./TextTransitions";
 import { ToastDemo } from "./ToastDemo";
 import "./styles.css";
 
@@ -151,6 +152,8 @@ export function MotionTestPage() {
           </p>
           <PickingTargets />
         </section>
+
+        <TextTransitions />
       </main>
     </>
   );

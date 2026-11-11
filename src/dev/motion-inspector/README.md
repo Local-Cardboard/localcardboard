@@ -42,7 +42,7 @@ This repo is private.
   `npm run motion:check:webkit` runs two scripts in real WebKit: the pinch-zoom placement at a real pinch scale (`motion-inspector-webkit-check.py`, a view with no touch device), then the touch behaviour as an iPhone with no zoom (`motion-inspector-webkit-touch-check.mjs`: the slim bar, the bar away under two fingers and eased back, a pick-tap that leaves the search field alone, Agentation's toolbar never showing).
   Run it after a change to placement, the overlays or touch handling.
   `npm run motion:check` (`src/tools/motion-inspector-check.mjs`, usage at its top) is in named sections: `MOTION_CHECK_ONLY=touch,zoom` runs just those, in seconds, while working on one part; run the whole thing once before committing.
-  It runs the browser checks in headless Chromium against the test page: which pages get the inspector, then speed, freeze, annotations, copy, record and scrub, true distances, held hovers, picking, scope, page-load takes, the touch bar at 375px, video takes, the Playwright adapter and pinch zoom (the page scale set through the browser's debug protocol, `Emulation.setPageScaleFactor`; the mouse wheel then pans).
+  It runs the browser checks in headless Chromium against the test page: which pages get the inspector, then speed, freeze, annotations, copy, record and scrub, true distances, text sizes and weights, held hovers, picking, scope, page-load takes, the touch bar at 375px, video takes, the Playwright adapter and pinch zoom (the page scale set through the browser's debug protocol, `Emulation.setPageScaleFactor`; the mouse wheel then pans).
   Every check runs twice, side by side: at screen density 1 and at a real density of 2 (see Density).
   Run it after any change here; it is no part of `npm test` or CI.
   A full run takes about four minutes.
@@ -69,13 +69,14 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 | `clock.ts` | `VirtualClock`. Virtual `performance.now`/`Date.now`/timers/rAF at a speed, or frozen. `stepFrozen(ms)` steps a frozen page one frame. |
 | `realtime.ts`, `patches.ts` | Real-time functions; global patches; `Animation.startTime`/`document.timeline` in virtual time (for Motion); `Element.animate` hook. |
 | `engine.ts` | `Engine` / `getSharedEngine()`. Speed, freeze, detail, filter, mode (idle/recording/replay), inspect, scope, recording/replay control, page-load takes, performance, captures, export, clipboard. |
-| `registry.ts` | Every animation seen (kept after finish), plus JS-motion detection from inline style changes. |
+| `registry.ts` | Every animation seen (kept 5s after finish, and until its element has been off the page for 5s, finished or not), plus JS-motion detection from inline style changes. |
+| `pick-watch.ts` | When a pick could answer differently (#275): a DOM mutation, a scroll or resize, a running or stepped animation that moves, resizes or fades its target near the pointer (any animation that is not transform, opacity or colour only counts every frame), and a refresh every 500ms. `Overlays` picks only then. |
 
 The virtual timers follow the browser's rules (#272):
 a timer's callback gets `window` as `this`;
 a delay is a 32-bit integer, so `Infinity`, `NaN`, 2³¹ms and a negative one fire at once (and 2³²+300 waits 300);
 a timer added while a frozen page is stepped waits for the next step (a callback that sets itself again with `setTimeout(fn, 0)` runs once per step, not forever);
-and `Date.now` called while frozen adds 1ms per call to stay unique, a lead it gives back on unfreeze.
+and `Date.now` called while frozen adds 1ms per call to stay unique; on unfreeze it goes on from the last value it gave, at the clock's pace, so it neither stands still nor gives a value out twice (it stays that many ms ahead).
 
 An animation runs in the browser at the page's rate × our speed, and the page sees only its own rate (#271).
 `playbackRate = 2` and `updatePlaybackRate(2)` on a page animation keep 2 as its base (`baseRate`) and give the browser 2 × speed; reading `playbackRate` gives 2 back, at any speed, and `reverse()` shows as -2.
@@ -92,6 +93,7 @@ Replay's ghost animations and the inspector's own UI animations are left alone.
 | `ghosts.ts` | Marks ghost animations so everything else ignores them. |
 | `early.ts` | ⇧L: a dev-only inline `<head>` script (injected by `src/app/layout.tsx`) that records DOM and CSS animations from document_start when the sessionStorage flag `motion-inspector:page-load-take` is set. |
 | `density.ts` | True distances for CSS transitions on `transform` (see Density): measures the page's factor with a hidden probe transition, and divides the lengths in a transform list by it. |
+| `fonts.ts` | True ends of a CSS transition on `font-size`, `font-weight` or `font-variation-settings` (see Font properties): seeks the transition and reads the computed style. |
 
 #### Density
 
@@ -100,6 +102,16 @@ On a Retina screen a `translateY(-4px)` reads as `translateY(-8px)`, so a take m
 The page itself is right, and so are percentages, scale factors, every other property, CSS animations and script animations (measured in Chromium 156; the table is in #247).
 `density.ts` divides the lengths back wherever a transition's keyframes are read: when the recorder notes an animation (the ghosts are built from the corrected keyframes) and when a live frame is described.
 The factor is measured when a take starts and when the density changes.
+
+#### Font properties
+
+Chromium reports a CSS transition on `font-size`, `font-weight` or `font-variation-settings` as the same value at both ends (`0px → 0px`, `400 → 400`, `normal → normal`), at any density and with no inspector on the page (measured in Chromium 156).
+Left alone, a take's ghost made the text 0px tall, or never changed its weight, and the copy printed the same value twice.
+`trueFontKeyframes` (`fonts.ts`) reads the real ends: it seeks the transition to 0 and to its end, reads the element's computed style, and puts `currentTime` back in the same task, so no frame is drawn and the page gets no `transitionend` or `transitioncancel` from it.
+The values are rounded to two decimals (`16.0001px` → `16px`; an axis tag's digits stay) and read once per transition. A blank answer leaves the reported keyframes as they were.
+Measured with a delayed transition noted before, during and after its delay: one `transitionrun`, `transitionstart` and `transitionend` each.
+The recorder uses it when it notes an animation and `describe.ts` when it describes a live one; CSS animations, script animations and ghosts come back as they are.
+Line-height, padding in `em`, letter-spacing, word-spacing and margin in `rem` already read right and are left alone.
 
 #### Held end values
 
@@ -256,7 +268,7 @@ A note made on the timeline on an element the live page has since replaced (the 
 | `video.ts` | `VideoCapture`: `getDisplayMedia` (preferCurrentTab) + `MediaRecorder` (MP4 if supported, else WebM). `realStart` = the recorder's start event. |
 | `perf.ts` `recordingToReal` | Take time → real time (inverse of `realToRecording`), so slow-motion takes map onto the real-time video. |
 | `playwright.ts` | The Playwright adapter: `motionInspector(page)` drives the engine from a script (usage at its top), for scripted takes, video takes included. |
-| `commands.ts` | The one remote command set: `engine.command(name, args)`, used by the Playwright adapter → state, setSpeed, freeze, step, startRecording (with selector scope), stopRecording, seek, play, pause, trim, exitReplay, export, inspect, annotations, pageLoadTake, videoTake (always explains it needs a gesture). |
+| `commands.ts` | The one remote command set: `engine.command(name, args)`, used by the Playwright adapter → state, setSpeed, freeze, step, startRecording (with selector scope), stopRecording, seek, play, pause, trim, exitReplay, export, inspect, annotations, pageLoadTake, videoTake (always explains it needs a gesture). A command checks its arguments (`scope` selectors, `ms`) before it changes anything, so one that fails leaves the take and playback as they were. |
 
 ## Features and shortcuts (current)
 
@@ -350,13 +362,13 @@ A note made on the timeline on an element the live page has since replaced (the 
 | ⇧C | Copy: the inspector's text alone, whether or not Agentation's mode is on. |
 | ⇧R | Record start/stop. On the timeline it starts a new take. |
 | ⇧L | Page-load take |
-| ⇧V | Video take: start (the browser asks to share this tab), stop. On a video take's timeline: switch between the video and the replayed page. Also ⋯ → Video take |
+| ⇧V | Video take: start (the browser asks to share this tab), stop. On a video take's timeline: switch between the video and the replayed page. Also ⋯ → Video take. A take on the timeline stays until sharing is granted (a refused prompt changes nothing), and ⇧V does nothing while the share prompt is open or the clip is processing |
 | ⇧I | Inspect |
 | ⇧A | Annotate (Agentation mode) |
 | ← → | On the timeline: step a recorded frame. While frozen: → steps the live page one frame. |
 | ↑ ↓ | While Inspect or Annotate is on: ↑ moves the outline out to the parent, ↓ back in (not while one of the bar's menus is open: there they move through its rows). The page no longer scrolls by these keys then; the trackpad still scrolls it. Also on the phone with a keyboard connected, for the element tapped with Inspect on. |
 | Shift-drag | Fine scrubbing (8×) |
-| Hold S + click | Scope the next take to the picked element; clicking the page background clears it. Only active while Agentation's mode is off. |
+| Hold S + click | Scope the next take to the picked element; clicking the page background clears it. The scope clears itself when that take ends. Only active while Agentation's mode is off. |
 
 ### Behavior
 - **Shield:** frozen or scrubbing pages ignore hover and clicks, unless ⇧I or Agentation's mode is on.
@@ -368,6 +380,8 @@ A note made on the timeline on an element the live page has since replaced (the 
   It looks into the page's open shadow roots.
   A near miss picks a thin or tiny shape: when the pick is not itself small, an element under 16px on a side within 4px of the pointer (12px for a finger) wins, provided the rule picks it somewhere on its own box (asked at the point nearest the pointer, then at its near edge and its middle: the browser's hit test leaves out a box's far edge, and a hairline between two pixels is hit only on its near edge), so a near miss never reaches anything invisible or covered, and a big neighbour never gains by it.
   The three numbers are `FORGIVENESS` and `SMALL_SIDE` in `picker.ts`.
+  One pick reads the page's elements and their boxes once and shares them across its near-miss probes (`Scan`).
+  `Overlays` does not pick every frame: with the pointer still it picks again only when `pick-watch.ts` says the page could have changed, and the outline is placed every frame from the last pick, so it still follows a moving element (#275; the test page measured 120 picks in 2s on a resting card at 2ms each, now 4).
   ↑ steps out: each press moves the outline (and the chip or the card) to the parent, stopping at the last element below the page body, and ↓ goes back in as far as the first pick; a click after stepping out annotates the element stepped to, so the whole icon can be picked when its parts cover it.
   The step is a number of levels above the picker's pick (`Engine.pick`, `stepPick`) and resets when the pointer moves to another element.
   On the phone there is no touch gesture for it, but with a keyboard connected (Ronny, Nov 10, 2026) ↑ and ↓ step the outline of the element tapped with Inspect on; a tap while only annotating shows no outline, so it never carries a step.
@@ -429,11 +443,12 @@ The page underneath is the DOM replay at the same moment, so annotating and insp
 - In a page-load take, an animation on the page from the start whose clock begins within a frame after first paint counts as started at 0ms: it was already in the first paint (its first keyframe or backwards fill), and the clock only starts on the next tick.
   The take holds it at its first keyframe until its clock began (`startAtFirstPaint`).
   Before Nov 10, 2026 such an intro showed its end state at 0ms whenever the engine booted early, about half the time with both densities running at once.
-- Scoping an element that later unmounts empties the scope.
+- A scope is for one take: it clears when the take ends (the bar's and a script's alike), so the next take is the whole page unless it is scoped again. Scoping an element that later unmounts empties the scope.
 - **The stylesheet rule:** a cross-origin stylesheet can't be read, so a motion it sets names no rule.
   A container query's condition and an `@scope` rule's bounds aren't tested, so their rules always count.
   A nested rule prints with its parent's selector as `:is(parent) child`, which the file doesn't hold as written.
   The rule is read when the animation is first seen, so one already running when the inspector loads is named by the rules that apply then.
+- **Picking:** with the pointer still, a change `pick-watch.ts` cannot see (a font or image loading, a stylesheet rule swapped) is picked up within 500ms, not at once; an animation that only draws (transform, opacity, colour) is taken not to change the pick unless its target's box is near the pointer, so a child that overflows an animated parent's box and sweeps under a still pointer waits for that refresh too.
 - **Picking:** a click-through layer that covers the page and draws something (a texture, a vignette with `pointer-events: none`) is on top everywhere, so it is what gets picked.
   Whether a clicks-off element paints over the browser's hit is a reading of the stacking rules, not the browser's answer: unusual stacking (the top layer, `mix-blend-mode`, a negative z-index behind its own parent) can be read wrong.
   Elements with clicks off inside the page's own shadow roots are not found.

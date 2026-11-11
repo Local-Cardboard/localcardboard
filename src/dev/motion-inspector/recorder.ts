@@ -12,6 +12,7 @@
 // recorded at 0.25× is measured in animation time, like the export.
 
 import { pageFactor, transformFactor, trueValue } from "./density";
+import { trueFontKeyframes } from "./fonts";
 import { animationTarget, isToolUI, labelParts } from "./dom";
 import { isGhost } from "./ghosts";
 import { realToRecording, type PerfSummary } from "./perf";
@@ -362,7 +363,7 @@ export class Recorder {
     try {
       // The ghosts are built from these, so the take moves as far as the page did.
       const factor = transformFactor(anim, target);
-      keyframes = effect.getKeyframes().map((kf) => {
+      keyframes = trueFontKeyframes(anim, target, effect.getKeyframes()).map((kf) => {
         const copy: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(kf))
           if (k !== "computedOffset" && v !== undefined) copy[k] = trueValue(k, v, factor);

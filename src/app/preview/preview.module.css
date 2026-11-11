@@ -1,7 +1,7 @@
 /* Labels are kept apart from the site, as in Paper: light-gray cards, never the site's type. */
 
 .page {
-  min-height: 100vh;
+  min-height: 100dvh;
   padding: 24px 16px 64px;
   background: #3a3a3a;
   display: flex;

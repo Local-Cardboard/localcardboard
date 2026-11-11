@@ -475,3 +475,35 @@ button {
   inset: 0;
   pointer-events: none;
 }
+
+/* Text that changes size and weight through transitions (#268). */
+.text-transitions p {
+  margin: 8px 0 0;
+}
+
+.text-size {
+  font-size: 20px;
+  transition: font-size 400ms linear;
+}
+
+.text-size[data-small] {
+  font-size: 16px;
+}
+
+.text-weight {
+  font-weight: 400;
+  transition: font-weight 400ms linear;
+}
+
+.text-weight[data-small] {
+  font-weight: 700;
+}
+
+.text-variable {
+  font-variation-settings: "wght" 400;
+  transition: font-variation-settings 400ms linear;
+}
+
+.text-variable[data-small] {
+  font-variation-settings: "wght" 700;
+}

@@ -104,10 +104,15 @@ if (!IS_RUN && (DENSITY === null || REPEAT > 1)) {
       });
       const tag =
         REPEAT > 1 ? `[density ${density}, run ${round}/${REPEAT}]` : `[density ${density}]`;
+      let sawFail = false;
+      let errorLine = "";
       for (const stream of [child.stdout, child.stderr])
         createInterface({ input: stream }).on("line", (line) => {
           const failed = /^FAIL (.*?)(?: {2}— (.*))?$/.exec(line);
+          // The error's own line, not Node's version line after the stack.
+          if (!errorLine && /^\w*Error\b/.test(line.trim())) errorLine = line.trim().slice(0, 200);
           if (failed) {
+            sawFail = true;
             const seen = failures.get(density).get(failed[1]) ?? { count: 0, detail: "" };
             failures
               .get(density)
@@ -116,7 +121,15 @@ if (!IS_RUN && (DENSITY === null || REPEAT > 1)) {
           // A repeat prints each run's count, then the table below.
           if (REPEAT === 1 || !failed) console.log(`${tag} ${line}`);
         });
-      child.on("exit", (code) => resolve(code ?? 1));
+      child.on("exit", (code) => {
+        // A run that stopped before any check (no Chromium, an unknown section) prints no FAIL line.
+        if (code !== 0 && !sawFail) {
+          const name = `the run itself (exit ${code ?? "signal"}, no FAIL line)`;
+          const seen = failures.get(density).get(name) ?? { count: 0, detail: "" };
+          failures.get(density).set(name, { count: seen.count + 1, detail: errorLine });
+        }
+        resolve(code ?? 1);
+      });
     });
   const codes = [];
   for (let round = 1; round <= REPEAT; round++) {
@@ -1583,6 +1596,114 @@ section("values", async () => {
   await wait(300);
 });
 
+// ================================================================ text keeps its size and weight (#268)
+section("text-transitions", async () => {
+  // Chromium reports a CSS transition on font-size as `0px → 0px`, font-weight as
+  // `400 → 400` and font-variation-settings as `normal → normal`, at any density, so a
+  // take's text vanished (or never changed weight). The inspector reads the true ends.
+  const toggle = page.locator("[data-text-toggle]");
+  const textStyle = () =>
+    engine(() => {
+      const read = (sel) => {
+        const el = document.querySelector(sel);
+        const style = getComputedStyle(el);
+        return {
+          size: parseFloat(style.fontSize),
+          weight: parseFloat(style.fontWeight),
+          variation: parseFloat(style.fontVariationSettings.replace(/^"wght" /, "")),
+          height: el.getBoundingClientRect().height,
+        };
+      };
+      return {
+        size: read("[data-text-size]"),
+        weight: read("[data-text-weight]"),
+        variable: read("[data-text-variable]"),
+      };
+    });
+  await toggle.scrollIntoViewIfNeeded();
+  await page.mouse.move(5, 5);
+  await engine(() => {
+    window.__textEvents = [];
+    for (const type of ["transitionend", "transitioncancel"])
+      document
+        .querySelector("[data-text-size]")
+        .addEventListener(type, (e) => window.__textEvents.push(`${type} ${e.propertyName}`));
+  });
+  await engine(() => window.__motionInspector.startRecording());
+  await toggle.click();
+  await wait(700);
+  await engine(() => window.__motionInspector.stopRecording());
+  check(
+    "reading the true ends sends the page one transitionend and no cancel",
+    same(await engine(() => window.__textEvents), ["transitionend font-size"]),
+    JSON.stringify(await engine(() => window.__textEvents)),
+  );
+  const clickAt = (await state()).replay.markers[0];
+  await engine((t) => window.__motionInspector.seek(t + 200), clickAt);
+  const mid = await textStyle();
+  const copy = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  check(
+    "mid-way in a take the text size is between 16 and 20px, and the text is still there",
+    mid.size.size > 16.5 && mid.size.size < 19.5 && mid.size.height > 10,
+    `${mid.size.size}px, ${mid.size.height}px tall`,
+  );
+  check(
+    "…the weight is between 400 and 700 (the variation too)",
+    mid.weight.weight > 450 &&
+      mid.weight.weight < 650 &&
+      mid.variable.variation > 450 &&
+      mid.variable.variation < 650,
+    `${mid.weight.weight}, ${mid.variable.variation}`,
+  );
+  const line = (property) =>
+    copy.match(new RegExp(`${property} [^\\n]*→[^\\n]*`))?.[0] ?? `no ${property} in the copy`;
+  check(
+    "the copy reads font-size 20px → 16px",
+    /font-size 20px → 16px/.test(copy),
+    line("font-size"),
+  );
+  check(
+    '…font-weight 400 → 700 and font-variation-settings "wght" 400 → "wght" 700',
+    /font-weight 400 → 700/.test(copy) &&
+      /font-variation-settings "wght" 400 → "wght" 700/.test(copy),
+    `${line("font-weight")} | ${line("font-variation-settings")}`,
+  );
+  await engine((t) => window.__motionInspector.seek(t + 10000), clickAt);
+  const end = await textStyle();
+  check(
+    "at the end of the take the text is 16px and 700",
+    end.size.size === 16 && end.weight.weight === 700 && end.variable.variation === 700,
+    JSON.stringify(end),
+  );
+  await engine(() => window.__motionInspector.seek(0));
+  const start = await textStyle();
+  check(
+    "scrubbed back to the start of the take it is 20px and 400",
+    start.size.size === 20 && start.weight.weight === 400 && start.variable.variation === 400,
+    JSON.stringify(start),
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await wait(800);
+
+  // A live frame, slowed and frozen with the change under way (the way back).
+  await setSpeed(0.1);
+  await toggle.click();
+  await wait(1500); // 150ms into the 400ms transitions
+  await page.keyboard.press("Alt+KeyP");
+  const live = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const liveLine = (property) =>
+    live.match(new RegExp(`${property}: [^\\n]*`))?.[0] ?? `no ${property} in the live copy`;
+  check(
+    "a live copy, slowed and frozen, says font-size 16px → 20px, font-weight 700 → 400",
+    /font-size: [\d.]+px \[16px → 20px\]/.test(live) &&
+      /font-weight: [\d.]+ \[700 → 400\]/.test(live),
+    `${liveLine("font-size")} | ${liveLine("font-weight")}`,
+  );
+  await page.keyboard.press("Alt+KeyP");
+  await setSpeed(1);
+  await wait(700);
+});
+
 // ================================================================ script-driven motion, measured
 section("measured", async () => {
   // The rAF box writes its transform each frame for 1000ms of the page's clock
@@ -2600,10 +2721,18 @@ section("step-3", async () => {
   await page.keyboard.press("Shift+KeyI");
   await inPanel("button[aria-label='Discard take']").click();
   await wait(200);
+  // The take's own scope cleared when it ended; scope again, then clear it by the background.
+  await engine(() =>
+    window.__motionInspector.toggleScope(document.querySelector(".feedback-demo")),
+  );
+  const rescoped = (await state()).scopeCount;
   await page.keyboard.down("s");
   await page.mouse.click(10, 300);
   await page.keyboard.up("s");
-  check("S + click on the page background clears the scope", (await state()).scopeCount === 0);
+  check(
+    "S + click on the page background clears the scope",
+    rescoped === 1 && (await state()).scopeCount === 0,
+  );
 });
 
 // ================================================================ one click, one trigger (#261)
@@ -4647,6 +4776,227 @@ section("take-cleanup", async () => {
   );
 });
 
+// ================================================================ what the inspector costs while it watches (#275)
+section("cost", async () => {
+  // Inspect with the pointer still on a resting card: a pick is made only when
+  // something could have changed (before #275: one per frame, 120 in 2s).
+  await liftCard.scrollIntoViewIfNeeded();
+  await page.mouse.move(5, 5);
+  await engine(() => window.__motionInspector.toggleInspect());
+  const box = await liftCard.boundingBox();
+  await page.mouse.move(box.x + 8, box.y + box.height - 8); // the card's padding
+  await wait(1200); // the hover lift comes to rest
+  const picks = await engine(async () => {
+    const mi = window.__motionInspector;
+    const real = mi.pick;
+    let n = 0;
+    mi.pick = (...args) => (n++, real.apply(mi, args));
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    mi.pick = real;
+    return n;
+  });
+  check(
+    "Inspect with the pointer still on a resting card picks under 10 times in 2s",
+    picks < 10,
+    `${picks} picks`,
+  );
+
+  // The pick still follows what changes under a still pointer: a box that
+  // slides by on a CSS animation, one a script moves with style writes, and one a
+  // growing neighbour pushes.
+  const spot = { x: box.x + 8, y: box.y + box.height - 8 };
+  const sweeps = (mode) =>
+    engine(
+      ({ spot, mode }) =>
+        new Promise((resolve) => {
+          const el = document.createElement("div");
+          el.dataset.pick = "sweeper";
+          el.style.cssText = `position:fixed;left:${spot.x - 150}px;top:${spot.y - 40}px;width:80px;height:80px;background:#c33;z-index:5`;
+          // The box that gets pushed: a column whose first item grows, above it.
+          const holder = document.createElement("div");
+          if (mode === "push") {
+            holder.style.cssText = `position:fixed;left:${spot.x - 40}px;top:${spot.y - 200}px;z-index:5;pointer-events:none`;
+            const spacer = document.createElement("div");
+            spacer.style.cssText = "width:80px;height:0";
+            el.style.cssText = "width:80px;height:80px;background:#c33";
+            holder.append(spacer, el);
+            spacer.animate([{ height: "0px" }, { height: "400px" }], {
+              duration: 2000,
+              easing: "linear",
+              fill: "forwards",
+            });
+          } else holder.append(el);
+          document.body.append(holder);
+          const box = document.querySelector("[data-motion-inspector]").shadowRoot;
+          // Outlined within a few frames of covering the pointer (not just by the next refresh).
+          let covered = null;
+          let seen = false;
+          let frames = 0;
+          const look = () => {
+            const o = box.querySelector(".inspect-box")?.getBoundingClientRect();
+            const r = el.getBoundingClientRect();
+            // The page's own rAF can move it a frame after ours: the outline may trail by one step.
+            if (
+              covered === null &&
+              r.left <= spot.x &&
+              r.right >= spot.x &&
+              r.top <= spot.y &&
+              r.bottom >= spot.y
+            )
+              covered = frames;
+            if (
+              covered !== null &&
+              frames - covered <= 6 &&
+              o &&
+              Math.abs(o.left - r.left) < 12 &&
+              Math.abs(o.width - 80) < 0.5
+            )
+              seen = true;
+            if (++frames < 150) requestAnimationFrame(look);
+            else {
+              holder.remove();
+              resolve(seen);
+            }
+          };
+          if (mode === "push") void 0;
+          else if (mode === "animation")
+            el.animate([{ transform: "translateX(0)" }, { transform: "translateX(300px)" }], {
+              duration: 1000,
+              easing: "linear",
+            });
+          else {
+            const t0 = performance.now();
+            const step = () => {
+              el.style.left = `${spot.x - 150 + Math.min(300, (performance.now() - t0) * 0.3)}px`;
+              if (el.isConnected) requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          }
+          requestAnimationFrame(look);
+        }),
+      { spot, mode },
+    );
+  check(
+    "a box that slides under a still pointer on a CSS animation is outlined as it passes",
+    await sweeps("animation"),
+  );
+  await wait(300);
+  check(
+    "a box a script moves with style writes under a still pointer is outlined as it passes",
+    await sweeps("script"),
+  );
+  await wait(300);
+  check(
+    "a layout animation away from the pointer that pushes a box under it: the box is outlined",
+    await sweeps("push"),
+  );
+
+  // A frozen page stepped a frame at a time: the animation's time moves with nothing
+  // else changing, and the outline still follows it.
+  await engine(() => window.__motionInspector.toggleFreeze());
+  await wait(200);
+  await engine(
+    ({ spot }) => {
+      const el = document.createElement("div");
+      el.dataset.pick = "stepper";
+      el.style.cssText = `position:fixed;left:${spot.x - 150}px;top:${spot.y - 40}px;width:80px;height:80px;background:#c33;z-index:5;pointer-events:none`;
+      document.body.append(el);
+      el.animate([{ transform: "translateX(0)" }, { transform: "translateX(300px)" }], {
+        duration: 1000,
+        easing: "linear",
+      });
+    },
+    { spot },
+  );
+  // Outlined within a step or two of covering the pointer, not by the next refresh.
+  let steppedOver = false;
+  let coveredAt = null;
+  for (let i = 0; i < 60 && !steppedOver && (coveredAt === null || i - coveredAt <= 1); i++) {
+    await engine(() => window.__motionInspector.stepFrozen(16.7));
+    await wait(80);
+    const [outlined, covers] = await Promise.all([
+      outlinedBy(".inspect-box"),
+      engine(
+        ({ spot }) => {
+          const r = document.querySelector("[data-pick=stepper]").getBoundingClientRect();
+          return r.left < spot.x - 10 && r.right > spot.x + 10;
+        },
+        { spot },
+      ),
+    ]);
+    if (covers) coveredAt ??= i;
+    if (coveredAt !== null && i - coveredAt <= 1) steppedOver = outlined === "stepper";
+  }
+  check(
+    "stepping a frozen page a frame at a time, a box that slides under a still pointer is outlined",
+    steppedOver,
+  );
+  await engine(() => document.querySelector("[data-pick=stepper]").remove());
+  await engine(() => window.__motionInspector.toggleFreeze());
+  await wait(300);
+  await engine(() => window.__motionInspector.toggleInspect());
+  await page.mouse.move(5, 5);
+
+  // The registry lets go of animations on elements that left the page.
+  await engine(() => {
+    for (let i = 0; i < 200; i++) {
+      const el = document.createElement("div");
+      el.dataset.gone = "1";
+      document.body.append(el);
+      el.animate([{ opacity: 0.5 }, { opacity: 1 }], { duration: 1000, iterations: Infinity });
+    }
+  });
+  await wait(300);
+  const heldGone = () =>
+    engine(
+      () =>
+        [...window.__motionInspector.registry.seen.values()].filter(
+          (e) => e.target.dataset.gone === "1",
+        ).length,
+    );
+  const whileOnPage = await heldGone();
+  await engine(() => document.querySelectorAll("[data-gone]").forEach((el) => el.remove()));
+  let left = await heldGone();
+  for (let i = 0; i < 16 && left > 0; i++) {
+    await wait(500);
+    left = await heldGone();
+  }
+  check(
+    "200 endless animations on removed elements: within 8s the registry holds none of them",
+    whileOnPage === 200 && left === 0,
+    `${whileOnPage} while on the page, ${left} after`,
+  );
+
+  // A finished script animation played again is no longer listed as finished.
+  const again = await engine(async () => {
+    const mi = window.__motionInspector;
+    const a = document
+      .querySelector(".card")
+      .animate([{ outlineColor: "transparent" }, { outlineColor: "transparent" }], {
+        duration: 80,
+      });
+    await a.finished;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const listed = () => mi.registry.recentlyFinished(Infinity).some((e) => e.anim === a);
+    const whenFinished = listed();
+    a.play();
+    const result = { whenFinished, state: a.playState, whenPlayedAgain: listed() };
+    await a.finished;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    result.afterSecondFinish = listed();
+    a.cancel();
+    return result;
+  });
+  check(
+    "a finished animation played again is not in recentlyFinished until it ends again",
+    again.whenFinished &&
+      again.state === "running" &&
+      !again.whenPlayedAgain &&
+      again.afterSecondFinish,
+    JSON.stringify(again),
+  );
+});
+
 // ================================================================ the virtual timers behave like the browser's (#272)
 section("timers", async () => {
   const result = await engine(() => {
@@ -4902,6 +5252,187 @@ section("page-control", async () => {
     p.playedWhileFrozen[0] === "running" && p.playedWhileFrozen[1] > 200,
     JSON.stringify(p),
   );
+});
+
+// ================================================================ nothing throws a take away by mistake (#273)
+section("keep-take", async () => {
+  const mi = motionInspector(page);
+  await mi.ready();
+  if ((await state()).mode === "replay") await mi.exitReplay();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  // A take on the timeline; the click opens the account menu, the next one closes it.
+  const take = () => mi.record(() => page.click(".account-trigger"), { settleMs: 500 });
+  const replaySummary = (st) =>
+    JSON.stringify({ mode: st.mode, duration: st.replay?.duration, video: st.video?.status });
+
+  // ⇧V cancelled at the share prompt leaves the take where it was.
+  const before = await take();
+  await engine(() => {
+    window.__realGetDisplayMedia = navigator.mediaDevices.getDisplayMedia;
+    navigator.mediaDevices.getDisplayMedia = () =>
+      Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+  });
+  await page.keyboard.press("Shift+KeyV");
+  await wait(300);
+  const refused = await mi.state();
+  await engine(() => {
+    navigator.mediaDevices.getDisplayMedia = window.__realGetDisplayMedia;
+  });
+  check(
+    "⇧V with the share prompt refused leaves the take on the timeline",
+    refused.mode === "replay" && refused.replay.duration === before.replay.duration,
+    replaySummary(refused),
+  );
+  await mi.exitReplay();
+  await page.click(".account-trigger"); // close the menu again
+  await wait(600);
+
+  // ⇧V twice at once: the second does nothing while the first take's video is processing.
+  await page.keyboard.press("Shift+KeyV");
+  await until(() => window.__motionInspector.getState().video?.status === "recording", 8000);
+  await wait(200);
+  await page.click(".account-trigger");
+  await wait(600);
+  const double = await engine(() => {
+    window.__motionInspector.videoShortcut(); // stop: the video is processing
+    const s1 = window.__motionInspector.getState();
+    window.__motionInspector.videoShortcut(); // at once again
+    const s2 = window.__motionInspector.getState();
+    return { first: [s1.mode, s1.video?.status], second: [s2.mode, s2.video?.status] };
+  });
+  check(
+    "⇧V while the video is processing does nothing (the video take stays)",
+    double.first[0] === "replay" &&
+      double.first[1] === "processing" &&
+      double.second[0] === "replay" &&
+      ["processing", "ready"].includes(double.second[1]),
+    JSON.stringify(double),
+  );
+  await until(() => window.__motionInspector.getState().video?.status === "ready", 8000);
+  const afterDouble = await state();
+  check(
+    "…and the clip still becomes ready on the same take",
+    afterDouble.mode === "replay" && afterDouble.video?.status === "ready",
+    replaySummary(afterDouble),
+  );
+  await mi.exitReplay();
+  await page.click(".account-trigger");
+  await wait(600);
+
+  // A script's command that fails changes nothing.
+  const kept = await take();
+  const noScope = await mi.startRecording({ scope: [".nope"] }).then(
+    () => "no error",
+    (e) => e.message.split("\n")[0],
+  );
+  const afterNoScope = await mi.state();
+  check(
+    "startRecording with a selector that matches nothing errors and keeps the take",
+    /no element matches \.nope/.test(noScope) &&
+      afterNoScope.mode === "replay" &&
+      afterNoScope.replay.duration === kept.replay.duration,
+    `${noScope} | ${replaySummary(afterNoScope)}`,
+  );
+  const badScope = await mi.call("startRecording", { scope: "x" }).then(
+    () => "no error",
+    (e) => e.message.split("\n")[0],
+  );
+  const afterBadScope = await mi.state();
+  check(
+    "a scope that isn't a list of selectors is an error, and the take stays",
+    /scope must be a list of selectors/.test(badScope) && afterBadScope.mode === "replay",
+    `${badScope} | ${replaySummary(afterBadScope)}`,
+  );
+  await mi.play();
+  const playing = (await state()).replay.playing;
+  const badSeek = await mi.call("seek", { ms: "abc" }).then(
+    () => "no error",
+    (e) => e.message.split("\n")[0],
+  );
+  const afterSeek = await state();
+  check(
+    "seek with a bad time errors and playback goes on",
+    playing && /ms must be a number/.test(badSeek) && afterSeek.replay.playing === true,
+    `${badSeek} | playing before ${playing}, after ${afterSeek.replay?.playing}`,
+  );
+  await mi.pause();
+  await mi.exitReplay();
+  await page.click(".account-trigger");
+  await wait(600);
+
+  // The scope clears when a take ends: a script's, then hold S + click.
+  const scoped = await mi.record(() => page.click(".account-trigger"), {
+    scope: [".account-trigger"],
+    settleMs: 500,
+  });
+  const afterScoped = await state();
+  check(
+    "a scoped take is scoped, and its scope is gone when it ends",
+    scoped.replay.scoped === 1 &&
+      afterScoped.scopeCount === 0 &&
+      !(await shadowHas(".scope-box")) &&
+      (await shadowText(".btn.rec .badge")) === null,
+    `scoped ${scoped.replay.scoped}, scopeCount ${afterScoped.scopeCount}, badge ${await shadowText(".btn.rec .badge")}`,
+  );
+  await mi.exitReplay();
+  check(
+    "leaving the timeline after a scoped take: no scope badge",
+    (await shadowText(".btn.rec .badge")) === null,
+    `badge ${await shadowText(".btn.rec .badge")}`,
+  );
+  const plain = await mi.record(() => page.click(".account-trigger"), { settleMs: 500 });
+  check(
+    "the next take after a scripted scope is the whole page",
+    plain.replay.scoped === 0 && plain.scopeCount === 0,
+    `scoped ${plain.replay.scoped}`,
+  );
+  await mi.exitReplay();
+  const trigger = await page.locator(".account-trigger").boundingBox();
+  await page.keyboard.down("s");
+  await page.mouse.move(trigger.x + 5, trigger.y + 5);
+  await wait(100);
+  await page.mouse.click(trigger.x + 5, trigger.y + 5);
+  await page.keyboard.up("s");
+  await wait(100);
+  const picked = (await state()).scopeCount;
+  await mi.record(() => page.click(".account-trigger"), { settleMs: 500 });
+  const afterHold = await state();
+  check(
+    "a hold-S scope is scoped for its take, then cleared (no badge)",
+    picked === 1 &&
+      afterHold.replay.scoped === 1 &&
+      afterHold.scopeCount === 0 &&
+      (await shadowText(".btn.rec .badge")) === null,
+    `picked ${picked}, scoped ${afterHold.replay.scoped}, scopeCount ${afterHold.scopeCount}`,
+  );
+  await mi.exitReplay();
+  const plain2 = await mi.record(() => page.click(".account-trigger"), { settleMs: 500 });
+  check(
+    "…and the next take is the whole page",
+    plain2.replay.scoped === 0,
+    `scoped ${plain2.replay.scoped}`,
+  );
+  await mi.exitReplay();
+  // A take that records nothing is thrown away, and the scope waits for the next one.
+  const empty = await engine(() => {
+    const mi = window.__motionInspector;
+    mi.toggleScope(document.querySelector(".feedback-demo"));
+    mi.startRecording();
+    mi.stopRecording();
+    const s = mi.getState();
+    mi.toggleScope(document.querySelector(".feedback-demo")); // clear it again
+    return { mode: s.mode, scopeCount: s.scopeCount };
+  });
+  check(
+    "a take that records nothing keeps the scope for the next one",
+    empty.mode === "idle" && empty.scopeCount === 1,
+    JSON.stringify(empty),
+  );
+  // Leave the account menu closed, whichever way the takes toggled it.
+  if (await engine(() => document.querySelector(".account-trigger").ariaExpanded === "true")) {
+    await page.click(".account-trigger");
+    await wait(600);
+  }
 });
 
 try {
