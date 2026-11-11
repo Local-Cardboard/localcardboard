@@ -5338,6 +5338,53 @@ section("keep-take", async () => {
     await page.click(".account-trigger");
     await wait(600);
   }
+  // A scope is found in the page the next take records: the take's end, which leaving
+  // the timeline restores, not the playhead's (Greptile on #267). The Feedback click
+  // swaps its trigger for a form; on the timeline the playhead starts at 0, trigger shown.
+  const feedbackTake = async () => {
+    await page.reload();
+    await mi.ready();
+    await mi.record(() => page.click(".feedback-trigger"), { settleMs: 700 });
+  };
+  const settle = async () => {
+    if ((await state()).mode === "recording") await mi.stopRecording();
+    if ((await state()).mode === "replay") await mi.exitReplay();
+  };
+  await feedbackTake();
+  const atStart = await engine(() => !!document.querySelector(".feedback-trigger"));
+  const gone = await engine(() =>
+    window.__motionInspector.command("startRecording", { scope: [".feedback-trigger"] }).then(
+      () => "started",
+      (e) => String(e.message ?? e),
+    ),
+  );
+  const stayed = await mi.state();
+  check(
+    "a scope that is only on the timeline's playhead is an error, and the take stays",
+    atStart && /no element matches \.feedback-trigger/.test(gone) && stayed.mode === "replay",
+    `trigger at playhead ${atStart}, ${gone}, ${stayed.mode}`,
+  );
+  await settle();
+  await feedbackTake();
+  const form = await engine(() =>
+    window.__motionInspector.command("startRecording", { scope: [".feedback-form"] }).then(
+      (r) => r,
+      (e) => ({ error: String(e.message ?? e) }),
+    ),
+  );
+  const scopedTo = await engine(() => {
+    const s = window.__motionInspector.getState();
+    return { mode: s.mode, scopeCount: s.scopeCount };
+  });
+  await settle();
+  check(
+    "a scope on what the take ends with scopes the next take",
+    !form?.error && scopedTo.mode === "recording" && scopedTo.scopeCount === 1,
+    JSON.stringify({ form, scopedTo }),
+  );
+  // Close the form again for the sections after this one.
+  await page.reload();
+  await mi.ready();
 });
 
 try {

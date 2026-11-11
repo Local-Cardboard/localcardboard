@@ -59,10 +59,17 @@ describe("trueFontKeyframes", () => {
   class FakeTransition {
     currentTime: number | null = 150;
     seeks: number[] = [];
-    effect = { getComputedTiming: () => ({ endTime: 400 }), pseudoElement: null };
+    constructor(private readonly delay = 0) {}
+    effect = {
+      getComputedTiming: () => ({ endTime: this.delay + 400 }),
+      getTiming: () => ({ delay: this.delay }),
+      pseudoElement: null,
+    };
     readSize(): string {
       this.seeks.push(this.currentTime ?? -1);
-      return `${(20 - (4 * (this.currentTime ?? 0)) / 400).toFixed(4)}px`;
+      // Before the delay ends the start value shows (a transition fills backwards).
+      const active = Math.min(400, Math.max(0, (this.currentTime ?? 0) - this.delay));
+      return `${(20 - (4 * active) / 400).toFixed(4)}px`;
     }
   }
   const reported = (): Keyframe[] => [
@@ -91,6 +98,14 @@ describe("trueFontKeyframes", () => {
     expect(result[0]).toMatchObject({ offset: 0, computedOffset: 0 });
     expect(anim.seeks).toEqual([0, 400]);
     expect(anim.currentTime).toBe(150);
+  });
+
+  it("reads a negative delay's start at the delay, not at 0, where it is already partway (Greptile, #267)", () => {
+    const anim = new FakeTransition(-200);
+    stubStyle(anim);
+    const result = trueFontKeyframes(anim as unknown as Animation, {} as Element, reported());
+    expect(result.map((kf) => kf.fontSize)).toEqual(["20px", "16px"]);
+    expect(anim.seeks).toEqual([-200, 200]);
   });
 
   it("reads a transition once", () => {

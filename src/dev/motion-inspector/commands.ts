@@ -158,8 +158,21 @@ export async function runCommand(
 
     case "startRecording": {
       if (s.mode === "recording") throw new CommandError("already recording");
-      // Every argument is checked before the take on the timeline is left.
-      const scope = scopeElements(args.scope);
+      // Every argument is checked before the take on the timeline is left, against the
+      // page the next take records: leaving restores the take's end, so the playhead
+      // goes there first (an element shown only at the playhead would be gone by then).
+      let scope: Element[] | null;
+      if (s.mode === "replay" && s.replay && args.scope != null) {
+        const was = s.replay.time;
+        engine.stopPlaying();
+        engine.seek(s.replay.duration);
+        try {
+          scope = scopeElements(args.scope);
+        } catch (err) {
+          engine.seek(was);
+          throw err;
+        }
+      } else scope = scopeElements(args.scope);
       if (s.mode === "replay") engine.exitReplay();
       if (scope) engine.setScope(scope);
       engine.startRecording();

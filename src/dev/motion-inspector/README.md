@@ -110,7 +110,7 @@ The factor is measured when a take starts and when the density changes.
 
 Chromium reports a CSS transition on `font-size`, `font-weight` or `font-variation-settings` as the same value at both ends (`0px → 0px`, `400 → 400`, `normal → normal`), at any density and with no inspector on the page (measured in Chromium 156).
 Left alone, a take's ghost made the text 0px tall, or never changed its weight, and the copy printed the same value twice.
-`trueFontKeyframes` (`fonts.ts`) reads the real ends: it seeks the transition to 0 and to its end, reads the element's computed style, and puts `currentTime` back in the same task, so no frame is drawn and the page gets no `transitionend` or `transitioncancel` from it.
+`trueFontKeyframes` (`fonts.ts`) reads the real ends: it seeks the transition to its start (0, or its delay when that is negative: such a transition is already partway at 0) and to its end, reads the element's computed style, and puts `currentTime` back in the same task, so no frame is drawn and the page gets no `transitionend` or `transitioncancel` from it.
 The values are rounded to two decimals (`16.0001px` → `16px`; an axis tag's digits stay) and read once per transition. A blank answer leaves the reported keyframes as they were.
 Measured with a delayed transition noted before, during and after its delay: one `transitionrun`, `transitionstart` and `transitionend` each.
 The recorder uses it when it notes an animation and `describe.ts` when it describes a live one; CSS animations, script animations and ghosts come back as they are.

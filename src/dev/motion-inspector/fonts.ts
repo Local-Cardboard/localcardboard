@@ -31,7 +31,11 @@ function readFontEnds(
   pseudo: string | null,
   properties: string[],
 ): Map<string, [string, string]> | null {
-  const end = (anim.effect as AnimationEffect | null)?.getComputedTiming().endTime;
+  const effect = anim.effect as AnimationEffect | null;
+  const end = effect?.getComputedTiming().endTime;
+  // A negative delay starts the transition partway: at 0 it is already moving, so its
+  // start value shows at the delay (a positive delay shows it at 0, filling backwards).
+  const start = Math.min(0, Number(effect?.getTiming().delay) || 0);
   const saved = anim.currentTime;
   if (typeof end !== "number" || !Number.isFinite(end) || saved === null) return null;
   const style = getComputedStyle(target, pseudo ?? undefined);
@@ -41,7 +45,7 @@ function readFontEnds(
   };
   // Back to where it was in the same task: no frame is drawn and no finish event is sent.
   try {
-    const from = at(0);
+    const from = at(start);
     const to = at(end);
     // A value the browser didn't give: leave the reported keyframes alone.
     if (from.some((v) => v === "") || to.some((v) => v === "")) return null;
