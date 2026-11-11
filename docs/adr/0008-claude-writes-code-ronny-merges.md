@@ -14,3 +14,4 @@ Claude writes all code, one milestone per branch, Ronny merges; CI on GitHub Act
 **Changes:**
 
 - Nov 4, 2026 (Ronny): `main` needs no approval before merging. Ronny still merges each PR himself, once CI passes; a pull request, CI passing, and no force pushes or deletions stay required.
+- Nov 11, 2026 (Ronny): Claude merges each ticket's PR into `main` once CI and Greptile's review have passed (decision 81). Ronny reads merged PRs when he can. One milestone per branch ends.

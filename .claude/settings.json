@@ -12,14 +12,9 @@
       "Bash(git commit *)",
       "Bash(git push *)",
       "Bash(gh pr create *)",
-      "Bash(gh pr view *)"
+      "Bash(gh pr view *)",
+      "Bash(gh pr merge *)"
     ],
-    "deny": [
-      "Bash(gh pr merge *)",
-      "Bash(gh auth *)",
-      "Read(./.env)",
-      "Read(./.env.local)",
-      "Read(./secrets/**)"
-    ]
+    "deny": ["Bash(gh auth *)", "Read(./.env)", "Read(./.env.local)", "Read(./secrets/**)"]
   }
 }

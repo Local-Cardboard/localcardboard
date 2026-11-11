@@ -1,13 +1,13 @@
 # Builder brief
 
-For a helper that builds one ticket in its own worktree during `/implement-spec`. The orchestrator's prompt names the ticket, the integration branch, what the other builder is doing at the same time, and, for a ticket with browser checks, the builder's dev server port.
+For a helper that builds one ticket in its own worktree during `/implement-spec`. The orchestrator's prompt names the ticket, what the other builder is doing at the same time, and, for a ticket with browser checks, the builder's dev server port.
 
 Build the ticket yourself: start no helpers except the ones a review skill runs.
 
 ## Start
 
 1. Read the ticket and its comments: `gh issue view <n> --json title,body,comments` (`--comments` alone prints nothing for a ticket with none). A comment can change what the ticket asks for. Then read CLAUDE.md and `CLAUDE.local.md` in the main folder (`/home/lcb-claude/localcardboard`); worktrees don't have the second, and both bind you.
-2. Your worktree may start on old `main`. Run `git merge-base --is-ancestor <integration branch> HEAD`. If it exits non-zero, run `git reset --hard <integration branch>`. Then make your own branch. A worktree with no `node_modules` needs `npm ci`.
+2. Your worktree may start on an old `main`. Run `git fetch origin main`, then `git reset --hard origin/main`, before your first commit. Then make your own branch. A worktree with no `node_modules` needs `npm ci`.
 3. Read what your kind of ticket adds:
    - **A search word:** `docs/agents/builder-search.md`.
    - **The motion inspector:** `src/dev/motion-inspector/README.md`. Its headings are the map (`grep -n '^#'`): read the sections your ticket names and "Tests", not the whole file.
@@ -34,8 +34,8 @@ A command refused because it can't be checked to stay inside your worktree (a ch
 ## Finish
 
 - Commit on your branch. Messages follow `git log`: a sentence saying what now works, then `(#<n>)`.
-- **Review your commits for bugs:** call the Skill tool with `code-review` and the arguments `high <integration branch>...<your branch>`. Fix what is real, with a test that fails first. The orchestrator runs the standards and spec review (`mattpocock-skills:code-review`) once over the whole slice, so leave that one.
-- Run `git merge <integration branch>` at its tip, resolve any conflict keeping both sides, and rerun the checks.
-- Leave pushing, the integration branch and the ticket to the orchestrator.
+- **Review your commits for bugs:** call the Skill tool with `code-review` and the arguments `high origin/main...<your branch>`. Fix what is real, with a test that fails first. The orchestrator runs the standards and spec review (`mattpocock-skills:code-review`) once over the whole slice, so leave that one.
+- Run `git fetch origin main`, then `git merge origin/main`, resolve any conflict keeping both sides, and rerun the checks.
+- Leave pushing, the PR and the ticket to the orchestrator.
 - A choice that changes what a decision or the spec says: edit the ADR in your commit, and quote the spec line to change in your report; the orchestrator edits the spec issue.
-- **Report, short:** branch and worktree path; commits; check results and any rerun; what the review found, and what you turned down with the reason; changed lines (`git diff --shortstat <integration branch>...HEAD`) beside the ticket's estimate, with one line on a difference; anything Ronny must decide (a feature, a cost or an outside rule the ticket didn't settle); and each technical choice the ticket didn't make, as decided.
+- **Report, short:** branch and worktree path; commits; check results and any rerun; what the review found, and what you turned down with the reason; changed lines (`git diff --shortstat origin/main...HEAD`) beside the ticket's estimate, with one line on a difference; anything Ronny must decide (a feature, a cost or an outside rule the ticket didn't settle); and each technical choice the ticket didn't make, as decided.
