@@ -10,7 +10,8 @@
 //   - it answers anything but 200;
 //   - the console has an error, or the page throws;
 //   - it scrolls sideways;
-//   - a frame is empty;
+//   - a frame is empty: no visible text, and nothing that draws (an image, an
+//     svg, a form field, a background or a border);
 //   - something inside a frame shows past the frame's left or right edge, or
 //     its text runs wider than the frame.
 //
@@ -66,10 +67,23 @@ function layoutProblems() {
   for (const frame of frames) {
     const label = `frame "${frame.dataset.frame}"`;
     const box = frame.getBoundingClientRect();
-    // Something to see: text, or an element that draws itself. A sized wrapper
-    // with nothing in it is not, and neither is text that CSS hides.
+    // Something to see: text, or an element that draws something of its own.
+    // A bare sized wrapper is not, and neither is anything CSS hides.
     let shown = false;
-    const visible = (el) => el.checkVisibility({ visibilityProperty: true });
+    const visible = (el) => {
+      // A `display: contents` element has no box of its own: its parent's counts.
+      while (getComputedStyle(el).display === "contents") el = el.parentElement;
+      return el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    };
+    const draws = (el) => {
+      if (el.matches("img, svg, canvas, video, input, textarea, select")) return true;
+      const style = getComputedStyle(el);
+      return (
+        style.backgroundImage !== "none" ||
+        !/^rgba\(.*, 0\)$|^transparent$/.test(style.backgroundColor) ||
+        ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(style[`border${side}Width`]))
+      );
+    };
     const texts = document.createTreeWalker(frame, NodeFilter.SHOW_TEXT);
     for (let text = texts.nextNode(); text && !shown; text = texts.nextNode()) {
       if (!text.data.trim() || !visible(text.parentElement)) continue;
@@ -83,7 +97,7 @@ function layoutProblems() {
     for (const el of frame.querySelectorAll("*")) {
       const rect = el.getBoundingClientRect();
       if (!rect.width || !rect.height || !visible(el)) continue;
-      shown ||= el.matches("img, svg, canvas, video, input, textarea, select");
+      shown ||= draws(el);
       // The part of the box a clipping parent inside the frame leaves showing.
       // A floating panel (position: absolute) is cut only by the parents it is
       // placed against, not by an unpositioned one in between.
