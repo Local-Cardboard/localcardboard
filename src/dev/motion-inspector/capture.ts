@@ -4,6 +4,7 @@ import { animationConfig, describeAnimation, describeJsMotion, transitionConfig 
 import { animationTarget, isToolUI, labelParts, shortSelector, tagWithClass } from "./dom";
 import { isGhost } from "./ghosts";
 import { labelOf } from "./names";
+import { rawPlaybackRate } from "./patches";
 import type { Registry } from "./registry";
 import {
   findTriggers,
@@ -244,8 +245,9 @@ export async function captureFrame(
     if (!info) continue;
     // A live animation knows exactly how far in it is; derive its start from that
     // (animation time → virtual time) and keep it for when it finishes.
-    if (info.currentTime !== null && info.phase !== "done" && info.playbackRate > 0) {
-      info.startedAt = nowAtStart - (info.currentTime * ctx.speed) / info.playbackRate;
+    const browserRate = rawPlaybackRate(anim); // the page's rate × our speed
+    if (info.currentTime !== null && info.phase !== "done" && browserRate > 0) {
+      info.startedAt = nowAtStart - (info.currentTime * ctx.speed) / browserRate;
       if (seen) seen.startedAt = info.startedAt;
     }
     items.push({ anim, info });

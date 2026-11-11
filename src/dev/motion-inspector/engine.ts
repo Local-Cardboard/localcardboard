@@ -44,8 +44,11 @@ import {
 import type { EarlyData, RecorderOptions } from "./recorder";
 import {
   hookElementAnimate,
+  hookPageControl,
   installTimePatches,
   patchAnimationTimeline,
+  patchPlaybackRate,
+  type PlaybackRatePatch,
   type TimePatches,
 } from "./patches";
 import { realTime } from "./realtime";
@@ -185,6 +188,7 @@ export class Engine {
   private baseRate = new WeakMap<Animation, number>();
   private appliedSpeed = new WeakMap<Animation, number>();
   private pausedByUs = new Set<Animation>();
+  private rate: PlaybackRatePatch | null = null;
   private sweepHandle: number | null = null;
 
   private pending: PendingCapture[] = [];
@@ -244,6 +248,16 @@ export class Engine {
       const t = animationTarget(anim);
       return t !== null && !isToolUI(t);
     });
+    this.rate = patchPlaybackRate({
+      speed: () => this.clock.speed,
+      isPageAnimation: (anim) => {
+        const t = animationTarget(anim);
+        return t !== null && !isToolUI(t) && !isGhost(anim);
+      },
+      base: this.baseRate,
+      applied: this.appliedSpeed,
+    });
+    hookPageControl((anim) => this.pausedByUs.delete(anim));
     hookElementAnimate((anim) => this.consider(anim));
     this.observe();
     this.observePerformance();
@@ -287,15 +301,25 @@ export class Engine {
 
   private applySpeed(anim: Animation): void {
     const speed = this.state.speed;
+    // The browser's rate is the page's (baseRate) × speed. The page's own writes keep
+    // baseRate current (patches.ts); a rate the browser changed itself (reverse()) shows
+    // as a difference, which makes it the new base.
+    const raw = this.rate ? this.rate.raw(anim) : anim.playbackRate;
+    const settled = this.rate?.settled(anim) ?? true;
     let base = this.baseRate.get(anim);
     const applied = this.appliedSpeed.get(anim);
-    if (base === undefined) base = anim.playbackRate;
-    else if (applied !== undefined && Math.abs(anim.playbackRate - base * applied) > 1e-9) {
-      base = anim.playbackRate / applied; // the app changed its own rate since
+    if (base === undefined) base = raw;
+    else if (applied !== undefined && settled && Math.abs(raw - base * applied) > 1e-9) {
+      base = raw / applied;
+    } else if (!settled && applied === speed) {
+      return; // the page's updatePlaybackRate is on its way to base × speed
     }
     this.baseRate.set(anim, base);
     const want = base * speed;
-    if (anim.playbackRate !== want) anim.playbackRate = want; // keeps currentTime
+    if (raw !== want) {
+      if (this.rate) this.rate.setRaw(anim, want);
+      else anim.playbackRate = want; // keeps currentTime
+    }
     this.appliedSpeed.set(anim, speed);
   }
 
