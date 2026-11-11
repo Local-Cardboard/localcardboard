@@ -60,7 +60,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 
 ### Issue tracker
 
-Issues live in GitHub Issues on `healingpro/localcardboard`, via the `gh` wrapper. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues on `Local-Cardboard/localcardboard`, via the `gh` wrapper. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
