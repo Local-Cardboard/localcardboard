@@ -244,7 +244,7 @@ A note made on the timeline on an element the live page has since replaced (the 
 | `video.ts` | `VideoCapture`: `getDisplayMedia` (preferCurrentTab) + `MediaRecorder` (MP4 if supported, else WebM). `realStart` = the recorder's start event. |
 | `perf.ts` `recordingToReal` | Take time → real time (inverse of `realToRecording`), so slow-motion takes map onto the real-time video. |
 | `playwright.ts` | The Playwright adapter: `motionInspector(page)` drives the engine from a script (usage at its top), for scripted takes, video takes included. |
-| `commands.ts` | The one remote command set: `engine.command(name, args)`, used by the Playwright adapter → state, setSpeed, freeze, step, startRecording (with selector scope), stopRecording, seek, play, pause, trim, exitReplay, export, inspect, annotations, pageLoadTake, videoTake (always explains it needs a gesture). |
+| `commands.ts` | The one remote command set: `engine.command(name, args)`, used by the Playwright adapter → state, setSpeed, freeze, step, startRecording (with selector scope), stopRecording, seek, play, pause, trim, exitReplay, export, inspect, annotations, pageLoadTake, videoTake (always explains it needs a gesture). A command checks its arguments (`scope` selectors, `ms`) before it changes anything, so one that fails leaves the take and playback as they were. |
 
 ## Features and shortcuts (current)
 
@@ -338,13 +338,13 @@ A note made on the timeline on an element the live page has since replaced (the 
 | ⇧C | Copy: the inspector's text alone, whether or not Agentation's mode is on. |
 | ⇧R | Record start/stop. On the timeline it starts a new take. |
 | ⇧L | Page-load take |
-| ⇧V | Video take: start (the browser asks to share this tab), stop. On a video take's timeline: switch between the video and the replayed page. Also ⋯ → Video take |
+| ⇧V | Video take: start (the browser asks to share this tab), stop. On a video take's timeline: switch between the video and the replayed page. Also ⋯ → Video take. A take on the timeline stays until sharing is granted (a refused prompt changes nothing), and ⇧V does nothing while the share prompt is open or the clip is processing |
 | ⇧I | Inspect |
 | ⇧A | Annotate (Agentation mode) |
 | ← → | On the timeline: step a recorded frame. While frozen: → steps the live page one frame. |
 | ↑ ↓ | While Inspect or Annotate is on: ↑ moves the outline out to the parent, ↓ back in (not while one of the bar's menus is open: there they move through its rows). The page no longer scrolls by these keys then; the trackpad still scrolls it. Also on the phone with a keyboard connected, for the element tapped with Inspect on. |
 | Shift-drag | Fine scrubbing (8×) |
-| Hold S + click | Scope the next take to the picked element; clicking the page background clears it. Only active while Agentation's mode is off. |
+| Hold S + click | Scope the next take to the picked element; clicking the page background clears it. The scope clears itself when that take ends. Only active while Agentation's mode is off. |
 
 ### Behavior
 - **Shield:** frozen or scrubbing pages ignore hover and clicks, unless ⇧I or Agentation's mode is on.
@@ -417,7 +417,7 @@ The page underneath is the DOM replay at the same moment, so annotating and insp
 - In a page-load take, an animation on the page from the start whose clock begins within a frame after first paint counts as started at 0ms: it was already in the first paint (its first keyframe or backwards fill), and the clock only starts on the next tick.
   The take holds it at its first keyframe until its clock began (`startAtFirstPaint`).
   Before Nov 10, 2026 such an intro showed its end state at 0ms whenever the engine booted early, about half the time with both densities running at once.
-- Scoping an element that later unmounts empties the scope.
+- A scope is for one take: it clears when the take ends (the bar's and a script's alike), so the next take is the whole page unless it is scoped again. Scoping an element that later unmounts empties the scope.
 - **The stylesheet rule:** a cross-origin stylesheet can't be read, so a motion it sets names no rule.
   A container query's condition and an `@scope` rule's bounds aren't tested, so their rules always count.
   A nested rule prints with its parent's selector as `:is(parent) child`, which the file doesn't hold as written.

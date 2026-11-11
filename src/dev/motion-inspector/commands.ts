@@ -76,6 +76,14 @@ function query(selector: string): Element {
   return el;
 }
 
+/** A `scope` argument: a list of selectors that each match, or none given (null). */
+function scopeElements(scope: unknown): Element[] | null {
+  if (scope === undefined || scope === null) return null;
+  if (!Array.isArray(scope) || scope.some((sel) => typeof sel !== "string"))
+    throw new CommandError("scope must be a list of selectors");
+  return scope.map((sel) => query(sel));
+}
+
 function remoteState(engine: Engine): RemoteState {
   const s = engine.getState();
   return {
@@ -150,8 +158,9 @@ export async function runCommand(
 
     case "startRecording": {
       if (s.mode === "recording") throw new CommandError("already recording");
+      // Every argument is checked before the take on the timeline is left.
+      const scope = scopeElements(args.scope);
       if (s.mode === "replay") engine.exitReplay();
-      const scope = Array.isArray(args.scope) ? args.scope.map((sel) => query(String(sel))) : null;
       if (scope) engine.setScope(scope);
       engine.startRecording();
       return remoteState(engine);
@@ -162,11 +171,13 @@ export async function runCommand(
       engine.stopRecording();
       return remoteState(engine);
 
-    case "seek":
+    case "seek": {
       if (s.mode !== "replay") throw new CommandError("no take on the timeline; record one first");
+      const ms = num(args.ms, "ms");
       engine.stopPlaying();
-      engine.seek(num(args.ms, "ms"));
+      engine.seek(ms);
       return remoteState(engine);
+    }
 
     case "play":
       if (s.mode !== "replay") throw new CommandError("no take on the timeline");
