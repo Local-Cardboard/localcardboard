@@ -5299,6 +5299,33 @@ section("page-control", async () => {
   );
   await setSpeed(1);
 
+  // An updatePlaybackRate still on its way when the speed changes lands at the new speed.
+  await setSpeed(0.5);
+  const pendingRate = await engine(async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const a = el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1e6 });
+    await a.ready;
+    await new Promise((resolve) => setTimeout(resolve, 100)); // a sweep scales it: 0.5 in the browser
+    a.updatePlaybackRate(2);
+    window.__motionInspector.setSpeed(0.25); // 2 × 0.25 is the 0.5 the browser already runs at
+    await a.ready;
+    await new Promise((resolve) => setTimeout(resolve, 100)); // a few sweeps
+    const p0 = performance.now();
+    const t0 = a.currentTime;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const out = { reads: a.playbackRate, speed: (a.currentTime - t0) / (performance.now() - p0) };
+    a.cancel();
+    el.remove();
+    return out;
+  });
+  check(
+    "an updatePlaybackRate(2) pending across a speed change reads back 2 and advances 2 per virtual ms",
+    pendingRate.reads === 2 && Math.abs(pendingRate.speed - 2) <= 0.1,
+    JSON.stringify(pendingRate),
+  );
+  await setSpeed(1);
+
   // Unfreezing leaves an animation the page paused while frozen paused.
   await engine(() => {
     const mi = window.__motionInspector;

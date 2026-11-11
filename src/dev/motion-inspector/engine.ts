@@ -316,7 +316,9 @@ export class Engine {
     }
     this.baseRate.set(anim, base);
     const want = base * speed;
-    if (raw !== want) {
+    // An update still on its way was made for the old speed: writing the rate drops it,
+    // even when the browser already runs at the rate wanted.
+    if (raw !== want || !settled) {
       if (this.rate) this.rate.setRaw(anim, want);
       else anim.playbackRate = want; // keeps currentTime
     }

@@ -98,6 +98,30 @@ describe("a freeze in a take is not a dropped-frame cluster", () => {
   });
 });
 
+describe("realToRecording across steps of a frozen page", () => {
+  // Two live frames, then three steps of a frozen page: each step is a frame, and a frozen span runs up to it.
+  const real = [0, 16, 300, 900, 1500];
+  const rec = [0, 16, 32, 48, 64];
+  const spans = [
+    { from: 30, to: 300 },
+    { from: 300, to: 900 },
+    { from: 900, to: 1500 },
+  ];
+
+  it("puts each step at its own frame", () => {
+    expect([300, 900, 1500].map((r) => realToRecording(real, rec, r, spans))).toEqual([32, 48, 64]);
+  });
+
+  it("puts a moment between two steps at the step before it", () => {
+    expect(realToRecording(real, rec, 600, spans)).toBe(32);
+    expect(realToRecording(real, rec, 1200, spans)).toBe(48);
+  });
+
+  it("goes on after the last step", () => {
+    expect(realToRecording(real, rec, 1600, spans)).toBe(164);
+  });
+});
+
 describe("realToRecording across a freeze", () => {
   // Frames 100ms apart in real time and in the recording, then a freeze of 590ms that moved the recording by 16ms.
   const real = [1000, 1100, 1200, 1800];

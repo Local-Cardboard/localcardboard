@@ -186,7 +186,8 @@ export function droppedClusters(
 /**
  * Linear map from real timestamps to recording time, through paired frame samples.
  * A frozen span moved the recording by next to nothing, so it is taken out of the
- * real time first: every moment in it maps to the moment it began.
+ * real time first: every moment in it maps to the moment it began, and each step
+ * of a frozen page keeps its own frame.
  */
 export function realToRecording(
   realFrames: number[],
@@ -197,8 +198,16 @@ export function realToRecording(
   const at = frozen.length
     ? (i: number) => unfrozen(realFrames[i]!, frozen)
     : (i: number) => realFrames[i]!;
-  const real = frozen.length ? unfrozen(realIn, frozen) : realIn;
   const n = Math.min(realFrames.length, frames.length);
+  // A moment in a frozen span is the moment the span began. A step of a frozen page
+  // ends one span and begins the next at a frame of its own, and taking the spans
+  // out gives those frames one real time between them, so a moment that is a frame's
+  // own takes that frame's place in the recording.
+  const span = frozen.findLast((f) => f.from <= realIn && realIn < f.to);
+  const moment = span ? span.from : realIn;
+  const own = realFrames.lastIndexOf(moment);
+  if (frozen.length && own >= 0 && own < n) return frames[own]!;
+  const real = frozen.length ? unfrozen(moment, frozen) : moment;
   if (n === 0) return real;
   if (n === 1 || real <= at(0)) return frames[0]! + (real - at(0));
   for (let i = 1; i < n; i++) {
