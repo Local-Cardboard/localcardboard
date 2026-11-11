@@ -31,6 +31,8 @@ const PREFIX = "motion-inspector:captures:v1:";
 export class CaptureStore {
   private captures = new Map<string, AnnotationCapture>();
   private path: string;
+  /** Each page visited in this load, by path: what storage refused to save survives a move and back. */
+  private readonly pages = new Map<string, Map<string, AnnotationCapture>>();
 
   constructor(private readonly currentPath: () => string = () => location.pathname) {
     this.path = currentPath();
@@ -44,9 +46,14 @@ export class CaptureStore {
   /** Follows the route: a different path means that page's captures. */
   private follow(path = this.currentPath()): void {
     if (path === this.path) return;
+    this.pages.set(this.path, this.captures);
     this.path = path;
-    this.captures.clear();
-    this.load();
+    const known = this.pages.get(path);
+    if (known) this.captures = known;
+    else {
+      this.captures = new Map();
+      this.load();
+    }
   }
 
   private load(): void {

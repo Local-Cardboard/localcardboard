@@ -5252,6 +5252,16 @@ section("keep-take", async () => {
     `${badScope} | ${replaySummary(afterBadScope)}`,
   );
   await mi.play();
+  const playingBefore = (await state()).replay.playing;
+  const playedOn = await mi.startRecording({ scope: [".nope"] }).then(
+    () => "no error",
+    async () => (await state()).replay?.playing,
+  );
+  check(
+    "a playing take keeps playing after a startRecording that fails (Greptile, #267)",
+    playingBefore && playedOn === true,
+    `playing before ${playingBefore}, after ${playedOn}`,
+  );
   const playing = (await state()).replay.playing;
   const badSeek = await mi.call("seek", { ms: "abc" }).then(
     () => "no error",

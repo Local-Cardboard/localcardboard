@@ -164,13 +164,15 @@ export async function runCommand(
       // goes there first (an element shown only at the playhead would be gone by then).
       let scope: Element[] | null;
       if (s.mode === "replay" && s.replay && args.scope != null) {
-        const was = s.replay.time;
+        const { time, playing } = s.replay;
         engine.stopPlaying();
         engine.seek(s.replay.duration);
         try {
           scope = scopeElements(args.scope);
         } catch (err) {
-          engine.seek(was);
+          // A command that fails changes nothing: the playhead, and playback, go back.
+          engine.seek(time);
+          if (playing) engine.play();
           throw err;
         }
       } else scope = scopeElements(args.scope);

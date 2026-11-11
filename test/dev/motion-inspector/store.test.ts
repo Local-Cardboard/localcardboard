@@ -36,6 +36,23 @@ describe("CaptureStore across in-app page moves (#274)", () => {
     expect(store.all().map((c) => c.id)).toEqual(["a"]);
   });
 
+  it("keeps a capture storage refused to save across a move and back (Greptile, #267)", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException("full", "QuotaExceededError");
+      },
+      removeItem: () => {},
+    });
+    let path = "/motion-test";
+    const store = new CaptureStore(() => path);
+    store.set(capture("a"));
+    path = "/preview";
+    expect(store.all()).toEqual([]);
+    path = "/motion-test";
+    expect(store.all().map((c) => c.id)).toEqual(["a"]);
+  });
+
   it("deletes from the current page's captures only", () => {
     let path = "/motion-test";
     const store = new CaptureStore(() => path);
