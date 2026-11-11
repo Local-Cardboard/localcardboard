@@ -126,10 +126,8 @@ describe("VirtualClock", () => {
     expect(b).toBeGreaterThan(a - 1);
     expect(c).toBe(b + 1);
     clock.setFrozen(false);
-    const d = clock.dateNow(); // creep while frozen must not be undone
-    expect(d).toBeGreaterThanOrEqual(c);
     real.advance(100);
-    expect(clock.dateNow()).toBeGreaterThan(d);
+    expect(clock.dateNow()).toBeGreaterThan(c - 100);
   });
 
   it("gives rAF callbacks virtual timestamps and holds them while frozen", () => {
@@ -187,5 +185,68 @@ describe("VirtualClock", () => {
   it("rejects non-positive speeds", () => {
     const { clock } = setup();
     expect(() => clock.setSpeed(0)).toThrow();
+  });
+
+  // ---- timers like the browser's (#272) ----
+
+  it("gives a timer added during a frozen step to the next step, not the same one", () => {
+    const { clock } = setup();
+    clock.setFrozen(true);
+    let runs = 0;
+    const again = () => {
+      runs++;
+      if (runs < 1000) clock.setTimeout(again, 0);
+    };
+    clock.setTimeout(again, 0);
+    clock.stepFrozen(16);
+    expect(runs).toBe(1);
+    clock.stepFrozen(16);
+    expect(runs).toBe(2);
+  });
+
+  it("gives back Date.now's lead on unfreeze, so it moves with performance.now", () => {
+    const { real, clock } = setup();
+    clock.setFrozen(true);
+    for (let i = 0; i < 3000; i++) clock.dateNow();
+    clock.setFrozen(false);
+    const d0 = clock.dateNow();
+    const p0 = clock.now();
+    real.advance(100);
+    expect(clock.dateNow() - d0).toBe(clock.now() - p0);
+  });
+
+  it("calls a timer's callback with the global object as this", () => {
+    const { real, clock } = setup();
+    const seen: unknown[] = [];
+    clock.setTimeout(function (this: unknown) {
+      seen.push(this);
+    }, 1);
+    clock.setInterval(function (this: unknown) {
+      seen.push(this);
+    }, 1);
+    real.advance(1);
+    clock.setFrozen(true);
+    clock.setTimeout(function (this: unknown) {
+      seen.push(this);
+    }, 1);
+    clock.stepFrozen(16);
+    expect(seen.length).toBeGreaterThanOrEqual(3);
+    expect(seen.every((t) => t === globalThis)).toBe(true);
+  });
+
+  it.each([Infinity, NaN, 2 ** 31, 2 ** 31 + 1, -5])("fires a delay of %s at once", (delay) => {
+    const { real, clock } = setup();
+    let fired = 0;
+    clock.setTimeout(() => fired++, delay);
+    real.advance(0);
+    expect(fired).toBe(1);
+  });
+
+  it("still waits for a delay just under 2³¹ms", () => {
+    const { real, clock } = setup();
+    let fired = 0;
+    clock.setTimeout(() => fired++, 2 ** 31 - 1);
+    real.advance(1000);
+    expect(fired).toBe(0);
   });
 });

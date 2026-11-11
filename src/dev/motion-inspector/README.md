@@ -71,6 +71,12 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 | `engine.ts` | `Engine` / `getSharedEngine()`. Speed, freeze, detail, filter, mode (idle/recording/replay), inspect, scope, recording/replay control, page-load takes, performance, captures, export, clipboard. |
 | `registry.ts` | Every animation seen (kept after finish), plus JS-motion detection from inline style changes. |
 
+The virtual timers follow the browser's rules (#272):
+a timer's callback gets `window` as `this`;
+a delay that isn't a finite number under 2³¹ms, or is negative, fires at once;
+a timer added while a frozen page is stepped waits for the next step (a callback that sets itself again with `setTimeout(fn, 0)` runs once per step, not forever);
+and `Date.now` called while frozen adds 1ms per call to stay unique, a lead it gives back on unfreeze.
+
 ### Recording and replay
 
 | File | Role |
