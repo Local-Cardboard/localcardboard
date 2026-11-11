@@ -42,10 +42,13 @@ function motionOf(
   const start = clock + delay / rate;
   const planned =
     duration === null ? null : start + (duration * (rec.timing.iterations ?? 1)) / rate;
+  // A record that ended after it finished only let go of a held end (the page played
+  // the animation again): that is no cut-off.
+  const cutAt = rec.finishedAt !== null ? null : rec.endedAt;
   const end =
     planned === null
       ? (rec.finishedAt ?? rec.endedAt ?? takeEnd)
-      : Math.min(planned, rec.endedAt ?? Infinity);
+      : Math.min(planned, cutAt ?? Infinity);
   if (end < start) return null;
   return {
     ...(rec.pseudo ? { pseudo: rec.pseudo } : {}),

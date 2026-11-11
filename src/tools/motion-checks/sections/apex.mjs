@@ -28,8 +28,54 @@ section("apex", async () => {
   const runsOf = (id) => again.split("\n").filter((l) => l.includes(`#${id}`)).length;
   check(
     "an animation played again after it finished, or after cancel(), is listed twice",
-    runsOf("apex-finished") === 2 && runsOf("apex-cancelled") === 2,
+    runsOf("apex-finished") === 2 &&
+      runsOf("apex-cancelled") === 2 &&
+      !again.split("\n").some((l) => l.includes("#apex-finished") && l.includes("interrupted")),
     again.slice(0, 600),
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+
+  // A run that held its end (fill: forwards) lets go when the page plays it again: the
+  // take shows the held end up to the restart, the element's own value in the second
+  // run's delay, and the held end again after it.
+  const again2 = await engine(async () => {
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const el = document.createElement("div");
+    el.id = "apex-held-end";
+    document.body.append(el);
+    const mi = window.__motionInspector;
+    const opacityAt = (t) => {
+      mi.seek(t);
+      return getComputedStyle(el).opacity;
+    };
+    mi.startRecording();
+    const t0 = performance.now();
+    const a = el.animate([{ opacity: 0.2 }, { opacity: 0.6 }], {
+      duration: 100,
+      delay: 1000,
+      fill: "forwards",
+    });
+    await pause(1700);
+    a.play();
+    const restart = performance.now() - t0;
+    await pause(300);
+    const live = getComputedStyle(el).opacity;
+    await pause(1400);
+    mi.stopRecording();
+    return {
+      live,
+      held: opacityAt(restart - 300),
+      inDelay: opacityAt(restart + 300),
+      after: opacityAt(restart + 1500),
+    };
+  });
+  check(
+    "a first run's held end shows up to the restart, lets go in the second run's delay, and holds after it",
+    again2.live === "1" &&
+      again2.held === "0.6" &&
+      again2.inDelay === "1" &&
+      again2.after === "0.6",
+    JSON.stringify(again2),
   );
   await engine(() => window.__motionInspector.exitReplay());
 

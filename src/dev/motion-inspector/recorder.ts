@@ -75,7 +75,10 @@ export interface AnimRecord {
   /** First seen (recording time); -Infinity if it was already running when the take started. */
   bornAt: number;
   finishedAt: number | null;
-  /** Canceled or auto-removed: stops affecting the page from here. */
+  /**
+   * Stops affecting the page from here: cancelled or auto-removed, or, after it
+   * finished, moved off its held end by the page (played again, reversed, sought).
+   */
   endedAt: number | null;
   /**
    * A finished CSS transition keeps showing its end value until this moment: when
@@ -611,19 +614,21 @@ export class Recorder {
     }
     this.frozen.note(frozen, real, pushed); // no frames in a freeze, and no dropped ones
     for (const anim of this.host.pageAnimations()) {
-      // One the page plays again after it finished or was cancelled is a motion of its own.
-      // Forwards only: a run backwards (reverse()) would read as its keyframes forwards.
+      // One the page moves again after it finished or was cancelled: its record ends
+      // here, as a held end (fill: forwards) let go on the page. Played forwards it is
+      // a motion of its own; a run backwards (reverse()) would read as its keyframes
+      // forwards, so it gets no record.
       const known = this.records.get(anim);
-      if (
-        known &&
-        (known.finishedAt !== null || known.endedAt !== null) &&
-        (anim.playState === "running" || this.host.pausedByUs(anim)) &&
-        this.host.baseRate(anim) > 0
-      ) {
-        this.unlisten.get(anim)?.();
-        this.records.delete(anim);
+      const moving =
+        anim.playState === "running" || (anim.playState === "paused" && this.host.pausedByUs(anim));
+      if (known && (known.finishedAt !== null || known.endedAt !== null) && moving) {
+        known.endedAt ??= t;
+        if (this.host.baseRate(anim) > 0) {
+          this.unlisten.get(anim)?.();
+          this.records.delete(anim);
+        }
       }
-      this.noteAnimation(anim);
+      this.noteAnimation(anim, t);
     }
     for (const rec of this.take.anims) this.sampleAnimation(rec, t);
     this.sampleInteraction(t);

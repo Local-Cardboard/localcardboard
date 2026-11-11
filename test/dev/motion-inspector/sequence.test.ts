@@ -412,6 +412,25 @@ describe("buildSequence", () => {
     });
   });
 
+  it("an animation that finished early and was played again was not interrupted", () => {
+    const form = el("Form");
+    // The page finished a 1000ms fade at 200ms (finish()), then played it again at 300ms:
+    // the first record ends at the restart, which is no cut-off.
+    const anims = [
+      rec(form, 100, {
+        timing: { duration: 1000, delay: 0, iterations: 1, easing: "linear", fill: "forwards" },
+        finishedAt: 200,
+        endedAt: 300,
+      }),
+    ];
+
+    const [group] = buildSequence(take(anims), { parts });
+
+    expect(group!.motions.map((m) => [m.start, m.end, m.interrupted])).toEqual([
+      [100, 1100, undefined],
+    ]);
+  });
+
   it("an animation cancelled and started again on the same element is two motions", () => {
     const form = el("Form");
     // A library starts the form's fade, cancels it 11ms in, and starts it again.

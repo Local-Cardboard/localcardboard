@@ -141,7 +141,8 @@ A held value is not listed as running: the copy and the inspect card follow the 
 
 - **An animation the page plays again is a second motion.**
   One the page restarts after it finished or was cancelled (`cancel()`, later `play()`) gets a new record on the first frame it runs again (`frame`, `recorder.ts`); before, only its first run was in the take.
-  A run backwards (`reverse()` on a finished animation) still gets none: its keyframes would print forwards.
+  The first run's record ends at the restart (`endedAt`), so an end it held (`fill: forwards`) lets go there as it did on the page; the Sequence still prints that run to its finish.
+  A run backwards (`reverse()` on a finished animation) ends the first record too but gets none of its own: its keyframes would print forwards.
 - **An animation on an element that was never in the page is left out.**
   Motion runs a feature test (`canGroupTransform`) on a `<div>` it never adds, and every page-load take listed it as `div: opacity current → 0`.
   `noteAnimation` (`recorder.ts`) looks at `isConnected` once, when it first sees the animation; an element removed later in the take still counts.
