@@ -230,7 +230,7 @@ function animLines(
       lines.push(`${indent}- ${p.property} (JS): ${valueText(p.current, digits)}${rel}`);
     return lines;
   }
-  lines.push(`${indent}- ${a.name} (${timingText(a)})${rel}${ruleNote(a, " — ")}`);
+  lines.push(`${indent}- ${animName(a)} (${timingText(a)})${rel}${ruleNote(a, " — ")}`);
   for (const p of a.properties) {
     const range = valueRange(p, digits);
     lines.push(
@@ -241,7 +241,7 @@ function animLines(
     lines.push(`${indent}  - ${timingDetails(a)}`);
     if (a.keyframesSource && !seenKeyframes.has(a.name)) {
       seenKeyframes.add(a.name);
-      lines.push(`${indent}  - ${a.keyframesSource}`);
+      lines.push(`${indent}  - ${keyframesSourceText(a)}`);
     }
   }
   if (atLeast(detail, "granular") && a.keyframes.length) {
@@ -602,6 +602,8 @@ function motionLine(m: SequenceMotion, label: (p: LabelParts) => string, digits:
   const notes = [
     timing.join(" "),
     m.delay ? `delay ${ms(m.delay)}` : "",
+    // Script-driven: from the recorded frames, not read from an animation.
+    m.measured ? "measured" : "",
     m.interrupted ? "interrupted" : "",
     m.running ? "still running" : "",
   ].filter(Boolean);

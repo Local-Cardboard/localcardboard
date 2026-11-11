@@ -391,3 +391,174 @@ describe("buildSequence", () => {
     );
   });
 });
+
+// ---- script-driven motion, measured from the recorded frames (#265) ----
+
+type StyleOp = Extract<Take["ops"][number], { type: "attr" }>;
+
+/**
+ * The style attribute as a script wrote it, one entry per frame: [take time,
+ * the attribute after that frame's writes]. Each is one recorded change, as the
+ * recorder logs it, with the properties that changed.
+ */
+function styleFrames(target: Element, frames: [number, string][], before: string | null = null) {
+  const props = (text: string | null) =>
+    new Map(
+      (text ?? "")
+        .split(";")
+        .filter((p) => p.includes(":"))
+        .map((p) => [p.split(":")[0]!.trim(), p.slice(p.indexOf(":") + 1).trim()]),
+    );
+  let old = before;
+  return frames.map(([t, next]): StyleOp => {
+    const a = props(old);
+    const b = props(next);
+    const styleProps = [...new Set([...a.keys(), ...b.keys()])].filter(
+      (k) => a.get(k) !== b.get(k),
+    );
+    const op: StyleOp = {
+      t,
+      type: "attr",
+      el: target,
+      name: "style",
+      ns: null,
+      old,
+      next,
+      styleProps,
+    };
+    old = next;
+    return op;
+  });
+}
+
+/** A take with no recorded animations, only these page changes. */
+const scriptTake = (ops: Take["ops"], inputs: InputEntry[] = [], duration = 2000): Take => ({
+  ...take([], inputs, duration),
+  ops,
+});
+
+/** An rAF box moving 200px over 1000ms from a click at 200ms, written each 60Hz frame: the first a frame in. */
+function rafFrames(): [number, string][] {
+  const frames: [number, string][] = [];
+  for (let i = 1; i <= 60; i++) {
+    const t = 200 + (i * 1000) / 60;
+    const p = (t - 200) / 1000;
+    frames.push([t, `transform: translateX(${(200 * (1 - (1 - p) ** 3)).toFixed(3)}px);`]);
+  }
+  return frames;
+}
+
+describe("buildSequence: script-driven motion", () => {
+  const run = el("Run rAF box");
+  const box = el("Box");
+  const click: InputEntry = { t: 200, kind: "click", target: run, pointer: { x: 5, y: 5 } };
+
+  it("a script-driven property is one motion: first and last value, start, end and duration, marked measured", () => {
+    const frames = rafFrames();
+    const groups = buildSequence(scriptTake(styleFrames(box, frames), [click]), { parts });
+
+    expect(groups.map(inputOf)).toEqual(["click Run rAF box"]);
+    const [motion] = groups[0]!.motions;
+    expect(groups[0]!.motions).toHaveLength(1);
+    expect(motion).toMatchObject({
+      element: { text: "Box" },
+      kind: "js",
+      measured: true,
+      properties: [
+        {
+          property: "transform",
+          from: "translateX(9.834px)",
+          to: "translateX(200.000px)",
+          path: null,
+        },
+      ],
+      running: false,
+    });
+    expect(motion!.start).toBeCloseTo(216.7, 1);
+    expect(motion!.end).toBeCloseTo(1200, 1);
+    expect(motion!.duration).toBeCloseTo(983.3, 1);
+  });
+
+  it("a script-driven property that never changes in the take gives no motion", () => {
+    const card = el("Card");
+    // Motion writes each border-radius longhand in its own step, so the attribute
+    // changes several times within a frame, and every frame ends at 12px again.
+    const ops: Take["ops"] = [];
+    let old: string | null = "border-radius: 12px;";
+    for (let i = 1; i <= 20; i++) {
+      const t = 300 + (i * 1000) / 60;
+      const steps = [
+        `border-radius: 9% 12px 12px / 22% 12px 12px; transform-origin: 50% 50% 0px;`,
+        `border-radius: 12px; transform-origin: 50% 50% 0px;`,
+      ];
+      const frame = styleFrames(
+        card,
+        steps.map((next) => [t, next]),
+        old,
+      );
+      ops.push(...frame);
+      old = steps[steps.length - 1]!;
+    }
+
+    expect(buildSequence(scriptTake(ops), { parts })).toEqual([]);
+  });
+
+  it("a property that rests longer than 150ms and moves again is two motions, each under its own input", () => {
+    const back: InputEntry = { t: 1500, kind: "click", target: run, pointer: { x: 5, y: 5 } };
+    const frames = (at: number, xs: number[]): [number, string][] =>
+      xs.map((x, i) => [at + i * 16, `transform: translateX(${x}px);`]);
+    const ops = styleFrames(box, [...frames(216, [10, 100, 200]), ...frames(1516, [190, 100, 0])]);
+
+    const groups = buildSequence(scriptTake(ops, [click, back]), { parts });
+
+    expect(
+      groups.map((g) =>
+        g.motions.map((m) => [m.start, m.end, m.properties[0]!.from, m.properties[0]!.to]),
+      ),
+    ).toEqual([
+      [[216, 248, "translateX(10px)", "translateX(200px)"]],
+      [[1516, 1548, "translateX(190px)", "translateX(0px)"]],
+    ]);
+  });
+
+  it("a value that ends where it began still moved: the furthest value goes between", () => {
+    // A hop: the script's first frame writes the rest value, its last goes back to it.
+    const ops = styleFrames(
+      box,
+      [0, 6, 9, 6, 0].map((y, i) => [216 + i * 16, `transform: translateY(${-y}px);`]),
+    );
+
+    const [motion] = buildSequence(scriptTake(ops, [click]), { parts })[0]!.motions;
+
+    expect(motion!.properties).toEqual([
+      {
+        property: "transform",
+        from: "translateY(0px)",
+        to: "translateY(0px)",
+        path: ["translateY(0px)", "translateY(-9px)", "translateY(0px)"],
+      },
+    ]);
+  });
+
+  it("properties of one script-driven change on one element, ending a frame apart, are one motion", () => {
+    const feedback = el("Feedback");
+    // Motion's layout morph: a scale and the corner radius that keeps it round.
+    const ops = styleFrames(feedback, [
+      [320, "border-radius: 11% / 29%; transform: scale(0.34, 0.31);"],
+      [336, "border-radius: 9% / 22%; transform: scale(0.43, 0.41);"],
+      [352, "border-radius: 4% / 9%; transform: scale(0.9, 0.9);"],
+      [368, "border-radius: 12px; transform: scale(1.001, 1.001);"],
+      [384, "border-radius: 12px; transform: none;"],
+      [400, "border-radius: 12px; transform: none; transform-origin: 50% 50%;"],
+    ]);
+
+    const [motion, ...rest] = buildSequence(scriptTake(ops, [click]), { parts })[0]!.motions;
+
+    expect(rest).toEqual([]);
+    expect(motion!.properties.map((p) => [p.property, p.from, p.to])).toEqual([
+      ["border-radius", "11% / 29%", "12px"],
+      ["transform", "scale(0.34, 0.31)", "none"],
+    ]);
+    expect([motion!.start, motion!.end, motion!.duration]).toEqual([320, 384, 64]);
+  });
+});

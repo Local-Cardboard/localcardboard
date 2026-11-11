@@ -726,7 +726,7 @@ export function markerTimes(take: Take, mergeWithin: number): number[] {
     const s = rec.bornAt === -Infinity ? null : rec.bornAt;
     if (s !== null && s >= 0 && s <= take.duration) starts.push(s);
   }
-  for (const b of jsBursts(take)) starts.push(b.start);
+  for (const b of scriptMotions(take)) starts.push(b.start);
   starts.sort((a, b) => a - b);
   const out: number[] = [];
   for (const s of starts) {
@@ -736,45 +736,76 @@ export function markerTimes(take: Take, mergeWithin: number): number[] {
   return out;
 }
 
-// JS motion = a style property changed at least 3 times with gaps under 150ms.
+// JS motion = a style property changed in at least 3 frames with gaps under 150ms.
 const JS_MIN_CHANGES = 3;
-const JS_GAP_MS = 150;
+/** A script-driven property resting longer than this has stopped: its next change starts another motion. */
+export const JS_GAP_MS = 150;
 const JS_ACTIVE_MS = 300;
 
-interface Burst {
+/** One run of a script-driven property's changes (JS motion), measured from the recorded frames. */
+export interface ScriptMotion {
   el: Element;
   property: string;
+  /** Take time of its first and last change. */
   start: number;
   end: number;
+  /** Its value after each change, in order; null where the script took it out of the style attribute. */
+  values: (string | null)[];
 }
 
-function jsBursts(take: Take): Burst[] {
-  const times = new Map<Element, Map<string, number[]>>();
+/**
+ * The page's JS motion in a take. Only the style attribute as each recorded
+ * moment left it counts: Motion writes a value in several steps within one
+ * frame (each longhand of a border-radius), and those steps are not changes.
+ */
+export function scriptMotions(take: Take): ScriptMotion[] {
+  const byEl = new Map<
+    Element,
+    { before: string | null; moments: { t: number; style: string | null }[] }
+  >();
   for (const op of take.ops) {
     if (op.type !== "attr" || op.name !== "style" || !op.styleProps) continue;
     if (!inScope(take.scope, op.el)) continue;
-    let props = times.get(op.el);
-    if (!props) times.set(op.el, (props = new Map()));
-    for (const p of op.styleProps) {
-      const list = props.get(p) ?? [];
-      list.push(op.t);
-      props.set(p, list);
-    }
+    let el = byEl.get(op.el);
+    if (!el) byEl.set(op.el, (el = { before: op.old, moments: [] }));
+    const last = el.moments[el.moments.length - 1];
+    // The last change of a moment holds the attribute as that moment left it.
+    if (last?.t === op.t) last.style = op.next;
+    else el.moments.push({ t: op.t, style: op.next });
   }
-  const bursts: Burst[] = [];
-  for (const [el, props] of times) {
-    for (const [property, list] of props) {
+  const motions: ScriptMotion[] = [];
+  for (const [el, { before, moments }] of byEl) {
+    const changes = new Map<string, { t: number; value: string | null }[]>();
+    let prev = parseStyle(before);
+    for (const { t, style } of moments) {
+      const cur = parseStyle(style);
+      for (const property of new Set([...prev.keys(), ...cur.keys()])) {
+        if (prev.get(property) === cur.get(property)) continue;
+        const list = changes.get(property) ?? [];
+        list.push({ t, value: cur.get(property) ?? null });
+        changes.set(property, list);
+      }
+      prev = cur;
+    }
+    for (const [property, list] of changes) {
       let start = 0;
       for (let i = 1; i <= list.length; i++) {
-        if (i === list.length || list[i]! - list[i - 1]! > JS_GAP_MS) {
-          if (i - start >= JS_MIN_CHANGES)
-            bursts.push({ el, property, start: list[start]!, end: list[i - 1]! });
-          start = i;
+        if (i < list.length && list[i]!.t - list[i - 1]!.t <= JS_GAP_MS) continue;
+        if (i - start >= JS_MIN_CHANGES) {
+          const run = list.slice(start, i);
+          motions.push({
+            el,
+            property,
+            start: run[0]!.t,
+            end: run[run.length - 1]!.t,
+            values: run.map((c) => c.value),
+          });
         }
+        start = i;
       }
     }
   }
-  return bursts;
+  return motions;
 }
 
 /** Elements with JS-driven motion at time t, with each moving property and when its burst started. */
@@ -783,7 +814,7 @@ export function jsMotionAt(
   t: number,
 ): { el: Element; props: { property: string; startedAt: number }[] }[] {
   const byEl = new Map<Element, { property: string; startedAt: number }[]>();
-  for (const b of jsBursts(take)) {
+  for (const b of scriptMotions(take)) {
     // A burst counts from its third change until shortly after its last.
     if (t < b.start || t > b.end + JS_ACTIVE_MS) continue;
     const list = byEl.get(b.el) ?? [];

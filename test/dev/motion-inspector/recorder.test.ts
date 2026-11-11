@@ -184,15 +184,16 @@ describe("held end values", () => {
 });
 
 describe("markers and JS motion", () => {
+  // A script moving `target` 1px a frame, as the recorder logs it.
   const styleOps = (target: Element, times: number[]): Op[] =>
-    times.map((t) => ({
+    times.map((t, i) => ({
       t,
       type: "attr",
       el: target,
       name: "style",
       ns: null,
-      old: null,
-      next: null,
+      old: i ? `transform: translateX(${i - 1}px);` : null,
+      next: `transform: translateX(${i}px);`,
       styleProps: ["transform"],
     }));
 

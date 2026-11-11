@@ -598,6 +598,62 @@ describe("the Sequence", () => {
     );
   });
 
+  it("prints a script-driven motion with its measured values and duration, labelled measured", () => {
+    const box = partsOf("box", "div", ["raf-box"]);
+    const run = partsOf("run", "button", ["button"], "Run rAF box");
+    const measured = (over: Partial<SequenceMotion>) =>
+      motion({ element: box, kind: "js", easing: "", measured: true, ...over });
+    const text = formatExport({
+      frame: takeFrame(),
+      sequence: {
+        groups: [
+          {
+            at: 200,
+            input: { kind: "click", element: run, grade: "next frame" },
+            motions: [
+              measured({
+                properties: [
+                  {
+                    property: "transform",
+                    from: "translateX(9.834px)",
+                    to: "translateX(200px)",
+                    path: null,
+                  },
+                ],
+                start: 216.7,
+                end: 1200,
+                duration: 983.3,
+              }),
+              measured({
+                properties: [
+                  {
+                    property: "translate",
+                    from: "0px 0px",
+                    to: "0px 0px",
+                    path: ["0px 0px", "0px -9px", "0px 0px"],
+                  },
+                ],
+                start: 1300,
+                end: 1380,
+                duration: 80,
+                running: true,
+              }),
+            ],
+          },
+        ],
+        trimmed: null,
+      },
+      detail: "moderate",
+      annotations: [],
+    });
+
+    expect(text).toContain(
+      `- 200ms click button.button "Run rAF box" (next frame)
+  - 217–1200ms div.raf-box: transform translateX(9.83px) → translateX(200px) (983ms, measured)
+  - 1300–1380ms div.raf-box: translate 0px 0px → 0px -9px → 0px 0px (80ms, measured, still running)`,
+    );
+  });
+
   it("is withheld at brief", () => {
     const text = formatExport({
       frame: takeFrame(),
@@ -665,6 +721,24 @@ describe("keyframes names", () => {
     expect(text).toContain("Animations: deckIn 400ms ease-out");
     expect(text).toContain("  - deckIn: delay 0ms");
     expect(text).toContain("  - @keyframes deckIn { from { opacity: 0; } to { opacity: 1; } }");
+    expect(text).not.toContain("BvPSCq");
+  });
+
+  it("prints it by its local name in an annotation's block too", () => {
+    const text = formatExport({
+      frame: frame({ elements: [] }),
+      detail: "detailed",
+      annotations: [
+        {
+          number: 1,
+          comment: "deals too slowly",
+          capture: { ...capture, target: deck, snapshot: frame({ elements: [deck] }) },
+        },
+      ],
+    });
+
+    expect(text).toContain("  - deckIn (400ms ease-out @ 8%)");
+    expect(text).toContain("    - @keyframes deckIn { from { opacity: 0; } to { opacity: 1; } }");
     expect(text).not.toContain("BvPSCq");
   });
 });

@@ -1558,6 +1558,62 @@ section("values", async () => {
   await wait(300);
 });
 
+// ================================================================ script-driven motion, measured
+section("measured", async () => {
+  // The rAF box writes its transform each frame for 1000ms of the page's clock, from
+  // the first frame after the click (#265). Frames come in real time, so at 0.25× a
+  // frame is a quarter as long in take time.
+  for (const speed of [1, 0.25]) {
+    const frame = (1000 / 60) * speed;
+    await page.locator("[data-raf-box]").scrollIntoViewIfNeeded();
+    await setSpeed(speed);
+    await engine(() => window.__motionInspector.startRecording());
+    await wait(100);
+    await page.click("text=Run rAF box");
+    await wait(1300 / speed);
+    await engine(() => window.__motionInspector.stopRecording());
+    const copy = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+    await engine(() => window.__motionInspector.exitReplay());
+    await setSpeed(1);
+    const sequence = sequenceOf(copy);
+    const m = sequence.match(
+      /^- (\d+)ms click button\.button "Run rAF box" \([^)]+\)\n {2}- (\d+)–(\d+)ms div\.raf-box: transform translateX\([\d.]+px\) → translateX\([\d.]+px\) \((\d+)ms, measured\)$/m,
+    );
+    const [clickAt, start, end] = (m ?? []).slice(1).map(Number);
+    check(
+      `${speed}×: a take of the rAF box lists its motion in the Sequence, measured, starting and ending within a frame of when it moved`,
+      !!m &&
+        start - clickAt >= 0 &&
+        start - clickAt <= frame + 2 &&
+        Math.abs(end - start - 1000) <= frame + 2,
+      `a frame is ${frame.toFixed(1)}ms: ${sequence}`,
+    );
+  }
+  // Motion's layout morph is script-driven too: the Feedback click lists it.
+  await page.locator("[data-feedback]").scrollIntoViewIfNeeded();
+  await engine(() => window.__motionInspector.startRecording());
+  await page.click(".feedback-trigger");
+  await wait(900);
+  await engine(() => window.__motionInspector.stopRecording());
+  const feedbackCopy = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  // Exiting the last take restarts the intro, which this take may list first (#265's report).
+  const clickGroup =
+    sequenceOf(feedbackCopy)
+      .split(/\n(?=- )/)
+      .find((g) => /^- \d+ms click button\.feedback-trigger/.test(g)) ?? sequenceOf(feedbackCopy);
+  check(
+    "a take of the Feedback click lists div.feedback's morph under the click, measured",
+    /^- \d+ms click button\.feedback-trigger[^\n]*\n(?: {2}- [^\n]*\n)* {2}- \d+–\d+ms div\.feedback[^:]*: [^\n]*transform [^\n]*→ none[^\n]*\(\d+ms, measured\)/m.test(
+      clickGroup,
+    ),
+    clickGroup,
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await page.click(".feedback-cancel");
+  await page.locator(".feedback-trigger").waitFor();
+  await wait(800); // the closing morph, so the next section's take doesn't start inside it
+});
+
 // ================================================================ the stylesheet rule behind each motion
 section("rule", async () => {
   // Each transition or animation in the copy names the rule that sets it (#260).
