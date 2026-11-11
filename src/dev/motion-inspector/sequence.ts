@@ -148,10 +148,23 @@ interface Entry {
   motion: SequenceMotion;
 }
 
+/** Starts closer than this are at once: half a frame. */
+const AT_ONCE_MS = 8;
+
+/**
+ * Is `gap` the spacing of a run whose first gap is `first`? Start estimates can
+ * each be a frame off, so a gap is even within START_SLACK_MS of the first, and
+ * between half and twice it: the slack alone is as wide as a 40ms stagger's gap,
+ * which let siblings that start at once pass for the tail of that stagger.
+ */
+function evenGap(gap: number, first: number): boolean {
+  if (first < AT_ONCE_MS || gap < AT_ONCE_MS) return first < AT_ONCE_MS && gap < AT_ONCE_MS;
+  return Math.abs(gap - first) < START_SLACK_MS && gap * 2 > first && gap < first * 2;
+}
+
 /**
  * Siblings with the same motion, evenly spaced: one entry with their count and
- * the spacing of their starts. Start estimates can each be a frame off, so a
- * gap counts as even within START_SLACK_MS of the run's first gap.
+ * the spacing of their starts. Siblings that start at once are a run of their own.
  */
 function collapseSiblings(entries: Entry[]): SequenceMotion[] {
   const runs: { els: Element[]; motion: SequenceMotion; starts: number[] }[] = [];
@@ -164,7 +177,7 @@ function collapseSiblings(entries: Entry[]): SequenceMotion[] {
         r.els[0]!.parentElement === el.parentElement &&
         !r.els.includes(el) &&
         sameMotion(r.motion, motion) &&
-        (second === undefined || Math.abs(motion.start - last - (second - first!)) < START_SLACK_MS)
+        (second === undefined || evenGap(motion.start - last, second - first!))
       );
     });
     if (!run) {

@@ -331,6 +331,28 @@ describe("buildSequence", () => {
     ]);
   });
 
+  // The page-load check read "9 × section.section, 21ms apart" once in five runs:
+  // the first gap came out a millisecond short, and siblings starting at once passed for evenly spaced.
+  it("siblings that start at once don't join a stagger whose first gap is a little off", () => {
+    const inputs: InputEntry[] = [{ t: 211, kind: "click", target: undo, pointer: { x: 1, y: 1 } }];
+    const rows = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => el(`Row ${n}`, list));
+    const timing = (delay: number) => ({ duration: 200, delay, iterations: 1, easing: "ease-out" });
+    const anims = [
+      rec(rows[0]!, 211, { timing: timing(0) }),
+      rec(rows[1]!, 210, { timing: timing(40) }), // its start estimate a millisecond early
+      ...[80, 120, 160, 160, 160, 160, 160].map((d, i) =>
+        rec(rows[i + 2]!, 211, { timing: timing(d) }),
+      ),
+    ];
+
+    const [group] = buildSequence(take(anims, inputs), { parts });
+
+    expect(group!.motions.map((m) => [m.start, m.stagger])).toEqual([
+      [211, { count: 5, spacing: 40 }],
+      [371, { count: 4, spacing: 0 }],
+    ]);
+  });
+
   it("an animation the page plays at half speed takes twice as long in the take", () => {
     const anims = [
       rec(notice, 100, {
