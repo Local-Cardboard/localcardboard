@@ -93,9 +93,9 @@ export interface InspectInfo {
   lines: string[];
 }
 
-/** A video take (⇧V): capture starting, recording, the clip being finalized, or ready to scrub. */
+/** A video take (⇧V): recording, the clip being finalized, or ready to scrub. */
 export interface VideoState {
-  status: "starting" | "recording" | "processing" | "ready";
+  status: "recording" | "processing" | "ready";
   /** The clip's object URL, once ready. */
   url: string | null;
   /** The timeline shows the video (on) or the replayed page (off); ⇧V toggles. */
@@ -195,6 +195,8 @@ export class Engine {
   private lastFocused: Element | null = null;
   private triggerLog: TriggerLog;
   private scope: Element[] = [];
+  /** The share prompt for a video take is open. */
+  private videoStarting = false;
   private pausedByScope = new Set<Animation>();
   private longFrames: RawLongFrame[] = [];
   private perfTier: PerfSummary["tier"] = "no long-frame API";
@@ -748,10 +750,14 @@ export class Engine {
     this.releaseScopeHolds();
     take.perf = this.takePerformance(take);
     if (take.duration < 1) {
+      // Nothing was kept, so the scope waits for the next take.
       void capture?.stop().then((clip) => clip && URL.revokeObjectURL(clip.url));
       this.setState({ mode: "idle", video: null });
       return;
     }
+    // A scope is for one take: the next is the whole page unless it is scoped again.
+    this.scope = [];
+    if (this.state.scopeCount) this.setState({ scopeCount: 0 });
     this.freeze();
     const replay = new Replay(take);
     this.replay = replay;
@@ -808,18 +814,26 @@ export class Engine {
   }
 
   async startVideoTake(): Promise<void> {
-    if (this.state.mode === "recording" || this.state.video?.status === "starting") return;
+    // Not while recording, while the browser's share prompt is open, or while the
+    // last video take's clip is processing (a second press would throw that take away).
+    if (
+      this.state.mode === "recording" ||
+      this.videoStarting ||
+      this.state.video?.status === "processing"
+    )
+      return;
     if (!videoTakesSupported()) {
       this.flashMessage("Video takes need tab capture, which this browser doesn't have", "⇧V");
       throw new Error("Video takes need getDisplayMedia and MediaRecorder (desktop Chromium).");
     }
-    if (this.replay) this.exitReplay();
-    this.setState({ video: { status: "starting", url: null, visible: true } });
+    // A take on the timeline stays there until sharing is granted: a refused prompt
+    // changes nothing (startRecording below leaves the timeline).
+    const replayAtPrompt = this.replay;
+    this.videoStarting = true;
     let capture: VideoCapture;
     try {
       capture = await VideoCapture.start();
     } catch (e) {
-      this.setState({ video: null });
       const err = e as Error;
       this.flashMessage(
         err.name === "NotAllowedError"
@@ -828,6 +842,14 @@ export class Engine {
         "⇧V",
       );
       throw e;
+    } finally {
+      this.videoStarting = false;
+    }
+    // A take began or ended while the prompt was open: starting now would throw the new one away.
+    if (this.recorder || this.replay !== replayAtPrompt) {
+      void capture.stop().then((clip) => clip && URL.revokeObjectURL(clip.url));
+      this.flashMessage("Video take cancelled: another take began first", "⇧V");
+      return;
     }
     this.videoCapture = capture;
     // "Stop sharing" in the browser's own bar ends the take like ⇧V would.

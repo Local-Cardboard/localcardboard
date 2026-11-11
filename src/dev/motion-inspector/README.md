@@ -69,7 +69,8 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 | `clock.ts` | `VirtualClock`. Virtual `performance.now`/`Date.now`/timers/rAF at a speed, or frozen. `stepFrozen(ms)` steps a frozen page one frame. |
 | `realtime.ts`, `patches.ts` | Real-time functions; global patches; `Animation.startTime`/`document.timeline` in virtual time (for Motion); `Element.animate` hook. |
 | `engine.ts` | `Engine` / `getSharedEngine()`. Speed, freeze, detail, filter, mode (idle/recording/replay), inspect, scope, recording/replay control, page-load takes, performance, captures, export, clipboard. |
-| `registry.ts` | Every animation seen (kept after finish), plus JS-motion detection from inline style changes. |
+| `registry.ts` | Every animation seen (kept 5s after finish, and until its element has been off the page for 5s, finished or not), plus JS-motion detection from inline style changes. |
+| `pick-watch.ts` | When a pick could answer differently (#275): a DOM mutation, a scroll or resize, a running or stepped animation that moves, resizes or fades its target near the pointer (any animation that is not transform, opacity or colour only counts every frame), and a refresh every 500ms. `Overlays` picks only then. |
 
 The virtual timers follow the browser's rules (#272):
 a timer's callback gets `window` as `this`;
@@ -277,7 +278,7 @@ A note made on the timeline on an element the live page has since replaced (the 
 | `video.ts` | `VideoCapture`: `getDisplayMedia` (preferCurrentTab) + `MediaRecorder` (MP4 if supported, else WebM). `realStart` = the recorder's start event. |
 | `perf.ts` `recordingToReal` | Take time → real time (inverse of `realToRecording`), so slow-motion takes map onto the real-time video. |
 | `playwright.ts` | The Playwright adapter: `motionInspector(page)` drives the engine from a script (usage at its top), for scripted takes, video takes included. |
-| `commands.ts` | The one remote command set: `engine.command(name, args)`, used by the Playwright adapter → state, setSpeed, freeze, step, startRecording (with selector scope), stopRecording, seek, play, pause, trim, exitReplay, export, inspect, annotations, pageLoadTake, videoTake (always explains it needs a gesture). |
+| `commands.ts` | The one remote command set: `engine.command(name, args)`, used by the Playwright adapter → state, setSpeed, freeze, step, startRecording (with selector scope), stopRecording, seek, play, pause, trim, exitReplay, export, inspect, annotations, pageLoadTake, videoTake (always explains it needs a gesture). A command checks its arguments (`scope` selectors, `ms`) before it changes anything, so one that fails leaves the take and playback as they were. |
 
 ## Features and shortcuts (current)
 
@@ -371,13 +372,13 @@ A note made on the timeline on an element the live page has since replaced (the 
 | ⇧C | Copy: the inspector's text alone, whether or not Agentation's mode is on. |
 | ⇧R | Record start/stop. On the timeline it starts a new take. |
 | ⇧L | Page-load take |
-| ⇧V | Video take: start (the browser asks to share this tab), stop. On a video take's timeline: switch between the video and the replayed page. Also ⋯ → Video take |
+| ⇧V | Video take: start (the browser asks to share this tab), stop. On a video take's timeline: switch between the video and the replayed page. Also ⋯ → Video take. A take on the timeline stays until sharing is granted (a refused prompt changes nothing), and ⇧V does nothing while the share prompt is open or the clip is processing |
 | ⇧I | Inspect |
 | ⇧A | Annotate (Agentation mode) |
 | ← → | On the timeline: step a recorded frame. While frozen: → steps the live page one frame. |
 | ↑ ↓ | While Inspect or Annotate is on: ↑ moves the outline out to the parent, ↓ back in (not while one of the bar's menus is open: there they move through its rows). The page no longer scrolls by these keys then; the trackpad still scrolls it. Also on the phone with a keyboard connected, for the element tapped with Inspect on. |
 | Shift-drag | Fine scrubbing (8×) |
-| Hold S + click | Scope the next take to the picked element; clicking the page background clears it. Only active while Agentation's mode is off. |
+| Hold S + click | Scope the next take to the picked element; clicking the page background clears it. The scope clears itself when that take ends. Only active while Agentation's mode is off. |
 
 ### Behavior
 - **Shield:** frozen or scrubbing pages ignore hover and clicks, unless ⇧I or Agentation's mode is on.
@@ -389,6 +390,8 @@ A note made on the timeline on an element the live page has since replaced (the 
   It looks into the page's open shadow roots.
   A near miss picks a thin or tiny shape: when the pick is not itself small, an element under 16px on a side within 4px of the pointer (12px for a finger) wins, provided the rule picks it somewhere on its own box (asked at the point nearest the pointer, then at its near edge and its middle: the browser's hit test leaves out a box's far edge, and a hairline between two pixels is hit only on its near edge), so a near miss never reaches anything invisible or covered, and a big neighbour never gains by it.
   The three numbers are `FORGIVENESS` and `SMALL_SIDE` in `picker.ts`.
+  One pick reads the page's elements and their boxes once and shares them across its near-miss probes (`Scan`).
+  `Overlays` does not pick every frame: with the pointer still it picks again only when `pick-watch.ts` says the page could have changed, and the outline is placed every frame from the last pick, so it still follows a moving element (#275; the test page measured 120 picks in 2s on a resting card at 2ms each, now 4).
   ↑ steps out: each press moves the outline (and the chip or the card) to the parent, stopping at the last element below the page body, and ↓ goes back in as far as the first pick; a click after stepping out annotates the element stepped to, so the whole icon can be picked when its parts cover it.
   The step is a number of levels above the picker's pick (`Engine.pick`, `stepPick`) and resets when the pointer moves to another element.
   On the phone there is no touch gesture for it, but with a keyboard connected (Ronny, Nov 10, 2026) ↑ and ↓ step the outline of the element tapped with Inspect on; a tap while only annotating shows no outline, so it never carries a step.
@@ -450,11 +453,12 @@ The page underneath is the DOM replay at the same moment, so annotating and insp
 - In a page-load take, an animation on the page from the start whose clock begins within a frame after first paint counts as started at 0ms: it was already in the first paint (its first keyframe or backwards fill), and the clock only starts on the next tick.
   The take holds it at its first keyframe until its clock began (`startAtFirstPaint`).
   Before Nov 10, 2026 such an intro showed its end state at 0ms whenever the engine booted early, about half the time with both densities running at once.
-- Scoping an element that later unmounts empties the scope.
+- A scope is for one take: it clears when the take ends (the bar's and a script's alike), so the next take is the whole page unless it is scoped again. Scoping an element that later unmounts empties the scope.
 - **The stylesheet rule:** a cross-origin stylesheet can't be read, so a motion it sets names no rule.
   A container query's condition and an `@scope` rule's bounds aren't tested, so their rules always count.
   A nested rule prints with its parent's selector as `:is(parent) child`, which the file doesn't hold as written.
   The rule is read when the animation is first seen, so one already running when the inspector loads is named by the rules that apply then.
+- **Picking:** with the pointer still, a change `pick-watch.ts` cannot see (a font or image loading, a stylesheet rule swapped) is picked up within 500ms, not at once; an animation that only draws (transform, opacity, colour) is taken not to change the pick unless its target's box is near the pointer, so a child that overflows an animated parent's box and sweeps under a still pointer waits for that refresh too.
 - **Picking:** a click-through layer that covers the page and draws something (a texture, a vignette with `pointer-events: none`) is on top everywhere, so it is what gets picked.
   Whether a clicks-off element paints over the browser's hit is a reading of the stacking rules, not the browser's answer: unusual stacking (the top layer, `mix-blend-mode`, a negative z-index behind its own parent) can be read wrong.
   Elements with clicks off inside the page's own shadow roots are not found.
