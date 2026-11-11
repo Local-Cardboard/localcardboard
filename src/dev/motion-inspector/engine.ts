@@ -136,10 +136,12 @@ export interface AnnotationInput {
   boundingBox?: { x: number; y: number; width: number; height: number };
   isFixed?: boolean;
   isMultiSelect?: boolean;
+  /** The text selected on the page, for a text-selection note. */
+  selectedText?: string;
 }
 
 /** An annotation as the export numbers it: which capture, and the note. */
-export type AnnotationRef = Pick<AnnotationInput, "id" | "comment">;
+export type AnnotationRef = Pick<AnnotationInput, "id" | "comment" | "selectedText">;
 
 interface PendingCapture {
   stamp: number;
@@ -1183,6 +1185,7 @@ export class Engine {
       annotations: annotations.map((a, i) => ({
         number: i + 1,
         comment: a.comment,
+        selectedText: a.selectedText,
         capture: this.captures.get(a.id) ?? null,
       })),
     });

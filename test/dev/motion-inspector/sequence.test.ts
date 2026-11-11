@@ -273,7 +273,7 @@ describe("buildSequence", () => {
     ).toEqual([["click Save", [["Badge", true]]]]);
   });
 
-  // As built, and Ronny's to decide (Nov 10, 2026): the range keeps what is moving inside it.
+  // Ronny, Nov 10, 2026: the range keeps what is moving inside it, wherever it started.
   it("a motion that started before the trim range and is still moving inside it is listed", () => {
     const inputs: InputEntry[] = [{ t: 300, kind: "click", target: undo, pointer: { x: 1, y: 1 } }];
     const anims = [rec(notice, 300, { timing: { duration: 300 } })]; // 300–600ms

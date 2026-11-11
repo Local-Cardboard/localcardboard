@@ -20,6 +20,8 @@ export interface ExportAnnotation {
   /** Its place in Agentation's own order (its markers carry the same number). */
   number: number;
   comment: string;
+  /** The text selected on the page when the note was made, for a text-selection note. */
+  selectedText?: string;
   capture: AnnotationCapture | null;
 }
 
@@ -301,9 +303,11 @@ function annotationEntry(
 ): string[] {
   const c = a.capture;
   const quote = JSON.stringify(a.comment);
+  const selection = selectedTextLine(a);
   if (!c)
     return [
       `### ${a.number}. ${quote} — no animation capture (made before the inspector was running)`,
+      ...selection,
     ];
   const s = c.snapshot;
   const animated = s.elements.filter((e) => e.anims.length > 0);
@@ -324,6 +328,7 @@ function annotationEntry(
     lines.push(`- Elements: ${c.element}`);
     if (target && !plainFeedback) lines.push(`- Motion read from: ${withHook(target)}`);
   } else lines.push(`- Element: ${target ? withHook(target) : c.element}`);
+  lines.push(...selection);
   // Both as Agentation found them when the note was made.
   if (c.reactComponents) lines.push(`- React components: ${c.reactComponents}`);
   if (c.sourceFile) lines.push(`- Source: ${c.sourceFile}`);
@@ -358,6 +363,17 @@ function annotationEntry(
     if (target.animationConfig) lines.push(`- Animations: ${target.animationConfig}`);
   }
   return lines;
+}
+
+const SELECTED_TEXT_LIMIT = 200;
+
+/** `- Selected text: "…"` for a text-selection note, cut at 200 characters; nothing for any other. */
+function selectedTextLine(a: ExportAnnotation): string[] {
+  const text = (a.selectedText ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return [];
+  const cut =
+    text.length > SELECTED_TEXT_LIMIT ? `${text.slice(0, SELECTED_TEXT_LIMIT - 1)}…` : text;
+  return [`- Selected text: ${JSON.stringify(cut)}`];
 }
 
 function briefAnnotationLine(a: ExportAnnotation): string {

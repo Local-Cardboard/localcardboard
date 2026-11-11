@@ -131,6 +131,34 @@ const capture: AnnotationCapture = {
   snapshot: frame({ elements: [menu] }),
 };
 
+// Ronny, Nov 10, 2026: the text he selected for a text-selection note comes back.
+describe("formatExport, a note on selected text", () => {
+  const withSelection = (selectedText: string, withCapture = true) =>
+    formatExport({
+      frame: frame(),
+      detail: "moderate",
+      annotations: [
+        { number: 1, comment: "tighten this", selectedText, capture: withCapture ? capture : null },
+      ],
+    });
+
+  it("quotes the selected text in the note's block, after its element", () => {
+    expect(withSelection("Sign in to save decks")).toMatch(
+      /- Element: [^\n]*\n- Selected text: "Sign in to save decks"\n/,
+    );
+  });
+
+  it("keeps it for a note with no capture, and cuts a long selection at 200 characters", () => {
+    expect(withSelection("Sign in", false)).toContain('- Selected text: "Sign in"');
+    const long = withSelection("a".repeat(300));
+    expect(long).toContain(`- Selected text: "${"a".repeat(199)}…"`);
+  });
+
+  it("prints nothing extra for a note with no selection", () => {
+    expect(withSelection("")).not.toContain("Selected text");
+  });
+});
+
 // Greptile on #267: a note on several elements must still name them all.
 describe("formatExport, a multi-select note", () => {
   const text = formatExport({

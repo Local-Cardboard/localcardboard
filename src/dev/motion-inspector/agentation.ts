@@ -412,7 +412,11 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
 
   // Exports number annotations in Agentation's order, for every client (⇧C, MCP, Playwright).
   engine.setAnnotationSource(() =>
-    agentationAnnotations().map((a) => ({ id: a.id, comment: a.comment })),
+    agentationAnnotations().map((a) => ({
+      id: a.id,
+      comment: a.comment,
+      selectedText: a.selectedText,
+    })),
   );
   const exportFor = () => engine.buildExport(engine.annotations());
   const copyOurs = () => void exportFor().then((text) => engine.writeClipboard(text));

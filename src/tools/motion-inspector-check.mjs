@@ -2178,6 +2178,34 @@ section("picking", async () => {
     `${savedAt.join(", ")} | ${pickedCopy.match(/- Elements?: [^\n]*/g)?.join(" | ")}`,
   );
 
+  // A note on selected text quotes the selection in its block (Ronny, Nov 10, 2026):
+  // Agentation's own block used to, and the copy is ours alone now.
+  // Agentation reads the page's selection at the click that makes the note.
+  const above = await pickBox("row-above");
+  await engine(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector('[data-pick="row-above"]'));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  await page.mouse.click(...middleOf(above));
+  await page.waitForSelector("[data-annotation-popup] textarea", { state: "visible" });
+  await wait(300);
+  await page.keyboard.type("this word");
+  await page.keyboard.press("Enter");
+  await wait(400);
+  const textNote = await lastAnnotation();
+  await page.keyboard.press("Shift+KeyC");
+  await wait(500);
+  const textCopy = (await engine(() => window.__motionInspector.lastCopy))?.text ?? "";
+  check(
+    "a note on selected text quotes the selection in its block",
+    !!textNote?.selectedText &&
+      textCopy.includes(`- Selected text: ${JSON.stringify(textNote.selectedText)}`),
+    `${textNote?.comment}: selected ${JSON.stringify(textNote?.selectedText)} | ${textCopy.match(/- Selected text: [^\n]*/)?.[0]}`,
+  );
+  await engine(() => getSelection()?.removeAllRanges());
+
   // ---- ↑ steps out to the parent, ↓ back in (Annotate is on, Inspect off)
   const lens = await pickBox("lens");
   await page.mouse.move(5, 5);
