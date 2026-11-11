@@ -73,7 +73,7 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 
 The virtual timers follow the browser's rules (#272):
 a timer's callback gets `window` as `this`;
-a delay that isn't a finite number under 2³¹ms, or is negative, fires at once;
+a delay is a 32-bit integer, so `Infinity`, `NaN`, 2³¹ms and a negative one fire at once (and 2³²+300 waits 300);
 a timer added while a frozen page is stepped waits for the next step (a callback that sets itself again with `setTimeout(fn, 0)` runs once per step, not forever);
 and `Date.now` called while frozen adds 1ms per call to stay unique, a lead it gives back on unfreeze.
 

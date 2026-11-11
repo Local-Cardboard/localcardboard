@@ -4657,7 +4657,7 @@ section("timers", async () => {
     // Capped, so a step that wrongly runs it again can't hang the page this check runs on.
     const again = function () {
       windowThis = this === window;
-      if (++runs < 1000) setTimeout(again, 0);
+      if (++runs < 50) setTimeout(again, 0);
     };
     setTimeout(again, 0);
     setTimeout(() => ranOnce++, 0);
@@ -4674,7 +4674,7 @@ section("timers", async () => {
     JSON.stringify(result),
   );
   check("a timer's callback gets window as this", result.afterOne.windowThis);
-  await wait(300); // let the cap run out in real time
+  await wait(500); // let the capped chain run out (the browser spaces nested timers 4ms apart)
   await engine(() => {
     window.__motionInspector.freeze();
     for (let i = 0; i < 3000; i++) Date.now();

@@ -28,8 +28,6 @@ interface VirtualTimer {
 // Our IDs start high so they never collide with real browser timer IDs; a
 // clearTimeout with an ID we don't own is passed through to the real one.
 const ID_BASE = 1_000_000_000;
-// A delay of this many ms or more overflows the browser's 32-bit delay, which fires at once.
-const MAX_DELAY = 2 ** 31;
 
 export class VirtualClock {
   private rate = 1;
@@ -137,9 +135,9 @@ export class VirtualClock {
   }
 
   private addTimer(handler: Handler, delay: number, args: unknown[], repeat: boolean): number {
-    // As in browsers: a delay that isn't a finite number under 2³¹ (or is negative) is 0.
-    const n = Number(delay);
-    const ms = n > 0 && n < MAX_DELAY ? n : 0;
+    // As in browsers: the delay is a 32-bit integer, so Infinity, NaN and 2³¹ are 0, a
+    // negative one is 0, and 2³²+300 waits 300.
+    const ms = Math.max(0, Number(delay) | 0);
     const id = this.nextId++;
     const timer: VirtualTimer = {
       id,

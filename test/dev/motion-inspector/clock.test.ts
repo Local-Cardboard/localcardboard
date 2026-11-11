@@ -127,7 +127,7 @@ describe("VirtualClock", () => {
     expect(c).toBe(b + 1);
     clock.setFrozen(false);
     real.advance(100);
-    expect(clock.dateNow()).toBeGreaterThan(c - 100);
+    expect(clock.dateNow()).toBe(a + 100); // the 1ms-per-call lead is gone
   });
 
   it("gives rAF callbacks virtual timestamps and holds them while frozen", () => {
@@ -248,5 +248,15 @@ describe("VirtualClock", () => {
     clock.setTimeout(() => fired++, 2 ** 31 - 1);
     real.advance(1000);
     expect(fired).toBe(0);
+  });
+
+  it("wraps a delay past 2³² like the browser's 32-bit integer", () => {
+    const { real, clock } = setup();
+    let fired = 0;
+    clock.setTimeout(() => fired++, 2 ** 32 + 300);
+    real.advance(299);
+    expect(fired).toBe(0);
+    real.advance(1);
+    expect(fired).toBe(1);
   });
 });
