@@ -1742,8 +1742,11 @@ section("measured", async () => {
     // A frame is as long as this machine made it: with both densities running, the
     // first or last frame of the box's run can be a long one (the check failed once
     // in five full runs against the nominal 16.7ms, Nov 10, 2026).
-    const firstFrame = Math.max(frame, wrote.times[1] - wrote.times[0]);
-    const lastFrame = Math.max(frame, wrote.times.at(-1) - wrote.times.at(-2));
+    // Plus 1ms: the Sequence prints whole ms (up to 0.5 off), and the page's times are
+    // read from a take start taken in another call (it failed at 17ms against a 16.8ms
+    // frame twice in about ten full runs, Nov 10, 2026).
+    const firstFrame = Math.max(frame, wrote.times[1] - wrote.times[0]) + 1;
+    const lastFrame = Math.max(frame, wrote.times.at(-1) - wrote.times.at(-2)) + 1;
     check(
       `${speed}×: a take of the rAF box lists its motion in the Sequence, measured, starting and ending within a frame of when it moved`,
       !!m &&
