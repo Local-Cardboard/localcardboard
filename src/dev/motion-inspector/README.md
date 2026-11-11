@@ -48,7 +48,7 @@ This repo is private.
   A full run takes about four minutes.
   `MOTION_CHECK_REPEAT=20` prints how often each check failed, for one that fails now and then; `MOTION_CHECK_SERIAL=1` runs one density at a time, for a busy machine.
   `npm run motion:copy -- /preview click:input type:bolt` (`src/tools/motion-inspector-copy.mjs`, usage at its top) records a scripted take on any page with the inspector and prints its copy: the checks cover the test page only, so read a real component's copy before handing a change to the copy over to Ronny.
-- **The test page:** `/motion-test` (`test-page/`, development only): eight kinds of motion and a page-load intro; its hover section also has a button that lifts on keyboard focus, and a last section holds things that are hard to pick (a thin-stroke icon, two tiny dots, a fading notice with clicks off, a covered element, three invisible ones), each marked `data-pick`.
+- **The test page:** `/motion-test` (`test-page/`, development only): eight kinds of motion and a page-load intro; its hover section also has a button that lifts on keyboard focus, a radio group (`RadioChoice.tsx`, for the exit checks), and a last section holds things that are hard to pick (a thin-stroke icon, two tiny dots, a fading notice with clicks off, a covered element, three invisible ones), each marked `data-pick`.
   Its class names and data attributes are the check's selectors.
 - **After changing the engine,** reload the page: the engine lives on `window`, so hot reload keeps the old one.
 
@@ -76,10 +76,19 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 | File | Role |
 |---|---|
 | `recorder.ts` | A take: DOM ops with old/new values, form values, every animation's keyframes/timing and a time map (segments), frames (virtual and real), hover/focus, triggers slice, scope. Page-load ingestion and rebase to first paint. Helpers: `currentTimeAt`, `animActiveAt`, `markHolds`, `shownAt`, `markerTimes`, `jsMotionAt`, `scriptMotions` (script-driven motion measured from the recorded style changes). |
-| `replay.ts` | Scrubbing on the real DOM. A freeze sheet (`transition/animation: none`), parked script animations (`effect = null`), undo/redo of ops to the playhead, and paused "ghost" WAAPI animations at their exact time, with held end values (below). Exit redoes ops to the end, flushes, removes the sheet, and resumes CSS animations where the take left them. |
+| `replay.ts` | Scrubbing on the real DOM. A freeze sheet (`transition/animation: none`), parked script animations (`effect = null`), undo/redo of ops to the playhead, and paused "ghost" WAAPI animations at their exact time, with held end values (below). Exit redoes ops to the end, flushes, removes the sheet, and resumes CSS animations where the take left them (see Leaving a take). |
 | `ghosts.ts` | Marks ghost animations so everything else ignores them. |
 | `early.ts` | ⇧L: a dev-only inline `<head>` script (injected by `src/app/layout.tsx`) that records DOM and CSS animations from document_start when the sessionStorage flag `motion-inspector:page-load-take` is set. |
 | `density.ts` | True distances for CSS transitions on `transform` (see Density): measures the page's factor with a hidden probe transition, and divides the lengths in a transform list by it. |
+
+#### Leaving a take
+
+Removing the freeze sheet restarts every CSS animation from 0, so leaving a take (discard, or ⇧R for a new one) used to replay the intro of anything that had finished before the take began (the test page's sections dropped to opacity 0 and rose again for about 450ms, and the next take listed them).
+`Replay.enter` now notes the page's finished CSS animations before the sheet goes on, and `exit` finishes each again.
+A finished animation without a forward fill is no longer in `getAnimations()`, so those are found as a rendered element (or its `::before`/`::after`) whose computed `animation-name` has no unfinished animation.
+An element with no box when the take began (`display: none`) is not noted: it starts its animation when it appears, as it would have live.
+
+A radio checked in a take records the group's other radio going from checked to unchecked as well (`recorder.ts` `radioGroup`), so scrubbing back checks the one the browser had unchecked.
 
 #### Density
 

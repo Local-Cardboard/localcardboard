@@ -77,6 +77,47 @@ function redo(op: Op): void {
   }
 }
 
+type CssAnimationRef = { target: Element; name: string; pseudo: string | null };
+
+/**
+ * The page's CSS animations that have finished. Those with a forward fill are
+ * still in `getAnimations()`; one without leaves the list when it ends, so it
+ * is found as an element that renders with an `animation-name` and has no
+ * unfinished animation of that name.
+ */
+function finishedCssAnimations(): CssAnimationRef[] {
+  const out: CssAnimationRef[] = [];
+  const unfinished = new Map<Element, Set<string>>();
+  const id = (name: string, pseudo: string | null) => `${name}|${pseudo}`;
+  for (const anim of document.getAnimations()) {
+    if (!(anim instanceof CSSAnimation) || isGhost(anim)) continue;
+    const target = animationTarget(anim);
+    if (!target || isToolUI(target)) continue;
+    const pseudo = (anim.effect as KeyframeEffect | null)?.pseudoElement ?? null;
+    if (anim.playState === "finished") {
+      out.push({ target, name: anim.animationName, pseudo });
+      continue;
+    }
+    const names = unfinished.get(target) ?? new Set<string>();
+    names.add(id(anim.animationName, pseudo));
+    unfinished.set(target, names);
+  }
+  for (const el of document.querySelectorAll("*")) {
+    if (isToolUI(el) || el.getClientRects().length === 0) continue;
+    for (const pseudo of [null, "::before", "::after"] as const) {
+      const style = getComputedStyle(el, pseudo);
+      if (style.animationName === "none") continue;
+      if (pseudo && (style.content === "none" || style.content === "normal")) continue;
+      for (const name of style.animationName.split(",").map((n) => n.trim())) {
+        if (name === "none" || unfinished.get(el)?.has(id(name, pseudo))) continue;
+        if (!out.some((f) => f.target === el && f.name === name && f.pseudo === pseudo))
+          out.push({ target: el, name, pseudo });
+      }
+    }
+  }
+  return out;
+}
+
 export interface GhostEntry {
   rec: AnimRecord;
   ghost: Animation;
@@ -89,6 +130,8 @@ export class Replay {
   private ghostKey = "";
   private parked: { anim: Animation; effect: AnimationEffect | null }[] = [];
   private sheet: HTMLStyleElement | null = null;
+  /** CSS animations that had finished before the freeze sheet went on; they restart when it comes off. */
+  private finishedBefore: CssAnimationRef[] = [];
   private failures = 0;
   time = 0;
 
@@ -97,6 +140,7 @@ export class Replay {
   }
 
   enter(): void {
+    this.finishedBefore = finishedCssAnimations();
     this.sheet = document.createElement("style");
     this.sheet.setAttribute("data-motion-inspector-replay", "");
     this.sheet.textContent = FREEZE_CSS;
@@ -180,7 +224,8 @@ export class Replay {
   /**
    * Removing the freeze sheet restarts the page's CSS animations from 0, which
    * would replay intros. Put each back where the take left it: finished ones
-   * finish, loops continue from their recorded time.
+   * finish (those that finished before the take too), loops continue from their
+   * recorded time.
    */
   private resumeCssAnimations(): void {
     const end = this.take.duration;
@@ -197,7 +242,21 @@ export class Replay {
             r.pseudo === ((anim.effect as KeyframeEffect | null)?.pseudoElement ?? null),
         )
         .pop();
-      if (!rec) continue;
+      if (!rec) {
+        // Not in the take: if it had finished before the take, it finishes again.
+        const pseudo = (anim.effect as KeyframeEffect | null)?.pseudoElement ?? null;
+        const was = this.finishedBefore.some(
+          (f) => f.target === target && f.name === anim.animationName && f.pseudo === pseudo,
+        );
+        if (was) {
+          try {
+            anim.finish();
+          } catch {
+            // leave it running from the start
+          }
+        }
+        continue;
+      }
       try {
         if (rec.finishedAt !== null && rec.endedAt === null) anim.finish();
         else {
@@ -221,6 +280,7 @@ export class Replay {
     this.sheet = null;
     flushStyles();
     this.resumeCssAnimations();
+    this.finishedBefore = [];
     for (const { anim, effect } of this.parked) {
       try {
         anim.effect = effect;

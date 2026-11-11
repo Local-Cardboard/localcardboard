@@ -12,6 +12,7 @@ import { DismissNotice } from "./DismissNotice";
 import { FeedbackWidget } from "./FeedbackWidget";
 import { HoverCards } from "./HoverCards";
 import { PickingTargets } from "./PickingTargets";
+import { RadioChoice } from "./RadioChoice";
 import { RafBox } from "./RafBox";
 import { SpringToggle } from "./SpringToggle";
 import { SyncBadge } from "./SyncBadge";
@@ -122,6 +123,7 @@ export function MotionTestPage() {
             When slowed, the timer has to slow down too.
           </p>
           <DismissNotice />
+          <RadioChoice />
         </section>
 
         <section className="section">

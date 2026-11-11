@@ -1639,11 +1639,7 @@ section("measured", async () => {
   await wait(900);
   await engine(() => window.__motionInspector.stopRecording());
   const feedbackCopy = await engine(() => window.__motionInspector.buildExport([], "moderate"));
-  // Exiting the last take restarts the intro, which this take may list first (#265's report).
-  const clickGroup =
-    sequenceOf(feedbackCopy)
-      .split(/\n(?=- )/)
-      .find((g) => /^- \d+ms click button\.feedback-trigger/.test(g)) ?? sequenceOf(feedbackCopy);
+  const clickGroup = sequenceOf(feedbackCopy);
   check(
     "a take of the Feedback click lists div.feedback's morph under the click, measured",
     /^- \d+ms click button\.feedback-trigger[^\n]*\n(?: {2}- [^\n]*\n)* {2}- \d+–\d+ms div\.feedback[^:]*: [^\n]*transform [^\n]*→ none[^\n]*\(\d+ms, measured\)/m.test(
@@ -1823,7 +1819,7 @@ section("picking", async () => {
   // The smallest visible thing under the pointer. The test page's picking section
   // marks every target with data-pick; `outlinedAt` names the one Inspect outlines.
   await page.locator("[data-pick='icon']").scrollIntoViewIfNeeded();
-  await wait(800); // leaving the timeline replays the sections' intro: let them come to rest
+  await wait(100);
   const pickBox = (name) =>
     engine((name) => {
       const r = document.querySelector(`[data-pick="${name}"]`).getBoundingClientRect();
@@ -4644,6 +4640,87 @@ section("take-cleanup", async () => {
     left === 0,
     `${left} listeners`,
   );
+});
+
+// ================================================================ leaving a take leaves the page as it was (#269)
+section("exit", async () => {
+  // The page's intro finished long ago. Leaving a take put the freeze sheet's
+  // `animation: none` back and restarted every finished CSS animation from 0.
+  await page.locator(".account-trigger").scrollIntoViewIfNeeded();
+  await wait(1200);
+  const sectionOpacities = () =>
+    engine(() =>
+      Array.from(document.querySelectorAll(".section"), (e) => getComputedStyle(e).opacity),
+    );
+  const lowest = (list) => Math.min(...list.map(Number));
+  const takeAndLeave = async () => {
+    await engine(() => window.__motionInspector.startRecording());
+    await page.click(".account-trigger");
+    await wait(500);
+    await engine(() => window.__motionInspector.stopRecording());
+    await engine(() => window.__motionInspector.seek(100));
+    await engine(() => window.__motionInspector.exitReplay());
+  };
+  const before = await sectionOpacities();
+  check("the intro has finished before the take", lowest(before) === 1, before.join(" "));
+  await takeAndLeave();
+  const readings = [];
+  for (const after of [0, 30, 170]) {
+    await wait(after);
+    readings.push(lowest(await sectionOpacities()));
+  }
+  check(
+    "leaving the timeline keeps every section's opacity at 1: at once, 30ms and 200ms after",
+    readings.every((o) => o === 1),
+    readings.join(" "),
+  );
+
+  // A take started straight after leaving another has no intro to list (its click closes the menu).
+  await engine(() => window.__motionInspector.startRecording());
+  await page.click(".account-trigger");
+  await wait(500);
+  await engine(() => window.__motionInspector.stopRecording());
+  const next = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  check(
+    "a take started straight after leaving another opens with no `no input` group",
+    !/no input in the 1\.5s before/.test(next) && !/section\.section/.test(sequenceOf(next)),
+    sequenceOf(next),
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await wait(700);
+
+  // A radio checked in a take: scrubbing back puts the one the browser unchecked back.
+  const radios = () =>
+    engine(() => ({
+      a: document.querySelector("[data-radio-choice] [value=a]").checked,
+      b: document.querySelector("[data-radio-choice] [value=b]").checked,
+    }));
+  await page.locator("[data-radio-choice]").scrollIntoViewIfNeeded();
+  await engine(() => window.__motionInspector.startRecording());
+  await wait(200);
+  await page.click("[data-radio-choice] [value=b]");
+  await wait(300);
+  await engine(() => window.__motionInspector.stopRecording());
+  const { duration } = (await state()).replay;
+  await engine(() => window.__motionInspector.seek(0));
+  const atStart = await radios();
+  check(
+    "a radio checked in a take: at 0ms A is checked and B is not",
+    atStart.a && !atStart.b,
+    JSON.stringify(atStart),
+  );
+  await engine((t) => window.__motionInspector.seek(t), duration);
+  const atEnd = await radios();
+  check("…and at the end B is checked and A is not", atEnd.b && !atEnd.a, JSON.stringify(atEnd));
+  await engine(() => window.__motionInspector.seek(0));
+  await engine(() => window.__motionInspector.exitReplay());
+  const left = await radios();
+  check(
+    "…and leaving the timeline leaves B checked, as the page ended",
+    left.b && !left.a,
+    JSON.stringify(left),
+  );
+  await page.click("[data-radio-choice] [value=a]");
 });
 
 try {
