@@ -44,10 +44,26 @@ export function animationTarget(anim: Animation): Element | null {
   return effect && "target" in effect ? effect.target : null;
 }
 
+/** Input types that take no typing: a focused one leaves the shortcuts on. */
+export const NON_TEXT_INPUTS = new Set([
+  "button",
+  "checkbox",
+  "radio",
+  "range",
+  "color",
+  "file",
+  "submit",
+  "reset",
+  "image",
+  "hidden",
+]);
+
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const tag = target.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  // A radio, checkbox or button keeps focus after a click; it is no field to type in.
+  if (tag === "INPUT") return !NON_TEXT_INPUTS.has((target as HTMLInputElement).type);
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
   return (target as HTMLElement).isContentEditable === true;
 }
 

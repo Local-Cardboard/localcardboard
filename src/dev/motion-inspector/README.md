@@ -382,7 +382,7 @@ A note made on the timeline on an element the live page has since replaced (the 
   Content sits at the pinned edge.
   Mode content fades in with a 2px blur on desktop, opacity only on touch.
 
-**Shortcuts** (all ignored while typing in a field)
+**Shortcuts** (all ignored while typing in a field; a focused radio, checkbox or button is not one)
 
 | Keys | What it does |
 |---|---|
