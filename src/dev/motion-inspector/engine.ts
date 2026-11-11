@@ -36,6 +36,7 @@ import {
   describeScript,
   droppedClusters,
   estimateRefreshHz,
+  longFramesToKeep,
   realToRecording,
   recordingToReal,
   type PerfSummary,
@@ -685,9 +686,11 @@ export class Engine {
               script: describeScript(e),
             });
           }
-          const cutoff = realTime.now() - 120_000;
-          while (this.longFrames.length && this.longFrames[0]!.startTime < cutoff)
-            this.longFrames.shift();
+          this.longFrames = longFramesToKeep(
+            this.longFrames,
+            realTime.now(),
+            this.recorder?.startedReal,
+          );
         }).observe({ type, buffered: true });
       } catch {
         this.perfTier = "no long-frame API";

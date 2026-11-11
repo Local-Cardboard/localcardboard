@@ -14,7 +14,7 @@
 import { loadAnnotations, type AgentationProps, type Annotation } from "agentation";
 import { isToolUI } from "./dom";
 import type { Engine } from "./engine";
-import { pointerOf } from "./picker";
+import { hasPointer, pointerOf } from "./picker";
 import { layoutOrigin, layoutSize, visibleArea } from "./panel/viewport";
 import { realTime } from "./realtime";
 
@@ -434,7 +434,10 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
     if (path.some((t) => t instanceof Element && isToolUI(t))) return;
     // A tap while only annotating has no outline to show a step, so it never carries one.
     if (pointerOf(e) === "touch" && !engine.getState().inspect) engine.clearSteps();
-    const picked = engine.pick(e.clientX, e.clientY, pointerOf(e));
+    // A click from Enter, Space or a script has no pointer (it reports 0, 0): it is on
+    // the element it was sent to.
+    const sentTo = path[0] instanceof Element ? path[0] : null;
+    const picked = hasPointer(e) ? engine.pick(e.clientX, e.clientY, pointerOf(e)) : sentTo;
     engine.beginClickCapture(picked, { x: e.clientX, y: e.clientY });
     // ⌘/Ctrl-click is Agentation's multi-select: left to its own picking.
     if (picked && !e.metaKey && !e.ctrlKey) answerLookupForThisClick(picked, e.clientX, e.clientY);

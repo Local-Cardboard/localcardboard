@@ -106,6 +106,8 @@ Removing the freeze sheet restarts every CSS animation from 0, so leaving a take
 A finished animation without a forward fill is no longer in `getAnimations()`, so those are found as a rendered element (or its `::before`/`::after`) whose computed `animation-name` has no unfinished animation.
 Elements inside the page's own shadow roots are not scanned (replay doesn't cover them either).
 An element with no box when the take began (`display: none`) is not noted: it starts its animation when it appears, as it would have live.
+A CSS animation the page had paused (`pause()`) is paused again at its recorded time: the one the sheet's removal creates would otherwise run.
+One paused by `animation-play-state` is left to its style, since a `pause()` of ours would hold it after the style lets go.
 
 A radio checked in a take records the group's other radio going from checked to unchecked as well (`recorder.ts` `radioGroup`), so scrubbing back checks the one the browser had unchecked.
 
@@ -137,6 +139,9 @@ A held value is not listed as running: the copy and the inspect card follow the 
 
 #### A take lists only what the page did (#270)
 
+- **An animation the page plays again is a second motion.**
+  One the page restarts after it finished or was cancelled (`cancel()`, later `play()`) gets a new record on the first frame it runs again (`frame`, `recorder.ts`); before, only its first run was in the take.
+  A run backwards (`reverse()` on a finished animation) still gets none: its keyframes would print forwards.
 - **An animation on an element that was never in the page is left out.**
   Motion runs a feature test (`canGroupTransform`) on a `<div>` it never adds, and every page-load take listed it as `div: opacity current → 0`.
   `noteAnimation` (`recorder.ts`) looks at `isConnected` once, when it first sees the animation; an element removed later in the take still counts.
@@ -399,7 +404,7 @@ A note made on the timeline on an element the live page has since replaced (the 
 | ← → | On the timeline: step a recorded frame. While frozen: → steps the live page one frame. A held arrow keeps stepping, one frame per key repeat; every other shortcut ignores repeats (↑ ↓ step the outline once per press). |
 | ↑ ↓ | While Inspect or Annotate is on: ↑ moves the outline out to the parent, ↓ back in (not while one of the bar's menus is open: there they move through its rows). The page no longer scrolls by these keys then; the trackpad still scrolls it. Also on the phone with a keyboard connected, for the element tapped with Inspect on. |
 | Shift-drag | Fine scrubbing (8×) |
-| Hold S + click | Scope the next take to the picked element; clicking the page background clears it. The scope clears itself when that take ends. Only active while Agentation's mode is off. |
+| Hold S + click | Scope the next take to the picked element; clicking the page background clears it. A click made with Enter or Space has no pointer, so it goes to the page and picks nothing. The scope clears itself when that take ends. Only active while Agentation's mode is off. |
 
 ### Behavior
 - **Shield:** frozen or scrubbing pages ignore hover and clicks, unless ⇧I or Agentation's mode is on.

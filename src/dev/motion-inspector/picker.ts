@@ -40,6 +40,15 @@ export function pointerOf(e: Event): Pointer {
   return (e as PointerEvent).pointerType === "touch" ? "touch" : "mouse";
 }
 
+/**
+ * Whether a click came from a pointer. One fired by Enter, Space or a script reports
+ * the pointer at (0, 0) and a `detail` of 0 (CODING_STANDARDS.md, "Not every click
+ * has a pointer").
+ */
+export function hasPointer(e: MouseEvent): boolean {
+  return e.type !== "click" || e.detail !== 0;
+}
+
 function isVisible(el: Element): boolean {
   return el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
 }

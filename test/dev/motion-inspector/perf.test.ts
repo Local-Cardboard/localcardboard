@@ -4,6 +4,7 @@ import {
   droppedClusters,
   estimateRefreshHz,
   FrozenSpans,
+  longFramesToKeep,
   propertyCost,
   realToRecording,
 } from "@/dev/motion-inspector/perf";
@@ -157,6 +158,30 @@ describe("realToRecording across a freeze", () => {
   it("goes on after the span as if it had not happened", () => {
     expect(realToRecording(real, rec, 1900, spans)).toBe(316);
     expect(realToRecording(real, rec, 1100, spans)).toBe(100);
+  });
+});
+
+describe("longFramesToKeep", () => {
+  const frames = [10, 50_000, 130_000, 250_000].map((startTime) => ({
+    startTime,
+    duration: 80,
+    blocking: 30,
+    script: null,
+  }));
+  const starts = (now: number, takeStart?: number) =>
+    longFramesToKeep(frames, now, takeStart).map((f) => f.startTime);
+
+  it("keeps the last two real minutes when there is no take", () => {
+    expect(starts(260_000)).toEqual([250_000]);
+  });
+
+  it("keeps everything since a take began, however long ago in real time", () => {
+    // A take at 0.1× can run twenty real minutes inside its two-minute limit.
+    expect(starts(260_000, 40_000)).toEqual([50_000, 130_000, 250_000]);
+  });
+
+  it("keeps a long frame still under way when the take began", () => {
+    expect(longFramesToKeep(frames, 260_000, 50)).toHaveLength(4);
   });
 });
 

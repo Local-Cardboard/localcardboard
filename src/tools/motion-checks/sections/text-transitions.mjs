@@ -91,6 +91,19 @@ section("text-transitions", async () => {
 
   // A live frame, slowed and frozen with the change under way (the way back).
   await setSpeed(0.1);
+  // The take's finished transitions stay finished at the new speed (about one run in
+  // three, Chromium worked their time out again from their start and they ran once more).
+  const revived = await engine(() => ({
+    size: getComputedStyle(document.querySelector("[data-text-size]")).fontSize,
+    running: document
+      .getAnimations()
+      .filter((a) => a.transitionProperty?.startsWith("font") && a.playState === "running").length,
+  }));
+  check(
+    "a speed change after a take starts none of its finished text transitions again",
+    revived.size === "16px" && revived.running === 0,
+    JSON.stringify(revived),
+  );
   await toggle.click();
   await wait(1500); // 150ms into the 400ms transitions
   await page.keyboard.press("Alt+KeyP");

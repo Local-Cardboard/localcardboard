@@ -230,7 +230,7 @@ export class Replay {
    * Removing the freeze sheet restarts the page's CSS animations from 0, which
    * would replay intros. Put each back where the take left it: finished ones
    * finish (those that finished before the take too), loops continue from their
-   * recorded time.
+   * recorded time, and one the page had paused stays paused there.
    */
   private resumeCssAnimations(): void {
     const end = this.take.duration;
@@ -267,6 +267,8 @@ export class Replay {
         else {
           const ct = currentTimeAt(rec, end);
           if (ct !== null) anim.currentTime = ct;
+          // The page had paused it with pause(): the new one stays paused.
+          if (rec.pausedByPage) anim.pause();
         }
       } catch {
         // leave it running from the start

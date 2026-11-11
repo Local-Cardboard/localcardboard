@@ -88,6 +88,11 @@ export interface AnimRecord {
   segments: Segment[];
   /** The stylesheet rule that set it, read when it was noted: replay can't put the hover back. */
   rule: StyleRule | null;
+  /**
+   * The page itself had paused it (`pause()`) when the take stopped. Not a pause of
+   * ours, and not one from `animation-play-state`, which the style puts back by itself.
+   */
+  pausedByPage?: boolean;
 }
 
 export interface InteractionSample {
@@ -262,7 +267,7 @@ export class Recorder {
   private take: Take;
   private records = new Map<Animation, AnimRecord>();
   /** Removes the listeners noteAnimation put on the page's animations. */
-  private unlisten: (() => void)[] = [];
+  private unlisten = new Map<Animation, () => void>();
   /** Page-load take: on the page before the engine booted (seen early, or found at boot). */
   private onPageAtBoot = new WeakSet<AnimRecord>();
   private seq = 0;
@@ -373,6 +378,11 @@ export class Recorder {
 
   // ---- animations ----
 
+  /** Real time the take began at: 0 for a page-load take, which starts with the page. */
+  get startedReal(): number {
+    return this.take.pageLoad ? 0 : (this.take.framesReal[0] ?? this.host.realNow());
+  }
+
   /** Called for every page animation the engine sees while recording. */
   noteAnimation(
     anim: Animation,
@@ -450,7 +460,8 @@ export class Recorder {
     anim.addEventListener("cancel", onEnd);
     anim.addEventListener("remove", onEnd);
     // Taken off at stop: a long-lived animation would otherwise keep every take alive.
-    this.unlisten.push(() => {
+    // And when the page plays it again: that run's end belongs to its own record.
+    this.unlisten.set(anim, () => {
       anim.removeEventListener("finish", onFinish);
       anim.removeEventListener("cancel", onEnd);
       anim.removeEventListener("remove", onEnd);
@@ -599,7 +610,21 @@ export class Recorder {
       if (!frozen && !this.take.speeds.includes(speed)) this.take.speeds.push(speed);
     }
     this.frozen.note(frozen, real, pushed); // no frames in a freeze, and no dropped ones
-    for (const anim of this.host.pageAnimations()) this.noteAnimation(anim);
+    for (const anim of this.host.pageAnimations()) {
+      // One the page plays again after it finished or was cancelled is a motion of its own.
+      // Forwards only: a run backwards (reverse()) would read as its keyframes forwards.
+      const known = this.records.get(anim);
+      if (
+        known &&
+        (known.finishedAt !== null || known.endedAt !== null) &&
+        (anim.playState === "running" || this.host.pausedByUs(anim)) &&
+        this.host.baseRate(anim) > 0
+      ) {
+        this.unlisten.get(anim)?.();
+        this.records.delete(anim);
+      }
+      this.noteAnimation(anim);
+    }
     for (const rec of this.take.anims) this.sampleAnimation(rec, t);
     this.sampleInteraction(t);
     if (t > MAX_DURATION) this.hitLimit();
@@ -637,8 +662,17 @@ export class Recorder {
       this.observer.disconnect();
       window.removeEventListener("input", this.onInput, true);
       window.removeEventListener("change", this.onInput, true);
-      for (const off of this.unlisten) off();
-      this.unlisten = [];
+      for (const rec of this.take.anims)
+        rec.pausedByPage =
+          rec.kind === "css-animation" &&
+          rec.endedAt === null &&
+          rec.anim.playState === "paused" &&
+          !this.host.pausedByUs(rec.anim) &&
+          !getComputedStyle(rec.target, rec.pseudo ?? undefined).animationPlayState.includes(
+            "paused",
+          );
+      for (const off of this.unlisten.values()) off();
+      this.unlisten.clear();
       if (this.frameHandle !== null) this.host.cancelFrame(this.frameHandle);
       this.take.duration = Math.max(t, this.take.frames[this.take.frames.length - 1] ?? 0);
       const fp = this.firstPaint?.();

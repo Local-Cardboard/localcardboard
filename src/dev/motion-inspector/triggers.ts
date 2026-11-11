@@ -16,6 +16,7 @@ import {
   tagWithClass,
 } from "./dom";
 import type { LabelParts } from "./names";
+import { hasPointer } from "./picker";
 
 export type InputKind = "click" | "pointerdown" | "keydown" | "focus" | "hover" | "unhover";
 
@@ -130,7 +131,7 @@ export function shortName(el: Element): string {
  * (detail 0) reports (0, 0), which isn't where the pointer is.
  */
 function pointerAt(e: Event): InputEntry["pointer"] {
-  if (!(e instanceof MouseEvent) || (e.type === "click" && e.detail === 0)) return undefined;
+  if (!(e instanceof MouseEvent) || !hasPointer(e)) return undefined;
   return { x: e.clientX, y: e.clientY };
 }
 

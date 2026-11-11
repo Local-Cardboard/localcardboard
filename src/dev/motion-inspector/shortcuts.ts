@@ -24,7 +24,7 @@
 
 import { isToolUI, isTypingTarget } from "./dom";
 import type { Engine } from "./engine";
-import { pointerOf } from "./picker";
+import { hasPointer, pointerOf } from "./picker";
 
 export interface ShortcutActions {
   copy(): void;
@@ -119,6 +119,8 @@ export function installShortcuts(engine: Engine, actions: ShortcutActions): () =
     if (!engine.getState().scopePicking || e.button !== 0) return;
     const t = e.composedPath()[0];
     if (t instanceof Element && isToolUI(t)) return;
+    // A click from Enter, Space or a script has no pointer (it reports 0, 0): it is the page's.
+    if (!hasPointer(e)) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.type === "click") engine.toggleScope(engine.pick(e.clientX, e.clientY, pointerOf(e)));

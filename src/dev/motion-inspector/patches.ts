@@ -268,7 +268,18 @@ export function patchPlaybackRate(config: Omit<RateConfig, "unsettled">): Playba
     raw: (anim) => read.get.call(anim),
     setRaw: (anim, rate) => {
       full.unsettled.delete(anim);
+      const finishedAt = anim.playState === "finished" ? anim.currentTime : null;
       read.set.call(anim, rate);
+      // Setting the rate should keep the time. For a finished animation Chromium 156
+      // sometimes works the time out again from the start time at the new rate, and a
+      // transition that ended long ago runs once more (a font-size transition did, in
+      // about one speed change in three after a take). Putting it back at its end and
+      // reading its state, which makes the browser settle it as finished now, stopped
+      // that in 28 runs; the write alone did not.
+      if (finishedAt !== null) {
+        anim.currentTime = finishedAt;
+        void anim.playState;
+      }
     },
     settled: (anim) => {
       if (!full.unsettled.has(anim)) return true;

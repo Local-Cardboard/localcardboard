@@ -238,6 +238,23 @@ export interface RawLongFrame {
   script: string | null;
 }
 
+const LONG_FRAME_HISTORY_MS = 120_000;
+
+/**
+ * The long frames still worth keeping: the last two real minutes, and everything
+ * since the take being recorded began (`takeStart`, real time). A take's two-minute
+ * limit is on the page's clock, so a slow one runs far longer in real time. A
+ * finished take has its own copy (`take.perf`).
+ */
+export function longFramesToKeep(
+  frames: RawLongFrame[],
+  now: number,
+  takeStart?: number,
+): RawLongFrame[] {
+  const cutoff = Math.min(now - LONG_FRAME_HISTORY_MS, takeStart ?? Infinity);
+  return frames.filter((f) => f.startTime + f.duration >= cutoff);
+}
+
 export function describeScript(entry: PerformanceEntry): string | null {
   const scripts = (
     entry as PerformanceEntry & {
