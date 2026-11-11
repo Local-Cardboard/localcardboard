@@ -10,6 +10,7 @@ import type { AgentationControls } from "../agentation";
 import type { Engine, EngineSnapshot, InspectInfo } from "../engine";
 import { elementLabel, isToolUI } from "../dom";
 import { pointerOf } from "../picker";
+import { watchPage } from "../pick-watch";
 import { realTime } from "../realtime";
 import type { Rect } from "../types";
 import { layoutOrigin, visibleArea, type VisibleArea } from "./viewport";
@@ -99,10 +100,15 @@ export function Overlays({
     // The lock is the engine's current pick, so ↑ and ↓ from a keyboard connected
     // to the phone step it too.
     let tapped = false;
+    // A pick costs a scan of the page, so it is made when it could answer differently:
+    // the pointer moved, or the page did (pick-watch.ts). Otherwise the last one stands.
+    let pointerMoved = true;
+    const watch = watchPage();
     const onMove = (e: PointerEvent) => {
       if (e.pointerType !== "mouse") return;
       point.current = { x: e.clientX, y: e.clientY };
       pointArea.current = visibleArea();
+      pointerMoved = true;
       tapped = false;
     };
     const onLeave = (e: PointerEvent) => {
@@ -159,20 +165,31 @@ export function Overlays({
     window.addEventListener("click", onClick, true);
     document.documentElement.addEventListener("pointerleave", onLeave);
 
-    const pointerNow = () => {
+    /** Works out where the still pointer is after a pan or zoom; true when the view moved. */
+    const pointerNow = (): boolean => {
       const p = point.current;
       const was = pointArea.current;
-      if (!p || !was) return;
+      if (!p || !was) return false;
       const now = visibleArea();
-      if (now.left === was.left && now.top === was.top && now.scale === was.scale) return;
+      if (now.left === was.left && now.top === was.top && now.scale === was.scale) return false;
       const k = was.scale / now.scale;
       point.current = { x: now.left + (p.x - was.left) * k, y: now.top + (p.y - was.top) * k };
       pointArea.current = now;
+      return true;
     };
     const targetNow = (): Element | null => {
-      pointerNow();
+      const viewMoved = pointerNow();
       const p = point.current;
-      if (p) return engine.pick(p.x, p.y);
+      const pageChanged = watch.changed(p); // every frame: it also notes what it saw
+      if (p) {
+        if (!pointerMoved && !viewMoved && !pageChanged) {
+          // The outline is placed every frame below; only the pick is skipped.
+          const last = engine.currentPick();
+          if (last?.isConnected) return last;
+        }
+        pointerMoved = false;
+        return engine.pick(p.x, p.y);
+      }
       const el = tapped ? engine.currentPick() : null;
       return el?.isConnected ? el : null;
     };
@@ -226,6 +243,7 @@ export function Overlays({
     );
     return () => {
       alive = false;
+      watch.stop();
       realTime.cancelAnimationFrame(handle);
       stopAfterFrame();
       window.removeEventListener("pointermove", onMove, true);

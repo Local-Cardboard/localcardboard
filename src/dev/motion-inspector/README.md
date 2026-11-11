@@ -69,7 +69,8 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 | `clock.ts` | `VirtualClock`. Virtual `performance.now`/`Date.now`/timers/rAF at a speed, or frozen. `stepFrozen(ms)` steps a frozen page one frame. |
 | `realtime.ts`, `patches.ts` | Real-time functions; global patches; `Animation.startTime`/`document.timeline` in virtual time (for Motion); `Element.animate` hook. |
 | `engine.ts` | `Engine` / `getSharedEngine()`. Speed, freeze, detail, filter, mode (idle/recording/replay), inspect, scope, recording/replay control, page-load takes, performance, captures, export, clipboard. |
-| `registry.ts` | Every animation seen (kept after finish), plus JS-motion detection from inline style changes. |
+| `registry.ts` | Every animation seen (kept 5s after finish, and until its element has been off the page for 5s, finished or not), plus JS-motion detection from inline style changes. |
+| `pick-watch.ts` | When a pick could answer differently (#275): a DOM mutation, a scroll or resize, a running animation that moves, resizes or fades its target near the pointer (or changes layout anywhere), and a refresh every 500ms. `Overlays` picks only then. |
 
 ### Recording and replay
 
@@ -356,6 +357,8 @@ A note made on the timeline on an element the live page has since replaced (the 
   It looks into the page's open shadow roots.
   A near miss picks a thin or tiny shape: when the pick is not itself small, an element under 16px on a side within 4px of the pointer (12px for a finger) wins, provided the rule picks it somewhere on its own box (asked at the point nearest the pointer, then at its near edge and its middle: the browser's hit test leaves out a box's far edge, and a hairline between two pixels is hit only on its near edge), so a near miss never reaches anything invisible or covered, and a big neighbour never gains by it.
   The three numbers are `FORGIVENESS` and `SMALL_SIDE` in `picker.ts`.
+  One pick reads the page's elements and their boxes once and shares them across its near-miss probes (`Scan`).
+  `Overlays` does not pick every frame: with the pointer still it picks again only when `pick-watch.ts` says the page could have changed, and the outline is placed every frame from the last pick, so it still follows a moving element (#275; the test page measured 120 picks in 2s on a resting card at 2ms each, now 4).
   ↑ steps out: each press moves the outline (and the chip or the card) to the parent, stopping at the last element below the page body, and ↓ goes back in as far as the first pick; a click after stepping out annotates the element stepped to, so the whole icon can be picked when its parts cover it.
   The step is a number of levels above the picker's pick (`Engine.pick`, `stepPick`) and resets when the pointer moves to another element.
   On the phone there is no touch gesture for it, but with a keyboard connected (Ronny, Nov 10, 2026) ↑ and ↓ step the outline of the element tapped with Inspect on; a tap while only annotating shows no outline, so it never carries a step.
@@ -422,6 +425,7 @@ The page underneath is the DOM replay at the same moment, so annotating and insp
   A container query's condition and an `@scope` rule's bounds aren't tested, so their rules always count.
   A nested rule prints with its parent's selector as `:is(parent) child`, which the file doesn't hold as written.
   The rule is read when the animation is first seen, so one already running when the inspector loads is named by the rules that apply then.
+- **Picking:** with the pointer still, a change `pick-watch.ts` cannot see (a font or image loading, a stylesheet rule swapped) is picked up within 500ms, not at once; an animation that only draws (transform, opacity, colour) far from the pointer is taken not to change the pick.
 - **Picking:** a click-through layer that covers the page and draws something (a texture, a vignette with `pointer-events: none`) is on top everywhere, so it is what gets picked.
   Whether a clicks-off element paints over the browser's hit is a reading of the stacking rules, not the browser's answer: unusual stacking (the top layer, `mix-blend-mode`, a negative z-index behind its own parent) can be read wrong.
   Elements with clicks off inside the page's own shadow roots are not found.
