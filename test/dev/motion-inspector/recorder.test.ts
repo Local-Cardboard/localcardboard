@@ -40,6 +40,8 @@ function take(over: Partial<Take>): Take {
     id: 1,
     pageLoad: false,
     framesReal: [],
+    frozenSpans: [],
+    speeds: [],
     startedAt: 0,
     triggers: { inputs: [], changes: [] },
     scope: [],

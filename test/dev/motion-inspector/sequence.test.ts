@@ -78,6 +78,8 @@ function take(
     id: 1,
     pageLoad: false,
     framesReal: [],
+    frozenSpans: [],
+    speeds: [],
     startedAt: 0,
     triggers: { inputs, changes },
     scope: [],

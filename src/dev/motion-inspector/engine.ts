@@ -561,6 +561,8 @@ export class Engine {
         scope: this.scope.filter((el) => el.isConnected),
         triggerSlice: (from, to) => this.triggerLog.slice(from, to),
         realNow: () => realTime.now(),
+        speed: () => this.state.speed,
+        frozen: () => this.state.frozen,
         // Read when the registry first saw it, which for one already running is before the take.
         styleRule: (a) => (this.registry.get(a) ?? this.registry.add(a))?.rule ?? null,
       },
@@ -663,7 +665,8 @@ export class Engine {
   }
 
   private takePerformance(take: Take): PerfSummary {
-    const toRec = (real: number) => realToRecording(take.framesReal, take.frames, real);
+    const toRec = (real: number) =>
+      realToRecording(take.framesReal, take.frames, real, take.frozenSpans);
     const realStart = take.pageLoad ? 0 : take.framesReal[0];
     const realEnd = take.framesReal[take.framesReal.length - 1] ?? realTime.now();
     const hz = estimateRefreshHz(take.framesReal) ?? this.bootHz;
@@ -675,6 +678,7 @@ export class Engine {
     return {
       tier: this.perfTier,
       speed: this.state.speed,
+      speeds: take.speeds.length ? take.speeds : [this.state.speed],
       live: false,
       refreshHz: hz,
       longFrames: this.longFrames
@@ -685,7 +689,7 @@ export class Engine {
           blocking: Math.round(f.blocking),
           script: f.script,
         })),
-      dropped: hz ? droppedClusters(take.framesReal, hz, toRec) : null,
+      dropped: hz ? droppedClusters(take.framesReal, hz, toRec, take.frozenSpans) : null,
       maxFrameGap: take.frames.length > 1 ? Math.round(maxGap) : null,
     };
   }
