@@ -136,6 +136,18 @@ describe("distinctLabeller, cases Greptile raised on #267", () => {
     expect(label(list[2]!)).not.toBe(label(list[3]!));
   });
 
+  it("numbers overlapping clashes in the order the page made the elements", () => {
+    // Listed newest first: p:9 and p:4 both read "5", then p:4 and p:1 both read "6".
+    const list = [badge("p:9", "5"), badge("p:4", "5"), badge("p:4", "6"), badge("p:1", "6")];
+    const label = distinctLabeller(list);
+    expect(list.map(label)).toEqual([
+      'span.badge "5" (3)',
+      'span.badge "5" (2)',
+      'span.badge "6" (2)',
+      'span.badge "6" (1)',
+    ]);
+  });
+
   it("numbers overlapping clashes without repeating a number", () => {
     // B reads "5" beside A, then "6" beside C: three elements, three labels at each moment.
     const a = badge("x:1", "5");

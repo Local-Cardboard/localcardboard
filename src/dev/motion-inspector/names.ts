@@ -136,15 +136,20 @@ export function distinctLabeller(list: LabelParts[]): (p: LabelParts) => string 
   for (const ids of clashes()) for (const id of ids) steps.delete(id);
   // In the order the page made them (a key's count), so (1) is the earliest.
   const made = (id: string) => Number(id.slice(id.indexOf(":") + 1)) || 0;
-  const number = new Map<string, number>();
-  const used = new Map<string, number>();
+  // Every element that needs a number, gathered under the label it shares apart
+  // from its text, then numbered once per label: clashes that overlap (one
+  // element alike with one neighbour, then another) count through together.
+  const byHead = new Map<string, Set<string>>();
   for (const ids of clashes())
-    for (const id of Array.from(ids).sort((x, y) => made(x) - made(y))) {
-      if (number.has(id)) continue;
+    for (const id of ids) {
       const head = labelOf({ ...shapes.get(id)!, text: "" }, steps.get(id) ?? 0);
-      used.set(head, (used.get(head) ?? 0) + 1);
-      number.set(id, used.get(head)!);
+      byHead.set(head, (byHead.get(head) ?? new Set()).add(id));
     }
+  const number = new Map<string, number>();
+  for (const ids of byHead.values())
+    Array.from(ids)
+      .sort((x, y) => made(x) - made(y))
+      .forEach((id, i) => number.set(id, i + 1));
   return (p) => {
     const n = number.get(element(p));
     return n ? `${label(p)} (${n})` : label(p);
