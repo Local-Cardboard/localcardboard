@@ -976,34 +976,130 @@ section("bar", async () => {
     captures.map((c) => `${c.capturedAt}:${c.comment}`).join(", "),
   );
 
-  // ---------------------------------------------------------------- ⇧C with Agentation open: combined output
-  await page.keyboard.press("Shift+KeyC");
-  await wait(500);
-  const combined = await engine(() => window.__motionInspector.lastCopy);
-  const text = combined?.text ?? "";
-  check("⇧C copies Agentation's markdown first", text.startsWith("## Page Feedback"));
-  check("…then ours appended", text.includes("\n# Animation State"));
+  // ---------------------------------------------------------------- one block per annotation (#264)
+  // The copy is ours alone: Agentation's block is gone, so each comment appears once.
+  const copies = async (press) => {
+    const n = (await state()).copyCount;
+    await press();
+    await wait(500);
+    const last = await engine(() => window.__motionInspector.lastCopy);
+    return { text: last?.text ?? "", ok: last?.ok === true, count: (await state()).copyCount - n };
+  };
+  const combined = await copies(() => page.keyboard.press("Shift+KeyC"));
+  const text = combined.text;
+  const once = (needle) => text.split(needle).length === 2;
+  // The Annotations section (the rest, hover and long frames, moves between two copies).
+  const annotationsOf = (t) =>
+    t.slice(t.indexOf("## Annotations"), t.indexOf("\n\nInteraction state"));
   check(
-    "…numbered to match Agentation's items",
-    /### 1\. "lift it a bit more"/.test(text) && /### 2\. "feels heavy on the way out"/.test(text),
+    "⇧C with Annotate on: each comment once, in its own numbered block, and none of Agentation's block",
+    once('### 1. "lift it a bit more"') &&
+      once("lift it a bit more") &&
+      once('### 2. "feels heavy on the way out"') &&
+      once("feels heavy on the way out") &&
+      !/Page Feedback|\*\*(Location|Feedback|React|Viewport):\*\*/.test(text),
+    text.slice(0, 300),
+  );
+  check("…copied once, not once by us and again by Agentation's C", combined.count === 1);
+  // The layout viewport in CSS pixels, as the header reads it (README, The copy and Agentation).
+  const screen = await engine(
+    () =>
+      `viewport ${document.documentElement.clientWidth}×${document.documentElement.clientHeight} · density ${devicePixelRatio}×`,
+  );
+  const copiedAt = text.match(/^# Animation State at (\d+)ms/)?.[1];
+  check(
+    "…the header carries the page, the viewport size and the screen density",
+    text.startsWith(
+      `# Animation State at ${copiedAt}ms (frozen at 0.25×, no recording)\nPage: /motion-test · ${screen}\n`,
+    ),
+    text.split("\n").slice(0, 2).join(" | "),
   );
   check(
-    "hover card (nothing running) lists its transition settings",
-    /- Transitions: transform 150ms ease-out, box-shadow 150ms ease-out/.test(text),
-  );
-  check(
-    "the click picked a menu item, with the closing menu it rides in caught mid-fade",
-    /opacity \(500ms cubic-bezier\(0\.7, 0, 0\.84, 0\) @ \d+%\) \(on ancestor div\.menu "Account menu"\)/.test(
+    "hover card (nothing running) prints only its element, components and comment",
+    /\n### 1\. "lift it a bit more"\n- Element: div\.card[^\n]*\n- React components: <MotionTestPage> <HoverCards>\n\n/.test(
       text,
     ),
+    text.slice(text.indexOf("### 1."), text.indexOf("### 2.")),
+  );
+  check(
+    "the click picked a menu item, with its components, and the closing menu it rides in caught mid-fade",
+    /### 2\. "feels heavy on the way out"[^\n]*\n- Element: button\.menu-item "Profile"[^\n]*\n- React components: <MotionTestPage> <AccountMenu>\n/.test(
+      text,
+    ) &&
+      /opacity \(500ms cubic-bezier\(0\.7, 0, 0\.84, 0\) @ \d+%\) \(on ancestor div\.menu "Account menu"\)/.test(
+        text,
+      ),
   );
   check(
     "annotation marked frozen at 0.25×",
     /"feels heavy on the way out" — at \d+ms \(frozen at 0\.25×\)/.test(text),
   );
-  check("clipboard write succeeded", combined?.ok === true);
+  check("clipboard write succeeded", combined.ok);
   const clip = await engine(() => navigator.clipboard.readText().catch(() => null));
-  check("clipboard holds the combined text", clip === text);
+  check("clipboard holds the copied text", clip === text);
+  // Agentation's own copy (its plain C, toolbar open) gives ours too.
+  const plainC = await copies(() => page.keyboard.press("KeyC"));
+  check(
+    "Agentation's own C copies ours, once",
+    plainC.count === 1 && annotationsOf(plainC.text) === annotationsOf(text),
+    `${plainC.count} copies: ${plainC.text.slice(0, 80)}`,
+  );
+  const viaButton = await copies(() =>
+    inPanel("button[aria-label='Copy animation state']").click(),
+  );
+  await page.mouse.move(600, 300);
+  check(
+    "the bar's copy button copies the same, once",
+    viaButton.count === 1 && annotationsOf(viaButton.text) === annotationsOf(text),
+    `${viaButton.count} copies: ${annotationsOf(viaButton.text).slice(0, 120)}`,
+  );
+  // Our detail button is the one level control: it changes the whole copy, the
+  // annotation blocks included, and Agentation's Output Detail row is gone.
+  await page.keyboard.press("Shift+KeyD"); // moderate → detailed
+  const detailedCopy = await copies(() => page.keyboard.press("Shift+KeyC"));
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Shift+KeyD"); // → granular → brief
+  const briefCopy = await copies(() => page.keyboard.press("Shift+KeyC"));
+  await page.keyboard.press("Shift+KeyD"); // back to moderate
+  check(
+    "the detail level changes the whole copy, annotation blocks included",
+    /### 1\. "lift it a bit more" — no running animation \(live at 1×\)\n[^]*?- Transitions: transform 150ms ease-out, box-shadow 150ms ease-out/.test(
+      detailedCopy.text,
+    ) &&
+      detailedCopy.text.includes("currentTime") &&
+      /^- 1\. "lift it a bit more"/m.test(briefCopy.text) &&
+      !briefCopy.text.includes("### 1.") &&
+      (await state()).detail === "moderate",
+    `${detailedCopy.text.length} / ${briefCopy.text.length} characters`,
+  );
+  await inPanel("button[aria-label='More']").click();
+  await wait(200);
+  await page.evaluate(() =>
+    [
+      ...document
+        .querySelector("[data-motion-inspector]")
+        .shadowRoot.querySelectorAll(".menu-right button"),
+    ]
+      .find((b) => b.textContent === "Agentation settings")
+      .click(),
+  );
+  await wait(600);
+  const settingsRows = await engine(() => {
+    const p = document
+      .querySelector("agentation-toolbar")
+      .shadowRoot.querySelector("[data-agentation-settings-panel]");
+    const shown = (label) =>
+      Array.from(p?.querySelectorAll('[class*="__settingsLabel_"]') ?? []).some(
+        (l) => l.textContent.startsWith(label) && l.getBoundingClientRect().height > 0,
+      );
+    return { panel: !!p, outputDetail: shown("Output Detail"), react: shown("React Components") };
+  });
+  await page.keyboard.press("Escape");
+  await wait(300);
+  check(
+    "Agentation's settings show no Output Detail row (React Components stays)",
+    settingsRows.panel && !settingsRows.outputDetail && settingsRows.react,
+    JSON.stringify(settingsRows),
+  );
 
   // ---------------------------------------------------------------- Agentation UI animations left alone
   const agentationRates = await engine(() => {
@@ -1062,8 +1158,8 @@ section("bar", async () => {
   await wait(400);
   const alone = (await engine(() => window.__motionInspector.lastCopy))?.text ?? "";
   check(
-    "⇧C with Agentation closed copies ours alone",
-    alone.startsWith("# Animation State") && !alone.includes("## Page Feedback"),
+    "⇧C with Agentation closed copies the same blocks",
+    alone.startsWith("# Animation State") && alone.includes('### 2. "feels heavy on the way out"'),
   );
   await page.keyboard.press("Alt+KeyP");
   await setSpeed(1);
@@ -1982,6 +2078,25 @@ section("picking", async () => {
     "drag-area select is still Agentation's own, and the lookup is put back after it",
     dragNote?.comment === "dragged over" && (await lookupRestored()),
     `${dragNote?.comment}: ${dragNote?.element}`,
+  );
+  // Each still prints a block of its own (#264). Both are matched to the last click
+  // before the note box opened (capturedAt "click", measured Nov 10, 2026).
+  await page.keyboard.press("Shift+KeyC");
+  await wait(500);
+  const pickedCopy = (await engine(() => window.__motionInspector.lastCopy))?.text ?? "";
+  const ownBlock = (comment) =>
+    pickedCopy.split(`"${comment}"`).length === 2 &&
+    new RegExp(`### \\d+\\. "${comment}"[^\\n]*\\n- Element: \\S`).test(pickedCopy);
+  const savedAt = await engine(() =>
+    window.__motionInspector.captures
+      .all()
+      .filter((c) => c.comment === "these two" || c.comment === "dragged over")
+      .map((c) => `${c.comment}: ${c.capturedAt}`),
+  );
+  check(
+    "multi-select and drag-area notes each print one block of their own in the copy",
+    ownBlock("these two") && ownBlock("dragged over") && savedAt.length === 2,
+    savedAt.join(", "),
   );
 
   // ---- ↑ steps out to the parent, ↓ back in (Annotate is on, Inspect off)

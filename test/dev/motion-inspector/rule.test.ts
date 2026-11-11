@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { selectorList, specificity } from "@/dev/motion-inspector/rule";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { selectorList, specificity, styleRuleOf } from "@/dev/motion-inspector/rule";
 
 describe("selectorList", () => {
   it("splits a selector list at its top-level commas only", () => {
@@ -36,5 +36,24 @@ describe("specificity", () => {
 
   it("reads an escaped character as part of its name", () => {
     expect(specificity(".hover\\:lift:hover")).toEqual([0, 2, 0]);
+  });
+});
+
+// Greptile on #267: a page-load take can hold an animation whose element left
+// the page before the inspector started.
+describe("styleRuleOf", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("finds no rule, and doesn't throw, for an element that is off the page", () => {
+    class CSSTransition {}
+    vi.stubGlobal("CSSTransition", CSSTransition);
+    vi.stubGlobal("Document", class {});
+    vi.stubGlobal("ShadowRoot", class {});
+    // A detached element's root is the top of its own subtree: no stylesheets.
+    const detachedTop = {};
+    const target = { getRootNode: () => detachedTop };
+    const anim = Object.assign(new CSSTransition(), { effect: { target, pseudoElement: null } });
+
+    expect(styleRuleOf(anim as unknown as Animation)).toBeNull();
   });
 });

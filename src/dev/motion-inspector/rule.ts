@@ -253,12 +253,14 @@ export function styleRuleOf(anim: Animation): StyleRule | null {
   const effect = anim.effect as KeyframeEffect | null;
   const el = effect?.target;
   if (!owners || !el) return null;
+  // An element that left the page (a page-load take can hold one that was gone
+  // before the inspector started) has its own subtree's top for a root: no stylesheets.
+  const root = el.getRootNode();
+  if (!(root instanceof Document || root instanceof ShadowRoot)) return null;
   const pseudo = effect.pseudoElement;
   let best: Candidate | null = null;
   let order = 0;
-  for (const { style, selectorText, layer } of declarationsIn(
-    el.getRootNode() as Document | ShadowRoot,
-  )) {
+  for (const { style, selectorText, layer } of declarationsIn(root)) {
     const declared = owners.filter((p) => style.getPropertyValue(p));
     if (!declared.length) continue;
     order++;

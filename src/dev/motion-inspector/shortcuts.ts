@@ -5,7 +5,7 @@
 //   ⇧A     annotate: open or close Agentation's feedback mode
 //   ⇧S     cycle speed
 //   ⇧D     cycle detail level
-//   ⇧C     copy (passed on to Agentation's own C so it can add its markdown)
+//   ⇧C     copy (cancelled, like the rest, so Agentation's C doesn't copy too)
 //   ⇧L     page-load take: reload with recording live from document_start
 //          (cancelled so Agentation's L, layout mode, doesn't fire on it)
 //   ⇧F     cycle the ambient filter: involved → active → all animations
@@ -96,8 +96,7 @@ export function installShortcuts(engine: Engine, actions: ShortcutActions): () =
     if (!e.shiftKey || e.altKey) return;
     const run = SHIFT_KEYS[e.code];
     if (!run) return;
-    // ⇧C is not cancelled: Agentation's C copies if it has annotations, and its onCopy appends ours.
-    if (e.code !== "KeyC") e.preventDefault();
+    e.preventDefault();
     run(engine, actions);
   };
   const onKeyUp = (e: KeyboardEvent) => {

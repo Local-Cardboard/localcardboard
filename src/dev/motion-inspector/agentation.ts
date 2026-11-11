@@ -2,7 +2,9 @@
 // - capture at the click that picks an element (before Agentation's handler),
 // - send Agentation's pause (button and P key) to our freeze, since its own
 //   pause cancels CSS transitions and replaces the timer globals,
-// - copy: Agentation's markdown first, our export appended,
+// - copy: ours alone, whichever copy is pressed; Agentation's markdown is dropped,
+//   since each annotation's block already holds what it said (comment, React
+//   components, source),
 // - one toolbar: Agentation's own bar is hidden (its popup and markers stay)
 //   and our bar drives it: annotate, markers, clear, settings.
 // - one picking rule: for the length of one click, Agentation's "what is at this
@@ -12,12 +14,10 @@
 import { loadAnnotations, type AgentationProps, type Annotation } from "agentation";
 import { isToolUI } from "./dom";
 import type { Engine } from "./engine";
-import { combineWithAgentation } from "./format";
 import { pointerOf } from "./picker";
 import { layoutOrigin, layoutSize, visibleArea } from "./panel/viewport";
 import { realTime } from "./realtime";
 
-const COPY_FALLBACK_MS = 150;
 const PAUSE_LABELS = new Set(["Pause animations", "Resume animations"]);
 
 function toolbarRoot(): ShadowRoot | null {
@@ -68,6 +68,10 @@ const HIDE_CSS = `
 }
 [data-agentation-theme=dark] ${SETTINGS}::before { background: linear-gradient(to right, #161616, transparent) !important; }
 [data-agentation-theme=dark] ${SETTINGS}::after { background: linear-gradient(to left, #161616, transparent) !important; }
+/* The copy is ours alone and our detail button its one level control: Agentation's
+   Output Detail row goes (its only use left would be how far it looks for React components). */
+${SETTINGS} [class*="__settingsRow_"]:has(> [class*="__cycleButton_"]) { display: none !important; }
+${SETTINGS} [class*="__settingsRow_"]:has(> [class*="__cycleButton_"]) + * { margin-top: 0 !important; }
 /* The hover outline and label are ours (panel/Overlays.tsx), on the picker's element. Agentation's
    own show only while ⌘ or Ctrl is held: multi-select picks by its own rule. */
 :host(:not([${MULTI_ATTR}])) :is([class*="__hoverHighlight_"], [class*="__hoverTooltip_"]) {
@@ -75,6 +79,26 @@ const HIDE_CSS = `
 }`;
 
 const STYLED_ATTR = "data-motion-inspector-styled";
+const AGENTATION_SETTINGS_KEY = "feedback-toolbar-settings";
+
+/**
+ * Agentation looks for an annotation's React components only above its "compact"
+ * output detail. With that setting's row hidden (HIDE_CSS), a page left on compact
+ * would lose them for good, so it is moved to Agentation's default before it loads
+ * its settings (it reads them once, on mount).
+ */
+function keepReactComponents(): void {
+  try {
+    const saved = JSON.parse(localStorage.getItem(AGENTATION_SETTINGS_KEY) ?? "null");
+    if (saved?.outputDetail !== "compact") return;
+    localStorage.setItem(
+      AGENTATION_SETTINGS_KEY,
+      JSON.stringify({ ...saved, outputDetail: "standard" }),
+    );
+  } catch {
+    // Storage blocked or the value unreadable: Agentation falls back to its default too.
+  }
+}
 
 /**
  * Inject the hide rule into Agentation's shadow root (once it exists). Until it is
@@ -270,9 +294,9 @@ function isPauseButton(path: EventTarget[]): boolean {
 
 export interface AgentationBridge {
   props: AgentationProps;
-  /** ⇧C / panel copy: let Agentation copy (we append), or copy ours alone. */
-  requestCopy(viaPanel: boolean): void;
-  /** Our export as it would be copied now (Agentation's part not included). */
+  /** ⇧C / panel copy: our export, the copy's only text. */
+  requestCopy(): void;
+  /** Our export as it would be copied now. */
   previewExport(): Promise<string>;
   /** ⇧A / the timeline's annotate button: open or close Agentation's feedback mode. */
   toggleAnnotate(): void;
@@ -301,7 +325,7 @@ export interface AgentationControls {
 }
 
 export function createAgentationBridge(engine: Engine): AgentationBridge {
-  let pendingCopy: number | null = null;
+  keepReactComponents();
   const stopHiding = hideNativeToolbar();
   const stopFollowingZoom = followZoom();
   let revealTimer: number | null = null;
@@ -391,6 +415,7 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
     agentationAnnotations().map((a) => ({ id: a.id, comment: a.comment })),
   );
   const exportFor = () => engine.buildExport(engine.annotations());
+  const copyOurs = () => void exportFor().then((text) => engine.writeClipboard(text));
 
   const onClick = (e: MouseEvent) => {
     const path = e.composedPath();
@@ -478,13 +503,8 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
       engine.captures.delete(list.map((a) => a.id));
       engine.refreshPins();
     },
-    onCopy: (output) => {
-      if (pendingCopy !== null) {
-        realTime.clearTimeout(pendingCopy);
-        pendingCopy = null;
-      }
-      void exportFor().then((ours) => engine.writeClipboard(combineWithAgentation(output, ours)));
-    },
+    // Agentation's own copy (its plain C, with its toolbar open) copies ours instead.
+    onCopy: copyOurs,
   };
 
   // Drop captures for annotations deleted while the page was closed.
@@ -501,20 +521,7 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
       if (toggle) toggle.click();
       else console.warn("[motion-inspector] Agentation's toolbar isn't on the page");
     },
-    requestCopy(viaPanel) {
-      if (pendingCopy !== null) return;
-      // If Agentation copies, its onCopy (above) cancels this fallback.
-      pendingCopy = realTime.setTimeout(() => {
-        pendingCopy = null;
-        void exportFor().then((ours) => engine.writeClipboard(ours));
-      }, COPY_FALLBACK_MS);
-      // ⇧C already reaches Agentation's own C shortcut. The panel button
-      // sends it the same key (Agentation ignores it unless its toolbar is open).
-      if (viaPanel)
-        document.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "c", code: "KeyC", bubbles: true }),
-        );
-    },
+    requestCopy: copyOurs,
     dispose() {
       window.removeEventListener("click", onClick, true);
       window.removeEventListener("keydown", onKeyDown, true);
@@ -524,7 +531,6 @@ export function createAgentationBridge(engine: Engine): AgentationBridge {
       stopHiding();
       stopFollowingZoom();
       stopWatching();
-      if (pendingCopy !== null) realTime.clearTimeout(pendingCopy);
     },
   };
 }

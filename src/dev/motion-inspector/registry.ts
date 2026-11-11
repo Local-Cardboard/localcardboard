@@ -7,6 +7,16 @@ import { realTime } from "./realtime";
 import { styleRuleOf } from "./rule";
 import type { StyleRule } from "./types";
 
+/** Naming the rule is an extra: a stylesheet it can't read must not stop the animation being seen. */
+function ruleOrNone(anim: Animation): StyleRule | null {
+  try {
+    return styleRuleOf(anim);
+  } catch (err) {
+    console.warn("[motion-inspector] couldn't find an animation's stylesheet rule", err);
+    return null;
+  }
+}
+
 export interface SeenAnimation {
   anim: Animation;
   target: Element;
@@ -56,7 +66,7 @@ export class Registry {
       endedAt: null,
       endedReal: null,
       canceled: false,
-      rule: styleRuleOf(anim),
+      rule: ruleOrNone(anim),
     };
     this.seen.set(anim, entry);
     anim.finished.then(

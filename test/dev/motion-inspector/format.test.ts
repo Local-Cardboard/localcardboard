@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  combineWithAgentation,
   estimateTokens,
   formatExport,
   inspectLines,
@@ -132,6 +131,8 @@ const capture: AnnotationCapture = {
   snapshot: frame({ elements: [menu] }),
 };
 
+const ANNOTATIONS_HEADING = "## Annotations (user feedback pinned to elements at timeline moments)";
+
 describe("formatExport (moderate)", () => {
   const text = formatExport({
     frame: frame(),
@@ -144,7 +145,8 @@ describe("formatExport (moderate)", () => {
       [
         '### 1. "feels heavy on the way out" — at 328ms (frozen at 0.25×)',
         '- Element: div.menu "Account menu" — [data-account-menu]',
-        "- Source: src/components/AccountMenu.tsx:37 · <App> <AccountMenu>",
+        "- React components: <App> <AccountMenu>",
+        "- Source: src/components/AccountMenu.tsx:37",
         "- Position: 165×102 at (155, 48) viewport, in its 328ms state",
         "- Animation state at 328ms:",
         "  - opacity (500ms cubic-bezier(0.7, 0, 0.84, 0) @ 8%)",
@@ -226,21 +228,36 @@ describe("formatExport (other levels)", () => {
     expect(brief).toContain("opacity @ 8% (on child)");
   });
 
-  it("falls back to the element's transition settings when nothing runs", () => {
+  it("an annotation with nothing animating prints the element, its components and source, and the comment only", () => {
     const idle = { ...menu, anims: [] };
     const c = {
       ...capture,
       target: idle,
       snapshot: frame({ elements: [], frameTime: null, frozen: false, speed: 1 }),
     };
-    const text = formatExport({
-      frame: frame(),
-      detail: "moderate",
-      annotations: [{ number: 2, comment: "lift", capture: c }],
-    });
-    expect(text).toContain('### 2. "lift" — no running animation (live at 1×)');
-    expect(text).toContain("- Animation state: nothing animating at the click");
-    expect(text).toContain(
+    const at = (detail: "moderate" | "detailed") =>
+      formatExport({
+        frame: frame(),
+        detail,
+        annotations: [{ number: 2, comment: "lift", capture: c }],
+      });
+    expect(at("moderate")).toContain(
+      [
+        ANNOTATIONS_HEADING,
+        "",
+        '### 2. "lift"',
+        '- Element: div.menu "Account menu" — [data-account-menu]',
+        "- React components: <App> <AccountMenu>",
+        "- Source: src/components/AccountMenu.tsx:37",
+        "",
+        "Interaction state:",
+      ].join("\n"),
+    );
+    // Detailed adds where it was and the motion it is set up for (a finished hover's transition).
+    const detailed = at("detailed");
+    expect(detailed).toContain('### 2. "lift" — no running animation (live at 1×)');
+    expect(detailed).toContain("- Animation state: nothing animating at the click");
+    expect(detailed).toContain(
       "- Transitions: opacity 500ms cubic-bezier(0.7, 0, 0.84, 0), transform 160ms",
     );
   });
@@ -279,12 +296,8 @@ describe("helpers", () => {
     expect(progressLabel(anim({ kind: "js" }))).toBe("JS");
   });
 
-  it("estimates tokens and combines with Agentation's markdown", () => {
+  it("estimates tokens", () => {
     expect(estimateTokens("x".repeat(1360))).toBe(340);
-    expect(combineWithAgentation("## Page Feedback: /\n\n", "# Animation State\n")).toBe(
-      "## Page Feedback: /\n\n# Animation State\n",
-    );
-    expect(combineWithAgentation("", "# A\n")).toBe("# A\n");
   });
 
   it("matches an annotation to the click just before it", () => {
@@ -889,6 +902,85 @@ describe("values as translate, scale and rotate", () => {
 
   it("prints the inspect card's value the same way", () => {
     expect(inspectLines(card)[0]).toBe("transform: translateY(-3.1px) [translateY(-4px) → none]");
+  });
+});
+
+// ---- One block per annotation (#264): the copy is ours alone ----
+describe("formatExport: one block per annotation", () => {
+  const page = { path: "/motion-test", width: 1200, height: 900, density: 2 };
+
+  it("the header carries the page, the viewport size and the screen density", () => {
+    const text = formatExport({ frame: frame(), detail: "brief", annotations: [], page });
+    expect(text.split("\n").slice(0, 2)).toEqual([
+      "# Animation State at 328ms (frozen at 0.25×, no recording)",
+      "Page: /motion-test · viewport 1200×900 · density 2×",
+    ]);
+    const zoomed = formatExport({
+      frame: frame(),
+      detail: "moderate",
+      annotations: [],
+      page: { ...page, width: 960, height: 720, density: 2.5 },
+    });
+    expect(zoomed).toContain("\nPage: /motion-test · viewport 960×720 · density 2.5×\n");
+  });
+});
+
+describe("formatExport: two annotations, two blocks", () => {
+  // A menu item that isn't moving itself, in the closing menu it rides in.
+  const item: ElementSnap = {
+    ...menu,
+    label: 'button.menu-item "Profile"',
+    parts: { key: "item", tag: "button", id: "", classes: ["menu-item"], text: "Profile", nth: 1 },
+    tagClass: "button.menu-item",
+    selector: "[role=menuitem]",
+    anims: [],
+  };
+  const second: AnnotationCapture = {
+    ...capture,
+    id: "2",
+    comment: "the item fades with it",
+    sourceFile: "src/components/AccountMenu.tsx:52",
+    reactComponents: "<App> <AccountMenu> <MenuItem>",
+    target: item,
+    snapshot: frame({ elements: [{ ...menu, relation: "ancestor" }] }),
+  };
+  const text = formatExport({
+    frame: frame(),
+    detail: "moderate",
+    annotations: [
+      { number: 1, comment: capture.comment, capture },
+      { number: 2, comment: second.comment, capture: second },
+    ],
+  });
+  const block = (n: number) => {
+    const from = text.indexOf(`### ${n}. `);
+    const to = text.indexOf("\n\n", from);
+    return text.slice(from, to === -1 ? undefined : to);
+  };
+
+  it("prints each comment once, in its own block", () => {
+    expect(text.split('"feels heavy on the way out"').length).toBe(2);
+    expect(text.split('"the item fades with it"').length).toBe(2);
+  });
+
+  it("each block holds its moment, element, component trail, source file and motion", () => {
+    expect(block(1).split("\n").slice(0, 4)).toEqual([
+      '### 1. "feels heavy on the way out" — at 328ms (frozen at 0.25×)',
+      '- Element: div.menu "Account menu" — [data-account-menu]',
+      "- React components: <App> <AccountMenu>",
+      "- Source: src/components/AccountMenu.tsx:37",
+    ]);
+    expect(block(1)).toContain("  - opacity: 0.92 [1 → 0]");
+    expect(block(2).split("\n").slice(0, 4)).toEqual([
+      '### 2. "the item fades with it" — at 328ms (frozen at 0.25×)',
+      '- Element: button.menu-item "Profile" — [role=menuitem]',
+      "- React components: <App> <AccountMenu> <MenuItem>",
+      "- Source: src/components/AccountMenu.tsx:52",
+    ]);
+    // The motion of the group it rides in.
+    expect(block(2)).toContain(
+      '  - opacity (500ms cubic-bezier(0.7, 0, 0.84, 0) @ 8%) (on ancestor div.menu "Account menu")',
+    );
   });
 });
 
