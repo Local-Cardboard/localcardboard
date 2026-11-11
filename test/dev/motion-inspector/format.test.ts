@@ -362,7 +362,7 @@ describe("ambient filter", () => {
 });
 
 // A take's Sequence, as sequence.ts builds it.
-const P = (key: string, tag: string, classes: string[], text = "", nth = 1): LabelParts => ({
+const partsOf = (key: string, tag: string, classes: string[], text = "", nth = 1): LabelParts => ({
   key,
   tag,
   id: "",
@@ -383,25 +383,25 @@ const motion = (
   running: false,
   ...over,
 });
-const undoButton = P("undo", "button", ["undo"], "Undo");
+const undoButton = partsOf("undo", "button", ["undo"], "Undo");
 const undoClick: SequenceGroup = {
   at: 211,
   input: { kind: "click", element: undoButton, grade: "handler" },
   motions: [
     motion({
-      element: P("notice", "div", ["search-bar-module__BvPSCq__notice"]),
+      element: partsOf("notice", "div", ["search-bar-module__BvPSCq__notice"]),
       properties: [{ property: "opacity", from: "1", to: "0", path: null }],
       end: 331,
       duration: 120,
       rule: { selector: ".notice", file: "search-bar.module.css" },
     }),
     motion({
-      element: P("row1", "li", ["row"], "Row 1", 1),
+      element: partsOf("row1", "li", ["row"], "Row 1", 1),
       end: 561,
       stagger: { count: 6, spacing: 30 },
     }),
     motion({
-      element: P("line", "button", ["line"], "", 2),
+      element: partsOf("line", "button", ["line"], "", 2),
       mounted: true,
       properties: [
         { property: "opacity", from: "0", to: "1", path: null },
@@ -420,7 +420,7 @@ const timerToast: SequenceGroup = {
   input: null,
   motions: [
     motion({
-      element: P("badge", "span", ["badge"], "5"),
+      element: partsOf("badge", "span", ["badge"], "5"),
       kind: "css-animation",
       animation: "search-bar-module__BvPSCq__pop",
       properties: [{ property: "transform", from: "scale(0.6)", to: "none", path: null }],
@@ -461,7 +461,7 @@ describe("the Sequence", () => {
   });
 
   it("names an element the Sequence shares with the frame by one label, apart from its siblings", () => {
-    const sibling = P("menu-2", "div", ["menu"], "Account menu", 3);
+    const sibling = partsOf("menu-2", "div", ["menu"], "Account menu", 3);
     const text = formatExport({
       frame: takeFrame(),
       sequence: {
@@ -482,12 +482,41 @@ describe("the Sequence", () => {
     expect(text).toContain('## div.menu:nth-child(2) "Account menu" — [data-account-menu]');
   });
 
+  it("puts a staggered pseudo-element on the label its siblings share", () => {
+    const text = formatExport({
+      frame: takeFrame(),
+      sequence: {
+        groups: [
+          {
+            ...undoClick,
+            motions: [
+              motion({
+                element: partsOf("row1", "li", ["row"], "Row 1", 1),
+                pseudo: "::before",
+                stagger: { count: 3, spacing: 40 },
+              }),
+            ],
+          },
+        ],
+        trimmed: null,
+      },
+      detail: "moderate",
+      annotations: [],
+    });
+
+    expect(text).toContain(
+      "  - 211–411ms 3 × li.row::before, 40ms apart: opacity 0 → 1 (200ms ease-out)",
+    );
+  });
+
   it("words a key press, a focus and a pointer that left on the input line", () => {
-    const field = P("field", "input", ["field"]);
+    const field = partsOf("field", "input", ["field"]);
     const group = (input: SequenceGroup["input"], at: number): SequenceGroup => ({
       at,
       input,
-      motions: [motion({ element: P("notice", "div", ["notice"]), start: at, end: at + 200 })],
+      motions: [
+        motion({ element: partsOf("notice", "div", ["notice"]), start: at, end: at + 200 }),
+      ],
     });
     const text = formatExport({
       frame: takeFrame(),

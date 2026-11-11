@@ -155,12 +155,11 @@ const sequenceInputs = (text) =>
   sequenceOf(text)
     .split("\n")
     .filter((l) => l.startsWith("- "));
-/** Each motion line's span in take time, [start, end] ms. */
-const motionSpans = (text) =>
-  Array.from(sequenceOf(text).matchAll(/^  - (\d+)–(\d+)ms /gm), (m) => [
-    Number(m[1]),
-    Number(m[2]),
-  ]);
+/** Each motion line's span in take time, [start, end] ms, in a part of a Sequence. */
+const spansIn = (lines) =>
+  Array.from(lines.matchAll(/^  - (\d+)–(\d+)ms /gm), (m) => [Number(m[1]), Number(m[2])]);
+/** Each motion line's span in a copy's Sequence. */
+const motionSpans = (text) => spansIn(sequenceOf(text));
 // waitForFunction polls with the page's rAF/setTimeout, which are frozen on the timeline: poll from here.
 const until = async (fn, timeout = 5000) => {
   const end = Date.now() + timeout;
@@ -2365,14 +2364,8 @@ section("step-3", async () => {
     sequenceOf(takeCopy),
   );
   // Trimmed to start after the click's own motions end: only what moves in the range.
-  const clickEnd = Math.max(
-    ...Array.from(
-      sequenceOf(takeCopy)
-        .split(/\n(?=- )/)[0]
-        .matchAll(/^  - \d+–(\d+)ms /gm),
-      (m) => Number(m[1]),
-    ),
-  );
+  const clickGroup = sequenceOf(takeCopy).split(/\n(?=- )/)[0];
+  const clickEnd = Math.max(...spansIn(clickGroup).map(([, end]) => end));
   await engine((from) => window.__motionInspector.setTrim(from, Infinity), clickEnd + 20);
   const trimmedCopy = await engine(() => window.__motionInspector.buildExport([], "moderate"));
   const { inPoint, outPoint } = (await state()).replay;
@@ -2591,7 +2584,7 @@ section("one-trigger", async () => {
   const wheelSequence = sequenceOf(byWheel);
   check(
     "a card a wheel scroll brings under the still pointer lifts on the hover",
-    /^- \d+ms hover .*\n  - \d+–\d+ms div\.card[^:]*: box-shadow .*; transform /m.test(
+    /^- \d+ms hover p "12 active" \([a-z ]+\)\n  - \d+–\d+ms div\.card(:nth-child\(\d+\))? "Projects 12 active": box-shadow .*; transform /m.test(
       wheelSequence,
     ),
     wheelSequence || "no Sequence",

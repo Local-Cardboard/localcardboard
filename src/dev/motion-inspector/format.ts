@@ -576,12 +576,18 @@ function inputWords(input: NonNullable<SequenceGroup["input"]>, on: string): str
 
 /** `211–331ms div.notice: opacity 1 → 0 (120ms ease-out)`, then its rule. */
 function motionLine(m: SequenceMotion, label: (p: LabelParts) => string, digits: number): string {
-  const v = (value: string | null) => (value === null ? "current" : valueText(value, digits));
-  const who = m.stagger
-    ? `${m.stagger.count} × ${labelOf({ ...m.element, text: "" })}, ${ms(m.stagger.spacing)} apart`
-    : label(m.element);
+  const printed = (value: string | null) => (value === null ? "current" : valueText(value, digits));
+  // A stagger prints the label its siblings share, without their text.
+  const name =
+    (m.stagger ? labelOf({ ...m.element, text: "" }) : label(m.element)) + (m.pseudo ?? "");
+  const who = m.stagger ? `${m.stagger.count} × ${name}, ${ms(m.stagger.spacing)} apart` : name;
   const values = m.properties
-    .map((p) => `${p.property} ${p.path ? p.path.map(v).join(" → ") : `${v(p.from)} → ${v(p.to)}`}`)
+    .map((p) => {
+      const range = p.path
+        ? p.path.map(printed).join(" → ")
+        : `${printed(p.from)} → ${printed(p.to)}`;
+      return `${p.property} ${range}`;
+    })
     .join("; ");
   const timing = [
     m.animation ? localClass(m.animation) : "",
@@ -595,7 +601,9 @@ function motionLine(m: SequenceMotion, label: (p: LabelParts) => string, digits:
     m.running ? "still running" : "",
   ].filter(Boolean);
   const span = `${Math.round(m.start)}–${ms(m.end)}`;
-  return `  - ${span} ${who}${m.pseudo ?? ""}${m.mounted ? ", mounted" : ""}: ${values} (${notes.join(", ")})${ruleNote(m, " — ")}`;
+  const mounted = m.mounted ? ", mounted" : "";
+  const notesText = notes.join(", ");
+  return `  - ${span} ${who}${mounted}: ${values} (${notesText})${ruleNote(m, " — ")}`;
 }
 
 function sequenceLines(
@@ -608,11 +616,11 @@ function sequenceLines(
   const lines = [`## Sequence${range} (evidence-graded, not causation claims)`, ""];
   if (!groups.length) lines.push("- nothing moved");
   for (const g of groups) {
-    lines.push(
-      g.input
-        ? `- ${ms(g.at)} ${inputWords(g.input, label(g.input.element))} (${g.input.grade})`
-        : `- ${ms(g.at)} no input in the 1.5s before (timer, network or another animation)`,
-    );
+    if (g.input) {
+      const words = inputWords(g.input, label(g.input.element));
+      lines.push(`- ${ms(g.at)} ${words} (${g.input.grade})`);
+    } else
+      lines.push(`- ${ms(g.at)} no input in the 1.5s before (timer, network or another animation)`);
     for (const m of g.motions) lines.push(motionLine(m, label, digits));
   }
   return lines;
