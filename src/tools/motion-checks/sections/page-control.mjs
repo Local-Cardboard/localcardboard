@@ -158,7 +158,7 @@ section("page-control", async () => {
   });
   check(
     "an updatePlaybackRate(2) pending across a speed change reads back 2 and advances 2 per virtual ms",
-    pendingRate.reads === 2 && Math.abs(pendingRate.speed - 2) <= 0.1,
+    pendingRate.reads === 2 && near(pendingRate.speed, 2),
     JSON.stringify(pendingRate),
   );
   await setSpeed(1);

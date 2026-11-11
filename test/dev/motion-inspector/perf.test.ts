@@ -120,6 +120,24 @@ describe("realToRecording across steps of a frozen page", () => {
   it("goes on after the last step", () => {
     expect(realToRecording(real, rec, 1600, spans)).toBe(164);
   });
+
+  it("puts a moment before the first step at the last frame before the freeze", () => {
+    expect(realToRecording(real, rec, 100, spans)).toBe(16);
+  });
+
+  it("maps the spans the recorder keeps: a freeze no frame was kept at, two steps, an unfreeze", () => {
+    const kept = new FrozenSpans();
+    kept.note(false, 0, true);
+    kept.note(false, 16, true);
+    kept.note(true, 32, false);
+    kept.note(true, 300, true); // →
+    kept.note(true, 900, true); // →
+    kept.note(false, 1500, true);
+    const frames = [0, 16, 300, 900, 1500];
+    const recorded = [0, 16, 32, 48, 64];
+    const at = (r: number) => realToRecording(frames, recorded, r, kept.spans);
+    expect([100, 300, 600, 900, 1200, 1500, 1600].map(at)).toEqual([16, 32, 32, 48, 48, 64, 164]);
+  });
 });
 
 describe("realToRecording across a freeze", () => {

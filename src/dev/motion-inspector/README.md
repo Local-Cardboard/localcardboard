@@ -146,7 +146,7 @@ A held value is not listed as running: the copy and the inspect card follow the 
   The recorder keeps no frames while the page is frozen, so the frame before and the frame after are a freeze apart.
   `frame()` notes each stretch of real time the page was frozen (`Take.frozenSpans`, kept by `FrozenSpans` in `perf.ts`: from the first frame that saw it frozen to the first after it, or to the stop).
   A step of a frozen page (→) pushes a frame, which ends one span and starts the next, so stepping is frozen time too and each stepped frame stays near its step.
-  `droppedClusters` and `realToRecording` take those spans out of real time first: no cluster in them, a cluster ends at a freeze (jank on either side is two incidents), and every real moment inside a span maps to the moment it began.
+  `droppedClusters` and `realToRecording` take those spans out of real time first: no cluster in them, a cluster ends at a freeze (jank on either side is two incidents), and every real moment inside a span maps to the last frame kept before it began, so each step of a frozen page keeps its own time.
 - **The Performance header names every speed.**
   `Take.speeds` holds each speed a frame was recorded at, in the order first used; the header reads `recorded at 1× and 0.1×` (`1×, 0.1× and 2×` for three).
   A speed that lasted less than a frame isn't counted, and neither is one set while frozen and only stepped at (a step moves the clock by a fixed frame, at no speed).

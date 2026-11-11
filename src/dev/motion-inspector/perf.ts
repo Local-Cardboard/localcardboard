@@ -185,9 +185,10 @@ export function droppedClusters(
 
 /**
  * Linear map from real timestamps to recording time, through paired frame samples.
- * A frozen span moved the recording by next to nothing, so it is taken out of the
- * real time first: every moment in it maps to the moment it began, and each step
- * of a frozen page keeps its own frame.
+ * A frozen span moved the recording by next to nothing, so its time counts for
+ * nothing between two frames, and a moment inside one is the last frame kept before
+ * the span began. A step of a frozen page ends one span and begins the next at a
+ * frame of its own, so each step keeps its own time.
  */
 export function realToRecording(
   realFrames: number[],
@@ -195,28 +196,20 @@ export function realToRecording(
   realIn: number,
   frozen: readonly FrozenSpan[] = [],
 ): number {
-  const at = frozen.length
-    ? (i: number) => unfrozen(realFrames[i]!, frozen)
-    : (i: number) => realFrames[i]!;
   const n = Math.min(realFrames.length, frames.length);
-  // A moment in a frozen span is the moment the span began. A step of a frozen page
-  // ends one span and begins the next at a frame of its own, and taking the spans
-  // out gives those frames one real time between them, so a moment that is a frame's
-  // own takes that frame's place in the recording.
+  if (n === 0) return realIn;
   const span = frozen.findLast((f) => f.from <= realIn && realIn < f.to);
   const moment = span ? span.from : realIn;
-  const own = realFrames.lastIndexOf(moment);
-  if (frozen.length && own >= 0 && own < n) return frames[own]!;
-  const real = frozen.length ? unfrozen(moment, frozen) : moment;
-  if (n === 0) return real;
-  if (n === 1 || real <= at(0)) return frames[0]! + (real - at(0));
-  for (let i = 1; i < n; i++) {
-    if (real <= at(i)) {
-      const f = (real - at(i - 1)) / Math.max(1e-6, at(i) - at(i - 1));
-      return frames[i - 1]! + f * (frames[i]! - frames[i - 1]!);
-    }
-  }
-  return frames[n - 1]! + (real - at(n - 1));
+  // The last frame at or before the moment.
+  let i = -1;
+  while (i + 1 < n && realFrames[i + 1]! <= moment) i++;
+  if (i < 0) return frames[0]! + (moment - realFrames[0]!);
+  if (span) return frames[i]!;
+  const live = (from: number, to: number) => unfrozen(to, frozen) - unfrozen(from, frozen);
+  const sinceFrame = live(realFrames[i]!, moment);
+  if (i === n - 1) return frames[i]! + sinceFrame;
+  const f = sinceFrame / Math.max(1e-6, live(realFrames[i]!, realFrames[i + 1]!));
+  return frames[i]! + f * (frames[i + 1]! - frames[i]!);
 }
 
 /**
