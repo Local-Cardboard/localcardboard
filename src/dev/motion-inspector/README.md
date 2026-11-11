@@ -368,7 +368,7 @@ A note made on the timeline on an element the live page has since replaced (the 
 | ⇧V | Video take: start (the browser asks to share this tab), stop. On a video take's timeline: switch between the video and the replayed page. Also ⋯ → Video take. A take on the timeline stays until sharing is granted (a refused prompt changes nothing), and ⇧V does nothing while the share prompt is open or the clip is processing |
 | ⇧I | Inspect |
 | ⇧A | Annotate (Agentation mode) |
-| ← → | On the timeline: step a recorded frame. While frozen: → steps the live page one frame. |
+| ← → | On the timeline: step a recorded frame. While frozen: → steps the live page one frame. A held arrow keeps stepping, one frame per key repeat; every other shortcut ignores repeats (↑ ↓ step the outline once per press). |
 | ↑ ↓ | While Inspect or Annotate is on: ↑ moves the outline out to the parent, ↓ back in (not while one of the bar's menus is open: there they move through its rows). The page no longer scrolls by these keys then; the trackpad still scrolls it. Also on the phone with a keyboard connected, for the element tapped with Inspect on. |
 | Shift-drag | Fine scrubbing (8×) |
 | Hold S + click | Scope the next take to the picked element; clicking the page background clears it. The scope clears itself when that take ends. Only active while Agentation's mode is off. |
