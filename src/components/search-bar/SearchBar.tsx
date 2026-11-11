@@ -1,0 +1,374 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FilterGroup } from "./filters";
+import { ExprText, Ledger } from "./Ledger";
+import { SearchIcon, type SearchIconState } from "./SearchIcon";
+import styles from "./search-bar.module.css";
+
+// The search bar (DESIGN.md § Components, Search). Kept by Ronny on Nov 9,
+// 2026 ("Search bar", #235); not approved yet.
+//
+// - The bar holds only what the player typed. The round advanced-search button
+//   sits outside it and carries the count of filters that are on.
+// - Filters from advanced search never go into the bar. One line under it shows
+//   the first ("Type: Creature AND Legendary") and how many more there are.
+// - The icon rests as a magnifier. When the bar is tapped it turns into a deck
+//   of cards and shuffles twice; it shuffles while a search loads; and when the
+//   search is done its top card lifts and stays lifted until the bar is tapped
+//   again.
+// - A tap on the line opens the ledger in a panel over the page, so nothing
+//   below moves: every filter in plain words, and "Clear filters". A press outside
+//   or Escape closes it.
+// - "Search cards" in the empty bar is our own words, not the field's
+//   placeholder, so they can move: the first letter sends them 15px up and out,
+//   and clearing the bar brings them back up from 15px below (Ronny's "Through
+//   15", Nov 9). On first paint they are simply there.
+// - "Clear filters" can be undone: the line's place says "Filters cleared" with
+//   an Undo button for eight seconds.
+// - What leaves fades out (the ledger, the line, the count, the notice), faster
+//   than it came in. Each stays in the page until its fade is over.
+//
+// It uses state and effects, so it renders inside a client component; it takes
+// its font from the page around it.
+
+export interface SearchBarProps {
+  /** The text in the bar. */
+  value: string;
+  onChange: (value: string) => void;
+  /** The filters set in advanced search, in the order the ledger lists them. */
+  filters: FilterGroup[];
+  onClearFilters: () => void;
+  /** The player took "Clear filters" back: put these filters on again. */
+  onUndoClear: (filters: FilterGroup[]) => void;
+  /** The round button outside the bar. */
+  onAdvancedSearch: () => void;
+  /** The player pressed the keyboard's search key. */
+  onSearch?: () => void;
+  /** Where the search stands, for the icon. Left out, the bar is idle. */
+  status?: "idle" | "searching" | "found";
+  /** Set to hold the ledger open or shut from outside; leave out and the line toggles it. */
+  ledgerOpen?: boolean;
+  /** Design frames only: draw this state without the interaction. */
+  show?: "focused" | "pressed" | "cleared";
+}
+
+/** How long "Filters cleared · Undo" stays. */
+const UNDO_MS = 8000;
+/** How long a fade-out takes; the stylesheet's `--sb-leave` is the same number. */
+const LEAVE_MS = 120;
+/** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
+const SWAP_MS = 220;
+/** "Search cards" takes 180ms to leave (the stylesheet's `.words`). */
+const WORDS_MS = 180;
+/** The magnifier takes 300ms to turn into the deck; the shuffle waits for it. */
+const MORPH_MS = 300;
+
+/**
+ * Keeps something in the page while it fades out. `mounted` says whether to
+ * render it, `leaving` that it is on its way out (its `data-leaving`). Shown
+ * again mid-fade, it turns round from where it is.
+ */
+function usePresence(shown: boolean, ms = LEAVE_MS): { mounted: boolean; leaving: boolean } {
+  const [mounted, setMounted] = useState(shown);
+  if (shown && !mounted) setMounted(true);
+  useEffect(() => {
+    if (shown || !mounted) return;
+    const timer = setTimeout(() => setMounted(false), ms);
+    return () => clearTimeout(timer);
+  }, [shown, mounted, ms]);
+  return { mounted: mounted || shown, leaving: mounted && !shown };
+}
+
+/** What the text field carries (DESIGN.md § Failure checklist, Input). */
+const fieldProps = {
+  name: "q",
+  "aria-label": "Search cards",
+  placeholder: "Search cards",
+  inputMode: "search",
+  enterKeyHint: "search",
+  autoComplete: "off",
+  autoCorrect: "off",
+  autoCapitalize: "none",
+  spellCheck: false,
+} as const;
+
+/** A square slot where one of Ronny's Quiver icons will go. */
+function IconSlot({ name, size }: { name: string; size: number }) {
+  return (
+    <span
+      className={styles.iconSlot}
+      style={{ width: size, height: size }}
+      title={`Icon · Quiver · ${name}`}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function SearchBar({
+  value,
+  onChange,
+  filters,
+  onClearFilters,
+  onUndoClear,
+  onAdvancedSearch,
+  onSearch,
+  status = "idle",
+  ledgerOpen,
+  show,
+}: SearchBarProps) {
+  const [focused, setFocused] = useState(false);
+  const [shuffling, setShuffling] = useState(false);
+  const [toggled, setToggled] = useState(false);
+  const open = (ledgerOpen ?? toggled) && filters.length > 0;
+  const close = useCallback(() => setToggled(false), []);
+
+  // The last filters that were on: what the line, the ledger and the count
+  // show while they fade out.
+  const [kept, setKept] = useState(filters);
+  if (filters.length > 0 && filters !== kept) setKept(filters);
+  const shown = filters.length > 0 ? filters : kept;
+
+  // The filters "Clear filters" took off, while Undo can still bring them back.
+  const [cleared, setCleared] = useState<FilterGroup[] | null>(null);
+  if (cleared && filters.length > 0) setCleared(null);
+  const noticeUp = filters.length === 0 && (cleared !== null || show === "cleared");
+  useEffect(() => {
+    if (!cleared) return;
+    const timer = setTimeout(() => setCleared(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [cleared]);
+
+  // "Search cards": there while the bar is empty. Once something has been
+  // typed, it comes back with a movement; before that it is just there.
+  const wordsHere = usePresence(value === "", WORDS_MS);
+  const [hasTyped, setHasTyped] = useState(value !== "");
+  if (value !== "" && !hasTyped) setHasTyped(true);
+
+  const lineHere = usePresence(filters.length > 0, SWAP_MS);
+  const panelHere = usePresence(open);
+  const noticeHere = usePresence(noticeUp, SWAP_MS);
+
+  const input = useRef<HTMLInputElement>(null);
+  const under = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLButtonElement>(null);
+  const undo = useRef<HTMLButtonElement>(null);
+  const shuffleSoon = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(shuffleSoon.current), []);
+
+  // Focus follows the swap: to Undo when "Clear filters" goes, and back to the
+  // line when Undo goes. Only for a press from the keyboard: after a tap or a
+  // click, the focus outline would light up on a button nobody chose.
+  const focusNext = useRef<"undo" | "line" | null>(null);
+  useEffect(() => {
+    if (focusNext.current === "undo" && noticeUp) undo.current?.focus({ preventScroll: true });
+    else if (focusNext.current === "line" && filters.length > 0)
+      line.current?.focus({ preventScroll: true });
+    else return;
+    focusNext.current = null;
+  }, [noticeUp, filters.length]);
+
+  // While the ledger is open, a press outside it or Escape closes it; Escape
+  // also hands focus back to the line.
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Element;
+      // The motion inspector isn't the page: using it leaves an open ledger open.
+      if (target.closest("[data-feedback-toolbar]")) return;
+      if (!under.current?.contains(target)) close();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      close();
+      line.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, close]);
+
+  // The icon follows the bar: in use it is the deck; idle and empty, the magnifier.
+  let icon: SearchIconState;
+  if (focused || show === "focused") {
+    icon = status === "searching" ? "load" : shuffling ? "shuffle" : "deck";
+  } else if (status !== "idle") {
+    icon = status === "searching" ? "load" : "found";
+  } else {
+    icon = value === "" ? "rest" : "deck";
+  }
+
+  const [first] = shown;
+  const more = shown.length - 1;
+  const typed = value !== "";
+
+  return (
+    <form
+      role="search"
+      className={styles.search}
+      data-show={show}
+      onSubmit={(e) => {
+        e.preventDefault();
+        input.current?.blur();
+        onSearch?.();
+      }}
+    >
+      <div className={styles.row}>
+        <div
+          className={styles.bar}
+          // A press on the icon or the bar's edge is a press on the field. It is
+          // the mouse-down that would take focus away again, so that is the one stopped.
+          onMouseDown={(e) => {
+            if ((e.target as Element).closest("input, button")) return;
+            e.preventDefault();
+            input.current?.focus();
+          }}
+        >
+          <SearchIcon state={icon} onShuffled={() => setShuffling(false)} />
+          <input
+            {...fieldProps}
+            ref={input}
+            type="text"
+            className={styles.input}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            onFocus={() => {
+              setFocused(true);
+              // One thing at a time: from the magnifier, the deck forms first
+              // and then shuffles. A deck that is already there shuffles at once.
+              if (icon === "rest") {
+                shuffleSoon.current = setTimeout(() => setShuffling(true), MORPH_MS);
+              } else setShuffling(true);
+            }}
+            onBlur={() => {
+              clearTimeout(shuffleSoon.current);
+              setFocused(false);
+              setShuffling(false);
+            }}
+          />
+          {wordsHere.mounted && (
+            <span
+              className={styles.words}
+              data-leaving={wordsHere.leaving || undefined}
+              data-returning={hasTyped || undefined}
+              aria-hidden="true"
+            >
+              {fieldProps.placeholder}
+            </span>
+          )}
+          {/* The press never takes focus, so the keyboard stays up. */}
+          <button
+            type="button"
+            className={styles.clear}
+            data-shown={typed || undefined}
+            tabIndex={typed ? 0 : -1}
+            aria-label="Clear search"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => {
+              onChange("");
+              input.current?.focus();
+            }}
+          >
+            <IconSlot name="clear" size={16} />
+          </button>
+        </div>
+        <button
+          type="button"
+          className={styles.filterButton}
+          aria-label={
+            filters.length ? `Advanced search, ${filters.length} filters on` : "Advanced search"
+          }
+          onClick={onAdvancedSearch}
+        >
+          <IconSlot name="advanced search" size={20} />
+          {lineHere.mounted && (
+            <span
+              className={styles.badge}
+              data-leaving={lineHere.leaving || undefined}
+              aria-hidden="true"
+            >
+              {shown.length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Said aloud once; the words on screen are for the eyes. */}
+      <span className={styles.srOnly} role="status">
+        {noticeUp ? "Filters cleared" : ""}
+      </span>
+
+      {(lineHere.mounted || noticeHere.mounted) && (
+        <div ref={under} className={styles.under}>
+          {lineHere.mounted && first && (
+            <button
+              ref={line}
+              type="button"
+              className={styles.line}
+              data-leaving={lineHere.leaving || undefined}
+              inert={lineHere.leaving}
+              aria-expanded={open}
+              onClick={() => setToggled(!open)}
+            >
+              <span className={styles.lineWords}>
+                <span className={styles.quiet}>{first.field}: </span>
+                <ExprText expr={first.expr} />
+              </span>
+              {more > 0 && <span className={styles.more}>+{more} more</span>}
+              <span className={styles.chevron}>
+                <IconSlot name="open" size={16} />
+              </span>
+            </button>
+          )}
+          {noticeHere.mounted && (
+            <div
+              className={styles.notice}
+              data-leaving={noticeHere.leaving || undefined}
+              inert={noticeHere.leaving}
+            >
+              <span aria-hidden="true">Filters cleared</span>
+              <button
+                ref={undo}
+                type="button"
+                className={styles.textButton}
+                onClick={(e) => {
+                  if (e.detail === 0) focusNext.current = "line";
+                  setCleared(null);
+                  onUndoClear(cleared ?? []);
+                }}
+              >
+                Undo
+              </button>
+            </div>
+          )}
+          {panelHere.mounted && (
+            <div
+              className={styles.panel}
+              data-leaving={panelHere.leaving || undefined}
+              inert={panelHere.leaving}
+            >
+              <div className={styles.body}>
+                <Ledger filters={shown} />
+              </div>
+              <div className={styles.foot}>
+                <button
+                  type="button"
+                  className={styles.textButton}
+                  onClick={(e) => {
+                    if (e.detail === 0) focusNext.current = "undo";
+                    setCleared(filters);
+                    setToggled(false);
+                    onClearFilters();
+                  }}
+                >
+                  Clear filters
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </form>
+  );
+}

@@ -25,7 +25,10 @@
     "search": "tsx src/db/search/command.ts",
     "dev-stock": "tsx src/db/search/dev-stock.ts",
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
-    "side-by-side": "tsx src/tools/side-by-side.ts"
+    "side-by-side": "tsx src/tools/side-by-side.ts",
+    "motion:check": "tsx src/tools/motion-inspector-check.mjs",
+    "motion:copy": "tsx src/tools/motion-inspector-copy.mjs",
+    "motion:check:webkit": "python3 -I -u src/tools/motion-inspector-webkit-check.py && tsx src/tools/motion-inspector-webkit-touch-check.mjs"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",
@@ -41,11 +44,15 @@
     "@types/node": "24.19.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "agentation": "3.1.2",
     "drizzle-kit": "1.0.0-rc.5",
     "eslint": "10.13.0",
     "eslint-config-next": "16.4.3",
     "eslint-config-prettier": "10.1.8",
+    "globals": "16.4.0",
     "lint-staged": "17.6.0",
+    "motion": "14.10.1",
+    "playwright-core": "1.65.0",
     "prettier": "3.9.10",
     "simple-git-hooks": "2.14.0",
     "tsx": "4.23.15",

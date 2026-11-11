@@ -1,0 +1,146 @@
+/* Labels are kept apart from the site, as in Paper: light-gray cards, never the site's type. */
+
+.page {
+  min-height: 100dvh;
+  padding: 24px 16px 64px;
+  background: #3a3a3a;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.label {
+  align-self: flex-start;
+  margin: 0;
+  padding: 8px 12px;
+  background: #e6e6e6;
+  color: #1a1a1a;
+  font:
+    14px/20px system-ui,
+    sans-serif;
+}
+
+.label h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.label p {
+  margin: 0;
+}
+
+.component {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.label h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.label h2 + p {
+  max-width: 60ch;
+}
+
+.label h2 span {
+  font-weight: 400;
+  color: #555;
+}
+
+.states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+
+.state {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* The phone: 375px wide on the site's ground, in the site's font (the page
+   sets it) and its colour roles. A missing weight must show, never be faked. */
+.frame {
+  width: 375px;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Clipped sideways only: an opened ledger is a panel over the page, as on the
+     site, so it hangs out below a frame that has no room reserved for it. */
+  overflow-x: clip;
+}
+
+/* A component that sits in the page's 16px side margins. */
+.inset {
+  padding: 12px 16px 16px;
+}
+
+/* On a phone the frames are the full width of the screen, as on the site; only the labels keep a margin. */
+@media (max-width: 440px) {
+  .page {
+    padding-inline: 0;
+  }
+
+  .label {
+    margin-inline: 16px;
+  }
+
+  .state {
+    max-width: 100%;
+  }
+}
+
+/* The list of colour roles: a label, so in the labels' own look. */
+.label h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.roles {
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.roles td {
+  padding: 3px 16px 3px 0;
+  vertical-align: middle;
+}
+
+.role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 12px;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* A swatch shows its role over the page's ground, so a see-through role reads true. */
+.swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border: 1px solid #8a8a8a;
+  border-radius: 4px;
+  background: var(--color-bg);
+  overflow: hidden;
+}
+
+.swatch span {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

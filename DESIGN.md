@@ -1,0 +1,233 @@
+# Design
+
+The spec every screen is built and reviewed against. Written with Ronny in an interview, Nov 6, 2026 ("Design brief", #227). Process: "How we design the screens" (#213). The look itself was rolled back on Nov 8, 2026 and is being designed again one component at a time; see the log.
+
+## Users and context
+
+- **Any Magic player** (the pilot is Tulsa, the design isn't). Most type a card name; some type Scryfall syntax (`t:legendary c:g`).
+- **On a phone.** Phone only until the whole phone flow is approved; laptop layouts come after.
+- **Often in a hurry:** at a game night ("who has a Sol Ring?"), in the car, or already standing in a shop. One hand, short attention.
+- **Sometimes building a deck at home** with a list in hand.
+
+## Top tasks (ranked)
+
+1. **Find a card and see who has it.** Search → results grid → the card view: which shops have it (counted shops, or the player's chosen shops), how far away, the shop's price. The market price is shown quietly, as a reference only.
+2. **Go buy it.** Every stock line offers two ways out: our shop page, and "buy on their site" (that card on the shop's own website, where the shop's system gives a link).
+3. **Read the card:** rules, legality, other printings, including which printings nearby shops have (full art, foil…) without going back and forth.
+4. **Check a deck list** against the shops.
+5. **Look at a shop:** hours, address, contact.
+6. **Browse trending.** It lives on the home page under the search bar. The search bar still has the most weight there.
+
+A one-card search goes straight to that card's view (players expect this from Scryfall).
+
+## First feature to design
+
+Find a card: search page → results → card view → shop page, all the way through, before any other flow.
+
+## Working rules for the look
+
+The look itself is open and is built up one component at a time. These rules stand meanwhile:
+
+- **Colour** is in from Nov 9, 2026: Sev's palette (§ Systems, Color), starting with the search bar. A component takes colour as it is designed. Every colour is a palette variable, never a new hex, inside the contrast limits listed there. Before Nov 9 the look was grayscale.
+- **Dark only** at launch.
+- **Sev's logo is never textured:** it stays as Sev made it.
+- **Wording** is plain, short and friendly. On screen it's always "shop", never "store" or "LGS", and data never gets exclamation marks. Card words players use (NM, foil) need no explanation. The full voice comes from the "Voice and wording" ticket.
+
+## Principles
+
+1. **Answer first** (Hick's law: the more choices, the slower the decision). We will put who has the card nearby, and the price, at the top of every card view on a 375px-wide phone, without scrolling. We will not put art, rules or related cards above the stock.
+2. **Motion that never costs speed** (Doherty threshold: people stay engaged when the site answers within about 0.4s). We will animate generously (sheets, presses, screen changes), using only transform, opacity and clip-path, and every animation can be interrupted by a tap. Results are usable within about 2s on a mid-range phone on 4G. Card images load at the size shown, with their space reserved. We will not let an effect delay results, stutter on a mid-range phone, or make the page jump. Decorative art loads last.
+3. **Familiar patterns, our own finish** (Jakob's law: people expect a site to work like the sites they already use). We will use the search bar, card grid and card page that players know from Scryfall, and the distance / open now / Directions pattern from map apps, with standard controls. We will not invent gestures or controls for core tasks; our own character lives in the finish.
+4. **Every state designed, every page the same** (Emil Kowalski: unseen details compound; Refactoring UI: don't design too much). We will:
+   - ship every part with its press, loading, empty, error and huge states, and give every tap target at least 44px;
+   - give every view that loads data a **Try again** in plain words, so a player never has to refresh;
+   - confirm every action;
+   - give every screen and sheet its own web address;
+   - always show how old stock is;
+   - show loading, empty and error the same way everywhere, through shared parts.
+
+   Every screen passes the failure checklist below. We will not ship a half-done feature just to have more features.
+5. **Honest over urgent** (Laws of UX, ethics chapter). We will show how old stock data is and give quantities as plain facts. Shops are ordered by distance or price only. We will not use paid ordering, invented scarcity, countdowns, infinite scroll, or opt-ins that are on by default.
+
+## Ethics lines we will not cross
+
+- **A shop's place in results is never for sale.** It changes only if Ronny rewrites this line.
+- **No invented urgency:** no "Only 1 left!" in red, no countdowns. Quantity is a plain fact.
+- **No infinite scroll and no pull-to-refresh lottery.** Results have an end.
+- **Trending is a plain list,** not a slot machine.
+- **Protective defaults:** restock alerts and any email are opt-in, and unsubscribing takes one tap.
+- **Location is never saved** (decision 74).
+- **Nothing is locked behind an account.** A player can make one, but it only adds keeping things (such as a list) across browsers and devices. We say so once, where it matters (next to a saved list), never in a popup or banner. The wording is decided in "Player accounts" (#212).
+- **A searching player is never asked to sign in.**
+
+## Site-wide patterns
+
+- **Phone floor:**
+  - no tap flash, and hover styles only on devices that can hover;
+  - press feedback the moment a finger lands;
+  - inputs at least 16px (never disable zoom);
+  - `dvh`/`svh`, never `100vh`;
+  - safe-area insets;
+  - no page scroll behind sheets;
+  - the right keyboard for each field;
+  - native selects and pickers.
+
+## Failure checklist
+
+Principle 4's rules. Every screen passes these before Ronny reviews it. Lines marked *(later)* apply once accounts or forms that save exist.
+
+**States and errors**
+- Loading, empty and error designed for every view that loads data, and drawn the same way on every page.
+- Errors written for players, saying what failed and what to do next, with a Try again. No error is visible only in the browser console.
+- A stuck request times out with a message and a way out; it never spins forever.
+- Losing the connection shows a message, and what's already on screen stays readable.
+- Every action confirms it worked; destructive actions confirm first or can be undone.
+- Data refreshes after a change; a stale view says how old it is.
+- *(later)* An expired sign-in keeps the player's work and says plainly what happened.
+
+**Navigation and the address bar**
+- The search, filters, sort and page number live in the web address, so refreshing or sharing keeps the view.
+- Back works everywhere and returns to the same scroll position in a list.
+- Every shared or refreshed link opens the right thing, never a 404 or the home page.
+- Paging never loses its place or repeats results.
+- The page survives the browser reloading the tab in the background and turning the phone.
+
+**Input**
+- Typing fast in search only ever shows results for the latest text.
+- Buttons can't be pressed twice while their request runs.
+- Typed text survives an error, a refresh and navigating away. *(later)* A warning appears before unsaved changes are lost.
+- Each field is checked as it is filled in, and an error points to its field.
+- Fields carry the right input type, `inputmode`, `autocomplete` and autocorrect settings.
+
+**Layout and focus**
+- No layout shift: images and data reserve their space.
+- No horizontal scrolling at 375px.
+- Sheets and popups close with Escape, a tap outside, and the back button; the page behind doesn't scroll; focus returns to what opened them.
+- The keyboard never covers the field being typed in or its button.
+- Fixed bars don't jump when the keyboard opens.
+- Fixed elements never stack up to cover the screen. There is no cookie banner and no chat bubble.
+- Tap targets are at least 44px and not crowded together; nothing works only on hover.
+- Meets WCAG 2.2 AA: 4.5:1 contrast for body text, 3:1 for large text, controls and focus rings; every control reachable and visible by keyboard. Decorative art never lowers text contrast.
+- Swipe-back and carousels don't fight page scrolling.
+
+**Time**
+- Times are shown in the player's own time zone. "Last updated" is relative ("2h ago"), with the exact time on request.
+
+## Known hard content
+
+The worst-case data every screen is tried with:
+
+- **Longest card name:** 141 characters ("Our Market Research Shows That Players Like Really Long Card Names So We Made this Card to Have the Absolute Longest Card Name Ever Elemental").
+- **Double-faced cards** have names like "Garruk, Veiled Butcher // Garruk, Curse Breaker".
+- **Basic lands:** Forest has 877 printings, Mountain 854. The scenario: a player blinging out a deck hunts for one specific Forest. The card view must let them find a specific printing without scrolling through hundreds. "Only printings a nearby shop has" and filtering by look (full art, artist, set, frame, finish) are the starting ideas.
+- **Longest shop names:** 29 characters ("Brick & Board Games and Cards"). There are 16 shops today.
+- **Stock spread:** a card at every shop, or at none. One copy, or dozens.
+- **Prices** from a few cents to thousands of dollars.
+- **Stale stock:** "last updated" days or weeks old.
+- **No shop link:** a shop whose system gives no link to the card.
+
+## Components
+
+The site is built from **components** (one part of a screen with one job, approved on its own) and **pieces** (small parts many components share: price, freshness such as "2h ago", distance, quantity, buttons). A piece is settled inside the first component that needs it, then reused as it is. How each one is designed: `docs/agents/design.md` ("Component-first design", #233).
+
+Find a card's components, in the order they're designed (Ronny may move one ahead):
+
+1. **Search:** search bar (search icon, advanced-search button) → autocomplete, with the shared **status panel** (loading, empty, error, Try again) → search area → trending shelf → top bar (wordmark, and an *Account / lists* slot until "Player accounts" (#212) is decided)
+2. **Results:** result card → grid size control → floating filter/sort (sort and filters live only here) → results header (the count) → page controls → "did you mean"
+3. **Card view:** card summary → stock list header → stock line → market price → printing finder → card details
+4. **Shop page:** shop header → hours → contact links → map
+
+A component named later (such as the shop picker) is added to its screen's list the day Ronny names it.
+
+**Icons** are made by Ronny and Claude together (from Nov 9, 2026; before that they were Ronny's alone, from Quiver); a labelled placeholder stands in until each is made. **Card symbols** are Scryfall's, shown unchanged and in their own colours, like card images.
+
+Each approved component gets an entry below: its job, parts, states, sizes and type, the icons it uses, and where it lives in Paper.
+
+## Systems
+
+Filled in as components are designed ("Type, spacing and gray systems", #229).
+
+### Type
+
+- **Font:** Bricolage Grotesque at 95% width (Ronny, Nov 9, 2026), in two weights, regular (400) and semibold (600). One typeface for the whole site until Sev's brand package says otherwise.
+- **Sizes used so far** (the search bar): 16px for what a player types, 14px for the summary line and the filter ledger, 12px for the AND / OR / NOT keywords and the filter count. The scale is written once three components are approved.
+
+### Spacing and sizing
+### Color
+
+Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243), and colour goes into the components from that day (Ronny), starting with the search bar. The palette is `src/app/palette.css`, in OKLCH. Components never use it directly: they use the **roles** in `src/app/tokens.css`.
+
+**The look (Ronny, Nov 9):** a native dark mode that doesn't throw colour in your face. Green is the site's signature, used the way Apple's dark mode uses a tint colour: confident in the right places, never the background.
+
+1. **Grays with a whisper of green.** Ground, surfaces and edges lean green just enough to feel related to the brand. The screen must not read as green before an accent appears.
+2. **Green marks a state, in few places.** It shows where you are typing, what is selected and what is counted: on the search bar, the caret and the filter count. A focus outline is never green: the outline while typing, and around any focused control, is a neutral gray (Ronny, Nov 9; green there was tried first). Ordinary actions ("+4 more", "Clear filters") are white. Green on everything tappable was tried the same night and looked tacky; the dark-mode apps on Mobbin (Letterboxd, alias, WHOOP, Suno, Spotify) all keep the search bar gray and put their colour in one or two small spots.
+3. **One bold green moment per screen.** The single most important thing may carry `primary` (Dark Green) as a real fill. That is never the search bar, which stays a gray surface (Ronny, Nov 9); which thing it is on the search screen is still open.
+4. **Warm colours are support.** Reading text is Wheat 50. Wheat and Cinnamon are highlights in a few small places, never large areas. Dark Coffee has no role yet: a Coffee disc behind the found card was tried and dropped (Ronny).
+
+| Sev's colour | Hex | OKLCH | In the ramps | Standing |
+| --- | --- | --- | --- | --- |
+| Dark Green | `#164233` | `oklch(0.344 0.056 167.532)` | Green 800 | primary |
+| Wheat | `#EFD6AC` | `oklch(0.886 0.062 80.582)` | Wheat 100 | primary |
+| Cinnamon Wood | `#B96538` | `oklch(0.595 0.123 47.221)` | Cinnamon 500 | primary |
+| Brick Red | `#BE2323` | `oklch(0.52 0.19 26.999)` | Brick 600 | secondary |
+| Prussian Blue | `#010622` | `oklch(0.14 0.062 264.385)` | no ramp | secondary |
+| Dark Coffee | `#331E09` | `oklch(0.258 0.046 63.048)` | no ramp | secondary |
+
+Dark Green was first sent as `#164244` and called Dark Teal. Sev has no teal anywhere: `#164233` is the colour (Ronny, Nov 9). Brightened, its hue (167.5) turns minty and reads as teal, so the Green ramp's light steps (50 to 600) aren't used for marks or text. The bright green is **Leaf**, `oklch(0.71 0.085 150)`, nearer true green and kept quiet (Ronny quietened it from chroma 0.14); it isn't one of Sev's six; Ronny confirmed it on Nov 9.
+
+- **Ramps:** Wheat, Brick, Cinnamon and Green, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). Sev's colour is a step of its own ramp, unchanged; the other steps are worked out from it and stay inside sRGB.
+- **Neutral:** the grays, with a whisper of Dark Green's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 167.532)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
+- **No ramp for Prussian Blue or Dark Coffee:** stretched, they turn electric blue and orange, which Sev didn't pick.
+- **Not in the palette:** a green for "in stock" that isn't the brand's, and a yellow. The Wheat ramp's middle steps are a gold that could carry warnings.
+- A new colour is written as `oklch()`, never hex, and comes from a ramp.
+
+**Roles** (`--color-…` in `tokens.css`). The contrast is against the surface each one sits on; the limits are 4.5:1 for text and 3:1 for large text, icons and focus rings.
+
+| Role | Palette colour | What it's for | Contrast |
+| --- | --- | --- | --- |
+| `bg` | Neutral 1000 | the page | |
+| `surface` | Neutral 950 | bars, buttons, cards | |
+| `surface-raised` | Neutral 900 | panels and sheets; a pressed surface | |
+| `border` | Neutral 800 | the edge of a raised surface | |
+| `border-strong` | Neutral 600 | an edge that must be seen | 3.50:1 on the page |
+| `text` | Wheat 50 | all reading text | 17.64:1 on the page, 15.84:1 on a surface, 12.69:1 raised |
+| `text-muted` | Neutral 300 | placeholders, labels, resting icons | 8.51:1, 7.64:1, 6.12:1; 4.98:1 on a primary fill |
+| `primary` | Dark Green | the one bold fill on a screen | |
+| `primary-pressed` | Green 700 | a pressed primary fill | |
+| `on-primary` | Wheat 50 | text on a primary fill | 10.32:1 (6.66:1 pressed) |
+| `primary-bright` | Leaf | the green of a small mark: a caret, a count | 7.75:1 on the page, 6.96:1 on a surface, 5.57:1 raised |
+| `focus` | Neutral 300 | the outline of what has focus | 8.51:1 on the page, 7.64:1 on a surface, 6.12:1 raised |
+| `on-primary-bright` | Neutral 1000 | a number on a green dot | 7.75:1 |
+| `accent` | Wheat | a highlight | 13.60:1 on the page |
+| `accent-warm` | Cinnamon 300 | Cinnamon as text or a small mark | 8.21:1 on the page, 5.89:1 raised |
+| `accent-fill` | Cinnamon Wood | Cinnamon as a small fill | |
+| `on-accent-fill` | Prussian Blue | text on Cinnamon Wood (Wheat is 2.99:1 there) | 4.74:1 |
+| `danger` | Brick 400 | red as text (Brick Red itself is 3.29:1 on dark) | 5.89:1 on the page, 5.29:1 on a surface |
+| `shadow` | Neutral 1000, see-through | under a raised surface | |
+
+A component lists which role each of its parts uses at the top of its stylesheet (`src/components/search-bar/search-bar.module.css`), and `/preview` shows the same list with swatches.
+
+### Depth
+### Shape
+
+## Decisions log
+
+- Nov 6, 2026: the brief above (#227). Polish means finish, not extras.
+- Nov 7, 2026: WCAG 2.2 AA is the accessibility bar for every screen (Ronny, #228).
+- Nov 8, 2026: every decision about the look is rolled back (Ronny): the personality (print textures, ASCII and dither, the ASCII mascot, hard corners, motion style), his notes on the references, the card view's form and the floating buttons. Kept: grayscale with colour from Sev, dark only, the logo never textured, wording, and everything about users, tasks, principles, ethics, the phone floor and the failure checklist. The look is designed again one component at a time instead of a whole screen at once. The rolled-back text is in git history (`DESIGN.md` before this entry) and on "Style exploration: the site's look" (#228).
+- Nov 8, 2026: the look is designed one component at a time, in the order under Components, starting with the search bar (Ronny, #233). Fonts are picked on the search bar; the type and spacing scales are written once three components are approved. Ronny brings back a floating filter/sort button as a component of its own, starting fresh.
+- Nov 9, 2026: the search bar's version is kept, not yet approved (Ronny, "Search bar", #235), after six rounds in the browser. The bar holds only what the player typed, with the round advanced-search button outside it (his mark on the Etsy reference). Filters set in advanced search never go into the bar: one line under it shows the first as "Type: Creature AND Legendary" and "+4 more", and a tap opens a panel over the page, so nothing below moves. The panel is a two-column ledger: field names on the left, values on the right, Scryfall's syntax in plain words, AND / OR / NOT as small capitals, and Clear all. The rounds are listed in `src/app/prototypes/search-bar/Harness.tsx`.
+- Nov 9, 2026: three rules for the search bar's ledger (Ronny). It explains only the filters picked in advanced search; whether syntax typed into the bar is explained too is decided when advanced search is designed. A ledger too long for its panel scrolls inside it; it does not grow into a full-height sheet. A filter that joins two different fields with OR gets a row named "Any of" ("Any of: Power: 4 or more OR Toughness: 5 or more").
+- Nov 9, 2026: the site's font is Bricolage Grotesque at 95% width (Ronny), picked on the search bar from twelve fonts, then from six widths. At 100% it was the widest of the twelve; at 95% "Garruk, Veiled Butcher // Garruk, Curse Breaker" fits one line at 375px.
+- Nov 9, 2026: colour is in (Ronny). Sev's palette goes into the site starting with the search bar, through named roles (`src/app/tokens.css`), never a new hex. The direction changed twice the same evening and settled here: a native dark mode on a near-black ground, Dark Green (`#164233`, corrected from `#164244`) as the primary colour, the rest as accents, grays and blacks welcome (§ Color). The grayscale rule ends here.
+- Nov 9, 2026: icons are made by Ronny and Claude together (Ronny), no longer by Ronny alone in Quiver. The first is his deck-search icon, which sits in the bar next to "Search cards": a magnifier at rest, as players expect, that turns into three stacked cards when the player taps the bar. The cards shuffle twice and settle, shuffle while a search loads, and "find" a card when it completes: the top card lifts and stays lifted.
+- Nov 9, 2026: green as a tint, first try (Ronny's five points): quieter grays, green on everything tappable, the search bar as the one bold green, a Coffee ground behind the found card. Ronny disliked the bright green and the green bar; the next entry replaces it.
+- Nov 9, 2026, later: the search bar's colour is cut back after Ronny saw it ("tacky") and the Mobbin references. Green is in three small places only (the outline while typing, the caret, the filter count as a solid dot); "+4 more", "Clear filters" and the icons are white and gray; the Coffee disc is gone. The ramp is renamed Green and Sev's colour Dark Green (Sev has no teal). Leaf is the provisional bright green.
+- Nov 9, 2026, night: "Clear filters" can be undone (the failure checklist's "destructive actions confirm first or can be undone"). Where the summary line was, "Filters cleared" and an Undo button stay for eight seconds; Undo puts the same filters back, with the ledger shut. What leaves the search bar now fades out in 120ms, quicker than it came in: the ledger, the summary line, the filter count and the notice. Built, not yet seen by Ronny; the eight seconds and the notice's place are his to change.
+- Nov 9, 2026, night: Ronny on the quieter Leaf, "it works": it is the bright green, no longer provisional. His motion notes on the search bar, from the inspector, are answered. The line and the "Filters cleared" notice trade places as one 200ms crossfade with a 2px blur, nothing sliding. The magnifier turns into the deck first and the shuffle starts after it (300ms), not both at once. A shuffle always finishes its run before the icon changes. The found card lifts 2px, not 5px, and eases up: before, it jumped in a single frame. With reduced motion, what comes and goes still fades and nothing moves.
+- Nov 9, 2026, late: the search icon is 24px, up from 20px (Ronny: on a real phone the cards blurred together and the shuffle and the lift were barely seen). It is drawn afresh for each size on that size's own pixel grid, with the cards' spacing, the shuffle's travel and the lift scaled with it; the bar stays 48px and typed text still starts 44px in. `/preview` shows 20, 24 and 28px side by side for his pick on the phone. Open: what happens the moment a player starts to type. Three versions are behind a picker on `/prototypes/search-bar` (Deal, Handoff, Pulse; `src/app/prototypes/search-bar/typing/`), each playing once on the first letter.
+- Nov 9, 2026, late: the search icon is 24px (Ronny, picked on his phone from 20, 24 and 28). Sev has no name for `#164233`; it stays "Dark Green". "Starts to type": of Deal, Handoff and Pulse, Ronny picked Handoff, his original thought: the words "Search cards" themselves answer the first letter. Round 2 on `/prototypes/search-bar` riffs on it (Lift, Push, Wipe, Scatter). The three placeholder icons (clear, advanced search, open arrow) are made one by one once the typing version is kept.
+- Nov 9, 2026, late: "starts to type", round 3. Of Lift, Push, Wipe and Scatter, Ronny picked Lift, and brought a component as the base for its motion (Aceternity UI's "Placeholders and Vanish Input": the placeholder leaves 15px upward, the next arrives from 5px below, several placeholders rotate, and typed text crumbles into particles). `/prototypes/search-bar` now has Original, Tuned, Rotate, Crumble and Vanish, each taking one of those. Open, and his: whether the placeholder rotates through examples at all, and their wording ("Try Sol Ring").
+- Nov 9, 2026, late: "starts to type", round 4. Of round 3 Ronny picked Original (the base's lift: 300ms at a constant speed), with one fault: the words left 15px upward but came back from only 5px, which looked janky. `/prototypes/search-bar` now has the two distances matched: Back 15, Back 5 (they return down the way they left), Through 15, Through 5 (they return from below). The rotating placeholder, the particles and the faster timing are dropped. Also from his slowed-down recording: the deck's lower cards now settle 2px into place as they appear; they used to drop 4 and 8px from under the lens.
+- Nov 9, 2026, late: "starts to type" is kept (Ronny): **Through 15**. "Search cards" in the empty bar is the bar's own words, not the field's placeholder. The first letter sends them 15px up and out; clearing the bar brings them back up from 15px below; 300ms at a constant speed both ways, his pick over a quicker eased version. On first paint they don't move. It is plain CSS in `src/components/search-bar/`; the picker and its versions are deleted. From the polish pass: a press on the icon or the bar's edge now focuses the field, and the clear button's press is the same small shrink as the round button's. Left as it is, and Ronny's to change: the focus outline is green (Emil's rule is a neutral one), because green marks where you are typing (§ Color).
+- Nov 9, 2026, late: two changes after the review and polish passes (Ronny). "Search cards" follows Emil's rule: it starts fast and settles, back in 250ms and out in 180ms, over the same 15px; the constant 300ms is gone. And the focus outline is neutral: the outline while typing and around any focused control is Neutral 300, not Leaf. Green is now in two small places on the search bar, the caret and the filter count.
