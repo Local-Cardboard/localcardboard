@@ -21,15 +21,15 @@ Before design or data-model work, read the ADRs your task cites (decision 49 is 
 
 Settings come from environment variables; `.env.example` lists them.
 
-Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI runs on every push to a PR and to `main`, on Blacksmith's runners (decision 21); push work in progress without a PR so it costs no CI minutes. `main` has no branch protection (decision 8): never push to it or merge; Ronny merges once CI passes.
+Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI runs on every push to a PR and to `main`, on Blacksmith's runners (decision 21); push work in progress without a PR so it costs no CI minutes.
 
 ## Workflow
 
 - Ronny decides features (what's added, and what players and shops see and do), costs, and how we follow outside rules (Scryfall's, MTGJSON's, Wizards', privacy). Decide everything else yourself: fix a bug and note it in the PR, and show technical choices as a short "Decided" list in the plan or PR, including any a skill says to check with the user. Ask a feature question the spec didn't settle when it comes up, and carry on with other tickets meanwhile.
-- One milestone per branch, through a PR that Ronny merges. Work of several tickets, upkeep included, gets a milestone of its own (decision 75).
+- Each ticket goes into `main` through its own PR, from its own short-lived branch, and you merge it once CI and Greptile's review have passed (decision 81). A milestone is the GitHub milestone that groups its tickets, not a branch. Work of several tickets, upkeep included, gets a milestone of its own (decision 75).
 - Size each ticket to one behaviour, about 300 changed lines with tests. Base the estimate on past tickets' whole size, checks and tests included: `docs/agents/issue-tracker.md`, "Ticket size".
-- Work on the branch the shared folder is on; switch it only when Ronny names the branch. Put side branches in a git worktree.
-- A milestone's branch is its integration branch, built by `/implement-spec` or `/implement`. Its one PR opens, labelled `build`, at the milestone's first push, and Greptile reviews every push; handle its comments, on side PRs too, per `docs/agents/greptile.md`.
+- The shared folder stays on `main`; switch it only when Ronny names a branch. Build every ticket in its own git worktree.
+- `/implement-spec` and `/implement`: `main` is the integration branch. Merging a ticket means its own PR, opened and merged per `docs/agents/greptile.md`, "A ticket's PR"; skip the skill's draft PR. A ticket that depends on another starts from `main` once that one has merged.
 - `/implement-spec`: point each builder at `docs/agents/builder-brief.md`, and add only what's particular to its ticket.
 - `/implement`: every round of changes, Ronny's follow-ups included, ends with `/mattpocock-skills:code-review` from the last reviewed commit; name that commit in the round's report.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.

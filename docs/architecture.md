@@ -159,8 +159,8 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 
 **Delivery**
 
-- Private GitHub repository. Claude works one milestone at a time on its own branch; Ronny reviews and approves before merge.
-- Greptile, an outside code reviewer, reviews every push to the milestone's draft build PR and to side PRs ([decision 78](adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md)).
+- Private GitHub repository in the `Local-Cardboard` organization. Claude builds each ticket on its own short-lived branch and opens a PR into `main` ([decision 81](adr/0081-each-ticket-merges-to-main-through-its-own-pr.md)); Ronny reads merged PRs when he can.
+- Greptile, an outside code reviewer, reviews every push to each ticket's PR ([decision 78](adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md)), and Claude merges it once CI and the review pass.
 - GitHub Actions runs tests, builds the site, and deploys to Vultr, keeping memory-heavy Next.js builds off the 4 GB server.
 
 ## 7. Alternatives considered
