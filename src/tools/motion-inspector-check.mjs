@@ -5950,6 +5950,31 @@ section("focus", async () => {
     `${field} → ${fieldAfter}`,
   );
   while ((await detail()) !== radioBefore) await page.keyboard.press("Shift+KeyD");
+  // A slider or a radio group moves by the arrows: they stay its own while frozen.
+  const slider = await engine(() => {
+    const input = Object.assign(document.createElement("input"), {
+      type: "range",
+      id: "focus-check-range",
+      value: "50",
+    });
+    document.body.append(input);
+    input.focus();
+    window.__motionInspector.freeze();
+    return input.value;
+  });
+  await page.keyboard.press("ArrowRight");
+  const slid = await engine(() => {
+    const input = document.getElementById("focus-check-range");
+    const value = input.value;
+    input.remove();
+    window.__motionInspector.unfreeze();
+    return value;
+  });
+  check(
+    "with a slider focused on a frozen page, → moves the slider",
+    Number(slid) > Number(slider),
+    `${slider} → ${slid}`,
+  );
 });
 
 try {

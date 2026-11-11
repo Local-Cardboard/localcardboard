@@ -45,7 +45,7 @@ export function animationTarget(anim: Animation): Element | null {
 }
 
 /** Input types that take no typing: a focused one leaves the shortcuts on. */
-export const NON_TEXT_INPUTS = new Set([
+const NON_TEXT_INPUTS = new Set([
   "button",
   "checkbox",
   "radio",

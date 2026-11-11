@@ -54,11 +54,18 @@ export function isBarShortcut(e: KeyboardEvent): boolean {
   return e.shiftKey && !e.altKey && e.code in SHIFT_KEYS;
 }
 
+/** A control the arrow keys move: a slider, or a radio within its group. */
+function movesByArrows(target: EventTarget | null): boolean {
+  return target instanceof HTMLInputElement && (target.type === "range" || target.type === "radio");
+}
+
 export function installShortcuts(engine: Engine, actions: ShortcutActions): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing) return;
     if (isTypingTarget(e.composedPath()[0] ?? null)) return;
     if (e.metaKey || e.ctrlKey) return;
+    // A focused slider or radio moves by the arrows: they stay its own.
+    if (e.code.startsWith("Arrow") && movesByArrows(e.composedPath()[0] ?? null)) return;
 
     if (!e.shiftKey && !e.altKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
       if (!engine.getState().inspect && !actions.isAnnotating()) return;

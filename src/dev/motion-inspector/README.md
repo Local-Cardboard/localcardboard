@@ -104,7 +104,8 @@ Replay's ghost animations and the inspector's own UI animations are left alone.
 Removing the freeze sheet restarts every CSS animation from 0, so leaving a take (discard, or ⇧R for a new one) used to replay the intro of anything that had finished before the take began (the test page's sections dropped to opacity 0 and rose again for about 450ms, and the next take listed them).
 `Replay.enter` now notes the page's finished CSS animations before the sheet goes on, and `exit` finishes each again.
 A finished animation without a forward fill is no longer in `getAnimations()`, so those are found as a rendered element (or its `::before`/`::after`) whose computed `animation-name` has no unfinished animation.
-Elements inside the page's own shadow roots are not scanned (replay doesn't cover them either). An element with no box when the take began (`display: none`) is not noted: it starts its animation when it appears, as it would have live.
+Elements inside the page's own shadow roots are not scanned (replay doesn't cover them either).
+An element with no box when the take began (`display: none`) is not noted: it starts its animation when it appears, as it would have live.
 
 A radio checked in a take records the group's other radio going from checked to unchecked as well (`recorder.ts` `radioGroup`), so scrubbing back checks the one the browser had unchecked.
 
@@ -121,7 +122,8 @@ The factor is measured when a take starts and when the density changes.
 Chromium reports a CSS transition on `font-size`, `font-weight` or `font-variation-settings` as the same value at both ends (`0px → 0px`, `400 → 400`, `normal → normal`), at any density and with no inspector on the page (measured in Chromium 156).
 Left alone, a take's ghost made the text 0px tall, or never changed its weight, and the copy printed the same value twice.
 `trueFontKeyframes` (`fonts.ts`) reads the real ends: it seeks the transition to its start (0, or its delay when that is negative: such a transition is already partway at 0) and to its end, reads the element's computed style, and puts `currentTime` back in the same task, so no frame is drawn and the page gets no `transitionend` or `transitioncancel` from it.
-The values are rounded to two decimals (`16.0001px` → `16px`; an axis tag's digits stay) and read once per transition. A blank answer leaves the reported keyframes as they were.
+The values are rounded to two decimals (`16.0001px` → `16px`; an axis tag's digits stay) and read once per transition.
+A blank answer leaves the reported keyframes as they were.
 Measured with a delayed transition noted before, during and after its delay: one `transitionrun`, `transitionstart` and `transitionend` each.
 The recorder uses it when it notes an animation and `describe.ts` when it describes a live one; CSS animations, script animations and ghosts come back as they are.
 Line-height, padding in `em`, letter-spacing, word-spacing and margin in `rem` already read right and are left alone.
@@ -382,7 +384,7 @@ A note made on the timeline on an element the live page has since replaced (the 
   Content sits at the pinned edge.
   Mode content fades in with a 2px blur on desktop, opacity only on touch.
 
-**Shortcuts** (all ignored while typing in a field; a focused radio, checkbox or button is not one)
+**Shortcuts** (all ignored while typing in a field; a focused radio, checkbox or button is not one, but the arrow keys stay a focused slider's or radio's own)
 
 | Keys | What it does |
 |---|---|
@@ -462,6 +464,7 @@ The page underneath is the DOM replay at the same moment, so annotating and insp
 ## Known limits
 
 - `Date.now` lags real time after slow-motion until reload, and `new Date()` isn't virtualized.
+  It also runs ahead by 1ms for every call made while frozen, until reload (a freeze must hand out unique values and never repeat one).
 - The element sections of a live or scrubbed frame label JS motion `(JS)` with its value at that frame.
   In a take the Sequence has the rest: its first and last value, start, end and duration, measured from the recorded frames (see Script-driven motion).
   Only motion written to the `style` attribute is seen: a script that moves something through a class, a CSS variable or a canvas is not, and neither is a stylesheet value it returns to by removing its own (the last value it wrote stands).
@@ -472,7 +475,8 @@ The page underneath is the DOM replay at the same moment, so annotating and insp
 - In a page-load take, an animation on the page from the start whose clock begins within a frame after first paint counts as started at 0ms: it was already in the first paint (its first keyframe or backwards fill), and the clock only starts on the next tick.
   The take holds it at its first keyframe until its clock began (`startAtFirstPaint`).
   Before Nov 10, 2026 such an intro showed its end state at 0ms whenever the engine booted early, about half the time with both densities running at once.
-- A scope is for one take: it clears when the take ends (the bar's and a script's alike), so the next take is the whole page unless it is scoped again. Scoping an element that later unmounts empties the scope.
+- A scope is for one take: it clears when the take ends (the bar's and a script's alike), so the next take is the whole page unless it is scoped again.
+  Scoping an element that later unmounts empties the scope.
 - **The stylesheet rule:** a cross-origin stylesheet can't be read, so a motion it sets names no rule.
   A container query's condition and an `@scope` rule's bounds aren't tested, so their rules always count.
   A nested rule prints with its parent's selector as `:is(parent) child`, which the file doesn't hold as written.
