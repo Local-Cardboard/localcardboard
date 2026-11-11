@@ -5262,7 +5262,9 @@ section("held-arrow", async () => {
   const held = await time();
   check(
     "a held → on the timeline steps once per repeat (six repeats after the press = seven steps)",
-    sevenPresses > 0 && Math.abs(held - sevenPresses) < 0.5,
+    sevenPresses > 0 &&
+      sevenPresses < (await state()).replay.outPoint - 1 && // not just the end of the take
+      Math.abs(held - sevenPresses) < 0.5,
     `held ${held.toFixed(1)}ms, seven presses ${sevenPresses.toFixed(1)}ms`,
   );
   await seekTo(sevenPresses);
