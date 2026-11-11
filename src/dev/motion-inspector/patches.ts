@@ -209,8 +209,8 @@ export function patchPlaybackRate(config: Omit<RateConfig, "unsettled">): Playba
     };
     o = orig;
     // The page's rate for an animation we scale, or null for anything else.
+    // Only animations the engine scaled have a base, so this needs no page-animation test.
     const pageValue = (anim: Animation, c: RateConfig, raw: number): number | null => {
-      if (!c.isPageAnimation(anim)) return null;
       const base = c.base.get(anim);
       const applied = c.applied.get(anim);
       if (base === undefined || applied === undefined) return null;
@@ -220,7 +220,7 @@ export function patchPlaybackRate(config: Omit<RateConfig, "unsettled">): Playba
     const finite = (anim: Animation, c: RateConfig | null, value: unknown): number | null => {
       if (!c || !c.isPageAnimation(anim)) return null;
       const n = Number(value);
-      return Number.isFinite(n) ? n : null;
+      return Number.isFinite(n) && Number.isFinite(n * c.speed()) ? n : null;
     };
     Object.defineProperty(Animation.prototype, "playbackRate", {
       ...desc,
@@ -272,6 +272,11 @@ export function patchPlaybackRate(config: Omit<RateConfig, "unsettled">): Playba
     },
     settled: (anim) => {
       if (!full.unsettled.has(anim)) return true;
+      // Nothing pending: the browser applied the rate, or dropped it (cancel()).
+      if (!anim.pending) {
+        full.unsettled.delete(anim);
+        return true;
+      }
       const base = full.base.get(anim);
       const applied = full.applied.get(anim);
       if (

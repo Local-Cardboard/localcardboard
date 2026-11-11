@@ -4728,6 +4728,7 @@ section("page-control", async () => {
     };
     const out = {};
     const long = make(1e6);
+    await long.ready; // a new animation's clock starts at its first frame
     out.leftAlone = await measure(long, 300);
     long.playbackRate = 2;
     out.setReads = long.playbackRate;
@@ -4815,34 +4816,71 @@ section("page-control", async () => {
   );
   await setSpeed(1);
 
+  // An updatePlaybackRate the browser drops (cancel) leaves no stale base behind.
+  await setSpeed(0.5);
+  const dropped = await engine(async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const a = el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1e6 });
+    a.playbackRate = 2;
+    a.updatePlaybackRate(3);
+    a.cancel();
+    a.play();
+    await new Promise((resolve) => setTimeout(resolve, 100)); // a few sweeps
+    const p0 = performance.now();
+    const t0 = a.currentTime;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const out = { reads: a.playbackRate, speed: (a.currentTime - t0) / (performance.now() - p0) };
+    a.cancel();
+    el.remove();
+    return out;
+  });
+  check(
+    "0.5×: after an updatePlaybackRate that cancel() drops, the rate the page reads is the speed it gets",
+    Math.abs(dropped.speed / dropped.reads - 1) <= 0.05,
+    JSON.stringify(dropped),
+  );
+  await setSpeed(1);
+
   // Unfreezing leaves an animation the page paused while frozen paused.
-  const p = await engine(async () => {
+  await engine(() => {
     const mi = window.__motionInspector;
     const el = document.createElement("div");
     document.body.append(el);
     const make = () => el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1e6 });
-    const before = make();
-    before.pause(); // paused before the freeze
-    const pausedWhileFrozen = make();
-    const left = make();
-    const playedWhileFrozen = make();
-    playedWhileFrozen.pause();
-    await playedWhileFrozen.ready;
-    mi.freeze();
-    pausedWhileFrozen.pause(); // the page stops it during the freeze
-    playedWhileFrozen.play(); // and starts this one
-    mi.unfreeze();
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const state = (a) => [a.playState, a.currentTime];
-    const out = {
-      before: state(before),
-      pausedWhileFrozen: state(pausedWhileFrozen),
-      left: state(left),
-      playedWhileFrozen: state(playedWhileFrozen),
+    const anims = {
+      before: make(), // the page pauses it before the freeze
+      pausedWhileFrozen: make(), // the page pauses it during the freeze
+      left: make(), // the page leaves it alone
+      playedWhileFrozen: make(), // the page paused it before the freeze, plays it during
     };
-    for (const a of [before, pausedWhileFrozen, left, playedWhileFrozen]) a.cancel();
-    el.remove();
-    return out;
+    anims.before.pause();
+    anims.playedWhileFrozen.pause();
+    window.__t271 = { el, anims };
+    mi.freeze();
+    anims.pausedWhileFrozen.pause();
+    anims.playedWhileFrozen.play();
+  });
+  await wait(150); // sweeps run: the freeze holds the one the page played
+  const state = () =>
+    engine(() =>
+      Object.fromEntries(
+        Object.entries(window.__t271.anims).map(([k, a]) => [k, [a.playState, a.currentTime]]),
+      ),
+    );
+  const frozenState = await state();
+  check(
+    "frozen: the animation the page plays is held with the others",
+    Object.values(frozenState).every(([playState]) => playState === "paused"),
+    JSON.stringify(frozenState),
+  );
+  await engine(() => window.__motionInspector.unfreeze());
+  await wait(300);
+  const p = await state();
+  await engine(() => {
+    for (const a of Object.values(window.__t271.anims)) a.cancel();
+    window.__t271.el.remove();
+    delete window.__t271;
   });
   check(
     "an animation paused before the freeze stays paused after it",
