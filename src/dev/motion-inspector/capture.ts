@@ -277,15 +277,7 @@ export function captureRecordedFrame(
   items: FrameItem[],
   js: JsMotion[],
   recording: NonNullable<FrameSnapshot["recording"]>,
-  log: TriggerLogData | null,
 ): { snapshot: FrameSnapshot; target: ElementSnap | null } {
-  return assembleFrame(
-    ctx,
-    target,
-    items,
-    js,
-    () => recording.time,
-    recording,
-    log ? { log, base: () => 0 } : null,
-  );
+  // A take's copy carries its Sequence instead of the moment's triggers.
+  return assembleFrame(ctx, target, items, js, () => recording.time, recording, null);
 }

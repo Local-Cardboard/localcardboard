@@ -9,11 +9,14 @@ import {
   valueText,
 } from "@/dev/motion-inspector/format";
 import { pickPending } from "@/dev/motion-inspector/store";
+import type { LabelParts } from "@/dev/motion-inspector/names";
 import type {
   AnimInfo,
   AnnotationCapture,
   ElementSnap,
   FrameSnapshot,
+  SequenceGroup,
+  SequenceMotion,
 } from "@/dev/motion-inspector/types";
 
 function anim(over: Partial<AnimInfo>): AnimInfo {
@@ -345,8 +348,182 @@ describe("ambient filter", () => {
   });
 });
 
-describe("triggers", () => {
-  it("renders Lapse's evidence-graded section after the interaction state", () => {
+// A take's Sequence, as sequence.ts builds it.
+const P = (key: string, tag: string, classes: string[], text = "", nth = 1): LabelParts => ({
+  key,
+  tag,
+  id: "",
+  classes,
+  text,
+  nth,
+});
+const motion = (
+  over: Partial<SequenceMotion> & Pick<SequenceMotion, "element">,
+): SequenceMotion => ({
+  kind: "css-transition",
+  properties: [{ property: "opacity", from: "0", to: "1", path: null }],
+  start: 211,
+  end: 411,
+  duration: 200,
+  easing: "ease-out",
+  delay: 0,
+  running: false,
+  ...over,
+});
+const undoButton = P("undo", "button", ["undo"], "Undo");
+const undoClick: SequenceGroup = {
+  at: 211,
+  input: { kind: "click", element: undoButton, grade: "handler" },
+  motions: [
+    motion({
+      element: P("notice", "div", ["search-bar-module__BvPSCq__notice"]),
+      properties: [{ property: "opacity", from: "1", to: "0", path: null }],
+      end: 331,
+      duration: 120,
+      rule: { selector: ".notice", file: "search-bar.module.css" },
+    }),
+    motion({
+      element: P("row1", "li", ["row"], "Row 1", 1),
+      end: 561,
+      stagger: { count: 6, spacing: 30 },
+    }),
+    motion({
+      element: P("line", "button", ["line"], "", 2),
+      mounted: true,
+      properties: [
+        { property: "opacity", from: "0", to: "1", path: null },
+        { property: "transform", from: "translateY(-4.0001px)", to: "none", path: null },
+      ],
+      start: 261,
+      end: 461,
+      easing: "cubic-bezier(0.2, 0, 0, 1)",
+      delay: 50,
+      running: true,
+    }),
+  ],
+};
+const timerToast: SequenceGroup = {
+  at: 3000,
+  input: null,
+  motions: [
+    motion({
+      element: P("badge", "span", ["badge"], "5"),
+      kind: "css-animation",
+      animation: "search-bar-module__BvPSCq__pop",
+      properties: [{ property: "transform", from: "scale(0.6)", to: "none", path: null }],
+      start: 3000,
+      end: 3120,
+      duration: 180,
+      interrupted: true,
+    }),
+  ],
+};
+const takeFrame = (over: Partial<FrameSnapshot> = {}) =>
+  frame({ recording: { time: 328, duration: 4000 }, ...over });
+
+describe("the Sequence", () => {
+  it("prints what moved, in order, under the input that set it off, in place of the Triggers section", () => {
+    const text = formatExport({
+      frame: takeFrame(),
+      sequence: { groups: [undoClick, timerToast], trimmed: null },
+      detail: "moderate",
+      annotations: [],
+    });
+
+    expect(text).toContain(
+      `- Focused: button.trigger "Account"
+
+## Sequence (evidence-graded, not causation claims)
+
+- 211ms click button.undo "Undo" (handler)
+  - 211–331ms div.notice: opacity 1 → 0 (120ms ease-out) — set by .notice in search-bar.module.css
+  - 211–561ms 6 × li.row, 30ms apart: opacity 0 → 1 (200ms ease-out)
+  - 261–461ms button.line, mounted: opacity 0 → 1; transform translateY(-4px) → none (200ms cubic-bezier(0.2, 0, 0, 1), delay 50ms, still running)
+- 3000ms no input in the 1.5s before (timer, network or another animation)
+  - 3000–3120ms span.badge "5": transform scale(0.6) → none (pop 180ms ease-out, interrupted)
+
+## div.menu "Account menu"`,
+    );
+    expect(text).not.toContain("## Triggers");
+  });
+
+  it("names an element the Sequence shares with the frame by one label, apart from its siblings", () => {
+    const sibling = P("menu-2", "div", ["menu"], "Account menu", 3);
+    const text = formatExport({
+      frame: takeFrame(),
+      sequence: {
+        groups: [
+          {
+            ...undoClick,
+            motions: [motion({ element: menu.parts! }), motion({ element: sibling })],
+          },
+        ],
+        trimmed: null,
+      },
+      detail: "moderate",
+      annotations: [],
+    });
+
+    expect(text).toContain('  - 211–411ms div.menu:nth-child(2) "Account menu": opacity 0 → 1');
+    expect(text).toContain('  - 211–411ms div.menu:nth-child(3) "Account menu": opacity 0 → 1');
+    expect(text).toContain('## div.menu:nth-child(2) "Account menu" — [data-account-menu]');
+  });
+
+  it("words a key press, a focus and a pointer that left on the input line", () => {
+    const field = P("field", "input", ["field"]);
+    const group = (input: SequenceGroup["input"], at: number): SequenceGroup => ({
+      at,
+      input,
+      motions: [motion({ element: P("notice", "div", ["notice"]), start: at, end: at + 200 })],
+    });
+    const text = formatExport({
+      frame: takeFrame(),
+      sequence: {
+        groups: [
+          group({ kind: "keydown", key: " ", element: field, grade: "next frame" }, 100),
+          group({ kind: "focus", element: field, grade: "handler" }, 500),
+          group({ kind: "unhover", element: field, grade: "async" }, 900),
+        ],
+        trimmed: null,
+      },
+      detail: "moderate",
+      annotations: [],
+    });
+
+    const sequence = text.split("## Sequence")[1]!.split("\n\n")[1]!;
+    expect(sequence.match(/^- .*$/gm)).toEqual([
+      "- 100ms key Space on input.field (next frame)",
+      "- 500ms focus input.field (handler)",
+      "- 900ms pointer left input.field (async)",
+    ]);
+  });
+
+  it("says when it is trimmed, and when nothing moved", () => {
+    const text = formatExport({
+      frame: takeFrame(),
+      sequence: { groups: [], trimmed: { from: 400, to: 1200 } },
+      detail: "moderate",
+      annotations: [],
+    });
+
+    expect(text).toContain(
+      "## Sequence, trimmed to 400–1200ms (evidence-graded, not causation claims)\n\n- nothing moved",
+    );
+  });
+
+  it("is withheld at brief", () => {
+    const text = formatExport({
+      frame: takeFrame(),
+      sequence: { groups: [undoClick], trimmed: null },
+      detail: "brief",
+      annotations: [],
+    });
+
+    expect(text).not.toContain("Sequence");
+    expect(text).not.toContain("button.undo");
+  });
+
+  it("a live frame with no take keeps its Triggers section, as before", () => {
     const text = formatExport({
       frame: frame({
         triggers: [
@@ -371,6 +548,37 @@ describe("triggers", () => {
     expect(text).toContain(
       '- Focused: button.trigger "Account"\n\n## Triggers (evidence-graded, not causation claims)\n\n- click on "Account" @ 0ms\n  - data-state changed on Account menu (open → closed) (+4ms, handler) → "opacity", "transform" started',
     );
+    expect(text).not.toContain("## Sequence");
+  });
+});
+
+describe("keyframes names", () => {
+  const deck: ElementSnap = {
+    ...menu,
+    anims: [
+      anim({
+        kind: "css-animation",
+        name: "search-bar-module__BvPSCq__deckIn",
+        duration: 400,
+        easing: "ease-out",
+        properties: [{ property: "opacity", from: "0", to: "1", path: null, current: "0.5" }],
+        keyframesSource:
+          "@keyframes search-bar-module__BvPSCq__deckIn { from { opacity: 0; } to { opacity: 1; } }",
+      }),
+    ],
+  };
+
+  it("prints a CSS module's @keyframes by its local name in the element section", () => {
+    const text = formatExport({
+      frame: frame({ elements: [deck] }),
+      detail: "detailed",
+      annotations: [],
+    });
+
+    expect(text).toContain("Animations: deckIn 400ms ease-out");
+    expect(text).toContain("  - deckIn: delay 0ms");
+    expect(text).toContain("  - @keyframes deckIn { from { opacity: 0; } to { opacity: 1; } }");
+    expect(text).not.toContain("BvPSCq");
   });
 });
 

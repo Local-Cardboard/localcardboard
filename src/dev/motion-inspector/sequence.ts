@@ -6,7 +6,7 @@ import { keyframeInfos, motionEasing, propertyRanges } from "./describe";
 import { labelParts } from "./dom";
 import type { LabelParts } from "./names";
 import { startTimeOf, type AnimRecord, type Take } from "./recorder";
-import { inputText, START_SLACK_MS, startLinker, type InputEntry } from "./triggers";
+import { START_SLACK_MS, startLinker, type InputEntry } from "./triggers";
 import type { SequenceGroup, SequenceMotion } from "./types";
 
 export interface SequenceOptions {
@@ -43,6 +43,8 @@ function motionOf(
   return {
     ...(rec.pseudo ? { pseudo: rec.pseudo } : {}),
     kind: rec.kind,
+    ...(rec.kind === "css-animation" ? { animation: rec.name } : {}),
+    ...(rec.rule ? { rule: rec.rule } : {}),
     properties: propertyRanges(keyframes),
     start,
     end,
@@ -55,11 +57,24 @@ function motionOf(
 }
 
 const sameTiming = (a: SequenceMotion, b: SequenceMotion) =>
-  a.pseudo === b.pseudo && a.kind === b.kind && a.duration === b.duration && a.easing === b.easing;
+  a.pseudo === b.pseudo &&
+  a.kind === b.kind &&
+  a.animation === b.animation &&
+  a.rule?.selector === b.rule?.selector &&
+  a.rule?.file === b.rule?.file &&
+  a.duration === b.duration &&
+  a.easing === b.easing;
 
-/** Same element, started together with the same timing: one motion (opacity and transform of one change). */
+/**
+ * Same element, started together with the same timing: one motion (opacity and
+ * transform of one change). One that moves a property the other already does
+ * is a restart (a library cancelling its first try), so a motion of its own.
+ */
 const together = (a: SequenceMotion, b: SequenceMotion) =>
-  sameTiming(a, b) && a.delay === b.delay && Math.abs(a.start - b.start) < START_SLACK_MS;
+  sameTiming(a, b) &&
+  a.delay === b.delay &&
+  Math.abs(a.start - b.start) < START_SLACK_MS &&
+  !b.properties.some((p) => a.properties.some((q) => q.property === p.property));
 
 /** The same motion, apart from when it starts: what staggered siblings share. */
 const sameMotion = (a: SequenceMotion, b: SequenceMotion) =>
@@ -138,7 +153,12 @@ export function buildSequence(take: Take, opts: SequenceOptions = {}): SequenceG
       at: link.at,
       // The grade of its first motion, the one closest to the input.
       input: link.input
-        ? { text: inputText(link.input), element: parts(link.input.target), grade: link.grade }
+        ? {
+            kind: link.input.kind,
+            ...(link.input.key !== undefined ? { key: link.input.key } : {}),
+            element: parts(link.input.target),
+            grade: link.grade,
+          }
         : null,
       entries: [],
     };

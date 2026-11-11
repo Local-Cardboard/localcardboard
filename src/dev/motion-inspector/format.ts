@@ -1,6 +1,6 @@
 // Lapse-format markdown export. Pure: snapshots in, text out.
 
-import { distinctLabeller, labelOf, type LabelParts } from "./names";
+import { distinctLabeller, labelOf, localClass, type LabelParts } from "./names";
 import { costLabel, type PerfSummary } from "./perf";
 import type { TriggerSummary } from "./triggers";
 import type {
@@ -11,6 +11,9 @@ import type {
   ElementSnap,
   FrameSnapshot,
   InteractionState,
+  SequenceGroup,
+  SequenceMotion,
+  StyleRule,
 } from "./types";
 
 export interface ExportAnnotation {
@@ -26,6 +29,8 @@ export interface ExportInput {
   detail: DetailLevel;
   /** Which ambient animations to list (default: summarize them). */
   filter?: AmbientFilter;
+  /** A take's Sequence (sequence.ts), and the trim handles when they were dragged in. */
+  sequence?: { groups: SequenceGroup[]; trimmed: { from: number; to: number } | null };
 }
 
 const atLeast = (detail: DetailLevel, level: DetailLevel) =>
@@ -237,10 +242,20 @@ function animLines(
 }
 
 /** `set by .line in search-bar.module.css` after `lead`; "" when no rule was found. */
-function ruleNote(a: AnimInfo, lead: string): string {
+function ruleNote(a: { rule?: StyleRule | null }, lead: string): string {
   if (!a.rule) return "";
   const where = a.rule.file ? ` in ${a.rule.file}` : "";
   return `${lead}set by ${a.rule.selector}${where}`;
+}
+
+/** An animation's name as the copy prints it: a CSS module's @keyframes by its local name. */
+function animName(a: AnimInfo): string {
+  return a.kind === "css-animation" ? localClass(a.name) : a.name;
+}
+
+/** The @keyframes rule text with its name as the copy prints it. */
+function keyframesSourceText(a: AnimInfo): string | null {
+  return a.keyframesSource && a.keyframesSource.replace(a.name, animName(a));
 }
 
 // ---- sections ----
@@ -349,7 +364,7 @@ function elementSection(
   const byKind = (kind: AnimInfo["kind"]) => shown.filter((a) => a.kind === kind);
   const summary = (list: AnimInfo[]) => {
     const text = (a: AnimInfo) =>
-      `${a.name} ${a.duration !== null ? ms(a.duration) : ""} ${a.easing}${a.iterations === "infinite" ? " infinite" : ""}`
+      `${animName(a)} ${a.duration !== null ? ms(a.duration) : ""} ${a.easing}${a.iterations === "infinite" ? " infinite" : ""}`
         .replace(/\s+/g, " ")
         .trim();
     // One rule for them all is said once, at the end; otherwise each says its own.
@@ -398,10 +413,10 @@ function elementSection(
       );
     }
     if (atLeast(detail, "detailed")) {
-      lines.push(`  - ${a.name}: ${timingDetails(a)}`);
+      lines.push(`  - ${animName(a)}: ${timingDetails(a)}`);
       if (a.keyframesSource && !seenKeyframes.has(a.name)) {
         seenKeyframes.add(a.name);
-        lines.push(`  - ${a.keyframesSource}`);
+        lines.push(`  - ${keyframesSourceText(a)}`);
       }
     }
     if (atLeast(detail, "granular") && a.keyframes.length)
@@ -524,6 +539,62 @@ function triggerLines(triggers: TriggerSummary[]): string[] {
   return lines;
 }
 
+/** `click button.undo "Undo"`: what the user did, and on what. */
+function inputWords(input: NonNullable<SequenceGroup["input"]>, on: string): string {
+  switch (input.kind) {
+    case "keydown":
+      return `key ${input.key === " " ? "Space" : input.key} on ${on}`;
+    case "unhover":
+      return `pointer left ${on}`;
+    default:
+      return `${input.kind} ${on}`;
+  }
+}
+
+/** `211–331ms div.notice: opacity 1 → 0 (120ms ease-out)`, then its rule. */
+function motionLine(m: SequenceMotion, label: (p: LabelParts) => string, digits: number): string {
+  const v = (value: string | null) => (value === null ? "current" : valueText(value, digits));
+  const who = m.stagger
+    ? `${m.stagger.count} × ${labelOf({ ...m.element, text: "" })}, ${ms(m.stagger.spacing)} apart`
+    : label(m.element);
+  const values = m.properties
+    .map((p) => `${p.property} ${p.path ? p.path.map(v).join(" → ") : `${v(p.from)} → ${v(p.to)}`}`)
+    .join("; ");
+  const timing = [
+    m.animation ? localClass(m.animation) : "",
+    m.duration !== null ? ms(m.duration) : "",
+    m.easing,
+  ].filter(Boolean);
+  const notes = [
+    timing.join(" "),
+    m.delay ? `delay ${ms(m.delay)}` : "",
+    m.interrupted ? "interrupted" : "",
+    m.running ? "still running" : "",
+  ].filter(Boolean);
+  const span = `${Math.round(m.start)}–${ms(m.end)}`;
+  return `  - ${span} ${who}${m.pseudo ?? ""}${m.mounted ? ", mounted" : ""}: ${values} (${notes.join(", ")})${ruleNote(m, " — ")}`;
+}
+
+function sequenceLines(
+  sequence: NonNullable<ExportInput["sequence"]>,
+  label: (p: LabelParts) => string,
+  digits: number,
+): string[] {
+  const { groups, trimmed } = sequence;
+  const range = trimmed ? `, trimmed to ${Math.round(trimmed.from)}–${ms(trimmed.to)}` : "";
+  const lines = [`## Sequence${range} (evidence-graded, not causation claims)`, ""];
+  if (!groups.length) lines.push("- nothing moved");
+  for (const g of groups) {
+    lines.push(
+      g.input
+        ? `- ${ms(g.at)} ${inputWords(g.input, label(g.input.element))} (${g.input.grade})`
+        : `- ${ms(g.at)} no input in the 1.5s before (timer, network or another animation)`,
+    );
+    for (const m of g.motions) lines.push(motionLine(m, label, digits));
+  }
+  return lines;
+}
+
 /** Short lines for the inspect card: what this element is doing at this frame. */
 export function inspectLines(el: ElementSnap): string[] {
   const lines: string[] = [];
@@ -598,28 +669,47 @@ function mapPrinted(
   };
 }
 
-/** Every element the copy prints, relabelled so that no two share a label (names.ts). */
+/**
+ * Every element the copy prints, relabelled so that no two share a label
+ * (names.ts), and the labeller that names the Sequence's elements alike.
+ */
 function relabel(
   frame: FrameSnapshot,
   annotations: ExportAnnotation[],
   filter: AmbientFilter,
-): { frame: FrameSnapshot; annotations: ExportAnnotation[] } {
+  sequence: SequenceGroup[],
+): { frame: FrameSnapshot; annotations: ExportAnnotation[]; label: (p: LabelParts) => string } {
   const printed: LabelParts[] = [];
   mapPrinted(frame, annotations, filter, (el) => {
     if (el.parts) printed.push(el.parts);
     return el;
   });
+  for (const g of sequence) {
+    if (g.input) printed.push(g.input.element);
+    // A stagger prints the label its siblings share.
+    for (const m of g.motions) if (!m.stagger) printed.push(m.element);
+  }
   const label = distinctLabeller(printed);
-  return mapPrinted(frame, annotations, filter, (el) =>
-    el.parts ? { ...el, label: label(el.parts) } : el,
-  );
+  return {
+    ...mapPrinted(frame, annotations, filter, (el) =>
+      el.parts ? { ...el, label: label(el.parts) } : el,
+    ),
+    label,
+  };
 }
 
 // ---- entry point ----
 
 export function formatExport(input: ExportInput): string {
   const { detail, filter = "involved" } = input;
-  const { frame, annotations } = relabel(input.frame, input.annotations, filter);
+  // Brief prints no Sequence, so its elements change no other label.
+  const sequence = detail === "brief" ? undefined : input.sequence;
+  const { frame, annotations, label } = relabel(
+    input.frame,
+    input.annotations,
+    filter,
+    sequence?.groups ?? [],
+  );
   const digits = atLeast(detail, "detailed") ? 3 : 2;
   const seenKeyframes = new Set<string>();
   const blocks: string[][] = [[header(frame)]];
@@ -629,7 +719,7 @@ export function formatExport(input: ExportInput): string {
       blocks.push([ANNOTATIONS_HEADING, ...annotations.map(briefAnnotationLine)]);
     blocks.push(interactionLines(frame.interaction, true));
     blocks.push([
-      `> Withheld at brief detail: elements (${frame.trackedElements} tracked), timing and easing, values, keyframes, performance, triggers, source files — a higher detail level includes them.`,
+      `> Withheld at brief detail: elements (${frame.trackedElements} tracked), timing and easing, values, keyframes, performance, ${input.sequence ? "sequence" : "triggers"}, source files — a higher detail level includes them.`,
     ]);
     const gap = frame.performance?.maxFrameGap;
     if (frame.recording && gap && gap > 25) {
@@ -653,7 +743,9 @@ export function formatExport(input: ExportInput): string {
   }
   blocks.push(interactionLines(frame.interaction, false));
   if (frame.performance) blocks.push(performanceLines(frame.performance, frame));
-  if (frame.triggers?.length) blocks.push(triggerLines(frame.triggers));
+  // A take's Sequence; a frame with no take keeps its Triggers section.
+  if (sequence) blocks.push(sequenceLines(sequence, label, digits));
+  else if (frame.triggers?.length) blocks.push(triggerLines(frame.triggers));
   const sections = frame.elements.filter((el) => sectionAnims(el, detail).length > 0);
   for (const el of sections) blocks.push(elementSection(el, detail, digits, seenKeyframes));
   if (sections.length === 0 && !annotations.length)

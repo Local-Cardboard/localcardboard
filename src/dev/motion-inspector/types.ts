@@ -3,7 +3,7 @@
 
 import type { LabelParts } from "./names";
 import type { PerfSummary } from "./perf";
-import type { TriggerLink, TriggerSummary } from "./triggers";
+import type { InputKind, TriggerLink, TriggerSummary } from "./triggers";
 
 export type DetailLevel = "brief" | "moderate" | "detailed" | "granular";
 /** Which ambient (uninvolved) animations the export lists: Lapse's filter. */
@@ -148,6 +148,10 @@ export interface SequenceMotion {
   /** `::before` when the motion runs on a pseudo-element. */
   pseudo?: string;
   kind: AnimKind;
+  /** A CSS animation's @keyframes name, as on the page (a CSS module's hashed). */
+  animation?: string;
+  /** The stylesheet rule that set it, read when it started; missing when none was found. */
+  rule?: StyleRule;
   /** The change that set it off added the element (or the subtree it is in) to the page. */
   mounted?: true;
   properties: PropertyRange[];
@@ -173,9 +177,14 @@ export interface SequenceGroup {
   /** Take time (ms) of the input, or of the first motion when there is none. */
   at: number;
   /**
-   * What the user did, in the Triggers section's words (`click on "Undo"`), the
-   * element it was on, and the evidence grade; null: no input came shortly before.
+   * What the user did (a key press with its key), the element it was on, and
+   * the evidence grade; null: no input came shortly before.
    */
-  input: { text: string; element: LabelParts; grade: TriggerLink["grade"] } | null;
+  input: {
+    kind: InputKind;
+    key?: string;
+    element: LabelParts;
+    grade: TriggerLink["grade"];
+  } | null;
   motions: SequenceMotion[];
 }

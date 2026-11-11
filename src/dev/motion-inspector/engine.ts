@@ -26,6 +26,7 @@ import {
   startTimeOf,
   type Take,
 } from "./recorder";
+import { buildSequence } from "./sequence";
 import { TriggerLog } from "./triggers";
 import { Replay } from "./replay";
 import { PAGE_LOAD_KEY } from "./early";
@@ -506,21 +507,14 @@ export class Engine {
     }
     const ctx = { ...this.captureContext(), interaction: this.recordedInteraction(replay.take, t) };
     const take = replay.take;
-    const r = captureRecordedFrame(
-      ctx,
-      target,
-      items,
-      jsMotionAt(take, t),
-      {
-        time: t,
-        duration: take.duration,
-        takeId: take.id,
-        scoped: take.scope.length,
-        pageLoad: take.pageLoad,
-        video: !!this.state.video,
-      },
-      take.triggers,
-    );
+    const r = captureRecordedFrame(ctx, target, items, jsMotionAt(take, t), {
+      time: t,
+      duration: take.duration,
+      takeId: take.id,
+      scoped: take.scope.length,
+      pageLoad: take.pageLoad,
+      video: !!this.state.video,
+    });
     r.snapshot.performance = take.perf;
     return r;
   }
@@ -1156,8 +1150,20 @@ export class Engine {
     filter = this.state.filter,
   ): Promise<string> {
     const { snapshot } = await this.captureFrame();
+    const replay = this.replay;
+    const rs = this.state.replay;
+    // A take's copy carries its Sequence, bounded by the trim handles.
+    const range = rs && { from: rs.inPoint, to: rs.outPoint };
+    const sequence =
+      replay && range
+        ? {
+            groups: buildSequence(replay.take, { range }),
+            trimmed: range.from > 0 || range.to < replay.take.duration ? range : null,
+          }
+        : undefined;
     return formatExport({
       frame: snapshot,
+      sequence,
       detail,
       filter,
       annotations: annotations.map((a, i) => ({

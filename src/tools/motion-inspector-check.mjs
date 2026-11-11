@@ -148,6 +148,19 @@ const engine = (fn, arg) => page.evaluate(fn, arg);
 const state = () => engine(() => window.__motionInspector.getState());
 const wait = (ms) => page.waitForTimeout(ms);
 const setSpeed = (s) => engine((s) => window.__motionInspector.setSpeed(s), s);
+/** A take copy's Sequence, its heading left off: one line per input, its motions under it. */
+const sequenceOf = (text) => text.split(/^## Sequence.*$/m)[1]?.split("\n\n")[1] ?? "";
+/** The Sequence's input lines. */
+const sequenceInputs = (text) =>
+  sequenceOf(text)
+    .split("\n")
+    .filter((l) => l.startsWith("- "));
+/** Each motion line's span in take time, [start, end] ms. */
+const motionSpans = (text) =>
+  Array.from(sequenceOf(text).matchAll(/^  - (\d+)–(\d+)ms /gm), (m) => [
+    Number(m[1]),
+    Number(m[2]),
+  ]);
 // waitForFunction polls with the page's rAF/setTimeout, which are frozen on the timeline: poll from here.
 const until = async (fn, timeout = 5000) => {
   const end = Date.now() + timeout;
@@ -2223,18 +2236,48 @@ section("step-3", async () => {
       ),
   );
   await engine(() => window.__motionInspector.seek(350));
-  const recTriggers = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const takeCopy = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const spans = motionSpans(takeCopy);
   check(
-    "recorded triggers: click on Feedback → data-stage change → morph",
-    /- click on "Feedback" @ \d+ms\n  - data-stage changed on \[data-feedback\] \(closed → open\) \(\+\d+ms, handler\)/.test(
-      recTriggers,
-    ),
-    recTriggers.split("## Triggers")[1]?.split("\n\n")[1],
+    "a take's copy holds a Sequence, not Triggers: the click on Feedback, then what it started, in time order",
+    !takeCopy.includes("## Triggers") &&
+      // The button Motion mounts again at the end is another element: one of them says its place.
+      /^- \d+ms click button\.feedback-trigger(:nth-child\(1\))? "Feedback" \(handler\)\n  - \d+–\d+ms button\.feedback-trigger(:nth-child\(1\))? "Feedback": opacity 1 → 0; filter blur\(0px\) → blur\(4px\) /.test(
+        sequenceOf(takeCopy),
+      ) &&
+      spans.length > 2 &&
+      spans.every(([start], i) => i === 0 || start >= spans[i - 1][0]),
+    sequenceOf(takeCopy),
   );
+  // Trimmed to start after the click's own motions end: only what moves in the range.
+  const clickEnd = Math.max(
+    ...Array.from(
+      sequenceOf(takeCopy)
+        .split(/\n(?=- )/)[0]
+        .matchAll(/^  - \d+–(\d+)ms /gm),
+      (m) => Number(m[1]),
+    ),
+  );
+  await engine((from) => window.__motionInspector.setTrim(from, Infinity), clickEnd + 20);
+  const trimmedCopy = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const { inPoint, outPoint } = (await state()).replay;
+  const trimmedSpans = motionSpans(trimmedCopy);
   check(
-    "brief withholds triggers",
+    "after trimming, the Sequence holds only motions inside the trim range",
+    new RegExp(
+      `^## Sequence, trimmed to ${Math.round(inPoint)}–${Math.round(outPoint)}ms`,
+      "m",
+    ).test(trimmedCopy) &&
+      !/click button\.feedback-trigger/.test(sequenceOf(trimmedCopy)) &&
+      trimmedSpans.length > 0 &&
+      trimmedSpans.every(([start, end]) => end >= inPoint && start <= outPoint),
+    `${Math.round(inPoint)}–${Math.round(outPoint)}ms: ${sequenceOf(trimmedCopy)}`,
+  );
+  await engine(() => window.__motionInspector.setTrim(0, Infinity));
+  check(
+    "brief withholds the Sequence",
     (await engine(() => window.__motionInspector.buildExport([], "brief"))).includes(
-      "triggers, source files",
+      "sequence, source files",
     ),
   );
 
@@ -2339,13 +2382,12 @@ section("one-trigger", async () => {
   await engine(() => window.__motionInspector.stopRecording());
   await engine(() => window.__motionInspector.seek(100));
   const text = await engine(() => window.__motionInspector.buildExport([], "moderate"));
-  const inputs = (text.split("## Triggers")[1]?.split("\n\n")[1] ?? "")
-    .split("\n")
-    .filter((l) => l.startsWith("- "));
+  const inputs = sequenceInputs(text);
   check(
     "a click that mounts an element under the still pointer is one trigger, the click",
-    inputs.length === 1 && /^- click on "Feedback" @ \d+ms$/.test(inputs[0]),
-    inputs.join(" | ") || "no Triggers section",
+    inputs.length === 1 &&
+      /^- \d+ms click button\.feedback-trigger "Feedback" \(handler\)$/.test(inputs[0]),
+    inputs.join(" | ") || "no Sequence",
   );
   await engine(() => window.__motionInspector.exitReplay());
   await setSpeed(1);
@@ -2367,13 +2409,11 @@ section("one-trigger", async () => {
   await engine(() => window.__motionInspector.stopRecording());
   await engine(() => window.__motionInspector.seek(100));
   const byKey = await engine(() => window.__motionInspector.buildExport([], "moderate"));
-  const keyInputs = (byKey.split("## Triggers")[1]?.split("\n\n")[1] ?? "")
-    .split("\n")
-    .filter((l) => l.startsWith("- "));
+  const keyInputs = sequenceInputs(byKey);
   check(
     "…and with Enter on the button, one trigger, not the hover",
     keyInputs.length === 1 && !keyInputs[0].includes("hover"),
-    keyInputs.join(" | ") || "no Triggers section",
+    keyInputs.join(" | ") || "no Sequence",
   );
   await engine(() => window.__motionInspector.exitReplay());
   await setSpeed(1);
@@ -2401,13 +2441,11 @@ section("one-trigger", async () => {
   await engine(() => window.__motionInspector.stopRecording());
   await engine(() => window.__motionInspector.seek(100));
   const afterMove = await engine(() => window.__motionInspector.buildExport([], "moderate"));
-  const movedInputs = (afterMove.split("## Triggers")[1]?.split("\n\n")[1] ?? "")
-    .split("\n")
-    .filter((l) => l.startsWith("- "));
+  const movedInputs = sequenceInputs(afterMove);
   check(
     "…and with Enter after the pointer moved inside the button, one trigger, not the hover",
     movedInputs.length === 1 && !movedInputs[0].includes("hover"),
-    movedInputs.join(" | ") || "no Triggers section",
+    movedInputs.join(" | ") || "no Sequence",
   );
   await engine(() => window.__motionInspector.exitReplay());
   await setSpeed(1);
@@ -2435,13 +2473,13 @@ section("one-trigger", async () => {
   await engine(() => window.__motionInspector.stopRecording());
   await engine(() => window.__motionInspector.seek(640));
   const byWheel = await engine(() => window.__motionInspector.buildExport([], "moderate"));
-  const wheelTriggers = byWheel.split("## Triggers")[1]?.split("\n\n")[1] ?? "";
+  const wheelSequence = sequenceOf(byWheel);
   check(
     "a card a wheel scroll brings under the still pointer lifts on the hover",
-    /^- hover on "12 active" @ \d+ms\n  - "box-shadow", "transform" started on Projects 12 active/.test(
-      wheelTriggers,
+    /^- \d+ms hover .*\n  - \d+–\d+ms div\.card[^:]*: box-shadow .*; transform /m.test(
+      wheelSequence,
     ),
-    wheelTriggers || "no Triggers section",
+    wheelSequence || "no Sequence",
   );
   await engine(() => window.__motionInspector.exitReplay());
   await engine(() => window.scrollTo(0, 0));

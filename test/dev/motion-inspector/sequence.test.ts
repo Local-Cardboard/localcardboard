@@ -3,6 +3,7 @@ import type { LabelParts } from "@/dev/motion-inspector/names";
 import type { AnimRecord, Take } from "@/dev/motion-inspector/recorder";
 import { buildSequence } from "@/dev/motion-inspector/sequence";
 import type { ChangeEntry, InputEntry } from "@/dev/motion-inspector/triggers";
+import type { SequenceGroup } from "@/dev/motion-inspector/types";
 
 // Made-up elements, no DOM: an aria-label names them, `contains` walks parents.
 function el(name: string, parent?: Element): Element {
@@ -95,6 +96,9 @@ const save = el("Save");
 const notice = el("Notice");
 const badge = el("Badge");
 
+/** The input a group is under, as `click Undo`; null for no input. */
+const inputOf = (g: SequenceGroup) => (g.input ? `${g.input.kind} ${g.input.element.text}` : null);
+
 describe("buildSequence", () => {
   it("two inputs give two groups in time order, each motion under the input that set it off", () => {
     const inputs: InputEntry[] = [
@@ -108,9 +112,9 @@ describe("buildSequence", () => {
 
     const groups = buildSequence(take(anims, inputs), { parts });
 
-    expect(groups.map((g) => [g.at, g.input?.text, g.input?.grade])).toEqual([
-      [211, 'click on "Undo"', "handler"],
-      [900, 'click on "Save"', "handler"],
+    expect(groups.map((g) => [g.at, inputOf(g), g.input?.grade])).toEqual([
+      [211, "click Undo", "handler"],
+      [900, "click Save", "handler"],
     ]);
     expect(groups.map((g) => g.motions.map((m) => m.element.text))).toEqual([
       ["Notice"],
@@ -125,11 +129,9 @@ describe("buildSequence", () => {
 
     const groups = buildSequence(take(anims, inputs, 4000), { parts });
 
-    expect(
-      groups.map((g) => [g.at, g.input?.text ?? null, g.motions.map((m) => m.element.text)]),
-    ).toEqual([
+    expect(groups.map((g) => [g.at, inputOf(g), g.motions.map((m) => m.element.text)])).toEqual([
       [100, null, ["Badge"]],
-      [500, 'click on "Undo"', ["Notice"]],
+      [500, "click Undo", ["Notice"]],
       [3000, null, ["Save"]],
     ]);
   });
@@ -267,8 +269,8 @@ describe("buildSequence", () => {
     const groups = buildSequence(take(anims, inputs), { parts, range: { from: 400, to: 1200 } });
 
     expect(
-      groups.map((g) => [g.input?.text, g.motions.map((m) => [m.element.text, m.running])]),
-    ).toEqual([['click on "Save"', [["Badge", true]]]]);
+      groups.map((g) => [inputOf(g), g.motions.map((m) => [m.element.text, m.running])]),
+    ).toEqual([["click Save", [["Badge", true]]]]);
   });
 
   it("a motion on an element the change added to the page is marked mounted", () => {
@@ -306,8 +308,8 @@ describe("buildSequence", () => {
     const groups = buildSequence(take(anims, inputs), { parts });
 
     expect(
-      groups.map((g) => [g.input?.text, g.motions.map((m) => [m.start, m.end, m.interrupted])]),
-    ).toEqual([['hover on "Card"', [[700, 750, true]]]]);
+      groups.map((g) => [inputOf(g), g.motions.map((m) => [m.start, m.end, m.interrupted])]),
+    ).toEqual([["hover Card", [[700, 750, true]]]]);
   });
 
   it("motions are listed by when they start moving, and only evenly spaced siblings make a stagger", () => {
@@ -342,5 +344,50 @@ describe("buildSequence", () => {
     expect(group!.motions.map((m) => [m.start, m.end, m.duration, m.delay])).toEqual([
       [200, 600, 200, 50],
     ]);
+  });
+
+  it("a motion names the stylesheet rule that set it, and a CSS animation its keyframes", () => {
+    const deck = el("Deck");
+    const rule = { selector: ".deck", file: "search-bar.module.css" };
+    const anims = [
+      rec(deck, 100, { kind: "css-animation", name: "search-bar-module__BvPSCq__deckIn", rule }),
+      rec(notice, 100, { rule: { selector: ".notice", file: null } }),
+    ];
+
+    const [group] = buildSequence(take(anims), { parts });
+
+    expect(group!.motions.map((m) => [m.element.text, m.animation, m.rule])).toEqual([
+      ["Deck", "search-bar-module__BvPSCq__deckIn", rule],
+      ["Notice", undefined, { selector: ".notice", file: null }],
+    ]);
+  });
+
+  it("a key press names its key", () => {
+    const field = el("Field");
+    const inputs: InputEntry[] = [{ t: 50, kind: "keydown", target: field, key: "Escape" }];
+
+    const [group] = buildSequence(take([rec(notice, 52)], inputs), { parts });
+
+    expect(group!.input).toEqual({
+      kind: "keydown",
+      key: "Escape",
+      element: parts(field),
+      grade: "handler",
+    });
+  });
+
+  it("an animation cancelled and started again on the same element is two motions", () => {
+    const form = el("Form");
+    // A library starts the form's fade, cancels it 11ms in, and starts it again.
+    const anims = [rec(form, 100, { finishedAt: null, endedAt: 111 }), rec(form, 105)];
+
+    const [group] = buildSequence(take(anims), { parts });
+
+    expect(group!.motions.map((m) => [m.start, m.end, m.properties.length, m.interrupted])).toEqual(
+      [
+        [100, 111, 1, true],
+        [105, 305, 1, undefined],
+      ],
+    );
   });
 });
