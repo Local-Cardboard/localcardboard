@@ -580,7 +580,8 @@ function motionLine(m: SequenceMotion, label: (p: LabelParts) => string, digits:
   // A stagger prints the label its siblings share, without their text.
   const name =
     (m.stagger ? labelOf({ ...m.element, text: "" }) : label(m.element)) + (m.pseudo ?? "");
-  const who = m.stagger ? `${m.stagger.count} × ${name}, ${ms(m.stagger.spacing)} apart` : name;
+  const spacing = m.stagger?.spacing ? `${ms(m.stagger.spacing)} apart` : "together";
+  const who = m.stagger ? `${m.stagger.count} × ${name}, ${spacing}` : name;
   const values = m.properties
     .map((p) => {
       const range = p.path

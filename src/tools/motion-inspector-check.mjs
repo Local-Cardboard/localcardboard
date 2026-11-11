@@ -1669,7 +1669,8 @@ section("hover-holds", async () => {
   check(
     "a second after it finished, the held value is no longer in the copy or on the inspect card",
     Math.abs(lateLift - 2) < 0.01 &&
-      !lateCopy.includes("translateY(-2px)") &&
+      // The Sequence lists the lift; the moment's own sections don't hold it.
+      !lateCopy.replace(sequenceOf(lateCopy), "").includes("translateY(-2px)") &&
       lateCard.lines[0] === "Not animating at this frame",
     `${lateLift.toFixed(2)}px, ${liftLine(lateCopy)}, card: ${lateCard.lines[0]}`,
   );
@@ -2639,6 +2640,11 @@ section("page-load", async () => {
   );
   await engine(() => window.__motionInspector.seek(150));
   const plExport = await engine(() => window.__motionInspector.buildExport([], "moderate"));
+  const sectionsIn = (sequence) =>
+    Array.from(
+      sequence.matchAll(/^  - [-\d]+–\d+ms (\d+) × section\.section, (\d+ms apart|together): /gm),
+      (m) => m[1],
+    );
   check(
     "header marks the page-load take",
     /^# Animation State at 150ms into \d+ms recording \(page load, from first paint\)/.test(
@@ -2654,13 +2660,15 @@ section("page-load", async () => {
     plExport.match(/## Performance[\s\S]*?\n\n/)?.[0],
   );
   check(
-    "triggers collapse repeated elements (9 × section.section)",
-    /started on 9 × section\.section/.test(plExport),
+    // The stylesheet staggers sections 1–4 by 40ms and starts 5–9 together, with the fifth.
+    "the Sequence collapses the nine sections: 5 × section.section 40ms apart, then 4 together",
+    sectionsIn(sequenceOf(plExport)).join(" + ") === "5 + 4",
+    sequenceOf(plExport) || "no Sequence",
   );
   check(
     "brief withholds performance",
     (await engine(() => window.__motionInspector.buildExport([], "brief"))).includes(
-      "keyframes, performance, triggers",
+      "keyframes, performance, sequence",
     ),
   );
   await engine(() => window.__motionInspector.exitReplay());

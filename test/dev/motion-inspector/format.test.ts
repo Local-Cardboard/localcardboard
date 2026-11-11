@@ -509,6 +509,30 @@ describe("the Sequence", () => {
     );
   });
 
+  it("says siblings that start at once start together", () => {
+    const text = formatExport({
+      frame: takeFrame(),
+      sequence: {
+        groups: [
+          {
+            ...undoClick,
+            motions: [
+              motion({
+                element: partsOf("row5", "li", ["row"], "Row 5", 5),
+                stagger: { count: 4, spacing: 0 },
+              }),
+            ],
+          },
+        ],
+        trimmed: null,
+      },
+      detail: "moderate",
+      annotations: [],
+    });
+
+    expect(text).toContain("  - 211–411ms 4 × li.row, together: opacity 0 → 1 (200ms ease-out)");
+  });
+
   it("words a key press, a focus and a pointer that left on the input line", () => {
     const field = partsOf("field", "input", ["field"]);
     const group = (input: SequenceGroup["input"], at: number): SequenceGroup => ({
