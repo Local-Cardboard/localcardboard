@@ -692,4 +692,23 @@ describe("buildSequence: one press, one input", () => {
 
     expect(groups.map(inputOf)).toEqual(["click Undo"]);
   });
+  // Greptile on #267: a click the keyboard fires has no press of its own.
+  it("Enter on a button just pressed with the pointer is an input of its own", () => {
+    const press: InputEntry = {
+      t: 100,
+      kind: "pointerdown",
+      target: undo,
+      pointer: { x: 1, y: 1 },
+    };
+    const click: InputEntry = { t: 180, kind: "click", target: undo, pointer: { x: 1, y: 1 } };
+    const byKey: InputEntry = { t: 700, kind: "click", target: undo };
+    const anims = [rec(notice, 105), rec(badge, 702)];
+
+    const groups = buildSequence(take(anims, [press, click, byKey]), { parts });
+
+    expect(groups.map((g) => [inputOf(g), g.at])).toEqual([
+      ["pointerdown Undo", 100],
+      ["click Undo", 700],
+    ]);
+  });
 });

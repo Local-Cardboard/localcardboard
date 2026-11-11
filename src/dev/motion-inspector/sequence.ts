@@ -209,8 +209,13 @@ function collapseSiblings(entries: Entry[]): SequenceMotion[] {
 /** A press and its click are this close at most; a longer hold is a press of its own. */
 const PRESS_TO_CLICK_MS = 1000;
 
-/** The pointerdown a click finished: the last one on its element, shortly before it. */
+/**
+ * The pointerdown a click finished: the last one on its element, shortly before
+ * it. A click the keyboard or a script fired carries no pointer position and
+ * has no press of its own.
+ */
 function pressOf(click: InputEntry, take: Take): InputEntry | undefined {
+  if (!click.pointer) return undefined;
   return take.triggers.inputs.findLast(
     (e) =>
       e.kind === "pointerdown" &&
