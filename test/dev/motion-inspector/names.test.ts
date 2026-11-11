@@ -110,7 +110,17 @@ describe("distinctLabeller", () => {
       parts({ key: "p:1", classes: ["dot"], nth: 1 }),
       parts({ key: "p:2", classes: ["dot"], nth: 1 }),
     ]);
-    expect(labels).toEqual(["div.dot:nth-child(1) (1)", "div.dot:nth-child(1) (2)"]);
+    expect(labels).toEqual(["div.dot (1)", "div.dot (2)"]);
+  });
+
+  // Ronny's paste of Nov 10, 2026: the search bar's placeholder is a new element each
+  // time it comes back, and read `span.words:nth-child(3) "Search cards" (2)` before `(1)`.
+  it("adds nothing that tells no two apart, and numbers in the order the page made them", () => {
+    const words = (key: string) =>
+      parts({ key, tag: "span", classes: ["words"], text: "Search cards", nth: 3 });
+    // The one on the page now is listed first; it was made second.
+    const labels = labelAll([words("p:9"), words("p:4")]);
+    expect(labels).toEqual(['span.words "Search cards" (2)', 'span.words "Search cards" (1)']);
   });
 });
 

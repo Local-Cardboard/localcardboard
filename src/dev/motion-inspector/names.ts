@@ -131,10 +131,15 @@ export function distinctLabeller(list: LabelParts[]): (p: LabelParts) => string 
   }
   // Numbers run through everything that shares a label apart from its text, so
   // an element that clashes with one neighbour, then another, repeats no number.
+  // Elements still alike got classes and a position that told none of them
+  // apart: they go back to the plain label, and only the number is added.
+  for (const ids of clashes()) for (const id of ids) steps.delete(id);
+  // In the order the page made them (a key's count), so (1) is the earliest.
+  const made = (id: string) => Number(id.slice(id.indexOf(":") + 1)) || 0;
   const number = new Map<string, number>();
   const used = new Map<string, number>();
   for (const ids of clashes())
-    for (const id of ids) {
+    for (const id of Array.from(ids).sort((x, y) => made(x) - made(y))) {
       if (number.has(id)) continue;
       const head = labelOf({ ...shapes.get(id)!, text: "" }, steps.get(id) ?? 0);
       used.set(head, (used.get(head) ?? 0) + 1);
