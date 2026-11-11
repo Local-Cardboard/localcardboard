@@ -79,6 +79,29 @@ section("apex", async () => {
   );
   await engine(() => window.__motionInspector.exitReplay());
 
+  // A finished animation set to rate 0 reads as running but stays at its end: the take keeps the held end.
+  const stopped = await engine(async () => {
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const el = document.createElement("div");
+    document.body.append(el);
+    const mi = window.__motionInspector;
+    mi.startRecording();
+    const a = el.animate([{ opacity: 0.2 }, { opacity: 0.6 }], { duration: 100, fill: "forwards" });
+    await pause(400);
+    a.playbackRate = 0;
+    await pause(400);
+    const out = { state: a.playState, live: getComputedStyle(el).opacity };
+    mi.stopRecording();
+    mi.seek(700);
+    return { ...out, inTake: getComputedStyle(el).opacity };
+  });
+  check(
+    "a finished animation the page sets to rate 0 keeps its held end in the take",
+    stopped.live === "0.6" && stopped.inTake === "0.6",
+    JSON.stringify(stopped),
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+
   // A CSS animation the page paused stays paused after leaving a take.
   await engine(() => {
     const style = document.createElement("style");

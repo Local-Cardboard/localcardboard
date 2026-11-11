@@ -619,11 +619,15 @@ export class Recorder {
       // a motion of its own; a run backwards (reverse()) would read as its keyframes
       // forwards, so it gets no record.
       const known = this.records.get(anim);
+      // At rate 0 a finished animation reads as running, but it stays at its end.
+      const rate = this.host.baseRate(anim);
       const moving =
-        anim.playState === "running" || (anim.playState === "paused" && this.host.pausedByUs(anim));
+        rate !== 0 &&
+        (anim.playState === "running" ||
+          (anim.playState === "paused" && this.host.pausedByUs(anim)));
       if (known && (known.finishedAt !== null || known.endedAt !== null) && moving) {
         known.endedAt ??= t;
-        if (this.host.baseRate(anim) > 0) {
+        if (rate > 0) {
           this.unlisten.get(anim)?.();
           this.records.delete(anim);
         }
