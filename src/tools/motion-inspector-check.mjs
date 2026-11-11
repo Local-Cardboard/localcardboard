@@ -4896,6 +4896,32 @@ section("take-lists", async () => {
   );
   await mi(() => window.__motionInspector.exitReplay());
 
+  // Stepping a frozen page is frozen time too, and a step runs at no speed.
+  await mi(() => window.__motionInspector.startRecording());
+  await wait(300);
+  await mi(() => {
+    window.__motionInspector.freeze();
+    window.__motionInspector.setSpeed(0.1);
+  });
+  for (let i = 0; i < 3; i++) {
+    await wait(350);
+    await mi(() => window.__motionInspector.stepFrozen());
+  }
+  await mi(() => {
+    window.__motionInspector.unfreeze();
+    window.__motionInspector.setSpeed(1);
+  });
+  await wait(300);
+  await mi(() => window.__motionInspector.stopRecording());
+  const steppedCopy = await copyOf();
+  check(
+    "stepping a frozen page in a take is no dropped-frame cluster, and names no speed it never ran at",
+    steppedCopy.includes("- No dropped-frame clusters detected") &&
+      /recorded at 1×, display/.test(steppedCopy),
+    steppedCopy.match(/## Performance.*|- Dropped-frame clusters: [^\n]*/g)?.join(" | "),
+  );
+  await mi(() => window.__motionInspector.exitReplay());
+
   // Finding 5: the header names every speed the take was recorded at.
   await mi(() => window.__motionInspector.startRecording());
   await wait(300);

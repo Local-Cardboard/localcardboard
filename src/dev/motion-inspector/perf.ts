@@ -84,6 +84,34 @@ function unfrozen(real: number, spans: readonly FrozenSpan[]): number {
   return out;
 }
 
+/**
+ * Keeps the stretches a take's page was frozen, from what the recorder sees at each
+ * of its real frames. Stepping a frozen page (→) pushes a frame, and each one ends a
+ * span and starts the next, so the span a stepped frame follows is left out and the
+ * frame itself stays where the step put it.
+ */
+export class FrozenSpans {
+  readonly spans: FrozenSpan[] = [];
+  private since: number | null = null;
+
+  /** At a real frame (real time `real`); `pushed`: this frame was kept in the take. */
+  note(frozen: boolean, real: number, pushed: boolean): void {
+    if (!frozen) this.end(real);
+    else if (this.since === null) this.since = real;
+    else if (pushed) {
+      this.end(real);
+      this.since = real;
+    }
+  }
+
+  /** The page is no longer frozen, or the take stopped. */
+  end(real: number): void {
+    if (this.since === null) return;
+    this.spans.push({ from: this.since, to: real });
+    this.since = null;
+  }
+}
+
 const COMMON_HZ = [30, 48, 50, 60, 75, 90, 100, 120, 144, 165, 180, 240];
 
 /** Display refresh rate from real frame timestamps: the median interval, snapped to a common rate. */
@@ -126,6 +154,12 @@ export function droppedClusters(
     out.push({ at: toFrameTime(c.at), frames: c.frames, span: c.end - c.start });
   for (let i = 1; i < realFrames.length; i++) {
     const g = live[i]! - live[i - 1]!;
+    // A freeze ends a cluster as a long pause does: the jank on either side is not one incident.
+    const afterFreeze = live !== realFrames && realFrames[i]! - realFrames[i - 1]! - g > 0.5;
+    if (afterFreeze && cur) {
+      if (cur.frames >= MIN_CLUSTER_DROPS) push(cur);
+      cur = null;
+    }
     if (g > PAUSE_MS) {
       // A pause ends the current cluster (keep it if it counts).
       if (cur && cur.frames >= MIN_CLUSTER_DROPS) push(cur);
@@ -153,23 +187,25 @@ export function droppedClusters(
  * real time first: every moment in it maps to the moment it began.
  */
 export function realToRecording(
-  realFramesIn: number[],
+  realFrames: number[],
   frames: number[],
   realIn: number,
   frozen: readonly FrozenSpan[] = [],
 ): number {
-  const realFrames = frozen.length ? realFramesIn.map((r) => unfrozen(r, frozen)) : realFramesIn;
+  const at = frozen.length
+    ? (i: number) => unfrozen(realFrames[i]!, frozen)
+    : (i: number) => realFrames[i]!;
   const real = frozen.length ? unfrozen(realIn, frozen) : realIn;
   const n = Math.min(realFrames.length, frames.length);
   if (n === 0) return real;
-  if (n === 1 || real <= realFrames[0]!) return frames[0]! + (real - realFrames[0]!);
+  if (n === 1 || real <= at(0)) return frames[0]! + (real - at(0));
   for (let i = 1; i < n; i++) {
-    if (real <= realFrames[i]!) {
-      const f = (real - realFrames[i - 1]!) / Math.max(1e-6, realFrames[i]! - realFrames[i - 1]!);
+    if (real <= at(i)) {
+      const f = (real - at(i - 1)) / Math.max(1e-6, at(i) - at(i - 1));
       return frames[i - 1]! + f * (frames[i]! - frames[i - 1]!);
     }
   }
-  return frames[n - 1]! + (real - realFrames[n - 1]!);
+  return frames[n - 1]! + (real - at(n - 1));
 }
 
 /**

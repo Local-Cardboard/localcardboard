@@ -678,7 +678,7 @@ export class Engine {
     return {
       tier: this.perfTier,
       speed: this.state.speed,
-      speeds: take.speeds.length ? take.speeds : [this.state.speed],
+      speeds: take.speeds,
       live: false,
       refreshHz: hz,
       longFrames: this.longFrames

@@ -122,12 +122,12 @@ A held value is not listed as running: the copy and the inspect card follow the 
   An element animated before it is added (`el.animate()`, then `append`) is noted from the first frame it is in the page, up to a frame late.
 - **A freeze is not a dropped-frame cluster.**
   The recorder keeps no frames while the page is frozen, so the frame before and the frame after are a freeze apart.
-  `frame()` notes each stretch of real time the page was frozen (`Take.frozenSpans`, from the first frame that saw it frozen to the first after it, or to the stop).
-  `droppedClusters` and `realToRecording` (`perf.ts`) take those spans out of real time first: no cluster in them, and every real moment inside one maps to the moment it began.
-  Frozen stepping (→) is frozen time too.
+  `frame()` notes each stretch of real time the page was frozen (`Take.frozenSpans`, kept by `FrozenSpans` in `perf.ts`: from the first frame that saw it frozen to the first after it, or to the stop).
+  A step of a frozen page (→) pushes a frame, which ends one span and starts the next, so stepping is frozen time too and each stepped frame stays near its step.
+  `droppedClusters` and `realToRecording` take those spans out of real time first: no cluster in them, a cluster ends at a freeze (jank on either side is two incidents), and every real moment inside a span maps to the moment it began.
 - **The Performance header names every speed.**
   `Take.speeds` holds each speed a frame was recorded at, in the order first used; the header reads `recorded at 1× and 0.1×` (`1×, 0.1× and 2×` for three).
-  A speed that lasted less than a frame isn't counted.
+  A speed that lasted less than a frame isn't counted, and neither is one set while frozen and only stepped at (a step moves the clock by a fixed frame, at no speed).
 
 To see the density bug, the density has to be real.
 Playwright's `deviceScaleFactor` context option does not show it: launch with `chromium.launch({ args: ["--force-device-scale-factor=2"] })` and `browser.newContext({ viewport: null })`, start a transition on `transform` with a pixel distance, and read `animation.effect.getKeyframes()`.

@@ -3,6 +3,7 @@ import {
   costLabel,
   droppedClusters,
   estimateRefreshHz,
+  FrozenSpans,
   propertyCost,
   realToRecording,
 } from "@/dev/motion-inspector/perf";
@@ -76,6 +77,16 @@ describe("a freeze in a take is not a dropped-frame cluster", () => {
     expect(found.map((c) => c.frames)).toEqual([4]);
   });
 
+  it("jank before a freeze and jank after it are two clusters, not one", () => {
+    // 4 dropped frames, then a freeze of 5s, then 4 more 100ms of live time later.
+    const a = [...frames(60, 3), 33.3 + 16.67 * 5, 33.3 + 16.67 * 5 + 16.67];
+    const end = a[a.length - 1]!;
+    const resume = end + 5000;
+    const b = [resume, resume + 16.67, resume + 16.67 * 6, resume + 16.67 * 7];
+    const found = droppedClusters([...a, ...b], 60, (r) => r, [{ from: end + 4, to: resume }]);
+    expect(found.map((c) => c.frames)).toEqual([4, 4]);
+  });
+
   it("two spans, and a take whose first frames are frozen", () => {
     const f = frames(60, 6);
     const series = [...f, f[5]! + 500, f[5]! + 516.67, f[5]! + 1100, f[5]! + 1116.67];
@@ -104,5 +115,53 @@ describe("realToRecording across a freeze", () => {
   it("goes on after the span as if it had not happened", () => {
     expect(realToRecording(real, rec, 1900, spans)).toBe(316);
     expect(realToRecording(real, rec, 1100, spans)).toBe(100);
+  });
+});
+
+describe("FrozenSpans", () => {
+  it("keeps one span from the first frame that saw the page frozen to the first after it", () => {
+    const f = new FrozenSpans();
+    f.note(false, 0, true);
+    f.note(true, 20, false);
+    f.note(true, 36, false);
+    f.note(false, 740, true);
+    f.note(false, 756, true);
+    expect(f.spans).toEqual([{ from: 20, to: 740 }]);
+  });
+
+  it("a frame pushed while frozen (a step) ends one span and starts the next", () => {
+    const f = new FrozenSpans();
+    f.note(true, 20, false);
+    f.note(true, 300, true); // →
+    f.note(true, 316, false);
+    f.note(true, 900, true); // →
+    f.note(false, 1200, true);
+    expect(f.spans).toEqual([
+      { from: 20, to: 300 },
+      { from: 300, to: 900 },
+      { from: 900, to: 1200 },
+    ]);
+  });
+
+  it("closes the span at the stop of a take that stopped frozen, and never twice", () => {
+    const f = new FrozenSpans();
+    f.note(true, 20, false);
+    f.end(500);
+    f.end(600);
+    expect(f.spans).toEqual([{ from: 20, to: 500 }]);
+  });
+
+  it("a stepped frame stays near where its step put it, not at the start of the freeze", () => {
+    // Frames: 0, 16, then a freeze from 30 with a step at 300 (recording +16) and one at 900 (+16).
+    const real = [0, 16, 300, 900];
+    const rec = [0, 16, 32, 48];
+    const spans = [
+      { from: 30, to: 300 },
+      { from: 300, to: 900 },
+    ];
+    // Within one step of the frame it follows (before: every step mapped to the freeze's start, 16).
+    const second = realToRecording(real, rec, 899, spans);
+    expect(second).toBeGreaterThanOrEqual(32);
+    expect(second).toBeLessThanOrEqual(48);
   });
 });
