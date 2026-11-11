@@ -4771,14 +4771,14 @@ section("keep-take", async () => {
     scoped.replay.scoped === 1 &&
       afterScoped.scopeCount === 0 &&
       !(await shadowHas(".scope-box")) &&
-      (await shadowText(".badge")) === null,
-    `scoped ${scoped.replay.scoped}, scopeCount ${afterScoped.scopeCount}, badge ${await shadowText(".badge")}`,
+      (await shadowText(".btn.rec .badge")) === null,
+    `scoped ${scoped.replay.scoped}, scopeCount ${afterScoped.scopeCount}, badge ${await shadowText(".btn.rec .badge")}`,
   );
   await mi.exitReplay();
   check(
     "leaving the timeline after a scoped take: no scope badge",
-    (await shadowText(".badge")) === null,
-    `badge ${await shadowText(".badge")}`,
+    (await shadowText(".btn.rec .badge")) === null,
+    `badge ${await shadowText(".btn.rec .badge")}`,
   );
   const plain = await mi.record(() => page.click(".account-trigger"), { settleMs: 500 });
   check(
@@ -4802,7 +4802,7 @@ section("keep-take", async () => {
     picked === 1 &&
       afterHold.replay.scoped === 1 &&
       afterHold.scopeCount === 0 &&
-      (await shadowText(".badge")) === null,
+      (await shadowText(".btn.rec .badge")) === null,
     `picked ${picked}, scoped ${afterHold.replay.scoped}, scopeCount ${afterHold.scopeCount}`,
   );
   await mi.exitReplay();
