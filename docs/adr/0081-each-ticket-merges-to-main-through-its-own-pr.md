@@ -1,0 +1,24 @@
+---
+status: accepted
+date: Nov 11, 2026
+---
+
+# Each ticket goes into `main` through its own PR, which Claude merges
+
+Every ticket is built on its own short-lived branch made from `main`, and goes into `main` through its own PR. The PR says `Closes #<ticket>`, sits in the ticket's GitHub milestone and is labelled `build`. Claude merges it, squashed, once CI has passed on the PR's last commit and Greptile's review of that commit has been dealt with (decision 78). Ronny reads merged PRs when he can, and asks for a revert or a fix if he wants one. A milestone is the set of issues in its GitHub milestone, not a branch: its last PR bumps the version (decision 36) and closes the milestone's plan issue. Before the site is deployed (M6), an unfinished screen on `main` reaches no player; after launch, a screen stays hidden from players until its milestone is done. M6 settles how.
+
+**Why:**
+
+- Ronny, Nov 11, 2026: "if our PR's are 30k lines and 1k is too much, its probably worth taking a closer look at and readjusting our workflow". He chose this flow, and chose that Claude merges.
+- A milestone's single build PR grew to about 30,000 lines (decision 78) and stayed open for days or weeks. The sources Ronny asked for, read on Nov 11:
+  - Google's code-review guide: "100 lines is usually a reasonable size for a CL, and 1000 lines is usually too large", because small changes are "reviewed more quickly", "less likely to introduce bugs", "easier to merge" and "simpler to roll back" ([Small CLs](https://google.github.io/eng-practices/review/developer/small-cls.html)).
+  - Trunk-based development: a branch "should only last a couple of days" ([Short-lived feature branches](https://trunkbaseddevelopment.com/short-lived-feature-branches/)).
+  - Martin Fowler: every developer merges into the mainline "at least daily", and "every commit is verified in a reference environment" ([Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html)).
+- Our tickets are already about 300 lines each (CLAUDE.md), so each ticket's PR is a reviewable size.
+- `main` has no branch protection on the free organization plan (decision 8), so nothing enforces CI before a merge. Claude merges only after `gh pr checks` shows CI passed, and passes the commit it checked to `gh pr merge --match-head-commit`, so a later push can't slip in unchecked.
+
+**Considered options:**
+
+- Rejected: Ronny merges every ticket PR. That's several a day while a milestone is being built, and the build stalls whenever he's away.
+- Rejected: keeping one branch and PR per milestone. That's what produced the 30,000-line PRs.
+- Rejected: stacked PRs, each ticket's branch built on the one before it. A ticket that depends on another waits until that one merges, which takes CI plus Greptile, about 10 minutes. Stacking would save that wait but add rebases after every merge.
