@@ -75,9 +75,10 @@ export class VirtualClock {
   }
 
   /**
-   * Virtual Date.now(). Never goes backwards, and while frozen it still
-   * increases by 1 per call, so IDs built from Date.now() (Agentation's
-   * annotation IDs) stay unique.
+   * Virtual Date.now(). Never goes backwards while running, and while frozen it
+   * still increases by 1 per call, so IDs built from Date.now() (Agentation's
+   * annotation IDs) stay unique. Unfreezing drops that lead, or Date.now would
+   * stand still until virtual time caught up with it.
    */
   dateNow(): number {
     let v = Math.floor(this.now() + this.dateOffset);
@@ -99,6 +100,7 @@ export class VirtualClock {
     if (frozen === this.frozen) return;
     this.reanchor();
     this.frozen = frozen;
+    if (!frozen) this.lastDate = -Infinity;
     this.rescheduleAll();
     if (!frozen && this.rafCallbacks.size > 0) this.requestRealFrame();
   }
@@ -133,7 +135,9 @@ export class VirtualClock {
   }
 
   private addTimer(handler: Handler, delay: number, args: unknown[], repeat: boolean): number {
-    const ms = Math.max(0, Number(delay) || 0);
+    // As in browsers: the delay is a 32-bit integer, so Infinity, NaN and 2³¹ are 0, a
+    // negative one is 0, and 2³²+300 waits 300.
+    const ms = Math.max(0, Number(delay) | 0);
     const id = this.nextId++;
     const timer: VirtualTimer = {
       id,
@@ -175,7 +179,7 @@ export class VirtualClock {
     } else {
       this.timers.delete(t.id);
     }
-    t.handler(...t.args);
+    t.handler.call(globalThis, ...t.args);
   }
 
   private rescheduleAll(): void {
@@ -190,16 +194,19 @@ export class VirtualClock {
   stepFrozen(ms: number): void {
     if (!this.frozen || !(ms > 0)) return;
     const target = this.anchorVirtual + ms;
+    // A timer added during the step waits for the next one: a callback that sets
+    // itself again would otherwise run forever inside this step.
+    const firstNewId = this.nextId;
     for (;;) {
       let next: VirtualTimer | null = null;
       for (const t of this.timers.values())
-        if (t.due <= target && (!next || t.due < next.due)) next = t;
+        if (t.id < firstNewId && t.due <= target && (!next || t.due < next.due)) next = t;
       if (!next) break;
       this.anchorVirtual = Math.max(this.anchorVirtual, next.due);
       if (next.interval !== null) next.due += next.interval;
       else this.timers.delete(next.id);
       try {
-        next.handler(...next.args);
+        next.handler.call(globalThis, ...next.args);
       } catch (err) {
         queueMicrotask(() => {
           throw err;
