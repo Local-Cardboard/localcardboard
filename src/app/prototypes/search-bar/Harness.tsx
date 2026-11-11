@@ -82,7 +82,7 @@ export function Harness() {
   return (
     <div className={styles.page}>
       {/* The phone: 375px, dark ground. Parts not designed yet are labelled boxes. */}
-      <div className={styles.phone} style={siteFont}>
+      <div className={styles.phone} data-frame="Phone" style={siteFont}>
         <div className={styles.box} style={{ height: 56 }}>
           Top bar
         </div>
