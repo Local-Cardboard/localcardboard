@@ -49,7 +49,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { devServer } from "./dev-server.mjs";
+import { ensureDevServer } from "./dev-server.mjs";
 import { BASE, DENSITY, IS_RUN, REPEAT, SERIAL, TEST_PAGE, VERBOSE } from "./motion-checks/env.mjs";
 
 // The code as it stands: the commit, and the uncommitted changes under src/.
@@ -90,7 +90,7 @@ function finish(code) {
 }
 
 // The dev server: the one already running, or one of our own for this run.
-const stopServer = await devServer(TEST_PAGE, { canStart: !process.env.MOTION_CHECK_URL });
+const stopServer = await ensureDevServer(TEST_PAGE, { canStart: !process.env.MOTION_CHECK_URL });
 
 if (!IS_RUN && (DENSITY === null || REPEAT > 1)) {
   const densities = DENSITY === null ? [1, 2] : [DENSITY];

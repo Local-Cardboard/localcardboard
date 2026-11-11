@@ -11,7 +11,8 @@
 //   - the console has an error, or the page throws;
 //   - it scrolls sideways;
 //   - a frame is empty;
-//   - something inside a frame shows past the frame's left or right edge.
+//   - something inside a frame shows past the frame's left or right edge, or
+//     its text runs wider than the frame.
 //
 // A frame is an element with `data-frame`, its value the frame's name: each
 // state on /preview, the phone on a prototype page. Frames clip sideways, so a
@@ -29,7 +30,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { findChromium } from "./chromium.mjs";
-import { devServer } from "./dev-server.mjs";
+import { ensureDevServer } from "./dev-server.mjs";
 
 const BASE = process.env.PREVIEW_CHECK_URL ?? "http://127.0.0.1:3000";
 const WIDTH = 375;
@@ -74,20 +75,32 @@ function layoutProblems() {
         continue;
       shown++;
       // The part of the box a clipping parent inside the frame leaves showing.
+      // A floating panel (position: absolute) is cut only by the parents it is
+      // placed against, not by an unpositioned one in between.
       let { left, right } = rect;
-      for (let up = el.parentElement; up !== frame; up = up.parentElement) {
-        if (getComputedStyle(up).overflowX === "visible") continue;
-        const clip = up.getBoundingClientRect();
+      let floats = getComputedStyle(el).position === "absolute";
+      for (let parent = el.parentElement; parent !== frame; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        if (floats && style.position === "static") continue;
+        floats = style.position === "absolute";
+        if (style.overflowX === "visible") continue;
+        const clip = parent.getBoundingClientRect();
         left = Math.max(left, clip.left);
         right = Math.min(right, clip.right);
       }
       const over = Math.max(box.left - left, right - box.right);
       if (over > SLACK && right > left && (!worst || over > worst.over)) worst = { el, over };
     }
-    if (!shown) problems.push(`${label} is empty`);
+    if (!shown && !frame.textContent.trim()) problems.push(`${label} is empty`);
     if (worst)
       problems.push(
         `${label}: ${name(worst.el)} shows ${Math.round(worst.over)}px past the frame's edge`,
+      );
+    // Text that runs out of a box leaves the box its width, so no element above
+    // shows it: the frame's own scroll width does.
+    else if (frame.scrollWidth > frame.clientWidth)
+      problems.push(
+        `${label}: its content is ${frame.scrollWidth}px wide in a ${frame.clientWidth}px frame`,
       );
   }
   return problems;
@@ -96,12 +109,11 @@ function layoutProblems() {
 const asked = process.argv.slice(2);
 const pages = asked.length ? asked : ["/preview", ...prototypePages()];
 
-const stopServer = await devServer(`${BASE}${pages[0]}`, {
-  canStart: !process.env.PREVIEW_CHECK_URL,
-});
-const browser = await chromium.launch({ executablePath: findChromium() });
+const stopServer = await ensureDevServer(BASE, { canStart: !process.env.PREVIEW_CHECK_URL });
 const failures = [];
+let browser;
 try {
+  browser = await chromium.launch({ executablePath: findChromium() });
   for (const path of pages) {
     const page = await browser.newPage({ viewport: { width: WIDTH, height: 812 } });
     const fail = (problem) => failures.push(`${path}: ${problem}`);
@@ -126,7 +138,7 @@ try {
     await page.close();
   }
 } finally {
-  await browser.close();
+  await browser?.close();
   stopServer();
 }
 

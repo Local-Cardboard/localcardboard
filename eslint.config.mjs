@@ -35,9 +35,9 @@ export default defineConfig([
     },
   },
   {
-    // The motion inspector's browser checks are plain JavaScript, one file per
-    // section, each importing its helpers from harness.mjs. Nothing type-checks
-    // them, so a helper a section uses but didn't import is caught here.
+    // The browser checks are plain JavaScript (the motion inspector's are one
+    // file per section, each importing its helpers from harness.mjs). Nothing
+    // type-checks them, so a name used but not imported is caught here.
     files: [
       "src/tools/motion-inspector-check.mjs",
       "src/tools/motion-checks/**",
