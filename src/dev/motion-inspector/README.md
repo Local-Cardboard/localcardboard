@@ -86,7 +86,7 @@ One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
 Removing the freeze sheet restarts every CSS animation from 0, so leaving a take (discard, or ⇧R for a new one) used to replay the intro of anything that had finished before the take began (the test page's sections dropped to opacity 0 and rose again for about 450ms, and the next take listed them).
 `Replay.enter` now notes the page's finished CSS animations before the sheet goes on, and `exit` finishes each again.
 A finished animation without a forward fill is no longer in `getAnimations()`, so those are found as a rendered element (or its `::before`/`::after`) whose computed `animation-name` has no unfinished animation.
-An element with no box when the take began (`display: none`) is not noted: it starts its animation when it appears, as it would have live.
+Elements inside the page's own shadow roots are not scanned (replay doesn't cover them either). An element with no box when the take began (`display: none`) is not noted: it starts its animation when it appears, as it would have live.
 
 A radio checked in a take records the group's other radio going from checked to unchecked as well (`recorder.ts` `radioGroup`), so scrubbing back checks the one the browser had unchecked.
 

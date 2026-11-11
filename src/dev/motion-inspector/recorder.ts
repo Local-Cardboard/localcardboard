@@ -549,7 +549,9 @@ export class Recorder {
     // The browser unchecked the group's other radio; scrubbing back must check it again.
     if (el instanceof HTMLInputElement && el.type === "radio" && next === true) {
       for (const other of radioGroup(el)) {
-        if (other === el || this.lastValues.get(other) !== true) continue;
+        // A radio mounted after the take began has no noted value: its markup's.
+        const was = this.lastValues.has(other) ? this.lastValues.get(other) : other.defaultChecked;
+        if (other === el || was !== true) continue;
         this.lastValues.set(other, false);
         this.take.ops.push({ t, type: "value", el: other, prop, old: true, next: false });
       }

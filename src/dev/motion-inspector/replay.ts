@@ -140,7 +140,12 @@ export class Replay {
   }
 
   enter(): void {
-    this.finishedBefore = finishedCssAnimations();
+    try {
+      this.finishedBefore = finishedCssAnimations();
+    } catch (err) {
+      // Without the list, intros restart on exit, as they did before; the take still opens.
+      console.warn("[motion-inspector] couldn't note the page's finished animations", err);
+    }
     this.sheet = document.createElement("style");
     this.sheet.setAttribute("data-motion-inspector-replay", "");
     this.sheet.textContent = FREEZE_CSS;

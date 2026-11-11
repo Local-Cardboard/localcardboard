@@ -4721,6 +4721,33 @@ section("exit", async () => {
     JSON.stringify(left),
   );
   await page.click("[data-radio-choice] [value=a]");
+
+  // A group mounted during the take, with A checked in its markup: the same.
+  await engine(() => window.__motionInspector.startRecording());
+  await engine(() => {
+    const box = document.createElement("div");
+    box.dataset.lateRadios = "";
+    box.style.cssText = "position:fixed;left:0;bottom:0;z-index:10";
+    box.innerHTML =
+      '<input type="radio" name="late" value="a" checked><input type="radio" name="late" value="b">';
+    document.body.append(box);
+  });
+  await wait(300);
+  await engine(() => document.querySelector("[data-late-radios] [value=b]").click());
+  await wait(200);
+  await engine(() => window.__motionInspector.stopRecording());
+  await engine(() => window.__motionInspector.seek(150));
+  const lateAt = await engine(() => ({
+    a: document.querySelector("[data-late-radios] [value=a]")?.checked,
+    b: document.querySelector("[data-late-radios] [value=b]")?.checked,
+  }));
+  check(
+    "a radio group mounted in the take: before the choice A is checked and B is not",
+    lateAt.a === true && lateAt.b === false,
+    JSON.stringify(lateAt),
+  );
+  await engine(() => window.__motionInspector.exitReplay());
+  await engine(() => document.querySelector("[data-late-radios]")?.remove());
 });
 
 try {
