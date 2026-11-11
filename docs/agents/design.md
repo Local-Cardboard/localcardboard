@@ -78,7 +78,7 @@ A change that reaches past one component (colour, type, spacing, the feel of the
 
 ## Paper
 
-- Paper runs on Ronny's Mac. The MCP reaches it through an SSH tunnel: "connection refused" means the tunnel is down, and a timeout means Paper isn't answering. Wait for Ronny to bring it back.
+- The `paper` MCP is Paper's remote server (`https://mcp.paper.design/`), signed in inside Claude Code; no tunnel or Mac app needed (Nov 11, 2026). No file is open by default, so pass `fileId` on every call (`list_resources` lists them). If the tools fail, sign in again through `/mcp`. Nothing else can drive Paper: the server refuses requests without that sign-in, so there is no curl route.
 - The file is "Local Cardboard – Site". Pages, top to bottom: `00 Read me`, `01 Moodboard`, a divider, `10 Components`, a divider, `98 Flow map (retired)`, `99 Archive`. `20 Screens` is added under `10 Components` only if screens are put together in Paper. No tool deletes a page; that's Ronny's.
 - **House rules ("Paper workspace house rules", #226, revised Nov 8 and Nov 9).** The page is the view Ronny works in, so its layout is part of the design:
   - **Components page.** One section per screen, in the player's path (Search, Results, Card view, Shop page), each under a full-width `Section / <Screen>` heading. A component sits in the section of the screen where it first appears; its label says where else it's used.
@@ -91,7 +91,7 @@ A change that reaches past one component (colour, type, spacing, the feel of the
   - **Columns.** Label 280px at x 0, references and approved copies 375px from x 360 with 80px gaps, notes 240px. Paper places new artboards anywhere, so move each with `update_styles` `left`/`top` straight after creating it.
   - Work only on the page your task names. A component's references go in its row's references slot; `01 Moodboard` gets references only when Ronny asks.
   - Never delete an artboard; archive it with the date in its name (`YYYY-MM-DD · <name>`).
-  - **Locks.** A lock in Paper doesn't stop its MCP tools, so a hook on this branch, the lock guard (`.claude/hooks/paper-lock-guard.mjs`), refuses any Paper change to a locked layer, to anything inside one, or to anything holding one. Duplicating a locked layer is allowed: work on the copy. Before changing anything you didn't make in this task, still read its children first. The guard doesn't see Paper driven by curl, so use curl only to read.
+  - **Locks.** A lock in Paper doesn't stop its MCP tools, so check it yourself. Before changing, renaming, moving, replacing or deleting a layer you didn't make in this task, or writing or duplicating into one, read it with `get_node_info` and follow `parentId` up to the artboard; if any of them has `isLocked`, leave it alone or ask Ronny to unlock it. Before replacing, moving or deleting, also read every layer inside it (`childIds`, a level at a time) for a lock. Duplicating a locked layer to an unlocked place is allowed: work on the copy. (A hook enforced this until Nov 11, 2026; it can't sign in to Paper's remote server.)
   - Read `get_basic_info` first, pass `pageId` explicitly, and end with `finish_working_on_nodes`. Paper can't screenshot a whole page, so check each artboard and the positions `get_basic_info` reports.
   - Tokens come from "Type, spacing and gray systems" (#229) once its values are settled, not before.
   - When the rules change, update this section and the `00 Read me` artboard in the same task.
