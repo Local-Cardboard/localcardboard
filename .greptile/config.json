@@ -1,5 +1,5 @@
 {
-  "autoReview": ["open", "push"],
+  "autoReview": ["open"],
   "triggerOnDrafts": true,
   "strictness": 2,
   "commentTypes": ["logic", "syntax"],
