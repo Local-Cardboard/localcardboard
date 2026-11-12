@@ -58,4 +58,12 @@ describe("the format-on-edit hook", () => {
 
     expect(edited(elsewhere, "a.ts", written)).toEqual({ code: 0, said: "", now: written });
   });
+
+  it("does nothing, silently, for a file outside any git checkout", () => {
+    // Claude's scratch files are written outside the repo.
+    const scratch = mkdtempSync(join(tmpdir(), "format-on-edit-"));
+    const written = "export const   a = {b:1}\n";
+
+    expect(edited(scratch, "a.ts", written)).toEqual({ code: 0, said: "", now: written });
+  });
 });
