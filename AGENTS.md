@@ -1,11 +1,12 @@
 # For agents that are not Claude
 
-You are here to review: Codex's Sol before a PR opens, or a council seat. Claude builds and merges; its rules are in `CLAUDE.md`.
+You are here to review: Codex's Sol or Antigravity's Hydrogen before a PR opens, or a council seat. Claude builds and merges; its rules are in `CLAUDE.md`.
 
 - **Read and report only.** Never edit a file, commit, push, comment on GitHub, label, close or merge. Your sandbox may let you; the rule holds anyway. Fixes stay with Claude.
 - Start no helpers or sub-agents.
 - Before reviewing, read "Hard rules" and "Conventions" in `CLAUDE.md`. They are written once, there.
 - Sol: your brief is `docs/agents/sol-review.md`.
+- Hydrogen: your brief is `docs/agents/hydrogen-review.md`.
 
 ## Code Review Rules
 

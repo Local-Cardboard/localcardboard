@@ -31,14 +31,17 @@ describe("what CLAUDE.md and the other agents' files point to", () => {
     expect(paths.filter((path) => !found(path))).toEqual([]);
   });
 
-  // Reviewers that are not Claude read AGENTS.md, and Sol is pointed at its brief; both
-  // send the reader on to other files, as CLAUDE.md does.
-  it.each(["AGENTS.md", "docs/agents/sol-review.md"])("%s names only files that exist", (file) => {
-    const paths = pathsNamedIn(file);
+  // Reviewers that are not Claude read AGENTS.md, and Sol and Hydrogen are each pointed
+  // at a brief; all three send the reader on to other files, as CLAUDE.md does.
+  it.each(["AGENTS.md", "docs/agents/sol-review.md", "docs/agents/hydrogen-review.md"])(
+    "%s names only files that exist",
+    (file) => {
+      const paths = pathsNamedIn(file);
 
-    expect(paths).toContain("CLAUDE.md");
-    expect(paths.filter((path) => !found(path))).toEqual([]);
-  });
+      expect(paths).toContain("CLAUDE.md");
+      expect(paths.filter((path) => !found(path))).toEqual([]);
+    },
+  );
 
   // A worktree in .claude/worktrees may have no node_modules of its own and use the
   // main folder's, as Node does, so a node_modules path is looked for upwards too.

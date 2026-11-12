@@ -19,3 +19,7 @@ When tickets are built, Fable orchestrates and writes no ticket code beyond smal
 - Rejected: Claude keeps reviewing its own tickets with a fresh thread. Cheaper in Codex quota, but the same model's blind spots; it stays as the fallback when Sol is at its limit.
 - Rejected: Sol or Antigravity build tickets. The $20 plans don't have the room.
 - Rejected: a council on every ticket PR. Three deep reviews a ticket is what the two fix rounds exist to avoid; Ronny can still say "council" on one.
+
+**Changes:**
+
+- Nov 12, 2026 (#342, Ronny in chat): Gemini 4 Hydrogen was released that day, and Ronny added it to our reviews beside Sol. It reads each code ticket once before its PR opens, on Antigravity at thinking level high. Fix rounds stay with Sol alone, Sol keeps the last word on a finding Claude turns down, and no merge waits on Hydrogen: if it is out of quota or can't be reached, the PR goes on with Sol alone and says so. Why one read and no wait: a second model finds the most on the first read, and Google publishes no number for the plan's allowance, with users reporting lockouts of several days (`docs/research/codex-and-antigravity.md`). The council's Antigravity seat is unchanged. Its brief is `docs/agents/hydrogen-review.md`.
