@@ -17,8 +17,9 @@
 // Options:
 //   --detail=brief|moderate|detailed|granular   the detail level (the page's own: Moderate)
 //   --filter=involved|active|all   which animations the interaction didn't start are
-//                       listed, as ⇧F cycles: none, those running at the playhead, or
-//                       all, loops included (the page's own: involved)
+//                       listed, as ⇧F cycles: none; script-driven ones and finite ones
+//                       running at the playhead (never a loop); or all, loops included
+//                       (the page's own: involved)
 //   --trim=<in>-<out>   trim the take to these ms before copying, as the handles do
 //   --at=<ms>           move the playhead there before copying
 //   --settle=<ms>       how long the take runs on after the last step (800; 1500 for
