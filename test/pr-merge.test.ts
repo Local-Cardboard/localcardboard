@@ -221,8 +221,7 @@ describe("pr:merge", () => {
 
     expect(await ranPrMerge(["main"], standIn(), merger, ready)).toEqual({
       code: 2,
-      printed:
-        "Usage: npm run pr:merge <PR number> [--reviewer-out <reviewer>]... | [--merge-anyway]",
+      printed: "Usage: npm run pr:merge <PR number> [reviewer-out <reviewer>]... | [merge-anyway]",
     });
     expect(await ranPrMerge(["307"], standIn({ state: "merged" }), merger, ready)).toEqual({
       code: 3,

@@ -247,7 +247,7 @@ export async function ranPrMerge(
   args: string[],
   github: PrReader,
   merger: PrMerger,
-  options: { now?: Date; conditions?: Condition[] } = {},
+  options: { now?: Date; conditions?: Condition[]; npmTook?: string[] } = {},
 ) {
   const lines: string[] = [];
   const code = await runPrMerge(args, {
@@ -256,6 +256,7 @@ export async function ranPrMerge(
     now: options.now ?? NOW,
     print: (line) => lines.push(line),
     ...(options.conditions && { conditions: options.conditions }),
+    ...(options.npmTook && { npmTook: options.npmTook }), // #320
   });
   return { code, printed: lines.join("\n") };
 }
