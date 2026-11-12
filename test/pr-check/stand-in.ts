@@ -18,6 +18,7 @@ import type { LocalGit, Worktree } from "@/tools/pr-check/tidy"; // #321
 // each call it was asked recorded.
 export const LAST_COMMIT = "43d59a8d7a1d0cd807da370ae58152fdbe0d72c6";
 export const PUSHED_AT = new Date("2026-11-12T17:14:09Z");
+export const COMMITTED_AT = new Date("2026-11-12T17:13:40Z"); // #348
 export const NOW = new Date("2026-11-12T17:20:00Z");
 export const HEAD_BRANCH = "m13-319-pr-merge"; // #321
 
@@ -52,6 +53,9 @@ export type Facts = {
   // #319. Unless a test says otherwise the wording has no closing words off a line
   // of their own.
   wording?: PrWording;
+
+  /** #348: the last commit's committer date; COMMITTED_AT unless given. */
+  committedAt?: Date | null;
 
   /** #321: the PR's head branch; HEAD_BRANCH unless given. */
   branch?: string;
@@ -193,6 +197,13 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       asked.push("openPullRequests");
       if (facts.failing) throw new GithubError(facts.failing, false);
       return facts.openPrs ?? [];
+    },
+
+    // #348
+    async committedAt(sha) {
+      asked.push(`committedAt ${sha}`);
+      onCommit(sha);
+      return facts.committedAt === undefined ? COMMITTED_AT : facts.committedAt;
     },
 
     // #319

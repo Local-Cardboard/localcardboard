@@ -131,6 +131,14 @@ export function githubReader(run: Gh = gh): PrReader {
       }));
     },
 
+    // #348
+    async committedAt(commit) {
+      const { commit: found } = get<{ commit: { committer: { date: string } | null } }>(
+        `commits/${commit}`,
+      );
+      return found.committer ? new Date(found.committer.date) : null;
+    },
+
     // #319: squashMessage decides what of each commit lands on main.
     async wording(pr) {
       const { title, body } = get<{ title: string; body: string | null }>(`pulls/${pr}`);
