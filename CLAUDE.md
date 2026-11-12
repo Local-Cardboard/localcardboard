@@ -30,8 +30,8 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 - Size each ticket to one behaviour, about 300 changed lines with tests. Base the estimate on past tickets' whole size, checks and tests included: `docs/agents/issue-tracker.md`, "Ticket size".
 - The shared folder stays on `main`; switch it only when Ronny names a branch. Build every ticket in its own git worktree.
 - `/implement-spec` and `/implement`: `main` is the integration branch. Merging a ticket means its own PR, opened and merged per `docs/agents/greptile.md`, "A ticket's PR"; skip the skill's draft PR. A ticket that depends on another starts from `main` once that one has merged.
-- `/implement-spec`: point each builder at `docs/agents/builder-brief.md`, and add only what's particular to its ticket.
-- `/implement`: every round of changes, Ronny's follow-ups included, ends with `/mattpocock-skills:code-review` from the last reviewed commit; name that commit in the round's report.
+- Who does what in a build: `docs/agents/models.md`. `/implement-spec`: point each builder at `docs/agents/builder-brief.md`, plus its ticket's particulars.
+- `/implement`: every round of changes, Ronny's follow-ups included, ends with Sol's review from the last reviewed commit; name it in the report.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
 - If a change touches more than one container (web, database, imports), say so up front.
 - Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month. The budget now is Blacksmith's 3,000 free minutes a month on the 2-CPU runner (decision 21).
