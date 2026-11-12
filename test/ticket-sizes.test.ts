@@ -83,14 +83,17 @@ describe("ticket:sizes", () => {
     const github = standIn([pr293, pr308, pr335]);
     const m13 = "M13: Tighten the agent workflow";
 
-    // After npm's `--`, and as npm passes it when it took the flag as its own.
+    // After npm's `--`, as npm passes it when it took the flag as its own, and as
+    // `--milestone=<title>`, which npm takes whole.
     for (const { lines } of [
       await ran(["--milestone", m13], github),
       await ran([m13], github, { npm_config_milestone: "true" }),
+      await ran([], github, { npm_config_milestone: m13 }),
     ])
       expect(lines.slice(2).map((line) => line.split(" | ")[1])).toEqual(["#335"]);
 
     expect((await ran(["M13"], github)).code).toBe(2);
+    expect((await ran(["stray"], github, { npm_config_milestone: m13 })).code).toBe(2);
     expect((await ran(["--milestone", "M99"], github)).lines).toEqual(["No merged PR in M99."]);
   });
 });

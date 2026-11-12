@@ -84,7 +84,7 @@ function milestoneArg(args: string[], env: TicketSizesDeps["env"]): string | nul
     return fromNpm === "" || fromNpm === "true" ? false : fromNpm;
   }
   if (args.length === 2 && args[0] === "--milestone" && args[1]) return args[1];
-  if (args.length === 1 && env.npm_config_milestone !== undefined && args[0]) return args[0];
+  if (args.length === 1 && env.npm_config_milestone === "true" && args[0]) return args[0];
   return false;
 }
 
@@ -98,7 +98,8 @@ async function row(pr: MergedPr, github: SizeReader): Promise<string> {
     split[kind(file.path)] += file.additions;
   const all = split.source + split.tests + split.docs;
   const cells = [ticket === null ? "" : `#${ticket}`, `#${pr.number}`, estimate, first];
-  return `| ${[...cells, split.source, split.tests, split.docs, all].join(" | ")} |`;
+  const joined = [...cells, split.source, split.tests, split.docs, all].join(" | ");
+  return `| ${joined} |`;
 }
 
 /** The first issue a closing phrase names in the PR's body. */
@@ -110,8 +111,14 @@ function closedIssue(body: string): number | null {
 
 /** A ticket's "Estimate:" line, up to its first comma or full stop; blank without one. */
 function estimateOf(body: string): string {
-  const line = /Estimate:\s*(.*)/.exec(body);
-  return line ? line[1]!.split(/,|\.(?:\s|$)/)[0]!.trim() : "";
+  const line = /Estimate:[ \t]*(.*)/.exec(body);
+  // A pipe in the text would start another column of the table.
+  return line
+    ? line[1]!
+        .split(/,|\.(?:\s|$)/)[0]!
+        .trim()
+        .replaceAll("|", "\\|")
+    : "";
 }
 
 function kind(path: string): "source" | "tests" | "docs" {
