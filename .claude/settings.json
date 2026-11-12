@@ -17,6 +17,9 @@
     "deny": [
       "Bash(gh auth *)",
       "Bash(gh pr merge *)",
+      "Bash(gh -R * pr merge *)",
+      "Bash(gh --repo * pr merge *)",
+      "Bash(gh --repo=* pr merge *)",
       "Read(./.env)",
       "Read(./.env.local)",
       "Read(./secrets/**)"
