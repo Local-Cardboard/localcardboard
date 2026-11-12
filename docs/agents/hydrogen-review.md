@@ -36,7 +36,7 @@ H2 …
 - You read the ticket once. Fix rounds are Sol's alone, and there is no second Hydrogen round.
 - Claude fixes a finding of yours or turns it down with its reason. A turned-down one goes to Sol in the fix round, as an outside reviewer's does, and Sol has the last word (`docs/agents/sol-review.md`, "Last word").
 - No merge waits on you. If you are out of quota or can't be reached, the PR goes on with Sol alone and its body says so.
-- The PR body lists your findings beside Sol's in "Decided" (fixed) or "Review comments turned down".
+- The PR body lists your findings beside Sol's in "Decided" (fixed) or "Review comments turned down", and what only you caught under "Only Hydrogen" (`docs/agents/pull-requests.md`, "The PR body").
 
 ## Proved twice
 
