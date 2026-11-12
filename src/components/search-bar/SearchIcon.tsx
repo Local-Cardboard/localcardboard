@@ -5,13 +5,16 @@ import styles from "./search-icon.module.css";
  * What the icon is doing:
  * - `rest`: the magnifier players expect;
  * - `deck`: a fan of three cards (the bar is in use, and empty);
- * - `stack`: the cards as a tight stack, still (something is typed);
+ * - `stack`: the cards as a tight stack, still (something is typed, and
+ *   nothing was found for it);
  * - `load`: the cards gather into the stack and shuffle, for as long as the
  *   player types or a search is in flight. A shuffle only ever means that;
+ * - `hint`: the cards half open and the centre card, Amber, pokes out a
+ *   little (a match while the player is still typing: "it might be this one");
  * - `found`: the stack fans out and the centre card lifts and turns Amber
  *   (the search finished).
  */
-export type SearchIconState = "rest" | "deck" | "stack" | "load" | "found";
+export type SearchIconState = "rest" | "deck" | "stack" | "load" | "hint" | "found";
 
 // One run of the shuffle (search-icon.module.css, part 3).
 const RUN_MS = 400;
@@ -54,8 +57,8 @@ function settle(icon: HTMLElement | null) {
  * The state the icon draws. A shuffle run is never cut part-way, which would
  * snap the cards back: when the shuffling is over, the state drawn waits for
  * the end of the run in progress on the element `run` points at. And a
- * letter typed always gets one whole run, even when the typing is over
- * before the cards have gathered ("stack" is where typing ends).
+ * shuffle asked for always plays one whole run, even when its answer comes
+ * before the cards have gathered: one letter, one shuffle.
  *
  * The one exception: back to the magnifier. Someone tapped or clicked away,
  * so the icon answers at once. `leaving` is true for LEAVE_MS while the cards,
@@ -87,16 +90,15 @@ function useDrawnState(state: SearchIconState) {
       const now = Number(clock.currentTime ?? 0);
       const into = now % RUN_MS;
       if (clock.playState !== "running") {
-        // The cards are still gathering. A letter typed is owed its shuffle:
-        // look again shortly. Anything else is drawn now.
-        if (state !== "stack") return setDrawn(state);
+        // The cards are still gathering. A shuffle asked for is owed one
+        // whole run (one letter, one shuffle): look again shortly.
         timer = setTimeout(draw, 30);
         return;
       }
       // Stop on a run's end. Part-way through, wait for it: also when this
       // timer fired late (a busy page, as when results arrive) and the next
-      // run is under way, and for the first run of a letter typed.
-      const owed = state === "stack" && now - began.current < RUN_MS - LATE_MS;
+      // run is under way, and for the first run, however soon the answer came.
+      const owed = now - began.current < RUN_MS - LATE_MS;
       if (into > LATE_MS || owed) timer = setTimeout(draw, RUN_MS - into);
       else setDrawn(state);
     };

@@ -136,7 +136,7 @@
 }
 
 /* Amber comes in over 200ms and goes in 120ms, quicker than the card around it. */
-.icon[data-state="found"] .found {
+.icon:is([data-state="found"], [data-state="hint"]) .found {
   opacity: 1;
   transition-duration: 200ms;
 }
@@ -256,6 +256,21 @@
 
 .icon[data-state="found"] .centre {
   transform: rotate(0deg) translateY(-3px);
+}
+
+/* A match while the player is still typing ("it might be this one", Ronny,
+   Nov 11): the cards half open, between the stack's 10° and the fan's 22°,
+   and the Amber card pokes out half as far as a found one. */
+.icon[data-state="hint"] .left {
+  transform: rotate(-16deg);
+}
+
+.icon[data-state="hint"] .centre {
+  transform: rotate(0deg) translateY(-1.5px);
+}
+
+.icon[data-state="hint"] .right {
+  transform: rotate(16deg);
 }
 
 @media (prefers-reduced-motion: reduce) {

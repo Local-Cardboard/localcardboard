@@ -14,8 +14,9 @@ import styles from "./search-bar.module.css";
 // - The icon rests as a magnifier. When the bar is tapped it turns into a fan
 //   of three cards. With something typed the cards are a stack, which shuffles
 //   while the player types and while a search loads, and at no other time.
-//   When the search is done the stack fans out with its centre card lifted,
-//   and stays so until the bar is tapped again. Deleting everything typed
+//   A match while typing half opens the cards, an Amber card poking out; a
+//   finished search fans them out with that card lifted; typed text that
+//   finds nothing leaves the stack still. Deleting everything typed
 //   turns the cards back into the magnifier (SearchIcon.tsx).
 // - A tap on the line opens the ledger in a panel over the page, so nothing
 //   below moves: every filter in plain words, and "Clear filters". A press outside
@@ -208,10 +209,15 @@ export function SearchBar({
 
   // The icon follows the bar: idle and empty, the magnifier; tapped and still
   // empty, a fan of cards; with something typed, a stack of them, which
-  // shuffles while the player types and while a search loads.
+  // shuffles while the player types and while a search loads. When the typing
+  // stops it says what came back (Ronny, Nov 11, 2026): with a match, the
+  // cards half open and an Amber card pokes out, "it might be this one"; with
+  // none, the stack is still. Once the player has left the bar (a search
+  // sent, a match tapped), a result is the full fan with its card lifted.
   let icon: SearchIconState;
   if (focused || show === "focused") {
     if (status === "searching" || typing) icon = "load";
+    else if (status === "found") icon = "hint";
     else if (value !== "") icon = "stack";
     else icon = emptied ? "rest" : "deck";
   } else if (status !== "idle") {
