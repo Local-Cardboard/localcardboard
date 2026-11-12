@@ -1,0 +1,54 @@
+# Which model does what
+
+For the session that orchestrates a build. Agreed with Ronny on Nov 12, 2026 (#302; decision 82).
+
+## Roles
+
+| Role | Model | Job |
+| --- | --- | --- |
+| Orchestrator | Fable, at the effort Ronny sets for the thread | Briefs, watches diffs, integrates, answers reviews, merges. Writes no ticket code except small review fixes (one file, no new test file). |
+| Explorer | Sonnet 5.5 on high to read and report; Haiku 5.5 for plain lookups | Runs only when a ticket doesn't name its files. |
+| Builder | Opus 5.5 on medium; on high for a migration, search grammar, timing or concurrency. Never below medium. | Builds one ticket test-first (`docs/agents/builder-brief.md`). Takes back review fixes too large for the orchestrator. |
+| Tester | Sonnet 5.5 on medium; Opus 5.5 on medium for browser and motion checks | Didn't write the code. Runs the full suite and tries the ticket's own examples for real, and reports what it saw. Never edits code. |
+| Sol (Codex) | `gpt-6.1-sol`, on high at most | Reviews only (`docs/agents/sol-review.md`): the ticket list once per milestone; each ticket before its PR opens; one read-only second opinion when work is stuck. Never builds. |
+| Antigravity | `gemini-4-argon`, falling back to `gemini-3.8-flash` | A council seat only. No merge waits on it. |
+
+- **Where the roles apply:** building tickets. Design sessions, grillings and doc PRs stay with Fable directly, with an explorer only when needed.
+- **What Ronny sees:** he approves the ticket list once at the start, with each ticket's model and effort; then one line per merged ticket, and questions only for feature, cost or outside-rule choices.
+- **Source-reading fan-outs** keep their split: Sonnet reads, Opus takes the second look, the main session writes.
+- **Sol at its limit:** the review runs on a fresh Claude thread that has seen none of the work, where the bug review is Anthropic's `code-review`, and the PR body says so. No Codex credits are bought.
+
+## Stuck ladder
+
+1. A builder fails the same ticket twice.
+2. Sol gives one read-only opinion.
+3. Only if that doesn't fix it, a Fable helper on high takes the ticket.
+
+Ronny is told each time the ladder moves a step. The orchestrator may also ask Sol for a second opinion on its own: one thread per problem, mentioned in the report.
+
+## Tickets at once
+
+Two for the first milestone that builds code tickets on these roles, then three if Sol's quota had room and no timing check failed from load. Both numbers are reported at the end of that milestone. The real limits are Sol's quota (up to three threads a ticket), timing checks under load and Postgres's 20 connections, not memory. One full test run at a time.
+
+## Council
+
+- Only when Ronny says "council". For designs, prototypes and big decisions; not a ticket PR unless he says it on one.
+- Seats: Claude Opus 5.5, Codex `gpt-6.1-sol`, Antigravity `gemini-4-argon`, each on high.
+- Two rounds, a review and a re-check after fixes, unless he asks for another.
+- A member that can't be reached is named, and the council runs with the other two.
+
+tstack's `council` and `sol-loop` skills are not edited. Where they differ, this doc wins: the seats above, Sol on high at most, two rounds where `council` says "until all delegates are satisfied", and run with two where it says to report and stop.
+
+## Starting a helper
+
+Every helper with a model or effort of its own is started with T3 Code's `delegate_task`; the first call in a thread comes after one `orchestrator_capabilities` call, which lists the providers, models and options on this machine. A helper sees only its task text, so the brief names the files to read: the ticket, the spec sections, and the doc for its role.
+
+| Helper | Target | Also |
+| --- | --- | --- |
+| Builder | provider `claudeAgent`, model `claude-opus-5-5`, option `effort` | `isolation: "worktree"`, role `implementation` |
+| Tester | provider `claudeAgent`, model `claude-sonnet-5-5` (`claude-opus-5-5` for browser and motion checks), option `effort` | the builder's worktree by path; role `test` |
+| Explorer | provider `claudeAgent`, model `claude-sonnet-5-5` to read and report, `claude-haiku-5-5` for plain lookups, option `effort` | role `research` |
+| Sol | provider `codex`, model `gpt-6.1-sol`, option `reasoningEffort: "high"` | role `review`; one thread per review |
+| Antigravity | provider `antigravity`, model `gemini-4-argon` | role `review`; give its brief inline, it can't read Claude's scratchpad |
+
+The orchestrator doesn't poll a helper: its completion wakes the thread. How T3 Code, Codex and Antigravity behave (what a helper can read, their limits, where each looks for skills) is in `docs/research/t3-code.md` and `docs/research/codex-and-antigravity.md`.

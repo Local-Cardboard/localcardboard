@@ -107,4 +107,21 @@ describe("pr:ready, our own review", () => {
 
     expect(printed).toContain("a review of ours of 43d59a8, recorded on the PR as");
   });
+
+  // With the command's own list of conditions, so taking this one or behind-main out
+  // of the list (src/tools/pr-check/conditions.ts) fails a test.
+  it("is checked by the command itself, as is a PR behind main", async () => {
+    const github = standIn({
+      changedFiles: TICKET,
+      mainChanged: { files: ["src/tools/pr-ready.ts"], complete: true },
+    });
+
+    const { code, printed } = await ranPrReady(["329"], github);
+
+    expect(printed).toContain("- a review of ours of 43d59a8");
+    expect(printed).toContain(
+      "- main merged into the branch: main has changed src/tools/pr-ready.ts",
+    );
+    expect(code).toBe(1);
+  });
 });
