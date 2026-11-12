@@ -5,7 +5,7 @@ date: Nov 11, 2026
 
 # Each ticket goes into `main` through its own PR, which Claude merges
 
-Every ticket is built on its own short-lived branch made from `main`, and goes into `main` through its own PR. The PR says `Closes #<ticket>`, sits in the ticket's GitHub milestone and is labelled `build`. Claude merges it, squashed, once CI has passed on the PR's last commit and both outside reviews of that commit, Greptile's (decision 78) and CodeRabbit's, have been dealt with. Ronny reads merged PRs when he can, and asks for a revert or a fix if he wants one. A milestone is the set of issues in its GitHub milestone, not a branch: its last PR bumps the version (decision 36) and closes the milestone's plan issue. Before the site is deployed (M6), an unfinished screen on `main` reaches no player; after launch, a screen stays hidden from players until its milestone is done. M6 settles how.
+Every ticket is built on its own short-lived branch made from `main`, and goes into `main` through its own PR. The PR says `Closes #<ticket>`, sits in the ticket's GitHub milestone and is labelled `build`. Claude merges it, squashed, once CI has passed on the PR's last commit and both outside reviews of that commit, Greptile's (decision 78) and CodeRabbit's, have been dealt with. Ronny reads merged PRs when he can, and asks for a revert or a fix if he wants one. A milestone is the set of issues in its GitHub milestone, not a branch: its last PR bumps the version when the milestone changed what runs in production (decision 36) and closes the milestone's plan issue. Before the site is deployed (M6), an unfinished screen on `main` reaches no player; after launch, a screen stays hidden from players until its milestone is done. M6 settles how.
 
 **Why:**
 
