@@ -6,14 +6,14 @@ You read and report. Never edit a file, commit, push, comment on GitHub, label o
 
 ## Before you start
 
-1. Read `AGENTS.md`, then "Hard rules" and "Conventions" in `CLAUDE.md`.
+1. `AGENTS.md` is already in your context when the thread starts (Codex loads it from the repo root); read "Hard rules" and "Conventions" in `CLAUDE.md`.
 2. Read the ticket with its comments (`gh issue view <n> --json title,body,comments`) and the spec sections it names (`docs/agents/issue-tracker.md`, "Read one spec section").
 3. Run the diff command you were given, once, and `git status --short` in the worktree. Use that one diff for the whole review.
 
 ## The review: two skills, in this order
 
-1. **Bugs.** Run your `review-agent` skill on the diff. Call it by name: Codex does not pick it by itself. It applies the `## Code Review Rules` section of `AGENTS.md`. Say in your report whether it ran.
-2. **Standards and spec.** Run the skill at `.agents/skills/code-review/SKILL.md` (Matt Pocock's `code-review`; open the file if the skill isn't listed). It runs as two passes in your one thread, Standards and then Spec. The fixed point is the base of the diff you were given; the spec source is the ticket and the spec sections it names; the tracker doc it asks for is `docs/agents/issue-tracker.md`.
+1. **Bugs.** Run your `review-agent` skill on the diff. Codex does not pick it by itself and does not list it among your skills: it is a Codex system skill, so open its skill file (the `review-agent` folder under .codex/skills/.system in the home folder) and follow it. Use the diff you were given, not the skill's own diff command. It applies the `## Code Review Rules` section of `AGENTS.md`. Say in your report whether it ran.
+2. **Standards and spec.** Run the skill at `.agents/skills/code-review/SKILL.md` (Matt Pocock's `code-review`; Codex lists it, and the file is there if it doesn't). It runs as two passes in your one thread, Standards and then Spec. The fixed point is the base of the diff you were given; the spec source is the ticket and the spec sections it names; the tracker doc it asks for is `docs/agents/issue-tracker.md`.
 
 ## Report
 
@@ -45,3 +45,7 @@ Claude fixes a finding of yours, or sends it back to you once with its reason fo
 ## Keeping the copied skill current
 
 `.agents/skills/code-review/` is a copy of Matt's skill, version 1.3.1, with one change (two passes in one thread). When his plugin changes the skill, copy it again and make that change again; the comment at the top of the skill file says what the change is.
+
+## Proved once
+
+On Nov 12, 2026 (#314) a Sol thread started with T3 Code's delegate tool, pointed only at this brief, reviewed #316's diff. Seen: `AGENTS.md` was in its context before it opened a file; `review-agent` was not in its listed skills and ran once opened by path; the copied skill was listed and ran as two passes with no helper; Sol edited, pushed and commented on nothing. The same held in the four Sol reviews before it that day.
