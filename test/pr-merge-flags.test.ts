@@ -501,6 +501,23 @@ describe("pr:merge flags, the line in the body", () => {
     expect(printed).toContain("so the body is left as it is.");
   });
 
+  it("leaves an edited line alone when the body also quotes the written line in a code block", async () => {
+    const quoted = `${WORDING.body}\n\n\`\`\`\n${GREPTILE_OUT}\n\`\`\``;
+    const { github, merger } = linked({ ...ticket, wording: { ...WORDING, body: quoted } }, NEWER);
+    const edited =
+      "Reviewer out: Greptile couldn't review this PR; it merges only after Ronny confirms the remaining review.";
+    const write = merger.editBody;
+    merger.editBody = async (pr, body) =>
+      write(pr, body.replace(`\n\n${GREPTILE_OUT}`, `\n\n${edited}`));
+
+    const { code } = await ranPrMerge(["319", "reviewer-out", "Greptile"], github, merger, {
+      conditions: [],
+    });
+
+    expect(code).toBe(5);
+    expect(merger.edited).toEqual([{ pr: 319, body: `${quoted}\n\n${edited}` }]);
+  });
+
   it("on a doc PR, names the other reviewer's review alone", async () => {
     const { github, merger } = linked({ ...ticket, changedFiles: ["docs/agents/greptile.md"] });
 

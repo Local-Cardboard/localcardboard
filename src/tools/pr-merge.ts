@@ -189,7 +189,7 @@ async function putBack(
 ): Promise<void> {
   try {
     const now = (await deps.github.wording(pr)).body;
-    const ours = now.split("\n").some((l) => l.trim() === line);
+    const ours = lineOfKind(now, line)?.trim() === line;
     if (now !== written && now !== before && !ours) {
       deps.print(
         "pr:merge's line isn't in the PR's body as this run wrote it any more, so the body is left as it is.",
