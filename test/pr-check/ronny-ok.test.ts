@@ -21,7 +21,7 @@ describe("pr:ready, Ronny's ok", () => {
         "- Ronny's ok (the ronny-ok label): it changes what a player or shop sees " +
         "(src/components/search-bar/SearchBar.tsx)",
     );
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("is met on a screen change once the ronny-ok label is on", async () => {

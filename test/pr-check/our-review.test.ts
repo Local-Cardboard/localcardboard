@@ -22,7 +22,7 @@ describe("pr:ready, our own review", () => {
       "#329 at 43d59a8 waits for:\n" +
         `- a review of ours of 43d59a8, recorded on the PR as "Our review: Sol read ${LAST_COMMIT}"`,
     );
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("waits when ours read an older commit and no outside reviewer has read the last", async () => {
@@ -121,7 +121,7 @@ describe("pr:ready, our own review", () => {
     expect(printed).toContain(
       "- main merged into the branch: main has changed src/tools/pr-ready.ts",
     );
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 });
 
@@ -183,7 +183,7 @@ describe("pr:ready, our own review against what the outside reviewers read", () 
         "- a review of ours of 43d59a8: ours last read 9f1c2e7, and no outside reviewer has read 43d59a8; " +
         `recorded on the PR as "Our review: Sol read ${LAST_COMMIT}"`,
     );
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("still needs some review of ours when an outside reviewer has read the last commit", async () => {

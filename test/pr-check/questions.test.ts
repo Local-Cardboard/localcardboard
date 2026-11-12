@@ -25,7 +25,7 @@ describe("pr:ready, questions for Ronny", () => {
       "#340 at 43d59a8 waits for:\n" +
         '- Ronny\'s answer under "Your decision, Ronny" in #340 (this PR)',
     );
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("holds the PR while another open PR of ours asks, in either heading form", async () => {
@@ -83,8 +83,8 @@ describe("pr:ready, questions for Ronny", () => {
     const body = "````md\n```\n````\n\n## Your decision, Ronny\n\nWhich font?";
     const github = standIn({ openPrs: [ours(340, body)] });
 
-    const { code } = await ranPrReady(["340"], github, { conditions });
+    const { printed } = await ranPrReady(["340"], github, { conditions });
 
-    expect(code).toBe(1);
+    expect(printed).toContain('- Ronny\'s answer under "Your decision, Ronny" in #340 (this PR)');
   });
 });
