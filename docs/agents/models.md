@@ -1,6 +1,6 @@
 # Which model does what
 
-For the session that orchestrates a build. Agreed with Ronny on Nov 12, 2026 (#302; decision 82).
+For the session that orchestrates a build. Agreed with Ronny on Nov 12, 2026 (#302; decision 82); Hydrogen added the same day (#342).
 
 ## Roles
 
@@ -11,11 +11,13 @@ For the session that orchestrates a build. Agreed with Ronny on Nov 12, 2026 (#3
 | Builder | Opus 5.5 on medium; on high for a migration, search grammar, timing or concurrency. Never below medium. | Builds one ticket test-first (`docs/agents/builder-brief.md`). Takes back review fixes too large for the orchestrator. |
 | Tester | Sonnet 5.5 on medium; Opus 5.5 on medium for browser and motion checks | Didn't write the code. Runs the full suite and tries the ticket's own examples for real, and reports what it saw. Never edits code. |
 | Sol (Codex) | `gpt-6.1-sol`, on high at most | Reviews only (`docs/agents/sol-review.md`): the ticket list once per milestone; each ticket before its PR opens; one read-only second opinion when work is stuck. Never builds. |
+| Hydrogen (Antigravity) | `gemini-4-hydrogen`, thinking level high | Reviews only (`docs/agents/hydrogen-review.md`): each code ticket once, beside Sol, before its PR opens, from #320 on. No fix rounds, no last word. No merge waits on it. |
 | Antigravity | `gemini-4-argon`, falling back to `gemini-3.8-flash` | A council seat only. No merge waits on it. |
 
 - **Where the roles apply:** building tickets. Design sessions, grillings and doc PRs stay with Fable directly, with an explorer only when needed.
 - **What Ronny sees:** he approves the ticket list once at the start, with each ticket's model and effort; then one line per merged ticket, and questions only for feature, cost or outside-rule choices.
 - **Source-reading fan-outs** keep their split: Sonnet reads, Opus takes the second look, the main session writes.
+- **Hydrogen out of quota or unreachable:** the PR goes on with Sol alone, and the PR body says so. A Hydrogen finding the orchestrator turns down goes to Sol in the fix round, like an outside reviewer's; Sol keeps the last word.
 - **Sol at its limit:** the review runs on a fresh Claude thread that has seen none of the work, where the bug review is Anthropic's `code-review`, and the PR body says so. No Codex credits are bought.
 
 ## Stuck ladder
@@ -49,6 +51,7 @@ Every helper with a model or effort of its own is started with T3 Code's `delega
 | Tester | provider `claudeAgent`, model `claude-sonnet-5-5` (`claude-opus-5-5` for browser and motion checks), option `effort` | the builder's worktree by path; role `test` |
 | Explorer | provider `claudeAgent`, model `claude-sonnet-5-5` to read and report, `claude-haiku-5-5` for plain lookups, option `effort` | role `research` |
 | Sol | provider `codex`, model `gpt-6.1-sol`, option `reasoningEffort: "high"` | role `review`; one thread per review |
+| Hydrogen | provider `antigravity`, model `gemini-4-hydrogen`, option `thinking_level: "high"` | role `review`; one thread per ticket, started with Sol's; everything it needs in the task text, it can't read Claude's scratchpad or a worktree outside the repository's folder, so name the commit and the base commit of the diff as well |
 | Antigravity | provider `antigravity`, model `gemini-4-argon` | role `review`; give its brief inline, it can't read Claude's scratchpad |
 
 The orchestrator doesn't poll a helper: its completion wakes the thread. How T3 Code, Codex and Antigravity behave (what a helper can read, their limits, where each looks for skills) is in `docs/research/t3-code.md` and `docs/research/codex-and-antigravity.md`.
