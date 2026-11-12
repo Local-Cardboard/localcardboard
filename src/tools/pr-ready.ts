@@ -12,6 +12,17 @@
 //   4  GitHub couldn't be read (gh's own first line follows)
 // GitHub is read through gh, so run it inside this repo's clone.
 //
+// Recording a review of ours: a ticket PR (any file but Markdown changed) needs
+// one; a doc PR (only Markdown changed) doesn't. Post it as a PR comment from the
+// session (so its author is lcb-claude[bot]) whose first line is exactly one of
+//   Our review: Sol read <full 40-character commit>
+//   Our review: a fresh Claude thread read <full 40-character commit>
+// with the findings, if any, below it. One that names the PR's last commit is
+// needed whenever no outside reviewer has read that commit.
+// Behind main: refused when main has changed, since the branch last took it in, a
+// file the PR changes; merge main into the branch. Read from GitHub's compare, so
+// the local clone needn't be fetched.
+//
 // Adding a condition: write src/tools/pr-check/conditions/<name>.ts exporting a
 // Condition (src/tools/pr-check/types.ts) whose waits() returns one line per thing
 // still missing, add its test file in test/pr-check/, and add it to the list in
