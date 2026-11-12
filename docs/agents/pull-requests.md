@@ -22,6 +22,7 @@ At most: two reads by each outside reviewer, two fix rounds, three Sol threads. 
 
 - **A real finding** is one that can happen in the way we actually use the thing. A finding about a form nobody here uses is turned down with that reason.
 - **A case the ticket didn't list:** a finding that asks for a case the ticket's acceptance criteria don't list is fixed in the PR only when it is a real bug in what the ticket built: wrong output, lost work, a crash, or a breach of a standing rule (`CLAUDE.md`'s hard rules, `DESIGN.md`, the coding standards). Otherwise it becomes a follow-up ticket in the same milestone, named in the PR body under "Decided", and the reply on the thread says so. This holds for every reviewer, ours included.
+- **The same finding in a second PR is fixed at the source.** It is the same finding when the same mistake comes back in other code, whoever raises it (Sol, Hydrogen, an outside reviewer or Ronny); `CODING_STANDARDS.md` and earlier PRs show whether it has been seen before: fixed findings are under "Decided" in PR bodies and the rest in their threads, so search both with `gh pr list --state merged --search "<words> in:body,comments"`. First choice is an ESLint rule, as the nested-SQL rule in `eslint.config.mjs` is; where no rule can express it, a line in `CODING_STANDARDS.md`. It goes in that PR, or in a follow-up ticket when it is too big for it, and the PR body names the rule or line under "Decided".
 - **A reviewer's claim about its own behaviour** is checked against its docs, or against what it has done, before it is turned down.
 - **Every outside finding gets a reply in its thread:** the fixing commit, or the real reason it was turned down (`gh api repos/Local-Cardboard/localcardboard/pulls/<n>/comments/<id>/replies -f body=…`). Reviewers learn from replies, so don't brush one off. A reply of theirs that corrects your reason is a new finding: weigh it again.
 - **Turned-down findings go to Sol** in the next fix round, and Sol has the last word (`docs/agents/sol-review.md`, "Last word"). With no fix round left, send them in a thread of their own.
@@ -33,7 +34,7 @@ At most: two reads by each outside reviewer, two fix rounds, three Sol threads. 
 
 ## A doc PR
 
-Only Markdown files change. Each outside reviewer reads it once at opening, there is one fix round, and no re-check, no Sol and no review of ours. Leave the `build` label off. It merges when CI has passed and the findings are answered.
+Only Markdown files change. Each outside reviewer reads it once at opening, there is one fix round, and no re-check, no Sol and no review of ours. Leave the `build` label off. CI skips its steps on a doc-only change, so the doc tests (`test/claude-md.test.ts`, `test/decision-references.test.ts`) run when a Markdown file is committed. It merges when CI has passed and the findings are answered.
 
 ## What the merge needs
 
