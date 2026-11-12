@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [Local-Cardboard/localcardboard](https://github.com/Local-Cardboard/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) and M8 (search, spec #35) are merged, with search deepening (#173). M10 (deepening, spec #187) is built, as version 0.5.0, in its build PR (#188). GitHub Issues and milestones track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Nov 4, 2026 (M10, spec #187: shown printings, counted shops and the stock module under search and data storage; every import through one import run and one safety brake; the schedule module; the WebP picture-link check) |
+| **Last updated** | Nov 12, 2026 (M13, #315: CodeRabbit reviews a PR when asked, not on every push) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -160,7 +160,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 **Delivery**
 
 - Private GitHub repository in the `Local-Cardboard` organization. Claude builds each ticket on its own short-lived branch and opens a PR into `main` ([decision 81](adr/0081-each-ticket-merges-to-main-through-its-own-pr.md)); Ronny reads merged PRs when he can.
-- Greptile, an outside code reviewer, reviews each ticket's PR when it opens and once more, on request, after its last fix ([decision 78](adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md)), and CodeRabbit, a second reviewer on a trial until about Nov 25, 2026, reviews every push; Claude merges it once CI and both reviews pass on the same commit.
+- Greptile, an outside code reviewer, reviews each ticket's PR when it opens and once more, on request, after its last fix ([decision 78](adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md)), and CodeRabbit, a second reviewer on a trial until about Nov 25, 2026, reviews at the same two points, asked each time (`.coderabbit.yaml`); Claude merges it once CI and both reviews pass on the same commit.
 - GitHub Actions runs tests, builds the site, and deploys to Vultr, keeping memory-heavy Next.js builds off the 4 GB server.
 
 ## 7. Alternatives considered
