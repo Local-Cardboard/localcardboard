@@ -65,15 +65,37 @@ describe("reading a merge out of a command", () => {
 
   it("finds every merge, its PR, repo and own message", () => {
     const merges = mergesIn(
-      'cd w && gh -R o/r pr merge --squash --subject "12" https://github.com/o/r/pull/7\ngh pr merge --squash -b "Body"',
+      'cd w && gh -R o/r pr merge --squash --subject "12" https://github.com/o/r/pull/7\ngh pr merge -b"Body"',
+      { cwd: "/x" },
     );
     expect(merges).toEqual([
-      { pr: "https://github.com/o/r/pull/7", repo: "o/r", subject: "12", body: null },
-      { pr: "", repo: "", subject: null, body: "Body" },
+      {
+        pr: "https://github.com/o/r/pull/7",
+        repo: "o/r",
+        subject: "12",
+        body: null,
+        squash: true,
+        cwd: "/x/w",
+      },
+      { pr: "", repo: "", subject: null, body: "Body", squash: false, cwd: "/x/w" },
     ]);
-    expect(mergesIn("gh pr merge 3 --body-file b.md", { cwd: "/w", read: () => "B" })).toEqual([
-      { pr: "3", repo: "", subject: null, body: "B" },
-    ]);
+    const read = (p: string) => (p === "/w/b.md" ? "B" : "");
+    expect(mergesIn("gh pr merge 3 --body-file b.md", { cwd: "/w", read })[0]?.body).toBe("B");
+    expect(
+      mergesIn("gh pr merge 3 --squash --body-file - <<'EOF'\nHeredoc body\nEOF")[0]?.body,
+    ).toBe("Heredoc body");
+    expect(mergesIn("gh pr merge 7 \\\n  --squash --body x")[0]).toMatchObject({
+      pr: "7",
+      squash: true,
+      body: "x",
+    });
+    expect(mergesIn("gh pr merge --squash # merge it")[0]?.pr).toBe("");
+    for (const wrapped of [
+      "if gh pr checks 7; then gh pr merge 7 --squash; fi",
+      "timeout 60 gh pr merge 7 --squash",
+      "(gh pr merge 7 --squash)",
+    ])
+      expect(mergesIn(wrapped).map((m) => m.pr)).toEqual(["7"]);
   });
 
   it("leaves a merge mentioned in a message alone", () => {
@@ -101,6 +123,10 @@ describe("what a merge would leave on main", () => {
     expect(stray("gh pr merge 8 --squash && gh pr merge 7 --squash")).toEqual(["#5"]);
   });
 
+  it("keeps the commits of a merge or rebase, which land as they are", () => {
+    expect(stray('gh pr merge 7 --merge --body "Clean."')).toEqual(["#5"]);
+  });
+
   it("takes the merge's own squash message over the commits", () => {
     expect(stray('gh pr merge 7 --squash --body "Search: more."')).toEqual([]);
     expect(stray('gh pr merge 8 --squash --body "It does not close #4"')).toEqual(["#4"]);
@@ -118,5 +144,17 @@ describe("what a merge would leave on main", () => {
       });
     expect(run("ls").status).toBe(0);
     expect(run('git commit -m "It does not close #9"').status).toBe(0);
+    const env = { ...process.env, CLOSING_WORDS_PRS: JSON.stringify(prs) };
+    const merge = (command: string) =>
+      spawnSync("node", [".claude/hooks/closing-words.mjs"], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: process.cwd() }),
+        encoding: "utf8",
+        env,
+      });
+    const blocked = merge("gh pr merge 7 --squash --delete-branch");
+    expect(blocked.status).toBe(2);
+    expect(blocked.stderr).toContain("would close #5");
+    expect(merge("gh pr merge 404 --squash").stderr).toContain("couldn't read");
+    expect(merge("gh pr merge 8 --squash").status).toBe(0);
   });
 });

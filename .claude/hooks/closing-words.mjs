@@ -38,8 +38,10 @@ export function strayCloses(text) {
   lines.forEach((line, i) => {
     const prev = (lines[i - 1] ?? "").trim();
     // A line of its own that starts a sentence: the line before it is blank,
-    // ends a sentence, or is a closing line too.
-    const own = OWN_LINE.test(line) && (prev === "" || /[.!?]$/.test(prev) || OWN_LINE.test(prev));
+    // ends a sentence, is a closing line too, or opens a heredoc.
+    const own =
+      OWN_LINE.test(line) &&
+      (prev === "" || /[.!?]$/.test(prev) || OWN_LINE.test(prev) || prev.includes("<<"));
     if (own) return;
     // A phrase wrapped across the line break counts on the line it starts on.
     for (const m of (line + "\n" + (lines[i + 1] ?? "")).matchAll(CLOSING))
@@ -52,7 +54,8 @@ const ESCAPES = { n: "\n", t: "\t", r: "\r", a: "\x07", e: "\x1b" };
 
 /**
  * A command's words as the shell splits them, with quotes and $'…' escapes
- * undone, and `;`, `&&`, `||`, `|`, `&` and line breaks as words of their own.
+ * undone, and `;`, `&&`, `||`, `|`, `&`, `(`, `)` and line breaks as words of
+ * their own; a backslash at a line's end continues it, and `#` starts a comment.
  * Enough for a gh call; heredocs and $(…) are left as text.
  */
 export function shellWords(command) {
@@ -89,9 +92,13 @@ export function shellWords(command) {
       for (i++; i < command.length && command[i] !== '"'; i++)
         s += command[i] === "\\" && /["\\$`]/.test(command[i + 1]) ? command[++i] : command[i];
       word = (word ?? "") + s;
+    } else if (c === "\\" && command[i + 1] === "\n") {
+      i++; // a line continued
     } else if (c === "\\" && i + 1 < command.length) {
       word = (word ?? "") + command[++i];
-    } else if (/[;&|\n]/.test(c)) {
+    } else if (c === "#" && word === null) {
+      while (i + 1 < command.length && command[i + 1] !== "\n") i++; // a comment
+    } else if (/[;&|\n()]/.test(c)) {
       push();
       const pair = command.slice(i, i + 2);
       if (pair === "&&" || pair === "||") {
@@ -105,7 +112,9 @@ export function shellWords(command) {
   return words;
 }
 
-const SEPARATOR = /^(;|&&|\|\||\||&|\n)$/;
+const SEPARATOR = /^(;|&&|\|\||\||&|\n|\(|\))$/;
+// Words after which a command starts: shell keywords, and commands that run another.
+const LEADS = /^(then|else|do|!|\(|\{|time|timeout|\d+[smh]?|env|command|exec|nohup|xargs)$/;
 // gh pr merge's options that take a value, so their value isn't taken for the PR.
 const MESSAGE = new Set(["-t", "--subject", "-b", "--body", "-F", "--body-file"]);
 const VALUED = new Set(["--match-head-commit", "-A", "--author-email", "-R", "--repo"]);
@@ -120,13 +129,14 @@ export function mergesIn(
 ) {
   const words = shellWords(command);
   const merges = [];
+  let dir = cwd;
   for (let i = 0; i < words.length; i++) {
-    // gh as a command: first, or after a separator or an env assignment.
-    if (
-      words[i] !== "gh" ||
-      (i > 0 && !SEPARATOR.test(words[i - 1]) && !/^\w+=/.test(words[i - 1]))
-    )
-      continue;
+    const before = words[i - 1] ?? ";";
+    const starts = SEPARATOR.test(before) || LEADS.test(before) || /^\w+=/.test(before);
+    // A `cd` before the merge moves where its PR is looked up.
+    if (words[i] === "cd" && starts && words[i + 1]) dir = resolve(dir, words[i + 1]);
+    // gh as a command: first, after a separator, a shell keyword or a wrapper.
+    if (words[i] !== "gh" || !starts) continue;
     let j = i + 1;
     let repo = "";
     for (; /^-/.test(words[j] ?? ""); j++) {
@@ -134,18 +144,25 @@ export function mergesIn(
       else if (words[j].startsWith("--repo=")) repo = words[j].slice(7);
     }
     if (words[j] !== "pr" || words[j + 1] !== "merge") continue;
-    const merge = { pr: "", repo, subject: null, body: null };
+    const merge = { pr: "", repo, subject: null, body: null, squash: false, cwd: dir };
     for (j += 2; j < words.length && !SEPARATOR.test(words[j]); j++) {
-      const eq = words[j].startsWith("--") ? words[j].indexOf("=") : -1;
-      const flag = eq < 0 ? words[j] : words[j].slice(0, eq);
-      const value = () => (eq < 0 ? (words[++j] ?? "") : words[j].slice(eq + 1));
+      // --flag=value, or a short flag with its value attached (-b"text", -Ffile).
+      const word = words[j];
+      const short = /^-[btFRA]./.test(word);
+      const eq = short ? 2 : word.startsWith("--") ? word.indexOf("=") : -1;
+      const flag = eq < 0 ? word : word.slice(0, eq);
+      const attached = short ? word.slice(word[2] === "=" ? 3 : 2) : word.slice(eq + 1);
+      const value = () => (eq < 0 ? (words[++j] ?? "") : attached);
+      if (flag === "-s" || flag === "--squash") merge.squash = true;
       if (MESSAGE.has(flag)) {
         const v = value();
         if (flag === "-t" || flag === "--subject") merge.subject = v;
         else if (flag === "-b" || flag === "--body") merge.body = v;
         else {
+          // "-": the body comes on stdin, as a heredoc here.
+          const heredoc = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n\s*\2\s*(?:\n|$)/.exec(command);
           try {
-            merge.body = read(resolve(cwd, v));
+            merge.body = v === "-" ? (heredoc?.[3] ?? null) : read(resolve(dir, v));
           } catch {
             merge.body = null; // unreadable: the commits are checked instead
           }
@@ -153,15 +170,21 @@ export function mergesIn(
       } else if (VALUED.has(flag)) {
         const v = value();
         if (flag === "-R" || flag === "--repo") merge.repo = v;
-      } else if (!flag.startsWith("-") && !merge.pr) merge.pr = flag;
+      } else if (!flag.startsWith("-") && !merge.pr && flag !== ")" && flag !== "}")
+        merge.pr = flag;
     }
     merges.push(merge);
   }
   return merges;
 }
 
-/** The PR's title, body and commit messages from GitHub, or null when it can't be read. */
+/**
+ * The PR's title, body and commit messages from GitHub, or null when it can't
+ * be read. CLOSING_WORDS_PRS, a JSON map of PR to that, stands in for GitHub
+ * in the tests.
+ */
 function fromGitHub(pr, repo, cwd) {
+  if (process.env.CLOSING_WORDS_PRS) return JSON.parse(process.env.CLOSING_WORDS_PRS)[pr] ?? null;
   const args = ["pr", "view", ...(pr ? [pr] : []), ...(repo ? ["-R", repo] : [])];
   const r = spawnSync("gh", [...args, "--json", "title,body,commits"], { cwd, encoding: "utf8" });
   if (r.status !== 0) return null;
@@ -184,11 +207,13 @@ function fromGitHub(pr, repo, cwd) {
  */
 export function landing(command, { cwd = process.cwd(), read, github = fromGitHub } = {}) {
   return mergesIn(command, { cwd, read }).map((m) => {
-    const pr = github(m.pr, m.repo, cwd);
+    const pr = github(m.pr, m.repo, m.cwd);
     if (!pr) return null;
-    return [pr.title, pr.body, m.subject ?? pr.title, m.body ?? pr.commits.join("\n\n")].join(
-      "\n\n",
-    );
+    // A squash writes one commit, from --subject/--body or the PR and its
+    // commits; a merge or rebase also lands every commit as it is.
+    const commits = pr.commits.join("\n\n");
+    const squashed = m.squash ? (m.body ?? commits) : [m.body ?? "", commits].join("\n\n");
+    return [pr.title, pr.body, m.subject ?? pr.title, squashed].join("\n\n");
   });
 }
 

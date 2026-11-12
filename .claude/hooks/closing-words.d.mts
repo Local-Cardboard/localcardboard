@@ -5,6 +5,8 @@ export interface Merge {
   repo: string;
   subject: string | null;
   body: string | null;
+  squash: boolean;
+  cwd: string;
 }
 export function mergesIn(
   command: string,
