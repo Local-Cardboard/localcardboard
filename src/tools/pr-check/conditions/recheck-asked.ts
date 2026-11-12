@@ -4,12 +4,15 @@ import type { Condition } from "../types";
 // #348: a re-check asked for and not yet read holds the merge (spec #311, "A
 // ticket's PR"). A request is a PR comment of ours whose whole body is the
 // reviewer's request; only the newest counts, and only once it was posted after the
-// last commit was pushed. Neither time GitHub gives for that is the push itself: the
-// commit's own date is set where it was made, before the push but by that machine's
-// clock, and pushedAt is when GitHub's first check started, a moment after. The
-// earlier of the two is used, so neither a clock ahead nor a slow check can skip a
-// request made after the push. A request made between a commit and its push counts
-// too and holds the PR until the reviewer reads the last commit; ask again then.
+// last commit was pushed. GitHub gives no time for the push itself, so the boundary
+// is one that can't be later than it: the commit's own date, made before the push,
+// unless that date is after pushedAt (GitHub's first check, a moment after the
+// push), which shows the committing machine's clock is ahead; then, and when there
+// is no commit date, it is pushedAt less SLACK. A request made between a commit and
+// its push, or in the slack, counts too and holds the PR until the reviewer reads
+// the last commit; ask again then.
+const SLACK = 2 * 60 * 1000;
+
 export function recheckAskedOf(reviewers: Reviewer[]): Condition {
   return {
     name: "re-checks asked for",
@@ -23,7 +26,7 @@ export function recheckAskedOf(reviewers: Reviewer[]): Condition {
           .at(-1);
         if (!asked) continue;
         // Neither time known: every request counts, erring toward the wait.
-        const before = await (pushed ??= earliest(
+        const before = await (pushed ??= pushBoundary(
           github.committedAt(commit),
           github.pushedAt(commit),
         ));
@@ -41,8 +44,12 @@ export function recheckAskedOf(reviewers: Reviewer[]): Condition {
 
 export const recheckAsked = recheckAskedOf(REVIEWERS);
 
-/** The earlier of the times that are known, or null when none is. */
-async function earliest(...times: Promise<Date | null>[]): Promise<Date | null> {
-  const known = (await Promise.all(times)).filter((time) => time !== null);
-  return known.length === 0 ? null : new Date(Math.min(...known.map((time) => time.getTime())));
+/** A time no later than the commit's push, from what GitHub knows, or null. */
+async function pushBoundary(
+  committedAt: Promise<Date | null>,
+  pushedAt: Promise<Date | null>,
+): Promise<Date | null> {
+  const [committed, pushed] = await Promise.all([committedAt, pushedAt]);
+  if (committed && (!pushed || committed <= pushed)) return committed;
+  return pushed ? new Date(pushed.getTime() - SLACK) : null;
 }
