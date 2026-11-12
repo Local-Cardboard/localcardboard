@@ -68,6 +68,7 @@ describe("pr:merge", () => {
       },
     };
     const merger: PrMerger = {
+      editBody: async () => {},
       async merge() {
         throw new GithubError("failed to delete local branch m13-319-pr-merge", false);
       },
@@ -95,6 +96,7 @@ describe("pr:merge", () => {
       },
     };
     const merger: PrMerger = {
+      editBody: async () => {},
       async merge() {
         throw new GithubError("gh: connection reset", false);
       },
@@ -123,6 +125,7 @@ describe("pr:merge", () => {
       },
     };
     const merger: PrMerger = {
+      editBody: async () => {},
       async merge() {
         throw new GithubError("GraphQL: Pull request is closed (mergePullRequest)", false);
       },
@@ -218,7 +221,8 @@ describe("pr:merge", () => {
 
     expect(await ranPrMerge(["main"], standIn(), merger, ready)).toEqual({
       code: 2,
-      printed: "Usage: npm run pr:merge <PR number>",
+      printed:
+        "Usage: npm run pr:merge <PR number> [--reviewer-out <reviewer>]... | [--merge-anyway]",
     });
     expect(await ranPrMerge(["307"], standIn({ state: "merged" }), merger, ready)).toEqual({
       code: 3,

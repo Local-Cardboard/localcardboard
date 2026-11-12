@@ -12,12 +12,31 @@
 // each Co-Authored-By line from any of its commits, once. Closing words are
 // checked once more on the subject and body about to land.
 //
+// Two flags (#320; spec #311, "A reviewer that can't review"). Each adds its line
+// to the PR's body just before the merge, and neither skips the closing-words
+// check (which reads the body with that line) or the commit match.
+//
+//   npm run pr:merge 329 --reviewer-out Greptile
+//     An outside reviewer couldn't review: Greptile out of credits, CodeRabbit at
+//     its hourly limit, still so when asked again after 30 minutes. Its conditions
+//     are dropped (read the PR, findings answered, its read counting for our own
+//     review); every other condition holds, so the PR merges on the other reviewer
+//     plus a review of ours. Writes "Reviewer out: Greptile couldn't review; merged
+//     on CodeRabbit's review and our own." Names come from REVIEWERS in
+//     src/tools/pr-check/reviewers.ts, in any capitals. Both out: give the flag
+//     once for each, and the PR merges on our own review alone.
+//   npm run pr:merge 329 --merge-anyway
+//     Only when Ronny has said in chat to merge this PR anyway. Skips every
+//     readiness condition and writes "Merge anyway: merged on Ronny's word at
+//     43d59a8, without pr:merge's readiness check." Not with --reviewer-out.
+//
 // Exit codes, each with plain lines:
 //   0  merged: "Merged #329 at 43d59a8: <title>", the one line for chat
 //   1  not ready, so not merged (what it waits for follows)
 //   2  a wrong argument, or no PR with that number
 //   3  the PR is closed or already merged, before the merge or by the time it ran
-//   4  GitHub couldn't be read (gh's own first line follows)
+//   4  GitHub couldn't be read, or a flag's line couldn't be written into the body
+//      (gh's own first line follows); not merged
 //   5  GitHub refused the merge, as when a commit landed after the check; the PR
 //      is still open
 //   6  the merge call failed and the PR couldn't be read afterwards, so whether
@@ -25,18 +44,21 @@
 // GitHub is read and merged through gh, so run it inside this repo's clone.
 
 import { checkPr } from "./pr-check/check";
+import { conditionsWithout } from "./pr-check/conditions"; // #320
 import { GithubError, githubReader } from "./pr-check/github";
 import { githubMerger } from "./pr-check/merge";
-import { prNumber, verdictReport } from "./pr-check/report";
+import { flagLine, mergeArgs, withLine } from "./pr-check/merge-flags"; // #320
+import { verdictReport } from "./pr-check/report";
 import { closingWaits, squashMessage } from "./pr-check/squash";
 import type { Condition, PrMerger, PrReader } from "./pr-check/types";
 
-const USAGE = "Usage: npm run pr:merge <PR number>";
+const USAGE =
+  "Usage: npm run pr:merge <PR number> [--reviewer-out <reviewer>]... | [--merge-anyway]";
 
 export type PrMergeDeps = {
   /** Reads only. */
   github: PrReader;
-  /** The one call that changes anything. */
+  /** The calls that change anything: the merge, and the line a flag adds to the body. */
   merger: PrMerger;
   now: Date;
   print: (line: string) => void;
@@ -45,15 +67,21 @@ export type PrMergeDeps = {
 
 /** pr:merge itself: checks the PR, merges it once ready, returns the exit code. */
 export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<number> {
-  const pr = prNumber(args);
-  if (pr === null) {
+  const parsed = mergeArgs(args);
+  if ("wrong" in parsed) {
     deps.print(USAGE);
+    if (parsed.wrong) deps.print(parsed.wrong);
     return 2;
   }
+  const { pr, flags } = parsed;
+  // "Merge anyway" skips every readiness condition; "reviewer out" drops only the
+  // named reviewers' conditions.
+  const conditions = flags.anyway ? [] : (deps.conditions ?? conditionsWithout(flags.out));
   let commit: string;
   let wording;
+  let edited = false;
   try {
-    const verdict = await checkPr(pr, deps.github, deps.now, deps.conditions);
+    const verdict = await checkPr(pr, deps.github, deps.now, conditions);
     const report = verdictReport(verdict);
     if (report.code !== 0 || verdict.state !== "open") {
       for (const line of report.lines) deps.print(line);
@@ -61,8 +89,16 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
       return report.code;
     }
     commit = verdict.commit;
-    // The squash message is checked as it will land, whatever conditions ran.
+    // The squash message is checked as it will land, whatever conditions ran, and
+    // the body with the line a flag adds to it. Run again after a refused merge,
+    // the line is already there and isn't added twice.
     wording = await deps.github.wording(pr);
+    const line = flagLine(flags, commit);
+    if (line) {
+      const body = withLine(wording.body, line);
+      edited = body !== wording.body;
+      wording = { ...wording, body };
+    }
     const waits = closingWaits(pr, wording);
     if (waits.length > 0) {
       const { lines } = verdictReport({ ...verdict, waits });
@@ -73,6 +109,17 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
     if (!(error instanceof GithubError)) throw error;
     deps.print(`Couldn't read GitHub: ${error.message}`);
     return 4;
+  }
+  if (edited) {
+    try {
+      await deps.merger.editBody(pr, wording.body);
+    } catch (error) {
+      if (!(error instanceof GithubError)) throw error;
+      deps.print(
+        `#${pr}: not merged: the flag's line couldn't be written into the body: ${error.message}`,
+      );
+      return 4;
+    }
   }
   const merged = `Merged #${pr} at ${commit.slice(0, 7)}: ${wording.title}`;
   try {

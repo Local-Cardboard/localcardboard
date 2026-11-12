@@ -91,12 +91,17 @@ export type PrWording = {
 };
 
 /**
- * #319: the one call pr:merge makes that changes anything, kept apart from
- * PrReader. A squash of the PR that deletes its branch, refused by GitHub unless
- * `commit` is still the PR's last commit. Throws GithubError when GitHub refuses.
+ * #319: the calls pr:merge makes that change anything, kept apart from PrReader.
+ * Each throws GithubError when GitHub refuses.
  */
 export type PrMerger = {
+  /**
+   * A squash of the PR that deletes its branch, refused by GitHub unless `commit`
+   * is still the PR's last commit.
+   */
   merge(pr: number, squash: { commit: string; subject: string; body: string }): Promise<void>;
+  /** #320: replaces the PR's body, for the line a flag adds before the merge. */
+  editBody(pr: number, body: string): Promise<void>;
 };
 
 /** What a condition is given: the PR, its last commit, the time, and the reader. */
