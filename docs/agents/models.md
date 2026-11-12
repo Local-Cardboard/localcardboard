@@ -16,7 +16,8 @@ For the session that orchestrates a build. Agreed with Ronny on Nov 12, 2026 (#3
 
 - **Where the roles apply:** building tickets. Design sessions, grillings and doc PRs stay with Fable directly, with an explorer only when needed.
 - **What Ronny sees:** he approves the ticket list once at the start, with each ticket's model and effort; then one line per merged ticket, and questions only for feature, cost or outside-rule choices.
-- **Source-reading fan-outs** keep their split: Sonnet reads, Opus takes the second look, the main session writes.
+- **Source-reading fan-outs** keep their split: Sonnet reads, Opus takes the second look, the main session writes. The readers work from a copy of every source fetched beforehand, deleted files' history included, and return exact quotes with links and the part of the claim each quote covers; a script checks each quote word for word against the copy and drops what it can't find.
+- **Watching a builder:** read its work in its worktree, not its thread: `git -C <worktree> log --oneline <base>..HEAD`, `git -C <worktree> diff <base>`, and `git -C <worktree> status --short` for files it hasn't added to git yet, which the diff leaves out; read those that matter. Look at natural stops (a wake, a message from Ronny, before the next ticket starts), and write to the thread when the work drifts from the ticket, the spec or the builder brief. Open the thread only to see why a builder is stuck.
 - **Hydrogen out of quota or unreachable:** the PR goes on with Sol alone, and the PR body says so. A Hydrogen finding the orchestrator turns down goes to Sol in the fix round, like an outside reviewer's; Sol keeps the last word.
 - **Sol at its limit:** the review runs on a fresh Claude thread that has seen none of the work, where the bug review is Anthropic's `code-review`, and the PR body says so. No Codex credits are bought.
 
@@ -30,7 +31,7 @@ Ronny is told each time the ladder moves a step. The orchestrator may also ask S
 
 ## Tickets at once
 
-Two for the first milestone that builds code tickets on these roles, then three if Sol's quota had room and no timing check failed from load. Both numbers are reported at the end of that milestone. The real limits are Sol's quota (up to three threads a ticket), timing checks under load and Postgres's 20 connections, not memory. One full test run at a time.
+Up to three. M13 (Nov 12, 2026) was the first milestone on these roles and ran at most two code tickets side by side, mostly one; Sol's quota was never reached and no timing check failed from load, though no motion check ran in it. A milestone whose tickets run timing checks starts at two, and goes to three once two of its tickets built side by side have passed their timing checks. A timing check that fails from load at three sends it back to two for the rest of that milestone. The real limits are Sol's quota (up to three threads a ticket), timing checks under load and Postgres's 20 connections, not memory. One full test run at a time.
 
 ## Council
 
@@ -38,6 +39,7 @@ Two for the first milestone that builds code tickets on these roles, then three 
 - Seats: Claude Opus 5.5, Codex `gpt-6.1-sol`, Antigravity `gemini-4-argon`, each on high.
 - Two rounds, a review and a re-check after fixes, unless he asks for another.
 - A member that can't be reached is named, and the council runs with the other two.
+- A council on an animation: every member reviews with Emil's `review-animations` skill (`SKILL.md` and `STANDARDS.md`) and reports in its format, score out of 10 on top.
 
 tstack's `council` and `sol-loop` skills are not edited. Where they differ, this doc wins: the seats above, Sol on high at most, two rounds where `council` says "until all delegates are satisfied", and run with two where it says to report and stop.
 
