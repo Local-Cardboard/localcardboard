@@ -29,6 +29,7 @@ S2 …
 - This form replaces both skills' own output forms: no Standards and Spec headings and no summary line. Keep the two axes apart by saying which pass each finding came from when it isn't plain.
 - Ids are stable: S1 stays S1 in every later round.
 - APPROVE means no blocker and no should is open.
+- A finding that asks for a case the ticket doesn't list becomes a follow-up ticket unless it is a real bug in what was built (`docs/agents/pull-requests.md`, "A case the ticket didn't list"). Mark it `new case` so Claude can tell.
 
 ## A fix round
 
