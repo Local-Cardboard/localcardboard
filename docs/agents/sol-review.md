@@ -42,7 +42,7 @@ The session sends a new thread this brief, the ledger (each id marked `fixed: <c
 
 ## Last word
 
-Claude fixes a finding of yours, or sends it back to you once with its reason for turning it down. If you still call it a real bug, say so and why in one line: Claude then fixes it, or makes it a ticket when the fix is too big for the PR. Either way it is listed in the PR body. Don't agree to end the round, and don't hold a finding you can no longer back with a line of code.
+Claude fixes a finding of yours, or sends it back to you once with its reason for turning it down. If you still call it a real bug, say so and why in one line: Claude then fixes it, or makes it a ticket when the fix is too big for the PR. Either way it is listed in the PR body. A finding you have raised in an earlier PR: say so, and Claude fixes it at the source (`docs/agents/pull-requests.md`, "The same finding in a second PR"). Don't agree to end the round, and don't hold a finding you can no longer back with a line of code.
 
 ## Keeping the copied skill current
 

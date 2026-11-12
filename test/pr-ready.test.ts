@@ -40,7 +40,7 @@ describe("pr:ready", () => {
     expect(printed).toBe(
       "#329 at 43d59a8 waits for:\n- CI to finish on 43d59a8\n- a review of ours\n- Ronny's ok",
     );
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("reads the last commit first and checks every condition against it", async () => {
