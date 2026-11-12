@@ -5,43 +5,14 @@ import {
   mergesIn,
   plainShell,
   shellWords,
-  strayCloses,
   verdict,
   type PullRequest,
 } from "../.claude/hooks/closing-words.mjs";
 
-// GitHub closes an issue that a merged PR, or its squash commit, names after
-// close, fix or resolve, whatever surrounds the phrase: "It does not" before it
-// shut issue 235 on merge (PR #283, Nov 11, 2026). So a closing phrase may
-// only stand as a line of its own that starts a sentence, checked at the merge.
-describe("closing phrases GitHub would act on", () => {
-  it("lets a closing phrase through only on a line of its own", () => {
-    expect(strayCloses("Closes #286")).toEqual([]);
-    expect(strayCloses("Some change.\n\nFixes #12, fixes #13.")).toEqual([]);
-    expect(strayCloses("What it does.\n- Resolves: owner/repo#9\n- Closes #10")).toEqual([]);
-    expect(strayCloses("Closes #1, #2")).toEqual([]);
-    expect(strayCloses("Progress on #235; the icons stay open")).toEqual([]);
-  });
-
-  it("refuses one anywhere else", () => {
-    expect(strayCloses("This PR does not <<NOTE\nCloses #9")).toEqual(["#9"]);
-    expect(strayCloses("Progress on #235. It does not close #235.")).toEqual(["#235"]);
-    expect(strayCloses("It doesn’t fix #12")).toEqual(["#12"]);
-    expect(strayCloses("Progress on #9; the rest will close #9 later")).toEqual(["#9"]);
-    expect(strayCloses("Partly fixes #9")).toEqual(["#9"]);
-    expect(strayCloses("PR #283's body closed\n#235 that way")).toEqual(["#235"]);
-    expect(
-      strayCloses("Doesn't close https://github.com/Local-Cardboard/localcardboard/issues/5"),
-    ).toEqual(["https://github.com/Local-Cardboard/localcardboard/issues/5"]);
-  });
-
-  it("refuses a phrase wrapped onto a line that doesn't start a sentence", () => {
-    expect(strayCloses("This PR does not\nclose #235.")).toEqual(["#235"]);
-    expect(strayCloses("- This PR does not\n  close #235.")).toEqual(["#235"]);
-    expect(strayCloses("This PR does not:\nclose #235")).toEqual(["#235"]);
-  });
-});
-
+// The closing-words hook (.claude/hooks/closing-words.mjs): how it reads a merge
+// out of a shell command, and what it refuses. The closing-phrase rule's own tests
+// moved with the rule to test/pr-check/closing-words.test.ts (#319); the hook keeps
+// its own copy of the rule until it is deleted (#322).
 describe("reading a merge out of a command", () => {
   const texts = (c: string) => shellWords(c).map((w) => w.text);
 
