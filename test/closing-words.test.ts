@@ -46,7 +46,9 @@ describe("what it reads", () => {
         ? "Search: more\n\nBody.\n\nIt never fixes #5"
         : pr === ""
           ? "Partly fixes #6"
-          : "",
+          : pr === "11"
+            ? "Implement change\n\nCloses #9"
+            : "",
   };
   const stray = (command: string) => strayCloses(messageOf(command, opts) ?? "");
 
@@ -58,6 +60,7 @@ describe("what it reads", () => {
     expect(stray("git commit -q -F - <<'EOF'\nTitle\n\nCloses #4\nEOF")).toEqual([]);
     expect(stray("git commit -q -F - <<'EOF'\nTitle, which fixes #4\nEOF")).toEqual(["#4"]);
     expect(stray("git commit -q -F - <<'MSG'\nCloses #4\nMSG")).toEqual([]);
+    expect(stray("git commit -m $'This does not close\\n#9'")).toEqual(["#9"]);
   });
 
   it("checks the PR's own body and commits on merge", () => {
@@ -65,6 +68,9 @@ describe("what it reads", () => {
     expect(stray("gh pr merge --squash 7")).toEqual(["#5"]);
     expect(stray("gh pr merge --squash")).toEqual(["#6"]);
     expect(stray("gh pr merge 8 --squash")).toEqual([]);
+    expect(stray('gh pr merge "7" --squash')).toEqual(["#5"]);
+    expect(stray("gh pr merge 8 --squash && gh pr merge 7 --squash")).toEqual(["#5"]);
+    expect(stray("gh pr merge 11 --squash")).toEqual([]);
     expect(stray('gh pr merge 8 --squash --body "It does not close #3"')).toEqual(["#3"]);
     expect(messageOf("gh pr merge 9", { ...opts, github: () => null })).not.toBeNull();
   });
@@ -72,6 +78,9 @@ describe("what it reads", () => {
   it("leaves other commands alone", () => {
     expect(messageOf("gh pr view 3 --json body", opts)).toBeNull();
     expect(messageOf("echo 'does not close #1'", opts)).toBeNull();
+    // A message that mentions a merge doesn't start one.
+    expect(stray('git commit -m "Document gh pr merge"')).toEqual([]);
+    expect(stray("git commit -F - <<'EOF'\nThen gh pr merge 7 runs\nEOF")).toEqual([]);
   });
 
   it("blocks through the hook's own stdin and exit code", () => {

@@ -52,11 +52,27 @@ export function strayCloses(text) {
 }
 
 const WATCHED = /\bgh\s+pr\s+(?:create|edit)\b|\bgit\s+commit\b/;
-// gh pr merge, and the PR's number if one is given (none: the branch's own PR).
-const MERGE = /\bgh\s+pr\s+merge\b((?:\s+(?!&&|\||;)\S+)*)/;
+// gh pr merge and its arguments, up to the end of that command.
+const MERGE = /\bgh\s+pr\s+merge\b((?:\s+(?!&&|\||;)\S+)*)/g;
+
+/**
+ * The command as the shell runs it, without the text of its messages: heredoc
+ * bodies go, and a quoted string keeps its words joined, so "Document gh pr
+ * merge" in a message isn't read as a command, while a quoted "7" stays 7.
+ */
+function commandWords(command) {
+  return command
+    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\s*(?=\n|$)/g, "")
+    .replace(/\$?'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (_, a, b) => (a ?? b).replace(/\s+/g, "_"));
+}
+
+/** Bash's $'…' escapes, as the command receives them. */
+const unescape = (s) =>
+  s.replace(/\\([ntr'"\\])/g, (_, c) => ({ n: "\n", t: "\t", r: "\r" })[c] ?? c);
 const FILE_FLAG = /(?:--body-file|--file|-F)[=\s]+("[^"]+"|'[^']+'|\S+)/g;
 // An inline message: its text is put on lines of its own, as GitHub will see it.
-const INLINE = /(--body|--message|--title|-[bmt])[=\s]+("(?:[^"\\]|\\.)*"|'[^']*')/g;
+const INLINE =
+  /(--body|--message|--title|--subject|-[bmt])[=\s]+("(?:[^"\\]|\\.)*"|\$'(?:[^'\\]|\\.)*'|'[^']*')/g;
 
 /**
  * What a PR's squash merge would write: its title, body and commits' messages.
@@ -64,7 +80,7 @@ const INLINE = /(--body|--message|--title|-[bmt])[=\s]+("(?:[^"\\]|\\.)*"|'[^']*
  */
 function fromGitHub(number, cwd) {
   const jq =
-    '[.title, .body, (.commits[] | .messageHeadline + "\\n" + .messageBody)] | join("\\n\\n")';
+    '[.title, .body, (.commits[] | .messageHeadline + "\\n\\n" + .messageBody)] | join("\\n\\n")';
   const args = ["pr", "view", ...(number ? [number] : []), "--json", "title,body,commits"];
   const r = spawnSync("gh", [...args, "--jq", jq], { cwd, encoding: "utf8" });
   return r.status === 0 ? r.stdout : null;
@@ -77,9 +93,13 @@ export function messageOf(
   command,
   { cwd = process.cwd(), read = (p) => readFileSync(p, "utf8"), github = fromGitHub } = {},
 ) {
-  const merge = MERGE.exec(command);
-  if (!merge && !WATCHED.test(command)) return null;
-  let text = command.replace(INLINE, (_, flag, quoted) => `${flag}\n\n${quoted.slice(1, -1)}\n\n`);
+  const words = commandWords(command);
+  const merges = [...words.matchAll(MERGE)];
+  if (!merges.length && !WATCHED.test(words)) return null;
+  let text = command.replace(INLINE, (_, flag, quoted) => {
+    const inner = quoted.startsWith("$") ? unescape(quoted.slice(2, -1)) : quoted.slice(1, -1);
+    return `${flag}\n\n${inner}\n\n`;
+  });
   for (const [, raw] of command.matchAll(FILE_FLAG)) {
     const path = raw.replace(/^["']|["']$/g, "");
     if (path === "-") continue; // stdin: a heredoc, already in the command text
@@ -89,8 +109,9 @@ export function messageOf(
       // Not there (yet), or a $VAR: the command text is all there is to check.
     }
   }
-  if (merge) {
-    const number = /(?:^|\s)#?(\d+)(?=\s|$)/.exec(merge[1])?.[1] ?? "";
+  // Every merge in the call; no number means the branch's own PR.
+  for (const [, args] of merges) {
+    const number = /(?:^|\s)#?(\d+)(?=\s|$)/.exec(args)?.[1] ?? "";
     const pr = github(number, cwd);
     if (pr === null) return UNREAD;
     text += "\n\n" + pr;
