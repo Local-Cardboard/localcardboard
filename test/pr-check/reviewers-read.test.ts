@@ -22,7 +22,7 @@ describe("pr:ready, outside reviewers have read the PR", () => {
     expect(printed).toBe(
       "#329 at 43d59a8 waits for:\n- Greptile to review the PR: no summary comment from it yet",
     );
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("is met once each reviewer has read the PR", async () => {

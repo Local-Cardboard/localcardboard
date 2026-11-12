@@ -5,8 +5,13 @@ import type { CheckRun, OpenPr, PrComment, PrReader } from "./types";
 export type Gh = (args: string[]) => string;
 
 // gh's error message is kept (not printed) so the command can say it in one line.
+// #353: a page of 100 PRs with their bodies passes Node's 1 MB default buffer.
 export const gh: Gh = (args) =>
-  execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  execFileSync("gh", args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 64 * 1024 * 1024,
+  });
 
 /** A read of GitHub that failed, with gh's own first line as the message. */
 export class GithubError extends Error {
@@ -28,10 +33,10 @@ export function ghFailure(error: unknown): GithubError {
 const REPO = "repos/{owner}/{repo}"; // gh fills these in from the clone
 
 /**
- * PrReader over gh's REST calls. Every call is a plain `gh api <path>`, which is
- * a GET: no method, field or input flag, so it can't change anything.
+ * Plain GETs of this repo's REST paths through gh: one answer, or (getAll) every
+ * page of a list. ticket:sizes (#353) reads through these too.
  */
-export function githubReader(run: Gh = gh): PrReader {
+export function githubGets(run: Gh = gh) {
   const get = <T>(path: string): T => {
     let out: string;
     try {
@@ -54,6 +59,15 @@ export function githubReader(run: Gh = gh): PrReader {
       if (got.length < 100) return all;
     }
   };
+  return { get, getAll };
+}
+
+/**
+ * PrReader over gh's REST calls. Every call is a plain `gh api <path>`, which is
+ * a GET: no method, field or input flag, so it can't change anything.
+ */
+export function githubReader(run: Gh = gh): PrReader {
+  const { get, getAll } = githubGets(run);
   return {
     async pullRequest(pr) {
       let found;

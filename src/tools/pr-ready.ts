@@ -4,9 +4,9 @@
 //
 //   npm run pr:ready 329
 //
-// Exit codes, each with one plain line:
-//   0  ready
-//   1  waits for something (the list follows)
+// Exit codes (#360): 0 means the PR was checked, ready or not; its lines say
+// which. Non-zero means it couldn't be checked, with one plain line saying why:
+//   0  ready, or waits for something (the list follows)
 //   2  a wrong argument, or no PR with that number
 //   3  the PR is closed or already merged, so there is nothing to check
 //   4  GitHub couldn't be read (gh's own first line follows)
@@ -86,7 +86,7 @@ export async function runPrReady(args: string[], deps: PrReadyDeps): Promise<num
   }
   const { code, lines } = verdictReport(verdict);
   for (const line of lines) deps.print(line);
-  return code;
+  return code === 1 ? 0 : code; // #360: waiting is a result of the check, not a failure of it
 }
 
 if (process.argv[1]?.endsWith("pr-ready.ts")) {
