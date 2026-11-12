@@ -1,5 +1,5 @@
 // Checks a PR as pr:ready does and merges it once ready (spec #311, "The
-// check-and-merge script"; docs/agents/greptile.md, "A ticket's PR", step 3).
+// check-and-merge script"; docs/agents/pull-requests.md, "The two commands").
 //
 //   npm run pr:merge 329
 //

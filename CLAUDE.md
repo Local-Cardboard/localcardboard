@@ -26,12 +26,12 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 ## Workflow
 
 - Ronny decides features (what's added, and what players and shops see and do), costs, and how we follow outside rules (Scryfall's, MTGJSON's, Wizards', privacy). Decide everything else yourself: fix a bug and note it in the PR, and show technical choices as a short "Decided" list in the plan or PR, including any a skill says to check with the user. Ask a feature question the spec didn't settle when it comes up, and carry on with other tickets meanwhile.
-- Each ticket goes into `main` through its own PR, from its own short-lived branch, and you merge it once CI and both reviews, Greptile's and CodeRabbit's, have passed on the same commit (decision 81). A milestone is the GitHub milestone that groups its tickets, not a branch. Work of several tickets, upkeep included, gets a milestone of its own (decision 75).
+- Each ticket goes into `main` through its own PR, from its own short-lived branch, and you merge it as `docs/agents/pull-requests.md` says (decision 81). A milestone is the GitHub milestone that groups its tickets, not a branch. Work of several tickets, upkeep included, gets a milestone of its own (decision 75).
 - Size each ticket to one behaviour, about 300 changed lines with tests. Base the estimate on past tickets' whole size, checks and tests included: `docs/agents/issue-tracker.md`, "Ticket size".
 - The shared folder stays on `main`; switch it only when Ronny names a branch. Build every ticket in its own git worktree.
-- `/implement-spec` and `/implement`: `main` is the integration branch. Merging a ticket means its own PR, opened and merged per `docs/agents/greptile.md`, "A ticket's PR"; skip the skill's draft PR. A ticket that depends on another starts from `main` once that one has merged.
+- `/implement-spec` and `/implement`: `main` is the integration branch. Merging a ticket means its own PR (`docs/agents/pull-requests.md`); skip the skill's draft PR. A ticket that depends on another starts from `main` once that one has merged.
 - Who does what in a build: `docs/agents/models.md`. `/implement-spec`: point each builder at `docs/agents/builder-brief.md`, plus its ticket's particulars.
-- `/implement`: every round of changes, Ronny's follow-ups included, ends with Sol's review from the last reviewed commit; name it in the report.
+- `/implement`: every round of changes ends with Sol's review (`docs/agents/sol-review.md`); name it in the report.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
 - If a change touches more than one container (web, database, imports), say so up front.
 - Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month. The budget now is Blacksmith's 3,000 free minutes a month on the 2-CPU runner (decision 21).

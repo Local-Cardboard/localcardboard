@@ -8,7 +8,7 @@ import { ranPrReady, standIn } from "./stand-in";
 const PR_FILES = [
   "src/tools/pr-ready.ts",
   "src/tools/pr-check/types.ts",
-  "docs/agents/greptile.md",
+  "docs/agents/pull-requests.md",
 ];
 
 describe("pr:ready, behind main", () => {
@@ -16,7 +16,7 @@ describe("pr:ready, behind main", () => {
     const github = standIn({
       changedFiles: PR_FILES,
       mainChanged: {
-        files: ["src/tools/pr-check/types.ts", "package.json", "docs/agents/greptile.md"],
+        files: ["src/tools/pr-check/types.ts", "package.json", "docs/agents/pull-requests.md"],
         complete: true,
       },
     });
@@ -26,7 +26,7 @@ describe("pr:ready, behind main", () => {
     expect(printed).toBe(
       "#329 at 43d59a8 waits for:\n" +
         "- main merged into the branch: main has changed src/tools/pr-check/types.ts and " +
-        "docs/agents/greptile.md since the branch last took it in",
+        "docs/agents/pull-requests.md since the branch last took it in",
     );
     expect(code).toBe(1);
   });

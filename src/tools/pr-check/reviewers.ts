@@ -2,8 +2,8 @@ import { latest } from "./conditions/ci";
 import type { CheckRun, PrReader } from "./types";
 
 // The outside reviewers in use, each with how to tell it has read the PR (spec
-// #311, "The check-and-merge script"; docs/agents/greptile.md, "A ticket's PR",
-// step 2). Dropping a reviewer is deleting its line in REVIEWERS.
+// #311, "The check-and-merge script"; docs/agents/pull-requests.md, "What is set
+// where"). Dropping a reviewer is deleting its line in REVIEWERS.
 
 /** Our own GitHub login: the replies an outside reviewer's comments need. */
 export const US = "lcb-claude[bot]";
