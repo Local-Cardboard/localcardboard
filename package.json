@@ -70,11 +70,12 @@
     "unrs-resolver": false
   },
   "simple-git-hooks": {
-    "pre-commit": "npx lint-staged"
+    "pre-commit": "npx lint-staged && if git diff --cached --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/claude-md.test.ts test/decision-references.test.ts; fi"
   },
   "lint-staged": {
     "*": "prettier --check --ignore-unknown",
-    "*.{ts,tsx,js,mjs}": "eslint --max-warnings 0 --no-warn-ignored"
+    "*.{ts,tsx,js,mjs}": "eslint --max-warnings 0 --no-warn-ignored",
+    "*.md": "vitest run test/claude-md.test.ts test/decision-references.test.ts"
   },
   "overrides": {
     "minimatch@^10.0.0": "^11.0.1"
