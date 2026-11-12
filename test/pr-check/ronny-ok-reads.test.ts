@@ -15,7 +15,9 @@ function gh(answers: Record<string, unknown>) {
   const calls: string[][] = [];
   const github = githubReader((args) => {
     calls.push(args);
-    const answer = answers[args[1]!];
+    // #361: pr:ready reads the comments for Sol's reads; none unless a test gives some.
+    const none = /\/issues\/\d+\/comments\?/.test(args[1]!) ? [] : undefined;
+    const answer = answers[args[1]!] ?? none;
     if (answer === undefined) throw new Error(`no answer for gh ${args.join(" ")}`);
     return JSON.stringify(answer);
   });

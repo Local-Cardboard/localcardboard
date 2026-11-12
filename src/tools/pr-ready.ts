@@ -49,6 +49,10 @@
 // squash message pr:merge would write (src/tools/pr-check/squash.ts).
 // npm run pr:merge <n> runs this same check and merges a ready PR.
 //
+// #361, Sol's reads: past three "Our review: Sol read" records (the cap in
+// docs/agents/pull-requests.md), a last line says how many. It is a note: the PR
+// is ready or waits just the same, and pr:merge doesn't print or check it.
+//
 // Adding a condition: write src/tools/pr-check/conditions/<name>.ts exporting a
 // Condition (src/tools/pr-check/types.ts) whose waits() returns one line per thing
 // still missing, add its test file in test/pr-check/, and add it to the list in
@@ -58,6 +62,7 @@
 import { checkPr } from "./pr-check/check";
 import { GithubError, githubReader } from "./pr-check/github";
 import { prNumber, verdictReport } from "./pr-check/report";
+import { solReadsNote } from "./pr-check/sol-reads";
 import type { Condition, PrReader } from "./pr-check/types";
 
 const USAGE = "Usage: npm run pr:ready <PR number>";
@@ -77,8 +82,10 @@ export async function runPrReady(args: string[], deps: PrReadyDeps): Promise<num
     return 2;
   }
   let verdict;
+  let note: string | null = null;
   try {
     verdict = await checkPr(pr, deps.github, deps.now, deps.conditions);
+    if (verdict.state === "open") note = solReadsNote(await deps.github.comments(pr)); // #361
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
     deps.print(`Couldn't read GitHub: ${error.message}`);
@@ -86,6 +93,7 @@ export async function runPrReady(args: string[], deps: PrReadyDeps): Promise<num
   }
   const { code, lines } = verdictReport(verdict);
   for (const line of lines) deps.print(line);
+  if (note) deps.print(note);
   return code === 1 ? 0 : code; // #360: waiting is a result of the check, not a failure of it
 }
 
