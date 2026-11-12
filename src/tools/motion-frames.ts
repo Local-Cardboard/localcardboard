@@ -112,8 +112,9 @@ type Clocked = Pick<Animation, "playState" | "currentTime" | "playbackRate" | "p
  * page's clock, `ms` of the page's time (so `ms × playbackRate` of the
  * animation's own, backwards when reversed); with `own`, to `ms` from its own
  * start. A paused one (reduced motion, or one the page holds) stays where the
- * page left it, and so does a scroll-driven one (a scroll or view timeline,
- * which has an axis; its time is a percentage, not ms).
+ * page left it, and so does any whose time isn't in ms, such as a
+ * scroll-driven one (a scroll or view timeline, which has an axis; its time is
+ * a percentage, or null while the timeline is inactive).
  * Returns how many animations there were.
  *
  * It runs in the page, sent there as its source text: it may use nothing from

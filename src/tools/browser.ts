@@ -106,9 +106,10 @@ export async function launch({
 /** Opens a page of the dev server, with a clear error when there is none. */
 export async function open(page: Page, path: string) {
   // A dev server's first compile of a route can take over Playwright's 30 s.
-  const response = await page.goto(BASE + path, { timeout: 90_000 }).catch((e: Error) => {
+  const timeout = 90_000;
+  const response = await page.goto(BASE + path, { timeout }).catch((e: Error) => {
     if (e instanceof errors.TimeoutError)
-      throw new Error(`${BASE + path} didn't load within 90 s (slow, or not reachable).`);
+      throw new Error(`${BASE + path} didn't finish loading within ${timeout / 1000} s.`);
     throw new Error(`No dev server answers at ${BASE} (${e.message.split("\n")[0]}).`);
   });
   if (!response?.ok()) throw new Error(`${BASE + path} answered ${response?.status()}.`);

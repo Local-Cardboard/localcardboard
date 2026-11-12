@@ -114,6 +114,10 @@ describe("motion:frames' freeze", () => {
     expect(freeze({ ms: 100, own: false, all: [scrolled, inactive] })).toBe(2);
     expect([scrolled.currentTime, inactive.currentTime]).toEqual([percent, null]);
     expect([scrolled.playState, inactive.playState]).toEqual(["running", "running"]);
+    // Whatever its timeline, a time that isn't ms is never seeked.
+    const odd = { ...animation("running", 0), currentTime: percent };
+    freeze({ ms: 100, own: true, all: [odd] });
+    expect(odd.currentTime).toBe(percent);
   });
 });
 
