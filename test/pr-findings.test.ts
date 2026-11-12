@@ -87,4 +87,26 @@ describe("pr:findings", () => {
       "",
     ]);
   });
+
+  it("prints only what was posted after --since, however npm passes it", async () => {
+    const github = standIn([reply, finding]);
+    const since = "2026-11-12T21:00:00Z";
+
+    // After npm's `--`; as npm passes it when it took the flag as its own; and as
+    // `--since=<time>`, which npm takes whole.
+    for (const { code, lines } of [
+      await ran(["346", "--since", since], github),
+      await ran(["346", since], github, { npm_config_since: "true" }),
+      await ran(["346"], github, { npm_config_since: since }),
+    ]) {
+      expect(lines[0]).toMatch(/^comment 4556190001 /);
+      expect(lines.filter((line) => /^\S/.test(line))).toHaveLength(1);
+      expect(code).toBe(0);
+    }
+
+    expect((await ran(["346", "--since", "yesterday"], github)).code).toBe(2);
+    expect((await ran(["346", "--since"], github)).code).toBe(2);
+    expect((await ran(["346", since], github)).code).toBe(2);
+    expect((await ran(["#346"], github)).code).toBe(2);
+  });
 });
