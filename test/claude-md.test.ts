@@ -5,25 +5,38 @@ import { describe, expect, it } from "vitest";
 // CLAUDE.md sends agents to other files instead of repeating them, so a file
 // that moves, or a usage comment that falls behind its script, hides material
 // from every agent without anything else failing.
-describe("what CLAUDE.md points to", () => {
+describe("what CLAUDE.md and the other agents' files point to", () => {
   // Backticked names in CLAUDE.md that look like paths but aren't files here.
   const notFiles = new Map([["Local-Cardboard/localcardboard", "the GitHub repository"]]);
 
-  it("names only files that exist", () => {
-    const names = [...readFileSync("CLAUDE.md", "utf8").matchAll(/`([^`\s]+)`/g)].map(
+  // A path has a slash or a file extension; slash commands, script names
+  // (`import:*`) and templates (`<name>`) don't count.
+  function pathsNamedIn(file: string): string[] {
+    const names = [...readFileSync(file, "utf8").matchAll(/`([^`\s]+)`/g)].map(
       (match) => match[1]!,
     );
-    // A path has a slash or a file extension; slash commands, script names
-    // (`import:*`) and templates (`<name>`) don't count.
-    const paths = names.filter(
+    return names.filter(
       (name) =>
         !name.startsWith("/") &&
         !/[:<*]/.test(name) &&
         (name.includes("/") || /\.\w+$/.test(name)) &&
         !notFiles.has(name),
     );
+  }
+
+  it("names only files that exist", () => {
+    const paths = pathsNamedIn("CLAUDE.md");
 
     expect(paths).toContain("docs/architecture.md");
+    expect(paths.filter((path) => !found(path))).toEqual([]);
+  });
+
+  // Reviewers that are not Claude read AGENTS.md, and Sol is pointed at its brief; both
+  // send the reader on to other files, as CLAUDE.md does.
+  it.each(["AGENTS.md", "docs/agents/sol-review.md"])("%s names only files that exist", (file) => {
+    const paths = pathsNamedIn(file);
+
+    expect(paths).toContain("CLAUDE.md");
     expect(paths.filter((path) => !found(path))).toEqual([]);
   });
 
