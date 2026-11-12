@@ -18,7 +18,7 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 ## Ticket size
 
-A code ticket comes to about 300 changed lines, tests and review fixes included, and is cut smaller to get there (Ronny, Nov 12, 2026). The numbers behind these rules are M13's, in plan issue #352.
+A code ticket comes to about 300 changed lines, tests and review fixes included, and is cut smaller to get there (Ronny, Nov 12, 2026). Changed lines are added lines, as `ticket:sizes` counts them and as the first number of `git diff --shortstat` gives them; removed lines don't count. The numbers behind these rules are M13's, in plan issue #352.
 
 - **Cut by count.** A code ticket lists at most three test cases in its acceptance criteria and changes at most one thing outside the repository's files (git, GitHub, the database schema, a browser). A fourth case is the next ticket. A case costs about 100 built lines, which is where 300 comes from.
 - **Estimate from the table.** The estimate is two numbers, source and all, and names the nearest merged ticket of the same kind with what it came to at merge, from `npm run ticket:sizes` (usage at the top of `src/tools/ticket-sizes.ts`). Source counts the interface, the real code behind it, error paths and wiring, not only the rule. An estimate below its named ticket says why.
