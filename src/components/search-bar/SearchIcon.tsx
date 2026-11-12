@@ -18,8 +18,10 @@ const RUN_MS = 400;
 // How long the cards take to gather into the stack before the first run: from
 // the fan (or a found card), and from the magnifier (whose lens first becomes
 // a card). From the stack they are already there.
-const GATHER_MS: Partial<Record<SearchIconState, number>> = { rest: 270, stack: 0 };
-const GATHER_FROM_FAN_MS = 250;
+// The first run starts a little before they have settled, so the two read as
+// one move; they are home well before the run's swap, 150ms in.
+const GATHER_MS: Partial<Record<SearchIconState, number>> = { rest: 180, stack: 0 };
+const GATHER_FROM_FAN_MS = 120;
 // How long the cards take to go when a search is ended early (part 2).
 const LEAVE_MS = 220;
 // A run's end caught this late or less is close enough: the cards have barely
@@ -50,8 +52,10 @@ function settle(icon: HTMLElement | null) {
 
 /**
  * The state the icon draws. A shuffle run is never cut part-way, which would
- * snap the cards back: when a search ends, the state drawn waits for the end
- * of the run in progress on the element `run` points at.
+ * snap the cards back: when the shuffling is over, the state drawn waits for
+ * the end of the run in progress on the element `run` points at. And a
+ * letter typed always gets one whole run, even when the typing is over
+ * before the cards have gathered ("stack" is where typing ends).
  *
  * The one exception: back to the magnifier. Someone tapped or clicked away,
  * so the icon answers at once. `leaving` is true for LEAVE_MS while the cards,
@@ -62,29 +66,41 @@ function useDrawnState(state: SearchIconState) {
   const [drawn, setDrawn] = useState(state);
   const loading = drawn === "load";
   if (state !== drawn && !loading) setDrawn(state);
+  // Where the shuffle's clock stood when this shuffle was asked for: a run
+  // boundary, since it only ever pauses on one.
+  const began = useRef(0);
+  useEffect(() => {
+    if (!loading) return;
+    const clock = run.current?.getAnimations().find((a) => "animationName" in a);
+    began.current = Math.round(Number(clock?.currentTime ?? 0) / RUN_MS) * RUN_MS;
+  }, [loading]);
   useEffect(() => {
     if (state === drawn) return;
-    let wait = 0;
-    const playing = run.current
-      ?.getAnimations()
-      .find((a) => "animationName" in a && a.playState === "running");
-    // In the animation's own time: not divided by its playbackRate. A page
-    // slowed by the motion inspector slows that rate and this timer alike, so
-    // dividing would count the slow-down twice.
-    const toRunEnd = () => RUN_MS - (Number(playing?.currentTime ?? 0) % RUN_MS);
-    if (state === "rest") wait = LEAVE_MS;
-    else if (playing) wait = toRunEnd();
     let timer: ReturnType<typeof setTimeout>;
-    // A timer can fire late (a busy page, as when results arrive). If the next
-    // run is already under way, wait for its end instead of stopping the cards
-    // part-way and snapping them back.
     const draw = () => {
-      const late = RUN_MS - toRunEnd();
-      if (state !== "rest" && playing?.playState === "running" && late > LATE_MS) {
-        timer = setTimeout(draw, toRunEnd());
-      } else setDrawn(state);
+      const clock = run.current?.getAnimations().find((a) => "animationName" in a);
+      const moves = clock && !reducedMotion().matches;
+      if (state === "rest" || !moves) return setDrawn(state);
+      // In the animation's own time: not divided by its playbackRate. A page
+      // slowed by the motion inspector slows that rate and these timers
+      // alike, so dividing would count the slow-down twice.
+      const now = Number(clock.currentTime ?? 0);
+      const into = now % RUN_MS;
+      if (clock.playState !== "running") {
+        // The cards are still gathering. A letter typed is owed its shuffle:
+        // look again shortly. Anything else is drawn now.
+        if (state !== "stack") return setDrawn(state);
+        timer = setTimeout(draw, 30);
+        return;
+      }
+      // Stop on a run's end. Part-way through, wait for it: also when this
+      // timer fired late (a busy page, as when results arrive) and the next
+      // run is under way, and for the first run of a letter typed.
+      const owed = state === "stack" && now - began.current < RUN_MS - LATE_MS;
+      if (into > LATE_MS || owed) timer = setTimeout(draw, RUN_MS - into);
+      else setDrawn(state);
     };
-    timer = setTimeout(draw, wait);
+    timer = setTimeout(draw, state === "rest" ? LEAVE_MS : 0);
     return () => clearTimeout(timer);
   }, [state, drawn]);
   return { drawn, run, leaving: loading && state === "rest" };

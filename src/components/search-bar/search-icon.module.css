@@ -291,7 +291,7 @@
 /* 3. The shuffle ("Cycle"). Three cards in three greys, and every card changes place every run,
    the top one included.
    While a search is in flight the cards stay a deck: a tight, even stack
-   (−10°, 0°, 10°), which they gather into over 250ms. The fan opens once,
+   (−10°, 0°, 10°), which they gather into over 180ms. The fan opens once,
    when the search ends (Ronny, Nov 11: "open the fan only once"). One run is
    400ms, and starts and ends on the stack:
    0–150ms, the cut: the top card goes off to the right, lifted 4.5px and
@@ -333,21 +333,23 @@
 }
 
 /* The deck the cards shuffle as, and rest as once something is typed (the
-   stack state: Ronny, Nov 11). Gathering into it is movement on screen. */
+   stack state: Ronny, Nov 11). Gathering into it answers a letter typed or a
+   search sent, so it starts fast, in step with "Search cards" leaving
+   (180ms on the same curve). */
 @media (prefers-reduced-motion: no-preference) {
   .icon:is([data-state="load"], [data-state="stack"]) .tl {
     transform: rotate(-10deg);
-    transition: transform 250ms var(--morph);
+    transition: transform 180ms var(--in);
   }
 
   .icon:is([data-state="load"], [data-state="stack"]) .tc {
     transform: rotate(0deg);
-    transition: transform 250ms var(--morph);
+    transition: transform 180ms var(--in);
   }
 
   .icon:is([data-state="load"], [data-state="stack"]) .tr {
     transform: rotate(10deg);
-    transition: transform 250ms var(--morph);
+    transition: transform 180ms var(--in);
   }
 }
 

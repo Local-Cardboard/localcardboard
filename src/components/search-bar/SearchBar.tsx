@@ -61,8 +61,12 @@ const LEAVE_MS = 120;
 const SWAP_MS = 220;
 /** "Search cards" takes 180ms to leave (the stylesheet's `.words`). */
 const WORDS_MS = 180;
-/** The cards go on shuffling this long after the last letter typed, then rest as a stack. */
-const TYPING_MS = 600;
+/**
+ * A letter typed keeps the cards shuffling this long. It is shorter than one
+ * run of the shuffle (400ms), so one letter is one shuffle, and letters that
+ * keep coming keep it going; the icon always finishes the run it is in.
+ */
+const TYPING_MS = 300;
 
 /**
  * Keeps something in the page while it fades out. `mounted` says whether to
@@ -118,8 +122,8 @@ export function SearchBar({
   show,
 }: SearchBarProps) {
   const [focused, setFocused] = useState(false);
-  // Typing: the cards shuffle from a letter typed until TYPING_MS after the
-  // last one (Ronny, Nov 11, 2026). Emptied: the player deleted everything
+  // Typing: one letter is one shuffle, and more letters more (Ronny, Nov 11,
+  // 2026). Emptied: the player deleted everything
   // they typed, so the icon is the magnifier again until they type or leave.
   const [typing, setTyping] = useState(false);
   const [emptied, setEmptied] = useState(false);
