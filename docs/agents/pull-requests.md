@@ -34,7 +34,7 @@ At most: two reads by each outside reviewer, two fix rounds, three Sol threads. 
 
 ## A doc PR
 
-Only Markdown files change. Each outside reviewer reads it once at opening, there is one fix round, and no re-check, no Sol and no review of ours. Leave the `build` label off. It merges when CI has passed and the findings are answered.
+Only Markdown files change. Each outside reviewer reads it once at opening, there is one fix round, and no re-check, no Sol and no review of ours. Leave the `build` label off. CI skips its steps on a doc-only change, so the doc tests (`test/claude-md.test.ts`, `test/decision-references.test.ts`) run when a Markdown file is committed. It merges when CI has passed and the findings are answered.
 
 ## What the merge needs
 

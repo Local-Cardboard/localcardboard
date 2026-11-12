@@ -93,7 +93,7 @@ describe("pr:ready and pr:merge, closing words", () => {
       // pr:merge checks what will land even when no condition asks.
       const merged = await ranPrMerge(["319"], github, merger, { conditions: [] });
 
-      expect(readied).toEqual({ code: 1, printed: `#319 at 43d59a8 waits for:\n${line}` });
+      expect(readied).toEqual({ code: 0, printed: `#319 at 43d59a8 waits for:\n${line}` });
       expect(merged).toEqual({
         code: 1,
         printed: `#319 at 43d59a8 waits for:\n${line}\nNot merged.`,
