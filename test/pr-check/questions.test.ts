@@ -65,4 +65,26 @@ describe("pr:ready, questions for Ronny", () => {
     expect(printed).toBe("#340 at 43d59a8: ready");
     expect(code).toBe(0);
   });
+
+  // A code block closes only with a fence of its own character, at least as long.
+  it("reads a shorter or other fence inside a code block as part of the code", async () => {
+    const quoted = (open: string, inner: string) =>
+      `${open}md\n${inner}\n## Your decision, Ronny\n${inner}\n${open}`;
+    const github = standIn({
+      openPrs: [ours(340, quoted("````", "```")), ours(342, quoted("```", "~~~"))],
+    });
+
+    const { printed } = await ranPrReady(["340"], github, { conditions });
+
+    expect(printed).toBe("#340 at 43d59a8: ready");
+  });
+
+  it("holds the PR when the section comes after such a code block has closed", async () => {
+    const body = "````md\n```\n````\n\n## Your decision, Ronny\n\nWhich font?";
+    const github = standIn({ openPrs: [ours(340, body)] });
+
+    const { code } = await ranPrReady(["340"], github, { conditions });
+
+    expect(code).toBe(1);
+  });
 });

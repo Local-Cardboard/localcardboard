@@ -12,14 +12,21 @@ import { OUR_BOT } from "./our-review";
 // sentence, or quoted in a code block, are not a section.
 const HEADING = /^ {0,3}(?:#{1,6}\s+(.*?)(?:\s+#+)?|\*\*(.*?)\*\*|__(.*?)__)\s*$/;
 const WORDS = /^your decision,\s*ronny\s*:?$/i;
-const FENCE = /^ {0,3}(```|~~~)/;
+// A code block opens with three or more backticks or tildes and closes only with a
+// line of the same character, at least as long, and nothing after it; a shorter or
+// other fence inside it is part of the code.
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /** Whether this PR body has a "Your decision, Ronny" section. */
 export function asksRonny(body: string): boolean {
-  let fenced = false;
+  let open: string | null = null;
   for (const line of body.split(/\r?\n/)) {
-    if (FENCE.test(line)) fenced = !fenced;
-    else if (!fenced) {
+    const [, fence, rest] = FENCE.exec(line) ?? [];
+    if (open) {
+      const same = fence !== undefined && fence[0] === open[0] && fence.length >= open.length;
+      if (same && !rest?.trim()) open = null;
+    } else if (fence) open = fence;
+    else {
       const found = HEADING.exec(line);
       const words = found && (found[1] ?? found[2] ?? found[3] ?? "").trim();
       if (words && WORDS.test(words)) return true;
