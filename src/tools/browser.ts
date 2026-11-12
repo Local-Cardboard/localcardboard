@@ -100,7 +100,12 @@ export async function launch({
     const context = await browser.newContext(contextOptions);
     return { context, page: await context.newPage() };
   };
-  return { browser, ...(await fresh()), fresh };
+  try {
+    return { browser, ...(await fresh()), fresh };
+  } catch (e) {
+    await browser.close(); // a browser left running keeps the command from ending
+    throw e;
+  }
 }
 
 /** Opens a page of the dev server, with a clear error when there is none. */

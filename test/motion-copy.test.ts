@@ -62,6 +62,10 @@ describe("motion:copy's command line", () => {
     expect(parseCopy(["/p", "--detail=full"])).toContain("--detail=full");
     expect(parseCopy(["/p", "--trim=200"])).toContain("--trim");
     expect(parseCopy(["/p", "--trim=900-200"])).toContain("--trim");
+    expect(parseCopy(["/p", "--trim=0-500", "--density=3"])).toMatchObject({
+      trim: { in: 0, out: 500 },
+      density: 3,
+    });
     expect(parseCopy(["/p", "--density=4"])).toContain("--density=4");
     expect(parseCopy(["/p", "--at=soon"])).toContain("--at=soon");
     expect(parseCopy(["/p", "--reduced-motion=yes"])).toContain("--reduced-motion=yes");

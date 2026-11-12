@@ -25,7 +25,8 @@
 //                       a page-load take)
 //   --reduced-motion    the page sees prefers-reduced-motion: reduce
 //   --engine=chromium|webkit   WebKit is Playwright's Linux build (CLAUDE.local.md)
-//   --density=1|2|3     device pixels per CSS pixel (2, a Retina screen like Ronny's Mac)
+//   --density=1|2|3     device pixels per CSS pixel; the default is 2, a Retina
+//                       screen like Ronny's Mac
 //
 // It uses the dev server on 127.0.0.1:3000 (start one first; MOTION_CHECK_URL points
 // elsewhere), launched as motion:frames is (src/tools/browser.ts). It has no
