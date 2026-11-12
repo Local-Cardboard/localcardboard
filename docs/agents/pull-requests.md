@@ -14,7 +14,7 @@ A ticket PR is any PR that changes more than Markdown files (code, a hook, a set
 
 1. **Before it opens,** the ticket gets our own reviews: one Sol thread for bugs, standards and spec (`docs/agents/sol-review.md`), and one Hydrogen read beside it (`docs/agents/hydrogen-review.md`). Then push the branch and open the PR with `gh pr create --label build --milestone "<milestone>"`, its body laid out as in "The PR body". Record the review (see "Recording a review of ours") and start a watch.
 2. **At opening,** each outside reviewer reads it once. Ask any that doesn't start by itself.
-3. **Fix round 1** fixes the real findings. A Sol thread reads the fix, then each outside reviewer is asked for one re-check. No real finding at opening means no fix round and no re-check.
+3. **Fix round 1** fixes the real findings. A Sol thread reads the fix, then each outside reviewer is asked for one re-check. Wait for each re-check you asked for before merging: `pr:ready` can't see a request that hasn't started, and says "ready" on Sol's record alone. No real finding at opening means no fix round and no re-check.
 4. **Fix round 2** fixes only real bugs the re-check found. A Sol thread reads that fix; no outside reviewer is asked again.
 5. **It merges** with `npm run pr:merge <n>`. A real bug found after round 2 becomes its own ticket. Anything left unfixed is listed in the PR body with the reason.
 
@@ -80,7 +80,7 @@ Out of credits, or at its hourly limit: ask once more after 30 minutes. If it st
 
 ## Watches and wakes
 
-- A watch starts when a PR opens and ends at its merge. Any wake counts: a comment, the checks, a message from Ronny. On each, run `npm run pr:ready` on every open PR of yours and merge what is ready.
+- A watch starts when a PR opens and ends at its merge. Any wake counts: a comment, the checks, a message from Ronny. On each, run `npm run pr:ready` on every open PR of yours and merge what is ready, except a PR whose re-check you asked for and which no reviewer has started ("A ticket's PR", step 3).
 - After a compaction, watch your open PRs again first. A compaction did not end a watch when it was tested (#324, Nov 12, 2026: one `/compact` typed by hand), so this is a cheap safeguard, not a repair: the summary can drop which PRs are watched, and watching again does no harm.
 - While a question is open, unwatch, so the thread returns to Ronny's inbox. On his answer, watch again and check every open PR.
 - "Checks passed" means "look now": if the PR isn't ready, say what is missing.
