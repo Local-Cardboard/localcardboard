@@ -60,4 +60,31 @@ describe("pr:findings", () => {
     ]);
     expect(code).toBe(0);
   });
+
+  it("prints a finding written in a review's body, and leaves out a review with none", async () => {
+    const reviews: Review[] = [
+      {
+        id: 5881752763,
+        author: "coderabbitai[bot]",
+        state: "COMMENTED",
+        submittedAt: "2026-11-12T20:46:03Z",
+        body: "Outside the diff: tidy.ts never checks the exit code.",
+      },
+      {
+        id: 5881732108,
+        author: "greptile-apps[bot]",
+        state: "COMMENTED",
+        submittedAt: "2026-11-12T20:44:25Z",
+        body: "",
+      },
+    ];
+
+    const { lines } = await ran(["346"], standIn([finding], reviews));
+
+    expect(lines.slice(4)).toEqual([
+      "review 5881752763 by coderabbitai[bot] (COMMENTED) at 2026-11-12T20:46:03Z",
+      "  Outside the diff: tidy.ts never checks the exit code.",
+      "",
+    ]);
+  });
 });

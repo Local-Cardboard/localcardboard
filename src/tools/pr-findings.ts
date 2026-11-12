@@ -66,7 +66,14 @@ export async function runPrFindings(args: string[], deps: PrFindingsDeps): Promi
       header: commentHeader(c),
       body: c.body,
     }));
-    entries = comments;
+    const reviews = (await deps.github.reviews(pr))
+      .filter((r) => r.body.trim() !== "")
+      .map((r) => ({
+        at: r.submittedAt,
+        header: `review ${r.id} by ${r.author} (${r.state}) at ${r.submittedAt}`,
+        body: r.body,
+      }));
+    entries = [...comments, ...reviews];
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
     deps.print(`Couldn't read GitHub: ${error.message}`);
