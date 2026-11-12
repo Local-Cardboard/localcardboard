@@ -3,6 +3,8 @@ import { ci } from "./conditions/ci";
 import { findingsAnswered } from "./conditions/findings-answered";
 import { ourReview } from "./conditions/our-review";
 import { reviewersRead } from "./conditions/reviewers-read";
+import { questions } from "./conditions/questions"; // #318
+import { ronnyOk } from "./conditions/ronny-ok"; // #318
 import type { Condition } from "./types";
 
 // Every condition a merge needs, checked in this order. A new condition is one
@@ -13,4 +15,7 @@ export const CONDITIONS: Condition[] = [
   findingsAnswered, // #331
   ourReview, // #317
   behindMain, // #317
+  // #318
+  ronnyOk,
+  questions,
 ];

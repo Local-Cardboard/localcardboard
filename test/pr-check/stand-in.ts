@@ -1,4 +1,11 @@
-import type { CheckRun, MainChanges, PrComment, PrReader, PrState } from "@/tools/pr-check/types";
+import type {
+  CheckRun,
+  MainChanges,
+  OpenPr,
+  PrComment,
+  PrReader,
+  PrState,
+} from "@/tools/pr-check/types";
 import { runPrReady } from "@/tools/pr-ready";
 import { GithubError } from "@/tools/pr-check/github";
 import type { Condition } from "@/tools/pr-check/types";
@@ -31,6 +38,11 @@ export type Facts = {
   /** Check runs on the PR's earlier commits; the last one's are `checkRuns`. */
   checkRunsOn?: Record<string, CheckRun[]>;
   reviewComments?: PrComment[];
+
+  // #318. Unless a test says otherwise the PR has no labels and no open PR holds
+  // a question for Ronny.
+  labels?: string[];
+  openPrs?: OpenPr[];
 };
 
 /** A comment on the PR's conversation, its other fields filled in. */
@@ -105,6 +117,18 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       asked.push(`reviewComments ${pr}`);
       if (facts.failing) throw new GithubError(facts.failing, false);
       return facts.reviewComments ?? [];
+    },
+
+    // #318
+    async labels(pr) {
+      asked.push(`labels ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.labels ?? [];
+    },
+    async openPullRequests() {
+      asked.push("openPullRequests");
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.openPrs ?? [];
     },
   };
 }

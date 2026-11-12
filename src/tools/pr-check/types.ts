@@ -58,6 +58,12 @@ export type PrReader = {
   commits(pr: number): Promise<string[]>;
   /** The comments in the PR's review threads, replies included. */
   reviewComments(pr: number): Promise<PrComment[]>;
+
+  // #318: Ronny's ok, and his open questions.
+  /** The PR's labels, by name. */
+  labels(pr: number): Promise<string[]>;
+  /** Every open PR in the repo, whoever wrote it. */
+  openPullRequests(): Promise<OpenPr[]>;
 };
 
 // #317: what changedFiles and mainChangedSince answer.
@@ -67,6 +73,10 @@ export type PrReader = {
  * GitHub lists at most 300; `complete` is false when it may have left some out.
  */
 export type MainChanges = { files: string[]; complete: boolean };
+
+// #318: what openPullRequests answers.
+/** An open PR: its number, who wrote it, by login, and its body. */
+export type OpenPr = { number: number; author: string; body: string };
 
 /** What a condition is given: the PR, its last commit, the time, and the reader. */
 export type Subject = {

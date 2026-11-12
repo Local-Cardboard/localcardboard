@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import type { CheckRun, PrComment, PrReader } from "./types";
+import type { CheckRun, OpenPr, PrComment, PrReader } from "./types";
 
 /** Runs gh with these arguments and returns what it printed. */
 export type Gh = (args: string[]) => string;
@@ -108,6 +108,20 @@ export function githubReader(run: Gh = gh): PrReader {
     },
     async reviewComments(pr) {
       return getAll<GhComment>(`pulls/${pr}/comments`).map(comment);
+    },
+
+    // #318
+    async labels(pr) {
+      return getAll<{ name: string }>(`issues/${pr}/labels`).map((label) => label.name);
+    },
+    async openPullRequests() {
+      return getAll<{ number: number; user: { login: string } | null; body: string | null }>(
+        "pulls?state=open",
+      ).map((found): OpenPr => ({
+        number: found.number,
+        author: found.user?.login ?? "",
+        body: found.body ?? "",
+      }));
     },
   };
 }

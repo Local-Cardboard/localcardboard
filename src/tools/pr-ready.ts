@@ -31,6 +31,13 @@
 // file the PR changes; merge main into the branch. Read from GitHub's compare, so
 // the local clone needn't be fetched.
 //
+// #318, Ronny's ok: a PR that changes what a player or shop sees (the paths in
+// SEEN_BY_PLAYERS, src/tools/pr-check/conditions/ronny-ok.ts), or one labelled
+// needs-ok by hand, waits for the ronny-ok label; add it once Ronny says a clear
+// yes about that PR in chat. Questions: no PR is ready while any open PR of ours
+// (this one too) has a "Your decision, Ronny" heading in its body; move his answer
+// out of that section once he gives it.
+//
 // Adding a condition: write src/tools/pr-check/conditions/<name>.ts exporting a
 // Condition (src/tools/pr-check/types.ts) whose waits() returns one line per thing
 // still missing, add its test file in test/pr-check/, and add it to the list in

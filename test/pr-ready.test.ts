@@ -168,6 +168,11 @@ describe("pr:ready", () => {
         ghComment(4, "lcb-claude[bot]", null, { body: `Our review: Sol read ${LAST_COMMIT}` }),
       ],
       [`repos/{owner}/{repo}/compare/${LAST_COMMIT}...main?per_page=1`]: { files: [] },
+      // #318: no label needed (nothing a player sees changes), no question open.
+      "repos/{owner}/{repo}/issues/329/labels?per_page=100&page=1": [{ name: "build" }],
+      "repos/{owner}/{repo}/pulls?state=open&per_page=100&page=1": [
+        { number: 329, user: { login: "lcb-claude[bot]" }, body: "Closes #316" },
+      ],
     };
     const github = githubReader((args) => {
       calls.push(args);
