@@ -21,7 +21,7 @@ describe("pr:ready, outside reviewers' findings are answered", () => {
         `- a reply from us to Greptile's comment ${url(4553815792)}\n` +
         `- a reply from us to CodeRabbit's comment ${url(4553839738)}`,
     );
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("is met once each finding has a reply from us", async () => {

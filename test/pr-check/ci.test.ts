@@ -19,13 +19,14 @@ describe("pr:ready, CI", () => {
     expect(code).toBe(0);
   });
 
-  it("waits while CI is running", async () => {
+  // #360: a PR that only waits was still checked, so it exits 0; the lines say it waits.
+  it("waits while CI is running, printing its lines and exiting 0", async () => {
     const github = standIn({ checkRuns: [ci("in_progress", null)] });
 
     const { code, printed } = await ranPrReady(["329"], github);
 
     expect(printed).toBe("#329 at 43d59a8 waits for:\n- CI to finish on 43d59a8");
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("waits for CI that hasn't started yet", async () => {
@@ -46,7 +47,7 @@ describe("pr:ready, CI", () => {
     expect(failed.printed).toBe(
       "#329 at 43d59a8 waits for:\n- CI to pass on 43d59a8: it ended failure",
     );
-    expect(failed.code).toBe(1);
+    expect(failed.code).toBe(0);
     expect(cancelled.printed).toContain("CI to pass on 43d59a8: it ended cancelled");
   });
 
