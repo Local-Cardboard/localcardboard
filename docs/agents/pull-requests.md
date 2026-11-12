@@ -57,7 +57,7 @@ Only Markdown files change. Each outside reviewer reads it once at opening, ther
 
 ## A reviewer that can't review
 
-Out of credits, or at its hourly limit: ask once more after 30 minutes. If it still can't, run `npm run pr:merge <n> reviewer-out <name>`: the PR merges on the other outside reviewer plus our own review, and the command writes that into the PR body. Both out: give `reviewer-out` once for each. The PR never waits for Ronny, and nothing that spends money is turned on.
+Out of credits, or at its hourly limit: ask once more after 30 minutes. If it still can't, run `npm run pr:merge <n> reviewer-out <name>`: the PR merges on the other outside reviewer plus our own review, and the command writes that into the PR body. Both out: give `reviewer-out` once for each, and it merges on our own review alone. A doc PR has no review of ours, so it merges on the other reviewer alone, or with no review when both are out. The PR never waits for Ronny, and nothing that spends money is turned on.
 
 `npm run pr:merge <n> merge-anyway` skips the readiness check. It is for one case: Ronny has said in chat to merge that PR anyway. It writes that into the body too.
 
