@@ -85,11 +85,16 @@ export async function runPrReady(args: string[], deps: PrReadyDeps): Promise<num
   let note: string | null = null;
   try {
     verdict = await checkPr(pr, deps.github, deps.now, deps.conditions);
-    if (verdict.state === "open") note = solReadsNote(await deps.github.comments(pr)); // #361
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
     deps.print(`Couldn't read GitHub: ${error.message}`);
     return 4;
+  }
+  // #361: the note is extra, so a failed read of it leaves the verdict standing.
+  try {
+    if (verdict.state === "open") note = solReadsNote(await deps.github.comments(pr));
+  } catch (error) {
+    if (!(error instanceof GithubError)) throw error;
   }
   const { code, lines } = verdictReport(verdict);
   for (const line of lines) deps.print(line);

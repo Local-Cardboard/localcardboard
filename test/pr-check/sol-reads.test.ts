@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ourReviewCondition } from "@/tools/pr-check/conditions/our-review";
+import { GithubError } from "@/tools/pr-check/github";
 import { LAST_COMMIT, mergerStandIn, prComment, ranPrMerge, ranPrReady, standIn } from "./stand-in";
 
 // #361: pr:ready counts Sol's reads of a PR (src/tools/pr-check/sol-reads.ts) and,
@@ -48,5 +49,19 @@ describe("pr:ready, Sol's reads of a PR", () => {
     const merged = await ranPrMerge(["361"], standIn(facts), merger, { conditions: ourReview });
     expect(merger.merged).toHaveLength(1);
     expect(merged.code).toBe(0);
+  });
+
+  it("keeps the verdict when the comments can't be read for the note", async () => {
+    const github = {
+      ...standIn(),
+      comments: async () => {
+        throw new GithubError("gh: HTTP 502 Bad Gateway", false);
+      },
+    };
+
+    const { code, printed } = await ranPrReady(["361"], github, { conditions: [] });
+
+    expect(printed).toBe("#361 at 43d59a8: ready");
+    expect(code).toBe(0);
   });
 });
