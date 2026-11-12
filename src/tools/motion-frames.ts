@@ -8,14 +8,17 @@
 //   npm run motion:frames -- /preview click:input --at=0,150 --engine=webkit --reduced-motion
 //
 // Steps are motion:copy's (`click:<selector> hover:<selector> type:<text>
-// press:<key> wait:<ms>`, run in order). Each frame loads the page afresh and
-// runs them, so frames don't disturb each other, then pauses every animation
+// press:<key> wait:<ms>`, run in order). Each frame loads the page afresh in a
+// browser context of its own (no storage carried over) and runs them, then
+// pauses every animation
 // at once and moves each one on by the frame's time: `--at` is ms after the
 // last step, on the page's own clock; only animations running then move on, so
 // a paused one (reduced motion) stays put. With `--own-clock` each is put
 // at that time from its own start instead, which lines up loops that began
 // together. An animation that hasn't started when the steps end isn't there
-// to show: add a `wait:` step to reach it.
+// to show: add a `wait:` step to reach it. Timers and script-driven motion
+// keep running while a frame is pictured, so a state change due within a few
+// ms of the steps' end can land in the frame.
 //
 // Options:
 //   --at=<ms,ms,…>       the frames' times (default 0,100,200,300)
@@ -73,16 +76,17 @@ export function parseFrames(argv: string[]): FramesOptions | string {
     const option = /^--([a-z-]+)(?:=(.*))?$/s.exec(arg);
     if (!option) {
       const step = parseStep(arg);
-      if (!step) return `Not a step or an option: ${arg}`;
+      if (!step) return `Not a step (a wait takes whole ms) or an option: ${arg}`;
       o.steps.push(step);
       continue;
     }
     const [, name, value = ""] = option;
     const number = Number(value);
     if (name === "at") {
-      o.at = value.split(",").map(Number);
-      if (!o.at.length || o.at.some((t) => !Number.isFinite(t) || t < 0))
+      const times = value.split(",");
+      if (!times.every((t) => /^\d+(\.\d+)?$/.test(t)))
         return "--at takes times in ms, such as --at=0,100,200.";
+      o.at = times.map(Number);
     } else if (name === "selector" && value) o.selector = value;
     else if (name === "scale" && number >= 1 && number <= 16) o.scale = number;
     else if (name === "engine" && (value === "chromium" || value === "webkit")) o.engine = value;
@@ -105,10 +109,11 @@ async function frame(page: import("playwright-core").Page, o: FramesOptions, ms:
     ({ ms, own }) => {
       // Only what was running moves on: a paused animation (reduced motion, or
       // one the page holds) stays where the page left it.
-      const running = document.getAnimations().filter((a) => a.playState === "running");
+      const all = document.getAnimations();
+      const running = all.filter((a) => a.playState === "running");
       for (const a of running) a.pause();
       for (const a of running) a.currentTime = (own ? 0 : Number(a.currentTime ?? 0)) + ms;
-      return running.length;
+      return all.length;
     },
     { ms, own: o.ownClock },
   );
@@ -121,7 +126,11 @@ async function frame(page: import("playwright-core").Page, o: FramesOptions, ms:
 }
 
 /** The frames side by side, each labelled with its time, as one PNG. */
-async function strip(page: import("playwright-core").Page, o: FramesOptions, frames: Buffer[]) {
+async function strip(
+  browser: import("playwright-core").Browser,
+  o: FramesOptions,
+  frames: Buffer[],
+) {
   const title = [o.path, ...o.steps.map((s) => `${s.kind}:${s.value}`)].join(" ");
   const flags = [
     o.engine,
@@ -129,13 +138,25 @@ async function strip(page: import("playwright-core").Page, o: FramesOptions, fra
     o.reducedMotion && "reduced motion",
     o.ownClock && "own clock",
   ];
+  // Laid out from the PNGs' own sizes and the density asked for, not the
+  // browser's: Chromium's forced scale factor and WebKit's emulated one differ.
+  const sizes = frames.map((png) => ({ w: png.readUInt32BE(16), h: png.readUInt32BE(20) }));
+  const css = (px: number) => (px / o.density) * o.scale;
+  const width = sizes.reduce((sum, s) => sum + css(s.w) + 12, 24);
+  const height = Math.max(...sizes.map((s) => css(s.h))) + 80;
   const cells = frames
     .map(
       (png, i) =>
-        `<figure><img src="data:image/png;base64,${png.toString("base64")}"><figcaption>${o.at[i]}ms</figcaption></figure>`,
+        `<figure><img style="width:${css(sizes[i]!.w)}px" src="data:image/png;base64,${png.toString("base64")}"><figcaption>${o.at[i]}ms</figcaption></figure>`,
     )
     .join("");
-  await page.setViewportSize({ width: 1600, height: 600 });
+  // A page of its own at the density asked for, in either engine, so each
+  // frame's pixels come out ×scale and square.
+  const context = await browser.newContext({
+    viewport: { width: Math.ceil(Math.max(width, 600)), height: Math.ceil(height) },
+    deviceScaleFactor: o.density,
+  });
+  const page = await context.newPage();
   await page.setContent(
     `<style>
       body { margin: 0; background: #fff; font: 14px system-ui, sans-serif; color: #222; }
@@ -147,14 +168,10 @@ async function strip(page: import("playwright-core").Page, o: FramesOptions, fra
     </style>
     <main><p>${escape(title)} · ${flags.filter(Boolean).join(" · ")}</p><div class="row">${cells}</div></main>`,
   );
-  // Each image at its CSS size times the scale, so pixels stay square.
-  await page.evaluate(async (scale) => {
-    const images = [...document.images];
-    await Promise.all(images.map((img) => img.decode()));
-    for (const img of images)
-      img.style.width = `${(img.naturalWidth / devicePixelRatio) * scale}px`;
-  }, o.scale);
-  return page.locator("main").screenshot();
+  await page.evaluate(() => Promise.all([...document.images].map((img) => img.decode())));
+  const png = await page.locator("main").screenshot();
+  await context.close();
+  return png;
 }
 
 const escape = (s: string) =>
@@ -166,7 +183,7 @@ async function main() {
     console.error(`${o}\n${USAGE}`);
     process.exit(2);
   }
-  const { browser, page } = await launch({
+  const { browser, fresh } = await launch({
     engine: o.engine,
     density: o.density,
     reducedMotion: o.reducedMotion,
@@ -174,13 +191,17 @@ async function main() {
   });
   try {
     const frames: Buffer[] = [];
+    let animations = 0;
     for (const ms of o.at) {
-      const { png, count } = await frame(page, o, ms);
-      if (count === 0 && ms === o.at[0])
-        console.error("Nothing was animating when the steps ended.");
+      const one = await fresh();
+      const { png, count } = await frame(one.page, o, ms);
+      await one.context.close();
+      animations = Math.max(animations, count);
       frames.push(png);
     }
-    writeFileSync(o.out, await strip(page, o, frames));
+    if (!animations)
+      console.error("Nothing was animating, running or paused, when the steps ended.");
+    writeFileSync(o.out, await strip(browser, o, frames));
     console.log(o.out);
   } catch (e) {
     console.error((e as Error).message);

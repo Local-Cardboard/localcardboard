@@ -54,6 +54,8 @@ describe("motion:frames' command line", () => {
   it("says what's wrong instead of guessing", () => {
     expect(parseFrames([])).toContain("page's path");
     expect(parseFrames(["/p", "--at=0,x"])).toContain("--at");
+    expect(parseFrames(["/p", "--at=0,,200"])).toContain("--at");
+    expect(parseFrames(["/p", "--at="])).toContain("--at");
     expect(parseFrames(["/p", "--engine=firefox"])).toContain("--engine=firefox");
     expect(parseFrames(["/p", "--out=x.jpg"])).toContain("--out");
     expect(parseFrames(["/p", "tap:input"])).toContain("Not a step");
@@ -63,5 +65,6 @@ describe("motion:frames' command line", () => {
     expect(parseStep("wait:400")).toEqual({ kind: "wait", value: "400" });
     expect(parseStep("hover:a:b")).toEqual({ kind: "hover", value: "a:b" });
     expect(parseStep("--at=1")).toBeNull();
+    expect(parseStep("wait:4oo")).toBeNull();
   });
 });

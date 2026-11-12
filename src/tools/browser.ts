@@ -1,4 +1,4 @@
-// What the agent's browser tools share (motion:frames, motion:copy): launching
+// What the agent's browser tools share (motion:frames; motion:copy next, #285): launching
 // the Chromium or WebKit this machine has, at a screen density and with reduced
 // motion if asked, and the scripted steps a take or a frame runs first.
 
@@ -19,7 +19,9 @@ export function parseStep(arg: string): Step | null {
   const colon = arg.indexOf(":");
   const kind = arg.slice(0, colon) as Step["kind"];
   if (colon < 1 || !STEP_KINDS.includes(kind)) return null;
-  return { kind, value: arg.slice(colon + 1) };
+  const value = arg.slice(colon + 1);
+  if (kind === "wait" && !/^\d+$/.test(value)) return null;
+  return { kind, value };
 }
 
 export async function runStep(page: Page, { kind, value }: Step) {
@@ -30,7 +32,11 @@ export async function runStep(page: Page, { kind, value }: Step) {
   else await page.waitForTimeout(Number(value));
 }
 
-/** The newest WebKit Playwright installed, run through its own launcher script. */
+/**
+ * The newest WebKit Playwright installed, run through its own launcher script.
+ * It may be a build from an older Playwright than playwright-core's (2370,
+ * from 1.64.1, works with 1.65's client, Nov 12, 2026).
+ */
 function findWebKit() {
   const root = join(homedir(), ".cache", "ms-playwright");
   const builds = existsSync(root) ? readdirSync(root).filter((d) => /^webkit-\d+$/.test(d)) : [];
@@ -39,7 +45,13 @@ function findWebKit() {
   return join(root, builds[0]!, "pw_run.sh");
 }
 
-export type Launched = { browser: Browser; context: BrowserContext; page: Page };
+export type Launched = {
+  browser: Browser;
+  context: BrowserContext;
+  page: Page;
+  /** A new context and page with the same screen, sharing nothing with the first. */
+  fresh: () => Promise<{ context: BrowserContext; page: Page }>;
+};
 
 /**
  * A browser with one page. Chromium takes the density as its own scale factor,
@@ -61,16 +73,12 @@ export async function launch({
 } = {}): Promise<Launched> {
   const media = { reducedMotion: reducedMotion ? ("reduce" as const) : ("no-preference" as const) };
   let browser: Browser;
-  let context: BrowserContext;
+  let contextOptions: Parameters<Browser["newContext"]>[0];
   if (engine === "webkit") {
     // The libraries WebKit needs are unpacked in the home folder, not installed.
     process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
     browser = await webkit.launch({ executablePath: findWebKit() });
-    context = await browser.newContext({
-      viewport: { width, height },
-      deviceScaleFactor: density,
-      ...media,
-    });
+    contextOptions = { viewport: { width, height }, deviceScaleFactor: density, ...media };
   } else {
     browser = await chromium.launch({
       executablePath: findChromium(),
@@ -79,12 +87,13 @@ export async function launch({
           ? [`--force-device-scale-factor=${density}`, `--window-size=${width},${height}`]
           : [],
     });
-    context = await browser.newContext({
-      viewport: density > 1 ? null : { width, height },
-      ...media,
-    });
+    contextOptions = { viewport: density > 1 ? null : { width, height }, ...media };
   }
-  return { browser, context, page: await context.newPage() };
+  const fresh = async () => {
+    const context = await browser.newContext(contextOptions);
+    return { context, page: await context.newPage() };
+  };
+  return { browser, ...(await fresh()), fresh };
 }
 
 /** Opens a page of the dev server, with a clear error when there is none. */
