@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 
 // #321: after a merge, pr:merge removes the ticket's worktree and local branches
 // (spec #311, "The check-and-merge script"). GitHub deletes the remote branch
@@ -100,7 +100,7 @@ export function tidy(branch: string, commit: string, git: LocalGit): string[] {
 /** Whether `inner` is the folder `path` or inside it. */
 function inside(inner: string, path: string): boolean {
   const rel = relative(path, inner);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 /** A failed git call's first line of stderr, else its message. */

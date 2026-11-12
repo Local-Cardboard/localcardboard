@@ -114,6 +114,15 @@ describe("pr:merge's tidy", () => {
     expect(git.changed).toEqual([`remove ${BUILDER}`, `delete ${HEAD_BRANCH}`, `delete ${T3}`]);
   });
 
+  it("sees that it runs from the worktree when the folder's name starts with two dots", () => {
+    const git = builder({ cwd: `${BUILDER}/..session` });
+
+    expect(tidy(HEAD_BRANCH, LAST_COMMIT, git)[0]).toBe(
+      `Kept worktree ${BUILDER} and branch ${HEAD_BRANCH}: pr:merge runs from it.`,
+    );
+    expect(git.changed).toEqual([`delete ${T3}`]);
+  });
+
   it("never removes the folder it runs from, nor the main checkout", () => {
     const fromInside = builder({ cwd: `${BUILDER}/src/tools` });
     const onMain = gitStandIn({
