@@ -12,12 +12,14 @@ import { runPrReady } from "@/tools/pr-ready";
 import { runPrMerge } from "@/tools/pr-merge"; // #319
 import { GithubError } from "@/tools/pr-check/github";
 import type { Condition } from "@/tools/pr-check/types";
+import type { LocalGit, Worktree } from "@/tools/pr-check/tidy"; // #321
 
 // A stand-in for GitHub and git, for pr:ready's tests: the facts about one PR in,
 // each call it was asked recorded.
 export const LAST_COMMIT = "43d59a8d7a1d0cd807da370ae58152fdbe0d72c6";
 export const PUSHED_AT = new Date("2026-11-12T17:14:09Z");
 export const NOW = new Date("2026-11-12T17:20:00Z");
+export const HEAD_BRANCH = "m13-319-pr-merge"; // #321
 
 export type Facts = {
   lastCommit?: string;
@@ -50,6 +52,9 @@ export type Facts = {
   // #319. Unless a test says otherwise the wording has no closing words off a line
   // of their own.
   wording?: PrWording;
+
+  /** #321: the PR's head branch; HEAD_BRANCH unless given. */
+  branch?: string;
 };
 
 // #319
@@ -134,7 +139,7 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       asked.push(`pullRequest ${pr}`);
       if (facts.failing) throw new GithubError(facts.failing, false);
       if (facts.state === null) return null;
-      return { commit, state: facts.state ?? "open" };
+      return { commit, state: facts.state ?? "open", branch: facts.branch ?? HEAD_BRANCH };
     },
     async checkRuns(sha) {
       asked.push(`checkRuns ${sha}`);
@@ -247,16 +252,64 @@ export async function ranPrMerge(
   args: string[],
   github: PrReader,
   merger: PrMerger,
-  options: { now?: Date; conditions?: Condition[]; npmTook?: string[] } = {},
+  options: { now?: Date; conditions?: Condition[]; npmTook?: string[]; git?: LocalGit } = {},
 ) {
   const lines: string[] = [];
   const code = await runPrMerge(args, {
     github,
     merger,
+    git: options.git ?? gitStandIn(), // #321
     now: options.now ?? NOW,
     print: (line) => lines.push(line),
     ...(options.conditions && { conditions: options.conditions }),
     ...(options.npmTook && { npmTook: options.npmTook }), // #320
   });
   return { code, printed: lines.join("\n") };
+}
+
+// #321: the tidy after a merge.
+export const MAIN_CHECKOUT = "/home/lcb-claude/localcardboard";
+
+/**
+ * A stand-in for git and the folders: worktrees (the main checkout on main first,
+ * unless given), the folders with uncommitted changes, and each local branch's
+ * last commit, with the commits each one's history holds (a commit holds itself).
+ * Every change asked for is recorded, and done to these facts.
+ */
+export function gitStandIn(
+  facts: {
+    cwd?: string;
+    worktrees?: Worktree[];
+    dirty?: string[];
+    branches?: Record<string, string>;
+    history?: Record<string, string[]>;
+  } = {},
+): LocalGit & { changed: string[] } {
+  const changed: string[] = [];
+  const worktrees = [{ path: MAIN_CHECKOUT, branch: "main" }, ...(facts.worktrees ?? [])];
+  const branches = { ...facts.branches };
+  return {
+    changed,
+    cwd: facts.cwd ?? MAIN_CHECKOUT,
+    worktrees: () => [...worktrees],
+    dirty: (path) => facts.dirty?.includes(path) ?? false,
+    removeWorktree(path) {
+      changed.push(`remove ${path}`);
+      worktrees.splice(
+        worktrees.findIndex((w) => w.path === path),
+        1,
+      );
+    },
+    branchTip: (name) => branches[name] ?? null,
+    contains: (commit, ancestor) =>
+      commit === ancestor || (facts.history?.[commit] ?? []).includes(ancestor),
+    deleteBranch(name) {
+      if (worktrees.some((w) => w.branch === name))
+        throw Object.assign(new Error("Command failed: git branch -D"), {
+          stderr: `error: cannot delete branch '${name}' used by worktree`,
+        });
+      changed.push(`delete ${name}`);
+      delete branches[name];
+    },
+  };
 }

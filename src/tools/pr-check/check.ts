@@ -12,6 +12,8 @@ export type Verdict =
       commit: string;
       /** What the PR still waits for, every condition's lines in list order. */
       waits: string[];
+      /** #321: the PR's head branch. */
+      branch: string;
     };
 
 /**
@@ -26,10 +28,10 @@ export async function checkPr(
 ): Promise<Verdict> {
   const read = await github.pullRequest(pr);
   if (!read) return { pr, state: "missing" };
-  const { commit, state } = read;
+  const { commit, state, branch } = read;
   if (state !== "open") return { pr, state, commit };
   const waits: string[] = [];
   for (const condition of conditions)
     waits.push(...(await condition.waits({ pr, commit, now, github })));
-  return { pr, state, commit, waits };
+  return { pr, state, commit, waits, branch };
 }
