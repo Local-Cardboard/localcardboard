@@ -34,7 +34,7 @@ Every ticket goes into `main` through its own PR, and you merge it yourself (dec
    - CodeRabbit reviewed it: its "CodeRabbit" check on that commit reads `completed success` and its `output.summary` says "Review completed" (step 2), and you've dealt with its comments, including any review with that `commit_id`.
    - `gh pr merge <n> --squash --delete-branch --match-head-commit <that commit>`. It refuses if anything was pushed after you took the commit.
    - Tickets blocked by this one can start now, from the new `main`.
-4. **The milestone's last ticket:** its PR also bumps the version (decision 36) and says `Closes #<plan issue>`. Then close the GitHub milestone and remind Ronny to type `/mattpocock-skills:ask-matt`.
+4. **The milestone's last ticket:** its PR says `Closes #<plan issue>`. It also bumps the version if any of the milestone's PRs changed code the production build or an import runs, or added a migration; otherwise its body says "no version bump: tools only" (decision 36). Then close the GitHub milestone and remind Ronny to type `/mattpocock-skills:ask-matt`.
 5. **When Ronny asks for leftover credits to be used**, comment `@greptileai review this at apex` on the PR he names, or on the biggest open one, as many times as he says. Greptile puts 👀 on the request when it starts and 👍 when it is done. If neither appears within 15 minutes, tell Ronny, who types the same comment himself (on PR #170, Nov 3, it obeyed our bot's request).
 
 ## Other PRs
