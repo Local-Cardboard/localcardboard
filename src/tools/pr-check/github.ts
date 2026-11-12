@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import type { CheckRun, PrReader } from "./types";
+import type { CheckRun, PrComment, PrReader } from "./types";
 
 /** Runs gh with these arguments and returns what it printed. */
 export type Gh = (args: string[]) => string;
@@ -36,6 +36,19 @@ export function githubReader(run: Gh = gh): PrReader {
     }
     return JSON.parse(out) as T;
   };
+  // #317: a list GitHub hands out 100 at a time, read page by page until a short
+  // page, since a plain `gh api` reads only the page it is asked for.
+  const getAll = <T>(path: string): T[] => {
+    const all: T[] = [];
+    for (let page = 1; ; page++) {
+      const paged = `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`;
+      const got = get<unknown>(paged);
+      if (!Array.isArray(got))
+        throw new GithubError(`expected a list from ${REPO}/${paged}`, false);
+      all.push(...(got as T[]));
+      if (got.length < 100) return all;
+    }
+  };
   return {
     async pullRequest(pr) {
       let found;
@@ -69,8 +82,41 @@ export function githubReader(run: Gh = gh): PrReader {
       const first = check_suites.map((suite) => suite.created_at).sort()[0];
       return first ? new Date(first) : null;
     },
+
+    // #317
+    async changedFiles(pr) {
+      return getAll<GhFile>(`pulls/${pr}/files`).flatMap(bothNames);
+    },
+    async comments(pr) {
+      return getAll<{ user: { login: string } | null; body: string | null }>(
+        `issues/${pr}/comments`,
+      ).map((comment): PrComment => ({
+        author: comment.user?.login ?? "",
+        body: comment.body ?? "",
+      }));
+    },
+    // GitHub's compare of commit...main lists the files main changed since their
+    // merge base, so this doesn't depend on the local clone having fetched main.
+    // per_page=1 keeps the commit list short; the files come on the first page,
+    // at most 300 of them.
+    async mainChangedSince(commit) {
+      const { files } = get<{ files?: GhFile[] }>(`compare/${commit}...main?per_page=1`);
+      // No list at all says nothing about the files, so it can't count as none.
+      if (!files) return { files: [], complete: false };
+      return { files: files.flatMap(bothNames), complete: files.length < COMPARE_FILES_LIMIT };
+    },
   };
 }
+
+/** A changed file as GitHub lists it; a renamed one also has its old name. */
+type GhFile = { filename: string; previous_filename?: string };
+
+/** A file under its new name and, when renamed, its old one too. */
+const bothNames = (file: GhFile) =>
+  file.previous_filename ? [file.previous_filename, file.filename] : [file.filename];
+
+/** The most files GitHub's compare lists; a list this long may have left some out. */
+const COMPARE_FILES_LIMIT = 300;
 
 type GhCheckRun = {
   name: string;

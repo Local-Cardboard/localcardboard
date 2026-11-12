@@ -1,4 +1,4 @@
-import type { CheckRun, PrReader, PrState } from "@/tools/pr-check/types";
+import type { CheckRun, MainChanges, PrComment, PrReader, PrState } from "@/tools/pr-check/types";
 import { runPrReady } from "@/tools/pr-ready";
 import { GithubError } from "@/tools/pr-check/github";
 import type { Condition } from "@/tools/pr-check/types";
@@ -17,6 +17,12 @@ export type Facts = {
   failing?: string;
   checkRuns?: CheckRun[];
   pushedAt?: Date | null;
+
+  // #317. Unless a test says otherwise the PR changes one Markdown file (a doc
+  // PR, which needs no review of ours), has no comments, and main hasn't moved.
+  changedFiles?: string[];
+  comments?: PrComment[];
+  mainChanged?: MainChanges;
 };
 
 export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
@@ -43,6 +49,23 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       asked.push(`pushedAt ${sha}`);
       onCommit(sha);
       return facts.pushedAt === undefined ? PUSHED_AT : facts.pushedAt;
+    },
+
+    // #317
+    async changedFiles(pr) {
+      asked.push(`changedFiles ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.changedFiles ?? ["docs/agents/greptile.md"];
+    },
+    async comments(pr) {
+      asked.push(`comments ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.comments ?? [];
+    },
+    async mainChangedSince(sha) {
+      asked.push(`mainChangedSince ${sha}`);
+      onCommit(sha);
+      return facts.mainChanged ?? { files: [], complete: true };
     },
   };
 }

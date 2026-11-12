@@ -131,6 +131,14 @@ describe("pr:ready", () => {
           { created_at: "2026-11-12T17:14:09Z" },
         ],
       },
+      // #317: a ticket PR with a review of ours of its last commit, not behind main.
+      "repos/{owner}/{repo}/pulls/329/files?per_page=100&page=1": [
+        { filename: "src/tools/pr-ready.ts" },
+      ],
+      "repos/{owner}/{repo}/issues/329/comments?per_page=100&page=1": [
+        { user: { login: "lcb-claude[bot]" }, body: `Our review: Sol read ${LAST_COMMIT}` },
+      ],
+      [`repos/{owner}/{repo}/compare/${LAST_COMMIT}...main?per_page=1`]: { files: [] },
     };
     const github = githubReader((args) => {
       calls.push(args);
