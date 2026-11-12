@@ -62,7 +62,7 @@ describe("pr:ready and pr:merge, closing words", () => {
     ],
     [
       "squash message",
-      { ...WORDING, commits: [{ subject: "Title, which never fixes #5", merge: false }] },
+      { ...WORDING, commits: [{ message: "Title, which never fixes #5", parents: 1 }] },
       "- no stray closing words in the squash message (the branch's commit subjects): " +
         "merging would close #5; a closing phrase may only stand as a line of its own " +
         "(fix with a new commit)",

@@ -129,12 +129,12 @@ export function githubReader(run: Gh = gh): PrReader {
       }));
     },
 
-    // #319: a commit with two parents is a merge of main into the branch.
+    // #319: squashMessage decides what of each commit lands on main.
     async wording(pr) {
       const { title, body } = get<{ title: string; body: string | null }>(`pulls/${pr}`);
       const commits = getAll<{ commit: { message: string }; parents: unknown[] }>(
         `pulls/${pr}/commits`,
-      ).map((c) => ({ subject: c.commit.message.split("\n")[0]!, merge: c.parents.length > 1 }));
+      ).map((c) => ({ message: c.commit.message, parents: c.parents.length }));
       return { title, body: body ?? "", commits };
     },
   };

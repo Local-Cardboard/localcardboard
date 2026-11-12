@@ -7,10 +7,16 @@ import type { PrWording } from "./types";
 /**
  * The PR's title as subject, with the PR's number as GitHub's own squash adds it,
  * and the branch's commit subjects as body. A merge of main into the branch isn't
- * the branch's own work, so it is left out.
+ * the branch's own work, so it is left out: one with two parents and git's own
+ * merge subject ("Merge main into …", "Merge remote-tracking branch …"). A
+ * two-parent commit under a subject of its own carries work and stays (#340's
+ * bdf5f80).
  */
 export function squashMessage(pr: number, wording: PrWording) {
-  const subjects = wording.commits.filter((c) => !c.merge).map((c) => c.subject);
+  const subjects = wording.commits
+    .map((c) => ({ subject: c.message.split("\n")[0]!, parents: c.parents }))
+    .filter((c) => !(c.parents > 1 && c.subject.startsWith("Merge ")))
+    .map((c) => c.subject);
   return { subject: `${wording.title} (#${pr})`, body: subjects.join("\n") };
 }
 

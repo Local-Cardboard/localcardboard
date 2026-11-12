@@ -66,7 +66,7 @@ export type PrReader = {
   openPullRequests(): Promise<OpenPr[]>;
 
   // #319: closing words, and the squash message.
-  /** The PR's title and body, and its commits' subject lines, oldest first. */
+  /** The PR's title and body, and its commits' messages, oldest first. */
   wording(pr: number): Promise<PrWording>;
 };
 
@@ -83,11 +83,11 @@ export type MainChanges = { files: string[]; complete: boolean };
 export type OpenPr = { number: number; author: string; body: string };
 
 // #319: what wording answers.
-/** A PR's title and body, and each commit's subject, a merge of main marked. */
+/** A PR's title and body, and each commit's whole message and how many parents it has. */
 export type PrWording = {
   title: string;
   body: string;
-  commits: { subject: string; merge: boolean }[];
+  commits: { message: string; parents: number }[];
 };
 
 /**

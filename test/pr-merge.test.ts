@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { GithubError, githubReader } from "@/tools/pr-check/github";
 import { githubMerger } from "@/tools/pr-check/merge";
 import type { Condition, PrMerger } from "@/tools/pr-check/types";
-import { LAST_COMMIT, mergerStandIn, ranPrMerge, standIn } from "./pr-check/stand-in";
+import { LAST_COMMIT, mergerStandIn, PR_340, ranPrMerge, standIn } from "./pr-check/stand-in";
 
 // pr:merge (src/tools/pr-merge.ts) through its run function, with stand-ins for
 // GitHub's reads and for the merge. The closing-words tests are in
@@ -89,9 +89,9 @@ describe("pr:merge", () => {
         title: "Search: the set word",
         body: "Closes #210",
         commits: [
-          { subject: "e: finds a card by its set code (#210)", merge: false },
-          { subject: "Merge remote-tracking branch 'origin/main' into m9-210", merge: true },
-          { subject: "e: an unknown set code warns (#210)", merge: false },
+          { message: "e: finds a card by its set code (#210)", parents: 1 },
+          { message: "Merge remote-tracking branch 'origin/main' into m9-210", parents: 2 },
+          { message: "e: an unknown set code warns (#210)", parents: 1 },
         ],
       },
     });
@@ -102,6 +102,28 @@ describe("pr:merge", () => {
       expect.objectContaining({
         subject: "Search: the set word (#212)",
         body: "e: finds a card by its set code (#210)\ne: an unknown set code warns (#210)",
+      }),
+    ]);
+  });
+
+  // PR #340's commits as GitHub lists them: bdf5f80 has two parents but carries
+  // the ticket's work under a subject of its own, so only git's own merge
+  // subjects ("Merge …") are left out.
+  it("leaves out only the merges of main that carry git's own merge subject", async () => {
+    const merger = mergerStandIn();
+    const github = standIn({ wording: { ...PR_340, body: "Closes #331" } });
+
+    await ranPrMerge(["340"], github, merger, ready);
+
+    expect(merger.merged).toEqual([
+      expect.objectContaining({
+        body:
+          "pr:ready waits until each outside reviewer has read the PR and every finding " +
+          "of theirs has a reply from us (#331)\n" +
+          "pr:ready waits while an outside review of the last commit is still running, and " +
+          "drops a Greptile review of a commit no longer in the PR (#331)\n" +
+          "pr:ready lets an older review of ours stand once an outside reviewer has read " +
+          "the PR's last commit (#331)",
       }),
     ]);
   });
@@ -141,7 +163,7 @@ describe("pr:merge", () => {
     ]);
   });
 
-  it("reads each commit's subject line, and marks a merge of main by its two parents", async () => {
+  it("reads each commit's message and how many parents it has", async () => {
     const github = githubReader(([, path]) => {
       if (path === "repos/{owner}/{repo}/pulls/212")
         return JSON.stringify({ title: "Search: the set word", body: null });
@@ -157,8 +179,8 @@ describe("pr:merge", () => {
       title: "Search: the set word",
       body: "",
       commits: [
-        { subject: "e: finds a set (#210)", merge: false },
-        { subject: "Merge branch 'main' into m9-210", merge: true },
+        { message: "e: finds a set (#210)\n\nLonger.\n", parents: 1 },
+        { message: "Merge branch 'main' into m9-210", parents: 2 },
       ],
     });
   });

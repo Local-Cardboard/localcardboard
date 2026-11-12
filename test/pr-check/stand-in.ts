@@ -56,7 +56,52 @@ export type Facts = {
 export const WORDING: PrWording = {
   title: "pr:merge checks a PR, then merges it",
   body: "Closes #319\n\n## Summary\n\nOne command merges a ready PR.",
-  commits: [{ subject: "npm run pr:merge merges a ready PR (#319)", merge: false }],
+  commits: [{ message: "npm run pr:merge merges a ready PR (#319)", parents: 1 }],
+};
+
+const OPUS = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
+
+/**
+ * Merged PR #340's title and commits, as `gh api .../pulls/340/commits` gave them
+ * (Nov 12, 2026): two merges of main, and bdf5f80, two parents with a subject of
+ * its own.
+ */
+export const PR_340: Omit<PrWording, "body"> = {
+  title:
+    "pr:ready waits until each outside reviewer has read the PR and every finding has our reply (#331)",
+  commits: [
+    {
+      message:
+        "pr:ready waits until each outside reviewer has read the PR and every finding of theirs " +
+        `has a reply from us (#331)\n\n${OPUS}`,
+      parents: 1,
+    },
+    {
+      message:
+        "pr:ready waits while an outside review of the last commit is still running, and drops " +
+        `a Greptile review of a commit no longer in the PR (#331)\n\n${OPUS}`,
+      parents: 1,
+    },
+    {
+      message: "Merge remote-tracking branch 'origin/main' into m13-331-pr-ready-reviewers",
+      parents: 2,
+    },
+    {
+      message:
+        "pr:ready lets an older review of ours stand once an outside reviewer has read the PR's " +
+        "last commit (#331)\n\nTakes main's #317 in: our-review's outside-reviewer read now " +
+        "comes from\nreviewers.ts, and the PR's conversation is one read, comments(), " +
+        `carrying\nwhat both tickets need.\n\n${OPUS}`,
+      parents: 2,
+    },
+    {
+      message:
+        "Merge main into m13-331-pr-ready-reviewers\n\nBoth tickets' reads and conditions are " +
+        "kept; #318's questions check takes our\nlogin from reviewers.ts, where #331 put it." +
+        "\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>",
+      parents: 2,
+    },
+  ],
 };
 
 /** A comment on the PR's conversation, its other fields filled in. */
