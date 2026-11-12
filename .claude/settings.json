@@ -24,12 +24,7 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(gh pr *)",
-            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/closing-words.mjs"
-          },
-          {
-            "type": "command",
-            "if": "Bash(git commit *)",
+            "if": "Bash(gh *)",
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/closing-words.mjs"
           }
         ]

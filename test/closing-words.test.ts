@@ -1,11 +1,17 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { messageOf, strayCloses } from "../.claude/hooks/closing-words.mjs";
+import {
+  landing,
+  mergesIn,
+  shellWords,
+  strayCloses,
+  type PullRequest,
+} from "../.claude/hooks/closing-words.mjs";
 
-// GitHub closes an issue that a merged PR, or a commit on main, names after
+// GitHub closes an issue that a merged PR, or its squash commit, names after
 // close, fix or resolve, whatever surrounds the phrase: "It does not" before it
 // shut issue 235 on merge (PR #283, Nov 11, 2026). So a closing phrase may
-// only stand as a line of its own that starts a sentence.
+// only stand as a line of its own that starts a sentence, checked at the merge.
 describe("closing phrases GitHub would act on", () => {
   it("lets a closing phrase through only on a line of its own", () => {
     expect(strayCloses("Closes #286")).toEqual([]);
@@ -33,66 +39,84 @@ describe("closing phrases GitHub would act on", () => {
   });
 });
 
-describe("what it reads", () => {
-  const files: Record<string, string> = { "/w/b.md": "It does not close #1" };
-  const opts = {
-    cwd: "/w",
-    read: (p: string) => {
-      if (!(p in files)) throw new Error("ENOENT");
-      return files[p]!;
-    },
-    github: (pr: string) =>
-      pr === "7"
-        ? "Search: more\n\nBody.\n\nIt never fixes #5"
-        : pr === ""
-          ? "Partly fixes #6"
-          : pr === "11"
-            ? "Implement change\n\nCloses #9"
-            : "",
+describe("reading a merge out of a command", () => {
+  it("splits words as the shell does", () => {
+    expect(shellWords(`gh pr merge "7" --squash;gh pr merge 8`)).toEqual([
+      "gh",
+      "pr",
+      "merge",
+      "7",
+      "--squash",
+      ";",
+      "gh",
+      "pr",
+      "merge",
+      "8",
+    ]);
+    expect(shellWords(`x --body $'a\\nb\\x0ac' 'it''s' && y`)).toEqual([
+      "x",
+      "--body",
+      "a\nb\nc",
+      "its",
+      "&&",
+      "y",
+    ]);
+  });
+
+  it("finds every merge, its PR, repo and own message", () => {
+    const merges = mergesIn(
+      'cd w && gh -R o/r pr merge --squash --subject "12" https://github.com/o/r/pull/7\ngh pr merge --squash -b "Body"',
+    );
+    expect(merges).toEqual([
+      { pr: "https://github.com/o/r/pull/7", repo: "o/r", subject: "12", body: null },
+      { pr: "", repo: "", subject: null, body: "Body" },
+    ]);
+    expect(mergesIn("gh pr merge 3 --body-file b.md", { cwd: "/w", read: () => "B" })).toEqual([
+      { pr: "3", repo: "", subject: null, body: "B" },
+    ]);
+  });
+
+  it("leaves a merge mentioned in a message alone", () => {
+    expect(mergesIn('git commit -m "Document gh pr merge 7"')).toEqual([]);
+    expect(mergesIn("echo gh pr merge 7")).toEqual([]);
+    expect(mergesIn("gh pr view 7")).toEqual([]);
+  });
+});
+
+describe("what a merge would leave on main", () => {
+  const prs: Record<string, PullRequest> = {
+    "7": { title: "Search: more", body: "Body.", commits: ["Title\n\nIt never fixes #5"] },
+    "8": { title: "Icons", body: "Closes #3", commits: ["Implement change\n\nCloses #3"] },
+    "9": { title: "Partly fixes #6", body: "Body.", commits: [] },
   };
-  const stray = (command: string) => strayCloses(messageOf(command, opts) ?? "");
+  const stray = (command: string) =>
+    landing(command, { github: (pr) => prs[pr] ?? null }).flatMap((t) =>
+      t === null ? ["unread"] : strayCloses(t),
+    );
 
-  it("reads PR and commit messages, inline and from files relative to cwd", () => {
-    expect(stray('gh pr create --title t --body "Closes #9"')).toEqual([]);
-    expect(stray(`git commit -m 'Fixes #3'`)).toEqual([]);
-    expect(stray('gh pr create --title t --body "It does not close #9"')).toEqual(["#9"]);
-    expect(stray("gh pr edit 3 --body-file b.md")).toEqual(["#1"]);
-    expect(stray("git commit -q -F - <<'EOF'\nTitle\n\nCloses #4\nEOF")).toEqual([]);
-    expect(stray("git commit -q -F - <<'EOF'\nTitle, which fixes #4\nEOF")).toEqual(["#4"]);
-    expect(stray("git commit -q -F - <<'MSG'\nCloses #4\nMSG")).toEqual([]);
-    expect(stray("git commit -m $'This does not close\\n#9'")).toEqual(["#9"]);
-  });
-
-  it("checks the PR's own body and commits on merge", () => {
-    expect(stray("gh pr merge 7 --squash --match-head-commit abc")).toEqual(["#5"]);
-    expect(stray("gh pr merge --squash 7")).toEqual(["#5"]);
-    expect(stray("gh pr merge --squash")).toEqual(["#6"]);
+  it("checks the PR's title, body and the commits the squash writes", () => {
     expect(stray("gh pr merge 8 --squash")).toEqual([]);
-    expect(stray('gh pr merge "7" --squash')).toEqual(["#5"]);
+    expect(stray("gh pr merge 7 --squash")).toEqual(["#5"]);
+    expect(stray("gh pr merge 9 --squash")).toEqual(["#6", "#6"]);
     expect(stray("gh pr merge 8 --squash && gh pr merge 7 --squash")).toEqual(["#5"]);
-    expect(stray("gh pr merge 11 --squash")).toEqual([]);
-    expect(stray('gh pr merge 8 --squash --body "It does not close #3"')).toEqual(["#3"]);
-    expect(messageOf("gh pr merge 9", { ...opts, github: () => null })).not.toBeNull();
   });
 
-  it("leaves other commands alone", () => {
-    expect(messageOf("gh pr view 3 --json body", opts)).toBeNull();
-    expect(messageOf("echo 'does not close #1'", opts)).toBeNull();
-    // A message that mentions a merge doesn't start one.
-    expect(stray('git commit -m "Document gh pr merge"')).toEqual([]);
-    expect(stray("git commit -F - <<'EOF'\nThen gh pr merge 7 runs\nEOF")).toEqual([]);
+  it("takes the merge's own squash message over the commits", () => {
+    expect(stray('gh pr merge 7 --squash --body "Search: more."')).toEqual([]);
+    expect(stray('gh pr merge 8 --squash --body "It does not close #4"')).toEqual(["#4"]);
   });
 
-  it("blocks through the hook's own stdin and exit code", () => {
+  it("refuses a merge whose PR can't be read", () => {
+    expect(stray("gh pr merge 404 --squash")).toEqual(["unread"]);
+  });
+
+  it("blocks through the hook's own stdin and exit code, and passes anything else", () => {
     const run = (command: string) =>
       spawnSync("node", [".claude/hooks/closing-words.mjs"], {
         input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: process.cwd() }),
         encoding: "utf8",
       });
-    const blocked = run(`gh pr create --title t --body "Progress on #9. It does not close #9."`);
-    expect(blocked.status).toBe(2);
-    expect(blocked.stderr).toContain("Progress on #N");
-    expect(run(`gh pr create --title t --body "Closes #9"`).status).toBe(0);
     expect(run("ls").status).toBe(0);
+    expect(run('git commit -m "It does not close #9"').status).toBe(0);
   });
 });

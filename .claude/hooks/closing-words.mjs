@@ -1,20 +1,19 @@
-// A PreToolUse hook on Bash (.claude/settings.json): refuses a PR or commit
-// message that could close an issue by accident. GitHub closes issue N when a
-// merged PR's body, or a commit that reaches main, has close, fix or resolve
-// (any form) right before #N, whatever surrounds it: on Nov 11, 2026, PR #283's
-// "It does not" wording before that phrase shut issue 235 on merge. The squash
-// merge copies the branch's commit messages into main, so those count too.
+// A PreToolUse hook on Bash (.claude/settings.json): refuses a `gh pr merge`
+// that would close an issue by accident. GitHub closes issue N when a merged
+// PR's title or body, or the squash commit it writes to main, has close, fix
+// or resolve (any form) right before #N, whatever surrounds it: on Nov 11,
+// 2026, PR #283's "It does not" wording before that phrase shut issue 235.
 //
 // One rule, so no wording slips through: a closing phrase may only stand as a
-// line of its own that starts a sentence (`Closes #286`, `- Fixes #12, fixes
-// #13`). Anywhere else (mid-sentence, after "not", wrapped onto a new line) it
-// is refused, with the wording to use instead.
+// line of its own that starts a sentence (the word, then the number, alone on
+// the line). Anywhere else (mid-sentence, after "not", wrapped onto a new line)
+// the merge is refused, with what to change.
 //
-// It reads `gh pr create` and `gh pr edit` (their whole command text, an inline
-// --body or heredoc, and any --body-file / -F file, relative to the hook's
-// `cwd`), `git commit` the same way, and on `gh pr merge <n>` the PR's real
-// body and commit messages from GitHub, since that is what the merge writes.
-// Tests: test/closing-words.test.ts.
+// It checks at the merge because that is when GitHub acts, and because there
+// it can read what will land from GitHub itself: the PR's title and body, and
+// the squash commit's subject and body, which are the merge's own --subject /
+// --body when given and otherwise the PR title and the branch's commit
+// messages. Tests: test/closing-words.test.ts.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -39,10 +38,8 @@ export function strayCloses(text) {
   lines.forEach((line, i) => {
     const prev = (lines[i - 1] ?? "").trim();
     // A line of its own that starts a sentence: the line before it is blank,
-    // ends a sentence, is a closing line too, or opens a heredoc.
-    const own =
-      OWN_LINE.test(line) &&
-      (prev === "" || /[.!?]$/.test(prev) || OWN_LINE.test(prev) || prev.includes("<<"));
+    // ends a sentence, or is a closing line too.
+    const own = OWN_LINE.test(line) && (prev === "" || /[.!?]$/.test(prev) || OWN_LINE.test(prev));
     if (own) return;
     // A phrase wrapped across the line break counts on the line it starts on.
     for (const m of (line + "\n" + (lines[i + 1] ?? "")).matchAll(CLOSING))
@@ -51,72 +48,148 @@ export function strayCloses(text) {
   return found;
 }
 
-const WATCHED = /\bgh\s+pr\s+(?:create|edit)\b|\bgit\s+commit\b/;
-// gh pr merge and its arguments, up to the end of that command.
-const MERGE = /\bgh\s+pr\s+merge\b((?:\s+(?!&&|\||;)\S+)*)/g;
+const ESCAPES = { n: "\n", t: "\t", r: "\r", a: "\x07", e: "\x1b" };
 
 /**
- * The command as the shell runs it, without the text of its messages: heredoc
- * bodies go, and a quoted string keeps its words joined, so "Document gh pr
- * merge" in a message isn't read as a command, while a quoted "7" stays 7.
+ * A command's words as the shell splits them, with quotes and $'…' escapes
+ * undone, and `;`, `&&`, `||`, `|`, `&` and line breaks as words of their own.
+ * Enough for a gh call; heredocs and $(…) are left as text.
  */
-function commandWords(command) {
-  return command
-    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\s*(?=\n|$)/g, "")
-    .replace(/\$?'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (_, a, b) => (a ?? b).replace(/\s+/g, "_"));
+export function shellWords(command) {
+  const words = [];
+  let word = null;
+  const push = () => {
+    if (word !== null) words.push(word);
+    word = null;
+  };
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "'") {
+      const end = command.indexOf("'", i + 1);
+      word = (word ?? "") + command.slice(i + 1, end < 0 ? undefined : end);
+      i = end < 0 ? command.length : end;
+    } else if (c === "$" && command[i + 1] === "'") {
+      let s = "";
+      for (i += 2; i < command.length && command[i] !== "'"; i++) {
+        if (command[i] !== "\\") s += command[i];
+        else {
+          const hex = /^x([0-9a-f]{1,2})/i.exec(command.slice(i + 1));
+          if (hex) {
+            s += String.fromCharCode(parseInt(hex[1], 16));
+            i += hex[0].length;
+          } else {
+            const e = command[++i];
+            s += ESCAPES[e] ?? e;
+          }
+        }
+      }
+      word = (word ?? "") + s;
+    } else if (c === '"') {
+      let s = "";
+      for (i++; i < command.length && command[i] !== '"'; i++)
+        s += command[i] === "\\" && /["\\$`]/.test(command[i + 1]) ? command[++i] : command[i];
+      word = (word ?? "") + s;
+    } else if (c === "\\" && i + 1 < command.length) {
+      word = (word ?? "") + command[++i];
+    } else if (/[;&|\n]/.test(c)) {
+      push();
+      const pair = command.slice(i, i + 2);
+      if (pair === "&&" || pair === "||") {
+        words.push(pair);
+        i++;
+      } else words.push(c);
+    } else if (/\s/.test(c)) push();
+    else word = (word ?? "") + c;
+  }
+  push();
+  return words;
 }
 
-/** Bash's $'…' escapes, as the command receives them. */
-const unescape = (s) =>
-  s.replace(/\\([ntr'"\\])/g, (_, c) => ({ n: "\n", t: "\t", r: "\r" })[c] ?? c);
-const FILE_FLAG = /(?:--body-file|--file|-F)[=\s]+("[^"]+"|'[^']+'|\S+)/g;
-// An inline message: its text is put on lines of its own, as GitHub will see it.
-const INLINE =
-  /(--body|--message|--title|--subject|-[bmt])[=\s]+("(?:[^"\\]|\\.)*"|\$'(?:[^'\\]|\\.)*'|'[^']*')/g;
+const SEPARATOR = /^(;|&&|\|\||\||&|\n)$/;
+// gh pr merge's options that take a value, so their value isn't taken for the PR.
+const MESSAGE = new Set(["-t", "--subject", "-b", "--body", "-F", "--body-file"]);
+const VALUED = new Set(["--match-head-commit", "-A", "--author-email", "-R", "--repo"]);
 
 /**
- * What a PR's squash merge would write: its title, body and commits' messages.
- * Null when GitHub can't be read, so the merge waits rather than going unchecked.
+ * Every `gh … pr merge` in a command: the PR it names ("" for the branch's
+ * own), its repo, and its own squash subject and body, if given.
  */
-function fromGitHub(number, cwd) {
-  const jq =
-    '[.title, .body, (.commits[] | .messageHeadline + "\\n\\n" + .messageBody)] | join("\\n\\n")';
-  const args = ["pr", "view", ...(number ? [number] : []), "--json", "title,body,commits"];
-  const r = spawnSync("gh", [...args, "--jq", jq], { cwd, encoding: "utf8" });
-  return r.status === 0 ? r.stdout : null;
-}
-
-const UNREAD = "\u0000unread";
-
-/** What a Bash command would send to GitHub, or null when it sends no message. */
-export function messageOf(
+export function mergesIn(
   command,
-  { cwd = process.cwd(), read = (p) => readFileSync(p, "utf8"), github = fromGitHub } = {},
+  { cwd = process.cwd(), read = (p) => readFileSync(p, "utf8") } = {},
 ) {
-  const words = commandWords(command);
-  const merges = [...words.matchAll(MERGE)];
-  if (!merges.length && !WATCHED.test(words)) return null;
-  let text = command.replace(INLINE, (_, flag, quoted) => {
-    const inner = quoted.startsWith("$") ? unescape(quoted.slice(2, -1)) : quoted.slice(1, -1);
-    return `${flag}\n\n${inner}\n\n`;
-  });
-  for (const [, raw] of command.matchAll(FILE_FLAG)) {
-    const path = raw.replace(/^["']|["']$/g, "");
-    if (path === "-") continue; // stdin: a heredoc, already in the command text
-    try {
-      text += "\n\n" + read(resolve(cwd, path));
-    } catch {
-      // Not there (yet), or a $VAR: the command text is all there is to check.
+  const words = shellWords(command);
+  const merges = [];
+  for (let i = 0; i < words.length; i++) {
+    // gh as a command: first, or after a separator or an env assignment.
+    if (
+      words[i] !== "gh" ||
+      (i > 0 && !SEPARATOR.test(words[i - 1]) && !/^\w+=/.test(words[i - 1]))
+    )
+      continue;
+    let j = i + 1;
+    let repo = "";
+    for (; /^-/.test(words[j] ?? ""); j++) {
+      if (words[j] === "-R" || words[j] === "--repo") repo = words[++j] ?? "";
+      else if (words[j].startsWith("--repo=")) repo = words[j].slice(7);
     }
+    if (words[j] !== "pr" || words[j + 1] !== "merge") continue;
+    const merge = { pr: "", repo, subject: null, body: null };
+    for (j += 2; j < words.length && !SEPARATOR.test(words[j]); j++) {
+      const eq = words[j].startsWith("--") ? words[j].indexOf("=") : -1;
+      const flag = eq < 0 ? words[j] : words[j].slice(0, eq);
+      const value = () => (eq < 0 ? (words[++j] ?? "") : words[j].slice(eq + 1));
+      if (MESSAGE.has(flag)) {
+        const v = value();
+        if (flag === "-t" || flag === "--subject") merge.subject = v;
+        else if (flag === "-b" || flag === "--body") merge.body = v;
+        else {
+          try {
+            merge.body = read(resolve(cwd, v));
+          } catch {
+            merge.body = null; // unreadable: the commits are checked instead
+          }
+        }
+      } else if (VALUED.has(flag)) {
+        const v = value();
+        if (flag === "-R" || flag === "--repo") merge.repo = v;
+      } else if (!flag.startsWith("-") && !merge.pr) merge.pr = flag;
+    }
+    merges.push(merge);
   }
-  // Every merge in the call; no number means the branch's own PR.
-  for (const [, args] of merges) {
-    const number = /(?:^|\s)#?(\d+)(?=\s|$)/.exec(args)?.[1] ?? "";
-    const pr = github(number, cwd);
-    if (pr === null) return UNREAD;
-    text += "\n\n" + pr;
+  return merges;
+}
+
+/** The PR's title, body and commit messages from GitHub, or null when it can't be read. */
+function fromGitHub(pr, repo, cwd) {
+  const args = ["pr", "view", ...(pr ? [pr] : []), ...(repo ? ["-R", repo] : [])];
+  const r = spawnSync("gh", [...args, "--json", "title,body,commits"], { cwd, encoding: "utf8" });
+  if (r.status !== 0) return null;
+  try {
+    const { title, body, commits } = JSON.parse(r.stdout);
+    return {
+      title,
+      body,
+      commits: commits.map((c) => `${c.messageHeadline}\n\n${c.messageBody}`),
+    };
+  } catch {
+    return null;
   }
-  return text;
+}
+
+/**
+ * For each merge in a command, the text it would leave for GitHub to act on:
+ * the PR's title and body and the squash commit's subject and body. Null for
+ * a merge whose PR couldn't be read.
+ */
+export function landing(command, { cwd = process.cwd(), read, github = fromGitHub } = {}) {
+  return mergesIn(command, { cwd, read }).map((m) => {
+    const pr = github(m.pr, m.repo, cwd);
+    if (!pr) return null;
+    return [pr.title, pr.body, m.subject ?? pr.title, m.body ?? pr.commits.join("\n\n")].join(
+      "\n\n",
+    );
+  });
 }
 
 function main() {
@@ -129,17 +202,17 @@ function main() {
     } catch {
       process.exit(0);
     }
-    const text = messageOf(event.tool_input?.command ?? "", { cwd: event.cwd ?? process.cwd() });
-    if (text === UNREAD) {
+    const texts = landing(event.tool_input?.command ?? "", { cwd: event.cwd ?? process.cwd() });
+    if (texts.includes(null)) {
       console.error(
-        "Blocked: couldn't read this PR's title, body and commits from GitHub to check them for closing phrases (closing-words.mjs). Run the merge again.",
+        "Blocked: couldn't read this PR's title, body and commits from GitHub to check them for closing phrases (.claude/hooks/closing-words.mjs). Run the merge again.",
       );
       process.exit(2);
     }
-    const refs = text ? strayCloses(text) : [];
+    const refs = [...new Set(texts.flatMap(strayCloses))];
     if (!refs.length) process.exit(0);
     console.error(
-      `Blocked: this message names ${[...new Set(refs)].join(", ")} after close, fix or resolve, which GitHub acts on when it merges, even after "not" or mid-sentence. To close an issue, put "Closes #N" on a line of its own. For a PR that is only part of an issue, write "Progress on #N" and say what is left without those words beside the number (docs/agents/greptile.md, "A ticket's PR"). On gh pr merge, fix the PR body (gh pr edit) or the commit message first.`,
+      `Blocked: merging would close ${refs.join(", ")}. GitHub acts on close, fix or resolve beside an issue number anywhere in a PR's title or body or its squash commit, even after "not" or mid-sentence; a closing phrase may only stand as a line of its own. Fix the PR's title or body with gh pr edit (a PR that is only part of an issue says "Progress on #N", docs/agents/greptile.md); for the branch's commit messages, give the merge a clean squash message with --body.`,
     );
     process.exit(2);
   });
