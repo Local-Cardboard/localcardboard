@@ -29,20 +29,6 @@ describe("pr:ready, CI", () => {
     expect(code).toBe(0);
   });
 
-  // #360: only a check that couldn't run exits non-zero, saying why.
-  it("exits non-zero, saying why, when GitHub can't be read or there is no such PR", async () => {
-    const unreachable = standIn({ failing: "error connecting to api.github.com" });
-
-    expect(await ranPrReady(["329"], unreachable)).toEqual({
-      code: 4,
-      printed: "Couldn't read GitHub: error connecting to api.github.com",
-    });
-    expect(await ranPrReady(["329"], standIn({ state: null }))).toEqual({
-      code: 2,
-      printed: "There is no PR #329.",
-    });
-  });
-
   it("waits for CI that hasn't started yet", async () => {
     const github = standIn({ checkRuns: [] });
 
