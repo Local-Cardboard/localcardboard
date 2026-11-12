@@ -1,0 +1,142 @@
+// A PR's review findings in one command, so a session doesn't write its own
+// script to read them (#358; plan #352). It only reads GitHub, through gh, so
+// run it inside this repo's clone.
+//
+//   npm run pr:findings 346
+//
+// Prints each comment on a line of the PR's diff and each review's own body
+// (empty ones left out), oldest first, a blank line after each:
+//   comment <id> by <author> on <file>:<line>[, reply to <id>,] at <time>
+//   review <id> by <author> (<state>) at <time>
+// then the body, each of its lines indented two spaces. A comment GitHub has
+// marked outdated shows the line it was first written on.
+//
+// Exit codes: 0 printed (or nothing to print), 2 a wrong argument, 4 GitHub
+// couldn't be read (gh's own first line follows).
+
+import { GithubError, githubGets } from "./pr-check/github";
+
+const USAGE = "Usage: npm run pr:findings <PR number>";
+
+/** A comment on a line of the PR's diff. */
+export type ThreadComment = {
+  id: number;
+  author: string;
+  path: string;
+  line: number | null;
+  /** The comment it answers; null for the thread's first. */
+  inReplyTo: number | null;
+  createdAt: string;
+  body: string;
+};
+
+/** A submitted review and its own body. */
+export type Review = {
+  id: number;
+  author: string;
+  state: string;
+  submittedAt: string;
+  body: string;
+};
+
+/** What pr:findings reads from GitHub. */
+export type FindingsReader = {
+  threadComments(pr: number): Promise<ThreadComment[]>;
+  reviews(pr: number): Promise<Review[]>;
+};
+
+export type PrFindingsDeps = {
+  github: FindingsReader;
+  /** The environment npm ran the script in. */
+  env: Record<string, string | undefined>;
+  print: (line: string) => void;
+};
+
+/** pr:findings itself: reads GitHub, prints the findings, returns the exit code. */
+export async function runPrFindings(args: string[], deps: PrFindingsDeps): Promise<number> {
+  const pr = args.length === 1 && /^\d+$/.test(args[0]!) ? Number(args[0]) : null;
+  if (pr === null) {
+    deps.print(USAGE);
+    return 2;
+  }
+  let entries: { at: string; header: string; body: string }[];
+  try {
+    const comments = (await deps.github.threadComments(pr)).map((c) => ({
+      at: c.createdAt,
+      header: commentHeader(c),
+      body: c.body,
+    }));
+    entries = comments;
+  } catch (error) {
+    if (!(error instanceof GithubError)) throw error;
+    deps.print(`Couldn't read GitHub: ${error.message}`);
+    return 4;
+  }
+  entries.sort((a, b) => a.at.localeCompare(b.at));
+  for (const entry of entries) {
+    deps.print(entry.header);
+    for (const line of entry.body.split(/\r?\n/)) deps.print(`  ${line}`);
+    deps.print("");
+  }
+  return 0;
+}
+
+function commentHeader(c: ThreadComment): string {
+  const where = c.line === null ? c.path : `${c.path}:${c.line}`;
+  const reply = c.inReplyTo === null ? "" : `, reply to ${c.inReplyTo},`;
+  return `comment ${c.id} by ${c.author} on ${where}${reply} at ${c.createdAt}`;
+}
+
+/** FindingsReader over gh's REST calls, each a plain GET (githubGets). */
+export function githubFindingsReader(): FindingsReader {
+  const { getAll } = githubGets();
+  return {
+    async threadComments(pr) {
+      return getAll<GhReviewComment>(`pulls/${pr}/comments`).map((c) => ({
+        id: c.id,
+        author: c.user?.login ?? "",
+        path: c.path,
+        line: c.line ?? c.original_line ?? null,
+        inReplyTo: c.in_reply_to_id ?? null,
+        createdAt: c.created_at,
+        body: c.body ?? "",
+      }));
+    },
+    async reviews(pr) {
+      return getAll<GhReview>(`pulls/${pr}/reviews`).map((r) => ({
+        id: r.id,
+        author: r.user?.login ?? "",
+        state: r.state,
+        submittedAt: r.submitted_at ?? "",
+        body: r.body ?? "",
+      }));
+    },
+  };
+}
+
+type GhReviewComment = {
+  id: number;
+  user: { login: string } | null;
+  path: string;
+  line?: number | null;
+  original_line?: number | null;
+  in_reply_to_id?: number | null;
+  created_at: string;
+  body: string | null;
+};
+
+type GhReview = {
+  id: number;
+  user: { login: string } | null;
+  state: string;
+  submitted_at?: string | null;
+  body: string | null;
+};
+
+if (process.argv[1]?.endsWith("pr-findings.ts")) {
+  process.exitCode = await runPrFindings(process.argv.slice(2), {
+    github: githubFindingsReader(),
+    env: process.env,
+    print: (line) => console.log(line),
+  });
+}

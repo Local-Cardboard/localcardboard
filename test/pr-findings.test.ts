@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import {
+  runPrFindings,
+  type FindingsReader,
+  type Review,
+  type ThreadComment,
+} from "@/tools/pr-findings";
+
+// pr:findings (src/tools/pr-findings.ts) through its run function, with a
+// stand-in for GitHub.
+function standIn(comments: ThreadComment[], reviews: Review[] = []): FindingsReader {
+  return {
+    async threadComments() {
+      return comments;
+    },
+    async reviews() {
+      return reviews;
+    },
+  };
+}
+
+async function ran(args: string[], github: FindingsReader, env: Record<string, string> = {}) {
+  const lines: string[] = [];
+  const code = await runPrFindings(args, { github, env, print: (line) => lines.push(line) });
+  return { code, lines };
+}
+
+// A finding on PR #346 and a reply to it, cut down.
+const finding: ThreadComment = {
+  id: 4556107848,
+  author: "greptile-apps[bot]",
+  path: "src/tools/pr-check/tidy.ts",
+  line: 87,
+  inReplyTo: null,
+  createdAt: "2026-11-12T20:44:24Z",
+  body: "P1: the branch is removed\nbefore the worktree.",
+};
+const reply: ThreadComment = {
+  id: 4556190001,
+  author: "lcb-claude[bot]",
+  path: "src/tools/pr-check/tidy.ts",
+  line: 87,
+  inReplyTo: 4556107848,
+  createdAt: "2026-11-12T21:02:10Z",
+  body: "Fixed in 1a2b3c4.",
+};
+
+describe("pr:findings", () => {
+  it("prints a thread comment with its id, author, file, line and body, and a reply with the id it answers", async () => {
+    const { code, lines } = await ran(["346"], standIn([reply, finding]));
+
+    expect(lines).toEqual([
+      "comment 4556107848 by greptile-apps[bot] on src/tools/pr-check/tidy.ts:87 at 2026-11-12T20:44:24Z",
+      "  P1: the branch is removed",
+      "  before the worktree.",
+      "",
+      "comment 4556190001 by lcb-claude[bot] on src/tools/pr-check/tidy.ts:87, reply to 4556107848, at 2026-11-12T21:02:10Z",
+      "  Fixed in 1a2b3c4.",
+      "",
+    ]);
+    expect(code).toBe(0);
+  });
+});
