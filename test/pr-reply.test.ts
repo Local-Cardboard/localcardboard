@@ -69,9 +69,24 @@ describe("pr:reply", () => {
       [["346", "replies.json"], JSON.stringify([["4556107848", "a string id"]])],
       [["346", "replies.json"], JSON.stringify([[4556107848, ""]])],
     ] as const) {
-      const wrong = await ran([...args], file, standIn().run);
+      const nothing = standIn();
+      const wrong = await ran([...args], file, nothing.run);
+      expect(wrong.lines.at(-1)).toMatch(/^Usage: npm run pr:reply /);
+      expect(nothing.runs).toEqual([]);
       expect(wrong.code).toBe(2);
     }
+    const unreadLines: string[] = [];
+    const unread = await runPrReply(["346", "gone.json"], {
+      github: githubPoster(standIn().run),
+      readFile: () => {
+        throw new Error("ENOENT: no such file or directory, open 'gone.json'");
+      },
+      print: (line) => unreadLines.push(line),
+    });
+    expect(unreadLines[0]).toBe(
+      "Couldn't read gone.json: ENOENT: no such file or directory, open 'gone.json'",
+    );
+    expect(unread).toBe(2);
   });
 
   it("tries a post that fails once again, and counts it as posted", async () => {
@@ -86,5 +101,29 @@ describe("pr:reply", () => {
       "Posted 2 of 2.",
     ]);
     expect(code).toBe(0);
+  });
+
+  it("reports a post that fails twice by its id, still posts the rest, and exits non-zero", async () => {
+    const three = JSON.stringify([
+      [4556107848, "Fixed in 1a2b3c4."],
+      ["pr", "Both findings answered."],
+      [4556107999, "Turned down: the file is generated."],
+    ]);
+    const { run, runs } = standIn({
+      "body=Fixed in 1a2b3c4.": 2,
+      "body=Both findings answered.": 2,
+    });
+
+    const { code, lines } = await ran(["346", "replies.json"], three, run);
+
+    expect(runs).toHaveLength(5);
+    expect(runs[4]?.[3]).toBe("repos/{owner}/{repo}/pulls/346/comments/4556107999/replies");
+    expect(lines).toEqual([
+      "not posted: reply to 4556107848 (twice: HTTP 502: Bad Gateway (https://api.github.com/...))",
+      "not posted: PR comment (entry 2) (twice: HTTP 502: Bad Gateway (https://api.github.com/...))",
+      "posted: reply to 4556107999",
+      "Posted 1 of 3. Not posted: reply to 4556107848, PR comment (entry 2).",
+    ]);
+    expect(code).toBe(1);
   });
 });

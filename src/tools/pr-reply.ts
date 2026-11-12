@@ -8,18 +8,24 @@
 // The file is a JSON list, posted in order:
 //   [[4556107848, "Fixed in 1a2b3c4."], ["pr", "Both findings answered."]]
 // A number is the id of a comment on a line (pr:findings prints it): the body
-// goes in that comment's thread. "pr" posts the body as a comment on the PR.
+// goes in that comment's thread. "pr" posts the body as a comment on the PR. A
+// relative path is read from the folder npm was run in (npm's INIT_CWD).
 //
+// A post GitHub refuses is tried once more; one refused twice is left, and the
+// rest are still posted. gh can fail after GitHub took a post (a dropped
+// connection), so a retried post can show twice: check the PR before rerunning.
 // Prints a line for each post, then how many were posted:
 //   posted: reply to 4556107848
-//   posted: PR comment (entry 2)
-//   Posted 2 of 2.
+//   posted: PR comment (entry 2) (on the second try; the first: <gh's line>)
+//   not posted: reply to 4556107999 (twice: <gh's line>)
+//   Posted 2 of 3. Not posted: reply to 4556107999.
+// To rerun, keep only the entries not posted in the file.
 //
-// Exit codes: 0 all posted, 1 some not posted (each named on a "not posted:"
-// line with gh's own first line), 2 a wrong argument or a file that isn't such
-// a list (nothing posted).
+// Exit codes: 0 all posted, 1 some not posted, 2 a wrong argument or a file that
+// can't be read or isn't such a list (nothing posted).
 
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { gh, ghFailure, GithubError, type Gh } from "./pr-check/github";
 
 const USAGE = 'Usage: npm run pr:reply <PR number> <file of [comment id or "pr", body] pairs>';
@@ -42,52 +48,68 @@ export type PrReplyDeps = {
 /** pr:reply itself: posts each reply in order, returns the exit code. */
 export async function runPrReply(args: string[], deps: PrReplyDeps): Promise<number> {
   const [prArg, file, ...rest] = args;
-  const replies = file === undefined ? null : parseReplies(deps.readFile, file);
-  if (prArg === undefined || !/^\d+$/.test(prArg) || rest.length > 0 || replies === null) {
+  if (prArg === undefined || !/^\d+$/.test(prArg) || file === undefined || rest.length > 0) {
+    deps.print(USAGE);
+    return 2;
+  }
+  const replies = parseReplies(deps.readFile, file);
+  if (typeof replies === "string") {
+    deps.print(replies);
     deps.print(USAGE);
     return 2;
   }
   const pr = Number(prArg);
-  let posted = 0;
+  const notPosted: string[] = [];
   for (const [index, entry] of replies.entries()) {
     const label = entry.to === "pr" ? `PR comment (entry ${index + 1})` : `reply to ${entry.to}`;
-    let first: GithubError | null = null;
+    const failed = await postTwice(deps.github, pr, entry);
+    if (failed.length === 2) {
+      notPosted.push(label);
+      deps.print(`not posted: ${label} (twice: ${failed[1]?.message})`);
+    } else {
+      const retried = failed[0] ? ` (on the second try; the first: ${failed[0].message})` : "";
+      deps.print(`posted: ${label}${retried}`);
+    }
+  }
+  const posted = replies.length - notPosted.length;
+  const missing = notPosted.join(", ");
+  const left = notPosted.length === 0 ? "" : ` Not posted: ${missing}.`;
+  deps.print(`Posted ${posted} of ${replies.length}.${left}`);
+  return notPosted.length === 0 ? 0 : 1;
+}
+
+/** Posts an entry, once more if GitHub refused it; the errors of the tries that failed. */
+async function postTwice(github: ReplyPoster, pr: number, entry: Reply): Promise<GithubError[]> {
+  const failed: GithubError[] = [];
+  while (failed.length < 2) {
     try {
-      await post(deps.github, pr, entry);
+      if (entry.to === "pr") await github.comment(pr, entry.body);
+      else await github.reply(pr, entry.to, entry.body);
+      break;
     } catch (error) {
       if (!(error instanceof GithubError)) throw error;
-      first = error;
-      await post(deps.github, pr, entry);
+      failed.push(error);
     }
-    const retried = first === null ? "" : ` (on the second try; the first: ${first.message})`;
-    deps.print(`posted: ${label}${retried}`);
-    posted++;
   }
-  deps.print(`Posted ${posted} of ${replies.length}.`);
-  return 0;
+  return failed;
 }
 
-function post(github: ReplyPoster, pr: number, entry: Reply): Promise<void> {
-  return entry.to === "pr"
-    ? github.comment(pr, entry.body)
-    : github.reply(pr, entry.to, entry.body);
-}
-
-/** The file's replies; null for a file that can't be read or isn't such a list. */
-function parseReplies(readFile: PrReplyDeps["readFile"], path: string): Reply[] | null {
+/** The file's replies, or why it can't be read as such a list. */
+function parseReplies(readFile: PrReplyDeps["readFile"], path: string): Reply[] | string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFile(path));
-  } catch {
-    return null;
+  } catch (error) {
+    return `Couldn't read ${path}: ${(error as Error).message}`;
   }
-  if (!Array.isArray(parsed) || parsed.length === 0) return null;
+  const shape = `${path} isn't a list of [comment id or "pr", body] pairs`;
+  if (!Array.isArray(parsed) || parsed.length === 0) return shape;
   const replies: Reply[] = [];
-  for (const entry of parsed) {
-    if (!Array.isArray(entry) || entry.length !== 2) return null;
-    const [to, body] = entry as unknown[];
+  for (const [index, entry] of parsed.entries()) {
+    const [to, body] = Array.isArray(entry) && entry.length === 2 ? (entry as unknown[]) : [];
     const isId = typeof to === "number" && Number.isSafeInteger(to) && to > 0;
-    if (!(isId || to === "pr") || typeof body !== "string" || body.trim() === "") return null;
+    if (!(isId || to === "pr") || typeof body !== "string" || body.trim() === "")
+      return `${shape}: entry ${index + 1} isn't one`;
     replies.push({ to: to as number | "pr", body });
   }
   return replies;
@@ -117,7 +139,7 @@ export function githubPoster(run: Gh = gh): ReplyPoster {
 if (process.argv[1]?.endsWith("pr-reply.ts")) {
   process.exitCode = await runPrReply(process.argv.slice(2), {
     github: githubPoster(),
-    readFile: (path) => readFileSync(path, "utf8"),
+    readFile: (path) => readFileSync(resolve(process.env.INIT_CWD ?? ".", path), "utf8"),
     print: (line) => console.log(line),
   });
 }
