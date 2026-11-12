@@ -58,11 +58,14 @@ export function tidy(branch: string, commit: string, git: LocalGit): string[] {
       return `its changes couldn't be read (${firstLine(error)})`;
     }
   };
-  const unmerged = (name: string): boolean => {
-    const tip = git.branchTip(name);
-    return tip !== null && !git.contains(commit, tip);
-  };
   const UNMERGED = "it has commits the merged PR doesn't";
+  // A checked-out branch whose last commit can't be read can't be checked, so its
+  // worktree is kept: the tip is read once, and removal never goes ahead on a miss.
+  const whyUnmerged = (name: string): string | null => {
+    const tip = git.branchTip(name);
+    if (tip === null) return "its branch's last commit couldn't be read";
+    return git.contains(commit, tip) ? null : UNMERGED;
+  };
   const all = git.worktrees();
   const [main, ...others] = all;
   if (main?.branch && names.includes(main.branch)) kept.add(main.branch);
@@ -77,9 +80,7 @@ export function tidy(branch: string, commit: string, git: LocalGit): string[] {
       ? "pr:merge runs from it"
       : nested
         ? `worktree ${nested.path} is inside it`
-        : unmerged(on)
-          ? UNMERGED
-          : whyDirty(path);
+        : (whyUnmerged(on) ?? whyDirty(path));
     if (keep) {
       lines.push(`Kept worktree ${path} and branch ${on}: ${keep}.`);
       kept.add(on);
@@ -89,8 +90,9 @@ export function tidy(branch: string, commit: string, git: LocalGit): string[] {
   }
   for (const name of names) {
     if (kept.has(name)) continue;
-    if (!git.branchTip(name)) continue;
-    if (unmerged(name)) lines.push(`Kept branch ${name}: ${UNMERGED}.`);
+    const tip = git.branchTip(name);
+    if (!tip) continue;
+    if (!git.contains(commit, tip)) lines.push(`Kept branch ${name}: ${UNMERGED}.`);
     else if (attempt(`delete branch ${name}`, () => git.deleteBranch(name)))
       lines.push(`Deleted branch ${name}.`);
   }

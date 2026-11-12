@@ -123,6 +123,16 @@ describe("pr:merge's tidy", () => {
     expect(git.changed).toEqual([`delete ${T3}`]);
   });
 
+  it("keeps a worktree whose branch can't be read, since its commits can't be checked", () => {
+    const git = builder({ branches: { [T3]: BASE } });
+
+    expect(tidy(HEAD_BRANCH, LAST_COMMIT, git)).toEqual([
+      `Kept worktree ${BUILDER} and branch ${HEAD_BRANCH}: its branch's last commit couldn't be read.`,
+      `Deleted branch ${T3}.`,
+    ]);
+    expect(git.changed).toEqual([`delete ${T3}`]);
+  });
+
   it("never removes the folder it runs from, nor the main checkout", () => {
     const fromInside = builder({ cwd: `${BUILDER}/src/tools` });
     const onMain = gitStandIn({
