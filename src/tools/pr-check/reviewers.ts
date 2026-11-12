@@ -15,6 +15,8 @@ export type Reviewer = {
   name: string;
   /** Its GitHub login, the author of its comments. */
   login: string;
+  /** #348: the whole comment of ours that asks it for a review. */
+  request: string;
   lastRead(pr: number, github: PrReader): Promise<Read>;
 };
 
@@ -25,6 +27,7 @@ export type Reviewer = {
 export const greptile: Reviewer = {
   name: "Greptile",
   login: "greptile-apps[bot]",
+  request: "@greptileai review",
   async lastRead(pr, github) {
     const commits = await github.commits(pr);
     const running = await stillRunning(commits, github, "Greptile Review", "greptile-apps");
@@ -53,6 +56,7 @@ export const greptile: Reviewer = {
 export const coderabbit: Reviewer = {
   name: "CodeRabbit",
   login: "coderabbitai[bot]",
+  request: "@coderabbitai review",
   async lastRead(pr, github) {
     const commits = await github.commits(pr);
     const running = await stillRunning(commits, github, "CodeRabbit", "coderabbitai");

@@ -66,6 +66,13 @@ export type PrReader = {
   /** Every open PR in the repo, whoever wrote it. */
   openPullRequests(): Promise<OpenPr[]>;
 
+  // #348: a re-check asked for and not yet read.
+  /**
+   * The commit's committer date, or null when GitHub hasn't said. A commit is
+   * pushed after it is made, so this is never later than its push.
+   */
+  committedAt(commit: string): Promise<Date | null>;
+
   // #319: closing words, and the squash message.
   /** The PR's title and body, and its commits' messages, oldest first. */
   wording(pr: number): Promise<PrWording>;
