@@ -47,17 +47,23 @@ const FIRST_PRINTS = [
 const REPRINTS = EVERY_PRINTING.filter((printing) => !FIRST_PRINTS.includes(printing));
 
 describe("is:reprint and is:firstprint", () => {
-  it("find the printings Scryfall marks as reprints, and the others", async () => {
-    // Scryfall: is:reprint and has:reprint give 56,834 paper printings, not:reprint,
-    // -is:reprint and is:firstprint 43,078, and is:firstprint is:reprint none (Nov 2,
-    // 2026). !"Shivan Dragon" is:firstprint finds lea 174 alone.
-    for (const search of ["is:reprint", "has:reprint", "not:firstprint", "-is:firstprint"]) {
-      expect(await everyPrinting(search), search).toEqual(REPRINTS);
-    }
-    for (const search of ["is:firstprint", "has:firstprint", "not:reprint", "-is:reprint"]) {
-      expect(await everyPrinting(search), search).toEqual(FIRST_PRINTS);
-    }
-  });
+  // Eight searches over every fixture printing, the file's first on a cold PGlite:
+  // 1.3 seconds alone, and past vitest's 5 beside the other test files.
+  it(
+    "find the printings Scryfall marks as reprints, and the others",
+    { timeout: 15_000 },
+    async () => {
+      // Scryfall: is:reprint and has:reprint give 56,834 paper printings, not:reprint,
+      // -is:reprint and is:firstprint 43,078, and is:firstprint is:reprint none (Nov 2,
+      // 2026). !"Shivan Dragon" is:firstprint finds lea 174 alone.
+      for (const search of ["is:reprint", "has:reprint", "not:firstprint", "-is:firstprint"]) {
+        expect(await everyPrinting(search), search).toEqual(REPRINTS);
+      }
+      for (const search of ["is:firstprint", "has:firstprint", "not:reprint", "-is:reprint"]) {
+        expect(await everyPrinting(search), search).toEqual(FIRST_PRINTS);
+      }
+    },
+  );
 
   it("go by Scryfall's flag, not by release date", async () => {
     // Scryfall: !"Trophy Mage" is:firstprint finds 1 printing, aer 48, though paer 48

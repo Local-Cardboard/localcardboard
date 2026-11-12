@@ -38,6 +38,11 @@
 // (this one too) has a "Your decision, Ronny" heading in its body; move his answer
 // out of that section once he gives it.
 //
+// #319, closing words: a closing phrase (close, fix or resolve before an issue
+// number) passes only on a line of its own, in the PR's title and body and in the
+// squash message pr:merge would write (src/tools/pr-check/squash.ts).
+// npm run pr:merge <n> runs this same check and merges a ready PR.
+//
 // Adding a condition: write src/tools/pr-check/conditions/<name>.ts exporting a
 // Condition (src/tools/pr-check/types.ts) whose waits() returns one line per thing
 // still missing, add its test file in test/pr-check/, and add it to the list in
@@ -46,6 +51,7 @@
 
 import { checkPr } from "./pr-check/check";
 import { GithubError, githubReader } from "./pr-check/github";
+import { prNumber, verdictReport } from "./pr-check/report";
 import type { Condition, PrReader } from "./pr-check/types";
 
 const USAGE = "Usage: npm run pr:ready <PR number>";
@@ -59,37 +65,22 @@ export type PrReadyDeps = {
 
 /** pr:ready itself: reads the PR, prints the verdict, returns the exit code. */
 export async function runPrReady(args: string[], deps: PrReadyDeps): Promise<number> {
-  const [arg, ...rest] = args;
-  const pr = /^#?(\d+)$/.exec(arg ?? "")?.[1];
-  if (!pr || rest.length > 0) {
+  const pr = prNumber(args);
+  if (pr === null) {
     deps.print(USAGE);
     return 2;
   }
   let verdict;
   try {
-    verdict = await checkPr(Number(pr), deps.github, deps.now, deps.conditions);
+    verdict = await checkPr(pr, deps.github, deps.now, deps.conditions);
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
     deps.print(`Couldn't read GitHub: ${error.message}`);
     return 4;
   }
-  if (verdict.state === "missing") {
-    deps.print(`There is no PR #${verdict.pr}.`);
-    return 2;
-  }
-  const at = `#${verdict.pr} at ${verdict.commit.slice(0, 7)}`;
-  if (verdict.state !== "open") {
-    const why = verdict.state === "merged" ? "already merged" : "closed without merging";
-    deps.print(`${at}: ${why}, so there is nothing to check`);
-    return 3;
-  }
-  if (verdict.waits.length === 0) {
-    deps.print(`${at}: ready`);
-    return 0;
-  }
-  deps.print(`${at} waits for:`);
-  for (const wait of verdict.waits) deps.print(`- ${wait}`);
-  return 1;
+  const { code, lines } = verdictReport(verdict);
+  for (const line of lines) deps.print(line);
+  return code;
 }
 
 if (process.argv[1]?.endsWith("pr-ready.ts")) {
