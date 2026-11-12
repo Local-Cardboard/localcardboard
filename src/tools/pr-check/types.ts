@@ -1,0 +1,47 @@
+// What the PR check reads, and what one of its conditions looks like. The check
+// only reads: PrReader has no call that changes anything on GitHub or in git.
+// pr:merge (#319) adds its writing calls in an interface of its own.
+
+/** One check run on a commit, as GitHub reports it. */
+export type CheckRun = {
+  name: string;
+  /** The GitHub App that ran it, by slug: github-actions, coderabbitai. */
+  app: string;
+  /** queued, in_progress or completed (and GitHub's rarer waiting states). */
+  status: string;
+  /** success, failure, cancelled, skipped and so on; null until completed. */
+  conclusion: string | null;
+  startedAt: string | null;
+};
+
+export type PrState = "open" | "closed" | "merged";
+
+/** The facts about a PR the check asks for, each a question GitHub or git answers. */
+export type PrReader = {
+  /**
+   * The PR's last commit, the one everything is checked against, and whether it
+   * is open; null when there is no PR with that number.
+   */
+  pullRequest(pr: number): Promise<{ commit: string; state: PrState } | null>;
+  /** The check runs on that commit. */
+  checkRuns(commit: string): Promise<CheckRun[]>;
+  /** When that commit reached GitHub, or null when GitHub hasn't said. */
+  pushedAt(commit: string): Promise<Date | null>;
+};
+
+/** What a condition is given: the PR, its last commit, the time, and the reader. */
+export type Subject = {
+  pr: number;
+  commit: string;
+  now: Date;
+  github: PrReader;
+};
+
+/**
+ * One thing a merge needs. `waits` returns what the PR still waits for, one line
+ * each, or nothing once the condition is met.
+ */
+export type Condition = {
+  name: string;
+  waits(subject: Subject): Promise<string[]>;
+};

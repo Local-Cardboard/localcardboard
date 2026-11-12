@@ -26,6 +26,7 @@
     "dev-stock": "tsx src/db/search/dev-stock.ts",
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
+    "pr:ready": "tsx src/tools/pr-ready.ts",
     "motion:check": "tsx src/tools/motion-inspector-check.mjs",
     "preview:check": "node src/tools/preview-check.mjs",
     "motion:copy": "tsx src/tools/motion-copy.ts",
