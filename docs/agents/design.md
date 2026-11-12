@@ -39,11 +39,14 @@ Emil's skills are the authority on motion; Ronny defers to them (Nov 9, 2026). B
 - **Reduced motion keeps the fades.** Movement, shuffles and blur go; opacity changes that show a state change stay. Twelve places in Emil's skills say "gentler, not zero"; `emil:animations` § 9 alone says to switch everything off, and loses.
 - **Measure before showing.** Record the interaction with `npm run motion:copy -- <page> <steps>` (`src/tools/motion-inspector-copy.mjs`, usage at its top; e.g. `/preview click:input wait:1400 type:b wait:500 press:Backspace`) and read its Sequence: each motion's from and to, start, end, duration and easing. An uneven distance, a wrong duration or a fade that is over before it is seen shows there first; `--at=<ms>` prints the values at one moment. A change that jumps with no animation has no line, so check that every change you expect to move is listed. Ronny's slowed-down recordings found three of these on Nov 9 that this would have.
 - **Things the search bar taught:**
-  - Chrome starts no transition on a property a keyframe animation was just driving, so the value jumps. A change that follows a keyframe animation is its own keyframe (`deckLift`).
-  - A looping keyframe is left only at the end of a run (`SearchIcon.tsx` waits for it); cut mid-run, the parts snap back.
+  - Chrome starts no transition on a property a keyframe animation was just driving, so the value jumps. Put the two on different elements: the icon's shuffle is a keyframe on a card's inner box, and the found card's lift is a transition on the box around it.
+  - A looping keyframe is left only at the end of a run (`SearchIcon.tsx` waits for it); cut mid-run, the parts snap back. The one exception is an answer to the player: a search ended early pauses the loop where it is and fades it out.
   - Two things that trade places share one duration and one gentle curve, with a 2px blur; a fast fade-out under a fast, sliding fade-in shows both at once.
   - On the strong curve a fade is nine-tenths done in its first quarter. Something that travels while it fades holds its opacity for the first half, or it is gone before it is seen.
-  - One thing at a time: a second animation starts when the first has finished (the deck forms, then shuffles).
+  - One thing at a time: a second animation starts when the first has finished (the cards gather into a stack, then shuffle).
+  - Movement inside an SVG is drawn on the main thread in Safari and Firefox and drops frames when the page is busy. Parts that loop or move often are HTML boxes animating `transform` and `opacity`, which the compositor draws; SVG is for shapes that hold still or change once (the icon's lens).
+  - Two animations that must agree to the frame share one clock: the same duration, started together, only ever paused and played together, and each pair of changes written at the same percentage. The icon's cards swap places and greys unseen this way; on a 400ms and a 1200ms clock the two fell 0.04ms apart and a frame landed in between. A colour stepped as `background-color` is drawn by the main thread, a frame or more from a compositor `transform`; step the `opacity` of stacked faces instead.
+  - Check motion in WebKit as well as Chromium (`CLAUDE.local.md` § Tools), and with reduced motion switched on, and switched on and off mid-animation. Each found faults the other missed.
 
 ## Colour and look-wide changes
 

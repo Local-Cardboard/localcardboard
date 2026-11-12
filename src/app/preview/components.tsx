@@ -52,7 +52,11 @@ export const previewComponents: PreviewComponent[] = [
         label: "Typing (ring drawn; tap any bar for the real thing)",
         render: () => <SearchBarFrame text="Sol" show="focused" />,
       },
-      { label: "Typed", render: () => <SearchBarFrame text="Sol Ring" /> },
+      {
+        label: "Typing, with a match (ring drawn)",
+        render: () => <SearchBarFrame text="Sol" status="found" show="focused" />,
+      },
+      { label: "Typed, nothing found", render: () => <SearchBarFrame text="Sol Ring" /> },
       {
         label: "Searching (the deck shuffles)",
         render: () => <SearchBarFrame text="Sol Ring" status="searching" />,
