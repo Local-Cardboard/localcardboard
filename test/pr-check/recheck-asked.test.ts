@@ -56,6 +56,19 @@ describe("pr:ready, a re-check asked for and not yet read", () => {
     );
   });
 
+  it("still waits when the commit's own date is later than the request but its push is earlier", async () => {
+    // A clock ahead on the machine that made the commit: GitHub's push time decides.
+    const { code, printed } = await run({
+      ...readEarlier,
+      comments: [greptileSummary(EARLIER), ask("@greptileai review", AFTER_PUSH)],
+      committedAt: new Date("2026-11-12T17:20:00Z"),
+      pushedAt: new Date("2026-11-12T17:14:00Z"),
+    });
+
+    expect(printed).toContain("- Greptile to read 43d59a8");
+    expect(code).toBe(1);
+  });
+
   it("is ready once the reviewer has read the last commit", async () => {
     const { printed } = await run({
       checkRuns: [coderabbit()],
@@ -113,10 +126,11 @@ describe("pr:ready, a re-check asked for and not yet read", () => {
     expect(printed).toBe("#329 at 43d59a8: ready");
   });
 
-  it("counts every request when GitHub gives the commit no date", async () => {
+  it("counts every request when GitHub gives the commit no date and no push time", async () => {
     const { printed } = await run({
       ...readEarlier,
       committedAt: null,
+      pushedAt: null,
       comments: [greptileSummary(EARLIER), ask("@greptileai review", BEFORE_PUSH)],
     });
 
