@@ -1,4 +1,4 @@
-import type { CheckRun, PrReader, PrState } from "@/tools/pr-check/types";
+import type { CheckRun, PrComment, PrReader, PrState } from "@/tools/pr-check/types";
 import { runPrReady } from "@/tools/pr-ready";
 import { GithubError } from "@/tools/pr-check/github";
 import type { Condition } from "@/tools/pr-check/types";
@@ -17,6 +17,14 @@ export type Facts = {
   failing?: string;
   checkRuns?: CheckRun[];
   pushedAt?: Date | null;
+
+  // Outside reviewers (#331).
+  /** The PR's commits, oldest first; just the last commit unless given. */
+  commits?: string[];
+  /** Check runs on the PR's earlier commits; the last one's are `checkRuns`. */
+  checkRunsOn?: Record<string, CheckRun[]>;
+  issueComments?: PrComment[];
+  reviewComments?: PrComment[];
 };
 
 export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
@@ -36,6 +44,8 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
     },
     async checkRuns(sha) {
       asked.push(`checkRuns ${sha}`);
+      if (!facts.failing && sha !== commit && facts.commits?.includes(sha))
+        return facts.checkRunsOn?.[sha] ?? [];
       onCommit(sha);
       return facts.checkRuns ?? [];
     },
@@ -43,6 +53,23 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       asked.push(`pushedAt ${sha}`);
       onCommit(sha);
       return facts.pushedAt === undefined ? PUSHED_AT : facts.pushedAt;
+    },
+
+    // Outside reviewers (#331).
+    async commits(pr) {
+      asked.push(`commits ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.commits ?? [commit];
+    },
+    async issueComments(pr) {
+      asked.push(`issueComments ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.issueComments ?? [];
+    },
+    async reviewComments(pr) {
+      asked.push(`reviewComments ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.reviewComments ?? [];
     },
   };
 }

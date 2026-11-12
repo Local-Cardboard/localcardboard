@@ -12,6 +12,10 @@
 //   4  GitHub couldn't be read (gh's own first line follows)
 // GitHub is read through gh, so run it inside this repo's clone.
 //
+// Outside reviewers: the list in src/tools/pr-check/reviewers.ts says which are in
+// use and how each shows it has read the PR. Each must have read it at least once,
+// and every review thread one started needs a later reply from lcb-claude[bot].
+//
 // Adding a condition: write src/tools/pr-check/conditions/<name>.ts exporting a
 // Condition (src/tools/pr-check/types.ts) whose waits() returns one line per thing
 // still missing, add its test file in test/pr-check/, and add it to the list in

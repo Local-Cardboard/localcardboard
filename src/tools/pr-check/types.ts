@@ -12,6 +12,20 @@ export type CheckRun = {
   /** success, failure, cancelled, skipped and so on; null until completed. */
   conclusion: string | null;
   startedAt: string | null;
+  /** The check's output title: "Finished", "Review failed" (#331). */
+  title?: string | null;
+};
+
+/** A comment on a PR: in its conversation, or on a line in a review thread (#331). */
+export type PrComment = {
+  id: number;
+  /** GitHub login: lcb-claude[bot], greptile-apps[bot], coderabbitai[bot]. */
+  author: string;
+  body: string;
+  createdAt: string;
+  url: string;
+  /** A review-thread reply: the thread's first comment. null otherwise. */
+  inReplyTo: number | null;
 };
 
 export type PrState = "open" | "closed" | "merged";
@@ -27,6 +41,14 @@ export type PrReader = {
   checkRuns(commit: string): Promise<CheckRun[]>;
   /** When that commit reached GitHub, or null when GitHub hasn't said. */
   pushedAt(commit: string): Promise<Date | null>;
+
+  // Outside reviewers (#331).
+  /** The PR's commits, oldest first. */
+  commits(pr: number): Promise<string[]>;
+  /** The comments in the PR's conversation, where Greptile keeps its summary. */
+  issueComments(pr: number): Promise<PrComment[]>;
+  /** The comments in the PR's review threads, replies included. */
+  reviewComments(pr: number): Promise<PrComment[]>;
 };
 
 /** What a condition is given: the PR, its last commit, the time, and the reader. */

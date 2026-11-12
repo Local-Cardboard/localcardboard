@@ -1,0 +1,97 @@
+import type { CheckRun, PrReader } from "./types";
+
+// The outside reviewers in use, each with how to tell it has read the PR (spec
+// #311, "The check-and-merge script"; docs/agents/greptile.md, "A ticket's PR",
+// step 2). Dropping a reviewer is deleting its line in REVIEWERS.
+
+/** Our own GitHub login: the replies an outside reviewer's comments need. */
+export const US = "lcb-claude[bot]";
+
+/** The last commit a reviewer read on the PR, or why it hasn't read the PR. */
+export type Read = { commit: string } | { commit: null; why: string };
+
+export type Reviewer = {
+  name: string;
+  /** Its GitHub login, the author of its comments. */
+  login: string;
+  lastRead(pr: number, github: PrReader): Promise<Read>;
+};
+
+/**
+ * Greptile keeps one summary comment per PR and edits it after each review; its
+ * footer reads "Reviews (n) · Last reviewed commit: [title](…/commit/<sha>)".
+ */
+export const greptile: Reviewer = {
+  name: "Greptile",
+  login: "greptile-apps[bot]",
+  async lastRead(pr, github) {
+    const summaries = (await github.issueComments(pr)).filter(
+      (c) => c.author === this.login && c.body.startsWith("<!-- greptile_summary -->"),
+    );
+    const summary = summaries.at(-1);
+    if (!summary) return { commit: null, why: "no summary comment from it yet" };
+    const commit = /Last reviewed commit:.*?\/commit\/([0-9a-f]{40})\b/.exec(summary.body)?.[1];
+    if (!commit) return { commit: null, why: "its summary names no reviewed commit" };
+    return { commit };
+  },
+};
+
+/**
+ * CodeRabbit reports a check run on each commit it is asked about. Only the title
+ * "Finished" with a success is a review: a failed review also ends success, titled
+ * "Review failed", and a skipped one reads "Review skipped: …". Its check lives on
+ * a commit, so the PR's commits are read newest first until one was reviewed.
+ */
+export const coderabbit: Reviewer = {
+  name: "CodeRabbit",
+  login: "coderabbitai[bot]",
+  async lastRead(pr, github) {
+    let newest: { commit: string; run: CheckRun } | undefined;
+    for (const commit of (await github.commits(pr)).toReversed()) {
+      const runs = (await github.checkRuns(commit)).filter(
+        (run) => run.name === "CodeRabbit" && run.app === "coderabbitai",
+      );
+      if (runs.some(reviewed)) return { commit };
+      const run = latest(runs);
+      if (run && !newest) newest = { commit, run };
+    }
+    if (!newest) return { commit: null, why: "no check from it yet" };
+    const { commit, run } = newest;
+    const how = run.status === "completed" ? (run.conclusion ?? "completed") : run.status;
+    return {
+      commit: null,
+      why: `its check on ${commit.slice(0, 7)} reads ${how}, "${run.title ?? ""}"`,
+    };
+  },
+};
+
+export const REVIEWERS: Reviewer[] = [greptile, coderabbit];
+
+/**
+ * The newest of the PR's commits that an outside reviewer read, or null when none
+ * has read any: the commits after it need a review of ours (spec #311).
+ */
+export async function lastOutsideRead(
+  pr: number,
+  github: PrReader,
+  reviewers: Reviewer[] = REVIEWERS,
+): Promise<string | null> {
+  const commits = await github.commits(pr);
+  let at = -1;
+  for (const reviewer of reviewers) {
+    const read = await reviewer.lastRead(pr, github);
+    if (read.commit !== null) at = Math.max(at, commits.indexOf(read.commit));
+  }
+  return at < 0 ? null : commits[at]!;
+}
+
+function reviewed(run: CheckRun) {
+  return run.status === "completed" && run.conclusion === "success" && run.title === "Finished";
+}
+
+function latest(runs: CheckRun[]) {
+  return runs.reduce<CheckRun | undefined>(
+    (last, run) => (!last || (run.startedAt ?? "") > (last.startedAt ?? "") ? run : last),
+    undefined,
+  );
+}
