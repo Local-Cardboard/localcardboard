@@ -35,6 +35,8 @@ A ticket that adds a module is two or three tickets: the data, then each thing b
 
 Fix tickets, M11 slice 4 (Nov 11, 2026), were estimated from the source alone, 30 to 90 lines each and 630 in all, though this section was already here. They came to 2,870: #276, one shortcut rule, 82; #272, four fixes in one file, 163; the other seven, 250 to 486. The source matched the estimates and the checks made up the rest. So write a ticket's estimate as two numbers, source and everything else, and take the second from this table: a motion inspector fix is its source times four, and never under 150.
 
+Tool tickets, M13 (Nov 12, 2026), were estimated the same way and split in two. A doc or a check on data already read came in near its estimate: #325, the PR doc, 193 lines against 250; #348, one more `pr:ready` condition, 269 against 250. A tool that acts on git or GitHub did not: #320, two `pr:merge` flags that rewrite a PR body, 755 against 200; #321, `pr:merge` removing worktrees and branches, about 640 against 150. The real program behind the seam, a test against it in a scratch repository, and the "kept" cases the reviews asked for were most of both. Estimate a tool that changes something outside the repository's files at four times its source, like a motion inspector fix.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
