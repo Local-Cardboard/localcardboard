@@ -8,11 +8,15 @@
 // The file is a JSON list, posted in order:
 //   [[4556107848, "Fixed in 1a2b3c4."], ["pr", "Both findings answered."]]
 // A number is the id of a comment on a line (pr:findings prints it): the body
-// goes in that comment's thread. "pr" posts the body as a comment on the PR. A
-// relative path is read from the folder npm was run in (npm's INIT_CWD).
+// goes in that comment's thread: GitHub takes a reply only to a thread's first
+// comment, so a reply's id (a follow-up pr:findings --since printed) is first
+// read for the comment it answers, and the body posted there; the printed line
+// keeps the file's id. "pr" posts the body as a comment on the PR. A relative
+// path is read from the folder npm was run in (npm's INIT_CWD).
 //
-// A post GitHub refuses is tried once more; one refused twice is left, and the
-// rest are still posted. gh can fail after GitHub took a post (a dropped
+// A post GitHub refuses, or whose read of the comment fails, is tried once more
+// (read and post again); one that fails twice is left, and the rest are still
+// posted. gh can fail after GitHub took a post (a dropped
 // connection), so a retried post can show twice: check the PR before rerunning.
 // Prints a line for each post, then how many were posted:
 //   posted: reply to 4556107848
@@ -26,7 +30,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { gh, ghFailure, GithubError, type Gh } from "./pr-check/github";
+import { gh, ghFailure, GithubError, githubGets, type Gh } from "./pr-check/github";
 
 const USAGE = 'Usage: npm run pr:reply <PR number> <file of [comment id or "pr", body] pairs>';
 
@@ -117,8 +121,12 @@ function parseReplies(readFile: PrReplyDeps["readFile"], path: string): Reply[] 
 
 const REPO = "repos/{owner}/{repo}"; // gh fills these in from the clone
 
-/** ReplyPoster over gh's REST calls; -f sends the body as text, never a file. */
+/**
+ * ReplyPoster over gh's REST calls; -f sends the body as text, never a file. A
+ * reply goes to the first comment of the named comment's thread.
+ */
 export function githubPoster(run: Gh = gh): ReplyPoster {
+  const { get } = githubGets(run);
   const postTo = (path: string, body: string) => {
     try {
       run(["api", "--method", "POST", `${REPO}/${path}`, "-f", `body=${body}`]);
@@ -128,7 +136,8 @@ export function githubPoster(run: Gh = gh): ReplyPoster {
   };
   return {
     async reply(pr, commentId, body) {
-      postTo(`pulls/${pr}/comments/${commentId}/replies`, body);
+      const { in_reply_to_id } = get<{ in_reply_to_id?: number }>(`pulls/comments/${commentId}`);
+      postTo(`pulls/${pr}/comments/${in_reply_to_id ?? commentId}/replies`, body);
     },
     async comment(pr, body) {
       postTo(`issues/${pr}/comments`, body);

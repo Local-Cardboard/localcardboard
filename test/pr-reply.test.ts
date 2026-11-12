@@ -3,9 +3,10 @@ import type { Gh } from "@/tools/pr-check/github";
 import { githubPoster, runPrReply } from "@/tools/pr-reply";
 
 // pr:reply (src/tools/pr-reply.ts) through its run function, with a stand-in for
-// gh: it records each run, and fails a post of `-f body=<text>` as many times as
-// `fails` gives for that `body=<text>`.
-function standIn(fails: Record<string, number> = {}) {
+// gh: it records each run, fails a run whose last argument (a post's `body=<text>`,
+// a read's path) `fails` names as many times as it gives, and answers a read of a
+// comment `threads` names with that thread's first comment as `in_reply_to_id`.
+function standIn(fails: Record<string, number> = {}, threads: Record<number, number> = {}) {
   const runs: string[][] = [];
   const left = { ...fails };
   const run: Gh = (args) => {
@@ -17,7 +18,9 @@ function standIn(fails: Record<string, number> = {}) {
         stderr: "HTTP 502: Bad Gateway (https://api.github.com/...)\n",
       });
     }
-    return "{}";
+    const read = /comments\/(\d+)$/.exec(body);
+    const first = read && threads[Number(read[1])];
+    return JSON.stringify(first ? { in_reply_to_id: first } : {});
   };
   return { run, runs };
 }
@@ -37,6 +40,7 @@ const replies = JSON.stringify([
   ["pr", "Both findings answered."],
 ]);
 
+const readArgs = (id: number) => ["api", `repos/{owner}/{repo}/pulls/comments/${id}`];
 const replyArgs = [
   ...["api", "--method", "POST"],
   "repos/{owner}/{repo}/pulls/346/comments/4556107848/replies",
@@ -53,7 +57,7 @@ describe("pr:reply", () => {
 
     const { code, lines } = await ran(["346", "replies.json"], replies, run);
 
-    expect(runs).toEqual([replyArgs, commentArgs]);
+    expect(runs).toEqual([readArgs(4556107848), replyArgs, commentArgs]);
     expect(lines).toEqual([
       "posted: reply to 4556107848",
       "posted: PR comment (entry 2)",
@@ -94,7 +98,12 @@ describe("pr:reply", () => {
 
     const { code, lines } = await ran(["346", "replies.json"], replies, run);
 
-    expect(runs).toEqual([replyArgs, replyArgs, commentArgs]);
+    expect(runs).toEqual([
+      ...[readArgs(4556107848), replyArgs],
+      readArgs(4556107848),
+      replyArgs,
+      commentArgs,
+    ]);
     expect(lines).toEqual([
       "posted: reply to 4556107848 (on the second try; the first: HTTP 502: Bad Gateway (https://api.github.com/...))",
       "posted: PR comment (entry 2)",
@@ -116,13 +125,42 @@ describe("pr:reply", () => {
 
     const { code, lines } = await ran(["346", "replies.json"], three, run);
 
-    expect(runs).toHaveLength(5);
-    expect(runs[4]?.[3]).toBe("repos/{owner}/{repo}/pulls/346/comments/4556107999/replies");
+    expect(runs).toHaveLength(8);
+    expect(runs.at(-1)?.[3]).toBe("repos/{owner}/{repo}/pulls/346/comments/4556107999/replies");
     expect(lines).toEqual([
       "not posted: reply to 4556107848 (twice: HTTP 502: Bad Gateway (https://api.github.com/...))",
       "not posted: PR comment (entry 2) (twice: HTTP 502: Bad Gateway (https://api.github.com/...))",
       "posted: reply to 4556107999",
       "Posted 1 of 3. Not posted: reply to 4556107848, PR comment (entry 2).",
+    ]);
+    expect(code).toBe(1);
+  });
+
+  it("posts a reply to a reply in its thread's first comment, labelled by the file's id", async () => {
+    const toReply = JSON.stringify([
+      [4556157218, "Agreed, fixed in 5d6e7f8."],
+      [4556157300, "Fixed too."],
+    ]);
+    const { run, runs } = standIn(
+      { "repos/{owner}/{repo}/pulls/comments/4556157300": 2 },
+      { 4556157218: 4556124151 },
+    );
+
+    const { code, lines } = await ran(["346", "replies.json"], toReply, run);
+
+    expect(runs.slice(0, 2)).toEqual([
+      readArgs(4556157218),
+      [
+        ...["api", "--method", "POST"],
+        "repos/{owner}/{repo}/pulls/346/comments/4556124151/replies",
+        ...["-f", "body=Agreed, fixed in 5d6e7f8."],
+      ],
+    ]);
+    expect(runs.slice(2)).toEqual([readArgs(4556157300), readArgs(4556157300)]);
+    expect(lines).toEqual([
+      "posted: reply to 4556157218",
+      "not posted: reply to 4556157300 (twice: HTTP 502: Bad Gateway (https://api.github.com/...))",
+      "Posted 1 of 2. Not posted: reply to 4556157300.",
     ]);
     expect(code).toBe(1);
   });
