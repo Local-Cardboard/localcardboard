@@ -14,7 +14,8 @@ import type { PrWording } from "./types";
  *
  * After the subjects, a blank line, then each Co-Authored-By line found in any
  * of the branch's commits, merges of main included, as GitHub's own squash keeps
- * them: once each, first seen first, the key compared without regard to capitals.
+ * them: once each, first seen first and as first written, two lines that differ
+ * only in capitals counting as one.
  */
 export function squashMessage(pr: number, wording: PrWording) {
   const subjects = wording.commits
@@ -25,7 +26,8 @@ export function squashMessage(pr: number, wording: PrWording) {
   for (const c of wording.commits)
     for (const line of c.message.split("\n")) {
       const found = /^co-authored-by:\s*(.+?)\s*$/i.exec(line);
-      if (found && !coAuthors.has(found[1]!)) coAuthors.set(found[1]!, line.trim());
+      const key = found?.[1]!.toLowerCase();
+      if (key !== undefined && !coAuthors.has(key)) coAuthors.set(key, line.trim());
     }
   const trailers = coAuthors.size > 0 ? `\n\n${[...coAuthors.values()].join("\n")}` : "";
   return { subject: `${wording.title} (#${pr})`, body: subjects.join("\n") + trailers };
@@ -63,7 +65,10 @@ export function closingWaits(pr: number, wording: PrWording): string[] {
     ...wait(
       "the squash message's body (the branch's commit subjects and co-authors)",
       squash.body,
-      "a new commit",
+      // A new commit would leave the old subject in the squash body, and pushed
+      // commits are never rewritten (no force-push), so the work moves.
+      "a new branch and PR whose commits are worded right, closing this one: " +
+        "pushed commits are never reworded",
     ),
   ];
 }

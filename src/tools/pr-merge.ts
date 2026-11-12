@@ -16,9 +16,12 @@
 //   0  merged: "Merged #329 at 43d59a8: <title>", the one line for chat
 //   1  not ready, so not merged (what it waits for follows)
 //   2  a wrong argument, or no PR with that number
-//   3  the PR is closed or already merged
+//   3  the PR is closed or already merged, before the merge or by the time it ran
 //   4  GitHub couldn't be read (gh's own first line follows)
-//   5  GitHub refused the merge, as when a commit landed after the check
+//   5  GitHub refused the merge, as when a commit landed after the check; the PR
+//      is still open
+//   6  the merge call failed and the PR couldn't be read afterwards, so whether
+//      it merged is unknown: look at the PR on GitHub before running it again
 // GitHub is read and merged through gh, so run it inside this repo's clone.
 
 import { checkPr } from "./pr-check/check";
@@ -76,15 +79,37 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
     await deps.merger.merge(pr, { commit, ...squashMessage(pr, wording) });
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
-    // gh can fail after GitHub merged, tidying the local branch, say.
-    const after = await deps.github.pullRequest(pr).catch(() => null);
+    // gh can fail after GitHub merged, tidying the local branch, say, so the PR
+    // is read again before anything is said about it.
+    const at = `#${pr} at ${commit.slice(0, 7)}`;
+    let after;
+    try {
+      after = await deps.github.pullRequest(pr);
+    } catch (readError) {
+      if (!(readError instanceof GithubError)) throw readError;
+      deps.print(
+        `${at}: merged or not is unknown: gh failed (${error.message}) and the PR ` +
+          `couldn't be read afterwards (${readError.message}); look at the PR on ` +
+          `GitHub before running pr:merge again`,
+      );
+      return 6;
+    }
     if (after?.state === "merged" && after.commit === commit) {
       deps.print(merged);
       deps.print(`(gh said afterwards: ${error.message})`);
       return 0;
     }
-    deps.print(`#${pr} at ${commit.slice(0, 7)}: not merged: ${error.message}`);
-    return 5;
+    if (after?.state === "open") {
+      deps.print(`${at}: not merged: ${error.message}`);
+      return 5;
+    }
+    const now = !after
+      ? "gone"
+      : after.state === "merged"
+        ? `merged at ${after.commit.slice(0, 7)}`
+        : after.state;
+    deps.print(`${at}: not merged by this run, and the PR is now ${now}: ${error.message}`);
+    return 3;
   }
   deps.print(merged);
   return 0;

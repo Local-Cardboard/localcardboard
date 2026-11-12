@@ -82,6 +82,61 @@ describe("pr:merge", () => {
     expect(code).toBe(0);
   });
 
+  // gh failed and the PR couldn't be read afterwards either: GitHub may have merged.
+  it("says the outcome is unknown when the PR can't be read after gh failed", async () => {
+    const github = standIn();
+    let reads = 0;
+    const unreadable = {
+      ...github,
+      async pullRequest(pr: number) {
+        reads++;
+        if (reads === 1) return github.pullRequest(pr);
+        throw new GithubError("gh: HTTP 502", false);
+      },
+    };
+    const merger: PrMerger = {
+      async merge() {
+        throw new GithubError("gh: connection reset", false);
+      },
+    };
+
+    const { code, printed } = await ranPrMerge(["319"], unreadable, merger, ready);
+
+    expect(printed).toBe(
+      "#319 at 43d59a8: merged or not is unknown: gh failed (gh: connection reset) and " +
+        "the PR couldn't be read afterwards (gh: HTTP 502); look at the PR on GitHub " +
+        "before running pr:merge again",
+    );
+    expect(code).toBe(6);
+  });
+
+  it("says a PR closed or merged elsewhere wasn't merged by this run", async () => {
+    const github = standIn();
+    let reads = 0;
+    const closed = {
+      ...github,
+      async pullRequest(pr: number) {
+        reads++;
+        return reads === 1
+          ? github.pullRequest(pr)
+          : { commit: LAST_COMMIT, state: "closed" as const };
+      },
+    };
+    const merger: PrMerger = {
+      async merge() {
+        throw new GithubError("GraphQL: Pull request is closed (mergePullRequest)", false);
+      },
+    };
+
+    const { code, printed } = await ranPrMerge(["319"], closed, merger, ready);
+
+    expect(printed).toBe(
+      "#319 at 43d59a8: not merged by this run, and the PR is now closed: " +
+        "GraphQL: Pull request is closed (mergePullRequest)",
+    );
+    expect(code).toBe(3);
+  });
+
   it("writes the squash message: the title, then the branch's commit subjects", async () => {
     const merger = mergerStandIn();
     const github = standIn({
@@ -132,7 +187,7 @@ describe("pr:merge", () => {
     ]);
   });
 
-  it("names a co-author once whatever the capitals of the trailer's key", async () => {
+  it("names a co-author once whatever the capitals of the whole line", async () => {
     const merger = mergerStandIn();
     const github = standIn({
       wording: {
@@ -142,6 +197,7 @@ describe("pr:merge", () => {
           { message: "a (#210)\n\nco-authored-by: Ana <ana@example.com>", parents: 1 },
           { message: "b (#210)\n\nCo-Authored-By: Ana <ana@example.com>", parents: 1 },
           { message: "c (#210)\n\nCO-AUTHORED-BY: Ben <ben@example.com>", parents: 1 },
+          { message: "d (#210)\n\nCo-Authored-By: ANA <ANA@example.com>", parents: 1 },
         ],
       },
     });
@@ -151,7 +207,7 @@ describe("pr:merge", () => {
     expect(merger.merged).toEqual([
       expect.objectContaining({
         body:
-          "a (#210)\nb (#210)\nc (#210)\n\n" +
+          "a (#210)\nb (#210)\nc (#210)\nd (#210)\n\n" +
           "co-authored-by: Ana <ana@example.com>\nCO-AUTHORED-BY: Ben <ben@example.com>",
       }),
     ]);
