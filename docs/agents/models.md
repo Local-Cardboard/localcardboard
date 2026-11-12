@@ -46,7 +46,8 @@ Every helper with a model or effort of its own is started with T3 Code's `delega
 | Helper | Target | Also |
 | --- | --- | --- |
 | Builder | provider `claudeAgent`, model `claude-opus-5-5`, option `effort` | `isolation: "worktree"`, role `implementation` |
-| Tester, explorer | provider `claudeAgent`, model `claude-sonnet-5-5` or `claude-haiku-5-5`, option `effort` | the builder's worktree by path; role `test` or `research` |
+| Tester | provider `claudeAgent`, model `claude-sonnet-5-5` (`claude-opus-5-5` for browser and motion checks), option `effort` | the builder's worktree by path; role `test` |
+| Explorer | provider `claudeAgent`, model `claude-sonnet-5-5` to read and report, `claude-haiku-5-5` for plain lookups, option `effort` | role `research` |
 | Sol | provider `codex`, model `gpt-6.1-sol`, option `reasoningEffort: "high"` | role `review`; one thread per review |
 | Antigravity | provider `antigravity`, model `gemini-4-argon` | role `review`; give its brief inline, it can't read Claude's scratchpad |
 
