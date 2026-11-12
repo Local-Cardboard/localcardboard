@@ -11,6 +11,6 @@ The source to check `src/app/palette.css` against. Ronny finalised these five wi
 | `#542403` | Brown | Cream |
 
 - The hex values are the ones written on the swatches, checked against the picture's pixels. Four swatches are filled with exactly their label. Blue's is filled `#02466F`, a hair from its label `#08486E`; the label is used.
-- The names are ours, not the designer's. Ask before printing one where players or the designer will see it.
+- The designer gave the colours no names. These are ours, and Ronny said to go with them (Nov 11).
 - The label colours hint at the designer's pairings; `DESIGN.md` § Color has the contrast each one gets. `#071349` is not one of the five and is not in the palette.
 - Sev's first palette (Wheat, Dark Green, Cinnamon Wood, Brick Red, Prussian Blue, Dark Coffee) and Leaf, the bright green made for it, are gone. They are in git history before this note.
