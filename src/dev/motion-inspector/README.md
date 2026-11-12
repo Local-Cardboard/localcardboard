@@ -51,7 +51,7 @@ This repo is private.
   Run it after any change here; it is no part of `npm test` or CI.
   A full run prints how long it took (about 13 minutes one density at a time, Nov 11, 2026), and fails if the code under `src/` changed while it ran.
   `MOTION_CHECK_REPEAT=20` prints how often each check failed, for one that fails now and then; `MOTION_CHECK_SERIAL=1` runs one density at a time, for a busy machine.
-  `npm run motion:copy -- /preview click:input type:bolt` (`src/tools/motion-inspector-copy.mjs`, usage at its top) records a scripted take on any page with the inspector and prints its copy: the checks cover the test page only, so read a real component's copy before handing a change to the copy over to Ronny.
+  `npm run motion:copy -- /preview click:input type:bolt` (`src/tools/motion-copy.ts`, usage at its top) records a scripted take on any page with the inspector and prints its copy: the checks cover the test page only, so read a real component's copy before handing a change to the copy over to Ronny.
 - **The test page:** `/motion-test` (`test-page/`, development only): eight kinds of motion and a page-load intro; its hover section also has a button that lifts on keyboard focus, a radio group (`RadioChoice.tsx`, for the exit checks), and a last section holds things that are hard to pick (a thin-stroke icon, two tiny dots, a fading notice with clicks off, a covered element, three invisible ones), each marked `data-pick`.
   Its class names and data attributes are the check's selectors.
 - **After changing the engine,** reload the page: the engine lives on `window`, so hot reload keeps the old one.

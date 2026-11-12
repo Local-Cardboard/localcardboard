@@ -1,4 +1,4 @@
-// What the agent's browser tools share (motion:frames; motion:copy next, #285): launching
+// What the agent's browser tools share (motion:frames and motion:copy): launching
 // the Chromium or WebKit this machine has, at a screen density and with reduced
 // motion if asked, and the scripted steps a take or a frame runs first.
 
@@ -100,7 +100,12 @@ export async function launch({
     const context = await browser.newContext(contextOptions);
     return { context, page: await context.newPage() };
   };
-  return { browser, ...(await fresh()), fresh };
+  try {
+    return { browser, ...(await fresh()), fresh };
+  } catch (e) {
+    await browser.close(); // a browser left running keeps the command from ending
+    throw e;
+  }
 }
 
 /** Opens a page of the dev server, with a clear error when there is none. */
