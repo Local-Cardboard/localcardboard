@@ -11,13 +11,24 @@ import type { PrWording } from "./types";
  * merge subject ("Merge main into …", "Merge remote-tracking branch …"). A
  * two-parent commit under a subject of its own carries work and stays (#340's
  * bdf5f80).
+ *
+ * After the subjects, a blank line, then each Co-Authored-By line found in any
+ * of the branch's commits, merges of main included, as GitHub's own squash keeps
+ * them: once each, first seen first, the key compared without regard to capitals.
  */
 export function squashMessage(pr: number, wording: PrWording) {
   const subjects = wording.commits
     .map((c) => ({ subject: c.message.split("\n")[0]!, parents: c.parents }))
     .filter((c) => !(c.parents > 1 && c.subject.startsWith("Merge ")))
     .map((c) => c.subject);
-  return { subject: `${wording.title} (#${pr})`, body: subjects.join("\n") };
+  const coAuthors = new Map<string, string>();
+  for (const c of wording.commits)
+    for (const line of c.message.split("\n")) {
+      const found = /^co-authored-by:\s*(.+?)\s*$/i.exec(line);
+      if (found && !coAuthors.has(found[1]!)) coAuthors.set(found[1]!, line.trim());
+    }
+  const trailers = coAuthors.size > 0 ? `\n\n${[...coAuthors.values()].join("\n")}` : "";
+  return { subject: `${wording.title} (#${pr})`, body: subjects.join("\n") + trailers };
 }
 
 /**
@@ -49,6 +60,10 @@ export function closingWaits(pr: number, wording: PrWording): string[] {
           "gh pr edit --title",
         )),
     ...wait("the body", wording.body, "gh pr edit --body-file"),
-    ...wait("the squash message (the branch's commit subjects)", squash.body, "a new commit"),
+    ...wait(
+      "the squash message's body (the branch's commit subjects and co-authors)",
+      squash.body,
+      "a new commit",
+    ),
   ];
 }

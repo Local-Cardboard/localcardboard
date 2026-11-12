@@ -123,7 +123,36 @@ describe("pr:merge", () => {
           "pr:ready waits while an outside review of the last commit is still running, and " +
           "drops a Greptile review of a commit no longer in the PR (#331)\n" +
           "pr:ready lets an older review of ours stand once an outside reviewer has read " +
-          "the PR's last commit (#331)",
+          "the PR's last commit (#331)\n\n" +
+          // Who built it reaches main, as GitHub's own squash would carry it: each
+          // co-author once, first seen first, merges of main included.
+          "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n" +
+          "Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>",
+      }),
+    ]);
+  });
+
+  it("names a co-author once whatever the capitals of the trailer's key", async () => {
+    const merger = mergerStandIn();
+    const github = standIn({
+      wording: {
+        title: "Search: the set word",
+        body: "Closes #210",
+        commits: [
+          { message: "a (#210)\n\nco-authored-by: Ana <ana@example.com>", parents: 1 },
+          { message: "b (#210)\n\nCo-Authored-By: Ana <ana@example.com>", parents: 1 },
+          { message: "c (#210)\n\nCO-AUTHORED-BY: Ben <ben@example.com>", parents: 1 },
+        ],
+      },
+    });
+
+    await ranPrMerge(["212"], github, merger, ready);
+
+    expect(merger.merged).toEqual([
+      expect.objectContaining({
+        body:
+          "a (#210)\nb (#210)\nc (#210)\n\n" +
+          "co-authored-by: Ana <ana@example.com>\nCO-AUTHORED-BY: Ben <ben@example.com>",
       }),
     ]);
   });

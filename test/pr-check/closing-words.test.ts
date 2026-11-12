@@ -63,9 +63,22 @@ describe("pr:ready and pr:merge, closing words", () => {
     [
       "squash message",
       { ...WORDING, commits: [{ message: "Title, which never fixes #5", parents: 1 }] },
-      "- no stray closing words in the squash message (the branch's commit subjects): " +
-        "merging would close #5; a closing phrase may only stand as a line of its own " +
-        "(fix with a new commit)",
+      "- no stray closing words in the squash message's body (the branch's commit " +
+        "subjects and co-authors): merging would close #5; a closing phrase may only " +
+        "stand as a line of its own (fix with a new commit)",
+    ],
+    [
+      // The body is checked as it lands, co-author lines included.
+      "squash message's co-author lines",
+      {
+        ...WORDING,
+        commits: [
+          { message: "Work (#319)\n\nCo-Authored-By: Fixes #7 <a@example.com>", parents: 1 },
+        ],
+      },
+      "- no stray closing words in the squash message's body (the branch's commit " +
+        "subjects and co-authors): merging would close #7; a closing phrase may only " +
+        "stand as a line of its own (fix with a new commit)",
     ],
   ];
 

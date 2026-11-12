@@ -7,8 +7,10 @@
 // src/tools/pr-ready.ts, lists what a PR waits for). A ready PR is squashed onto
 // main and its branch deleted, naming the commit that was checked, so a push in
 // between fails the merge. The squash message is written here: the PR's title and
-// number as subject, the branch's own commit subjects as body (merges of main left
-// out). Closing words are checked once more on what is about to land.
+// number as subject; as body, the branch's own commit subjects (a merge of main,
+// two parents under git's own "Merge …" subject, left out), then a blank line and
+// each Co-Authored-By line from any of its commits, once. Closing words are
+// checked once more on the subject and body about to land.
 //
 // Exit codes, each with plain lines:
 //   0  merged: "Merged #329 at 43d59a8: <title>", the one line for chat
