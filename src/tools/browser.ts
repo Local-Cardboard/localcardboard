@@ -91,6 +91,10 @@ export async function launch({
   }
   const fresh = async () => {
     const context = await browser.newContext(contextOptions);
+    // Playwright's own default is no limit: a step whose selector matches
+    // nothing would wait for ever instead of saying so.
+    context.setDefaultTimeout(15_000);
+    context.setDefaultNavigationTimeout(30_000);
     return { context, page: await context.newPage() };
   };
   return { browser, ...(await fresh()), fresh };

@@ -100,23 +100,38 @@ export function parseFrames(argv: string[]): FramesOptions | string {
   return o;
 }
 
+/** What freeze needs of an Animation, so a test can hand it plain objects. */
+type Clocked = Pick<Animation, "playState" | "currentTime" | "playbackRate" | "pause">;
+
+/**
+ * Pauses every running animation at once and moves each on by `ms`: on the
+ * page's clock, `ms` of the page's time (so `ms × playbackRate` of the
+ * animation's own, backwards when reversed); with `own`, to `ms` from its own
+ * start. A paused one (reduced motion, or one the page holds) stays where the
+ * page left it. Runs in the page; returns how many animations there were.
+ */
+export function freeze({
+  ms,
+  own,
+  all = document.getAnimations(),
+}: {
+  ms: number;
+  own: boolean;
+  all?: Clocked[];
+}) {
+  const running = all.filter((a) => a.playState === "running");
+  for (const a of running) a.pause();
+  for (const a of running)
+    a.currentTime = own ? ms : Number(a.currentTime ?? 0) + ms * a.playbackRate;
+  return all.length;
+}
+
 /** One frame: a fresh load, the steps, then every animation paused and moved on by `ms`. */
 async function frame(page: import("playwright-core").Page, o: FramesOptions, ms: number) {
   await open(page, o.path);
   await page.waitForTimeout(1500); // let the page and its inspector mount
   for (const step of o.steps) await runStep(page, step);
-  const count = await page.evaluate(
-    ({ ms, own }) => {
-      // Only what was running moves on: a paused animation (reduced motion, or
-      // one the page holds) stays where the page left it.
-      const all = document.getAnimations();
-      const running = all.filter((a) => a.playState === "running");
-      for (const a of running) a.pause();
-      for (const a of running) a.currentTime = (own ? 0 : Number(a.currentTime ?? 0)) + ms;
-      return all.length;
-    },
-    { ms, own: o.ownClock },
-  );
+  const count = await page.evaluate(freeze, { ms, own: o.ownClock });
   // Two frames for the seek to be painted.
   await page.evaluate(
     () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))),
@@ -141,13 +156,11 @@ async function strip(
   // Laid out from the PNGs' own sizes and the density asked for, not the
   // browser's: Chromium's forced scale factor and WebKit's emulated one differ.
   const sizes = frames.map((png) => ({ w: png.readUInt32BE(16), h: png.readUInt32BE(20) }));
-  const css = (px: number) => (px / o.density) * o.scale;
-  const width = sizes.reduce((sum, s) => sum + css(s.w) + 12, 24);
-  const height = Math.max(...sizes.map((s) => css(s.h))) + 80;
+  const { widths, width, height } = layout(sizes, o.density, o.scale);
   const cells = frames
     .map(
       (png, i) =>
-        `<figure><img style="width:${css(sizes[i]!.w)}px" src="data:image/png;base64,${png.toString("base64")}"><figcaption>${o.at[i]}ms</figcaption></figure>`,
+        `<figure><img style="width:${widths[i]}px" src="data:image/png;base64,${png.toString("base64")}"><figcaption>${o.at[i]}ms</figcaption></figure>`,
     )
     .join("");
   // A page of its own at the density asked for, in either engine, so each
@@ -172,6 +185,21 @@ async function strip(
   const png = await page.locator("main").screenshot();
   await context.close();
   return png;
+}
+
+/**
+ * The strip's size in CSS pixels, from its frames' sizes in device pixels:
+ * each frame drawn `scale` times larger, 12px between them, a 12px margin and
+ * room for the title and the times.
+ */
+export function layout(sizes: { w: number; h: number }[], density: number, scale: number) {
+  const css = (px: number) => (px / density) * scale;
+  const widths = sizes.map((s) => css(s.w));
+  return {
+    widths,
+    width: widths.reduce((sum, w) => sum + w + 12, 24),
+    height: Math.max(...sizes.map((s) => css(s.h))) + 80,
+  };
 }
 
 const escape = (s: string) =>

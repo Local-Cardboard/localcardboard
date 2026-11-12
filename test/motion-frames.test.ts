@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseStep } from "../src/tools/browser";
-import { parseFrames } from "../src/tools/motion-frames";
+import { freeze, layout, parseFrames } from "../src/tools/motion-frames";
 
 // motion:frames (src/tools/motion-frames.ts) is the agent's one tool for still
 // frames of an animation; a wrong option should say so, not draw the wrong thing.
@@ -66,5 +66,61 @@ describe("motion:frames' command line", () => {
     expect(parseStep("hover:a:b")).toEqual({ kind: "hover", value: "a:b" });
     expect(parseStep("--at=1")).toBeNull();
     expect(parseStep("wait:4oo")).toBeNull();
+  });
+});
+
+// Fake animations: what freeze reads and writes of each.
+const animation = (playState: AnimationPlayState, currentTime: number, playbackRate = 1) => ({
+  playState,
+  currentTime: currentTime as CSSNumberish | null,
+  playbackRate,
+  pause() {
+    this.playState = "paused";
+  },
+});
+
+describe("motion:frames' freeze", () => {
+  it("moves running animations on by the page's time, at each one's rate", () => {
+    const normal = animation("running", 1000);
+    const slowed = animation("running", 1000, 0.5);
+    const reversed = animation("running", 1000, -1);
+    const count = freeze({ ms: 100, own: false, all: [normal, slowed, reversed] });
+    expect(count).toBe(3);
+    expect([normal, slowed, reversed].map((a) => a.currentTime)).toEqual([1100, 1050, 900]);
+    expect([normal, slowed, reversed].every((a) => a.playState === "paused")).toBe(true);
+  });
+
+  it("with own clock, puts each at the time from its own start", () => {
+    const early = animation("running", 1000);
+    const late = animation("running", 40, 0.5);
+    freeze({ ms: 100, own: true, all: [early, late] });
+    expect([early.currentTime, late.currentTime]).toEqual([100, 100]);
+  });
+
+  it("leaves a paused or finished animation where the page left it, but counts it", () => {
+    const held = animation("paused", 250);
+    const done = animation("finished", 400);
+    expect(freeze({ ms: 100, own: false, all: [held, done] })).toBe(2);
+    expect([held.currentTime, done.currentTime]).toEqual([250, 400]);
+    expect(freeze({ ms: 100, own: true, all: [held] })).toBe(1);
+    expect(held.currentTime).toBe(250);
+  });
+});
+
+describe("motion:frames' strip layout", () => {
+  it("draws each frame scale times larger in CSS pixels, whatever the density", () => {
+    // Two frames 200×100 and 300×80 device pixels, at density 2, scale 3.
+    const strip = layout(
+      [
+        { w: 200, h: 100 },
+        { w: 300, h: 80 },
+      ],
+      2,
+      3,
+    );
+    expect(strip.widths).toEqual([300, 450]);
+    expect(strip.width).toBe(24 + 300 + 12 + 450 + 12);
+    expect(strip.height).toBe(150 + 80);
+    expect(layout([{ w: 200, h: 100 }], 1, 1)).toEqual({ widths: [200], width: 236, height: 180 });
   });
 });
