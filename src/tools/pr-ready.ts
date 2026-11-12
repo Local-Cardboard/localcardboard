@@ -21,8 +21,8 @@
 // every review thread one started needs a later reply from lcb-claude[bot].
 // #348, a re-check asked for: a PR comment from lcb-claude[bot] that is exactly a
 // reviewer's request (its `request` in reviewers.ts, "@greptileai review"), posted
-// after the last commit (its own date, or a little before GitHub's first check
-// when that date is missing or a clock is ahead), holds the PR until that reviewer has read the last commit. A request made
+// after the last commit (its own date, or two minutes before GitHub's first
+// check on it, whichever is earlier), holds the PR until that reviewer has read the last commit. A request made
 // before the last commit doesn't count; one made between a commit and its push
 // does, so ask after pushing.
 // Recording a review of ours: a ticket PR (any file but Markdown changed) needs

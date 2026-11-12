@@ -81,6 +81,18 @@ describe("pr:ready, a re-check asked for and not yet read", () => {
     expect(code).toBe(1);
   });
 
+  it("still waits when the clock is only seconds ahead of a request made right after the push", async () => {
+    const { code, printed } = await run({
+      ...readEarlier,
+      comments: [greptileSummary(EARLIER), ask("@greptileai review", "2026-11-12T17:14:01Z")],
+      committedAt: new Date("2026-11-12T17:14:05Z"),
+      pushedAt: new Date("2026-11-12T17:14:09Z"),
+    });
+
+    expect(printed).toContain("- Greptile to read 43d59a8");
+    expect(code).toBe(1);
+  });
+
   it("is ready once the reviewer has read the last commit", async () => {
     const { printed } = await run({
       checkRuns: [coderabbit()],

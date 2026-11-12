@@ -5,12 +5,12 @@ import type { Condition } from "../types";
 // ticket's PR"). A request is a PR comment of ours whose whole body is the
 // reviewer's request; only the newest counts, and only once it was posted after the
 // last commit was pushed. GitHub gives no time for the push itself, so the boundary
-// is one that can't be later than it: the commit's own date, made before the push,
-// unless that date is after pushedAt (GitHub's first check, a moment after the
-// push), which shows the committing machine's clock is ahead; then, and when there
-// is no commit date, it is pushedAt less SLACK. A request made between a commit and
-// its push, or in the slack, counts too and holds the PR until the reviewer reads
-// the last commit; ask again then.
+// is the earlier of two times that bracket it: the commit's own date, made before
+// the push but by the committing machine's clock, and pushedAt (GitHub's first
+// check, a moment after the push) less SLACK. A clock ahead is caught by the second
+// and a slow check by the first. A request made between a commit and its push, or
+// in the slack, counts too and holds the PR until the reviewer reads the last
+// commit; ask again then.
 const SLACK = 2 * 60 * 1000;
 
 export function recheckAskedOf(reviewers: Reviewer[]): Condition {
@@ -49,7 +49,12 @@ async function pushBoundary(
   committedAt: Promise<Date | null>,
   pushedAt: Promise<Date | null>,
 ): Promise<Date | null> {
-  const [committed, pushed] = await Promise.all([committedAt, pushedAt]);
-  if (committed && (!pushed || committed <= pushed)) return committed;
-  return pushed ? new Date(pushed.getTime() - SLACK) : null;
+  const times = (await Promise.all([committedAt, pushedAt.then(lessSlack)])).filter(
+    (time) => time !== null,
+  );
+  return times.length === 0 ? null : new Date(Math.min(...times.map((time) => time.getTime())));
+}
+
+function lessSlack(time: Date | null): Date | null {
+  return time && new Date(time.getTime() - SLACK);
 }
