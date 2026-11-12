@@ -80,7 +80,7 @@ Out of credits, or at its hourly limit: ask once more after 30 minutes. If it st
 
 ## Watches and wakes
 
-- A watch starts when a PR opens and ends at its merge. Any wake counts: a comment, the checks, a message from Ronny. On each, run `npm run pr:ready` on every open PR of yours and merge what is ready, except a PR whose re-check you asked for and which no reviewer has started ("A ticket's PR", step 3).
+- A watch starts when a PR opens and ends at its merge. Any wake counts: a comment, the checks, a message from Ronny. On each, run `npm run pr:ready` on every open PR of yours and merge what is ready, except a PR with a re-check you asked for that hasn't finished, from any reviewer ("A ticket's PR", step 3).
 - After a compaction, watch your open PRs again first. A compaction did not end a watch when it was tested (#324, Nov 12, 2026: one `/compact` typed by hand), so this is a cheap safeguard, not a repair: the summary can drop which PRs are watched, and watching again does no harm.
 - While a question is open, unwatch, so the thread returns to Ronny's inbox. On his answer, watch again and check every open PR.
 - "Checks passed" means "look now": if the PR isn't ready, say what is missing.
