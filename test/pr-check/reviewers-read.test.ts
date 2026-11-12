@@ -68,7 +68,7 @@ describe("pr:ready, outside reviewers have read the PR", () => {
       'CodeRabbit to review the PR: its check on 43d59a8 reads skipped, "Review skipped: automatic reviews are disabled"',
     );
     expect(await said([coderabbit("Review in progress", null, "in_progress")])).toContain(
-      'CodeRabbit to review the PR: its check on 43d59a8 reads in_progress, "Review in progress"',
+      "CodeRabbit to review the PR: its review of 43d59a8 is still running",
     );
     expect(await said([])).toContain("CodeRabbit to review the PR: no check from it yet");
   });
@@ -98,6 +98,45 @@ describe("pr:ready, outside reviewers have read the PR", () => {
 
     expect(printed).toBe("#329 at 43d59a8: ready");
     expect(coderabbitReviewer.name).toBe("CodeRabbit");
+  });
+
+  it("waits while a review of the last commit is still running, though an earlier one finished", async () => {
+    const github = standIn({
+      commits: [EARLIER, LAST_COMMIT],
+      checkRunsOn: { [EARLIER]: [coderabbit("Finished")] },
+      checkRuns: [
+        coderabbit("Review in progress", null, "in_progress"),
+        greptileCheck("in_progress", null),
+      ],
+      issueComments: [greptileSummary(EARLIER)],
+    });
+
+    expect((await run(github)).printed).toBe(
+      "#329 at 43d59a8 waits for:\n" +
+        "- Greptile to review the PR: its review of 43d59a8 is still running\n" +
+        "- CodeRabbit to review the PR: its review of 43d59a8 is still running",
+    );
+  });
+
+  it("is met once Greptile's check on the last commit has finished", async () => {
+    const github = standIn({
+      checkRuns: [coderabbit("Finished"), greptileCheck("completed", "success")],
+      issueComments: [greptileSummary(LAST_COMMIT)],
+    });
+
+    expect((await run(github)).printed).toBe("#329 at 43d59a8: ready");
+  });
+
+  it("doesn't count a Greptile review of a commit no longer in the PR", async () => {
+    const github = standIn({
+      checkRuns: [coderabbit("Finished")],
+      issueComments: [greptileSummary(EARLIER)],
+    });
+
+    expect((await run(github)).printed).toBe(
+      "#329 at 43d59a8 waits for:\n" +
+        "- Greptile to review the PR: it last read b53a574, which is no longer in the PR",
+    );
   });
 
   it("has read nothing when no reviewer has", async () => {
@@ -136,5 +175,16 @@ function coderabbit(
     conclusion,
     startedAt: "2026-11-12T17:14:45Z",
     title,
+  };
+}
+
+function greptileCheck(status: string, conclusion: string | null): CheckRun {
+  return {
+    name: "Greptile Review",
+    app: "greptile-apps",
+    status,
+    conclusion,
+    startedAt: "2026-11-12T17:14:26Z",
+    title: "Plus review",
   };
 }

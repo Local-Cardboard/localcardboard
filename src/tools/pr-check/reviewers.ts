@@ -1,3 +1,4 @@
+import { latest } from "./conditions/ci";
 import type { CheckRun, PrReader } from "./types";
 
 // The outside reviewers in use, each with how to tell it has read the PR (spec
@@ -25,13 +26,20 @@ export const greptile: Reviewer = {
   name: "Greptile",
   login: "greptile-apps[bot]",
   async lastRead(pr, github) {
-    const summaries = (await github.issueComments(pr)).filter(
-      (c) => c.author === this.login && c.body.startsWith("<!-- greptile_summary -->"),
-    );
-    const summary = summaries.at(-1);
+    const commits = await github.commits(pr);
+    const running = await stillRunning(commits, github, "Greptile Review", "greptile-apps");
+    if (running) return running;
+    const summary = (await github.issueComments(pr))
+      .filter((c) => c.author === greptile.login && c.body.startsWith("<!-- greptile_summary -->"))
+      .at(-1);
     if (!summary) return { commit: null, why: "no summary comment from it yet" };
     const commit = /Last reviewed commit:.*?\/commit\/([0-9a-f]{40})\b/.exec(summary.body)?.[1];
     if (!commit) return { commit: null, why: "its summary names no reviewed commit" };
+    if (!commits.includes(commit))
+      return {
+        commit: null,
+        why: `it last read ${commit.slice(0, 7)}, which is no longer in the PR`,
+      };
     return { commit };
   },
 };
@@ -46,8 +54,11 @@ export const coderabbit: Reviewer = {
   name: "CodeRabbit",
   login: "coderabbitai[bot]",
   async lastRead(pr, github) {
+    const commits = await github.commits(pr);
+    const running = await stillRunning(commits, github, "CodeRabbit", "coderabbitai");
+    if (running) return running;
     let newest: { commit: string; run: CheckRun } | undefined;
-    for (const commit of (await github.commits(pr)).toReversed()) {
+    for (const commit of commits.toReversed()) {
       const runs = (await github.checkRuns(commit)).filter(
         (run) => run.name === "CodeRabbit" && run.app === "coderabbitai",
       );
@@ -57,13 +68,31 @@ export const coderabbit: Reviewer = {
     }
     if (!newest) return { commit: null, why: "no check from it yet" };
     const { commit, run } = newest;
-    const how = run.status === "completed" ? (run.conclusion ?? "completed") : run.status;
     return {
       commit: null,
-      why: `its check on ${commit.slice(0, 7)} reads ${how}, "${run.title ?? ""}"`,
+      why: `its check on ${commit.slice(0, 7)} reads ${run.conclusion ?? run.status}, "${run.title ?? ""}"`,
     };
   },
 };
+
+/**
+ * A review of the last commit still running: its findings aren't posted yet, so
+ * an earlier review doesn't count until it ends.
+ */
+async function stillRunning(
+  commits: string[],
+  github: PrReader,
+  name: string,
+  app: string,
+): Promise<Read | null> {
+  const last = commits.at(-1);
+  if (!last) return null;
+  const run = latest(
+    (await github.checkRuns(last)).filter((run) => run.name === name && run.app === app),
+  );
+  if (!run || run.status === "completed") return null;
+  return { commit: null, why: `its review of ${last.slice(0, 7)} is still running` };
+}
 
 export const REVIEWERS: Reviewer[] = [greptile, coderabbit];
 
@@ -87,11 +116,4 @@ export async function lastOutsideRead(
 
 function reviewed(run: CheckRun) {
   return run.status === "completed" && run.conclusion === "success" && run.title === "Finished";
-}
-
-function latest(runs: CheckRun[]) {
-  return runs.reduce<CheckRun | undefined>(
-    (last, run) => (!last || (run.startedAt ?? "") > (last.startedAt ?? "") ? run : last),
-    undefined,
-  );
 }
