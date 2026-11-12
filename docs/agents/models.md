@@ -11,7 +11,7 @@ For the session that orchestrates a build. Agreed with Ronny on Nov 12, 2026 (#3
 | Builder | Opus 5.5 on medium; on high for a migration, search grammar, timing or concurrency. Never below medium. | Builds one ticket test-first (`docs/agents/builder-brief.md`). Takes back review fixes too large for the orchestrator. |
 | Tester | Sonnet 5.5 on medium; Opus 5.5 on medium for browser and motion checks | Didn't write the code. Runs the full suite and tries the ticket's own examples for real, and reports what it saw. Never edits code. |
 | Sol (Codex) | `gpt-6.1-sol`, on high at most | Reviews only (`docs/agents/sol-review.md`): the ticket list once per milestone; each ticket before its PR opens; one read-only second opinion when work is stuck. Never builds. |
-| Hydrogen (Antigravity) | `gemini-4-hydrogen`, thinking level high | Reviews only (`docs/agents/hydrogen-review.md`): each code ticket once, beside Sol, before its PR opens. No fix rounds, no last word. No merge waits on it. |
+| Hydrogen (Antigravity) | `gemini-4-hydrogen`, thinking level high | Reviews only (`docs/agents/hydrogen-review.md`): each code ticket once, beside Sol, before its PR opens, from #320 on. No fix rounds, no last word. No merge waits on it. |
 | Antigravity | `gemini-4-argon`, falling back to `gemini-3.8-flash` | A council seat only. No merge waits on it. |
 
 - **Where the roles apply:** building tickets. Design sessions, grillings and doc PRs stay with Fable directly, with an explorer only when needed.

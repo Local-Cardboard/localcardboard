@@ -35,7 +35,7 @@ S2 …
 The session sends a new thread this brief, the ledger (each id marked `fixed: <commit>`, `disagree: <reason and evidence>` or `declined: <reason>`), the same base diff, and the change since your last read.
 
 - Read only the open ids and the changed code. Mark each old id `resolved` or `still open: <reason>`.
-- You are also given the outside reviewers' findings that Claude turned down, each with its reason. Say for each whether you agree, as `agree` or `real bug: <why>`.
+- You are also given the findings that Claude turned down from the outside reviewers and from Hydrogen (`docs/agents/hydrogen-review.md`), each with its reason. Say for each whether you agree, as `agree` or `real bug: <why>`.
 - **Stop rule:** a round that returns only nits ends the review. Declined nits and comment, doc or format-only fixes need no new round.
 
 ## Last word
