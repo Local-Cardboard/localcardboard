@@ -1,0 +1,21 @@
+---
+status: accepted
+date: Nov 12, 2026
+---
+
+# Each model has one job, and our own reviews run on Sol
+
+When tickets are built, Fable orchestrates and writes no ticket code beyond small review fixes; Opus 5.5 builds; a separate tester that didn't write the code runs the suite and tries the ticket's examples for real; Codex's Sol (`gpt-6.1-sol`, on high at most) only reviews: the ticket list once per milestone, each ticket before its PR opens, and one second opinion when work is stuck. Antigravity holds a council seat and nothing else, and a council runs only when Ronny says "council". Sol has the last word on a finding Claude turns down: Claude fixes it or makes it a ticket. The table, the stuck ladder and the council's rules are in `docs/agents/models.md`; what Sol does in a review is in `docs/agents/sol-review.md`.
+
+**Why:**
+
+- Ronny, Nov 12, 2026 (#302, spec #311): Claude was reviewing Claude's code, and on Nov 11 a correct finding was turned down without being checked. He wants a reviewer without Claude's bias to have the last word on a turned-down bug.
+- Cost. He brought a picture of a cost-efficient agent tree and revised it: the most expensive model orchestrates, Opus builds, cheaper models read and test. Sol stays on the $20 Codex plan, so it reviews and never builds, and no Codex credits are bought when it runs out: the review then runs on a fresh Claude thread and the PR says so.
+- A tester that didn't write the code makes "done" mean seen working, not "the builder's tests pass".
+- The roles lived in one memory file, and Codex and Antigravity read no file of ours. In the repo they hold in a session with no memory of Nov 12 (`AGENTS.md` for the reviewers).
+
+**Considered options:**
+
+- Rejected: Claude keeps reviewing its own tickets with a fresh thread. Cheaper in Codex quota, but the same model's blind spots; it stays as the fallback when Sol is at its limit.
+- Rejected: Sol or Antigravity build tickets. The $20 plans don't have the room.
+- Rejected: a council on every ticket PR. Three deep reviews a ticket is what the two fix rounds exist to avoid; Ronny can still say "council" on one.
