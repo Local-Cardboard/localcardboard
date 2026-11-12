@@ -1,4 +1,5 @@
 import { prNumber } from "./report";
+import { inCodeBlock } from "./fences";
 import { REVIEWERS, type Reviewer } from "./reviewers";
 
 // pr:merge's two flags (#320; spec #311, "The check-and-merge script" and "A
@@ -56,14 +57,50 @@ export function mergeArgs(
   return pr === null ? { wrong: null } : { pr, flags };
 }
 
+// The two lines pr:merge writes, as forms with holes: each line is written from
+// its form and recognised by it, so a body line is ours only when the whole of it
+// fits the form. A line that merely starts "Merge anyway:", a quoted one in a code
+// block, or one edited after it was written is someone else's and is left alone.
+type Form = { text: string; fits: RegExp };
+
+function escape(words: string): string {
+  return words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** A form from its text, each {hole} in it standing for what `holes` says may fill it. */
+function form(text: string, holes: Record<string, string>): Form {
+  const pattern = text
+    .split(/(\{\w+\})/)
+    .map((part) => {
+      const hole = /^\{(\w+)\}$/.exec(part)?.[1];
+      return hole ? `(?:${holes[hole]})` : escape(part);
+    })
+    .join("");
+  return { text, fits: new RegExp(`^${pattern}$`) };
+}
+
+function fill({ text }: Form, values: Record<string, string>): string {
+  return text.replace(/\{(\w+)\}/g, (_, hole: string) => values[hole]!);
+}
+
+const NAME = `(?:${REVIEWERS.map((r) => escape(r.name)).join("|")})`;
+const ANYWAY_FORM = form(
+  "Merge anyway: Ronny said in chat to merge this at {commit} without pr:merge's readiness check.",
+  { commit: "[0-9a-f]{7}" },
+);
+const OUT_FORM = form("Reviewer out: {names} couldn't review this PR; it merges {on}.", {
+  names: `${NAME}(?: and ${NAME})*`,
+  on: ".+",
+});
+const FORMS = [ANYWAY_FORM, OUT_FORM];
+
 /**
  * The line the flags add to the PR's body, or null with neither flag. Written
  * before the merge, so it says what was authorised, not that the PR merged. A doc
  * PR needs no review of ours (spec #311, "A doc PR"), so its line names none.
  */
 export function flagLine(flags: MergeFlags, commit: string, docPr: boolean): string | null {
-  if (flags.anyway)
-    return `Merge anyway: Ronny said in chat to merge this at ${commit.slice(0, 7)} without pr:merge's readiness check.`;
+  if (flags.anyway) return fill(ANYWAY_FORM, { commit: commit.slice(0, 7) });
   if (flags.out.length === 0) return null;
   const names = (reviewers: Reviewer[]) => reviewers.map((r) => r.name).join(" and ");
   const left = REVIEWERS.filter((r) => !flags.out.includes(r));
@@ -75,17 +112,21 @@ export function flagLine(flags: MergeFlags, commit: string, docPr: boolean): str
     : left.length === 0
       ? "on our own review alone"
       : `on ${theirs} and our own`;
-  return `Reviewer out: ${names(flags.out)} couldn't review this PR; it merges ${on}.`;
+  return fill(OUT_FORM, { names: names(flags.out), on });
 }
 
-/** What kind of line it is: its words up to the first colon, "Merge anyway:". */
-function kind(line: string): string {
-  return line.slice(0, line.indexOf(":") + 1);
+/** Where in `lines` a line of the same kind as `line` is, outside code blocks, or -1. */
+function indexOfKind(lines: string[], line: string): number {
+  const form = FORMS.find((f) => f.fits.test(line.trim()));
+  if (!form) return -1;
+  const code = inCodeBlock(lines);
+  return lines.findIndex((l, i) => !code[i] && form.fits.test(l.trim()));
 }
 
 /** The body's line of the same kind as `line`, or null when it has none. */
 export function lineOfKind(body: string, line: string): string | null {
-  return body.split("\n").find((l) => l.trim().startsWith(kind(line))) ?? null;
+  const lines = body.split("\n");
+  return lines[indexOfKind(lines, line)] ?? null;
 }
 
 /**
@@ -97,7 +138,7 @@ export function lineOfKind(body: string, line: string): string | null {
 export function withLine(body: string, line: string | null, of: string | null = line): string {
   if (of === null) return body;
   const lines = body.split("\n");
-  const at = lines.findIndex((l) => l.trim().startsWith(kind(of)));
+  const at = indexOfKind(lines, of);
   if (at !== -1) {
     if (line !== null) return lines.map((l, i) => (i === at ? line : l)).join("\n");
     const before = lines.slice(0, at);

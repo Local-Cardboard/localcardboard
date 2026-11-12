@@ -417,6 +417,69 @@ describe("pr:merge flags, the line in the body", () => {
     expect(printed).not.toContain("body");
   });
 
+  it("leaves a line quoted in a code block alone and adds its own below the body", async () => {
+    const quoted = [
+      "The line reads like this:",
+      "```",
+      "Merge anyway: Ronny said in chat to merge this at 2b7e4d1 without pr:merge's readiness check.",
+      "```",
+      "~~~text",
+      GREPTILE_OUT,
+      "~~~",
+    ].join("\n");
+    const { github, merger } = linked({ wording: { ...WORDING, body: quoted } });
+
+    await ranPrMerge(["319", "merge-anyway"], github, merger, { conditions: [waiting] });
+
+    expect(merger.edited).toEqual([{ pr: 319, body: `${quoted}\n\n${ANYWAY}` }]);
+  });
+
+  it("leaves a line of prose that starts with a flag's words alone", async () => {
+    const prose = `${WORDING.body}\n\nReviewer out: options are described below.\n\nMore words.`;
+    const { github, merger } = linked({ ...ticket, wording: { ...WORDING, body: prose } });
+
+    await ranPrMerge(["319", "reviewer-out", "Greptile"], github, merger);
+
+    expect(merger.edited).toEqual([{ pr: 319, body: `${prose}\n\n${GREPTILE_OUT}` }]);
+  });
+
+  it("takes its untouched line out after a refused merge, keeping edits made elsewhere", async () => {
+    const { github, merger } = linked({}, NEWER);
+    const write = merger.editBody;
+    let writes = 0;
+    // Someone edits the heading between pr:merge's write and its put-back.
+    merger.editBody = async (pr, body) =>
+      write(pr, ++writes === 1 ? body.replace("## Summary", "## Summary, edited") : body);
+
+    const { printed } = await ranPrMerge(["319", "merge-anyway"], github, merger, {
+      conditions: [waiting],
+    });
+
+    expect(merger.edited.at(-1)).toEqual({
+      pr: 319,
+      body: WORDING.body.replace("## Summary", "## Summary, edited"),
+    });
+    expect(printed).toContain("pr:merge's line is out of the PR's body again");
+  });
+
+  it("leaves the line alone when someone edited it before the put-back", async () => {
+    const { github, merger } = linked({}, NEWER);
+    const edited = "Merge anyway: Ronny, check this one first.";
+    const write = merger.editBody;
+    // Someone edits pr:merge's line between its write and its put-back.
+    merger.editBody = async (pr, body) => write(pr, body.replace(ANYWAY, edited));
+
+    const { code, printed } = await ranPrMerge(["319", "merge-anyway"], github, merger, {
+      conditions: [waiting],
+    });
+
+    expect(code).toBe(5);
+    expect(merger.edited).toEqual([{ pr: 319, body: `${WORDING.body}\n\n${edited}` }]);
+    expect(printed).toContain(
+      "pr:merge's line isn't in the PR's body as this run wrote it any more, so the body is left as it is.",
+    );
+  });
+
   it("on a doc PR, names the other reviewer's review alone", async () => {
     const { github, merger } = linked({ ...ticket, changedFiles: ["docs/agents/greptile.md"] });
 

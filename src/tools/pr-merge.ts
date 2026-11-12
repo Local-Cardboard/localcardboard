@@ -177,7 +177,8 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
  * #320: after a refused merge on a PR still open, takes the flag's line back out
  * of the body (or puts back the earlier line of its kind it replaced). The body is
  * read again first: untouched since the write, it gets back exactly what it was;
- * edited since, only the line is undone.
+ * edited since, only the line is undone, and a line edited out of pr:merge's form
+ * is no longer its line, so it is left alone.
  */
 async function putBack(
   pr: number,
@@ -188,6 +189,12 @@ async function putBack(
 ): Promise<void> {
   try {
     const now = (await deps.github.wording(pr)).body;
+    if (now !== written && now !== before && lineOfKind(now, line) === null) {
+      deps.print(
+        "pr:merge's line isn't in the PR's body as this run wrote it any more, so the body is left as it is.",
+      );
+      return;
+    }
     const body = now === written ? before : withLine(now, lineOfKind(before, line), line);
     if (body !== now) await deps.merger.editBody(pr, body);
     deps.print(
