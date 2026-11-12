@@ -14,8 +14,8 @@
 // at once and moves each one on by the frame's time: `--at` is ms after the
 // last step, on the page's own clock; only animations running then move on, so
 // a paused one (reduced motion) stays put. With `--own-clock` each is put
-// at that time from its own start instead, which lines up loops that began
-// together. An animation that hasn't started when the steps end isn't there
+// at that time of its own instead (ms from its start, its playback rate not
+// applied), which lines up loops that began at different times. An animation that hasn't started when the steps end isn't there
 // to show: add a `wait:` step to reach it. Timers and script-driven motion
 // keep running while a frame is pictured, so a state change due within a few
 // ms of the steps' end can land in the frame.
@@ -108,7 +108,12 @@ type Clocked = Pick<Animation, "playState" | "currentTime" | "playbackRate" | "p
  * page's clock, `ms` of the page's time (so `ms × playbackRate` of the
  * animation's own, backwards when reversed); with `own`, to `ms` from its own
  * start. A paused one (reduced motion, or one the page holds) stays where the
- * page left it. Runs in the page; returns how many animations there were.
+ * page left it, and so does a scroll-driven one (its time is a percentage).
+ * Returns how many animations there were.
+ *
+ * It runs in the page, sent there as its source text: it may use nothing from
+ * this file, and no named function inside it (tsx wraps those in a helper the
+ * page doesn't have).
  */
 export function freeze({
   ms,
@@ -119,7 +124,10 @@ export function freeze({
   own: boolean;
   all?: Clocked[];
 }) {
-  const running = all.filter((a) => a.playState === "running");
+  const running = all.filter(
+    (a) =>
+      a.playState === "running" && (a.currentTime === null || typeof a.currentTime === "number"),
+  );
   for (const a of running) a.pause();
   for (const a of running)
     a.currentTime = own ? ms : Number(a.currentTime ?? 0) + ms * a.playbackRate;
@@ -189,8 +197,8 @@ async function strip(
 
 /**
  * The strip's size in CSS pixels, from its frames' sizes in device pixels:
- * each frame drawn `scale` times larger, 12px between them, a 12px margin and
- * room for the title and the times.
+ * each frame drawn `scale` times larger, with 12px after each, a 12px margin
+ * and room for the title and the times.
  */
 export function layout(sizes: { w: number; h: number }[], density: number, scale: number) {
   const css = (px: number) => (px / density) * scale;

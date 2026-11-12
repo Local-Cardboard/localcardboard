@@ -91,10 +91,6 @@ export async function launch({
   }
   const fresh = async () => {
     const context = await browser.newContext(contextOptions);
-    // Playwright's own default is no limit: a step whose selector matches
-    // nothing would wait for ever instead of saying so.
-    context.setDefaultTimeout(15_000);
-    context.setDefaultNavigationTimeout(30_000);
     return { context, page: await context.newPage() };
   };
   return { browser, ...(await fresh()), fresh };
@@ -103,6 +99,8 @@ export async function launch({
 /** Opens a page of the dev server, with a clear error when there is none. */
 export async function open(page: Page, path: string) {
   const response = await page.goto(BASE + path).catch((e: Error) => {
+    // A dev server compiling the route for the first time can be slow, not gone.
+    if (e.name === "TimeoutError") throw new Error(`${BASE + path} took over 30 s to load.`);
     throw new Error(`No dev server answers at ${BASE} (${e.message.split("\n")[0]}).`);
   });
   if (!response?.ok()) throw new Error(`${BASE + path} answered ${response?.status()}.`);

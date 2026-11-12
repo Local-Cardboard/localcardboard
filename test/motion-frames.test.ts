@@ -105,6 +105,14 @@ describe("motion:frames' freeze", () => {
     expect(freeze({ ms: 100, own: true, all: [held] })).toBe(1);
     expect(held.currentTime).toBe(250);
   });
+
+  it("leaves a scroll-driven animation alone (its time is a percentage, not ms)", () => {
+    const percent = { value: 40, unit: "percent" } as unknown as CSSNumberish;
+    const scrolled = { ...animation("running", 0), currentTime: percent };
+    expect(freeze({ ms: 100, own: false, all: [scrolled] })).toBe(1);
+    expect(scrolled.currentTime).toBe(percent);
+    expect(scrolled.playState).toBe("running");
+  });
 });
 
 describe("motion:frames' strip layout", () => {
