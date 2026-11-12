@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 import { GithubError, githubReader } from "@/tools/pr-check/github";
 import { githubMerger } from "@/tools/pr-check/merge";
 import type { Condition, PrMerger } from "@/tools/pr-check/types";
-import { LAST_COMMIT, mergerStandIn, PR_340, ranPrMerge, standIn } from "./pr-check/stand-in";
+import {
+  HEAD_BRANCH,
+  LAST_COMMIT,
+  mergerStandIn,
+  PR_340,
+  ranPrMerge,
+  standIn,
+} from "./pr-check/stand-in";
 
 // pr:merge (src/tools/pr-merge.ts) through its run function, with stand-ins for
 // GitHub's reads and for the merge. The closing-words tests are in
@@ -64,7 +71,7 @@ describe("pr:merge", () => {
         reads++;
         return reads === 1
           ? github.pullRequest(pr)
-          : { commit: LAST_COMMIT, state: "merged" as const };
+          : { commit: LAST_COMMIT, state: "merged" as const, branch: HEAD_BRANCH };
       },
     };
     const merger: PrMerger = {
@@ -121,7 +128,7 @@ describe("pr:merge", () => {
         reads++;
         return reads === 1
           ? github.pullRequest(pr)
-          : { commit: LAST_COMMIT, state: "closed" as const };
+          : { commit: LAST_COMMIT, state: "closed" as const, branch: HEAD_BRANCH };
       },
     };
     const merger: PrMerger = {
@@ -234,7 +241,8 @@ describe("pr:merge", () => {
     expect(merger.merged).toEqual([]);
   });
 
-  it("asks gh for a squash that deletes the branch and names the checked commit", async () => {
+  // #321: GitHub deletes the remote branch, pr:merge's tidy the local ones.
+  it("asks gh for a squash that names the checked commit", async () => {
     const calls: string[][] = [];
     const merger = githubMerger((args) => {
       calls.push(args);
@@ -245,7 +253,7 @@ describe("pr:merge", () => {
 
     expect(calls).toEqual([
       [
-        ...["pr", "merge", "319", "--squash", "--delete-branch"],
+        ...["pr", "merge", "319", "--squash"],
         ...["--match-head-commit", LAST_COMMIT, "--subject", "Title (#319)", "--body", "a\nb"],
       ],
     ]);

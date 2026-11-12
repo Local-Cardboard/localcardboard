@@ -34,9 +34,10 @@ export type PrState = "open" | "closed" | "merged";
 export type PrReader = {
   /**
    * The PR's last commit, the one everything is checked against, and whether it
-   * is open; null when there is no PR with that number.
+   * is open; null when there is no PR with that number. #321: and its head branch,
+   * by name, for the tidy after a merge.
    */
-  pullRequest(pr: number): Promise<{ commit: string; state: PrState } | null>;
+  pullRequest(pr: number): Promise<{ commit: string; state: PrState; branch: string } | null>;
   /** The check runs on that commit. */
   checkRuns(commit: string): Promise<CheckRun[]>;
   /** When that commit reached GitHub, or null when GitHub hasn't said. */
@@ -96,8 +97,8 @@ export type PrWording = {
  */
 export type PrMerger = {
   /**
-   * A squash of the PR that deletes its branch, refused by GitHub unless `commit`
-   * is still the PR's last commit.
+   * A squash of the PR, refused by GitHub unless `commit` is still the PR's last
+   * commit. GitHub deletes the branch on its side (#321).
    */
   merge(pr: number, squash: { commit: string; subject: string; body: string }): Promise<void>;
   /** #320: replaces the PR's body, for the line a flag adds before the merge. */

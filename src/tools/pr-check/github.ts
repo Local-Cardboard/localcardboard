@@ -58,13 +58,15 @@ export function githubReader(run: Gh = gh): PrReader {
     async pullRequest(pr) {
       let found;
       try {
-        found = get<{ head: { sha: string }; state: string; merged: boolean }>(`pulls/${pr}`);
+        found = get<{ head: { sha: string; ref: string }; state: string; merged: boolean }>(
+          `pulls/${pr}`,
+        );
       } catch (error) {
         if (error instanceof GithubError && error.notFound) return null;
         throw error;
       }
       const state = found.merged ? "merged" : found.state === "open" ? "open" : "closed";
-      return { commit: found.head.sha, state };
+      return { commit: found.head.sha, state, branch: found.head.ref };
     },
     async checkRuns(commit) {
       const { check_runs } = get<{ check_runs: GhCheckRun[] }>(

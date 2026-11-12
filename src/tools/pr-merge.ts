@@ -5,12 +5,13 @@
 //
 // The check is pr:ready's, against the PR's last commit (its usage comment, in
 // src/tools/pr-ready.ts, lists what a PR waits for). A ready PR is squashed onto
-// main and its branch deleted, naming the commit that was checked, so a push in
-// between fails the merge. The squash message is written here: the PR's title and
-// number as subject; as body, the branch's own commit subjects (a merge of main,
-// two parents under git's own "Merge …" subject, left out), then a blank line and
-// each Co-Authored-By line from any of its commits, once. Closing words are
-// checked once more on the subject and body about to land.
+// main, naming the commit that was checked, so a push in between fails the merge;
+// GitHub deletes its branch there (the repo's "delete branch on merge" setting).
+// The squash message is written here: the PR's title and number as subject; as
+// body, the branch's own commit subjects (a merge of main, two parents under git's
+// own "Merge …" subject, left out), then a blank line and each Co-Authored-By line
+// from any of its commits, once. Closing words are checked once more on the
+// subject and body about to land.
 //
 // Two flags (#320; spec #311, "A reviewer that can't review"), written as plain
 // words: npm takes a dashed one as its own option and the script never sees it, so
@@ -36,6 +37,19 @@
 //     readiness condition and writes "Merge anyway: Ronny said in chat to merge
 //     this at 43d59a8 without pr:merge's readiness check." Not with reviewer-out.
 //
+// After the merge (#321) it tidies this clone: the worktree that has the PR's head
+// branch checked out is removed, found by branch wherever its folder is (a
+// builder's under ~/.t3/worktrees/, a session's under .claude/worktrees/), then
+// the head branch and T3 Code's t3/<branch> beside it are deleted. The main
+// checkout is kept without a line. Kept, with a line saying so: the worktree
+// pr:merge runs from, a worktree with another worktree's folder inside it (say
+// under its git-ignored .claude/worktrees/), a worktree with uncommitted changes
+// (untracked files count) or whose branch has commits the merged PR doesn't, each
+// with its branch, and a branch with commits the merged PR doesn't have. Nothing
+// is tidied when the merge failed, and a tidy that fails doesn't change the exit
+// code: it prints what it couldn't do, keeping a branch whose worktree couldn't be
+// checked or removed.
+//
 // Exit codes, each with plain lines:
 //   0  merged: "Merged #329 at 43d59a8: <title>", the one line for chat
 //   1  not ready, so not merged (what it waits for follows)
@@ -57,6 +71,7 @@ import { isDocPr } from "./pr-check/doc-pr"; // #320
 import { flagLine, lineOfKind, mergeArgs, npmTook, withLine } from "./pr-check/merge-flags"; // #320
 import { verdictReport } from "./pr-check/report";
 import { closingWaits, squashMessage } from "./pr-check/squash";
+import { firstLine, localGit, tidy, type LocalGit } from "./pr-check/tidy"; // #321
 import type { Condition, PrMerger, PrReader } from "./pr-check/types";
 
 const USAGE = "Usage: npm run pr:merge <PR number> [reviewer-out <reviewer>]... | [merge-anyway]";
@@ -66,6 +81,8 @@ export type PrMergeDeps = {
   github: PrReader;
   /** The calls that change anything: the merge, and the line a flag adds to the body. */
   merger: PrMerger;
+  /** #321: the git calls of the tidy after a merge. */
+  git: LocalGit;
   now: Date;
   print: (line: string) => void;
   conditions?: Condition[];
@@ -86,6 +103,7 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
   // named reviewers' conditions.
   const conditions = flags.anyway ? [] : (deps.conditions ?? conditionsWithout(flags.out));
   let commit: string;
+  let branch: string;
   let wording;
   let line: string | null = null;
   let before = "";
@@ -98,6 +116,7 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
       return report.code;
     }
     commit = verdict.commit;
+    branch = verdict.branch;
     const docPr = flags.out.length > 0 && isDocPr(await deps.github.changedFiles(pr));
     line = flagLine(flags, commit, docPr);
     // The squash message is checked as it will land, whatever conditions ran, and
@@ -135,8 +154,8 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
     await deps.merger.merge(pr, { commit, ...squashMessage(pr, wording) });
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
-    // gh can fail after GitHub merged, tidying the local branch, say, so the PR
-    // is read again before anything is said about it.
+    // gh can fail after GitHub merged, on a dropped connection, say, so the PR is
+    // read again before anything is said about it.
     const at = `#${pr} at ${commit.slice(0, 7)}`;
     let after;
     try {
@@ -154,6 +173,7 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
     if (after?.state === "merged" && after.commit === commit) {
       deps.print(merged);
       deps.print(`(gh said afterwards: ${error.message})`);
+      tidyAfter(branch, commit, deps);
       return 0;
     }
     if (after?.state === "open") {
@@ -170,7 +190,17 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
     return 3;
   }
   deps.print(merged);
+  tidyAfter(branch, commit, deps);
   return 0;
+}
+
+/** #321: the tidy after a merge, its lines printed under the one for chat. */
+function tidyAfter(branch: string, commit: string, deps: PrMergeDeps): void {
+  try {
+    for (const line of tidy(branch, commit, deps.git)) deps.print(line);
+  } catch (error) {
+    deps.print(`Couldn't tidy this clone: ${firstLine(error)}`);
+  }
 }
 
 /**
@@ -215,6 +245,7 @@ if (process.argv[1]?.endsWith("pr-merge.ts")) {
   process.exitCode = await runPrMerge(process.argv.slice(2), {
     github: githubReader(),
     merger: githubMerger(),
+    git: localGit(),
     now: new Date(),
     print: (line) => console.log(line),
     npmTook: npmTook(process.env),
