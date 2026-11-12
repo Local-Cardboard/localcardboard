@@ -21,6 +21,7 @@
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -136,7 +137,26 @@ const MESSAGE = new Set(["-t", "--subject", "-b", "--body", "-F", "--body-file"]
 const VALUED = new Set(["--match-head-commit", "-A", "--author-email", "-R", "--repo"]);
 
 export const PLAIN =
-  'run the merge as a plain command of its own, `gh pr merge <n> --squash [--subject "…"] [--body "…" | --body-file <file>] …`, optionally after `cd <dir> &&`: no $variables, backticks, heredocs, subshells, if/while, bash -c or --auto, one merge per call.';
+  'run the merge as a plain command of its own, `gh pr merge <n> --squash [--subject "…"] [--body "…" | --body-file <file>] …`, optionally after `cd <dir> &&`: no $variables, backticks, heredocs, subshells, pipes, &, if/while, bash -c or --auto, one merge per call.';
+
+/**
+ * Where a simple command's words ask gh for a merge: `pr` after a `gh`, then
+ * `merge` with only repo flags between them (gh pr -R o/r merge), whatever
+ * their quoting. Null when they don't.
+ */
+function mergeAt(c) {
+  for (let i = c.indexOf("gh") + 1; i > 0 && i < c.length; i++) {
+    if (c[i] !== "pr") continue;
+    let j = i + 1;
+    while (c[j] === "-R" || c[j] === "--repo" || c[j]?.startsWith("--repo="))
+      j += c[j].includes("=") ? 1 : 2;
+    if (c[j] === "merge") return { pr: i, merge: j };
+  }
+  return null;
+}
+
+/** A path with a leading ~ as the shell expands it. */
+const home = (p) => p.replace(/^~(?=\/|$)/, homedir());
 
 /**
  * The `gh pr merge` in a command: the PR it names ("" for the branch's own),
@@ -149,16 +169,11 @@ export function mergesIn(
   { cwd = process.cwd(), read = (p) => readFileSync(p, "utf8") } = {},
 ) {
   const words = shellWords(command);
-  // Quoting doesn't matter here: gh "pr" 'merge' is still a merge.
-  const asks = words.some((w, i) => !w.op && w.text === "pr" && words[i + 1]?.text === "merge");
   // A merge handed to another command as text: bash -c 'gh pr merge 7'.
   const nested =
     words.some((w) => w.quoted && /\bgh\b[\s\S]*\bpr\s+merge\b/.test(w.text)) &&
     words.some((w) => !w.quoted && RUNNERS.test(w.text));
   if (nested) return { merges: [], problem: "It runs its merge through another command." };
-  if (!asks) return { merges: [], problem: null };
-  if (!plainShell(command))
-    return { merges: [], problem: "It has a shell form the hook can't follow." };
   // The command's simple commands, each with the operator before it and its
   // leading VAR=value assignments. A line break after && or | continues it.
   const commands = [{ op: null, env: [], words: [] }];
@@ -166,17 +181,22 @@ export function mergesIn(
     const last = commands.at(-1);
     if (w.op && w.text === "\n" && words[i - 1]?.op) continue;
     if (w.op) commands.push({ op: w.text, env: [], words: [] });
-    else if (!last.words.length && !w.quoted && /^\w+=/.test(w.text)) last.env.push(w.text);
+    else if (!last.words.length && /^\w+=/.test(w.text)) last.env.push(w.text);
     else last.words.push(w.text);
   }
   const simple = commands.filter((x) => x.env.length || x.words.length);
+  const m = simple.findIndex((x) => mergeAt(x.words));
+  if (m < 0) return { merges: [], problem: null };
+  if (!plainShell(command))
+    return { merges: [], problem: "It has a shell form the hook can't follow." };
   // A keyword only where a command starts: --body done is a message.
   if (simple.some((x) => !x.env.length && KEYWORDS.test(x.words[0])))
     return { merges: [], problem: "It has a shell form the hook can't follow." };
-  const mergeAt = (c) => c.findIndex((w, i) => w === "pr" && c[i + 1] === "merge");
-  const m = simple.findIndex((x) => mergeAt(x.words) >= 0);
-  if (simple.some((x, k) => k !== m && mergeAt(x.words) >= 0))
+  if (simple.some((x, k) => k !== m && mergeAt(x.words)))
     return { merges: [], problem: "It has more than one merge." };
+  // A pipe or & runs the commands beside the merge, at the same time.
+  if (words.some((w) => w.op && (w.text === "|" || w.text === "&")))
+    return { merges: [], problem: "It runs another command alongside its merge (| or &)." };
   let dir = cwd;
   for (const [k, { env, words: c }] of simple.slice(0, m).entries()) {
     // gh's repo or host set apart from the merge itself: `export GH_REPO=…`.
@@ -185,51 +205,49 @@ export function mergesIn(
     // Only `cd <dir> &&` before it, so the folder read is the one it runs in.
     if (env.length || c[0] !== "cd" || c.length !== 2 || simple[k + 1].op !== "&&")
       return { merges: [], problem: "Something other than `cd <dir> &&` comes before its merge." };
-    dir = resolve(dir, c[1]);
+    dir = resolve(dir, home(c[1]));
   }
-  const merges = [];
-  for (const { env, words: c } of [simple[m]]) {
-    const at = mergeAt(c);
-    if (c[0] !== "gh") return { merges: [], problem: "Its merge doesn't start the command." };
-    if (env.some((e) => e.startsWith("GH_HOST=")))
-      return { merges: [], problem: "It sets GH_HOST." };
-    let repo = env.find((e) => e.startsWith("GH_REPO="))?.slice(8) ?? "";
-    for (let j = 1; j < at; j++)
-      if (c[j] === "-R" || c[j] === "--repo") repo = c[++j] ?? "";
-      else if (c[j].startsWith("--repo=")) repo = c[j].slice(7);
-      else return { merges: [], problem: `It has ${c[j]} before pr merge.` };
-    const merge = { pr: "", repo, subject: null, body: null, squash: false, cwd: dir };
-    for (let j = at + 2; j < c.length; j++) {
-      // --flag=value, or a short flag with its value attached (-b"text", -Ffile).
-      const word = c[j];
-      const short = /^-[btFRA]./.test(word);
-      const eq = short ? 2 : word.startsWith("--") ? word.indexOf("=") : -1;
-      const flag = eq < 0 ? word : word.slice(0, eq);
-      const attached = short ? word.slice(word[2] === "=" ? 3 : 2) : word.slice(eq + 1);
-      const value = () => (eq < 0 ? (c[++j] ?? "") : attached);
-      if (flag === "-s" || flag === "--squash") merge.squash = true;
-      if (flag === "--auto")
-        return { merges: [], problem: "It merges later (--auto), after the check has run." };
-      if (MESSAGE.has(flag)) {
-        const v = value();
-        if (flag === "-t" || flag === "--subject") merge.subject = v;
-        else if (flag === "-b" || flag === "--body") merge.body = v;
-        else if (v === "-") return { merges: [], problem: "Its body comes on stdin." };
-        else {
-          try {
-            merge.body = read(resolve(dir, v));
-          } catch {
-            return { merges: [], problem: `Its body file ${v} can't be read.` };
-          }
+  const { env, words: c } = simple[m];
+  const at = /** @type {{ pr: number, merge: number }} */ (mergeAt(c));
+  if (c[0] !== "gh") return { merges: [], problem: "Its merge doesn't start the command." };
+  if (env.some((e) => e.startsWith("GH_HOST="))) return { merges: [], problem: "It sets GH_HOST." };
+  let repo = env.find((e) => e.startsWith("GH_REPO="))?.slice(8) ?? "";
+  // Repo flags may come before pr or between pr and merge: gh pr -R o/r merge.
+  for (let j = 1; j < at.merge; j++)
+    if (j === at.pr) continue;
+    else if (c[j] === "-R" || c[j] === "--repo") repo = c[++j] ?? "";
+    else if (c[j].startsWith("--repo=")) repo = c[j].slice(7);
+    else return { merges: [], problem: `It has ${c[j]} before pr merge.` };
+  const merge = { pr: "", repo, subject: null, body: null, squash: false, cwd: dir };
+  for (let j = at.merge + 1; j < c.length; j++) {
+    // --flag=value, or a short flag with its value attached (-b"text", -Ffile).
+    const word = c[j];
+    const short = /^-[btFRA]./.test(word);
+    const eq = short ? 2 : word.startsWith("--") ? word.indexOf("=") : -1;
+    const flag = eq < 0 ? word : word.slice(0, eq);
+    const attached = short ? word.slice(word[2] === "=" ? 3 : 2) : word.slice(eq + 1);
+    const value = () => (eq < 0 ? (c[++j] ?? "") : attached);
+    if (flag === "-s" || flag === "--squash") merge.squash = true;
+    if (flag === "--auto")
+      return { merges: [], problem: "It merges later (--auto), after the check has run." };
+    if (MESSAGE.has(flag)) {
+      const v = value();
+      if (flag === "-t" || flag === "--subject") merge.subject = v;
+      else if (flag === "-b" || flag === "--body") merge.body = v;
+      else if (v === "-") return { merges: [], problem: "Its body comes on stdin." };
+      else {
+        try {
+          merge.body = read(resolve(dir, home(v)));
+        } catch {
+          return { merges: [], problem: `Its body file ${v} can't be read.` };
         }
-      } else if (VALUED.has(flag)) {
-        const v = value();
-        if (flag === "-R" || flag === "--repo") merge.repo = v;
-      } else if (!flag.startsWith("-") && !merge.pr) merge.pr = flag;
-    }
-    merges.push(merge);
+      }
+    } else if (VALUED.has(flag)) {
+      const v = value();
+      if (flag === "-R" || flag === "--repo") merge.repo = v;
+    } else if (!flag.startsWith("-") && !merge.pr) merge.pr = flag;
   }
-  return { merges, problem: null };
+  return { merges: [merge], problem: null };
 }
 
 /**

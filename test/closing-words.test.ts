@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
 import { describe, expect, it } from "vitest";
 import {
   mergesIn,
@@ -87,6 +88,10 @@ describe("reading a merge out of a command", () => {
       "It does not close #9",
     );
     expect(mergesIn("cd w &&\n  gh pr merge 7", { cwd: "/x" }).merges[0]?.cwd).toBe("/x/w");
+    expect(mergesIn("cd ~/w && gh pr merge 7").merges[0]?.cwd).toBe(`${homedir()}/w`);
+    // Repo flags between pr and merge, and a quoted GH_REPO, still name the repo.
+    expect(mergesIn("gh pr -R o/r merge 7").merges[0]?.repo).toBe("o/r");
+    expect(mergesIn('GH_REPO="o/r" gh pr merge 7').merges[0]?.repo).toBe("o/r");
     expect(mergesIn('gh pr merge -b"Fixes the (thing)."').merges[0]?.body).toBe(
       "Fixes the (thing).",
     );
@@ -113,6 +118,9 @@ describe("reading a merge out of a command", () => {
       "cd ../other | gh pr merge 7 --squash",
       "cd ../other; gh pr merge 7 --squash",
       "git fetch && gh pr merge 7 --squash",
+      "gh pr merge 7 --squash | cat",
+      'gh pr merge 7 --squash & gh pr edit 7 --body "It does not close #9"',
+      "timeout 60 gh pr merge 7 --squash",
     ])
       expect(
         mergesIn(command, {
@@ -129,6 +137,7 @@ describe("reading a merge out of a command", () => {
       problem: null,
     });
     expect(mergesIn("gh pr view 7 $(echo x)")).toEqual({ merges: [], problem: null });
+    expect(mergesIn("echo pr merge")).toEqual({ merges: [], problem: null });
     expect(plainShell("gh pr merge 7 --body 'a $b (c)'")).toBe(true);
     expect(plainShell('gh pr merge 7 --body "a $b"')).toBe(false);
   });
