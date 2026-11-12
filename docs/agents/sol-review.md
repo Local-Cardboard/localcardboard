@@ -26,6 +26,7 @@ S2 …
 
 - Severities are defined in `AGENTS.md`, "Code Review Rules".
 - One line a finding, findings only. Say plainly when a pass finds nothing.
+- This form replaces both skills' own output forms: no Standards and Spec headings and no summary line. Keep the two axes apart by saying which pass each finding came from when it isn't plain.
 - Ids are stable: S1 stays S1 in every later round.
 - APPROVE means no blocker and no should is open.
 
