@@ -61,6 +61,8 @@ describe("motion:copy's command line", () => {
     expect(parseCopy(["/p", "--engine=firefox"])).toContain("--engine=firefox");
     expect(parseCopy(["/p", "--detail=full"])).toContain("--detail=full");
     expect(parseCopy(["/p", "--trim=200"])).toContain("--trim");
+    expect(parseCopy(["/p", "--trim=900-200"])).toContain("--trim");
+    expect(parseCopy(["/p", "--density=4"])).toContain("--density=4");
     expect(parseCopy(["/p", "--at=soon"])).toContain("--at=soon");
     expect(parseCopy(["/p", "--reduced-motion=yes"])).toContain("--reduced-motion=yes");
     expect(parseCopy(["/p", "tap:input"])).toContain("Not a step");

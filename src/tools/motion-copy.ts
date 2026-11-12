@@ -25,7 +25,7 @@
 //                       a page-load take)
 //   --reduced-motion    the page sees prefers-reduced-motion: reduce
 //   --engine=chromium|webkit   WebKit is Playwright's Linux build (CLAUDE.local.md)
-//   --density=1         a plain screen; the default is 2, a Retina screen like Ronny's Mac
+//   --density=1|2|3     device pixels per CSS pixel (2, a Retina screen like Ronny's Mac)
 //
 // It uses the dev server on 127.0.0.1:3000 (start one first; MOTION_CHECK_URL points
 // elsewhere), launched as motion:frames is (src/tools/browser.ts). It has no
@@ -54,7 +54,7 @@ export type CopyOptions = {
 };
 
 const USAGE =
-  "Usage: npm run motion:copy -- <path> [click:|hover:|type:|press:|wait:<value> ...] [--detail=] [--filter=involved|active|all] [--trim=in-out] [--at=ms] [--settle=ms] [--reduced-motion] [--engine=chromium|webkit] [--density=1|2]";
+  "Usage: npm run motion:copy -- <path> [click:|hover:|type:|press:|wait:<value> ...] [--detail=brief|moderate|detailed|granular] [--filter=involved|active|all] [--trim=in-out] [--at=ms] [--settle=ms] [--reduced-motion] [--engine=chromium|webkit] [--density=1|2|3]";
 
 /** The options a command line asks for, or a message saying what's wrong with it. */
 export function parseCopy(argv: string[]): CopyOptions | string {
@@ -82,10 +82,12 @@ export function parseCopy(argv: string[]): CopyOptions | string {
       continue;
     }
     const [, name, value = ""] = option;
-    const trim = /^(\d+)-(\d+)$/.exec(value);
-    if (name === "trim" && !trim) return "--trim takes two times in ms, such as --trim=200-900.";
-    if (name === "trim" && trim) o.trim = { in: Number(trim[1]), out: Number(trim[2]) };
-    else if (name === "at" && ms.test(value)) o.at = Number(value);
+    if (name === "trim") {
+      const [, from, to] = /^(\d+)-(\d+)$/.exec(value) ?? [];
+      if (!from || Number(from) >= Number(to))
+        return "--trim takes two times in ms, the first earlier, such as --trim=200-900.";
+      o.trim = { in: Number(from), out: Number(to) };
+    } else if (name === "at" && ms.test(value)) o.at = Number(value);
     else if (name === "settle" && ms.test(value)) o.settle = Number(value);
     else if (name === "filter" && AMBIENT_FILTERS.includes(value as AmbientFilter))
       o.filter = value as AmbientFilter;
@@ -93,7 +95,7 @@ export function parseCopy(argv: string[]): CopyOptions | string {
       o.detail = value as DetailLevel;
     else if (name === "engine" && (value === "chromium" || value === "webkit")) o.engine = value;
     else if (name === "reduced-motion" && arg === "--reduced-motion") o.reducedMotion = true;
-    else if (name === "density" && (value === "1" || value === "2")) o.density = Number(value);
+    else if (name === "density" && ["1", "2", "3"].includes(value)) o.density = Number(value);
     else return `Not an option, or not a value it takes: ${arg}`;
   }
   return o;
@@ -105,12 +107,15 @@ async function main() {
     console.error(`${o}\n${USAGE}`);
     process.exit(2);
   }
-  const { browser, page } = await launch({
-    engine: o.engine,
-    density: o.density,
-    reducedMotion: o.reducedMotion,
-  });
+  let browser: Awaited<ReturnType<typeof launch>>["browser"] | undefined;
   try {
+    const launched = await launch({
+      engine: o.engine,
+      density: o.density,
+      reducedMotion: o.reducedMotion,
+    });
+    browser = launched.browser;
+    const page = launched.page;
     await open(page, o.path);
     const mi = motionInspector(page);
     await mi.ready().catch(() => {
@@ -137,7 +142,7 @@ async function main() {
     console.error((e as Error).message);
     process.exitCode = 1;
   } finally {
-    await browser.close();
+    await browser?.close();
   }
 }
 
