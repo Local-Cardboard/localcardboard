@@ -92,7 +92,7 @@
   }
 }
 
-/* The count: a small solid green dot with a dark number. */
+/* The count: a small solid green dot with a light number. */
 .badge {
   position: absolute;
   top: -2px;

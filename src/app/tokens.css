@@ -29,7 +29,7 @@
   --color-primary: var(--color-green); /* the one bold fill on a screen */
   --color-primary-pressed: var(--color-green-700);
   /* Text and icons on a primary fill. Cream is 4.21:1 there, under 4.5:1, so
-     this is the near-white step of the same warm hue. */
+     this is Amber 50, the near-white of Amber's ramp, close to Cream's hue. */
   --color-on-primary: var(--color-amber-50);
   /* The green of a small mark (a caret, a count): Green itself, not a lighter
      step (Ronny, Nov 11). 3.43:1 on a surface, enough for a mark, not text. */

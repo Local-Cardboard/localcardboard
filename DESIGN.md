@@ -28,7 +28,7 @@ Find a card: search page → results → card view → shop page, all the way th
 
 The look itself is open and is built up one component at a time. These rules stand meanwhile:
 
-- **Colour** is in from Nov 9, 2026, and the palette is the five colours Ronny finalised with his designer on Nov 11 (§ Systems, Color), starting with the search bar. A component takes colour as it is designed. Every colour is a palette variable, never a new hex, inside the contrast limits listed there. Before Nov 9 the look was grayscale.
+- **Colour** is in from Nov 9, 2026, starting with the search bar. The palette is the five colours Ronny finalised with his designer on Nov 11 (§ Systems, Color). A component takes colour as it is designed. Every colour is a palette variable, never a new hex, inside the contrast limits listed there. Before Nov 9 the look was grayscale.
 - **Dark only** at launch.
 - **Sev's logo is never textured:** it stays as Sev made it.
 - **Wording** is plain, short and friendly. On screen it's always "shop", never "store" or "LGS", and data never gets exclamation marks. Card words players use (NM, foil) need no explanation. The full voice comes from the "Voice and wording" ticket.
@@ -166,15 +166,15 @@ The palette was replaced on Nov 11, 2026: five colours Ronny finalised with his 
 
 | Colour | Hex | OKLCH | In the ramps |
 | --- | --- | --- | --- |
-| Cream | `#FFE7C5` | `oklch(0.939 0.052 76.557)` | no ramp |
-| Green | `#007F51` | `oklch(0.526 0.12 159.401)` | Green 600 |
+| Cream | `#FFE7C5` | `oklch(0.9389 0.0516 76.557)` | no ramp |
+| Green | `#007F51` | `oklch(0.526 0.1201 159.401)` | Green 600 |
 | Amber | `#FBB040` | `oklch(0.81 0.15 72.989)` | Amber 200 |
 | Blue | `#08486E` | `oklch(0.385 0.087 242.271)` | Blue 800 |
 | Brown | `#542403` | `oklch(0.323 0.083 49.42)` | no ramp |
 
 The designer gave the colours no names; these are ours, and Ronny said to go with them (Nov 11).
 
-- **Ramps:** Green, Amber and Blue, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). The palette's colour is a step of its own ramp, unchanged. Darker steps keep its share of the most chroma sRGB allows; lighter steps fade its chroma towards white, so a light green reads quiet, not mint or neon.
+- **Ramps:** Green, Amber and Blue, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between), except the step that is the palette's colour itself: it stays unchanged, at its own lightness (Green 600 is 0.526, Amber 200 is 0.81, Blue 800 is 0.385). Darker steps keep its share of the most chroma sRGB allows; lighter steps fade its chroma towards white, so a light green reads quiet, not mint or neon.
 - **Neutral:** the grays, with a whisper of Brown's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 49.42)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
 - **No ramp for Cream or Brown:** Cream is already near white, and Brown brightened turns orange, which Amber already is.
 - **Dark on dark:** Blue (1.98:1) and Brown (1.49:1) barely stand off the ground, so they work only as a fill carrying cream text, never as text, an icon or an edge on their own. Green itself is 3.81:1 on the ground and 3.43:1 on a surface: enough for a fill or a small mark (the caret, the filter count), never for text. A lighter green for the marks was tried and turned down (Ronny, Nov 11).
@@ -194,16 +194,16 @@ The designer gave the colours no names; these are ours, and Ronny said to go wit
 | `text-muted` | Neutral 300 | placeholders, labels, resting icons | 8.50:1, 7.64:1, 6.13:1; not on a primary fill (2.23:1) |
 | `primary` | Green | the one bold fill on a screen | |
 | `primary-pressed` | Green 700 | a pressed primary fill | |
-| `on-primary` | Amber 50 | text on a primary fill (Cream is 4.21:1 there, so a near-white of the same warm hue) | 4.63:1 (6.61:1 pressed) |
-| `primary-bright` | Green | the green of a small mark: a caret, a count; never text | 3.81:1 on the page, 3.43:1 on a surface; not on a raised surface (2.75:1) |
+| `on-primary` | Amber 50 | text on a primary fill (Cream is 4.21:1 there, so the near-white of Amber's ramp, close to Cream's hue) | 4.63:1 (6.61:1 pressed) |
+| `primary-bright` | Green | the green of a small mark: a caret, a count; never text | 3.81:1 on the page, 3.43:1 on a surface; not on a raised surface (2.75:1), except the filter count over its pressed button, where the dot reads by its number |
 | `on-primary-bright` | Amber 50 | a number on a green dot | 4.63:1 |
 | `focus` | Neutral 300 | the outline of what has focus | 8.50:1 on the page, 7.64:1 on a surface, 6.13:1 raised |
-| `accent` | Amber | a highlight: the found card | 10.44:1 on the page, 7.52:1 raised |
+| `accent` | Amber | a highlight: the found card | 10.44:1 on the page, 9.38:1 on a surface, 7.52:1 raised |
 | `on-accent` | Blue | text on an Amber fill, the designer's pairing | 5.26:1 |
 | `accent-blue` | Blue | Blue as a small fill | |
-| `on-accent-blue` | Cream | text on a Blue fill | 8.09:1 |
+| `on-accent-blue` | Cream | text on a Blue fill | 8.10:1 |
 | `accent-brown` | Brown | Brown as a small fill | |
-| `on-accent-brown` | Cream | text on a Brown fill | 10.74:1 |
+| `on-accent-brown` | Cream | text on a Brown fill | 10.75:1 |
 | `shadow` | Neutral 1000, see-through | under a raised surface | |
 
 A component lists which role each of its parts uses at the top of its stylesheet (`src/components/search-bar/search-bar.module.css`), and `/preview` shows the same list with swatches.
