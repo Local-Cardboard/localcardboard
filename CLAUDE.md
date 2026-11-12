@@ -21,7 +21,7 @@ Before design or data-model work, read the ADRs your task cites (decision 49 is 
 
 Settings come from environment variables; `.env.example` lists them.
 
-Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI runs on ready (non-draft) PRs and pushes to `main`; push work in progress without a PR, or as a draft, so it costs no CI minutes.
+Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI runs on every push to a PR and to `main`, on Blacksmith's runners (decision 21); push work in progress without a PR so it costs no CI minutes.
 
 ## Workflow
 
@@ -34,7 +34,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 - `/implement`: every round of changes, Ronny's follow-ups included, ends with `/mattpocock-skills:code-review` from the last reviewed commit; name that commit in the round's report.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
 - If a change touches more than one container (web, database, imports), say so up front.
-- Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month.
+- Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month. The budget now is Blacksmith's 3,000 free minutes a month on the 2-CPU runner (decision 21).
 - When a milestone, PR or issue's work is done, remind Ronny to type `/mattpocock-skills:ask-matt`. Only remind him.
 
 ## Hard rules
@@ -60,7 +60,7 @@ Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI 
 
 ### Issue tracker
 
-Issues live in GitHub Issues on `healingpro/localcardboard`, via the `gh` wrapper. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues on `Local-Cardboard/localcardboard`, via the `gh` wrapper. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
