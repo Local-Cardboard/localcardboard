@@ -91,7 +91,9 @@ describe("reading a merge out of a command", () => {
     expect(mergesIn("cd ~/w && gh pr merge 7").merges[0]?.cwd).toBe(`${homedir()}/w`);
     // Repo flags between pr and merge, and a quoted GH_REPO, still name the repo.
     expect(mergesIn("gh pr -R o/r merge 7").merges[0]?.repo).toBe("o/r");
-    expect(mergesIn('GH_REPO="o/r" gh pr merge 7').merges[0]?.repo).toBe("o/r");
+    expect(mergesIn("gh pr -Ro/r merge 7").merges[0]?.repo).toBe("o/r");
+    expect(mergesIn("GH_REPO=o/r ~/.local/bin/gh pr merge 7").merges[0]?.repo).toBe("o/r");
+    expect(mergesIn('cd "~/w" && gh pr merge 7', { cwd: "/x" }).merges[0]?.cwd).toBe("/x/~/w");
     expect(mergesIn('gh pr merge -b"Fixes the (thing)."').merges[0]?.body).toBe(
       "Fixes the (thing).",
     );
@@ -120,7 +122,10 @@ describe("reading a merge out of a command", () => {
       "git fetch && gh pr merge 7 --squash",
       "gh pr merge 7 --squash | cat",
       'gh pr merge 7 --squash & gh pr edit 7 --body "It does not close #9"',
-      "timeout 60 gh pr merge 7 --squash",
+      "echo $(gh pr merge 7 --squash)",
+      "x=`gh pr merge 7`",
+      "bash -c 'gh pr -R o/r merge 7 --squash'",
+      'GH_REPO="o/r" gh pr merge 7',
     ])
       expect(
         mergesIn(command, {

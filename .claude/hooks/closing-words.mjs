@@ -140,23 +140,25 @@ export const PLAIN =
   'run the merge as a plain command of its own, `gh pr merge <n> --squash [--subject "…"] [--body "…" | --body-file <file>] …`, optionally after `cd <dir> &&`: no $variables, backticks, heredocs, subshells, pipes, &, if/while, bash -c or --auto, one merge per call.';
 
 /**
- * Where a simple command's words ask gh for a merge: `pr` after a `gh`, then
- * `merge` with only repo flags between them (gh pr -R o/r merge), whatever
- * their quoting. Null when they don't.
+ * Where a simple command's words ask gh (by name or path) for a merge: `pr`
+ * after it, then `merge` with only flags between them (gh pr -R o/r merge),
+ * whatever their quoting. Null when they don't.
  */
 function mergeAt(c) {
-  for (let i = c.indexOf("gh") + 1; i > 0 && i < c.length; i++) {
+  const gh = c.findIndex((w) => GH.test(w));
+  for (let i = gh + 1; gh >= 0 && i < c.length; i++) {
     if (c[i] !== "pr") continue;
     let j = i + 1;
-    while (c[j] === "-R" || c[j] === "--repo" || c[j]?.startsWith("--repo="))
-      j += c[j].includes("=") ? 1 : 2;
+    while (c[j]?.startsWith("-")) j += c[j] === "-R" || c[j] === "--repo" ? 2 : 1;
     if (c[j] === "merge") return { pr: i, merge: j };
   }
   return null;
 }
 
-/** A path with a leading ~ as the shell expands it. */
-const home = (p) => p.replace(/^~(?=\/|$)/, homedir());
+const GH = /(^|\/)gh$/;
+
+/** A path with a leading ~ as the shell expands it, unless it was quoted. */
+const home = (p, quoted) => (quoted ? p : p.replace(/^~(?=\/|$)/, homedir()));
 
 /**
  * The `gh pr merge` in a command: the PR it names ("" for the branch's own),
@@ -171,24 +173,28 @@ export function mergesIn(
   const words = shellWords(command);
   // A merge handed to another command as text: bash -c 'gh pr merge 7'.
   const nested =
-    words.some((w) => w.quoted && /\bgh\b[\s\S]*\bpr\s+merge\b/.test(w.text)) &&
+    words.some((w) => w.quoted && /\bgh\b[\s\S]*\bpr\b[\s\S]*\bmerge\b/.test(w.text)) &&
     words.some((w) => !w.quoted && RUNNERS.test(w.text));
   if (nested) return { merges: [], problem: "It runs its merge through another command." };
   // The command's simple commands, each with the operator before it and its
   // leading VAR=value assignments. A line break after && or | continues it.
-  const commands = [{ op: null, env: [], words: [] }];
+  const commands = [{ op: null, env: [], words: [], quoted: [] }];
   for (const [i, w] of words.entries()) {
     const last = commands.at(-1);
     if (w.op && w.text === "\n" && words[i - 1]?.op) continue;
-    if (w.op) commands.push({ op: w.text, env: [], words: [] });
-    else if (!last.words.length && /^\w+=/.test(w.text)) last.env.push(w.text);
-    else last.words.push(w.text);
+    if (w.op) commands.push({ op: w.text, env: [], words: [], quoted: [] });
+    else if (!last.words.length && !w.quoted && /^\w+=/.test(w.text)) last.env.push(w.text);
+    else {
+      last.words.push(w.text);
+      last.quoted.push(w.quoted);
+    }
   }
   const simple = commands.filter((x) => x.env.length || x.words.length);
   const m = simple.findIndex((x) => mergeAt(x.words));
-  if (m < 0) return { merges: [], problem: null };
-  if (!plainShell(command))
+  // Shell the hook can't follow could hide a merge: (gh pr merge 7), $(…).
+  if (!plainShell(command) && (m >= 0 || /\bpr\b[\s\S]*\bmerge\b/.test(command)))
     return { merges: [], problem: "It has a shell form the hook can't follow." };
+  if (m < 0) return { merges: [], problem: null };
   // A keyword only where a command starts: --body done is a message.
   if (simple.some((x) => !x.env.length && KEYWORDS.test(x.words[0])))
     return { merges: [], problem: "It has a shell form the hook can't follow." };
@@ -198,18 +204,20 @@ export function mergesIn(
   if (words.some((w) => w.op && (w.text === "|" || w.text === "&")))
     return { merges: [], problem: "It runs another command alongside its merge (| or &)." };
   let dir = cwd;
-  for (const [k, { env, words: c }] of simple.slice(0, m).entries()) {
+  for (const [k, { env, words: c, quoted }] of simple.slice(0, m).entries()) {
     // gh's repo or host set apart from the merge itself: `export GH_REPO=…`.
     if ([...env, ...c].some((w) => /^GH_(REPO|HOST)=/.test(w)))
       return { merges: [], problem: "It sets GH_REPO or GH_HOST apart from the merge." };
     // Only `cd <dir> &&` before it, so the folder read is the one it runs in.
     if (env.length || c[0] !== "cd" || c.length !== 2 || simple[k + 1].op !== "&&")
       return { merges: [], problem: "Something other than `cd <dir> &&` comes before its merge." };
-    dir = resolve(dir, home(c[1]));
+    dir = resolve(dir, home(c[1], quoted[1]));
   }
-  const { env, words: c } = simple[m];
+  const { env, words: c, quoted } = simple[m];
   const at = /** @type {{ pr: number, merge: number }} */ (mergeAt(c));
-  if (c[0] !== "gh") return { merges: [], problem: "Its merge doesn't start the command." };
+  if (/^\w+=/.test(c[0]))
+    return { merges: [], problem: `Write ${c[0].split("=")[0]}= unquoted before the merge.` };
+  if (!GH.test(c[0])) return { merges: [], problem: "Its merge doesn't start the command." };
   if (env.some((e) => e.startsWith("GH_HOST="))) return { merges: [], problem: "It sets GH_HOST." };
   let repo = env.find((e) => e.startsWith("GH_REPO="))?.slice(8) ?? "";
   // Repo flags may come before pr or between pr and merge: gh pr -R o/r merge.
@@ -217,6 +225,7 @@ export function mergesIn(
     if (j === at.pr) continue;
     else if (c[j] === "-R" || c[j] === "--repo") repo = c[++j] ?? "";
     else if (c[j].startsWith("--repo=")) repo = c[j].slice(7);
+    else if (/^-R./.test(c[j])) repo = c[j].slice(c[j][2] === "=" ? 3 : 2);
     else return { merges: [], problem: `It has ${c[j]} before pr merge.` };
   const merge = { pr: "", repo, subject: null, body: null, squash: false, cwd: dir };
   for (let j = at.merge + 1; j < c.length; j++) {
@@ -237,7 +246,8 @@ export function mergesIn(
       else if (v === "-") return { merges: [], problem: "Its body comes on stdin." };
       else {
         try {
-          merge.body = read(resolve(dir, home(v)));
+          // Bash expands ~ only at the start of a word of its own.
+          merge.body = read(resolve(dir, eq < 0 ? home(v, quoted[j]) : v));
         } catch {
           return { merges: [], problem: `Its body file ${v} can't be read.` };
         }
