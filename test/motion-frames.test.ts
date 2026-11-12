@@ -82,7 +82,7 @@ const animation = (playState: AnimationPlayState, currentTime: number, playbackR
 
 describe("motion:frames' freeze", () => {
   it("moves running animations on by the page's time, at each one's rate", () => {
-    const normal = animation("running", 1000);
+    const normal = { ...animation("running", 1000), timeline: null }; // animation-timeline: none
     const slowed = animation("running", 1000, 0.5);
     const reversed = animation("running", 1000, -1);
     const count = freeze({ ms: 100, own: false, all: [normal, slowed, reversed] });

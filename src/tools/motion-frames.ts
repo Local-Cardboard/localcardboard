@@ -15,9 +15,9 @@
 // running then move on, so a paused one (reduced motion) stays put, and a
 // scroll-driven one keeps its scroll position. An animation that hasn't
 // started when the steps end isn't there to show: add a `wait:` step to reach
-// it. Timers and script-driven motion
-// keep running while a frame is pictured, so a state change due within a few
-// ms of the steps' end can land in the frame.
+// it. Timers and script-driven motion keep running while a frame is pictured,
+// so a state change due within a few ms of the steps' end can land in the
+// frame.
 //
 // Options:
 //   --at=<ms,ms,…>       the frames' times (default 0,100,200,300)
@@ -130,11 +130,13 @@ export function freeze({
   all?: Clocked[];
 }) {
   const running = all.filter(
-    (a) => a.playState === "running" && !(a.timeline && "axis" in a.timeline),
+    (a) =>
+      a.playState === "running" &&
+      typeof a.currentTime === "number" &&
+      !(a.timeline && "axis" in a.timeline),
   );
   for (const a of running) a.pause();
-  for (const a of running)
-    a.currentTime = own ? ms : Number(a.currentTime ?? 0) + ms * a.playbackRate;
+  for (const a of running) a.currentTime = own ? ms : Number(a.currentTime) + ms * a.playbackRate;
   return all.length;
 }
 
