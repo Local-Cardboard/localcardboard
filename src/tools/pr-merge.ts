@@ -42,10 +42,13 @@
 // builder's under ~/.t3/worktrees/, a session's under .claude/worktrees/), then
 // the head branch and T3 Code's t3/<branch> beside it are deleted. The main
 // checkout is kept without a line. Kept, with a line saying so: the worktree
-// pr:merge runs from, a worktree with uncommitted changes (untracked files count)
-// or whose branch has commits the merged PR doesn't, each with its branch, and a
-// branch with commits the merged PR doesn't have. Nothing is tidied when the merge
-// failed, and a tidy that fails doesn't change the exit code.
+// pr:merge runs from, a worktree with another worktree's folder inside it (say
+// under its git-ignored .claude/worktrees/), a worktree with uncommitted changes
+// (untracked files count) or whose branch has commits the merged PR doesn't, each
+// with its branch, and a branch with commits the merged PR doesn't have. Nothing
+// is tidied when the merge failed, and a tidy that fails doesn't change the exit
+// code: it prints what it couldn't do, keeping a branch whose worktree couldn't be
+// checked or removed.
 //
 // Exit codes, each with plain lines:
 //   0  merged: "Merged #329 at 43d59a8: <title>", the one line for chat

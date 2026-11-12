@@ -151,6 +151,22 @@ describe("pr:merge's tidy", () => {
     expect(git.changed).toEqual([`delete ${T3}`]);
   });
 
+  it("keeps a worktree with another worktree's folder inside it, and its branch", () => {
+    const inner = `${BUILDER}/.claude/worktrees/m13-400`;
+    const git = builder({
+      worktrees: [
+        { path: BUILDER, branch: HEAD_BRANCH },
+        { path: inner, branch: "m13-400" },
+      ],
+    });
+
+    expect(tidy(HEAD_BRANCH, LAST_COMMIT, git)).toEqual([
+      `Kept worktree ${BUILDER} and branch ${HEAD_BRANCH}: worktree ${inner} is inside it.`,
+      `Deleted branch ${T3}.`,
+    ]);
+    expect(git.changed).toEqual([`delete ${T3}`]);
+  });
+
   it("finds a session's worktree checked out on T3 Code's branch too", () => {
     const session = `${MAIN_CHECKOUT}/.claude/worktrees/m13-319`;
     const git = builder({ worktrees: [{ path: session, branch: T3 }] });
@@ -160,6 +176,69 @@ describe("pr:merge's tidy", () => {
       `Deleted branch ${HEAD_BRANCH}.`,
       `Deleted branch ${T3}.`,
     ]);
+  });
+
+  describe("when the tidy itself fails, the merge still exits 0 and the failure is printed", () => {
+    const failing = (said: string) => () => {
+      throw Object.assign(new Error("Command failed: git"), { stderr: `fatal: ${said}\nmore` });
+    };
+    const merged = async (git: ReturnType<typeof builder>) =>
+      ranPrMerge(["319"], standIn(), mergerStandIn(), { conditions: [met], git });
+
+    it("when the worktrees can't be listed, keeping every branch", async () => {
+      const git = builder();
+      git.worktrees = failing("not a git repository");
+
+      const { code, printed } = await merged(git);
+
+      expect(printed).toBe(`${MERGED}\nCouldn't tidy this clone: fatal: not a git repository`);
+      expect(git.changed).toEqual([]);
+      expect(code).toBe(0);
+    });
+
+    it("when a worktree's changes can't be read, keeping it and its branch", async () => {
+      const git = builder();
+      git.dirty = failing("index file corrupt");
+
+      const { code, printed } = await merged(git);
+
+      expect(printed).toBe(
+        `${MERGED}\nKept worktree ${BUILDER} and branch ${HEAD_BRANCH}: its changes couldn't ` +
+          `be read (fatal: index file corrupt).\nDeleted branch ${T3}.`,
+      );
+      expect(git.changed).toEqual([`delete ${T3}`]);
+      expect(code).toBe(0);
+    });
+
+    it("when a worktree can't be removed, keeping its branch", async () => {
+      const git = builder();
+      git.removeWorktree = failing("cannot remove a locked working tree");
+
+      const { code, printed } = await merged(git);
+
+      expect(printed).toBe(
+        `${MERGED}\nCouldn't remove worktree ${BUILDER}: fatal: cannot remove a locked ` +
+          `working tree\nDeleted branch ${T3}.`,
+      );
+      expect(git.changed).toEqual([`delete ${T3}`]);
+      expect(code).toBe(0);
+    });
+
+    it("when a branch can't be deleted, going on to the next", async () => {
+      const git = builder();
+      const deleteBranch = git.deleteBranch;
+      git.deleteBranch = (name) =>
+        name === HEAD_BRANCH ? failing("cannot lock ref")() : deleteBranch(name);
+
+      const { code, printed } = await merged(git);
+
+      expect(printed).toBe(
+        `${MERGED}\nRemoved worktree ${BUILDER}.\nCouldn't delete branch ${HEAD_BRANCH}: ` +
+          `fatal: cannot lock ref\nDeleted branch ${T3}.`,
+      );
+      expect(git.changed).toEqual([`remove ${BUILDER}`, `delete ${T3}`]);
+      expect(code).toBe(0);
+    });
   });
 
   it("reads the PR's head branch from GitHub", async () => {
