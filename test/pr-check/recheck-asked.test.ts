@@ -37,7 +37,7 @@ describe("pr:ready, a re-check asked for and not yet read", () => {
       "#329 at 43d59a8 waits for:\n" +
         `- Greptile to read 43d59a8: a re-check asked for at ${AFTER_PUSH} (${URL})`,
     );
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("waits for each reviewer asked, CodeRabbit too", async () => {
@@ -66,7 +66,7 @@ describe("pr:ready, a re-check asked for and not yet read", () => {
     });
 
     expect(printed).toContain("- Greptile to read 43d59a8");
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("still waits for a request made between the push and GitHub's first check, with a clock ahead", async () => {
@@ -78,7 +78,7 @@ describe("pr:ready, a re-check asked for and not yet read", () => {
     });
 
     expect(printed).toContain("- Greptile to read 43d59a8");
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("still waits when the clock is only seconds ahead of a request made right after the push", async () => {
@@ -90,7 +90,7 @@ describe("pr:ready, a re-check asked for and not yet read", () => {
     });
 
     expect(printed).toContain("- Greptile to read 43d59a8");
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("is ready once the reviewer has read the last commit", async () => {

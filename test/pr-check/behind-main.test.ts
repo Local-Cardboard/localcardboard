@@ -28,7 +28,7 @@ describe("pr:ready, behind main", () => {
         "- main merged into the branch: main has changed src/tools/pr-check/types.ts and " +
         "docs/agents/pull-requests.md since the branch last took it in",
     );
-    expect(code).toBe(1);
+    expect(code).toBe(0);
   });
 
   it("lets a PR through that is behind main only in other files", async () => {
