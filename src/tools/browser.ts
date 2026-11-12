@@ -1,4 +1,4 @@
-// What the agent's browser tools share (motion:frames; motion:copy next, #285): launching
+// What the agent's browser tools share (motion:frames and motion:copy): launching
 // the Chromium or WebKit this machine has, at a screen density and with reduced
 // motion if asked, and the scripted steps a take or a frame runs first.
 
