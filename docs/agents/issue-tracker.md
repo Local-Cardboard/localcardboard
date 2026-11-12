@@ -18,24 +18,14 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 ## Ticket size
 
-CLAUDE.md asks for about 300 changed lines a ticket, sized from a past commit. Count everything the ticket's commits will hold: source, unit tests, browser checks, docs, and the fixes its review asks for. Source is about half. Measure a past ticket with `git show --numstat --format= <its commits>`.
+A code ticket comes to about 300 changed lines, tests and review fixes included, and is cut smaller to get there (Ronny, Nov 12, 2026). The numbers behind these rules are M13's, in plan issue #352.
 
-Motion inspector tickets, M11 slice 3 (Nov 10, 2026), were each estimated at 120 to 200 lines, 1,220 in all, and came to 4,900:
+- **Cut by count.** A code ticket lists at most three test cases in its acceptance criteria and changes at most one thing outside the repository's files (git, GitHub, the database schema, a browser). A fourth case is the next ticket. A case costs about 100 built lines, which is where 300 comes from.
+- **Estimate from the table.** The estimate is two numbers, source and all, and names the nearest merged ticket of the same kind with what it came to at merge, from `npm run ticket:sizes` (usage at the top of `src/tools/ticket-sizes.ts`). Source counts the interface, the real code behind it, error paths and wiring, not only the rule. An estimate below its named ticket says why.
+- **Re-estimate after the first code ticket.** When a milestone's first code ticket merges, compare it with its estimate. Over 1.5 times: every open code ticket of the milestone is re-estimated from it and re-split before the next starts, and Ronny gets one line saying so.
+- **"Size and model"** on every ticket carries: its cases, what it touches outside the repo, the estimate and its named ticket, and who builds it. The ticket's estimate sits on a line starting "Estimate:", which `ticket:sizes` reads.
 
-| Ticket                                        | Built | Source | Unit tests | Browser checks |
-| --------------------------------------------- | ----- | ------ | ---------- | -------------- |
-| #259, one pure function                       | 202   | 81     | 99         | 18             |
-| #261, a rule change with a flaky check to fix | 392   | 118    | 151        | 111            |
-| #264, a change to what the copy prints        | 442   | 149    | 126        | 157            |
-| #265, a new kind of entry in the copy         | 575   | 214    | 252        | 90             |
-| #263, a new section of the copy               | 752   | 246    | 352        | 127            |
-| #260, #262, #258: a new module with its rules | 808 to 897 | 480 to 564 | 156 to 366 | 0 to 80 |
-
-A ticket that adds a module is two or three tickets: the data, then each thing built on it.
-
-Fix tickets, M11 slice 4 (Nov 11, 2026), were estimated from the source alone, 30 to 90 lines each and 630 in all, though this section was already here. They came to 2,870: #276, one shortcut rule, 82; #272, four fixes in one file, 163; the other seven, 250 to 486. The source matched the estimates and the checks made up the rest. So write a ticket's estimate as two numbers, source and everything else, and take the second from this table: a motion inspector fix is its source times four, and never under 150.
-
-Tool tickets, M13 (Nov 12, 2026), were estimated the same way and split in two. A doc or a check on data already read came in near its estimate: #325, the PR doc, 193 lines against 250; #348, one more `pr:ready` condition, 269 against 250. A tool that acts on git or GitHub did not: #320, two `pr:merge` flags that rewrite a PR body, 755 against 200; #321, `pr:merge` removing worktrees and branches, about 640 against 150. The real program behind the seam, a test against it in a scratch repository, and the "kept" cases the reviews asked for were most of both. Estimate a tool that changes something outside the repository's files at four times its source, like a motion inspector fix.
+A doc ticket keeps a single number, from a merged doc ticket: those have held.
 
 ## Pull requests as a triage surface
 
