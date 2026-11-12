@@ -83,8 +83,8 @@ describe("pr:ready, questions for Ronny", () => {
     const body = "````md\n```\n````\n\n## Your decision, Ronny\n\nWhich font?";
     const github = standIn({ openPrs: [ours(340, body)] });
 
-    const { code } = await ranPrReady(["340"], github, { conditions });
+    const { printed } = await ranPrReady(["340"], github, { conditions });
 
-    expect(code).toBe(0);
+    expect(printed).toContain('- Ronny\'s answer under "Your decision, Ronny" in #340 (this PR)');
   });
 });
