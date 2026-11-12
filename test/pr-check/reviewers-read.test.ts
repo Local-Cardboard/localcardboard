@@ -3,7 +3,7 @@ import { readBy, reviewersRead } from "@/tools/pr-check/conditions/reviewers-rea
 import {
   coderabbit as coderabbitReviewer,
   greptile,
-  lastOutsideRead,
+  outsideReads,
 } from "@/tools/pr-check/reviewers";
 import type { CheckRun, PrComment } from "@/tools/pr-check/types";
 import { LAST_COMMIT, ranPrReady, standIn } from "./stand-in";
@@ -28,7 +28,7 @@ describe("pr:ready, outside reviewers have read the PR", () => {
   it("is met once each reviewer has read the PR", async () => {
     const github = standIn({
       checkRuns: [coderabbit("Finished")],
-      issueComments: [greptileSummary(LAST_COMMIT)],
+      comments: [greptileSummary(LAST_COMMIT)],
     });
 
     expect(await run(github)).toEqual({ code: 0, printed: "#329 at 43d59a8: ready" });
@@ -39,17 +39,17 @@ describe("pr:ready, outside reviewers have read the PR", () => {
       commits: [EARLIER, LAST_COMMIT],
       checkRunsOn: { [EARLIER]: [coderabbit("Finished")] },
       checkRuns: [coderabbit("Review skipped: automatic reviews are disabled", "skipped")],
-      issueComments: [greptileSummary(EARLIER)],
+      comments: [greptileSummary(EARLIER)],
     });
 
     expect((await run(github)).printed).toBe("#329 at 43d59a8: ready");
-    expect(await lastOutsideRead(329, github)).toBe(EARLIER);
+    expect(await outsideReads(329, github)).toEqual([EARLIER, EARLIER]);
   });
 
   it("counts a CodeRabbit check that ends success but is titled Review failed as no review", async () => {
     const github = standIn({
       checkRuns: [coderabbit("Review failed")],
-      issueComments: [greptileSummary(LAST_COMMIT)],
+      comments: [greptileSummary(LAST_COMMIT)],
     });
 
     expect((await run(github)).printed).toBe(
@@ -60,7 +60,7 @@ describe("pr:ready, outside reviewers have read the PR", () => {
 
   it("counts a skipped, running or missing CodeRabbit check as no review", async () => {
     const said = async (checkRuns: CheckRun[]) =>
-      (await run(standIn({ checkRuns, issueComments: [greptileSummary(LAST_COMMIT)] }))).printed;
+      (await run(standIn({ checkRuns, comments: [greptileSummary(LAST_COMMIT)] }))).printed;
 
     expect(
       await said([coderabbit("Review skipped: automatic reviews are disabled", "skipped")]),
@@ -80,8 +80,7 @@ describe("pr:ready, outside reviewers have read the PR", () => {
     };
     const notSummary = { ...greptileSummary(LAST_COMMIT), body: "Greptile is out of credits." };
     const said = async (comment: PrComment) =>
-      (await run(standIn({ checkRuns: [coderabbit("Finished")], issueComments: [comment] })))
-        .printed;
+      (await run(standIn({ checkRuns: [coderabbit("Finished")], comments: [comment] }))).printed;
 
     expect(await said(noFooter)).toContain(
       "Greptile to review the PR: its summary names no reviewed commit",
@@ -92,7 +91,7 @@ describe("pr:ready, outside reviewers have read the PR", () => {
   });
 
   it("asks nothing of a reviewer dropped from the list", async () => {
-    const github = standIn({ checkRuns: [], issueComments: [greptileSummary(LAST_COMMIT)] });
+    const github = standIn({ checkRuns: [], comments: [greptileSummary(LAST_COMMIT)] });
 
     const { printed } = await ranPrReady(["329"], github, { conditions: [readBy([greptile])] });
 
@@ -108,7 +107,7 @@ describe("pr:ready, outside reviewers have read the PR", () => {
         coderabbit("Review in progress", null, "in_progress"),
         greptileCheck("in_progress", null),
       ],
-      issueComments: [greptileSummary(EARLIER)],
+      comments: [greptileSummary(EARLIER)],
     });
 
     expect((await run(github)).printed).toBe(
@@ -121,7 +120,7 @@ describe("pr:ready, outside reviewers have read the PR", () => {
   it("is met once Greptile's check on the last commit has finished", async () => {
     const github = standIn({
       checkRuns: [coderabbit("Finished"), greptileCheck("completed", "success")],
-      issueComments: [greptileSummary(LAST_COMMIT)],
+      comments: [greptileSummary(LAST_COMMIT)],
     });
 
     expect((await run(github)).printed).toBe("#329 at 43d59a8: ready");
@@ -130,7 +129,7 @@ describe("pr:ready, outside reviewers have read the PR", () => {
   it("doesn't count a Greptile review of a commit no longer in the PR", async () => {
     const github = standIn({
       checkRuns: [coderabbit("Finished")],
-      issueComments: [greptileSummary(EARLIER)],
+      comments: [greptileSummary(EARLIER)],
     });
 
     expect((await run(github)).printed).toBe(
@@ -140,7 +139,7 @@ describe("pr:ready, outside reviewers have read the PR", () => {
   });
 
   it("has read nothing when no reviewer has", async () => {
-    expect(await lastOutsideRead(329, standIn({ checkRuns: [] }))).toBeNull();
+    expect(await outsideReads(329, standIn({ checkRuns: [] }))).toEqual([]);
   });
 });
 

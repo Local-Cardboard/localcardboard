@@ -153,15 +153,21 @@ describe("pr:ready", () => {
           },
         ],
       },
-      "repos/{owner}/{repo}/issues/329/comments?per_page=100&page=1": [
-        ghComment(1, "greptile-apps[bot]", null, {
-          body: `<!-- greptile_summary -->\n<sub>Reviews (1) · Last reviewed commit: ["Earlier"](https://github.com/local-cardboard/localcardboard/commit/${EARLIER})</sub>`,
-        }),
-      ],
       "repos/{owner}/{repo}/pulls/329/comments?per_page=100&page=1": [
         ghComment(2, "coderabbitai[bot]", null),
         ghComment(3, "lcb-claude[bot]", 2, { created_at: "2026-11-12T17:30:00Z" }),
       ],
+      // #317: a ticket PR with a review of ours of its last commit, not behind main.
+      "repos/{owner}/{repo}/pulls/329/files?per_page=100&page=1": [
+        { filename: "src/tools/pr-ready.ts" },
+      ],
+      "repos/{owner}/{repo}/issues/329/comments?per_page=100&page=1": [
+        ghComment(1, "greptile-apps[bot]", null, {
+          body: `<!-- greptile_summary -->\n<sub>Reviews (1) · Last reviewed commit: ["Earlier"](https://github.com/local-cardboard/localcardboard/commit/${EARLIER})</sub>`,
+        }),
+        ghComment(4, "lcb-claude[bot]", null, { body: `Our review: Sol read ${LAST_COMMIT}` }),
+      ],
+      [`repos/{owner}/{repo}/compare/${LAST_COMMIT}...main?per_page=1`]: { files: [] },
     };
     const github = githubReader((args) => {
       calls.push(args);

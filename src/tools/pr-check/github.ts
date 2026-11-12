@@ -36,13 +36,17 @@ export function githubReader(run: Gh = gh): PrReader {
     }
     return JSON.parse(out) as T;
   };
-  // Every page of a list, 100 at a time, as plain GETs (#331).
-  const all = <T>(path: string): T[] => {
-    const items: T[] = [];
+  // #317: a list GitHub hands out 100 at a time, read page by page until a short
+  // page, since a plain `gh api` reads only the page it is asked for.
+  const getAll = <T>(path: string): T[] => {
+    const all: T[] = [];
     for (let page = 1; ; page++) {
-      const got = get<T[]>(`${path}?per_page=100&page=${page}`);
-      items.push(...got);
-      if (got.length < 100) return items;
+      const paged = `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`;
+      const got = get<unknown>(paged);
+      if (!Array.isArray(got))
+        throw new GithubError(`expected a list from ${REPO}/${paged}`, false);
+      all.push(...(got as T[]));
+      if (got.length < 100) return all;
     }
   };
   return {
@@ -80,19 +84,35 @@ export function githubReader(run: Gh = gh): PrReader {
       return first ? new Date(first) : null;
     },
 
+    // #317
+    async changedFiles(pr) {
+      return getAll<GhFile>(`pulls/${pr}/files`).flatMap(bothNames);
+    },
+    async comments(pr) {
+      return getAll<GhComment>(`issues/${pr}/comments`).map(comment);
+    },
+    // GitHub's compare of commit...main lists the files main changed since their
+    // merge base, so this doesn't depend on the local clone having fetched main.
+    // per_page=1 keeps the commit list short; the files come on the first page,
+    // at most 300 of them.
+    async mainChangedSince(commit) {
+      const { files } = get<{ files?: GhFile[] }>(`compare/${commit}...main?per_page=1`);
+      // No list at all says nothing about the files, so it can't count as none.
+      if (!files) return { files: [], complete: false };
+      return { files: files.flatMap(bothNames), complete: files.length < COMPARE_FILES_LIMIT };
+    },
+
     // Outside reviewers (#331). GitHub lists at most 250 of a PR's commits.
     async commits(pr) {
-      return all<{ sha: string }>(`pulls/${pr}/commits`).map((commit) => commit.sha);
-    },
-    async issueComments(pr) {
-      return all<GhComment>(`issues/${pr}/comments`).map(comment);
+      return getAll<{ sha: string }>(`pulls/${pr}/commits`).map((commit) => commit.sha);
     },
     async reviewComments(pr) {
-      return all<GhComment>(`pulls/${pr}/comments`).map(comment);
+      return getAll<GhComment>(`pulls/${pr}/comments`).map(comment);
     },
   };
 }
 
+/** A comment as GitHub lists it, in a PR's conversation or on a line. */
 type GhComment = {
   id: number;
   user: { login: string } | null;
@@ -112,6 +132,16 @@ function comment(c: GhComment): PrComment {
     inReplyTo: c.in_reply_to_id ?? null,
   };
 }
+
+/** A changed file as GitHub lists it; a renamed one also has its old name. */
+type GhFile = { filename: string; previous_filename?: string };
+
+/** A file under its new name and, when renamed, its old one too. */
+const bothNames = (file: GhFile) =>
+  file.previous_filename ? [file.previous_filename, file.filename] : [file.filename];
+
+/** The most files GitHub's compare lists; a list this long may have left some out. */
+const COMPARE_FILES_LIMIT = 300;
 
 type GhCheckRun = {
   name: string;

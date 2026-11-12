@@ -12,9 +12,24 @@
 //   4  GitHub couldn't be read (gh's own first line follows)
 // GitHub is read through gh, so run it inside this repo's clone.
 //
+// What it waits for, in order:
+// CI: the CI check on the last commit finished and passed; still running 30
+// minutes after the push, it says so, to tell Ronny in chat.
 // Outside reviewers: the list in src/tools/pr-check/reviewers.ts says which are in
-// use and how each shows it has read the PR. Each must have read it at least once,
-// and every review thread one started needs a later reply from lcb-claude[bot].
+// use and how each shows it has read the PR. Each must have read it at least once
+// (an earlier commit will do), none may still be reviewing the last commit, and
+// every review thread one started needs a later reply from lcb-claude[bot].
+// Recording a review of ours: a ticket PR (any file but Markdown changed) needs
+// one; a doc PR (only Markdown changed) doesn't. Post it as a PR comment from the
+// session (so its author is lcb-claude[bot]) whose first line is exactly one of
+//   Our review: Sol read <full 40-character commit>
+//   Our review: a fresh Claude thread read <full 40-character commit>
+// with the findings, if any, below it. A record of an earlier commit will do once
+// an outside reviewer has read the last commit; until one has, a record must name
+// the last commit.
+// Behind main: refused when main has changed, since the branch last took it in, a
+// file the PR changes; merge main into the branch. Read from GitHub's compare, so
+// the local clone needn't be fetched.
 //
 // Adding a condition: write src/tools/pr-check/conditions/<name>.ts exporting a
 // Condition (src/tools/pr-check/types.ts) whose waits() returns one line per thing

@@ -29,7 +29,7 @@ export const greptile: Reviewer = {
     const commits = await github.commits(pr);
     const running = await stillRunning(commits, github, "Greptile Review", "greptile-apps");
     if (running) return running;
-    const summary = (await github.issueComments(pr))
+    const summary = (await github.comments(pr))
       .filter((c) => c.author === greptile.login && c.body.startsWith("<!-- greptile_summary -->"))
       .at(-1);
     if (!summary) return { commit: null, why: "no summary comment from it yet" };
@@ -97,21 +97,20 @@ async function stillRunning(
 export const REVIEWERS: Reviewer[] = [greptile, coderabbit];
 
 /**
- * The newest of the PR's commits that an outside reviewer read, or null when none
- * has read any: the commits after it need a review of ours (spec #311).
+ * The full commit each outside reviewer last read on the PR, leaving out one that
+ * hasn't read it. A commit after all of them needs a review of ours (spec #311).
  */
-export async function lastOutsideRead(
+export async function outsideReads(
   pr: number,
   github: PrReader,
   reviewers: Reviewer[] = REVIEWERS,
-): Promise<string | null> {
-  const commits = await github.commits(pr);
-  let at = -1;
+): Promise<string[]> {
+  const reads: string[] = [];
   for (const reviewer of reviewers) {
     const read = await reviewer.lastRead(pr, github);
-    if (read.commit !== null) at = Math.max(at, commits.indexOf(read.commit));
+    if (read.commit !== null) reads.push(read.commit);
   }
-  return at < 0 ? null : commits[at]!;
+  return reads;
 }
 
 function reviewed(run: CheckRun) {

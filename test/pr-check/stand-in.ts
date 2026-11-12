@@ -1,4 +1,4 @@
-import type { CheckRun, PrComment, PrReader, PrState } from "@/tools/pr-check/types";
+import type { CheckRun, MainChanges, PrComment, PrReader, PrState } from "@/tools/pr-check/types";
 import { runPrReady } from "@/tools/pr-ready";
 import { GithubError } from "@/tools/pr-check/github";
 import type { Condition } from "@/tools/pr-check/types";
@@ -18,14 +18,37 @@ export type Facts = {
   checkRuns?: CheckRun[];
   pushedAt?: Date | null;
 
+  // #317. Unless a test says otherwise the PR changes one Markdown file (a doc
+  // PR, which needs no review of ours), has no comments, and main hasn't moved.
+  changedFiles?: string[];
+  /** The PR's conversation: our review records, Greptile's summary. */
+  comments?: PrComment[];
+  mainChanged?: MainChanges;
+
   // Outside reviewers (#331).
   /** The PR's commits, oldest first; just the last commit unless given. */
   commits?: string[];
   /** Check runs on the PR's earlier commits; the last one's are `checkRuns`. */
   checkRunsOn?: Record<string, CheckRun[]>;
-  issueComments?: PrComment[];
   reviewComments?: PrComment[];
 };
+
+/** A comment on the PR's conversation, its other fields filled in. */
+export function prComment(
+  author: string,
+  body: string,
+  fields: Partial<PrComment> = {},
+): PrComment {
+  return {
+    id: 1,
+    author,
+    body,
+    createdAt: "2026-11-12T17:16:30Z",
+    url: "https://github.com/Local-Cardboard/localcardboard/pull/329#issuecomment-1",
+    inReplyTo: null,
+    ...fields,
+  };
+}
 
 export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
   const asked: string[] = [];
@@ -55,16 +78,28 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       return facts.pushedAt === undefined ? PUSHED_AT : facts.pushedAt;
     },
 
+    // #317
+    async changedFiles(pr) {
+      asked.push(`changedFiles ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.changedFiles ?? ["docs/agents/greptile.md"];
+    },
+    async comments(pr) {
+      asked.push(`comments ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.comments ?? [];
+    },
+    async mainChangedSince(sha) {
+      asked.push(`mainChangedSince ${sha}`);
+      onCommit(sha);
+      return facts.mainChanged ?? { files: [], complete: true };
+    },
+
     // Outside reviewers (#331).
     async commits(pr) {
       asked.push(`commits ${pr}`);
       if (facts.failing) throw new GithubError(facts.failing, false);
       return facts.commits ?? [commit];
-    },
-    async issueComments(pr) {
-      asked.push(`issueComments ${pr}`);
-      if (facts.failing) throw new GithubError(facts.failing, false);
-      return facts.issueComments ?? [];
     },
     async reviewComments(pr) {
       asked.push(`reviewComments ${pr}`);

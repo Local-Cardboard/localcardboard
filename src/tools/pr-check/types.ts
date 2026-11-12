@@ -42,14 +42,31 @@ export type PrReader = {
   /** When that commit reached GitHub, or null when GitHub hasn't said. */
   pushedAt(commit: string): Promise<Date | null>;
 
+  // #317: a ticket PR or a doc PR, our own review, and a PR behind main.
+  /** Every file the PR changes, by path, a renamed file under its old and new names. */
+  changedFiles(pr: number): Promise<string[]>;
+  /**
+   * The comments on the PR's conversation (not those on lines), oldest first:
+   * our review records, and Greptile's summary.
+   */
+  comments(pr: number): Promise<PrComment[]>;
+  /** The files `main` has changed since this commit's branch last took it in. */
+  mainChangedSince(commit: string): Promise<MainChanges>;
+
   // Outside reviewers (#331).
   /** The PR's commits, oldest first. */
   commits(pr: number): Promise<string[]>;
-  /** The comments in the PR's conversation, where Greptile keeps its summary. */
-  issueComments(pr: number): Promise<PrComment[]>;
   /** The comments in the PR's review threads, replies included. */
   reviewComments(pr: number): Promise<PrComment[]>;
 };
+
+// #317: what changedFiles and mainChangedSince answer.
+
+/**
+ * The files `main` changed since the merge base, under old and new names alike.
+ * GitHub lists at most 300; `complete` is false when it may have left some out.
+ */
+export type MainChanges = { files: string[]; complete: boolean };
 
 /** What a condition is given: the PR, its last commit, the time, and the reader. */
 export type Subject = {
