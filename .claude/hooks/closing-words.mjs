@@ -42,10 +42,8 @@ export function strayCloses(text) {
   lines.forEach((line, i) => {
     const prev = (lines[i - 1] ?? "").trim();
     // A line of its own that starts a sentence: the line before it is blank,
-    // ends a sentence, is a closing line too, or opens a heredoc.
-    const own =
-      OWN_LINE.test(line) &&
-      (prev === "" || /[.!?]$/.test(prev) || OWN_LINE.test(prev) || prev.includes("<<"));
+    // ends a sentence, or is a closing line too.
+    const own = OWN_LINE.test(line) && (prev === "" || /[.!?]$/.test(prev) || OWN_LINE.test(prev));
     if (own) return;
     // A phrase wrapped across the line break counts on the line it starts on.
     for (const m of (line + "\n" + (lines[i + 1] ?? "")).matchAll(CLOSING))
@@ -127,13 +125,16 @@ export function plainShell(command) {
   return quote === null;
 }
 
+// Commands that run another command given to them as text.
+const RUNNERS =
+  /^(bash|sh|zsh|dash|eval|ssh|sudo|xargs|env|timeout|nohup|exec|command|time|watch)$/;
 const KEYWORDS = /^(if|then|elif|else|fi|while|until|do|done|for|in|case|esac|select|function|!)$/;
 // gh pr merge's options that take a value, so their value isn't taken for the PR.
 const MESSAGE = new Set(["-t", "--subject", "-b", "--body", "-F", "--body-file"]);
 const VALUED = new Set(["--match-head-commit", "-A", "--author-email", "-R", "--repo"]);
 
 export const PLAIN =
-  'run the merge as a plain command of its own, `gh pr merge <n> --squash [--subject "…"] [--body "…" | --body-file <file>] …`, optionally after `cd <dir> &&`: no $variables, backticks, heredocs, subshells or if/while, one merge per call.';
+  'run the merge as a plain command of its own, `gh pr merge <n> --squash [--subject "…"] [--body "…" | --body-file <file>] …`, optionally after `cd <dir> &&`: no $variables, backticks, heredocs, subshells, if/while, bash -c or --auto, one merge per call.';
 
 /**
  * The `gh pr merge` in a command: the PR it names ("" for the branch's own),
@@ -150,24 +151,35 @@ export function mergesIn(
     (w, i) =>
       !w.quoted && w.text === "pr" && !words[i + 1]?.quoted && words[i + 1]?.text === "merge",
   );
+  // A merge handed to another command as text: bash -c 'gh pr merge 7'.
+  const nested =
+    words.some((w) => w.quoted && /\bgh\b[\s\S]*\bpr\s+merge\b/.test(w.text)) &&
+    words.some((w) => !w.quoted && RUNNERS.test(w.text));
+  if (nested) return { merges: [], problem: "It runs its merge through another command." };
   if (!asks) return { merges: [], problem: null };
   if (!plainShell(command) || words.some((w) => !w.quoted && KEYWORDS.test(w.text)))
     return { merges: [], problem: "It has a shell form the hook can't follow." };
-  // The command's simple commands, without leading VAR=value assignments.
-  const commands = [[]];
+  // The command's simple commands, each with its leading VAR=value assignments.
+  const commands = [{ env: [], words: [] }];
   for (const w of words) {
-    if (w.op) commands.push([]);
-    else if (commands.at(-1).length || w.quoted || !/^\w+=/.test(w.text))
-      commands.at(-1).push(w.text);
+    const last = commands.at(-1);
+    if (w.op) commands.push({ env: [], words: [] });
+    else if (!last.words.length && !w.quoted && /^\w+=/.test(w.text)) last.env.push(w.text);
+    else last.words.push(w.text);
   }
   const merges = [];
   let dir = cwd;
-  for (const c of commands) {
+  for (const { env, words: c } of commands) {
     if (c[0] === "cd" && c[1]) dir = resolve(dir, c[1]);
     const at = c.findIndex((w, i) => w === "pr" && c[i + 1] === "merge");
+    // gh's repo or host set anywhere but on the merge itself: `export GH_REPO=…`.
+    if (at < 0 && c.some((w) => /^GH_(REPO|HOST)=/.test(w)))
+      return { merges: [], problem: "It sets GH_REPO or GH_HOST apart from the merge." };
     if (at < 0) continue;
     if (c[0] !== "gh") return { merges: [], problem: "Its merge doesn't start the command." };
-    let repo = "";
+    if (env.some((e) => e.startsWith("GH_HOST=")))
+      return { merges: [], problem: "It sets GH_HOST." };
+    let repo = env.find((e) => e.startsWith("GH_REPO="))?.slice(8) ?? "";
     for (let j = 1; j < at; j++)
       if (c[j] === "-R" || c[j] === "--repo") repo = c[++j] ?? "";
       else if (c[j].startsWith("--repo=")) repo = c[j].slice(7);
@@ -182,6 +194,8 @@ export function mergesIn(
       const attached = short ? word.slice(word[2] === "=" ? 3 : 2) : word.slice(eq + 1);
       const value = () => (eq < 0 ? (c[++j] ?? "") : attached);
       if (flag === "-s" || flag === "--squash") merge.squash = true;
+      if (flag === "--auto")
+        return { merges: [], problem: "It merges later (--auto), after the check has run." };
       if (MESSAGE.has(flag)) {
         const v = value();
         if (flag === "-t" || flag === "--subject") merge.subject = v;

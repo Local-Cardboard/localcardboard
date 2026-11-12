@@ -23,6 +23,7 @@ describe("closing phrases GitHub would act on", () => {
   });
 
   it("refuses one anywhere else", () => {
+    expect(strayCloses("This PR does not <<NOTE\nCloses #9")).toEqual(["#9"]);
     expect(strayCloses("Progress on #235. It does not close #235.")).toEqual(["#235"]);
     expect(strayCloses("It doesn’t fix #12")).toEqual(["#12"]);
     expect(strayCloses("Progress on #9; the rest will close #9 later")).toEqual(["#9"]);
@@ -78,6 +79,7 @@ describe("reading a merge out of a command", () => {
       ],
       problem: null,
     });
+    expect(mergesIn("GH_REPO=o/r gh pr merge 7 --squash").merges[0]?.repo).toBe("o/r");
     expect(mergesIn('gh pr merge -b"Fixes the (thing)."').merges[0]?.body).toBe(
       "Fixes the (thing).",
     );
@@ -97,6 +99,10 @@ describe("reading a merge out of a command", () => {
       "gh pr merge 7 --squash && gh pr merge 8 --squash",
       "gh pr merge 7 --body `cat b.md`",
       "gh pr merge 7 --squash --body-file /nowhere/b.md",
+      "bash -c 'gh pr merge 7 --squash'",
+      "gh pr merge 7 --auto --squash",
+      "export GH_REPO=o/r; gh pr merge 7 --squash",
+      "GH_HOST=x gh pr merge 7 --squash",
     ])
       expect(
         mergesIn(command, {
