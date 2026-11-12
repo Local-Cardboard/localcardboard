@@ -37,6 +37,7 @@ The session sends a new thread this brief, the ledger (each id marked `fixed: <c
 - Read only the open ids and the changed code. Mark each old id `resolved` or `still open: <reason>`.
 - You are also given the findings that Claude turned down from the outside reviewers and from Hydrogen (`docs/agents/hydrogen-review.md`), each with its reason. Say for each whether you agree, as `agree` or `real bug: <why>`.
 - **Stop rule:** a round that returns only nits ends the review. Declined nits and comment, doc or format-only fixes need no new round.
+- A turned-down Hydrogen blocker or should always gets a round, even when you approved and nothing else is open: the session sends it to you before the PR opens. A turned-down Hydrogen nit needs none.
 
 ## Last word
 
