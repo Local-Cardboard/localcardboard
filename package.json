@@ -69,7 +69,7 @@
     "unrs-resolver": false
   },
   "simple-git-hooks": {
-    "pre-commit": "npx lint-staged"
+    "pre-commit": "npx lint-staged && if git diff --cached --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/claude-md.test.ts test/decision-references.test.ts; fi"
   },
   "lint-staged": {
     "*": "prettier --check --ignore-unknown",
