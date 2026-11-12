@@ -6,9 +6,9 @@ You read and report. Never edit a file, commit, push, comment on GitHub, label o
 
 ## Before you start
 
-1. Read `AGENTS.md` if it isn't already in your context, and "Hard rules" and "Conventions" in `CLAUDE.md`.
+1. Read `AGENTS.md` (Antigravity does not load it for you) and "Hard rules" and "Conventions" in `CLAUDE.md`.
 2. Read the ticket with its comments (`gh issue view <n> --json title,body,comments`) and the spec sections it names (`docs/agents/issue-tracker.md`, "Read one spec section").
-3. Run the diff command you were given, once, and `git status --short` in the worktree. Use that one diff for the whole review.
+3. Run the diff command you were given, once, and `git status --short` in the worktree. Use that one diff for the whole review. You can open only the repository's own folder and what is inside it. When the ticket's worktree is somewhere else (T3 Code keeps a builder's under .t3 in the home folder), you are given the commit instead: read it from the repository's folder with `git diff main...<commit>` and `git show <commit>:<path>`, and say in your report that you could not run its tests.
 
 ## The review
 
@@ -33,3 +33,12 @@ H2 …
 - Claude fixes a finding of yours or turns it down with its reason. A turned-down one goes to Sol in the fix round, as an outside reviewer's does, and Sol has the last word (`docs/agents/sol-review.md`, "Last word").
 - No merge waits on you. If you are out of quota or can't be reached, the PR goes on with Sol alone and its body says so.
 - The PR body lists your findings beside Sol's in "Decided" (fixed) or "Review comments turned down".
+
+## Proved twice
+
+On Nov 12, 2026 (#342) two Hydrogen threads started with T3 Code's delegate tool, pointed only at this brief, read #322 and #320 before their PRs opened.
+
+- `AGENTS.md` was not in either thread's context at the start; each opened it. The copied `code-review` skill was listed for both.
+- #322's worktree, inside the repository's folder, could be read and its checks run. #320's, under .t3 in the home folder, was refused as outside the allowed folders, so Hydrogen read the commit from the repository's folder and ran no tests.
+- Hydrogen edited, pushed and commented on nothing.
+- #322: no findings; Sol found one gap that Hydrogen missed. #320: three findings, two the same as Sol's and one of its own that was real (a body line claiming a review of ours on a doc PR, which has none).
