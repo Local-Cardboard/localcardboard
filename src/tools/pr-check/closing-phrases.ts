@@ -6,7 +6,7 @@
 // One rule, so no wording slips through: a closing phrase may only stand as a
 // line of its own that starts a sentence (the word, then the number, alone on
 // the line). Anywhere else (mid-sentence, after "not", wrapped onto a new line)
-// it is stray. Moved here from .claude/hooks/closing-words.mjs (#319), unchanged.
+// it is stray. It was a hook's rule until #319; the hook is gone (#322).
 
 const KEYWORD = String.raw`(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)`;
 // #12, owner/repo#12, or an issue URL, as GitHub links them.
