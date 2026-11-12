@@ -29,6 +29,7 @@ H2 …
 - Say which pass each finding came from when it isn't plain.
 - This form replaces the skill's own output form: no Standards and Spec headings and no summary line.
 - APPROVE means no blocker and no should is open.
+- A finding that asks for a case the ticket doesn't list becomes a follow-up ticket unless it is a real bug in what was built (`docs/agents/pull-requests.md`, "A case the ticket didn't list"). Mark it `new case` so Claude can tell.
 
 ## What happens to your findings
 
