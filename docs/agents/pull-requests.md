@@ -102,8 +102,9 @@ Written with Matt's `pr` skill as shipped (call the Skill tool with `mattpocock-
 6. **Decided:** the technical choices, and each finding of Sol's or Hydrogen's that was fixed.
 7. **Review comments turned down:** each with its link and the reason, an outside reviewer's or Hydrogen's.
 8. **What only the reviewer on trial caught,** while a trial runs: its heading is under "What is set where".
+9. **Only Hydrogen:** on a ticket PR, each real finding only Hydrogen made, one line each, or "Hydrogen: nothing found". A doc PR, which Hydrogen doesn't read, has no such section. Whether Hydrogen stays is Ronny's cost call, and this is his list.
 
-- A section with nothing in it is left out.
+- A section with nothing in it is left out, except "Only Hydrogen" on a ticket PR.
 - Each of these gets its line in the body: a reviewer that was out, a ticket Hydrogen couldn't read, a review run on Claude in place of Sol, a "merge anyway", and "no version bump: tools only".
 - Evidence on a PR that changes a screen: the page's path and what to look at, in words. The screenshots go to Ronny in chat with the tailnet link. No image is committed to the repo for a PR body.
 - The size against the ticket's estimate goes under "Decided", with one line on a difference.

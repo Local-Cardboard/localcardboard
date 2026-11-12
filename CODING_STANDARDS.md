@@ -28,6 +28,10 @@ Three mistakes Greptile caught in M11's slice 3 after our own reviews had passed
 - **A command that fails changes nothing.** A command or shortcut that turns its input down (a selector that matches nothing, a bad time, a refused prompt) leaves the take, the playhead, playback and the scope as they were. Flag one that stops playback, leaves the timeline or clears something before its last check, and a catch that puts back only part of what it changed. (Slice 4, Nov 11, 2026: findings 13 to 17 of #266, then the same mistake in the fix for one of Greptile's comments.)
 - **Not every click has a pointer.** A click fired by Enter, Space or a script reports the pointer at (0, 0) and has no press before it. Flag pointer logic (comparing positions, pairing a click with a press) that treats every click as the pointer's.
 
+## Failures
+
+- **A "safe failure" claim needs a test.** When code calls something that can fail (git, GitHub, the file system, the database) and the code, a comment or a review reply says the failure is harmless, a test makes that call fail and shows it. Flag such a claim that has no test, and don't turn a finding down with one. On #346 a finding was turned down with "a git error always keeps the worktree"; one path removed it, and four such tests were added afterwards. (M13 retro, Nov 12, 2026; #362.)
+
 ## Names
 
 - **Code speaks the glossary.** `docs/agents/domain.md` asks every output to use `GLOSSARY.md`'s terms, and that includes names in code, tests and comments. Flag a new name that uses a word the glossary lists under _Avoid_, such as "card" for one printing (issues #21 and #30 renamed the old ones). Scryfall's and MTGJSON's own field names stay as they are, and so does the `card_` at the front of the catalogue tables (`card_printing`, `card_set`, `card_symbol`, `card_price`), which reads as "a card's" (agreed Oct 29, 2026; PR #34).
