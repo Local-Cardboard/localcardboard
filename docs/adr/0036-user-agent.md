@@ -5,7 +5,7 @@ date: Oct 28, 2026
 
 # Our User-Agent on every Scryfall and MTGJSON request
 
-Every Scryfall and MTGJSON request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped each milestone (MTGJSON added in M3), and its last number bumped for any fix that changes how we talk to Scryfall or MTGJSON
+Every Scryfall and MTGJSON request sends `LocalCardboard/<version> (+https://localcardboard.com; contact@localcardboard.com)`, with the version bumped by each milestone that changes something running in production: the site, the imports or the database (MTGJSON added in M3). A milestone's last PR bumps it if any of the milestone's PRs changed code the production build or an import runs, or added a migration; otherwise the version stays and that PR's body says "no version bump: tools only". Its last number is bumped for any fix that changes how we talk to Scryfall or MTGJSON
 
 **Why:**
 
@@ -18,3 +18,4 @@ Every Scryfall and MTGJSON request sends `LocalCardboard/<version> (+https://loc
 **Changes:**
 
 - Oct 29, 2026, widened, as Scryfall recommends: added "and its last number bumped for any fix that changes how we talk to Scryfall or MTGJSON"
+- Nov 12, 2026, narrowed (Ronny, [#305](https://github.com/Local-Cardboard/localcardboard/issues/305)): the version goes up only when a milestone changes what runs in production, not at every milestone. The version is part of the name we send Scryfall and MTGJSON, and Scryfall asks that it be accurate and go up on "notable changes and fixes"; a number that moves when nothing they could notice has changed tells them nothing. A tool-only milestone (docs, CI, agent scripts, dev-only pages) leaves it alone: M13 stays at 0.5.0 and M5 ships as 0.6.0

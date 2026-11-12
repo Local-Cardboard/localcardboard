@@ -1,0 +1,7 @@
+# CodeRabbit reviews a PR only when asked: the session comments
+# `@coderabbitai review` when a PR opens and once more for a re-check
+# (docs/agents/greptile.md). Its hourly allowance is shared by every PR the
+# bot opens, so a review of every push spent it (docs/research/coderabbit.md).
+reviews:
+  auto_review:
+    enabled: false
