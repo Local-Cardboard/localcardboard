@@ -68,6 +68,8 @@ describe("pr:reply", () => {
     for (const [args, file] of [
       [["346"], replies],
       [["#346", "replies.json"], replies],
+      [["0", "replies.json"], replies],
+      [["12345678901234567890", "replies.json"], replies],
       [["346", "replies.json", "extra"], replies],
       [["346", "replies.json"], "not json"],
       [["346", "replies.json"], JSON.stringify([["4556107848", "a string id"]])],

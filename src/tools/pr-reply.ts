@@ -52,7 +52,9 @@ export type PrReplyDeps = {
 /** pr:reply itself: posts each reply in order, returns the exit code. */
 export async function runPrReply(args: string[], deps: PrReplyDeps): Promise<number> {
   const [prArg, file, ...rest] = args;
-  if (prArg === undefined || !/^\d+$/.test(prArg) || file === undefined || rest.length > 0) {
+  const pr = /^\d+$/.test(prArg ?? "") ? Number(prArg) : 0;
+  // 0 and a number too long to hold exactly are no PR's: nothing is read or posted.
+  if (!Number.isSafeInteger(pr) || pr < 1 || file === undefined || rest.length > 0) {
     deps.print(USAGE);
     return 2;
   }
@@ -62,7 +64,6 @@ export async function runPrReply(args: string[], deps: PrReplyDeps): Promise<num
     deps.print(USAGE);
     return 2;
   }
-  const pr = Number(prArg);
   const notPosted: string[] = [];
   for (const [index, entry] of replies.entries()) {
     const label = entry.to === "pr" ? `PR comment (entry ${index + 1})` : `reply to ${entry.to}`;
