@@ -64,6 +64,10 @@ export type PrReader = {
   labels(pr: number): Promise<string[]>;
   /** Every open PR in the repo, whoever wrote it. */
   openPullRequests(): Promise<OpenPr[]>;
+
+  // #319: closing words, and the squash message.
+  /** The PR's title and body, and its commits' subject lines, oldest first. */
+  wording(pr: number): Promise<PrWording>;
 };
 
 // #317: what changedFiles and mainChangedSince answer.
@@ -77,6 +81,23 @@ export type MainChanges = { files: string[]; complete: boolean };
 // #318: what openPullRequests answers.
 /** An open PR: its number, who wrote it, by login, and its body. */
 export type OpenPr = { number: number; author: string; body: string };
+
+// #319: what wording answers.
+/** A PR's title and body, and each commit's subject, a merge of main marked. */
+export type PrWording = {
+  title: string;
+  body: string;
+  commits: { subject: string; merge: boolean }[];
+};
+
+/**
+ * #319: the one call pr:merge makes that changes anything, kept apart from
+ * PrReader. A squash of the PR that deletes its branch, refused by GitHub unless
+ * `commit` is still the PR's last commit. Throws GithubError when GitHub refuses.
+ */
+export type PrMerger = {
+  merge(pr: number, squash: { commit: string; subject: string; body: string }): Promise<void>;
+};
 
 /** What a condition is given: the PR, its last commit, the time, and the reader. */
 export type Subject = {

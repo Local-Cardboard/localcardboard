@@ -118,6 +118,9 @@ describe("pr:ready", () => {
         head: { sha: LAST_COMMIT },
         state: "open",
         merged: false,
+        // #319: no stray closing words.
+        title: "pr:ready reads GitHub",
+        body: "Closes #316",
       },
       [`repos/{owner}/{repo}/commits/${LAST_COMMIT}/check-runs?per_page=100`]: {
         check_runs: [
@@ -138,8 +141,8 @@ describe("pr:ready", () => {
       },
       // Outside reviewers (#331): both read an earlier commit; one finding, answered.
       "repos/{owner}/{repo}/pulls/329/commits?per_page=100&page=1": [
-        { sha: EARLIER },
-        { sha: LAST_COMMIT },
+        { sha: EARLIER, commit: { message: "Earlier (#316)" }, parents: [{}] },
+        { sha: LAST_COMMIT, commit: { message: "Last (#316)\n\nBody." }, parents: [{}] },
       ],
       [`repos/{owner}/{repo}/commits/${EARLIER}/check-runs?per_page=100`]: {
         check_runs: [

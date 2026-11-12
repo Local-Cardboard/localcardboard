@@ -1,5 +1,6 @@
 import { behindMain } from "./conditions/behind-main";
 import { ci } from "./conditions/ci";
+import { closingWords } from "./conditions/closing-words"; // #319
 import { findingsAnswered } from "./conditions/findings-answered";
 import { ourReview } from "./conditions/our-review";
 import { reviewersRead } from "./conditions/reviewers-read";
@@ -18,4 +19,5 @@ export const CONDITIONS: Condition[] = [
   // #318
   ronnyOk,
   questions,
+  closingWords, // #319
 ];

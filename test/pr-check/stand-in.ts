@@ -3,10 +3,13 @@ import type {
   MainChanges,
   OpenPr,
   PrComment,
+  PrMerger,
   PrReader,
   PrState,
+  PrWording,
 } from "@/tools/pr-check/types";
 import { runPrReady } from "@/tools/pr-ready";
+import { runPrMerge } from "@/tools/pr-merge"; // #319
 import { GithubError } from "@/tools/pr-check/github";
 import type { Condition } from "@/tools/pr-check/types";
 
@@ -43,6 +46,17 @@ export type Facts = {
   // a question for Ronny.
   labels?: string[];
   openPrs?: OpenPr[];
+
+  // #319. Unless a test says otherwise the wording has no closing words off a line
+  // of their own.
+  wording?: PrWording;
+};
+
+// #319
+export const WORDING: PrWording = {
+  title: "pr:merge checks a PR, then merges it",
+  body: "Closes #319\n\n## Summary\n\nOne command merges a ready PR.",
+  commits: [{ subject: "npm run pr:merge merges a ready PR (#319)", merge: false }],
 };
 
 /** A comment on the PR's conversation, its other fields filled in. */
@@ -130,6 +144,13 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       if (facts.failing) throw new GithubError(facts.failing, false);
       return facts.openPrs ?? [];
     },
+
+    // #319
+    async wording(pr) {
+      asked.push(`wording ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.wording ?? WORDING;
+    },
   };
 }
 
@@ -142,6 +163,44 @@ export async function ranPrReady(
   const lines: string[] = [];
   const code = await runPrReady(args, {
     github,
+    now: options.now ?? NOW,
+    print: (line) => lines.push(line),
+    ...(options.conditions && { conditions: options.conditions }),
+  });
+  return { code, printed: lines.join("\n") };
+}
+
+// #319: pr:merge.
+/**
+ * A stand-in for the merge: records each one asked for, and refuses it as GitHub
+ * does when `head` (the PR's last commit by then) isn't the commit named.
+ */
+export function mergerStandIn(head = LAST_COMMIT): PrMerger & { merged: unknown[] } {
+  const merged: unknown[] = [];
+  return {
+    merged,
+    async merge(pr, squash) {
+      if (squash.commit !== head)
+        throw new GithubError(
+          "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)",
+          false,
+        );
+      merged.push({ pr, ...squash });
+    },
+  };
+}
+
+/** Runs pr:merge as the command would, and returns its exit code and what it printed. */
+export async function ranPrMerge(
+  args: string[],
+  github: PrReader,
+  merger: PrMerger,
+  options: { now?: Date; conditions?: Condition[] } = {},
+) {
+  const lines: string[] = [];
+  const code = await runPrMerge(args, {
+    github,
+    merger,
     now: options.now ?? NOW,
     print: (line) => lines.push(line),
     ...(options.conditions && { conditions: options.conditions }),

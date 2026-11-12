@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+import { GithubError, githubReader } from "@/tools/pr-check/github";
+import { githubMerger } from "@/tools/pr-check/merge";
+import type { Condition, PrMerger } from "@/tools/pr-check/types";
+import { LAST_COMMIT, mergerStandIn, ranPrMerge, standIn } from "./pr-check/stand-in";
+
+// pr:merge (src/tools/pr-merge.ts) through its run function, with stand-ins for
+// GitHub's reads and for the merge. The closing-words tests are in
+// test/pr-check/closing-words.test.ts.
+const met: Condition = { name: "met", waits: async () => [] };
+const ready = { conditions: [met] };
+const NEWER = "9f1c2e0b6d4a8f3e5c7b9a1d2e4f6a8c0b2d4e6f";
+
+describe("pr:merge", () => {
+  it("merges a ready PR on the commit it checked, and prints one line for chat", async () => {
+    const merger = mergerStandIn();
+
+    const { code, printed } = await ranPrMerge(["#319"], standIn(), merger, ready);
+
+    expect(merger.merged).toEqual([
+      {
+        pr: 319,
+        commit: LAST_COMMIT,
+        subject: "pr:merge checks a PR, then merges it (#319)",
+        body: "npm run pr:merge merges a ready PR (#319)",
+      },
+    ]);
+    expect(printed).toBe("Merged #319 at 43d59a8: pr:merge checks a PR, then merges it");
+    expect(code).toBe(0);
+  });
+
+  it("doesn't merge a PR that isn't ready, and says what it waits for", async () => {
+    const merger = mergerStandIn();
+    const waiting: Condition = { name: "ci", waits: async () => ["CI to finish on 43d59a8"] };
+
+    const { code, printed } = await ranPrMerge(["319"], standIn(), merger, {
+      conditions: [waiting],
+    });
+
+    expect(printed).toBe("#319 at 43d59a8 waits for:\n- CI to finish on 43d59a8\nNot merged.");
+    expect(code).toBe(1);
+    expect(merger.merged).toEqual([]);
+  });
+
+  it("fails the merge when a commit was pushed after the check", async () => {
+    const merger = mergerStandIn(NEWER);
+
+    const { code, printed } = await ranPrMerge(["319"], standIn(), merger, ready);
+
+    expect(printed).toBe(
+      "#319 at 43d59a8: not merged: GraphQL: Head branch was modified. " +
+        "Review and try the merge again. (mergePullRequest)",
+    );
+    expect(code).toBe(5);
+    expect(merger.merged).toEqual([]);
+  });
+
+  it("counts a merge GitHub made even when gh failed afterwards", async () => {
+    const github = standIn();
+    let reads = 0;
+    const merged = {
+      ...github,
+      async pullRequest(pr: number) {
+        reads++;
+        return reads === 1
+          ? github.pullRequest(pr)
+          : { commit: LAST_COMMIT, state: "merged" as const };
+      },
+    };
+    const merger: PrMerger = {
+      async merge() {
+        throw new GithubError("failed to delete local branch m13-319-pr-merge", false);
+      },
+    };
+
+    const { code, printed } = await ranPrMerge(["319"], merged, merger, ready);
+
+    expect(printed).toBe(
+      "Merged #319 at 43d59a8: pr:merge checks a PR, then merges it\n" +
+        "(gh said afterwards: failed to delete local branch m13-319-pr-merge)",
+    );
+    expect(code).toBe(0);
+  });
+
+  it("writes the squash message: the title, then the branch's commit subjects", async () => {
+    const merger = mergerStandIn();
+    const github = standIn({
+      wording: {
+        title: "Search: the set word",
+        body: "Closes #210",
+        commits: [
+          { subject: "e: finds a card by its set code (#210)", merge: false },
+          { subject: "Merge remote-tracking branch 'origin/main' into m9-210", merge: true },
+          { subject: "e: an unknown set code warns (#210)", merge: false },
+        ],
+      },
+    });
+
+    await ranPrMerge(["212"], github, merger, ready);
+
+    expect(merger.merged).toEqual([
+      expect.objectContaining({
+        subject: "Search: the set word (#212)",
+        body: "e: finds a card by its set code (#210)\ne: an unknown set code warns (#210)",
+      }),
+    ]);
+  });
+
+  it("refuses a wrong argument, a closed PR and an unreadable GitHub without merging", async () => {
+    const merger = mergerStandIn();
+
+    expect(await ranPrMerge(["main"], standIn(), merger, ready)).toEqual({
+      code: 2,
+      printed: "Usage: npm run pr:merge <PR number>",
+    });
+    expect(await ranPrMerge(["307"], standIn({ state: "merged" }), merger, ready)).toEqual({
+      code: 3,
+      printed: "#307 at 43d59a8: already merged, so there is nothing to check",
+    });
+    expect(await ranPrMerge(["319"], standIn({ failing: "gh: HTTP 502" }), merger)).toEqual({
+      code: 4,
+      printed: "Couldn't read GitHub: gh: HTTP 502",
+    });
+    expect(merger.merged).toEqual([]);
+  });
+
+  it("asks gh for a squash that deletes the branch and names the checked commit", async () => {
+    const calls: string[][] = [];
+    const merger = githubMerger((args) => {
+      calls.push(args);
+      return "";
+    });
+
+    await merger.merge(319, { commit: LAST_COMMIT, subject: "Title (#319)", body: "a\nb" });
+
+    expect(calls).toEqual([
+      [
+        ...["pr", "merge", "319", "--squash", "--delete-branch"],
+        ...["--match-head-commit", LAST_COMMIT, "--subject", "Title (#319)", "--body", "a\nb"],
+      ],
+    ]);
+  });
+
+  it("reads each commit's subject line, and marks a merge of main by its two parents", async () => {
+    const github = githubReader(([, path]) => {
+      if (path === "repos/{owner}/{repo}/pulls/212")
+        return JSON.stringify({ title: "Search: the set word", body: null });
+      if (path === "repos/{owner}/{repo}/pulls/212/commits?per_page=100&page=1")
+        return JSON.stringify([
+          { commit: { message: "e: finds a set (#210)\n\nLonger.\n" }, parents: [{}] },
+          { commit: { message: "Merge branch 'main' into m9-210" }, parents: [{}, {}] },
+        ]);
+      throw new Error(`no answer for ${path}`);
+    });
+
+    expect(await github.wording(212)).toEqual({
+      title: "Search: the set word",
+      body: "",
+      commits: [
+        { subject: "e: finds a set (#210)", merge: false },
+        { subject: "Merge branch 'main' into m9-210", merge: true },
+      ],
+    });
+  });
+
+  it("passes on gh's first line when GitHub refuses the merge", async () => {
+    const merger = githubMerger(() => {
+      throw Object.assign(new Error("Command failed"), {
+        stderr: "GraphQL: Head branch was modified. (mergePullRequest)\nmore\n",
+      });
+    });
+
+    await expect(
+      merger.merge(319, { commit: LAST_COMMIT, subject: "s", body: "b" }),
+    ).rejects.toThrow("GraphQL: Head branch was modified. (mergePullRequest)");
+  });
+});

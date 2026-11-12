@@ -5,7 +5,7 @@ import type { CheckRun, OpenPr, PrComment, PrReader } from "./types";
 export type Gh = (args: string[]) => string;
 
 // gh's error message is kept (not printed) so the command can say it in one line.
-const gh: Gh = (args) =>
+export const gh: Gh = (args) =>
   execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 /** A read of GitHub that failed, with gh's own first line as the message. */
@@ -16,6 +16,13 @@ export class GithubError extends Error {
   ) {
     super(message);
   }
+}
+
+/** A failed gh run as a GithubError, gh's own first line as its message. */
+export function ghFailure(error: unknown): GithubError {
+  const said = String((error as { stderr?: unknown }).stderr ?? "").trim();
+  const line = said.split("\n")[0] || (error as Error).message;
+  return new GithubError(line, /\(HTTP 404\)/.test(said));
 }
 
 const REPO = "repos/{owner}/{repo}"; // gh fills these in from the clone
@@ -30,9 +37,7 @@ export function githubReader(run: Gh = gh): PrReader {
     try {
       out = run(["api", `${REPO}/${path}`]);
     } catch (error) {
-      const said = String((error as { stderr?: unknown }).stderr ?? "").trim();
-      const line = said.split("\n")[0] || (error as Error).message;
-      throw new GithubError(line, /\(HTTP 404\)/.test(said));
+      throw ghFailure(error);
     }
     return JSON.parse(out) as T;
   };
@@ -122,6 +127,15 @@ export function githubReader(run: Gh = gh): PrReader {
         author: found.user?.login ?? "",
         body: found.body ?? "",
       }));
+    },
+
+    // #319: a commit with two parents is a merge of main into the branch.
+    async wording(pr) {
+      const { title, body } = get<{ title: string; body: string | null }>(`pulls/${pr}`);
+      const commits = getAll<{ commit: { message: string }; parents: unknown[] }>(
+        `pulls/${pr}/commits`,
+      ).map((c) => ({ subject: c.commit.message.split("\n")[0]!, merge: c.parents.length > 1 }));
+      return { title, body: body ?? "", commits };
     },
   };
 }
