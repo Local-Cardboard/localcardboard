@@ -20,7 +20,7 @@
 // a list (nothing posted).
 
 import { readFileSync } from "node:fs";
-import { gh, ghFailure, type Gh } from "./pr-check/github";
+import { gh, ghFailure, GithubError, type Gh } from "./pr-check/github";
 
 const USAGE = 'Usage: npm run pr:reply <PR number> <file of [comment id or "pr", body] pairs>';
 
@@ -51,8 +51,16 @@ export async function runPrReply(args: string[], deps: PrReplyDeps): Promise<num
   let posted = 0;
   for (const [index, entry] of replies.entries()) {
     const label = entry.to === "pr" ? `PR comment (entry ${index + 1})` : `reply to ${entry.to}`;
-    await post(deps.github, pr, entry);
-    deps.print(`posted: ${label}`);
+    let first: GithubError | null = null;
+    try {
+      await post(deps.github, pr, entry);
+    } catch (error) {
+      if (!(error instanceof GithubError)) throw error;
+      first = error;
+      await post(deps.github, pr, entry);
+    }
+    const retried = first === null ? "" : ` (on the second try; the first: ${first.message})`;
+    deps.print(`posted: ${label}${retried}`);
     posted++;
   }
   deps.print(`Posted ${posted} of ${replies.length}.`);

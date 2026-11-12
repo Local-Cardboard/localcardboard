@@ -73,4 +73,18 @@ describe("pr:reply", () => {
       expect(wrong.code).toBe(2);
     }
   });
+
+  it("tries a post that fails once again, and counts it as posted", async () => {
+    const { run, runs } = standIn({ "body=Fixed in 1a2b3c4.": 1 });
+
+    const { code, lines } = await ran(["346", "replies.json"], replies, run);
+
+    expect(runs).toEqual([replyArgs, replyArgs, commentArgs]);
+    expect(lines).toEqual([
+      "posted: reply to 4556107848 (on the second try; the first: HTTP 502: Bad Gateway (https://api.github.com/...))",
+      "posted: PR comment (entry 2)",
+      "Posted 2 of 2.",
+    ]);
+    expect(code).toBe(0);
+  });
 });
