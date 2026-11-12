@@ -49,7 +49,7 @@ describe("pr:ready", () => {
 
     await ranPrReady(["329"], github, { conditions });
 
-    expect(github.asked[0]).toBe("lastCommit 329");
+    expect(github.asked[0]).toBe("pullRequest 329");
     expect(seen).toEqual([LAST_COMMIT, LAST_COMMIT]);
   });
 
@@ -70,10 +70,50 @@ describe("pr:ready", () => {
     }
   });
 
+  it("refuses a closed or merged PR before checking anything", async () => {
+    for (const [state, line] of [
+      ["closed", "#307 at 43d59a8: closed without merging, so there is nothing to check"],
+      ["merged", "#307 at 43d59a8: already merged, so there is nothing to check"],
+    ] as const) {
+      const github = standIn({ state, checkRuns: passed });
+      const seen: string[] = [];
+
+      const { code, printed } = await ranPrReady(["307"], github, {
+        conditions: [waitsFor("one", [], seen)],
+      });
+
+      expect(printed).toBe(line);
+      expect(code).toBe(3);
+      expect(seen).toEqual([]);
+      expect(github.asked).toEqual(["pullRequest 307"]);
+    }
+  });
+
+  it("says plainly when there is no PR with that number", async () => {
+    const { code, printed } = await ranPrReady(["999999"], standIn({ state: null }));
+
+    expect(printed).toBe("There is no PR #999999.");
+    expect(code).toBe(2);
+  });
+
+  it("ends a failed read of GitHub in one plain line", async () => {
+    const { code, printed } = await ranPrReady(
+      ["329"],
+      standIn({ failing: "gh: HTTP 502 Bad Gateway" }),
+    );
+
+    expect(printed).toBe("Couldn't read GitHub: gh: HTTP 502 Bad Gateway");
+    expect(code).toBe(4);
+  });
+
   it("makes no call that changes anything: every gh call is a plain read", async () => {
     const calls: string[][] = [];
     const answers: Record<string, unknown> = {
-      "repos/{owner}/{repo}/pulls/329": { head: { sha: LAST_COMMIT } },
+      "repos/{owner}/{repo}/pulls/329": {
+        head: { sha: LAST_COMMIT },
+        state: "open",
+        merged: false,
+      },
       [`repos/{owner}/{repo}/commits/${LAST_COMMIT}/check-runs?per_page=100`]: {
         check_runs: [
           {
@@ -109,5 +149,45 @@ describe("pr:ready", () => {
     );
     expect(calls.length).toBeGreaterThan(0);
     for (const args of calls) expect(args).toEqual(["api", args[1]]);
+  });
+
+  describe("reading GitHub through gh", () => {
+    /** A gh that answers the PR read with this, or fails as execFileSync does. */
+    const gh = (answer: unknown) =>
+      githubReader(() => {
+        if (answer instanceof Error) throw answer;
+        return JSON.stringify(answer);
+      });
+    /** How execFileSync fails when gh exits non-zero: gh's message is on stderr. */
+    const ghFailed = (stderr: string) =>
+      Object.assign(new Error("Command failed: gh api ..."), { status: 1, stderr });
+
+    it("tells a merged PR from one closed without merging", async () => {
+      const merged = gh({ head: { sha: LAST_COMMIT }, state: "closed", merged: true });
+      const closed = gh({ head: { sha: LAST_COMMIT }, state: "closed", merged: false });
+
+      expect((await ranPrReady(["332"], merged)).printed).toContain("already merged");
+      expect((await ranPrReady(["307"], closed)).printed).toContain("closed without merging");
+    });
+
+    it("takes GitHub's Not Found as no PR with that number", async () => {
+      const github = gh(ghFailed("gh: Not Found (HTTP 404)\n"));
+
+      expect(await ranPrReady(["999999"], github)).toEqual({
+        code: 2,
+        printed: "There is no PR #999999.",
+      });
+    });
+
+    it("passes on gh's own first line when anything else fails", async () => {
+      const github = gh(
+        ghFailed("error connecting to api.github.com\ncheck your internet connection\n"),
+      );
+
+      expect(await ranPrReady(["329"], github)).toEqual({
+        code: 4,
+        printed: "Couldn't read GitHub: error connecting to api.github.com",
+      });
+    });
   });
 });

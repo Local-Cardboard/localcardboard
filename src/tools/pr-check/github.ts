@@ -4,7 +4,19 @@ import type { CheckRun, PrReader } from "./types";
 /** Runs gh with these arguments and returns what it printed. */
 export type Gh = (args: string[]) => string;
 
-const gh: Gh = (args) => execFileSync("gh", args, { encoding: "utf8" });
+// gh's error message is kept (not printed) so the command can say it in one line.
+const gh: Gh = (args) =>
+  execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+
+/** A read of GitHub that failed, with gh's own first line as the message. */
+export class GithubError extends Error {
+  constructor(
+    message: string,
+    readonly notFound: boolean,
+  ) {
+    super(message);
+  }
+}
 
 const REPO = "repos/{owner}/{repo}"; // gh fills these in from the clone
 
@@ -13,10 +25,28 @@ const REPO = "repos/{owner}/{repo}"; // gh fills these in from the clone
  * a GET: no method, field or input flag, so it can't change anything.
  */
 export function githubReader(run: Gh = gh): PrReader {
-  const get = <T>(path: string): T => JSON.parse(run(["api", `${REPO}/${path}`])) as T;
+  const get = <T>(path: string): T => {
+    let out: string;
+    try {
+      out = run(["api", `${REPO}/${path}`]);
+    } catch (error) {
+      const said = String((error as { stderr?: unknown }).stderr ?? "").trim();
+      const line = said.split("\n")[0] || (error as Error).message;
+      throw new GithubError(line, /\(HTTP 404\)/.test(said));
+    }
+    return JSON.parse(out) as T;
+  };
   return {
-    async lastCommit(pr) {
-      return get<{ head: { sha: string } }>(`pulls/${pr}`).head.sha;
+    async pullRequest(pr) {
+      let found;
+      try {
+        found = get<{ head: { sha: string }; state: string; merged: boolean }>(`pulls/${pr}`);
+      } catch (error) {
+        if (error instanceof GithubError && error.notFound) return null;
+        throw error;
+      }
+      const state = found.merged ? "merged" : found.state === "open" ? "open" : "closed";
+      return { commit: found.head.sha, state };
     },
     async checkRuns(commit) {
       const { check_runs } = get<{ check_runs: GhCheckRun[] }>(

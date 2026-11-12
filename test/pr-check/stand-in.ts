@@ -1,5 +1,6 @@
-import type { CheckRun, PrReader } from "@/tools/pr-check/types";
+import type { CheckRun, PrReader, PrState } from "@/tools/pr-check/types";
 import { runPrReady } from "@/tools/pr-ready";
+import { GithubError } from "@/tools/pr-check/github";
 import type { Condition } from "@/tools/pr-check/types";
 
 // A stand-in for GitHub and git, for pr:ready's tests: the facts about one PR in,
@@ -10,6 +11,10 @@ export const NOW = new Date("2026-11-12T17:20:00Z");
 
 export type Facts = {
   lastCommit?: string;
+  /** open unless given; null when there is no PR with that number. */
+  state?: PrState | null;
+  /** Every read fails with this, as gh does when GitHub can't be reached. */
+  failing?: string;
   checkRuns?: CheckRun[];
   pushedAt?: Date | null;
 };
@@ -18,13 +23,16 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
   const asked: string[] = [];
   const commit = facts.lastCommit ?? LAST_COMMIT;
   const onCommit = (sha: string) => {
+    if (facts.failing) throw new GithubError(facts.failing, false);
     if (sha !== commit) throw new Error(`asked about ${sha}, not the last commit ${commit}`);
   };
   return {
     asked,
-    async lastCommit(pr) {
-      asked.push(`lastCommit ${pr}`);
-      return commit;
+    async pullRequest(pr) {
+      asked.push(`pullRequest ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      if (facts.state === null) return null;
+      return { commit, state: facts.state ?? "open" };
     },
     async checkRuns(sha) {
       asked.push(`checkRuns ${sha}`);

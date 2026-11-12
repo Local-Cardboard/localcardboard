@@ -14,10 +14,15 @@ export type CheckRun = {
   startedAt: string | null;
 };
 
+export type PrState = "open" | "closed" | "merged";
+
 /** The facts about a PR the check asks for, each a question GitHub or git answers. */
 export type PrReader = {
-  /** The PR's last commit, the one everything is checked against. */
-  lastCommit(pr: number): Promise<string>;
+  /**
+   * The PR's last commit, the one everything is checked against, and whether it
+   * is open; null when there is no PR with that number.
+   */
+  pullRequest(pr: number): Promise<{ commit: string; state: PrState } | null>;
   /** The check runs on that commit. */
   checkRuns(commit: string): Promise<CheckRun[]>;
   /** When that commit reached GitHub, or null when GitHub hasn't said. */

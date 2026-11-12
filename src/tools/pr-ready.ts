@@ -4,7 +4,12 @@
 //
 //   npm run pr:ready 329
 //
-// It exits 0 when ready, 1 when the PR waits for something, 2 on a wrong argument.
+// Exit codes, each with one plain line:
+//   0  ready
+//   1  waits for something (the list follows)
+//   2  a wrong argument, or no PR with that number
+//   3  the PR is closed or already merged, so there is nothing to check
+//   4  GitHub couldn't be read (gh's own first line follows)
 // GitHub is read through gh, so run it inside this repo's clone.
 //
 // Adding a condition: write src/tools/pr-check/conditions/<name>.ts exporting a
@@ -14,7 +19,7 @@
 // read on PrReader (types.ts), answered in github.ts and in the tests' stand-in.
 
 import { checkPr } from "./pr-check/check";
-import { githubReader } from "./pr-check/github";
+import { GithubError, githubReader } from "./pr-check/github";
 import type { Condition, PrReader } from "./pr-check/types";
 
 const USAGE = "Usage: npm run pr:ready <PR number>";
@@ -34,8 +39,24 @@ export async function runPrReady(args: string[], deps: PrReadyDeps): Promise<num
     deps.print(USAGE);
     return 2;
   }
-  const verdict = await checkPr(Number(pr), deps.github, deps.now, deps.conditions);
+  let verdict;
+  try {
+    verdict = await checkPr(Number(pr), deps.github, deps.now, deps.conditions);
+  } catch (error) {
+    if (!(error instanceof GithubError)) throw error;
+    deps.print(`Couldn't read GitHub: ${error.message}`);
+    return 4;
+  }
+  if (verdict.state === "missing") {
+    deps.print(`There is no PR #${verdict.pr}.`);
+    return 2;
+  }
   const at = `#${verdict.pr} at ${verdict.commit.slice(0, 7)}`;
+  if (verdict.state !== "open") {
+    const why = verdict.state === "merged" ? "already merged" : "closed without merging";
+    deps.print(`${at}: ${why}, so there is nothing to check`);
+    return 3;
+  }
   if (verdict.waits.length === 0) {
     deps.print(`${at}: ready`);
     return 0;
