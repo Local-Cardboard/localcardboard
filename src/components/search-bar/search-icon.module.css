@@ -1,0 +1,728 @@
+/* The search bar's icon (SearchIcon.tsx; Ronny and Claude, Nov 11, 2026): a
+   magnifier at rest, a fan of three cards when the bar is in use, a shuffling
+   stack while a search is in flight, and a lifted Amber card when it is done.
+   It reads its colours from the bar (--sb-icon, --sb-bar, --sb-found in
+   search-bar.module.css).
+
+   1. The box, the magnifier and a card.
+   2. The fan: where the cards sit, and how they come from and go back to the
+      magnifier.
+   3. The shuffle.
+
+   The box is 24px (Ronny picked 24 from 20, 24 and 28 on his phone, Nov 9:
+   at 20 the cards blurred together); everything inside is laid out in px on
+   that grid and stacked in it. Typed text starts 44px into the bar: 12px,
+   the icon, 8px. */
+.icon {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  --icon: var(--sb-icon);
+  --bar: var(--sb-bar);
+  --in: var(--sb-ease-out); /* what comes, goes and settles */
+  /* House ease-in-out, as all movement on screen: the morph, and the bar's
+     words that come back with it. */
+  --morph: var(--sb-move);
+}
+
+.glass {
+  position: absolute;
+  inset: 0;
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+  stroke-linecap: round;
+}
+
+/* The lens is the magnifier's ring at rest and, the rest of the time, a card
+   lying exactly under the closed deck's top card. Going back to the
+   magnifier is a real morph, its two halves overlapping: as the fan closes
+   and thins out (part 2), this card, under it, is already widening
+   and rounding into the ring, its fill emptying and its outline turning into
+   the ring's stroke, so the ring grows out from behind the cards. The handle
+   draws out last. Going the other way it plays backwards. Everything eases
+   in and out on the house curve (Ronny, Nov 11: the first version, on
+   ease-out, was front-loaded; he chose this curve over a gentler one). */
+.lens {
+  x: 8px;
+  y: 5px;
+  width: 8px;
+  height: 11px;
+  rx: 1.2px;
+  fill: var(--icon);
+  fill-opacity: 1;
+  stroke: var(--bar);
+  stroke-width: 1.25px;
+  opacity: 0;
+  transition:
+    x 240ms var(--morph),
+    y 240ms var(--morph),
+    width 240ms var(--morph),
+    height 240ms var(--morph),
+    rx 240ms var(--morph),
+    fill-opacity 240ms var(--morph),
+    stroke 240ms var(--morph),
+    stroke-width 240ms var(--morph),
+    opacity 60ms linear 200ms;
+}
+
+.icon:is([data-state="rest"], [data-out]) .lens {
+  x: 4.75px;
+  y: 4.75px;
+  width: 12.5px;
+  height: 12.5px;
+  rx: 6.25px;
+  fill-opacity: 0;
+  stroke: var(--icon);
+  stroke-width: 1.75px;
+  opacity: 1;
+  transition:
+    x 260ms var(--morph) 30ms,
+    y 260ms var(--morph) 30ms,
+    width 260ms var(--morph) 30ms,
+    height 260ms var(--morph) 30ms,
+    rx 260ms var(--morph) 30ms,
+    fill-opacity 260ms var(--morph) 30ms,
+    stroke 260ms var(--morph) 30ms,
+    stroke-width 260ms var(--morph) 30ms,
+    /* Not at once: from a found card (lifted) or a search ended early (cards
+       anywhere) the lens's card is not covered, and must not pop in. */
+    opacity 90ms linear 40ms;
+}
+
+/* The handle draws out of the ring as the ring finishes, and draws back in
+   as it starts to square up. */
+.handle {
+  fill: none;
+  stroke: var(--icon);
+  stroke-width: 1.75px;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  transition:
+    stroke-dashoffset 100ms var(--morph),
+    opacity 40ms linear 70ms;
+}
+
+.icon:is([data-state="rest"], [data-out]) .handle {
+  stroke-dashoffset: 0;
+  opacity: 1;
+  transition:
+    stroke-dashoffset 120ms var(--morph) 170ms,
+    opacity 40ms linear 170ms;
+}
+
+/* A card: 8 by 11 at (8, 5), in its own grey (--icon), with a 1.25px outline
+   in the bar's colour centred on its edge, so overlapping cards read apart.
+   The box is the outline's outer edge; the grey fills inside the border. */
+.card {
+  position: absolute;
+  left: 7.375px;
+  top: 4.375px;
+  width: 9.25px;
+  height: 12.25px;
+  box-sizing: border-box;
+  border: 1.25px solid var(--bar);
+  border-radius: 1.825px;
+  background: var(--icon) padding-box;
+}
+
+.found {
+  background-color: var(--sb-found);
+  opacity: 0;
+  transition: opacity 120ms var(--in);
+}
+
+/* Amber comes in over 200ms and goes in 120ms, quicker than the card around it. */
+.icon[data-state="found"] .found {
+  opacity: 1;
+  transition-duration: 200ms;
+}
+
+/* Reduced motion: no morph. The magnifier and the cards fade into each other. */
+@media (prefers-reduced-motion: reduce) {
+  .icon[data-state] .lens {
+    x: 4.75px;
+    y: 4.75px;
+    width: 12.5px;
+    height: 12.5px;
+    rx: 6.25px;
+    fill-opacity: 0;
+    stroke: var(--icon);
+    stroke-width: 1.75px;
+    transition: opacity 150ms var(--in);
+  }
+
+  .icon[data-state] .handle {
+    stroke-dashoffset: 0;
+    transition: opacity 150ms var(--in);
+  }
+}
+
+/* 2. The fan: three upright cards turning about the pivot (12, 22), below the
+   cards. Places: left −22°, centre 0°, right 22°. The fan shows and hides as
+   one group, opens from closed as the bar is used, and the centre card lifts
+   3px and turns Amber when a search finds something. The shuffle is in part 3. */
+.deck,
+.cards,
+.place,
+.move {
+  position: absolute;
+  inset: 0;
+}
+
+.place,
+.move {
+  transform-origin: 12px 22px;
+}
+
+/* The whole fan shows and hides as one, so cards never show through each
+   other. It hands over to the magnifier's lens, which lies under it as a
+   card and morphs (part 1); the two halves overlap. */
+.deck {
+  transform-origin: 12px 10.5px;
+  transition:
+    opacity 120ms var(--morph) 80ms,
+    transform 150ms var(--morph);
+}
+
+/* Going back to the magnifier: the fan closes (200ms) and thins out as the
+   lens, under it, grows into the ring. */
+.icon[data-state="rest"] .deck {
+  opacity: 0;
+  transition: opacity 140ms var(--morph) 50ms;
+}
+
+/* A search ended early (data-out): the cards are held wherever they are, so
+   they cannot close first. They draw in towards the middle and thin out, as
+   the lens's card, under them, morphs. */
+.icon[data-out] .deck {
+  opacity: 0;
+  transform: scale(0.7);
+  transition:
+    opacity 140ms var(--morph) 30ms,
+    transform 180ms var(--morph);
+}
+
+.place {
+  transition: transform 250ms var(--in);
+}
+
+.left {
+  transform: rotate(-22deg);
+}
+
+.centre {
+  transform: rotate(0deg);
+}
+
+.right {
+  transform: rotate(22deg);
+}
+
+/* As the fan opens, the cards follow 20ms apart. Only then: the stagger would
+   otherwise hold back the found card settling as a new shuffle starts. */
+.icon[data-state="deck"] .centre {
+  transition-delay: 20ms;
+}
+
+.icon[data-state="deck"] .right {
+  transition-delay: 40ms;
+}
+
+/* At rest the cards are closed: the fan opens as the bar is used. */
+.icon[data-state="rest"] .place {
+  transform: rotate(0deg);
+  transition: transform 200ms var(--morph);
+}
+
+/* Coming from the magnifier the cards wait, closed, while the lens starts to
+   become a card (SearchIcon.tsx sets data-from); then they open over it, 15ms
+   apart, and are open 290ms after the tap. */
+.icon[data-from="rest"][data-state] .place {
+  transition-duration: 200ms;
+  transition-delay: 60ms;
+}
+
+.icon[data-from="rest"][data-state="deck"] .centre {
+  transition-delay: 75ms;
+}
+
+.icon[data-from="rest"][data-state="deck"] .right {
+  transition-delay: 90ms;
+}
+
+.icon[data-state="found"] .centre {
+  transform: rotate(0deg) translateY(-3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .place {
+    transition: none;
+  }
+
+  .icon[data-state] .deck {
+    transform: none;
+    transition: opacity 150ms var(--in);
+  }
+
+  .icon[data-state] .place {
+    transition-delay: 0ms;
+  }
+
+  .icon[data-state] .left {
+    transform: rotate(-22deg);
+  }
+
+  .icon[data-state] .centre {
+    transform: rotate(0deg);
+  }
+
+  .icon[data-state] .right {
+    transform: rotate(22deg);
+  }
+}
+
+/* 3. The shuffle ("Cycle"). Three cards in three greys, and every card changes place every run,
+   the top one included.
+   While a search is in flight the cards stay a deck: a tight, even stack
+   (−10°, 0°, 10°), which they gather into over 250ms. The fan opens once,
+   when the search ends (Ronny, Nov 11: "open the fan only once"). One run is
+   400ms, and starts and ends on the stack:
+   0–150ms, the cut: the top card goes off to the right, lifted 4.5px and
+   leaning right; the other two go left as a packet, leaning left, the back
+   one showing behind the front one. The two piles do not touch (about 3px
+   apart; 4px between what shows, as each card is outlined in the bar
+   colour).
+   At 150ms, while nothing is moving, the drawing swaps which element is
+   where, unseen: the right element (drawn on top) takes the packet's front
+   card's place and grey, the centre element takes the packet's back card's,
+   and the left element (drawn at the back) takes the cut card's. That is
+   what lets the cut card go in underneath. The frames either side are
+   identical.
+   150–250ms, the packet comes back to the middle; 150–320ms, the mash: the
+   cut card is pushed down and in behind it, arriving after the packet has
+   landed. They hold as the stack until 400ms, a different card on top.
+   Greys by slot go (dark, mid, light) → (light, dark, mid) → (mid, light,
+   dark) and back, over three runs: lightness 0.44, 0.59, 0.745, even steps.
+
+   Keeping the greys in step with the movement, to the frame:
+   - Each element carries all three greys as faces, one showing; its grey
+     changes by stepping the faces' opacity. So movement (transform) and
+     greys (opacity) are both drawn by the compositor. (A grey stepped as a
+     colour is drawn by the main thread, a frame or more apart: it showed.)
+   - Movement and greys are on one clock: every animation here is 1200ms,
+     three runs written out, and a place swap and its grey step are written
+     at the very same percentage. (On a 400ms and a 1200ms clock the two fell
+     0.04ms apart, and a frame can land in between.)
+   - All of them are always there, started together, and are only ever paused
+     and played together (data-go, from SearchIcon.tsx); when they pause, SearchIcon.tsx
+     puts them on the run boundary.
+   Ended early, by tapping or clicking away (data-out), everything stops where
+   it is and the cards morph back into the magnifier (part 2).
+   Reduced motion: nothing here plays. */
+.icon {
+  --t0: color-mix(in oklab, var(--icon) 42%, var(--bar));
+  --t1: color-mix(in oklab, var(--icon) 71%, var(--bar));
+  --t2: var(--icon);
+}
+
+/* The deck the cards shuffle as, and rest as once something is typed (the
+   stack state: Ronny, Nov 11). Gathering into it is movement on screen. */
+@media (prefers-reduced-motion: no-preference) {
+  .icon:is([data-state="load"], [data-state="stack"]) .tl {
+    transform: rotate(-10deg);
+    transition: transform 250ms cubic-bezier(0.77, 0, 0.175, 1);
+  }
+
+  .icon:is([data-state="load"], [data-state="stack"]) .tc {
+    transform: rotate(0deg);
+    transition: transform 250ms cubic-bezier(0.77, 0, 0.175, 1);
+  }
+
+  .icon:is([data-state="load"], [data-state="stack"]) .tr {
+    transform: rotate(10deg);
+    transition: transform 250ms cubic-bezier(0.77, 0, 0.175, 1);
+  }
+}
+
+.icon [data-face="0"] {
+  background-color: var(--t0);
+}
+
+.icon [data-face="1"] {
+  background-color: var(--t1);
+}
+
+.icon [data-face="2"] {
+  background-color: var(--t2);
+}
+
+.l {
+  animation: cycleL 1200ms infinite paused;
+}
+
+.tl [data-face="0"] {
+  opacity: 1;
+  animation: cycleFaceL0 1200ms step-end infinite paused;
+}
+
+.tl [data-face="1"] {
+  opacity: 0;
+  animation: cycleFaceL1 1200ms step-end infinite paused;
+}
+
+.tl [data-face="2"] {
+  opacity: 0;
+  animation: cycleFaceL2 1200ms step-end infinite paused;
+}
+
+.c {
+  animation: cycleC 1200ms infinite paused;
+}
+
+.tc [data-face="0"] {
+  opacity: 0;
+  animation: cycleFaceC0 1200ms step-end infinite paused;
+}
+
+.tc [data-face="1"] {
+  opacity: 1;
+  animation: cycleFaceC1 1200ms step-end infinite paused;
+}
+
+.tc [data-face="2"] {
+  opacity: 0;
+  animation: cycleFaceC2 1200ms step-end infinite paused;
+}
+
+.r {
+  animation: cycleR 1200ms infinite paused;
+}
+
+.tr [data-face="0"] {
+  opacity: 0;
+  animation: cycleFaceR0 1200ms step-end infinite paused;
+}
+
+.tr [data-face="1"] {
+  opacity: 0;
+  animation: cycleFaceR1 1200ms step-end infinite paused;
+}
+
+.tr [data-face="2"] {
+  opacity: 1;
+  animation: cycleFaceR2 1200ms step-end infinite paused;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .icon[data-go] :is(.l, .c, .r),
+  .icon[data-go] [data-face] {
+    animation-play-state: running;
+  }
+
+  /* A search ended early: everything holds where it is while the cards go. */
+  .icon[data-out] :is(.l, .c, .r),
+  .icon[data-out] [data-face] {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes cycleL {
+  0% {
+    transform: rotate(0deg) translate(0px, 0px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  12.5% {
+    transform: rotate(-3deg) translate(-4px, 1px);
+    animation-timing-function: step-end;
+  }
+  12.51% {
+    transform: rotate(18deg) translate(4.5px, -4.5px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  26.6667% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  33.3333% {
+    transform: rotate(0deg) translate(0px, 0px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  45.8333% {
+    transform: rotate(-3deg) translate(-4px, 1px);
+    animation-timing-function: step-end;
+  }
+  45.8433% {
+    transform: rotate(18deg) translate(4.5px, -4.5px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  60% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  66.6667% {
+    transform: rotate(0deg) translate(0px, 0px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  79.1667% {
+    transform: rotate(-3deg) translate(-4px, 1px);
+    animation-timing-function: step-end;
+  }
+  79.1767% {
+    transform: rotate(18deg) translate(4.5px, -4.5px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  93.3333% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  100% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+}
+
+@keyframes cycleC {
+  0% {
+    transform: rotate(0deg) translate(0px, 0px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  12.5% {
+    transform: rotate(-5deg) translate(-4px, 1px);
+    animation-timing-function: step-end;
+  }
+  12.51% {
+    transform: rotate(-13deg) translate(-4px, 1px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  20.8333% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  33.3333% {
+    transform: rotate(0deg) translate(0px, 0px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  45.8333% {
+    transform: rotate(-5deg) translate(-4px, 1px);
+    animation-timing-function: step-end;
+  }
+  45.8433% {
+    transform: rotate(-13deg) translate(-4px, 1px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  54.1667% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  66.6667% {
+    transform: rotate(0deg) translate(0px, 0px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  79.1667% {
+    transform: rotate(-5deg) translate(-4px, 1px);
+    animation-timing-function: step-end;
+  }
+  79.1767% {
+    transform: rotate(-13deg) translate(-4px, 1px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  87.5% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  100% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+}
+
+@keyframes cycleR {
+  0% {
+    transform: rotate(0deg) translate(0px, 0px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  12.5% {
+    transform: rotate(-2deg) translate(4.5px, -4.5px);
+    animation-timing-function: step-end;
+  }
+  12.51% {
+    transform: rotate(-15deg) translate(-4px, 1px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  20.8333% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  33.3333% {
+    transform: rotate(0deg) translate(0px, 0px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  45.8333% {
+    transform: rotate(-2deg) translate(4.5px, -4.5px);
+    animation-timing-function: step-end;
+  }
+  45.8433% {
+    transform: rotate(-15deg) translate(-4px, 1px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  54.1667% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  66.6667% {
+    transform: rotate(0deg) translate(0px, 0px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  79.1667% {
+    transform: rotate(-2deg) translate(4.5px, -4.5px);
+    animation-timing-function: step-end;
+  }
+  79.1767% {
+    transform: rotate(-15deg) translate(-4px, 1px);
+    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+  87.5% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+  100% {
+    transform: rotate(0deg) translate(0px, 0px);
+  }
+}
+
+@keyframes cycleFaceL0 {
+  0% {
+    opacity: 1;
+  }
+  12.51% {
+    opacity: 0;
+  }
+  45.8433% {
+    opacity: 0;
+  }
+  79.1767%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes cycleFaceL1 {
+  0% {
+    opacity: 0;
+  }
+  12.51% {
+    opacity: 0;
+  }
+  45.8433% {
+    opacity: 1;
+  }
+  79.1767%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cycleFaceL2 {
+  0% {
+    opacity: 0;
+  }
+  12.51% {
+    opacity: 1;
+  }
+  45.8433% {
+    opacity: 0;
+  }
+  79.1767%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cycleFaceC0 {
+  0% {
+    opacity: 0;
+  }
+  12.51% {
+    opacity: 1;
+  }
+  45.8433% {
+    opacity: 0;
+  }
+  79.1767%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cycleFaceC1 {
+  0% {
+    opacity: 1;
+  }
+  12.51% {
+    opacity: 0;
+  }
+  45.8433% {
+    opacity: 0;
+  }
+  79.1767%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes cycleFaceC2 {
+  0% {
+    opacity: 0;
+  }
+  12.51% {
+    opacity: 0;
+  }
+  45.8433% {
+    opacity: 1;
+  }
+  79.1767%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cycleFaceR0 {
+  0% {
+    opacity: 0;
+  }
+  12.51% {
+    opacity: 0;
+  }
+  45.8433% {
+    opacity: 1;
+  }
+  79.1767%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cycleFaceR1 {
+  0% {
+    opacity: 0;
+  }
+  12.51% {
+    opacity: 1;
+  }
+  45.8433% {
+    opacity: 0;
+  }
+  79.1767%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cycleFaceR2 {
+  0% {
+    opacity: 1;
+  }
+  12.51% {
+    opacity: 0;
+  }
+  45.8433% {
+    opacity: 0;
+  }
+  79.1767%,
+  100% {
+    opacity: 1;
+  }
+}

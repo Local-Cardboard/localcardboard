@@ -11,10 +11,12 @@ import styles from "./search-bar.module.css";
 //   sits outside it and carries the count of filters that are on.
 // - Filters from advanced search never go into the bar. One line under it shows
 //   the first ("Type: Creature AND Legendary") and how many more there are.
-// - The icon rests as a magnifier. When the bar is tapped it turns into a deck
-//   of cards and shuffles twice; it shuffles while a search loads; and when the
-//   search is done its top card lifts and stays lifted until the bar is tapped
-//   again.
+// - The icon rests as a magnifier. When the bar is tapped it turns into a fan
+//   of three cards. With something typed the cards are a stack, which shuffles
+//   while the player types and while a search loads, and at no other time.
+//   When the search is done the stack fans out with its centre card lifted,
+//   and stays so until the bar is tapped again. Deleting everything typed
+//   turns the cards back into the magnifier (SearchIcon.tsx).
 // - A tap on the line opens the ledger in a panel over the page, so nothing
 //   below moves: every filter in plain words, and "Clear filters". A press outside
 //   or Escape closes it.
@@ -59,8 +61,8 @@ const LEAVE_MS = 120;
 const SWAP_MS = 220;
 /** "Search cards" takes 180ms to leave (the stylesheet's `.words`). */
 const WORDS_MS = 180;
-/** The magnifier takes 300ms to turn into the deck; the shuffle waits for it. */
-const MORPH_MS = 300;
+/** The cards go on shuffling this long after the last letter typed, then fan out. */
+const TYPING_MS = 600;
 
 /**
  * Keeps something in the page while it fades out. `mounted` says whether to
@@ -116,7 +118,20 @@ export function SearchBar({
   show,
 }: SearchBarProps) {
   const [focused, setFocused] = useState(false);
-  const [shuffling, setShuffling] = useState(false);
+  // Typing: the cards shuffle from a letter typed until TYPING_MS after the
+  // last one (Ronny, Nov 11, 2026). Emptied: the player deleted everything
+  // they typed, so the icon is the magnifier again until they type or leave.
+  const [typing, setTyping] = useState(false);
+  const [emptied, setEmptied] = useState(false);
+  const typingOver = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(typingOver.current), []);
+  const change = (next: string) => {
+    clearTimeout(typingOver.current);
+    setTyping(next !== "");
+    setEmptied(next === "");
+    if (next !== "") typingOver.current = setTimeout(() => setTyping(false), TYPING_MS);
+    onChange(next);
+  };
   const [toggled, setToggled] = useState(false);
   const open = (ledgerOpen ?? toggled) && filters.length > 0;
   const close = useCallback(() => setToggled(false), []);
@@ -151,8 +166,6 @@ export function SearchBar({
   const under = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
-  const shuffleSoon = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(shuffleSoon.current), []);
 
   // Focus follows the swap: to Undo when "Clear filters" goes, and back to the
   // line when Undo goes. Only for a press from the keyboard: after a tap or a
@@ -189,14 +202,18 @@ export function SearchBar({
     };
   }, [open, close]);
 
-  // The icon follows the bar: in use it is the deck; idle and empty, the magnifier.
+  // The icon follows the bar: idle and empty, the magnifier; tapped and still
+  // empty, a fan of cards; with something typed, a stack of them, which
+  // shuffles while the player types and while a search loads.
   let icon: SearchIconState;
   if (focused || show === "focused") {
-    icon = status === "searching" ? "load" : shuffling ? "shuffle" : "deck";
+    if (status === "searching" || typing) icon = "load";
+    else if (value !== "") icon = "stack";
+    else icon = emptied ? "rest" : "deck";
   } else if (status !== "idle") {
     icon = status === "searching" ? "load" : "found";
   } else {
-    icon = value === "" ? "rest" : "deck";
+    icon = value === "" ? "rest" : "stack";
   }
 
   const [first] = shown;
@@ -225,26 +242,20 @@ export function SearchBar({
             input.current?.focus();
           }}
         >
-          <SearchIcon state={icon} onShuffled={() => setShuffling(false)} />
+          <SearchIcon state={icon} />
           <input
             {...fieldProps}
             ref={input}
             type="text"
             className={styles.input}
             value={value}
-            onChange={(e) => onChange(e.target.value)}
-            onFocus={() => {
-              setFocused(true);
-              // One thing at a time: from the magnifier, the deck forms first
-              // and then shuffles. A deck that is already there shuffles at once.
-              if (icon === "rest") {
-                shuffleSoon.current = setTimeout(() => setShuffling(true), MORPH_MS);
-              } else setShuffling(true);
-            }}
+            onChange={(e) => change(e.target.value)}
+            onFocus={() => setFocused(true)}
             onBlur={() => {
-              clearTimeout(shuffleSoon.current);
+              clearTimeout(typingOver.current);
               setFocused(false);
-              setShuffling(false);
+              setTyping(false);
+              setEmptied(false);
             }}
           />
           {wordsHere.mounted && (
@@ -266,7 +277,7 @@ export function SearchBar({
             aria-label="Clear search"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => {
-              onChange("");
+              change("");
               input.current?.focus();
             }}
           >

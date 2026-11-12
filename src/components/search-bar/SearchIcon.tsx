@@ -1,83 +1,213 @@
-import { useEffect, useRef, useState } from "react";
-import styles from "./search-bar.module.css";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import styles from "./search-icon.module.css";
 
 /**
  * What the icon is doing:
  * - `rest`: the magnifier players expect;
- * - `deck`: three stacked cards (the bar is in use);
- * - `shuffle`: the deck shuffles twice, then calls `onShuffled`;
- * - `load`: it shuffles until told otherwise (a search is loading);
- * - `found`: the top card lifts and turns Amber (the search finished).
+ * - `deck`: a fan of three cards (the bar is in use, and empty);
+ * - `stack`: the cards as a tight stack, still (something is typed);
+ * - `load`: the cards gather into the stack and shuffle, for as long as the
+ *   player types or a search is in flight. A shuffle only ever means that;
+ * - `found`: the stack fans out and the centre card lifts and turns Amber
+ *   (the search finished).
  */
-export type SearchIconState = "rest" | "deck" | "shuffle" | "load" | "found";
+export type SearchIconState = "rest" | "deck" | "stack" | "load" | "found";
 
-// Drawn on a 24px grid (Ronny picked 24 from 20, 24 and 28 on his phone, Nov
-// 9, 2026: at 20 the cards blurred together). Where the cards sit and how far
-// they move is in the stylesheet, beside the motion.
+// One run of the shuffle (search-icon.module.css, part 3).
+const RUN_MS = 400;
+// How long the cards take to gather into the stack before the first run: from
+// the fan (or a found card), and from the magnifier (whose lens first becomes
+// a card). From the stack they are already there.
+const GATHER_MS: Partial<Record<SearchIconState, number>> = { rest: 270, stack: 0 };
+const GATHER_FROM_FAN_MS = 250;
+// How long the cards take to go when a search is ended early (part 2).
+const LEAVE_MS = 220;
 
-/** One card, seen at an angle: two across for one down, so its edges land on pixels. */
-const CARD = "10,0 18,4 8,9 0,5";
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)");
+const onReducedMotion = (changed: () => void) => {
+  const query = reducedMotion();
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+};
 
-/** The search bar's icon, made by Ronny and Claude (Nov 9, 2026) from Ronny's deck-search icon. */
-export function SearchIcon({
-  state,
-  onShuffled,
-}: {
-  state: SearchIconState;
-  onShuffled?: () => void;
-}) {
-  // A shuffle is never cut off part-way, which would snap the cards back: the
-  // icon finishes the run it is in (400ms at most) and then takes its new state.
-  const top = useRef<SVGGElement>(null);
+/** The shuffle's animations: each card's movement and each face's grey. */
+const shuffle = (icon: HTMLElement | null) =>
+  [...(icon?.querySelectorAll("[data-move], [data-face]") ?? [])].flatMap((el) =>
+    el.getAnimations().filter((a) => "animationName" in a),
+  );
+
+/** Puts the paused shuffle on the nearest run boundary, movement and greys alike. */
+function settle(icon: HTMLElement | null) {
+  for (const a of shuffle(icon)) {
+    if (a.playState === "paused") {
+      a.currentTime = Math.round(Number(a.currentTime ?? 0) / RUN_MS) * RUN_MS;
+    }
+  }
+}
+
+/**
+ * The state the icon draws. A shuffle run is never cut part-way, which would
+ * snap the cards back: when a search ends, the state drawn waits for the end
+ * of the run in progress on the element `run` points at.
+ *
+ * The one exception: back to the magnifier. Someone tapped or clicked away,
+ * so the icon answers at once. `leaving` is true for LEAVE_MS while the cards,
+ * held where they are, go; then "rest" is drawn.
+ */
+function useDrawnState(state: SearchIconState) {
+  const run = useRef<HTMLSpanElement>(null);
   const [drawn, setDrawn] = useState(state);
-  const shuffles = drawn === "shuffle" || drawn === "load";
-  if (state !== drawn && !shuffles) setDrawn(state);
+  const loading = drawn === "load";
+  if (state !== drawn && !loading) setDrawn(state);
   useEffect(() => {
     if (state === drawn) return;
     let wait = 0;
-    const run = top.current
+    const playing = run.current
       ?.getAnimations()
       .find((a) => "animationName" in a && a.playState === "running");
-    const timing = run?.effect?.getComputedTiming();
-    if (run && timing && typeof timing.duration === "number" && timing.duration > 0) {
-      // In the animation's own time: not divided by its playbackRate. A page slowed by
-      // the motion inspector slows that rate and this timer alike, so dividing counted
-      // the slow-down twice (16× at 0.25×); nothing else on the site changes the rate.
-      wait = timing.duration - (Number(run.currentTime ?? 0) % timing.duration);
-    }
+    // In the animation's own time: not divided by its playbackRate. A page
+    // slowed by the motion inspector slows that rate and this timer alike, so
+    // dividing would count the slow-down twice.
+    if (state === "rest") wait = LEAVE_MS;
+    else if (playing) wait = RUN_MS - (Number(playing.currentTime ?? 0) % RUN_MS);
     const timer = setTimeout(() => setDrawn(state), wait);
     return () => clearTimeout(timer);
   }, [state, drawn]);
+  return { drawn, run, leaving: loading && state === "rest" };
+}
 
+/**
+ * An upright card, 8 by 11, standing 6px above the pivot (12, 22) the fan
+ * turns on. Cards are HTML boxes, not SVG shapes, so that each is its own
+ * layer and its movement runs on the compositor: Safari and Firefox draw
+ * movement inside an SVG on the main thread, where it dropped frames. It
+ * carries its three greys as faces, one showing (the stylesheet says why).
+ */
+function Card({ found = false }: { found?: boolean }) {
+  return (
+    <>
+      {[0, 1, 2].map((grey) => (
+        <span key={grey} className={styles.card} data-face={grey} />
+      ))}
+      {found && <span className={`${styles.card} ${styles.found}`} />}
+    </>
+  );
+}
+
+/**
+ * The search bar's icon, made by Ronny and Claude (Nov 9 to 11, 2026) from
+ * Ronny's deck-search icon and his video of a mash shuffle.
+ *
+ * Three cards in three greys. While a search is in flight the top card is cut
+ * off to the right and pushed back in behind the other two, so every card
+ * comes out of the stack in a new place; the cards stay a stack and fan out
+ * once, when the search ends. A search ended early stops where it is and
+ * morphs back into the magnifier. How, and why it is built this way, is in
+ * search-icon.module.css.
+ */
+export function SearchIcon({ state }: { state: SearchIconState }) {
+  const { drawn, run, leaving } = useDrawnState(state);
+  const icon = useRef<HTMLSpanElement>(null);
+  // The state drawn before this one: coming from the magnifier, the cards
+  // wait for the lens to become a card before they move.
+  const [seen, setSeen] = useState({ now: drawn, from: drawn });
+  if (seen.now !== drawn) setSeen({ now: drawn, from: seen.now });
+  const loading = drawn === "load";
+  // The shuffle plays (data-go) once the cards have gathered, and pauses the
+  // moment the search is over. A pause lands within a frame of the end of a
+  // run, either side, so it is then put on that boundary: the cards exactly
+  // on the stack, the greys exactly between two swaps.
+  const [gathered, setGathered] = useState(false);
+  if (!loading && gathered) setGathered(false);
+  const go = loading && gathered;
+  const gatherMs = GATHER_MS[seen.from] ?? GATHER_FROM_FAN_MS;
+  useEffect(() => {
+    if (!loading || gathered) return;
+    const timer = setTimeout(() => setGathered(true), gatherMs);
+    return () => clearTimeout(timer);
+  }, [loading, gathered, gatherMs]);
+  useEffect(() => {
+    if (!go) settle(icon.current);
+  }, [go]);
+  // Reduced motion: the shuffle never plays (the stylesheet's play rule).
+  // Switched on or off mid-search, the shuffle is put on a run boundary and
+  // the cards gather afresh, so it never resumes part-way or while they are
+  // gathering.
+  const reduced = useSyncExternalStore(
+    onReducedMotion,
+    () => reducedMotion().matches,
+    () => false,
+  );
+  useEffect(
+    () =>
+      onReducedMotion(() => {
+        setGathered(false);
+        settle(icon.current);
+      }),
+    [],
+  );
+  // With reduced motion a search in flight shows as the cards fading to 70%
+  // and back (Ronny's pick over 55%). It is run from here, not from CSS, so
+  // that when the search ends the cards come back from wherever the fade was
+  // instead of jumping, and so that it leaves the fan's own fade-out alone.
+  const cards = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = cards.current;
+    if (!el || !reduced || !loading) return;
+    // The curve is on each keyframe, so the fade rests at full and at 70%;
+    // as an option it would shape the whole second into a blink.
+    const ease = "cubic-bezier(0.77, 0, 0.175, 1)";
+    const pulse = el.animate(
+      [{ opacity: 1, easing: ease }, { opacity: 0.7, easing: ease }, { opacity: 1 }],
+      { duration: 1000, iterations: Infinity },
+    );
+    return () => {
+      const from = getComputedStyle(el).opacity;
+      pulse.cancel();
+      el.animate([{ opacity: from }, { opacity: 1 }], {
+        duration: 150,
+        easing: "cubic-bezier(0.23, 1, 0.32, 1)",
+      });
+    };
+  }, [reduced, loading]);
   return (
     // Decoration: the field beside it is already labelled "Search cards".
-    <svg className={styles.icon} data-state={drawn} viewBox="0 0 24 24" aria-hidden="true">
-      <g className={styles.glass}>
-        <circle cx="11" cy="11" r="6.25" />
-        <path d="M16 16 20.5 20.5" />
-      </g>
-      <g className={`${styles.card} ${styles.incoming}`}>
-        <polygon className={styles.tone3} points={CARD} />
-      </g>
-      <g className={`${styles.card} ${styles.low}`}>
-        <polygon className={styles.tone3} points={CARD} />
-        <polygon className={`${styles.tone2} ${styles.over}`} points={CARD} />
-      </g>
-      <g className={`${styles.card} ${styles.mid}`}>
-        <polygon className={styles.tone2} points={CARD} />
-        <polygon className={`${styles.tone1} ${styles.over}`} points={CARD} />
-      </g>
-      <g
-        ref={top}
-        className={`${styles.card} ${styles.top}`}
-        // Only this group's own animation counts: the two shuffles are done.
-        onAnimationEnd={(e) => {
-          if (e.target === e.currentTarget) onShuffled?.();
-        }}
-      >
-        <polygon className={styles.tone1} points={CARD} />
-        <polygon className={`${styles.foundTone} ${styles.over}`} points={CARD} />
-      </g>
-    </svg>
+    <span
+      ref={icon}
+      className={styles.icon}
+      data-state={drawn}
+      data-go={go || undefined}
+      data-out={leaving || undefined}
+      data-from={seen.from}
+      aria-hidden="true"
+    >
+      {/* The magnifier, drawn so that it can become a card: its lens is a rect
+          whose corners are fully round (a circle of radius 6.25 about 11, 11),
+          and the stylesheet turns that rect into a card lying under the closed
+          fan, and back. */}
+      <svg className={styles.glass} viewBox="0 0 24 24">
+        <rect className={styles.lens} x="4.75" y="4.75" width="12.5" height="12.5" rx="6.25" />
+        <path className={styles.handle} d="M16 16 20.5 20.5" pathLength="1" />
+      </svg>
+      <span className={styles.deck}>
+        <span ref={cards} className={styles.cards}>
+          <span className={`${styles.place} ${styles.left} ${styles.tl}`}>
+            <span ref={run} className={`${styles.move} ${styles.l}`} data-move>
+              <Card />
+            </span>
+          </span>
+          <span className={`${styles.place} ${styles.centre} ${styles.tc}`}>
+            <span className={`${styles.move} ${styles.c}`} data-move>
+              <Card found />
+            </span>
+          </span>
+          <span className={`${styles.place} ${styles.right} ${styles.tr}`}>
+            <span className={`${styles.move} ${styles.r}`} data-move>
+              <Card />
+            </span>
+          </span>
+        </span>
+      </span>
+    </span>
   );
 }
