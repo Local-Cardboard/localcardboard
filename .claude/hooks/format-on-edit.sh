@@ -10,7 +10,16 @@
 # looked for upwards from there, as Node does, so a worktree under
 # .claude/worktrees uses the main folder's.
 
-file=$(jq -r '.tool_input.file_path // empty' 2>/dev/null) || exit 0
+# The tool call arrives as JSON on stdin; Node reads it, since the repo needs Node anyway.
+file=$(node -e '
+  let call = "";
+  process.stdin.on("data", (part) => (call += part));
+  process.stdin.on("end", () => {
+    try {
+      process.stdout.write(JSON.parse(call).tool_input?.file_path ?? "");
+    } catch {}
+  });
+' 2>/dev/null) || exit 0
 [ -f "$file" ] || exit 0
 root=$(git -C "$(dirname "$file")" rev-parse --show-toplevel 2>/dev/null) || exit 0
 

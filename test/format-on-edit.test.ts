@@ -35,6 +35,16 @@ describe("the format-on-edit hook", () => {
     );
   });
 
+  it("borrows Prettier from the folder above a worktree, and keeps to the worktree's own ignore file", () => {
+    const worktree = inRepo();
+    spawnSync("git", ["init", "-q", worktree]);
+    writeFileSync(join(worktree, ".prettierignore"), "kept.ts\n");
+    const written = "export const   a = {b:1}\n";
+
+    expect(edited(worktree, "a.ts", written).now).toBe("export const a = { b: 1 };\n");
+    expect(edited(worktree, "kept.ts", written)).toEqual({ code: 0, said: "", now: written });
+  });
+
   it("leaves a file Prettier can't parse as it is, silently", () => {
     const unfinished = "export const a = {{{\n";
 
