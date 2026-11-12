@@ -47,6 +47,14 @@ describe("pr:ready and pr:merge, closing words", () => {
         "may only stand as a line of its own (fix with gh pr edit --title)",
     ],
     [
+      // The title alone is a line of its own; the squash subject adds "(#319)" after it.
+      "squash subject",
+      { ...WORDING, title: "Closes #319" },
+      "- no stray closing words in the squash message's subject (the title and (#319)): " +
+        "merging would close #319; a closing phrase may only stand as a line of its own " +
+        "(fix with gh pr edit --title)",
+    ],
+    [
       "body",
       { ...WORDING, body: "Progress on #235. It does not close #235." },
       "- no stray closing words in the body: merging would close #235; a closing phrase " +
