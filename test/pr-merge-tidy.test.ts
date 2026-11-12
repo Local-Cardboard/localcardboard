@@ -141,6 +141,16 @@ describe("pr:merge's tidy", () => {
     ]);
   });
 
+  it("keeps a clean worktree whose branch has commits the merged PR doesn't, and its branch", () => {
+    const git = builder({ branches: { [HEAD_BRANCH]: "c0ffee", [T3]: BASE } });
+
+    expect(tidy(HEAD_BRANCH, LAST_COMMIT, git)).toEqual([
+      `Kept worktree ${BUILDER} and branch ${HEAD_BRANCH}: it has commits the merged PR doesn't.`,
+      `Deleted branch ${T3}.`,
+    ]);
+    expect(git.changed).toEqual([`delete ${T3}`]);
+  });
+
   it("finds a session's worktree checked out on T3 Code's branch too", () => {
     const session = `${MAIN_CHECKOUT}/.claude/worktrees/m13-319`;
     const git = builder({ worktrees: [{ path: session, branch: T3 }] });

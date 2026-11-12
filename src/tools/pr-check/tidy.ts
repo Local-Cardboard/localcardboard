@@ -31,9 +31,10 @@ export type LocalGit = {
  * `branch` and last commit `commit`, and returns one line for each thing done or
  * kept. The branches are the head branch and T3 Code's `t3/<name>` beside it. A
  * worktree is found by its branch, wherever its folder is; the main checkout, the
- * one pr:merge runs from and one with uncommitted changes are kept, with their
- * branches. A branch is deleted only when the merged commit holds all of it, so no
- * commit that didn't reach the PR is lost.
+ * one pr:merge runs from, one with uncommitted changes and one whose branch has
+ * commits the merged commit doesn't are kept, with their branches. A branch is
+ * deleted only when the merged commit holds all of it, so no commit that didn't
+ * reach the PR is lost.
  */
 export function tidy(branch: string, commit: string, git: LocalGit): string[] {
   const bare = branch.replace(/^t3\//, "");
@@ -56,11 +57,22 @@ export function tidy(branch: string, commit: string, git: LocalGit): string[] {
       return `its changes couldn't be read (${firstLine(error)})`;
     }
   };
+  const unmerged = (name: string): boolean => {
+    const tip = git.branchTip(name);
+    return tip !== null && !git.contains(commit, tip);
+  };
+  const UNMERGED = "it has commits the merged PR doesn't";
   const [main, ...others] = git.worktrees();
   if (main?.branch && names.includes(main.branch)) kept.add(main.branch);
   for (const { path, branch: on } of others) {
     if (!on || !names.includes(on)) continue;
-    const keep = inside(git.cwd, path) ? "pr:merge runs from it" : whyDirty(path);
+    // Containment is checked before the worktree goes, so a clean worktree whose
+    // branch is kept isn't removed from under it.
+    const keep = inside(git.cwd, path)
+      ? "pr:merge runs from it"
+      : unmerged(on)
+        ? UNMERGED
+        : whyDirty(path);
     if (keep) {
       lines.push(`Kept worktree ${path} and branch ${on}: ${keep}.`);
       kept.add(on);
@@ -70,10 +82,8 @@ export function tidy(branch: string, commit: string, git: LocalGit): string[] {
   }
   for (const name of names) {
     if (kept.has(name)) continue;
-    const tip = git.branchTip(name);
-    if (!tip) continue;
-    if (!git.contains(commit, tip))
-      lines.push(`Kept branch ${name}: it has commits the merged PR doesn't.`);
+    if (!git.branchTip(name)) continue;
+    if (unmerged(name)) lines.push(`Kept branch ${name}: ${UNMERGED}.`);
     else if (attempt(`delete branch ${name}`, () => git.deleteBranch(name)))
       lines.push(`Deleted branch ${name}.`);
   }

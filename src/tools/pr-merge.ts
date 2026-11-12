@@ -40,10 +40,11 @@
 // After the merge (#321) it tidies this clone: the worktree that has the PR's head
 // branch checked out is removed, found by branch wherever its folder is (a
 // builder's under ~/.t3/worktrees/, a session's under .claude/worktrees/), then
-// the head branch and T3 Code's t3/<branch> beside it are deleted. Kept, with a
-// line saying so: the main checkout, the worktree pr:merge runs from, a worktree
-// with uncommitted changes (untracked files count) and its branches, and a branch
-// with commits the merged PR doesn't have. Nothing is tidied when the merge
+// the head branch and T3 Code's t3/<branch> beside it are deleted. The main
+// checkout is kept without a line. Kept, with a line saying so: the worktree
+// pr:merge runs from, a worktree with uncommitted changes (untracked files count)
+// or whose branch has commits the merged PR doesn't, each with its branch, and a
+// branch with commits the merged PR doesn't have. Nothing is tidied when the merge
 // failed, and a tidy that fails doesn't change the exit code.
 //
 // Exit codes, each with plain lines:
