@@ -29,6 +29,7 @@
     "pr:ready": "tsx src/tools/pr-ready.ts",
     "pr:merge": "tsx src/tools/pr-merge.ts",
     "ticket:sizes": "tsx src/tools/ticket-sizes.ts",
+    "pr:findings": "tsx src/tools/pr-findings.ts",
     "motion:check": "tsx src/tools/motion-inspector-check.mjs",
     "preview:check": "node src/tools/preview-check.mjs",
     "motion:copy": "tsx src/tools/motion-copy.ts",
