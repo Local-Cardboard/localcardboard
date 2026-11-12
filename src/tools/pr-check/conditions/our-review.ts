@@ -1,4 +1,5 @@
 import { isDocPr } from "../doc-pr";
+import { outsideReads, US } from "../reviewers";
 import type { Condition, PrComment, Subject } from "../types";
 
 // On a ticket PR, a review of ours is recorded, and one names the last commit
@@ -10,23 +11,20 @@ import type { Condition, PrComment, Subject } from "../types";
 //   Our review: a fresh Claude thread read <full commit>
 // written exactly so, the commit as all 40 characters (capitals are taken too).
 // pr-ready.ts's usage comment says the same, for the session that writes it.
-export const OUR_BOT = "lcb-claude[bot]";
 const RECORD = /^Our review: (?:Sol|a fresh Claude thread) read ([0-9a-fA-F]{40})\s*$/;
 
 /** The commit a review of ours read, from a comment of our bot's; null otherwise. */
 export function reviewedCommit(comment: PrComment): string | null {
-  if (comment.author !== OUR_BOT) return null;
+  if (comment.author !== US) return null;
   return RECORD.exec(comment.body.split("\n")[0] ?? "")?.[1]?.toLowerCase() ?? null;
 }
 
 /**
- * The last commit each outside reviewer (Greptile, CodeRabbit) read on this PR.
- * #331 supplies the real answer: until it is joined, no outside reviewer counts as
- * having read anything, so a ticket PR always needs a review of ours of its last
- * commit. That only ever asks for more, never lets a PR through early.
+ * The last commit each outside reviewer in use read on this PR (reviewers.ts, #331).
+ * One still reviewing the last commit counts as having read nothing yet.
  */
-export async function lastCommitsOutsideReviewersRead(): Promise<string[]> {
-  return [];
+export async function lastCommitsOutsideReviewersRead({ pr, github }: Subject): Promise<string[]> {
+  return outsideReads(pr, github);
 }
 
 /** The condition, with how to learn what the outside reviewers last read. */

@@ -1,5 +1,5 @@
 import type { Condition } from "../types";
-import { OUR_BOT } from "./our-review";
+import { US } from "../reviewers";
 
 // Questions for Ronny (spec #311, "Questions for Ronny"): while any open PR of ours,
 // this one included, asks him something under "Your decision, Ronny", no PR is
@@ -39,7 +39,7 @@ export const questions: Condition = {
   name: "questions for Ronny",
   async waits({ pr, github }) {
     const holding = (await github.openPullRequests())
-      .filter((open) => open.author === OUR_BOT && asksRonny(open.body))
+      .filter((open) => open.author === US && asksRonny(open.body))
       .map((open) => open.number)
       .sort((a, b) => a - b)
       .map((n) => (n === pr ? `#${n} (this PR)` : `#${n}`));

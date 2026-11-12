@@ -71,6 +71,7 @@ export function githubReader(run: Gh = gh): PrReader {
         status: run.status,
         conclusion: run.conclusion,
         startedAt: run.started_at,
+        title: run.output?.title ?? null,
       }));
     },
     // GitHub opens a check suite for each app as a push arrives, so the first
@@ -88,12 +89,7 @@ export function githubReader(run: Gh = gh): PrReader {
       return getAll<GhFile>(`pulls/${pr}/files`).flatMap(bothNames);
     },
     async comments(pr) {
-      return getAll<{ user: { login: string } | null; body: string | null }>(
-        `issues/${pr}/comments`,
-      ).map((comment): PrComment => ({
-        author: comment.user?.login ?? "",
-        body: comment.body ?? "",
-      }));
+      return getAll<GhComment>(`issues/${pr}/comments`).map(comment);
     },
     // GitHub's compare of commit...main lists the files main changed since their
     // merge base, so this doesn't depend on the local clone having fetched main.
@@ -104,6 +100,14 @@ export function githubReader(run: Gh = gh): PrReader {
       // No list at all says nothing about the files, so it can't count as none.
       if (!files) return { files: [], complete: false };
       return { files: files.flatMap(bothNames), complete: files.length < COMPARE_FILES_LIMIT };
+    },
+
+    // Outside reviewers (#331). GitHub lists at most 250 of a PR's commits.
+    async commits(pr) {
+      return getAll<{ sha: string }>(`pulls/${pr}/commits`).map((commit) => commit.sha);
+    },
+    async reviewComments(pr) {
+      return getAll<GhComment>(`pulls/${pr}/comments`).map(comment);
     },
 
     // #318
@@ -119,6 +123,27 @@ export function githubReader(run: Gh = gh): PrReader {
         body: found.body ?? "",
       }));
     },
+  };
+}
+
+/** A comment as GitHub lists it, in a PR's conversation or on a line. */
+type GhComment = {
+  id: number;
+  user: { login: string } | null;
+  body: string | null;
+  created_at: string;
+  html_url: string;
+  in_reply_to_id?: number;
+};
+
+function comment(c: GhComment): PrComment {
+  return {
+    id: c.id,
+    author: c.user?.login ?? "",
+    body: c.body ?? "",
+    createdAt: c.created_at,
+    url: c.html_url,
+    inReplyTo: c.in_reply_to_id ?? null,
   };
 }
 
@@ -138,4 +163,5 @@ type GhCheckRun = {
   status: string;
   conclusion: string | null;
   started_at: string | null;
+  output?: { title: string | null };
 };

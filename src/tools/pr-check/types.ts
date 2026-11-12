@@ -12,6 +12,20 @@ export type CheckRun = {
   /** success, failure, cancelled, skipped and so on; null until completed. */
   conclusion: string | null;
   startedAt: string | null;
+  /** The check's output title: "Finished", "Review failed" (#331). */
+  title?: string | null;
+};
+
+/** A comment on a PR: in its conversation, or on a line in a review thread (#331). */
+export type PrComment = {
+  id: number;
+  /** GitHub login: lcb-claude[bot], greptile-apps[bot], coderabbitai[bot]. */
+  author: string;
+  body: string;
+  createdAt: string;
+  url: string;
+  /** A review-thread reply: the thread's first comment. null otherwise. */
+  inReplyTo: number | null;
 };
 
 export type PrState = "open" | "closed" | "merged";
@@ -31,10 +45,19 @@ export type PrReader = {
   // #317: a ticket PR or a doc PR, our own review, and a PR behind main.
   /** Every file the PR changes, by path, a renamed file under its old and new names. */
   changedFiles(pr: number): Promise<string[]>;
-  /** The comments on the PR's conversation (not those on lines), oldest first. */
+  /**
+   * The comments on the PR's conversation (not those on lines), oldest first:
+   * our review records, and Greptile's summary.
+   */
   comments(pr: number): Promise<PrComment[]>;
   /** The files `main` has changed since this commit's branch last took it in. */
   mainChangedSince(commit: string): Promise<MainChanges>;
+
+  // Outside reviewers (#331).
+  /** The PR's commits, oldest first. */
+  commits(pr: number): Promise<string[]>;
+  /** The comments in the PR's review threads, replies included. */
+  reviewComments(pr: number): Promise<PrComment[]>;
 
   // #318: Ronny's ok, and his open questions.
   /** The PR's labels, by name. */
@@ -43,9 +66,7 @@ export type PrReader = {
   openPullRequests(): Promise<OpenPr[]>;
 };
 
-// #317: what changedFiles, comments and mainChangedSince answer.
-/** A comment on the PR's conversation: who wrote it, by login, and what it says. */
-export type PrComment = { author: string; body: string };
+// #317: what changedFiles and mainChangedSince answer.
 
 /**
  * The files `main` changed since the merge base, under old and new names alike.

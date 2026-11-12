@@ -29,7 +29,7 @@ function isCi(run: CheckRun) {
 }
 
 /** The run started last, so a rerun on the same commit counts over the first try. */
-function latest(runs: CheckRun[]) {
+export function latest(runs: CheckRun[]) {
   return runs.reduce<CheckRun | undefined>(
     (last, run) => (!last || (run.startedAt ?? "") > (last.startedAt ?? "") ? run : last),
     undefined,

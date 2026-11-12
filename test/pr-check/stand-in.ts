@@ -28,14 +28,39 @@ export type Facts = {
   // #317. Unless a test says otherwise the PR changes one Markdown file (a doc
   // PR, which needs no review of ours), has no comments, and main hasn't moved.
   changedFiles?: string[];
+  /** The PR's conversation: our review records, Greptile's summary. */
   comments?: PrComment[];
   mainChanged?: MainChanges;
+
+  // Outside reviewers (#331).
+  /** The PR's commits, oldest first; just the last commit unless given. */
+  commits?: string[];
+  /** Check runs on the PR's earlier commits; the last one's are `checkRuns`. */
+  checkRunsOn?: Record<string, CheckRun[]>;
+  reviewComments?: PrComment[];
 
   // #318. Unless a test says otherwise the PR has no labels and no open PR holds
   // a question for Ronny.
   labels?: string[];
   openPrs?: OpenPr[];
 };
+
+/** A comment on the PR's conversation, its other fields filled in. */
+export function prComment(
+  author: string,
+  body: string,
+  fields: Partial<PrComment> = {},
+): PrComment {
+  return {
+    id: 1,
+    author,
+    body,
+    createdAt: "2026-11-12T17:16:30Z",
+    url: "https://github.com/Local-Cardboard/localcardboard/pull/329#issuecomment-1",
+    inReplyTo: null,
+    ...fields,
+  };
+}
 
 export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
   const asked: string[] = [];
@@ -54,6 +79,8 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
     },
     async checkRuns(sha) {
       asked.push(`checkRuns ${sha}`);
+      if (!facts.failing && sha !== commit && facts.commits?.includes(sha))
+        return facts.checkRunsOn?.[sha] ?? [];
       onCommit(sha);
       return facts.checkRuns ?? [];
     },
@@ -78,6 +105,18 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       asked.push(`mainChangedSince ${sha}`);
       onCommit(sha);
       return facts.mainChanged ?? { files: [], complete: true };
+    },
+
+    // Outside reviewers (#331).
+    async commits(pr) {
+      asked.push(`commits ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.commits ?? [commit];
+    },
+    async reviewComments(pr) {
+      asked.push(`reviewComments ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.reviewComments ?? [];
     },
 
     // #318

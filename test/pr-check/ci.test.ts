@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ranPrReady, standIn } from "./stand-in";
+import { ci as ciCondition } from "@/tools/pr-check/conditions/ci";
+import { ranPrReady as ranAll, standIn } from "./stand-in";
+
+// Only this condition, so the other conditions' facts needn't be given.
+const ranPrReady = (...[args, github, options]: Parameters<typeof ranAll>) =>
+  ranAll(args, github, { conditions: [ciCondition], ...options });
 
 // The CI condition (src/tools/pr-check/conditions/ci.ts), through pr:ready's run
 // function: CI on the PR's last commit finished and passed. The stand-in was pushed

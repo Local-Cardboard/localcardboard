@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { findingsAnswered } from "@/tools/pr-check/conditions/findings-answered";
 import { githubReader } from "@/tools/pr-check/github";
-import type { Condition } from "@/tools/pr-check/types";
+import type { Condition, PrReader } from "@/tools/pr-check/types";
 import { LAST_COMMIT, ranPrReady, standIn } from "./pr-check/stand-in";
 
 // pr:ready (src/tools/pr-ready.ts) through its run function, with a stand-in for
@@ -62,9 +63,13 @@ describe("pr:ready", () => {
   it("takes the PR as 329 or #329, and nothing else", async () => {
     const github = standIn({ checkRuns: passed });
 
-    expect((await ranPrReady(["#329"], github)).printed).toBe("#329 at 43d59a8: ready");
+    const conditions = [waitsFor("met", [])];
+
+    expect((await ranPrReady(["#329"], github, { conditions })).printed).toBe(
+      "#329 at 43d59a8: ready",
+    );
     for (const args of [[], ["main"], ["329", "330"]]) {
-      const { code, printed } = await ranPrReady(args, github);
+      const { code, printed } = await ranPrReady(args, github, { conditions });
       expect(printed).toBe("Usage: npm run pr:ready <PR number>");
       expect(code).toBe(2);
     }
@@ -131,12 +136,36 @@ describe("pr:ready", () => {
           { created_at: "2026-11-12T17:14:09Z" },
         ],
       },
+      // Outside reviewers (#331): both read an earlier commit; one finding, answered.
+      "repos/{owner}/{repo}/pulls/329/commits?per_page=100&page=1": [
+        { sha: EARLIER },
+        { sha: LAST_COMMIT },
+      ],
+      [`repos/{owner}/{repo}/commits/${EARLIER}/check-runs?per_page=100`]: {
+        check_runs: [
+          {
+            name: "CodeRabbit",
+            app: { slug: "coderabbitai" },
+            status: "completed",
+            conclusion: "success",
+            started_at: "2026-11-12T17:10:00Z",
+            output: { title: "Finished" },
+          },
+        ],
+      },
+      "repos/{owner}/{repo}/pulls/329/comments?per_page=100&page=1": [
+        ghComment(2, "coderabbitai[bot]", null),
+        ghComment(3, "lcb-claude[bot]", 2, { created_at: "2026-11-12T17:30:00Z" }),
+      ],
       // #317: a ticket PR with a review of ours of its last commit, not behind main.
       "repos/{owner}/{repo}/pulls/329/files?per_page=100&page=1": [
         { filename: "src/tools/pr-ready.ts" },
       ],
       "repos/{owner}/{repo}/issues/329/comments?per_page=100&page=1": [
-        { user: { login: "lcb-claude[bot]" }, body: `Our review: Sol read ${LAST_COMMIT}` },
+        ghComment(1, "greptile-apps[bot]", null, {
+          body: `<!-- greptile_summary -->\n<sub>Reviews (1) · Last reviewed commit: ["Earlier"](https://github.com/local-cardboard/localcardboard/commit/${EARLIER})</sub>`,
+        }),
+        ghComment(4, "lcb-claude[bot]", null, { body: `Our review: Sol read ${LAST_COMMIT}` }),
       ],
       [`repos/{owner}/{repo}/compare/${LAST_COMMIT}...main?per_page=1`]: { files: [] },
       // #318: no label needed (nothing a player sees changes), no question open.
@@ -183,6 +212,27 @@ describe("pr:ready", () => {
       expect((await ranPrReady(["307"], closed)).printed).toContain("closed without merging");
     });
 
+    // Outside reviewers (#331).
+    it("reads a PR's review comments past the first page of 100", async () => {
+      const ours = Array.from({ length: 100 }, (_, i) => ghComment(i + 1, "lcb-claude[bot]", null));
+      const github = githubReader(([, path]) => {
+        if (path === "repos/{owner}/{repo}/pulls/329/comments?per_page=100&page=1")
+          return JSON.stringify(ours);
+        if (path === "repos/{owner}/{repo}/pulls/329/comments?per_page=100&page=2")
+          return JSON.stringify([ghComment(500, "coderabbitai[bot]", null)]);
+        throw new Error(`no answer for ${path}`);
+      });
+
+      const { printed } = await ranPrReady(["329"], standInWith(github), {
+        conditions: [findingsAnswered],
+      });
+
+      expect(printed).toBe(
+        "#329 at 43d59a8 waits for:\n- a reply from us to CodeRabbit's comment " +
+          "https://github.com/Local-Cardboard/localcardboard/pull/329#discussion_r500",
+      );
+    });
+
     it("takes GitHub's Not Found as no PR with that number", async () => {
       const github = gh(ghFailed("gh: Not Found (HTTP 404)\n"));
 
@@ -204,3 +254,29 @@ describe("pr:ready", () => {
     });
   });
 });
+
+// Outside reviewers (#331).
+/** The stand-in's PR, with its review comments read through this reader. */
+function standInWith(github: PrReader): PrReader {
+  return { ...standIn(), reviewComments: (pr) => github.reviewComments(pr) };
+}
+
+const EARLIER = "b53a5746a35818b993b029140a43087f96476611";
+
+/** A comment as GitHub's REST API gives it. */
+function ghComment(
+  id: number,
+  login: string,
+  inReplyTo: number | null,
+  more: Record<string, unknown> = {},
+) {
+  return {
+    id,
+    user: { login },
+    body: "",
+    created_at: "2026-11-12T17:20:00Z",
+    html_url: `https://github.com/Local-Cardboard/localcardboard/pull/329#discussion_r${id}`,
+    ...(inReplyTo !== null && { in_reply_to_id: inReplyTo }),
+    ...more,
+  };
+}

@@ -1,6 +1,8 @@
 import { behindMain } from "./conditions/behind-main";
 import { ci } from "./conditions/ci";
+import { findingsAnswered } from "./conditions/findings-answered";
 import { ourReview } from "./conditions/our-review";
+import { reviewersRead } from "./conditions/reviewers-read";
 import { questions } from "./conditions/questions"; // #318
 import { ronnyOk } from "./conditions/ronny-ok"; // #318
 import type { Condition } from "./types";
@@ -9,6 +11,8 @@ import type { Condition } from "./types";
 // module in conditions/, its test file in test/pr-check/, and one line here.
 export const CONDITIONS: Condition[] = [
   ci,
+  reviewersRead, // #331
+  findingsAnswered, // #331
   ourReview, // #317
   behindMain, // #317
   // #318
