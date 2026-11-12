@@ -5,7 +5,7 @@ date: Nov 11, 2026
 
 # Each ticket goes into `main` through its own PR, which Claude merges
 
-Every ticket is built on its own short-lived branch made from `main`, and goes into `main` through its own PR. The PR says `Closes #<ticket>`, sits in the ticket's GitHub milestone and is labelled `build`. Claude merges it, squashed, once CI has passed on the PR's last commit and Greptile's review of that commit has been dealt with (decision 78). Ronny reads merged PRs when he can, and asks for a revert or a fix if he wants one. A milestone is the set of issues in its GitHub milestone, not a branch: its last PR bumps the version (decision 36) and closes the milestone's plan issue. Before the site is deployed (M6), an unfinished screen on `main` reaches no player; after launch, a screen stays hidden from players until its milestone is done. M6 settles how.
+Every ticket is built on its own short-lived branch made from `main`, and goes into `main` through its own PR. The PR says `Closes #<ticket>`, sits in the ticket's GitHub milestone and is labelled `build`. Claude merges it, squashed, once CI has passed on the PR's last commit and both outside reviews of that commit, Greptile's (decision 78) and CodeRabbit's, have been dealt with. Ronny reads merged PRs when he can, and asks for a revert or a fix if he wants one. A milestone is the set of issues in its GitHub milestone, not a branch: its last PR bumps the version (decision 36) and closes the milestone's plan issue. Before the site is deployed (M6), an unfinished screen on `main` reaches no player; after launch, a screen stays hidden from players until its milestone is done. M6 settles how.
 
 **Why:**
 
@@ -16,6 +16,8 @@ Every ticket is built on its own short-lived branch made from `main`, and goes i
   - Martin Fowler: every developer merges into the mainline "at least daily", and "every commit is verified in a reference environment" ([Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html)).
 - Our tickets are already about 300 lines each (CLAUDE.md), so each ticket's PR is a reviewable size.
 - `main` has no branch protection on the free organization plan (decision 8), so nothing enforces CI before a merge. Claude merges only after `gh pr checks` shows CI passed, and passes the commit it checked to `gh pr merge --match-head-commit`, so a later push can't slip in unchecked.
+
+- CodeRabbit, Nov 11, 2026: Ronny added it as a second reviewer on a 14-day trial (to about Nov 25), to see whether it catches what Greptile doesn't, and decided a ticket's PR waits for both. At the trial's end he decides whether to keep it; Claude reminds him then, with what only CodeRabbit caught (`docs/agents/greptile.md`).
 
 **Considered options:**
 
