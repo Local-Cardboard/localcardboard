@@ -1,4 +1,5 @@
 import type { Condition } from "../types";
+import { inCodeBlock } from "../fences";
 import { US } from "../reviewers";
 
 // Questions for Ronny (spec #311, "Questions for Ronny"): while any open PR of ours,
@@ -12,27 +13,17 @@ import { US } from "../reviewers";
 // sentence, or quoted in a code block, are not a section.
 const HEADING = /^ {0,3}(?:#{1,6}\s+(.*?)(?:\s+#+)?|\*\*(.*?)\*\*|__(.*?)__)\s*$/;
 const WORDS = /^your decision,\s*ronny\s*:?$/i;
-// A code block opens with three or more backticks or tildes and closes only with a
-// line of the same character, at least as long, and nothing after it; a shorter or
-// other fence inside it is part of the code.
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /** Whether this PR body has a "Your decision, Ronny" section. */
 export function asksRonny(body: string): boolean {
-  let open: string | null = null;
-  for (const line of body.split(/\r?\n/)) {
-    const [, fence, rest] = FENCE.exec(line) ?? [];
-    if (open) {
-      const same = fence !== undefined && fence[0] === open[0] && fence.length >= open.length;
-      if (same && !rest?.trim()) open = null;
-    } else if (fence) open = fence;
-    else {
-      const found = HEADING.exec(line);
-      const words = found && (found[1] ?? found[2] ?? found[3] ?? "").trim();
-      if (words && WORDS.test(words)) return true;
-    }
-  }
-  return false;
+  const lines = body.split(/\r?\n/);
+  const code = inCodeBlock(lines);
+  return lines.some((line, i) => {
+    if (code[i]) return false;
+    const found = HEADING.exec(line);
+    const words = found && (found[1] ?? found[2] ?? found[3] ?? "").trim();
+    return !!words && WORDS.test(words);
+  });
 }
 
 export const questions: Condition = {

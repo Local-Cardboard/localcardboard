@@ -18,5 +18,13 @@ export function githubMerger(run: Gh = gh): PrMerger {
         throw ghFailure(error);
       }
     },
+    // #320: a PATCH of the PR through the REST API; -f sends the body as text.
+    async editBody(pr, body) {
+      try {
+        run(["api", "--method", "PATCH", `repos/{owner}/{repo}/pulls/${pr}`, "-f", `body=${body}`]);
+      } catch (error) {
+        throw ghFailure(error);
+      }
+    },
   };
 }

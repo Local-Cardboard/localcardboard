@@ -220,10 +220,17 @@ export async function ranPrReady(
  * A stand-in for the merge: records each one asked for, and refuses it as GitHub
  * does when `head` (the PR's last commit by then) isn't the commit named.
  */
-export function mergerStandIn(head = LAST_COMMIT): PrMerger & { merged: unknown[] } {
+export function mergerStandIn(
+  head = LAST_COMMIT,
+): PrMerger & { merged: unknown[]; edited: unknown[] } {
   const merged: unknown[] = [];
+  const edited: unknown[] = []; // #320: each body written
   return {
     merged,
+    edited,
+    async editBody(pr, body) {
+      edited.push({ pr, body });
+    },
     async merge(pr, squash) {
       if (squash.commit !== head)
         throw new GithubError(
@@ -240,7 +247,7 @@ export async function ranPrMerge(
   args: string[],
   github: PrReader,
   merger: PrMerger,
-  options: { now?: Date; conditions?: Condition[] } = {},
+  options: { now?: Date; conditions?: Condition[]; npmTook?: string[] } = {},
 ) {
   const lines: string[] = [];
   const code = await runPrMerge(args, {
@@ -249,6 +256,7 @@ export async function ranPrMerge(
     now: options.now ?? NOW,
     print: (line) => lines.push(line),
     ...(options.conditions && { conditions: options.conditions }),
+    ...(options.npmTook && { npmTook: options.npmTook }), // #320
   });
   return { code, printed: lines.join("\n") };
 }
