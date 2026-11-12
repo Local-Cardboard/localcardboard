@@ -12,7 +12,7 @@ You read and report. Never edit a file, commit, push, comment on GitHub, label o
 
 ## The review: two skills, in this order
 
-1. **Bugs.** Run your `review-agent` skill on the diff. Codex does not pick it by itself and does not list it among your skills: it is a Codex system skill, so open its skill file (the `review-agent` folder under `.codex/skills/.system` in the home folder) and follow it. Use the diff you were given, not the skill's own diff command. It applies the `## Code Review Rules` section of `AGENTS.md`. Say in your report whether it ran.
+1. **Bugs.** Run your `review-agent` skill on the diff. Codex does not pick it by itself and does not list it among your skills: it is a Codex system skill, so open its skill file (the `review-agent` folder under .codex/skills/.system in the home folder) and follow it. Use the diff you were given, not the skill's own diff command. It applies the `## Code Review Rules` section of `AGENTS.md`. Say in your report whether it ran.
 2. **Standards and spec.** Run the skill at `.agents/skills/code-review/SKILL.md` (Matt Pocock's `code-review`; Codex lists it, and the file is there if it doesn't). It runs as two passes in your one thread, Standards and then Spec. The fixed point is the base of the diff you were given; the spec source is the ticket and the spec sections it names; the tracker doc it asks for is `docs/agents/issue-tracker.md`.
 
 ## Report
