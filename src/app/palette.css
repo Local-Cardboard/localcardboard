@@ -5,13 +5,13 @@
    docs/brand/palette.md is the source to check them against.
    Ramps: one hue each, the same lightness per step number (50 = 0.97 down to
    950 = 0.22, even steps), except that the step nearest a colour is that
-   colour exactly, at its own lightness. Darker steps keep its share of the sRGB ceiling; lighter steps fade its
-   chroma towards white, so a light step reads quiet, not neon. Cream and Brown
-   have no ramp: Cream is already near white, and Brown brightened turns
-   orange, which Amber already is. Neutral is the grays, with a whisper of
-   Brown's hue; Neutral 1000 is the ground, darker than every ramp. Named for a
-   Tailwind @theme block. Components don't use these directly: they use the
-   roles in tokens.css. */
+   colour exactly, at its own lightness. Darker steps keep its share of the
+   sRGB ceiling; lighter steps fade its chroma towards white, so a light step
+   reads quiet, not neon. Cream and Brown have no ramp: Cream is already near
+   white, and Brown brightened turns orange, which Amber already is. Neutral is
+   the grays, with a whisper of Brown's hue; Neutral 1000 is the ground, darker
+   than every ramp. Named for a Tailwind @theme block. Components don't use
+   these directly: they use the roles in tokens.css. */
 :root {
   /* The five */
   --color-cream: oklch(0.9389 0.0516 76.557); /* #FFE7C5 */
