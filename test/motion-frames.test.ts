@@ -74,6 +74,7 @@ const animation = (playState: AnimationPlayState, currentTime: number, playbackR
   playState,
   currentTime: currentTime as CSSNumberish | null,
   playbackRate,
+  timeline: {} as object | null,
   pause() {
     this.playState = "paused";
   },
@@ -106,12 +107,13 @@ describe("motion:frames' freeze", () => {
     expect(held.currentTime).toBe(250);
   });
 
-  it("leaves a scroll-driven animation alone (its time is a percentage, not ms)", () => {
+  it("leaves a scroll-driven animation alone, its timeline active or not", () => {
     const percent = { value: 40, unit: "percent" } as unknown as CSSNumberish;
-    const scrolled = { ...animation("running", 0), currentTime: percent };
-    expect(freeze({ ms: 100, own: false, all: [scrolled] })).toBe(1);
-    expect(scrolled.currentTime).toBe(percent);
-    expect(scrolled.playState).toBe("running");
+    const scrolled = { ...animation("running", 0), currentTime: percent, timeline: { axis: "y" } };
+    const inactive = { ...animation("running", 0), currentTime: null, timeline: { axis: "y" } };
+    expect(freeze({ ms: 100, own: false, all: [scrolled, inactive] })).toBe(2);
+    expect([scrolled.currentTime, inactive.currentTime]).toEqual([percent, null]);
+    expect([scrolled.playState, inactive.playState]).toEqual(["running", "running"]);
   });
 });
 

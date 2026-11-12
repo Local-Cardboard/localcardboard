@@ -10,13 +10,12 @@
 // Steps are motion:copy's (`click:<selector> hover:<selector> type:<text>
 // press:<key> wait:<ms>`, run in order). Each frame loads the page afresh in a
 // browser context of its own (no storage carried over) and runs them, then
-// pauses every animation
-// at once and moves each one on by the frame's time: `--at` is ms after the
-// last step, on the page's own clock; only animations running then move on, so
-// a paused one (reduced motion) stays put. With `--own-clock` each is put
-// at that time of its own instead (ms from its start, its playback rate not
-// applied), which lines up loops that began at different times. An animation that hasn't started when the steps end isn't there
-// to show: add a `wait:` step to reach it. Timers and script-driven motion
+// pauses every animation at once and moves each one on by the frame's time:
+// `--at` is ms after the last step, on the page's own clock. Only animations
+// running then move on, so a paused one (reduced motion) stays put, and a
+// scroll-driven one keeps its scroll position. An animation that hasn't
+// started when the steps end isn't there to show: add a `wait:` step to reach
+// it. Timers and script-driven motion
 // keep running while a frame is pictured, so a state change due within a few
 // ms of the steps' end can land in the frame.
 //
@@ -24,6 +23,9 @@
 //   --at=<ms,ms,…>       the frames' times (default 0,100,200,300)
 //   --selector=<css>     picture this element (its first match), not the view
 //   --scale=<n>          draw each frame n times larger, pixels kept square (1)
+//   --own-clock          put each animation at --at ms from its own start (its
+//                        rate not applied), which lines up loops that began at
+//                        different times
 //   --engine=chromium|webkit   WebKit is Playwright's Linux build (CLAUDE.local.md)
 //   --reduced-motion     the page sees prefers-reduced-motion: reduce
 //   --density=1|2|3      device pixels per CSS pixel (2, like Ronny's Mac)
@@ -101,14 +103,17 @@ export function parseFrames(argv: string[]): FramesOptions | string {
 }
 
 /** What freeze needs of an Animation, so a test can hand it plain objects. */
-type Clocked = Pick<Animation, "playState" | "currentTime" | "playbackRate" | "pause">;
+type Clocked = Pick<Animation, "playState" | "currentTime" | "playbackRate" | "pause"> & {
+  timeline: object | null;
+};
 
 /**
  * Pauses every running animation at once and moves each on by `ms`: on the
  * page's clock, `ms` of the page's time (so `ms × playbackRate` of the
  * animation's own, backwards when reversed); with `own`, to `ms` from its own
  * start. A paused one (reduced motion, or one the page holds) stays where the
- * page left it, and so does a scroll-driven one (its time is a percentage).
+ * page left it, and so does a scroll-driven one (a scroll or view timeline,
+ * which has an axis; its time is a percentage, not ms).
  * Returns how many animations there were.
  *
  * It runs in the page, sent there as its source text: it may use nothing from
@@ -125,8 +130,7 @@ export function freeze({
   all?: Clocked[];
 }) {
   const running = all.filter(
-    (a) =>
-      a.playState === "running" && (a.currentTime === null || typeof a.currentTime === "number"),
+    (a) => a.playState === "running" && !(a.timeline && "axis" in a.timeline),
   );
   for (const a of running) a.pause();
   for (const a of running)

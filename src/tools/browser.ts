@@ -5,7 +5,14 @@
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { chromium, webkit, type Browser, type BrowserContext, type Page } from "playwright-core";
+import {
+  chromium,
+  errors,
+  webkit,
+  type Browser,
+  type BrowserContext,
+  type Page,
+} from "playwright-core";
 import { findChromium } from "./chromium.mjs";
 
 export const BASE = process.env.MOTION_CHECK_URL ?? "http://127.0.0.1:3000";
@@ -98,9 +105,10 @@ export async function launch({
 
 /** Opens a page of the dev server, with a clear error when there is none. */
 export async function open(page: Page, path: string) {
-  const response = await page.goto(BASE + path).catch((e: Error) => {
-    // A dev server compiling the route for the first time can be slow, not gone.
-    if (e.name === "TimeoutError") throw new Error(`${BASE + path} took over 30 s to load.`);
+  // A dev server's first compile of a route can take over Playwright's 30 s.
+  const response = await page.goto(BASE + path, { timeout: 90_000 }).catch((e: Error) => {
+    if (e instanceof errors.TimeoutError)
+      throw new Error(`The dev server is up but slow: ${e.message.split("\n")[0]}`);
     throw new Error(`No dev server answers at ${BASE} (${e.message.split("\n")[0]}).`);
   });
   if (!response?.ok()) throw new Error(`${BASE + path} answered ${response?.status()}.`);
