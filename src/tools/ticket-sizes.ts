@@ -77,7 +77,12 @@ export async function runTicketSizes(args: string[], deps: TicketSizesDeps): Pro
 
 /** The milestone title asked for, null for every PR, false for a wrong argument. */
 function milestoneArg(args: string[], env: TicketSizesDeps["env"]): string | null | false {
-  if (args.length === 0) return null;
+  // npm takes `--milestone=<title>` whole and passes nothing on.
+  if (args.length === 0) {
+    const fromNpm = env.npm_config_milestone;
+    if (fromNpm === undefined) return null;
+    return fromNpm === "" || fromNpm === "true" ? false : fromNpm;
+  }
   if (args.length === 2 && args[0] === "--milestone" && args[1]) return args[1];
   if (args.length === 1 && env.npm_config_milestone !== undefined && args[0]) return args[0];
   return false;
