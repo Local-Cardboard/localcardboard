@@ -51,7 +51,7 @@ A change that reaches past one component (colour, type, spacing, the feel of the
 
 1. **References first.** Pull 6–10 dark-mode examples from Mobbin of the thing in question, link each one, and say in a short table what they have in common. Propose only after Ronny has seen them.
 2. **A colour is shown, never described.** Every colour put to Ronny is a swatch, small and in context: `html_render` in the chat, or a frame on `/preview`. A hex or a role name is a footnote to a swatch, never the proposal.
-3. **Confirm a colour when it arrives.** When Ronny or Sev sends a colour, show it back as a swatch and get a yes before building a ramp, a role or a doc line on it. Record it in `docs/brand/palette-from-sev.md`, which is the source `palette.css` is checked against. Use a name for it only if Sev or Ronny gave one.
+3. **Confirm a colour when it arrives.** When Ronny or Sev sends a colour, show it back as a swatch and get a yes before building a ramp, a role or a doc line on it. Record it in `docs/brand/palette.md`, which is the source `palette.css` is checked against. Use a name for it only if Sev or Ronny gave one.
 4. **Small and few.** Brand colour goes on small things in few places, and a search bar or other large surface stays gray (`DESIGN.md` § Color's rules). Start from the least colour that works and add on request.
 5. **One change at a time on `/preview`,** each shown before the next.
 
@@ -73,7 +73,7 @@ A change that reaches past one component (colour, type, spacing, the feel of the
 ## Who decides
 
 - **Ronny** designs the screens and decides the look. Put choices to him, each with a recommendation.
-- **Sev** does the logo, mascot, wordmark and palette. **Colour is in from Nov 9, 2026.** Components use the colour roles in `src/app/tokens.css` (`--color-bg`, `--color-text`, `--color-primary`…), never a palette step or a new hex, and keep to the contrast limits in `DESIGN.md` § Color. The look is a native dark mode: near-black ground, gray surfaces, and colour in few, small places (§ Color's four rules). Sev's green is Dark Green; she has no teal. Ronny decides which colour does which job, component by component: show him the role-to-colour mapping as a short table before changing styles, then the result on `/preview`.
+- **Sev** does the logo, mascot, wordmark and palette. **Colour is in from Nov 9, 2026; the palette was replaced on Nov 11** (five colours Ronny finalised with his designer, `docs/brand/palette.md`). Components use the colour roles in `src/app/tokens.css` (`--color-bg`, `--color-text`, `--color-primary`…), never a palette step or a new hex, and keep to the contrast limits in `DESIGN.md` § Color. The look is a native dark mode: near-black ground, gray surfaces, and colour in few, small places (§ Color's four rules). Ronny decides which colour does which job, component by component: show him the role-to-colour mapping as a short table before changing styles, then the result on `/preview`.
 - **Sev's logo is never textured.** Showing Sev's black artwork in light gray on the dark ground is allowed; it isn't a colour change.
 
 ## Paper

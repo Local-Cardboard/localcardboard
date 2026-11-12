@@ -1,93 +1,75 @@
-/* Sev's palette in OKLCH (Nov 9, 2026). Dark only.
-   Six colours from Sev, each the exact OKLCH of the hex in the comment.
+/* The palette in OKLCH (Nov 11, 2026). Dark mode only; light mode comes later.
+   Five colours, finalised by Ronny with his designer, each the exact OKLCH of
+   the hex in the comment. They replace every colour before them (Ronny,
+   Nov 11). docs/brand/palette.md is the source to check them against.
    Ramps: one hue each, the same lightness per step number (50 = 0.97 down to
-   950 = 0.22, even steps), chroma inside sRGB at every step. The step nearest
-   Sev's colour is Sev's colour exactly. Prussian Blue and Dark Coffee have no
-   ramp: stretched, they turn electric blue and orange. Neutral is the grays,
-   with a whisper of Dark Green's hue; Neutral 1000 is the ground, darker
-   than every ramp. Named for a Tailwind @theme block. Components don't use
-   these directly: they use the roles in tokens.css. */
+   950 = 0.22, even steps). The step nearest a colour is that colour exactly.
+   Darker steps keep its share of the sRGB ceiling; lighter steps fade its
+   chroma towards white, so a light step reads quiet, not neon. Cream and Brown
+   have no ramp: Cream is already near white, and Brown brightened turns
+   orange, which Amber already is. Neutral is the grays, with a whisper of
+   Brown's hue; Neutral 1000 is the ground, darker than every ramp. Named for a
+   Tailwind @theme block. Components don't use these directly: they use the
+   roles in tokens.css. */
 :root {
-  /* Sev's six */
-  --color-wheat: var(--color-wheat-100); /* Wheat #EFD6AC */
-  --color-brick: var(--color-brick-600); /* Brick Red #BE2323 */
-  --color-cinnamon: var(--color-cinnamon-500); /* Cinnamon Wood #B96538 */
-  --color-green: var(--color-green-800); /* Dark Green #164233 */
-  --color-prussian: oklch(0.14 0.062 264.385); /* Prussian Blue #010622 */
-  --color-coffee: oklch(0.258 0.046 63.048); /* Dark Coffee #331E09 */
+  /* The five */
+  --color-cream: oklch(0.939 0.052 76.557); /* #FFE7C5 */
+  --color-green: var(--color-green-600); /* #007F51 */
+  --color-amber: var(--color-amber-200); /* #FBB040 */
+  --color-blue: var(--color-blue-800); /* #08486E */
+  --color-brown: oklch(0.323 0.083 49.42); /* #542403 */
 
-  /* Wheat, hue 80.582 */
-  --color-wheat-50: oklch(0.97 0.01 80.582);
-  --color-wheat-100: oklch(0.886 0.062 80.582); /* Sev's Wheat */
-  --color-wheat-200: oklch(0.82 0.123 80.582);
-  --color-wheat-300: oklch(0.745 0.134 80.582);
-  --color-wheat-400: oklch(0.67 0.136 80.582);
-  --color-wheat-500: oklch(0.595 0.121 80.582);
-  --color-wheat-600: oklch(0.52 0.105 80.582);
-  --color-wheat-700: oklch(0.445 0.089 80.582);
-  --color-wheat-800: oklch(0.37 0.067 80.582);
-  --color-wheat-900: oklch(0.295 0.044 80.582);
-  --color-wheat-950: oklch(0.22 0.028 80.582);
+  /* Green, hue 159.401 */
+  --color-green-50: oklch(0.97 0.007 159.401);
+  --color-green-100: oklch(0.895 0.026 159.401);
+  --color-green-200: oklch(0.82 0.045 159.401);
+  --color-green-300: oklch(0.745 0.064 159.401);
+  --color-green-400: oklch(0.67 0.083 159.401);
+  --color-green-500: oklch(0.595 0.102 159.401);
+  --color-green-600: oklch(0.526 0.12 159.401); /* Green #007F51 */
+  --color-green-700: oklch(0.445 0.101 159.401);
+  --color-green-800: oklch(0.37 0.084 159.401);
+  --color-green-900: oklch(0.295 0.067 159.401);
+  --color-green-950: oklch(0.22 0.05 159.401);
 
-  /* Brick Red, hue 26.999 */
-  --color-brick-50: oklch(0.97 0.005 26.999);
-  --color-brick-100: oklch(0.895 0.026 26.999);
-  --color-brick-200: oklch(0.82 0.064 26.999);
-  --color-brick-300: oklch(0.745 0.117 26.999);
-  --color-brick-400: oklch(0.67 0.188 26.999);
-  --color-brick-500: oklch(0.595 0.218 26.999);
-  --color-brick-600: oklch(0.52 0.19 26.999); /* Sev's Brick Red */
-  --color-brick-700: oklch(0.445 0.153 26.999);
-  --color-brick-800: oklch(0.37 0.115 26.999);
-  --color-brick-900: oklch(0.295 0.076 26.999);
-  --color-brick-950: oklch(0.22 0.047 26.999);
+  /* Amber, hue 72.989 */
+  --color-amber-50: oklch(0.97 0.021 72.989);
+  --color-amber-100: oklch(0.895 0.078 72.989);
+  --color-amber-200: oklch(0.81 0.15 72.989); /* Amber #FBB040 */
+  --color-amber-300: oklch(0.745 0.147 72.989);
+  --color-amber-400: oklch(0.67 0.132 72.989);
+  --color-amber-500: oklch(0.595 0.117 72.989);
+  --color-amber-600: oklch(0.52 0.103 72.989);
+  --color-amber-700: oklch(0.445 0.088 72.989);
+  --color-amber-800: oklch(0.37 0.073 72.989);
+  --color-amber-900: oklch(0.295 0.058 72.989);
+  --color-amber-950: oklch(0.22 0.043 72.989);
 
-  /* Cinnamon Wood, hue 47.221 */
-  --color-cinnamon-50: oklch(0.97 0.004 47.221);
-  --color-cinnamon-100: oklch(0.895 0.024 47.221);
-  --color-cinnamon-200: oklch(0.82 0.058 47.221);
-  --color-cinnamon-300: oklch(0.745 0.106 47.221);
-  --color-cinnamon-400: oklch(0.67 0.134 47.221);
-  --color-cinnamon-500: oklch(0.595 0.123 47.221); /* Sev's Cinnamon Wood */
-  --color-cinnamon-600: oklch(0.52 0.108 47.221);
-  --color-cinnamon-700: oklch(0.445 0.087 47.221);
-  --color-cinnamon-800: oklch(0.37 0.065 47.221);
-  --color-cinnamon-900: oklch(0.295 0.043 47.221);
-  --color-cinnamon-950: oklch(0.22 0.027 47.221);
+  /* Blue, hue 242.271 */
+  --color-blue-50: oklch(0.97 0.004 242.271);
+  --color-blue-100: oklch(0.895 0.014 242.271);
+  --color-blue-200: oklch(0.82 0.025 242.271);
+  --color-blue-300: oklch(0.745 0.036 242.271);
+  --color-blue-400: oklch(0.67 0.046 242.271);
+  --color-blue-500: oklch(0.595 0.057 242.271);
+  --color-blue-600: oklch(0.52 0.068 242.271);
+  --color-blue-700: oklch(0.445 0.078 242.271);
+  --color-blue-800: oklch(0.385 0.087 242.271); /* Blue #08486E */
+  --color-blue-900: oklch(0.295 0.066 242.271);
+  --color-blue-950: oklch(0.22 0.049 242.271);
 
-  /* Dark Green, hue 167.532. It was first sent as #164244 and called Dark
-     Teal; Sev has no teal (Ronny, Nov 9). Brightened, this hue turns minty and
-     reads as teal, so steps 50 to 600 are not for marks or text: the bright
-     green is Leaf, below. */
-  --color-green-50: oklch(0.97 0.014 167.532);
-  --color-green-100: oklch(0.895 0.087 167.532);
-  --color-green-200: oklch(0.82 0.116 167.532);
-  --color-green-300: oklch(0.745 0.127 167.532);
-  --color-green-400: oklch(0.67 0.13 167.532);
-  --color-green-500: oklch(0.595 0.119 167.532);
-  --color-green-600: oklch(0.52 0.104 167.532);
-  --color-green-700: oklch(0.445 0.084 167.532);
-  --color-green-800: oklch(0.344 0.056 167.532); /* Sev's Dark Green */
-  --color-green-900: oklch(0.295 0.042 167.532);
-  --color-green-950: oklch(0.22 0.026 167.532);
-
-  /* Leaf: the bright green for small marks (a caret, a count).
-     Not one of Sev's six: Dark Green's own hue turns teal when brightened, so
-     this sits nearer true green. Confirmed by Ronny, Nov 9 ("it works"). */
-  --color-leaf: oklch(0.71 0.085 150); /* quietened from chroma 0.14 (Ronny, Nov 9) */
-
-  /* Neutral: grays with a whisper of Dark Green's hue, so they feel related to
-     the brand without reading as green (Ronny, Nov 9). */
-  --color-neutral-50: oklch(0.97 0.002 167.532);
-  --color-neutral-100: oklch(0.895 0.002 167.532);
-  --color-neutral-200: oklch(0.82 0.003 167.532);
-  --color-neutral-300: oklch(0.745 0.003 167.532);
-  --color-neutral-400: oklch(0.67 0.004 167.532);
-  --color-neutral-500: oklch(0.595 0.004 167.532);
-  --color-neutral-600: oklch(0.52 0.004 167.532);
-  --color-neutral-700: oklch(0.445 0.005 167.532);
-  --color-neutral-800: oklch(0.37 0.005 167.532);
-  --color-neutral-900: oklch(0.295 0.005 167.532);
-  --color-neutral-950: oklch(0.22 0.005 167.532);
-  --color-neutral-1000: oklch(0.165 0.005 167.532); /* the ground: darker than every ramp */
+  /* Neutral: grays with a whisper of Brown's hue, warm without reading as
+     brown (Ronny, Nov 11). */
+  --color-neutral-50: oklch(0.97 0.002 49.42);
+  --color-neutral-100: oklch(0.895 0.002 49.42);
+  --color-neutral-200: oklch(0.82 0.003 49.42);
+  --color-neutral-300: oklch(0.745 0.003 49.42);
+  --color-neutral-400: oklch(0.67 0.004 49.42);
+  --color-neutral-500: oklch(0.595 0.004 49.42);
+  --color-neutral-600: oklch(0.52 0.004 49.42);
+  --color-neutral-700: oklch(0.445 0.005 49.42);
+  --color-neutral-800: oklch(0.37 0.005 49.42);
+  --color-neutral-900: oklch(0.295 0.005 49.42);
+  --color-neutral-950: oklch(0.22 0.005 49.42);
+  --color-neutral-1000: oklch(0.165 0.005 49.42); /* the ground: darker than every ramp */
 }

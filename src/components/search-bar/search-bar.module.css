@@ -11,7 +11,7 @@
   --sb-bar-text: var(--color-text);
   --sb-placeholder: var(--color-text-muted);
   --sb-icon: var(--color-text-muted); /* the magnifier, the deck's top card, the clear button */
-  --sb-found: var(--color-accent); /* the found card: Wheat */
+  --sb-found: var(--color-accent); /* the found card: Amber */
   --sb-caret: var(--color-primary-bright);
   --sb-focus: var(--color-focus);
   --sb-button: var(--color-surface);
@@ -461,7 +461,7 @@
 }
 
 /* Found: the top card lifts 3px off the stack, inside the icon's own box, and
-   turns Wheat. (At 5px it left the box and read as a jump: Ronny, Nov 9.) */
+   turns Amber. (At 5px it left the box and read as a jump: Ronny, Nov 9.) */
 .icon[data-state="found"] .top {
   transform: translate(var(--x), calc(var(--y) - var(--lift)));
   /* A keyframe, not the card's transition: straight after a shuffle (also

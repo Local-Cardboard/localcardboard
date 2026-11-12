@@ -28,7 +28,7 @@ Find a card: search page → results → card view → shop page, all the way th
 
 The look itself is open and is built up one component at a time. These rules stand meanwhile:
 
-- **Colour** is in from Nov 9, 2026: Sev's palette (§ Systems, Color), starting with the search bar. A component takes colour as it is designed. Every colour is a palette variable, never a new hex, inside the contrast limits listed there. Before Nov 9 the look was grayscale.
+- **Colour** is in from Nov 9, 2026, and the palette is the five colours Ronny finalised with his designer on Nov 11 (§ Systems, Color), starting with the search bar. A component takes colour as it is designed. Every colour is a palette variable, never a new hex, inside the contrast limits listed there. Before Nov 9 the look was grayscale.
 - **Dark only** at launch.
 - **Sev's logo is never textured:** it stays as Sev made it.
 - **Wording** is plain, short and friendly. On screen it's always "shop", never "store" or "LGS", and data never gets exclamation marks. Card words players use (NM, foil) need no explanation. The full voice comes from the "Voice and wording" ticket.
@@ -155,30 +155,30 @@ Filled in as components are designed ("Type, spacing and gray systems", #229).
 ### Spacing and sizing
 ### Color
 
-Sev's palette arrived Nov 9, 2026 ("Colour: Sev's palette", #243), and colour goes into the components from that day (Ronny), starting with the search bar. The palette is `src/app/palette.css`, in OKLCH. Components never use it directly: they use the **roles** in `src/app/tokens.css`.
+The palette was replaced on Nov 11, 2026: five colours Ronny finalised with his designer, which replace every colour before them (Sev's first palette and Leaf). Dark mode only; light mode comes later and remaps the same roles. The palette is `src/app/palette.css`, in OKLCH, checked against `docs/brand/palette.md`. Components never use it directly: they use the **roles** in `src/app/tokens.css`.
 
-**The look (Ronny, Nov 9):** a native dark mode that doesn't throw colour in your face. Green is the site's signature, used the way Apple's dark mode uses a tint colour: confident in the right places, never the background.
+**The look (Ronny, Nov 9, kept with the new colours Nov 11):** a native dark mode that doesn't throw colour in your face. Green is the site's signature, used the way Apple's dark mode uses a tint colour: confident in the right places, never the background.
 
-1. **Grays with a whisper of green.** Ground, surfaces and edges lean green just enough to feel related to the brand. The screen must not read as green before an accent appears.
-2. **Green marks a state, in few places.** It shows where you are typing, what is selected and what is counted: on the search bar, the caret and the filter count. A focus outline is never green: the outline while typing, and around any focused control, is a neutral gray (Ronny, Nov 9; green there was tried first). Ordinary actions ("+4 more", "Clear filters") are white. Green on everything tappable was tried the same night and looked tacky; the dark-mode apps on Mobbin (Letterboxd, alias, WHOOP, Suno, Spotify) all keep the search bar gray and put their colour in one or two small spots.
-3. **One bold green moment per screen.** The single most important thing may carry `primary` (Dark Green) as a real fill. That is never the search bar, which stays a gray surface (Ronny, Nov 9); which thing it is on the search screen is still open.
-4. **Warm colours are support.** Reading text is Wheat 50. Wheat and Cinnamon are highlights in a few small places, never large areas. Dark Coffee has no role yet: a Coffee disc behind the found card was tried and dropped (Ronny).
+1. **Near-black grays with a warm hint.** Ground, surfaces and edges carry a whisper of Brown's hue, just enough to sit with the cream and amber. The screen must not read as brown, or as any colour, before an accent appears.
+2. **Green marks a state, in few places.** It shows where you are typing, what is selected and what is counted: on the search bar, the caret and the filter count. A focus outline is never green: the outline while typing, and around any focused control, is a neutral gray (Ronny, Nov 9). Ordinary actions ("+4 more", "Clear filters") are cream, like reading text. The dark-mode apps on Mobbin (Letterboxd, alias, WHOOP, Suno, Spotify) all keep the search bar gray and put their colour in one or two small spots.
+3. **One bold green moment per screen.** The single most important thing may carry `primary` (Green, `#007F51`) as a real fill. That is never the search bar, which stays a gray surface (Ronny, Nov 9); which thing it is on the search screen is still open.
+4. **Amber, Blue and Brown are small accents** (Ronny, Nov 11): each in a few small places, never large areas, and each one's exact job is decided as components are designed. Reading text is Cream.
 
-| Sev's colour | Hex | OKLCH | In the ramps | Standing |
-| --- | --- | --- | --- | --- |
-| Dark Green | `#164233` | `oklch(0.344 0.056 167.532)` | Green 800 | primary |
-| Wheat | `#EFD6AC` | `oklch(0.886 0.062 80.582)` | Wheat 100 | primary |
-| Cinnamon Wood | `#B96538` | `oklch(0.595 0.123 47.221)` | Cinnamon 500 | primary |
-| Brick Red | `#BE2323` | `oklch(0.52 0.19 26.999)` | Brick 600 | secondary |
-| Prussian Blue | `#010622` | `oklch(0.14 0.062 264.385)` | no ramp | secondary |
-| Dark Coffee | `#331E09` | `oklch(0.258 0.046 63.048)` | no ramp | secondary |
+| Colour | Hex | OKLCH | In the ramps |
+| --- | --- | --- | --- |
+| Cream | `#FFE7C5` | `oklch(0.939 0.052 76.557)` | no ramp |
+| Green | `#007F51` | `oklch(0.526 0.12 159.401)` | Green 600 |
+| Amber | `#FBB040` | `oklch(0.81 0.15 72.989)` | Amber 200 |
+| Blue | `#08486E` | `oklch(0.385 0.087 242.271)` | Blue 800 |
+| Brown | `#542403` | `oklch(0.323 0.083 49.42)` | no ramp |
 
-Dark Green was first sent as `#164244` and called Dark Teal. Sev has no teal anywhere: `#164233` is the colour (Ronny, Nov 9). Brightened, its hue (167.5) turns minty and reads as teal, so the Green ramp's light steps (50 to 600) aren't used for marks or text. The bright green is **Leaf**, `oklch(0.71 0.085 150)`, nearer true green and kept quiet (Ronny quietened it from chroma 0.14); it isn't one of Sev's six; Ronny confirmed it on Nov 9.
+The names are ours, not the designer's.
 
-- **Ramps:** Wheat, Brick, Cinnamon and Green, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). Sev's colour is a step of its own ramp, unchanged; the other steps are worked out from it and stay inside sRGB.
-- **Neutral:** the grays, with a whisper of Dark Green's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 167.532)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
-- **No ramp for Prussian Blue or Dark Coffee:** stretched, they turn electric blue and orange, which Sev didn't pick.
-- **Not in the palette:** a green for "in stock" that isn't the brand's, and a yellow. The Wheat ramp's middle steps are a gold that could carry warnings.
+- **Ramps:** Green, Amber and Blue, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between). The palette's colour is a step of its own ramp, unchanged. Darker steps keep its share of the most chroma sRGB allows; lighter steps fade its chroma towards white, so a light green reads quiet, not mint or neon (the old Leaf, which Ronny had quietened, sat at the same lightness and chroma as Green 400).
+- **Neutral:** the grays, with a whisper of Brown's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 49.42)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
+- **No ramp for Cream or Brown:** Cream is already near white, and Brown brightened turns orange, which Amber already is.
+- **Dark on dark:** Blue (1.98:1) and Brown (1.49:1) barely stand off the ground, so they work only as a fill carrying cream text, never as text, an icon or an edge on their own. Green itself is 3.81:1 on the ground: enough for a fill, too dark for a thin mark, which is why marks use Green 400.
+- **Not in the palette:** a red for errors and a separate green for "in stock". Amber could carry warnings. Each is Ronny's to add when a component needs it.
 - A new colour is written as `oklch()`, never hex, and comes from a ramp.
 
 **Roles** (`--color-…` in `tokens.css`). The contrast is against the surface each one sits on; the limits are 4.5:1 for text and 3:1 for large text, icons and focus rings.
@@ -190,19 +190,20 @@ Dark Green was first sent as `#164244` and called Dark Teal. Sev has no teal any
 | `surface-raised` | Neutral 900 | panels and sheets; a pressed surface | |
 | `border` | Neutral 800 | the edge of a raised surface | |
 | `border-strong` | Neutral 600 | an edge that must be seen | 3.50:1 on the page |
-| `text` | Wheat 50 | all reading text | 17.64:1 on the page, 15.84:1 on a surface, 12.69:1 raised |
-| `text-muted` | Neutral 300 | placeholders, labels, resting icons | 8.51:1, 7.64:1, 6.12:1; 4.98:1 on a primary fill |
-| `primary` | Dark Green | the one bold fill on a screen | |
+| `text` | Cream | all reading text | 16.06:1 on the page, 14.43:1 on a surface, 11.57:1 raised |
+| `text-muted` | Neutral 300 | placeholders, labels, resting icons | 8.50:1, 7.64:1, 6.13:1; not on a primary fill (2.23:1) |
+| `primary` | Green | the one bold fill on a screen | |
 | `primary-pressed` | Green 700 | a pressed primary fill | |
-| `on-primary` | Wheat 50 | text on a primary fill | 10.32:1 (6.66:1 pressed) |
-| `primary-bright` | Leaf | the green of a small mark: a caret, a count | 7.75:1 on the page, 6.96:1 on a surface, 5.57:1 raised |
-| `focus` | Neutral 300 | the outline of what has focus | 8.51:1 on the page, 7.64:1 on a surface, 6.12:1 raised |
-| `on-primary-bright` | Neutral 1000 | a number on a green dot | 7.75:1 |
-| `accent` | Wheat | a highlight | 13.60:1 on the page |
-| `accent-warm` | Cinnamon 300 | Cinnamon as text or a small mark | 8.21:1 on the page, 5.89:1 raised |
-| `accent-fill` | Cinnamon Wood | Cinnamon as a small fill | |
-| `on-accent-fill` | Prussian Blue | text on Cinnamon Wood (Wheat is 2.99:1 there) | 4.74:1 |
-| `danger` | Brick 400 | red as text (Brick Red itself is 3.29:1 on dark) | 5.89:1 on the page, 5.29:1 on a surface |
+| `on-primary` | Amber 50 | text on a primary fill (Cream is 4.21:1 there, so a near-white of the same warm hue) | 4.63:1 (6.61:1 pressed) |
+| `primary-bright` | Green 400 | the green of a small mark: a caret, a count | 6.69:1 on the page, 6.02:1 on a surface, 4.82:1 raised |
+| `on-primary-bright` | Neutral 1000 | a number on a green dot | 6.69:1 |
+| `focus` | Neutral 300 | the outline of what has focus | 8.50:1 on the page, 7.64:1 on a surface, 6.13:1 raised |
+| `accent` | Amber | a highlight: the found card | 10.44:1 on the page, 7.52:1 raised |
+| `on-accent` | Blue | text on an Amber fill, the designer's pairing | 5.26:1 |
+| `accent-blue` | Blue | Blue as a small fill | |
+| `on-accent-blue` | Cream | text on a Blue fill | 8.09:1 |
+| `accent-brown` | Brown | Brown as a small fill | |
+| `on-accent-brown` | Cream | text on a Brown fill | 10.74:1 |
 | `shadow` | Neutral 1000, see-through | under a raised surface | |
 
 A component lists which role each of its parts uses at the top of its stylesheet (`src/components/search-bar/search-bar.module.css`), and `/preview` shows the same list with swatches.
@@ -231,3 +232,4 @@ A component lists which role each of its parts uses at the top of its stylesheet
 - Nov 9, 2026, late: "starts to type", round 4. Of round 3 Ronny picked Original (the base's lift: 300ms at a constant speed), with one fault: the words left 15px upward but came back from only 5px, which looked janky. `/prototypes/search-bar` now has the two distances matched: Back 15, Back 5 (they return down the way they left), Through 15, Through 5 (they return from below). The rotating placeholder, the particles and the faster timing are dropped. Also from his slowed-down recording: the deck's lower cards now settle 2px into place as they appear; they used to drop 4 and 8px from under the lens.
 - Nov 9, 2026, late: "starts to type" is kept (Ronny): **Through 15**. "Search cards" in the empty bar is the bar's own words, not the field's placeholder. The first letter sends them 15px up and out; clearing the bar brings them back up from 15px below; 300ms at a constant speed both ways, his pick over a quicker eased version. On first paint they don't move. It is plain CSS in `src/components/search-bar/`; the picker and its versions are deleted. From the polish pass: a press on the icon or the bar's edge now focuses the field, and the clear button's press is the same small shrink as the round button's. Left as it is, and Ronny's to change: the focus outline is green (Emil's rule is a neutral one), because green marks where you are typing (§ Color).
 - Nov 9, 2026, late: two changes after the review and polish passes (Ronny). "Search cards" follows Emil's rule: it starts fast and settles, back in 250ms and out in 180ms, over the same 15px; the constant 300ms is gone. And the focus outline is neutral: the outline while typing and around any focused control is Neutral 300, not Leaf. Green is now in two small places on the search bar, the caret and the filter count.
+- Nov 11, 2026: a new palette replaces every colour before it (Ronny, finalised with his designer): Cream `#FFE7C5`, Green `#007F51`, Amber `#FBB040`, Blue `#08486E`, Brown `#542403`, dark mode only for now. Ronny's picks for the roles: the ground and surfaces stay near-black grays, now with a warm hint of Brown; Green stays the signature (the one bold fill, and a lighter step of it for the caret and the filter count); reading text is Cream itself; Amber, Blue and Brown are small accents whose jobs are set per component. Sev's first six and Leaf are gone, and with them the `danger` red: the palette has no red until Ronny adds one. The found card turns Amber, no longer Wheat.

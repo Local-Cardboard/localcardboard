@@ -7,7 +7,7 @@ import styles from "./search-bar.module.css";
  * - `deck`: three stacked cards (the bar is in use);
  * - `shuffle`: the deck shuffles twice, then calls `onShuffled`;
  * - `load`: it shuffles until told otherwise (a search is loading);
- * - `found`: the top card lifts and turns Wheat (the search finished).
+ * - `found`: the top card lifts and turns Amber (the search finished).
  */
 export type SearchIconState = "rest" | "deck" | "shuffle" | "load" | "found";
 
