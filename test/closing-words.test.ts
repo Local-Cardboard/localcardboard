@@ -80,6 +80,13 @@ describe("reading a merge out of a command", () => {
       problem: null,
     });
     expect(mergesIn("GH_REPO=o/r gh pr merge 7 --squash").merges[0]?.repo).toBe("o/r");
+    // Quoting the subcommand doesn't hide it; a keyword as a message is a message.
+    expect(mergesIn("gh -R o/r \"pr\" 'merge' 7 --squash").merges[0]?.pr).toBe("7");
+    expect(mergesIn("gh pr merge 7 --squash --body done").merges[0]?.body).toBe("done");
+    expect(mergesIn('gh pr merge 7 --body "It does not clo\\\nse #9"').merges[0]?.body).toBe(
+      "It does not close #9",
+    );
+    expect(mergesIn("cd w &&\n  gh pr merge 7", { cwd: "/x" }).merges[0]?.cwd).toBe("/x/w");
     expect(mergesIn('gh pr merge -b"Fixes the (thing)."').merges[0]?.body).toBe(
       "Fixes the (thing).",
     );
@@ -103,6 +110,9 @@ describe("reading a merge out of a command", () => {
       "gh pr merge 7 --auto --squash",
       "export GH_REPO=o/r; gh pr merge 7 --squash",
       "GH_HOST=x gh pr merge 7 --squash",
+      "cd ../other | gh pr merge 7 --squash",
+      "cd ../other; gh pr merge 7 --squash",
+      "git fetch && gh pr merge 7 --squash",
     ])
       expect(
         mergesIn(command, {

@@ -79,7 +79,9 @@ export function shellWords(command) {
     } else if (c === '"') {
       let s = "";
       for (i++; i < command.length && command[i] !== '"'; i++)
-        s += command[i] === "\\" && /["\\$`]/.test(command[i + 1]) ? command[++i] : command[i];
+        if (command[i] === "\\" && command[i + 1] === "\n")
+          i++; // a line continued
+        else s += command[i] === "\\" && /["\\$`]/.test(command[i + 1]) ? command[++i] : command[i];
       add(s, true);
     } else if (c === "\\" && command[i + 1] === "\n") {
       i++; // a line continued
@@ -147,35 +149,47 @@ export function mergesIn(
   { cwd = process.cwd(), read = (p) => readFileSync(p, "utf8") } = {},
 ) {
   const words = shellWords(command);
-  const asks = words.some(
-    (w, i) =>
-      !w.quoted && w.text === "pr" && !words[i + 1]?.quoted && words[i + 1]?.text === "merge",
-  );
+  // Quoting doesn't matter here: gh "pr" 'merge' is still a merge.
+  const asks = words.some((w, i) => !w.op && w.text === "pr" && words[i + 1]?.text === "merge");
   // A merge handed to another command as text: bash -c 'gh pr merge 7'.
   const nested =
     words.some((w) => w.quoted && /\bgh\b[\s\S]*\bpr\s+merge\b/.test(w.text)) &&
     words.some((w) => !w.quoted && RUNNERS.test(w.text));
   if (nested) return { merges: [], problem: "It runs its merge through another command." };
   if (!asks) return { merges: [], problem: null };
-  if (!plainShell(command) || words.some((w) => !w.quoted && KEYWORDS.test(w.text)))
+  if (!plainShell(command))
     return { merges: [], problem: "It has a shell form the hook can't follow." };
-  // The command's simple commands, each with its leading VAR=value assignments.
-  const commands = [{ env: [], words: [] }];
-  for (const w of words) {
+  // The command's simple commands, each with the operator before it and its
+  // leading VAR=value assignments. A line break after && or | continues it.
+  const commands = [{ op: null, env: [], words: [] }];
+  for (const [i, w] of words.entries()) {
     const last = commands.at(-1);
-    if (w.op) commands.push({ env: [], words: [] });
+    if (w.op && w.text === "\n" && words[i - 1]?.op) continue;
+    if (w.op) commands.push({ op: w.text, env: [], words: [] });
     else if (!last.words.length && !w.quoted && /^\w+=/.test(w.text)) last.env.push(w.text);
     else last.words.push(w.text);
   }
-  const merges = [];
+  const simple = commands.filter((x) => x.env.length || x.words.length);
+  // A keyword only where a command starts: --body done is a message.
+  if (simple.some((x) => !x.env.length && KEYWORDS.test(x.words[0])))
+    return { merges: [], problem: "It has a shell form the hook can't follow." };
+  const mergeAt = (c) => c.findIndex((w, i) => w === "pr" && c[i + 1] === "merge");
+  const m = simple.findIndex((x) => mergeAt(x.words) >= 0);
+  if (simple.some((x, k) => k !== m && mergeAt(x.words) >= 0))
+    return { merges: [], problem: "It has more than one merge." };
   let dir = cwd;
-  for (const { env, words: c } of commands) {
-    if (c[0] === "cd" && c[1]) dir = resolve(dir, c[1]);
-    const at = c.findIndex((w, i) => w === "pr" && c[i + 1] === "merge");
-    // gh's repo or host set anywhere but on the merge itself: `export GH_REPO=…`.
-    if (at < 0 && c.some((w) => /^GH_(REPO|HOST)=/.test(w)))
+  for (const [k, { env, words: c }] of simple.slice(0, m).entries()) {
+    // gh's repo or host set apart from the merge itself: `export GH_REPO=…`.
+    if ([...env, ...c].some((w) => /^GH_(REPO|HOST)=/.test(w)))
       return { merges: [], problem: "It sets GH_REPO or GH_HOST apart from the merge." };
-    if (at < 0) continue;
+    // Only `cd <dir> &&` before it, so the folder read is the one it runs in.
+    if (env.length || c[0] !== "cd" || c.length !== 2 || simple[k + 1].op !== "&&")
+      return { merges: [], problem: "Something other than `cd <dir> &&` comes before its merge." };
+    dir = resolve(dir, c[1]);
+  }
+  const merges = [];
+  for (const { env, words: c } of [simple[m]]) {
+    const at = mergeAt(c);
     if (c[0] !== "gh") return { merges: [], problem: "Its merge doesn't start the command." };
     if (env.some((e) => e.startsWith("GH_HOST=")))
       return { merges: [], problem: "It sets GH_HOST." };
@@ -215,7 +229,6 @@ export function mergesIn(
     }
     merges.push(merge);
   }
-  if (merges.length > 1) return { merges: [], problem: "It has more than one merge." };
   return { merges, problem: null };
 }
 
