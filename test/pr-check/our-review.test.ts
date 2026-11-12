@@ -6,7 +6,7 @@ import { LAST_COMMIT, prComment, ranPrReady, standIn } from "./stand-in";
 // run function: a ticket PR needs a review of ours recorded, and one naming the last
 // commit whenever no outside reviewer has read that commit; a doc PR needs none.
 const OLDER = "9f1c2e7b5a3d4c6e8f0a1b2c3d4e5f6a7b8c9d0e";
-const TICKET = ["src/tools/pr-ready.ts", "test/pr-ready.test.ts", "docs/agents/greptile.md"];
+const TICKET = ["src/tools/pr-ready.ts", "test/pr-ready.test.ts", "docs/agents/pull-requests.md"];
 
 /** The condition, with the outside reviewers having last read these commits. */
 const ourReview = (outsideRead: string[] = []) => [ourReviewCondition(async () => outsideRead)];

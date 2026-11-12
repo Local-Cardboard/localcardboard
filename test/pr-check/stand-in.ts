@@ -158,7 +158,7 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
     async changedFiles(pr) {
       asked.push(`changedFiles ${pr}`);
       if (facts.failing) throw new GithubError(facts.failing, false);
-      return facts.changedFiles ?? ["docs/agents/greptile.md"];
+      return facts.changedFiles ?? ["docs/agents/pull-requests.md"];
     },
     async comments(pr) {
       asked.push(`comments ${pr}`);

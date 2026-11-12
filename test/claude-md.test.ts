@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -31,17 +31,31 @@ describe("what CLAUDE.md and the other agents' files point to", () => {
     expect(paths.filter((path) => !found(path))).toEqual([]);
   });
 
-  // Reviewers that are not Claude read AGENTS.md, and Sol and Hydrogen are each pointed
-  // at a brief; all three send the reader on to other files, as CLAUDE.md does.
-  it.each(["AGENTS.md", "docs/agents/sol-review.md", "docs/agents/hydrogen-review.md"])(
-    "%s names only files that exist",
-    (file) => {
-      const paths = pathsNamedIn(file);
+  // Reviewers that are not Claude read AGENTS.md, and every doc in docs/agents is a
+  // brief or a how-to some agent is pointed at; each sends its reader on to other
+  // files, as CLAUDE.md does.
+  const agentDocs = readdirSync("docs/agents")
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => `docs/agents/${name}`);
 
-      expect(paths).toContain("CLAUDE.md");
-      expect(paths.filter((path) => !found(path))).toEqual([]);
-    },
-  );
+  it("covers the PR doc and the reviewers' briefs", () => {
+    expect(agentDocs).toEqual(
+      expect.arrayContaining([
+        "docs/agents/pull-requests.md",
+        "docs/agents/sol-review.md",
+        "docs/agents/hydrogen-review.md",
+      ]),
+    );
+  });
+
+  // These docs also name a file by its bare name once its folder is known (`words.ts`,
+  // a skill's `STANDARDS.md`) and name `CLAUDE.local.md`, which is not in the repo, so
+  // only a name with a folder in it is held to exist.
+  it.each(["AGENTS.md", ...agentDocs])("%s names only files that exist", (file) => {
+    const paths = pathsNamedIn(file).filter((path) => path.includes("/"));
+
+    expect(paths.filter((path) => !found(path))).toEqual([]);
+  });
 
   // A worktree in .claude/worktrees may have no node_modules of its own and use the
   // main folder's, as Node does, so a node_modules path is looked for upwards too.

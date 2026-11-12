@@ -5,7 +5,7 @@ date: Nov 11, 2026
 
 # Each ticket goes into `main` through its own PR, which Claude merges
 
-Every ticket is built on its own short-lived branch made from `main`, and goes into `main` through its own PR. The PR says `Closes #<ticket>`, sits in the ticket's GitHub milestone and is labelled `build`. Claude merges it, squashed, once CI has passed on the PR's last commit and both outside reviews of that commit, Greptile's (decision 78) and CodeRabbit's, have been dealt with. Ronny reads merged PRs when he can, and asks for a revert or a fix if he wants one. A milestone is the set of issues in its GitHub milestone, not a branch: its last PR bumps the version when the milestone changed what runs in production (decision 36) and closes the milestone's plan issue. Before the site is deployed (M6), an unfinished screen on `main` reaches no player; after launch, a screen stays hidden from players until its milestone is done. M6 settles how.
+Every ticket is built on its own short-lived branch made from `main`, and goes into `main` through its own PR. The PR says `Closes #<ticket>`, sits in the ticket's GitHub milestone and is labelled `build`. Claude merges it, squashed, with `npm run pr:merge`, which first checks what the merge needs against the PR's last commit: CI passed; each outside reviewer (decision 78) has read the PR at least once and every finding has a reply; on a ticket PR, a review of ours (Sol's, decision 82) has read every commit made after the last outside read; Ronny's "ok", on a PR that changes what a player or shop sees; the PR is not behind `main` in a file it changes; no question is waiting on Ronny in any open PR; and no stray closing words. A raw `gh pr merge` is denied in the project settings. Ronny reads merged PRs when he can, and asks for a revert or a fix if he wants one. A milestone is the set of issues in its GitHub milestone, not a branch, and it is done only when Ronny says so: its last PR bumps the version when the milestone changed what runs in production (decision 36) and closes the milestone's plan issue, and the GitHub milestone is closed on his word. Before the site is deployed (M6), an unfinished screen on `main` reaches no player; after launch, a screen stays hidden from players until its milestone is done. M6 settles how. How a session does each step is in [`docs/agents/pull-requests.md`](../agents/pull-requests.md).
 
 **Why:**
 
@@ -17,10 +17,14 @@ Every ticket is built on its own short-lived branch made from `main`, and goes i
 - Our tickets are already about 300 lines each (CLAUDE.md), so each ticket's PR is a reviewable size.
 - `main` has no branch protection on the free organization plan (decision 8), so nothing enforces CI before a merge. Claude merges only after `gh pr checks` shows CI passed, and passes the commit it checked to `gh pr merge --match-head-commit`, so a later push can't slip in unchecked.
 
-- CodeRabbit, Nov 11, 2026: Ronny added it as a second reviewer on a 14-day trial (to about Nov 25), to see whether it catches what Greptile doesn't, and decided a ticket's PR waits for both. At the trial's end he decides whether to keep it; Claude reminds him then, with what only CodeRabbit caught (`docs/agents/greptile.md`).
+- CodeRabbit, Nov 11, 2026: Ronny added it as a second reviewer on a 14-day trial (to about Nov 25), to see whether it catches what Greptile doesn't, and decided a ticket's PR waits for both. At the trial's end he decides whether to keep it; Claude reminds him then, with what only CodeRabbit caught (`docs/agents/pull-requests.md`).
 
 **Considered options:**
 
 - Rejected: Ronny merges every ticket PR. That's several a day while a milestone is being built, and the build stalls whenever he's away.
 - Rejected: keeping one branch and PR per milestone. That's what produced the 30,000-line PRs.
 - Rejected: stacked PRs, each ticket's branch built on the one before it. A ticket that depends on another waits until that one merges, which takes CI plus Greptile, about 10 minutes. Stacking would save that wait but add rebases after every merge.
+
+**Changes:**
+
+- Nov 12, 2026 (Ronny, spec #311; written in #325): the merge rule was "CI and both outside reviews on the same last commit", checked by hand with `gh pr checks` and merged with `gh pr merge --match-head-commit`. It is now the list above, checked and merged by one script, because of Nov 11 (spec #311, "Problem Statement"): each fix push bought another review of both kinds, and Ronny typed "green" four times to get finished PRs merged after the session had stopped looking at them. Added with it: Ronny's "ok" as a label on a PR that changes what players or shops see; no merge while a question waits on him; a late idea is a new ticket, never "that is complete"; and only Ronny calls a milestone done.

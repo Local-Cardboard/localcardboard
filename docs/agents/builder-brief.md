@@ -36,6 +36,6 @@ A command refused because it can't be checked to stay inside your worktree (a ch
 - Commit on your branch. Messages follow `git log`: a sentence saying what now works, then `(#<n>)`.
 - Run no review of your own: Sol reviews your branch before its PR opens (`docs/agents/models.md`), and the orchestrator brings you any fix too large for it.
 - Run `git fetch origin main`, then `git merge origin/main`, resolve any conflict keeping both sides, and rerun the checks.
-- Leave pushing, the PR and the ticket to the orchestrator.
+- Leave pushing, the PR and the ticket to the orchestrator. Your report feeds its PR body, laid out in `docs/agents/pull-requests.md`, "The PR body": say what you saw before and after, for its Evidence.
 - A choice that changes what a decision or the spec says: edit the ADR in your commit, and quote the spec line to change in your report; the orchestrator edits the spec issue.
 - **Report, short:** branch and worktree path; commits; check results and any rerun; changed lines (`git diff --shortstat origin/main...HEAD`) beside the ticket's estimate, with one line on a difference; anything Ronny must decide (a feature, a cost or an outside rule the ticket didn't settle); and each technical choice the ticket didn't make, as decided.

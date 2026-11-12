@@ -519,7 +519,10 @@ describe("pr:merge flags, the line in the body", () => {
   });
 
   it("on a doc PR, names the other reviewer's review alone", async () => {
-    const { github, merger } = linked({ ...ticket, changedFiles: ["docs/agents/greptile.md"] });
+    const { github, merger } = linked({
+      ...ticket,
+      changedFiles: ["docs/agents/pull-requests.md"],
+    });
 
     await ranPrMerge(["319", "reviewer-out", "Greptile"], github, merger);
 

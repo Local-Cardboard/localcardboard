@@ -2,7 +2,7 @@ import { gh, ghFailure, type Gh } from "./github";
 import type { PrMerger } from "./types";
 
 /**
- * PrMerger over gh: the merge in docs/agents/greptile.md, "A ticket's PR", step 3.
+ * PrMerger over gh: the merge in docs/agents/pull-requests.md, "The two commands".
  * A squash with our own squash message, refused by GitHub unless the checked
  * commit is still the PR's last (--match-head-commit). #321: no --delete-branch:
  * GitHub deletes the remote branch (the repo's setting) and pr:merge's tidy the
