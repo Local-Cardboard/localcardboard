@@ -29,6 +29,7 @@ A command refused because it can't be checked to stay inside your worktree (a ch
   - **A new section** is a new file in `src/tools/motion-checks/sections/`, named for the section, so no two tickets add to the same file.
   - **A ticket that changes the copy:** read a real one before you report, `MOTION_CHECK_URL=… npm run motion:copy -- /preview click:input type:bolt` (usage at the top of `src/tools/motion-copy.ts`). The checks cover the test page only; Ronny's first paste from `/preview` showed four defects they had passed (Nov 10).
 - **Side by side:** another builder works on a different part at the same time, sharing the scratchpad folder, so keep your scratch files in a subfolder named for your ticket (`t<n>/`). Keep each addition to a shared file (a README paragraph, a `types.ts` block, a test group) in its own block, so merges keep both sides.
+- **Size:** after your first passing case, report your changed lines (`git diff --shortstat origin/main...HEAD`) in one line and carry on. When they pass 1.5 times the ticket's estimate (its "all" number) with cases still to build, stop: commit what passes, and report which cases are built and which are left. The orchestrator opens the PR for what is built and files the rest as a follow-up ticket.
 - **Checks:** `npm run lint`, `npm run typecheck` and your tests pass. A test or browser check that times out or passes only on a rerun gets fixed (a per-test timeout, say) or reported plainly with its rate.
 
 ## Finish
