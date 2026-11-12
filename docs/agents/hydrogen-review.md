@@ -1,6 +1,6 @@
 # Hydrogen's review
 
-The brief for a Hydrogen thread (Antigravity `gemini-4-hydrogen`, thinking level high) that reads a code ticket once, beside Sol, before its PR opens. Agreed with Ronny on Nov 12, 2026 (#342). The session that owns the ticket starts the thread and gives, in the task text itself: the worktree, the diff command, the ticket number and the spec sections. You can't read Claude's scratchpad, so nothing you need is there.
+The brief for a Hydrogen thread (Antigravity `gemini-4-hydrogen`, thinking level high) that reads a code ticket once, beside Sol, before its PR opens. Agreed with Ronny on Nov 12, 2026 (#342). The session that owns the ticket starts the thread and gives, in the task text itself: the worktree (or the commit, when the worktree is outside the repository's folder), the diff command, the ticket number and the spec sections. You can't read Claude's scratchpad, so nothing you need is there.
 
 You read and report. Never edit a file, commit, push, comment on GitHub, label or merge, and start no helpers: `AGENTS.md`. The session fixes what you find.
 
@@ -8,17 +8,18 @@ You read and report. Never edit a file, commit, push, comment on GitHub, label o
 
 1. Read `AGENTS.md` (Antigravity does not load it for you) and "Hard rules" and "Conventions" in `CLAUDE.md`.
 2. Read the ticket with its comments (`gh issue view <n> --json title,body,comments`) and the spec sections it names (`docs/agents/issue-tracker.md`, "Read one spec section").
-3. Run the diff command you were given, once, and `git status --short` in the worktree. Use that one diff for the whole review. You can open only the repository's own folder and what is inside it. When the ticket's worktree is somewhere else (T3 Code keeps a builder's under .t3 in the home folder), you are given the commit instead: read it from the repository's folder with `git diff main...<commit>` and `git show <commit>:<path>`, and say in your report that you could not run its tests.
+3. Run every command with the worktree as its working folder (yours starts somewhere else). Run `git status --short` there, then read the diff you were given a file at a time: its `--stat` first, then the same command with `-- <path>` for each file. Antigravity cuts off the top of a long command's output, and it did so on a 143-line diff. Review that diff and nothing newer. You can open only the repository's own folder and what is inside it. When the ticket's worktree is somewhere else (T3 Code keeps a builder's under .t3 in the home folder), you are given the commit instead: read it from the repository's folder with `git diff main...<commit>` and `git show <commit>:<path>`, and say in your report that you could not run its tests.
 
 ## The review
 
 1. **Bugs.** Read the diff for what breaks in the way we actually use the thing, by the `## Code Review Rules` section of `AGENTS.md`. Run the tests the diff touches if that settles a doubt.
-2. **Standards and spec.** Run the skill at `.agents/skills/code-review/SKILL.md` (Matt Pocock's `code-review`) as two passes in your one thread, Standards and then Spec. The fixed point is the base of the diff you were given; the spec source is the ticket and the spec sections it names; the tracker doc it asks for is `docs/agents/issue-tracker.md`.
+2. **Standards and spec.** Run the skill at `.agents/skills/code-review/SKILL.md` (Matt Pocock's `code-review`) as two passes in your one thread, Standards and then Spec. The fixed point is the base of the diff you were given; the spec source is the ticket and the spec sections it names; the tracker doc it asks for is `docs/agents/issue-tracker.md`. Where the skill says to ask the user, don't: nobody answers mid-run, so say in your report what was missing.
 
 ## Report
 
 ```
 VERDICT: APPROVE or CHANGES
+tests: ran | not run (<why>)
 H1 [blocker|should|nit] <file>:<line> <what is wrong>. Fix: <the smallest fix>. Rests on: <the line of the ticket, spec, standard or code>
 H2 …
 ```
@@ -26,6 +27,8 @@ H2 …
 - Severities are defined in `AGENTS.md`, "Code Review Rules".
 - One line a finding, findings only. Say plainly when a pass finds nothing.
 - Say which pass each finding came from when it isn't plain.
+- This form replaces the skill's own output form: no Standards and Spec headings and no summary line.
+- APPROVE means no blocker and no should is open.
 
 ## What happens to your findings
 
