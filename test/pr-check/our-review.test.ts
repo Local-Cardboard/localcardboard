@@ -58,6 +58,17 @@ describe("pr:ready, our own review", () => {
     }
   });
 
+  it("takes the commit in a record in capitals too, as some tools print it", async () => {
+    const github = standIn({
+      changedFiles: TICKET,
+      comments: [ours(`Our review: Sol read ${LAST_COMMIT.toUpperCase()}`)],
+    });
+
+    expect((await ranPrReady(["329"], github, { conditions: ourReview() })).printed).toBe(
+      "#329 at 43d59a8: ready",
+    );
+  });
+
   it("is met by an older review of ours once an outside reviewer has read the last commit", async () => {
     const github = standIn({
       changedFiles: TICKET,

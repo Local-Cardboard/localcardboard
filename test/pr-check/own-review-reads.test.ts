@@ -72,10 +72,16 @@ describe("pr:ready, reading files, comments and main through gh", () => {
         files: Array.from({ length: 300 }, (_, i) => ({ filename: `data/${i}.json` })),
       },
     });
-    // An identical compare (main hasn't moved) has no files key at all.
+    // An identical compare (main hasn't moved) lists no files.
     const identical = gh({
       [`${REPO}/pulls/329`]: PR,
-      [`${REPO}/compare/${LAST_COMMIT}...main?per_page=1`]: { status: "identical" },
+      [`${REPO}/compare/${LAST_COMMIT}...main?per_page=1`]: { status: "identical", files: [] },
+    });
+    // A compare that didn't list its files at all says nothing about them.
+    const unlisted = gh({
+      [`${REPO}/pulls/329`]: PR,
+      [`${REPO}/pulls/329/files?per_page=100&page=1`]: [{ filename: "src/a.ts" }],
+      [`${REPO}/compare/${LAST_COMMIT}...main?per_page=1`]: { status: "diverged" },
     });
 
     const run = (github: ReturnType<typeof gh>["github"]) =>
@@ -83,5 +89,41 @@ describe("pr:ready, reading files, comments and main through gh", () => {
     expect((await run(renamed.github)).printed).toContain("main has changed src/old.ts since");
     expect((await run(full.github)).printed).toContain("than GitHub lists");
     expect((await run(identical.github)).printed).toBe("#329 at 43d59a8: ready");
+    expect((await run(unlisted.github)).printed).toContain("than GitHub lists");
+  });
+
+  it("takes the PR's renamed files under both names", async () => {
+    const answers = (mainChanged: string) => ({
+      [`${REPO}/pulls/329`]: PR,
+      [`${REPO}/pulls/329/files?per_page=100&page=1`]: [
+        { filename: "docs/pr-check.md", previous_filename: "src/tools/pr-check/notes.ts" },
+      ],
+      [`${REPO}/issues/329/comments?per_page=100&page=1`]: [],
+      [`${REPO}/compare/${LAST_COMMIT}...main?per_page=1`]: { files: [{ filename: mainChanged }] },
+    });
+
+    const { printed } = await ranPrReady(
+      ["329"],
+      gh(answers("src/tools/pr-check/notes.ts")).github,
+      {
+        conditions,
+      },
+    );
+
+    // Moving code into a Markdown file is a ticket PR, and main editing the old name is overlap.
+    expect(printed).toContain("a review of ours of 43d59a8");
+    expect(printed).toContain("main has changed src/tools/pr-check/notes.ts since");
+  });
+
+  it("ends in one plain line when GitHub answers a list with something else", async () => {
+    const { github } = gh({
+      [`${REPO}/pulls/329`]: PR,
+      [`${REPO}/pulls/329/files?per_page=100&page=1`]: { message: "Server Error" },
+    });
+
+    expect(await ranPrReady(["329"], github, { conditions })).toEqual({
+      code: 4,
+      printed: `Couldn't read GitHub: expected a list from ${REPO}/pulls/329/files?per_page=100&page=1`,
+    });
   });
 });

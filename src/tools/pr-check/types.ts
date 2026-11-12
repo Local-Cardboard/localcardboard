@@ -29,7 +29,7 @@ export type PrReader = {
   pushedAt(commit: string): Promise<Date | null>;
 
   // #317: a ticket PR or a doc PR, our own review, and a PR behind main.
-  /** Every file the PR changes, by path, a renamed file under its new name. */
+  /** Every file the PR changes, by path, a renamed file under its old and new names. */
   changedFiles(pr: number): Promise<string[]>;
   /** The comments on the PR's conversation (not those on lines), oldest first. */
   comments(pr: number): Promise<PrComment[]>;
