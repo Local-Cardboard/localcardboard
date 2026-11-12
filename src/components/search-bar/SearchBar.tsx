@@ -61,7 +61,7 @@ const LEAVE_MS = 120;
 const SWAP_MS = 220;
 /** "Search cards" takes 180ms to leave (the stylesheet's `.words`). */
 const WORDS_MS = 180;
-/** The cards go on shuffling this long after the last letter typed, then fan out. */
+/** The cards go on shuffling this long after the last letter typed, then rest as a stack. */
 const TYPING_MS = 600;
 
 /**

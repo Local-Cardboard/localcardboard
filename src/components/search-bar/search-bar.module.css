@@ -214,7 +214,8 @@
 /* "Search cards", exactly where typed text starts. The first letter sends it
    15px up and out; when the bar is cleared it comes back up from 15px below
    (Ronny's "Through 15", Nov 9, from Aceternity UI's vanish input). It starts
-   fast and settles: back in 250ms, out in 180ms (SearchBar.tsx's WORDS_MS). */
+   fast and settles, out in 180ms (SearchBar.tsx's WORDS_MS). Coming back is
+   timed with the icon's morph, below. */
 .words {
   position: absolute;
   left: 44px;

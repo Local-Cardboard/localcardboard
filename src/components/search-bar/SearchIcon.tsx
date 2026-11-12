@@ -22,6 +22,9 @@ const GATHER_MS: Partial<Record<SearchIconState, number>> = { rest: 270, stack: 
 const GATHER_FROM_FAN_MS = 250;
 // How long the cards take to go when a search is ended early (part 2).
 const LEAVE_MS = 220;
+// A run's end caught this late or less is close enough: the cards have barely
+// left the stack, and are put back on it unseen.
+const LATE_MS = 40;
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)");
 const onReducedMotion = (changed: () => void) => {
@@ -68,9 +71,20 @@ function useDrawnState(state: SearchIconState) {
     // In the animation's own time: not divided by its playbackRate. A page
     // slowed by the motion inspector slows that rate and this timer alike, so
     // dividing would count the slow-down twice.
+    const toRunEnd = () => RUN_MS - (Number(playing?.currentTime ?? 0) % RUN_MS);
     if (state === "rest") wait = LEAVE_MS;
-    else if (playing) wait = RUN_MS - (Number(playing.currentTime ?? 0) % RUN_MS);
-    const timer = setTimeout(() => setDrawn(state), wait);
+    else if (playing) wait = toRunEnd();
+    let timer: ReturnType<typeof setTimeout>;
+    // A timer can fire late (a busy page, as when results arrive). If the next
+    // run is already under way, wait for its end instead of stopping the cards
+    // part-way and snapping them back.
+    const draw = () => {
+      const late = RUN_MS - toRunEnd();
+      if (state !== "rest" && playing?.playState === "running" && late > LATE_MS) {
+        timer = setTimeout(draw, toRunEnd());
+      } else setDrawn(state);
+    };
+    timer = setTimeout(draw, wait);
     return () => clearTimeout(timer);
   }, [state, drawn]);
   return { drawn, run, leaving: loading && state === "rest" };
@@ -143,6 +157,9 @@ export function SearchIcon({ state }: { state: SearchIconState }) {
       onReducedMotion(() => {
         setGathered(false);
         settle(icon.current);
+        // The cards may be anywhere between the fan and the stack now: give
+        // them the fan's full time to gather, wherever they came from.
+        setSeen((was) => ({ ...was, from: "deck" }));
       }),
     [],
   );
@@ -156,7 +173,10 @@ export function SearchIcon({ state }: { state: SearchIconState }) {
     if (!el || !reduced || !loading) return;
     // The curve is on each keyframe, so the fade rests at full and at 70%;
     // as an option it would shape the whole second into a blink.
-    const ease = "cubic-bezier(0.77, 0, 0.175, 1)";
+    // The bar's own curves (search-bar.module.css).
+    const css = getComputedStyle(el);
+    const ease = css.getPropertyValue("--sb-move").trim() || "ease-in-out";
+    const settleEase = css.getPropertyValue("--sb-ease-out").trim() || "ease-out";
     const pulse = el.animate(
       [{ opacity: 1, easing: ease }, { opacity: 0.7, easing: ease }, { opacity: 1 }],
       { duration: 1000, iterations: Infinity },
@@ -166,7 +186,7 @@ export function SearchIcon({ state }: { state: SearchIconState }) {
       pulse.cancel();
       el.animate([{ opacity: from }, { opacity: 1 }], {
         duration: 150,
-        easing: "cubic-bezier(0.23, 1, 0.32, 1)",
+        easing: settleEase,
       });
     };
   }, [reduced, loading]);
