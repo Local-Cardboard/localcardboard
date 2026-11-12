@@ -12,42 +12,16 @@
       "Bash(git commit *)",
       "Bash(git push *)",
       "Bash(gh pr create *)",
-      "Bash(gh pr view *)",
-      "Bash(gh pr merge *)"
+      "Bash(gh pr view *)"
     ],
-    "deny": ["Bash(gh auth *)", "Read(./.env)", "Read(./.env.local)", "Read(./secrets/**)"]
-  },
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "if": "Bash(gh pr merge *)",
-            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/closing-words.mjs",
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh -R *)",
-            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/closing-words.mjs",
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh --repo *)",
-            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/closing-words.mjs",
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh --repo=*)",
-            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/closing-words.mjs",
-            "onFailure": "block"
-          }
-        ]
-      }
+    "deny": [
+      "Bash(gh auth *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh -R* pr merge *)",
+      "Bash(gh --repo* pr merge *)",
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./secrets/**)"
     ]
   }
 }
