@@ -29,6 +29,7 @@
     "motion:check": "tsx src/tools/motion-inspector-check.mjs",
     "preview:check": "node src/tools/preview-check.mjs",
     "motion:copy": "tsx src/tools/motion-inspector-copy.mjs",
+    "motion:frames": "tsx src/tools/motion-frames.ts",
     "icon:keyframes": "tsx src/tools/search-icon-keyframes.ts",
     "motion:check:webkit": "python3 -I -u src/tools/motion-inspector-webkit-check.py && tsx src/tools/motion-inspector-webkit-touch-check.mjs"
   },
