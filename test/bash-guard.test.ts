@@ -25,6 +25,12 @@ describe("the bash-guard hook", () => {
     // Bash runs a $( ) inside double quotes, so its command is read too.
     expect(bash('body="$(gh issue view 41)"')).toEqual({ code: 2, said: useJson });
     expect(bash("gh issue view 41 \\\n  --json title")).toEqual(passes);
+    // Inside a loop or a condition, after a here-string, and with the command's own words continued.
+    expect(bash('for n in 41 42; do gh issue view "$n"; done')).toEqual({ code: 2, said: useJson });
+    expect(bash("if true; then gh issue view 41; fi")).toEqual({ code: 2, said: useJson });
+    expect(bash("cat <<< body\ngh issue view 41")).toEqual({ code: 2, said: useJson });
+    expect(bash("gh issue \\\n  view 41")).toEqual({ code: 2, said: useJson });
+    expect(bash("for n in 41 42; do gh issue view $n --json title; done")).toEqual(passes);
     expect(bash("cd /some/folder && gh issue view 41 --json title,body,comments")).toEqual(passes);
   });
 
@@ -51,6 +57,7 @@ describe("the bash-guard hook", () => {
       "npm test | tail -5",
       "echo ''",
     ]);
+    expect(pipelinesOf("gh pr view 41 |& tail -5")).toEqual(["gh pr view 41 |& tail -5"]);
   });
 
   it("lets a call it can't read through, with no message", () => {

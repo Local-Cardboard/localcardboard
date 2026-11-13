@@ -20,7 +20,7 @@ export async function readCall() {
 
 /**
  * The simple commands of a Bash command line, each trimmed, split at `&&`, `||`,
- * `;`, `|`, `&`, newlines and brackets. What the line only carries is taken out:
+ * `;`, `|`, `&`, newlines and brackets, without a shell word in front (`do`, `then`). What the line only carries is taken out:
  * a quoted string is left as empty quotes (`-m ""`), and heredoc bodies and
  * comments go. Commands inside a `$( )` count as commands of their own, in
  * double quotes too, where Bash runs them; the rest of the string is text.
@@ -47,15 +47,20 @@ function scan(line, i, inSubstitution, whole) {
   let current = "";
   let heredocs = [];
   let depth = 0;
+  // A command after a shell word (`do gh …`, `then gh …`) is given without it.
   const end = () => {
-    if (current.trim()) commands.push(current.trim());
+    const command = current
+      .trim()
+      .replace(/^((do|then|else|elif|if|while|until|time|!|\{)\s+)+/, "");
+    if (command) commands.push(command);
     current = "";
   };
   while (i < line.length) {
     const c = line[i];
     const heredoc = c === "<" && /^<<(-?)\s*(['"]?)([^\s'"<>;&|()]+)\2/.exec(line.slice(i));
     if (c === "\\") {
-      current += line.slice(i, i + 2);
+      // A backslash before a newline joins two lines, as Bash reads them.
+      if (line[i + 1] !== "\n") current += line.slice(i, i + 2);
       i += 2;
     } else if (c === "'") {
       const close = line.indexOf("'", i + 1);
@@ -64,7 +69,10 @@ function scan(line, i, inSubstitution, whole) {
     } else if (c === '"') {
       i = skipDoubleQuoted(line, i + 1, commands, whole);
       current += '""';
-    } else if (heredoc && line[i + 2] !== "<") {
+    } else if (line.startsWith("<<<", i)) {
+      current += "<<<";
+      i += 3;
+    } else if (heredoc) {
       heredocs.push({ tabs: heredoc[1] === "-", word: heredoc[3] });
       current += "<<";
       i += heredoc[0].length;
@@ -84,8 +92,9 @@ function scan(line, i, inSubstitution, whole) {
       end();
       return { commands, end: i + 1 };
     } else if (whole && c === "|" && line[i + 1] !== "|" && line[i - 1] !== "|") {
-      current += c;
-      i++;
+      const both = line[i + 1] === "&";
+      current += both ? "|&" : "|";
+      i += both ? 2 : 1;
     } else if (";&|()".includes(c)) {
       if (c === "(") depth++;
       if (c === ")") depth = Math.max(0, depth - 1);
