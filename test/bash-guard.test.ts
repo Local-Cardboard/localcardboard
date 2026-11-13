@@ -1,0 +1,26 @@
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+// The guard and the call.mjs it reads the call with, run as Claude Code runs a
+// PreToolUse hook: the tool call as JSON on stdin, exit 2 and stderr to stop it.
+describe("the bash-guard hook", () => {
+  const hook = resolve(".claude/hooks/bash-guard.mjs");
+  const run = (input: string) => {
+    const ran = spawnSync("node", [hook], { input, encoding: "utf8" });
+    return { code: ran.status, said: ran.stdout + ran.stderr };
+  };
+  const bash = (command: string) =>
+    run(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
+  const passes = { code: 0, said: "" };
+  const useJson =
+    "Read an issue with: gh issue view <n> --json number,title,body,labels,comments,milestone,parent,blockedBy,blocking\n";
+
+  it("stops reading an issue without --json, with the line to use", () => {
+    expect(bash("gh issue view 41")).toEqual({ code: 2, said: useJson });
+    expect(bash("gh issue view 41 --comments")).toEqual({ code: 2, said: useJson });
+    expect(bash("cd /tmp && gh issue view 41 | head -40")).toEqual({ code: 2, said: useJson });
+    expect(bash("gh issue view 41 --json title,body,comments")).toEqual(passes);
+    expect(bash("cd /some/folder && gh issue view 41 --json title,body,comments")).toEqual(passes);
+  });
+});
