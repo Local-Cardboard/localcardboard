@@ -1,13 +1,14 @@
 // Prints the opening of a helper's brief, which the orchestrator typed by hand
-// about forty times a milestone (#377). It reads git only and starts no helper:
-// paste what it prints into the helper's task and write the ticket's
-// particulars under its last line.
+// about forty times a milestone (#377). It reads git (and makes Hydrogen's
+// review worktree, below) and starts no helper: paste what it prints into the
+// helper's task and write the ticket's particulars under its last line. npm
+// takes a --flag before `--` as its own, so the arguments go after it:
 //
-//   npm run pr:brief builder 359 --branch m14-359-pr-reply
-//   npm run pr:brief tester 359 --worktree ~/.t3/worktrees/localcardboard/t3-…
-//   npm run pr:brief sol 359 --worktree <path>
-//   npm run pr:brief sol-fix 359 --worktree <path> --since <commit Sol last read>
-//   npm run pr:brief hydrogen 359 --worktree <path>
+//   npm run pr:brief -- builder 359 --branch m14-359-pr-reply
+//   npm run pr:brief -- tester 359 --worktree ~/.t3/worktrees/localcardboard/t3-…
+//   npm run pr:brief -- sol 359 --worktree <path>
+//   npm run pr:brief -- sol-fix 359 --worktree <path> --since <commit Sol last read>
+//   npm run pr:brief -- hydrogen 359 --worktree <path>
 //
 // Each role's brief names its doc (docs/agents/models.md, "Starting a helper"),
 // in the repository's folder (the main checkout, the first of `git worktree
@@ -16,13 +17,21 @@
 // origin/main HEAD` there) and the diff command. A relative path is read from
 // the folder npm was run in (npm's INIT_CWD).
 //
+// Hydrogen can open only the repository's folder, so for a builder's worktree
+// outside it pr:brief makes .claude/worktrees/review-<ticket> there, detached at
+// the builder's last commit (one already there is moved to it), and names it,
+// with the line that removes it after the review. Node finds the main
+// checkout's node_modules from there; the brief says to run `npm ci` first when
+// its package-lock.json differs from the main checkout's.
+//
 // Exit codes: 0 printed, 1 git couldn't read the worktree, 2 a wrong argument.
 
 import { execFileSync } from "node:child_process";
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 const USAGE =
-  "Usage: npm run pr:brief <builder|tester|sol|sol-fix|hydrogen> <ticket> " +
+  "Usage: npm run pr:brief -- <builder|tester|sol|sol-fix|hydrogen> <ticket> " +
   "[--worktree <path>] [--branch <name>] [--since <commit>]";
 
 /** Runs git with these arguments in that folder; what it printed, trimmed. */
@@ -79,7 +88,8 @@ function parseArgs(args: string[]): Ask | null {
 
 /** The brief's lines for the ask, read from git in `from`; git's failures throw. */
 function brief(ask: Ask, from: string, git: Git): string[] {
-  const main = git(from, ["worktree", "list", "--porcelain"]).match(/^worktree (.+)$/m)?.[1];
+  const main =
+    git(from, ["worktree", "list", "--porcelain"]).match(/^worktree (.+)$/m)?.[1] ?? from;
   const origin = git(from, ["remote", "get-url", "origin"]);
   const repo = origin.match(/github\.com[:/](.+?)(\.git)?$/)?.[1] ?? origin;
   const about = `ticket #${ask.ticket} in ${repo}`;
@@ -103,6 +113,8 @@ function brief(ask: Ask, from: string, git: Git): string[] {
     `- Base: ${base}`,
     `- Base diff: \`git diff ${base}...${head}\``,
   ];
+  if (ask.role === "hydrogen")
+    return hydrogen(ask, about, doc, { main, tree, branch, base, head }, git);
   if (ask.role === "tester")
     return [
       `You are the tester for ${about} (role in \`docs/agents/models.md\`, "Roles": you ` +
@@ -135,6 +147,53 @@ function brief(ask: Ask, from: string, git: Git): string[] {
     "",
     "The ledger, the findings turned down and the spec sections are under Particulars.",
   ];
+}
+
+type Place = { main: string; tree: string; branch: string; base: string; head: string };
+
+/**
+ * Hydrogen's brief. It can open only the repository's folder (docs/agents/
+ * hydrogen-review.md), so a builder's worktree outside it is given as a review
+ * worktree there, detached at the builder's last commit: made, or moved when it
+ * is there from an earlier read.
+ */
+function hydrogen(ask: Ask, about: string, doc: (path: string) => string, at: Place, git: Git) {
+  const lines = (tree: string, place: string, after: string[]) => [
+    `You are Hydrogen, reviewing ${about} once, beside Sol, before its PR opens. ` +
+      `${doc("docs/agents/hydrogen-review.md")} it, including its report form.`,
+    "",
+    `- Worktree: ${tree}, ${place}`,
+    `- Base: ${at.base}`,
+    `- Base diff: \`git diff ${at.base}...${at.head}\``,
+    `- Ticket: \`gh issue view ${ask.ticket} --json title,body,comments\``,
+    "",
+    ...after,
+  ];
+  const working = "Run every command with the worktree as its working folder";
+  if (at.tree === at.main || at.tree.startsWith(`${at.main}/`))
+    return lines(at.tree, `branch \`${at.branch}\`, head ${at.head}`, [`${working}.`]);
+
+  const review = join(at.main, ".claude/worktrees", `review-${ask.ticket}`);
+  const listed = git(at.main, ["worktree", "list", "--porcelain"]).split("\n");
+  if (listed.includes(`worktree ${review}`)) git(review, ["checkout", "-q", "--detach", at.head]);
+  else git(at.main, ["worktree", "add", "-q", "--detach", review, at.head]);
+  const lockfile = (folder: string) => {
+    try {
+      return readFileSync(join(folder, "package-lock.json"), "utf8");
+    } catch {
+      return null;
+    }
+  };
+  const differs = lockfile(review) !== lockfile(at.main);
+  const builders = `(the builder's is ${at.tree}, branch \`${at.branch}\`)`;
+  return lines(review, `detached at ${at.head} ${builders}`, [
+    `${working}; \`npm test -- <file>\` runs there with the main checkout's node_modules.`,
+    ...(differs
+      ? ["Its package-lock.json differs from the main checkout's: run `npm ci` there first."]
+      : []),
+    `When the review is done the session removes the worktree: \`git -C ${at.main} worktree ` +
+      `remove ${review}\`.`,
+  ]);
 }
 
 if (process.argv[1]?.endsWith("pr-brief.ts")) {

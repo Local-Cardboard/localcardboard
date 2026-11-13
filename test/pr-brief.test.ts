@@ -140,4 +140,53 @@ describe("pr:brief", () => {
       expect(refused.code).toBe(2);
     }
   });
+
+  it("gives Hydrogen a review worktree at the head when the builder's is outside the repository", async () => {
+    const { main, tree, base, head } = repository("outside");
+    const review = join(main, ".claude/worktrees/review-359");
+    const opening =
+      "You are Hydrogen, reviewing ticket #359 in Local-Cardboard/localcardboard once, beside " +
+      `Sol, before its PR opens. Your brief is \`docs/agents/hydrogen-review.md\` in ${main}; ` +
+      "read it first and follow it, including its report form.";
+    const rest = (at: string, lock: string[]) => [
+      "",
+      `- Worktree: ${review}, detached at ${at} (the builder's is ${tree}, branch \`m14-359\`)`,
+      `- Base: ${base}`,
+      `- Base diff: \`git diff ${base}...${at}\``,
+      "- Ticket: `gh issue view 359 --json title,body,comments`",
+      "",
+      "Run every command with the worktree as its working folder; `npm test -- <file>` runs " +
+        "there with the main checkout's node_modules.",
+      ...lock,
+      `When the review is done the session removes the worktree: \`git -C ${main} worktree ` +
+        `remove ${review}\`.`,
+      "",
+      "Particulars:",
+    ];
+
+    const first = await ran(["hydrogen", "359", "--worktree", tree], main);
+    expect(first.printed).toBe([opening, ...rest(head, [])].join("\n"));
+    expect(git(review, "rev-parse", "HEAD")).toBe(head);
+
+    // The builder moves on and changes the lockfile: the same worktree is moved.
+    const later = commit(tree, "package-lock.json", '{"lockfileVersion": 3, "changed": 1}\n');
+    const again = await ran(["hydrogen", "359", "--worktree", tree], main);
+    const ci = "Its package-lock.json differs from the main checkout's: run `npm ci` there first.";
+    expect(again.printed).toBe([opening, ...rest(later, [ci])].join("\n"));
+    expect(git(review, "rev-parse", "HEAD")).toBe(later);
+    expect(git(main, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(3);
+  });
+
+  it("names a worktree inside the repository as it is", async () => {
+    const { main, tree, base, head } = repository("inside");
+
+    const { code, printed } = await ran(["hydrogen", "359", "--worktree", tree], main);
+
+    expect(printed).toContain(`- Worktree: ${tree}, branch \`m14-359\`, head ${head}\n`);
+    expect(printed).toContain(`- Base diff: \`git diff ${base}...${head}\`\n`);
+    expect(printed).toMatch(/^You are Hydrogen, reviewing ticket #359 /);
+    expect(printed).not.toContain("review-359");
+    expect(git(main, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(2);
+    expect(code).toBe(0);
+  });
 });
