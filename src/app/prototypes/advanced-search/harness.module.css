@@ -45,6 +45,8 @@
 .button {
   --sb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --sb-move: cubic-bezier(0.77, 0, 0.175, 1);
+  /* The gap a shape cuts round itself is the button's own colour. */
+  --knock: var(--color-surface);
   display: grid;
   place-items: center;
   width: 48px;
@@ -61,6 +63,7 @@
 }
 
 .button:active {
+  --knock: var(--color-surface-raised);
   background: var(--color-surface-raised);
   transform: scale(0.96);
 }

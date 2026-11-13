@@ -1,4 +1,4 @@
-/* The advanced-search icon, round 2: sliders. It sits in the round button and
+/* Sliders, the backup advanced-search icon. It sits in the round button and
    takes its colour (currentColor) and its curve (--sb-move). */
 
 .icon {
@@ -21,102 +21,43 @@
   background: inherit;
 }
 
-.track,
-.level {
+.track {
   position: absolute;
-  border-radius: 0.75px;
-  background: currentColor;
-}
-
-.icon[data-axis="x"] .track,
-.icon[data-axis="x"] .level {
   left: 2.5px;
   /* On the half-pixel grid, so a 1.5px line isn't smeared over an extra row. */
   top: round(down, calc(var(--lane) - 0.75px), 0.5px);
   width: 15px;
   height: 1.5px;
-}
-
-.icon[data-axis="y"] .track {
-  top: 2.5px;
-  left: round(down, calc(var(--lane) - 0.75px), 0.5px);
-  width: 1.5px;
-  height: 15px;
-}
-
-/* Filled: the track is faint, and its level, up to the knob, is full. 0.55
-   keeps the faint part at 3:1 on the button, the floor for an icon. */
-.track[data-dim] {
-  opacity: 0.55;
-}
-
-.level {
-  transform-origin: left center;
-}
-
-.knob {
-  position: absolute;
-  width: var(--k);
-  height: var(--k);
-  box-sizing: border-box;
-  border-radius: 50%;
-  background: inherit;
-}
-
-.icon[data-axis="x"] .knob {
-  left: 0;
-  top: calc(var(--lane) - var(--k) / 2);
-}
-
-.icon[data-axis="y"] .knob {
-  top: 0;
-  left: calc(var(--lane) - var(--k) / 2);
-}
-
-.icon[data-look="ring"] .knob {
-  border: 1.5px solid currentColor;
-}
-
-/* Filled: the knob is only the 1px-each-side gap it cuts in the track, as
-   tall as the track, so its edge never lies over bare button (a full disc
-   left a faint dark ring there). The 5px dot is drawn on it. */
-.icon[data-look="dot"] .knob {
-  top: round(down, calc(var(--lane) - 0.75px), 0.5px);
-  height: 1.5px;
-  border-radius: 0;
-}
-
-.icon[data-look="dot"] .knob::after {
-  content: "";
-  position: absolute;
-  left: 1px;
-  top: -1.75px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
+  border-radius: 0.75px;
   background: currentColor;
 }
 
-/* A knob and its level share one clock: the same duration, curve and delay.
-   Going on, each knob starts a little after the one before (--delay); going
-   back, they all go together and a little quicker. The knobs move across the
-   icon rather than come or go, so they take the house ease-in-out
-   (STANDARDS.md: moving on screen), the search bar's --sb-move. */
-.knob,
-.level {
+/* A ring that cuts the track. */
+.knob {
+  position: absolute;
+  left: 0;
+  top: calc(var(--lane) - var(--k) / 2);
+  width: var(--k);
+  height: var(--k);
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  background: inherit;
+  /* Going on, each knob starts a little after the one above (--delay); going
+     back, they all go together and a little quicker. The knobs move across the
+     icon rather than come or go, so they take the house ease-in-out
+     (STANDARDS.md: moving on screen), the search bar's --sb-move. */
   transition: transform 180ms var(--sb-move, cubic-bezier(0.77, 0, 0.175, 1));
 }
 
-.icon[data-on] .knob,
-.icon[data-on] .level {
+.icon[data-on] .knob {
   transition-duration: 220ms;
   transition-delay: var(--delay, 0ms);
 }
 
 /* Reduced motion: nothing slides; the knobs are simply in their new places. */
 @media (prefers-reduced-motion: reduce) {
-  .knob,
-  .level {
+  .knob {
     transition: none;
   }
 }

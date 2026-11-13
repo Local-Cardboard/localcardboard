@@ -1,0 +1,135 @@
+/* Round 3's card icons (cards.tsx). They sit in the round button and take its
+   colour (currentColor), its background (inherited) and its curves. */
+
+.icon {
+  position: relative;
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  /* A press goes to the button around it. */
+  pointer-events: none;
+  background: inherit;
+}
+
+.svg {
+  position: absolute;
+  inset: 0;
+  width: 20px;
+  height: 20px;
+  overflow: visible;
+}
+
+.line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.solid {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
+}
+
+/* The gap a shape cuts round itself where it lies over another: 1.5px of
+   button each side of its 1.5px line. --knock is the button's colour. */
+.knock {
+  fill: var(--knock, var(--color-surface));
+  stroke: var(--knock, var(--color-surface));
+  stroke-width: 4.5px;
+  stroke-linejoin: round;
+}
+
+/* 2. Card + funnel: the card's lines. Going on, the lower two drain right,
+   into the funnel, the bottom one first; they leave quicker than they come
+   back (STANDARDS.md: exits are faster), on the ease-out. */
+.row {
+  position: absolute;
+  left: 4.25px;
+  height: 1.5px;
+  border-radius: 0.75px;
+  background: currentColor;
+  transform-origin: right center;
+  transition:
+    transform 220ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    opacity 220ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.icon[data-on] .row[data-drains] {
+  transform: scaleX(0);
+  opacity: 0;
+  transition-duration: 180ms;
+  transition-delay: var(--delay, 0ms);
+}
+
+/* 3. Funnel card: the solid funnel fades in over the outlined one, which
+   never fades, so nothing dips while they trade. */
+.fill {
+  opacity: 0;
+  transition: opacity 120ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.icon[data-on] .fill {
+  opacity: 1;
+  transition-duration: 180ms;
+}
+
+/* 4. Narrowing: two 10 by 14px cards in a fan, like the search icon's,
+   turning about a point near their bottom-left corner. The front one holds
+   the funnel; the one behind leans out to its left. */
+.front,
+.back {
+  position: absolute;
+  top: 3.5px;
+  left: 5.5px;
+  width: 10px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 1.75px;
+  /* Each card hides what is behind it. */
+  background: inherit;
+  transform-origin: 10% 100%;
+}
+
+.back {
+  transform: rotate(-18deg);
+}
+
+/* Going on, the fan closes: the card behind turns in under the front one. It
+   moves across the icon, so the house ease-in-out. */
+.back {
+  transition: transform 180ms var(--sb-move, cubic-bezier(0.77, 0, 0.175, 1));
+}
+
+.icon[data-on] .back {
+  transform: none;
+  transition-duration: 220ms;
+}
+
+/* Reduced motion: nothing slides or drains; what goes, fades. */
+@media (prefers-reduced-motion: reduce) {
+  .row {
+    transition: opacity 180ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  }
+
+  .icon[data-on] .row[data-drains] {
+    transform: none;
+  }
+
+  .back {
+    transition: opacity 180ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  }
+
+  .icon[data-on] .back {
+    opacity: 0;
+  }
+
+  .icon[data-on] .back {
+    transform: rotate(-18deg);
+  }
+}
