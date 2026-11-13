@@ -1,7 +1,12 @@
-/* Round 4's card icons (cards.tsx). They sit in the round button and take its
-   colour (currentColor), its background (inherited) and its curves. */
+/* Round 5's card icons (cards.tsx). They sit in the round button and take its
+   colour (currentColor), its background (inherited) and its curves:
+   out = --sb-ease-out, for what comes or goes; move = --sb-move, for what
+   moves across the icon (STANDARDS.md). Each part's timing is set twice:
+   going on ([data-on]) and going back, which is quicker. */
 
 .icon {
+  --out: var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  --move: var(--sb-move, cubic-bezier(0.77, 0, 0.175, 1));
   position: relative;
   display: block;
   width: 20px;
@@ -28,157 +33,154 @@
   stroke-linecap: round;
 }
 
-/* The gap the funnel cuts round itself: 1.5px of button each side of its
-   line, and its inside filled, so what passes behind it is hidden. */
+.dashed {
+  stroke-dasharray: 2.5 1.5;
+  stroke-linecap: butt;
+}
+
+/* The gap a still shape cuts round itself, in the button's colour. */
 .knock {
   fill: var(--knock, var(--color-surface));
   stroke: var(--knock, var(--color-surface));
   stroke-width: 4.5px;
   stroke-linejoin: round;
+  stroke-linecap: round;
 }
 
-/* The card: 10.5 by 15px, the search icon's corners. Its lines are inside it,
-   so they move with it. */
+/* A card: outlined, and filled with the button's colour so it hides what is
+   behind it. */
 .card {
   position: absolute;
-  left: 2px;
-  top: 1.5px;
-  width: 10.5px;
-  height: 15px;
   box-sizing: border-box;
   border: 1.5px solid currentColor;
-  border-radius: 1.75px;
-  transform-origin: 0 100%;
+  border-radius: 1.25px;
+  background: inherit;
+  transform-origin: 50% 100%;
 }
 
-.row {
+/* 2. Funnel through. The window below the spout the card comes out into. */
+.spout {
   position: absolute;
-  left: 1.25px;
-  height: 1.5px;
-  border-radius: 0.75px;
-  background: currentColor;
-  transform-origin: right center;
+  left: 0;
+  top: 13px;
+  width: 20px;
+  height: 7px;
+  overflow: hidden;
+  background: inherit;
+}
+
+/* Funnel through's timing. Going on, the heap sinks into the cone (it holds its
+   opacity for the first half, though the cone hides it anyway); the card
+   that comes out starts just before they are gone, so the two read as one
+   pour. Going back, the card goes up first, then the heap rises. */
+.ftIn {
   transition:
-    transform 220ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-    opacity 220ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+    transform 160ms var(--out) 80ms,
+    opacity 160ms var(--out) 80ms;
 }
 
-/* Going on, the lower two lines drain right, into the funnel, the bottom one
-   first. They leave quicker than they come back (STANDARDS.md). */
-.icon[data-on] .row[data-drains] {
-  transform: scaleX(0);
-  opacity: 0;
-  transition-duration: 160ms;
-  transition-delay: calc(var(--delay, 0ms) + var(--after, 0ms));
+.icon[data-on] .ftIn {
+  transition:
+    transform 180ms var(--move),
+    opacity 90ms var(--out) 90ms;
 }
 
-/* What comes out of the spout: a 2px dot under its low point, drawn under the
-   funnel so it appears from inside it. It rests clear of the gap the funnel
-   cuts round itself, which reaches down to about 17.4px. */
-.drop {
+.ftOut {
+  transition:
+    transform 120ms var(--out),
+    opacity 120ms var(--out);
+}
+
+.icon[data-on] .ftOut {
+  transition:
+    transform 160ms var(--out) 140ms,
+    opacity 160ms var(--out) 140ms;
+}
+
+/* 3. Sieve. Going on, the middle card falls through the screen, which cuts
+   through it as it passes; then the two left above dim. */
+.svMid {
+  transition: transform 200ms var(--move);
+}
+
+.icon[data-on] .svMid {
+  transition-duration: 220ms;
+}
+
+.svSide {
+  transition: opacity 120ms var(--out);
+}
+
+.icon[data-on] .svSide {
+  transition-delay: 180ms;
+}
+
+/* 4. Gate. Going on, the two cards behind drop out as the lead card slides
+   through the neck; going back, it slides back first. */
+.gtLead {
+  transition: transform 160ms var(--move);
+}
+
+.icon[data-on] .gtLead {
+  transition: transform 220ms var(--move) 60ms;
+}
+
+.gtSide {
+  transition:
+    transform 140ms var(--out) 60ms,
+    opacity 140ms var(--out) 60ms;
+}
+
+.icon[data-on] .gtSide {
+  transition:
+    transform 140ms var(--out),
+    opacity 70ms var(--out) 70ms;
+}
+
+/* 5. Selection frame. Going on, the two outside cards drop away (holding
+   their opacity for the first half), then the one inside fills in. Going
+   back, it empties first, then they come back. */
+.sfSide {
+  transition:
+    transform 160ms var(--out) 80ms,
+    opacity 160ms var(--out) 80ms;
+}
+
+.icon[data-on] .sfSide {
+  transition:
+    transform 100ms var(--out),
+    opacity 50ms var(--out) 50ms;
+}
+
+.face {
   position: absolute;
-  left: 11px;
-  top: 17.5px;
-  width: 2px;
-  height: 2px;
-  border-radius: 50%;
+  inset: 0;
   background: currentColor;
   opacity: 0;
-  transform: translateY(-3.5px);
+  transition: opacity 80ms var(--out);
 }
 
-/* 2. Pour: the card tips 10° toward the funnel and rights itself, all in
-   300ms, while its lines pour in; then a drop falls out of the spout and
-   fades. Keyframes, since each plays once each time filters go on. */
-.icon[data-story="pour"] {
-  --after: 60ms;
-}
-
-.icon[data-story="pour"][data-on] .card {
-  animation: tip 300ms var(--sb-move, cubic-bezier(0.77, 0, 0.175, 1));
-}
-
-@keyframes tip {
-  40% {
-    transform: rotate(10deg);
-  }
-}
-
-.icon[data-story="pour"][data-on] .drop {
-  animation: fall 220ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 140ms both;
-}
-
-/* It holds its opacity for the first half, so it is seen before it goes
-   (design.md § Motion: a fade on the strong curve is nearly over in a quarter). */
-@keyframes fall {
-  0% {
-    opacity: 1;
-    transform: translateY(-3.5px);
-  }
-  50% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(0.5px);
-  }
-}
-
-/* 3. Catch: once the lines have drained, an Amber dot drops out of the spout
-   and stays: Amber is the search icon's "found" colour. It leaves faster than
-   it came. */
-.icon[data-story="catch"] .drop {
-  background: var(--color-accent);
-  transition:
-    transform 120ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-    opacity 120ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
-}
-
-.icon[data-story="catch"][data-on] .drop {
+.icon[data-on] .face {
   opacity: 1;
-  transform: none;
-  transition-duration: 220ms;
-  transition-delay: 120ms;
+  transition: opacity 140ms var(--out) 100ms;
 }
 
-/* 4. Feed: the card slides 2.5px down and right, its corner going in behind
-   the funnel, and comes back out when filters are cleared. It moves across
-   the icon, so the house ease-in-out. */
-.icon[data-story="feed"] .card {
-  transition: transform 180ms var(--sb-move, cubic-bezier(0.77, 0, 0.175, 1));
-}
-
-.icon[data-story="feed"][data-on] .card {
-  transform: translate(2.5px, 2.5px);
-  transition-duration: 220ms;
-}
-
-/* Reduced motion: nothing tips, slides, falls or drains; what goes or comes,
-   fades. */
+/* Reduced motion: nothing moves; cards that go or come fade, and the rest is
+   simply in its new place. */
 @media (prefers-reduced-motion: reduce) {
-  .row {
-    transition: opacity 180ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  .ftIn,
+  .icon[data-on] .ftIn,
+  .ftOut,
+  .icon[data-on] .ftOut,
+  .gtSide,
+  .icon[data-on] .gtSide,
+  .sfSide,
+  .icon[data-on] .sfSide {
+    transition: opacity 150ms var(--out);
   }
 
-  .icon[data-on] .row[data-drains] {
-    transform: none;
-  }
-
-  .icon[data-story="pour"][data-on] .card {
-    animation: none;
-  }
-
-  .icon[data-story="pour"][data-on] .drop {
-    animation: none;
-  }
-
-  .drop,
-  .icon[data-story="catch"][data-on] .drop {
-    transform: none;
-  }
-
-  /* Feed: the card is simply in its new place. */
-  .icon[data-story="feed"] .card {
+  .svMid,
+  .gtLead {
     transition: none;
   }
 }

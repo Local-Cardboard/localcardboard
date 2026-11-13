@@ -1,78 +1,242 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { IconProps } from "./variants";
 import styles from "./cards.module.css";
 
-// Round 4's card icons (variants.tsx has the list): riffs on round 3's
-// Card + funnel, which Ronny liked but found "very boring". Each gives it a
-// small story when filters go on.
+// Round 5's card icons (variants.tsx has the list). Ronny on round 4: the card
+// itself should be filtered, not its text: "you enter the exact
+// specifications out of 20k+ cards and it filters out to the one you were
+// wanting", and one card behind the filter is too limiting. A council (Opus,
+// Sol, Argon) proposed ideas before anything was built; Ronny picked four.
 //
-// One drawing for all three: an upright Magic card (63 by 88mm, so about 0.7
-// as wide as tall) with three text lines, and a funnel in front of its right
-// edge, as in his Noun Project reference. Strokes are 1.5px, as on the
-// sliders. The funnel sits a little higher than in round 3, so there is room
-// under its spout for something to come out.
-//
-// Shapes that hold still are SVG; parts that move are HTML boxes animating
-// transform and opacity, which the compositor draws (design.md § Motion).
-// The funnel cuts a gap round itself in the button's colour (--knock), so it
-// reads as its own thing at 20px, and hides whatever passes behind it.
+// Cards are Magic-shaped (about 0.72 as wide as tall), outlined in 1.5px,
+// and filled with the button's colour (background: inherit) so a card in
+// front hides the one behind. Cards are HTML boxes and move by transform and
+// opacity; shapes that hold still (funnel, screen, brackets) are SVG and cut
+// a gap round themselves in the button's colour (--knock). Each card's
+// transform is written here for both states; cards.module.css holds the
+// timing, which differs going on and going back.
 
-/** A funnel: rim, cone, and a stem cut on a slant, as one outline. */
-function funnel(x: number, y: number, w: number, cone: number, stem: number) {
-  const neck = w * 0.18; // half the stem's width
-  const mid = x + w / 2;
-  return [
-    `M${x} ${y}h${w}`,
-    `L${mid + neck} ${y + cone}`,
-    `v${stem}`,
-    `l${-neck * 2} ${neck * 1.3}`,
-    `V${y + cone}`,
-    "Z",
-  ].join("");
+type Box = { x: number; y: number; w: number; h: number };
+type Pose = { dx?: number; dy?: number; r?: number; s?: number; o?: number };
+
+function pose({ dx = 0, dy = 0, r = 0, s = 1 }: Pose): string {
+  return `translate(${dx}px, ${dy}px) rotate(${r}deg) scale(${s})`;
 }
 
-const FUNNEL = funnel(8.75, 5.5, 9, 4.5, 3);
-
-const ROWS = [
-  { top: 5, width: 3 },
-  { top: 7.5, width: 4.5 },
-  { top: 10, width: 4.5 },
-];
-
-type Story = "pour" | "catch" | "feed";
-
-function CardWithFunnel({ on, story }: IconProps & { story: Story }) {
+function Card({
+  box,
+  rest,
+  on,
+  onPose,
+  className,
+  children,
+}: {
+  box: Box;
+  rest: Pose;
+  on: boolean;
+  onPose: Pose;
+  className?: string;
+  children?: ReactNode;
+}) {
+  const p = on ? onPose : rest;
   return (
-    <span className={styles.icon} data-on={on || undefined} data-story={story} aria-hidden="true">
-      <span className={styles.card}>
-        {ROWS.map((r, i) => (
-          <span
-            key={i}
-            className={styles.row}
-            // Feed moves the card, not its lines; the others drain the lower two.
-            data-drains={(story !== "feed" && i > 0) || undefined}
-            style={
-              {
-                top: r.top,
-                width: r.width,
-                "--delay": `${(ROWS.length - 1 - i) * 40}ms`,
-              } as CSSProperties
-            }
-          />
-        ))}
-      </span>
-      {story !== "feed" && <span className={styles.drop} />}
-      <svg className={styles.svg} viewBox="0 0 20 20">
-        <path className={styles.knock} d={FUNNEL} />
-        <path className={styles.line} d={FUNNEL} />
-      </svg>
+    <span
+      className={`${styles.card} ${className ?? ""}`}
+      style={
+        {
+          left: box.x,
+          top: box.y,
+          width: box.w,
+          height: box.h,
+          transform: pose(p),
+          opacity: p.o ?? 1,
+        } as CSSProperties
+      }
+    >
+      {children}
     </span>
   );
 }
 
-/** 2. Pour: the card tips toward the funnel, its lines pour in, a drop falls out. */
-export const Pour = ({ on }: IconProps) => <CardWithFunnel on={on} story="pour" />;
-/** 3. Catch: the lines drain in, and an Amber dot drops out and stays while filters are on. */
-export const Catch = ({ on }: IconProps) => <CardWithFunnel on={on} story="catch" />;
-/** 4. Feed: the card itself slides down into the funnel, and back out when cleared. */
-export const Feed = ({ on }: IconProps) => <CardWithFunnel on={on} story="feed" />;
+function Icon({ on, children }: IconProps & { children: ReactNode }) {
+  return (
+    <span className={styles.icon} data-on={on || undefined} aria-hidden="true">
+      {children}
+    </span>
+  );
+}
+
+/* 2. Funnel through: a few cards stand in a funnel's mouth, overlapping like
+   a hand, and sink in; the one you wanted drops out of the spout. All three
+   council members put it first or second. (Five small separate cards read as
+   a crown at 20px; three bigger overlapping ones read as cards.) */
+
+const FUNNEL = "M2 8H18L11.5 12.25V13H8.5V12.25Z";
+
+export function FunnelThrough({ on }: IconProps) {
+  const sink = { dy: 7, r: 0, s: 0.9, o: 0 };
+  return (
+    <Icon on={on}>
+      <Card
+        className={styles.ftIn}
+        box={{ x: 4, y: 1.5, w: 5, h: 7 }}
+        rest={{ r: -10 }}
+        on={on}
+        onPose={{ ...sink, dx: 3.5 }}
+      />
+      <Card
+        className={styles.ftIn}
+        box={{ x: 11, y: 1.5, w: 5, h: 7 }}
+        rest={{ r: 10 }}
+        on={on}
+        onPose={{ ...sink, dx: -3.5 }}
+      />
+      <Card
+        className={styles.ftIn}
+        box={{ x: 7.5, y: 0.75, w: 5, h: 7 }}
+        rest={{}}
+        on={on}
+        onPose={sink}
+      />
+      {/* The card that comes out is seen only below the spout, so it
+          appears out of it, whole. */}
+      <span className={styles.spout}>
+        <Card
+          className={styles.ftOut}
+          box={{ x: 7.5, y: 0.25, w: 5, h: 6.5 }}
+          rest={{ dy: -6.75, o: 0 }}
+          on={on}
+          onPose={{}}
+        />
+      </span>
+      <svg className={styles.svg} viewBox="0 0 20 20">
+        {/* The gap is cut only between the rim and the spout's end, so cards
+            stand in the mouth right down to the rim, vanish behind the cone
+            as they sink, and the card below comes out clear of it. */}
+        <clipPath id="ft-below-rim">
+          <rect x="0" y="8" width="20" height="5" />
+        </clipPath>
+        <path className={styles.knock} d={FUNNEL} clipPath="url(#ft-below-rim)" />
+        <path className={styles.line} d={FUNNEL} />
+      </svg>
+    </Icon>
+  );
+}
+
+/* 3. Sieve: three cards stand on a screen; the one you wanted falls through,
+   and the rest stay caught above it, dimmed. The screen is 14.5px long, three
+   whole dashes and gaps and a last dash, so it ends cleanly. */
+
+const SCREEN = "M2.75 11.25H17.25";
+
+export function Sieve({ on }: IconProps) {
+  return (
+    <Icon on={on}>
+      <Card
+        className={styles.svSide}
+        box={{ x: 1.75, y: 3, w: 5, h: 7 }}
+        rest={{}}
+        on={on}
+        onPose={{ o: 0.5 }}
+      />
+      <Card
+        className={styles.svSide}
+        box={{ x: 13.25, y: 3, w: 5, h: 7 }}
+        rest={{}}
+        on={on}
+        onPose={{ o: 0.5 }}
+      />
+      <Card
+        className={styles.svMid}
+        box={{ x: 7.5, y: 3, w: 5, h: 7 }}
+        rest={{}}
+        on={on}
+        onPose={{ dy: 9.25 }}
+      />
+      <svg className={styles.svg} viewBox="0 0 20 20">
+        <path className={styles.knock} d={SCREEN} />
+        <path className={`${styles.line} ${styles.dashed}`} d={SCREEN} />
+      </svg>
+    </Icon>
+  );
+}
+
+/* 4. Gate: a funnel on its side, open to the left, with a short neck. A
+   little deck waits at its mouth; the front card slides through the neck and
+   out to the right, and the two behind it drop away. */
+
+const GATE = "M6.5 2.25L11 6.5H13M6.5 17.75L11 13.5H13";
+
+export function Gate({ on }: IconProps) {
+  const drop = { dy: 2.5, o: 0 };
+  return (
+    <Icon on={on}>
+      <Card
+        className={styles.gtSide}
+        box={{ x: 0.75, y: 4.5, w: 5, h: 7 }}
+        rest={{}}
+        on={on}
+        onPose={drop}
+      />
+      <Card
+        className={styles.gtSide}
+        box={{ x: 1.75, y: 5.75, w: 5, h: 7 }}
+        rest={{}}
+        on={on}
+        onPose={drop}
+      />
+      <Card
+        className={styles.gtLead}
+        box={{ x: 2.75, y: 7, w: 5, h: 7 }}
+        rest={{}}
+        on={on}
+        onPose={{ dx: 11.5, dy: -0.5 }}
+      />
+      <svg className={styles.svg} viewBox="0 0 20 20">
+        <path className={styles.knock} d={GATE} />
+        <path className={styles.line} d={GATE} />
+      </svg>
+    </Icon>
+  );
+}
+
+/* 5. Selection frame: three cards side by side in a pair of brackets; the
+   two outside drop away and the one inside fills in solid, so a still icon
+   says "filters on" without colour. */
+
+const BRACKETS = "M7 1.75H4V18.25H7M13 1.75H16V18.25H13";
+
+export function SelectionFrame({ on }: IconProps) {
+  const fall = { dy: 3, o: 0 };
+  return (
+    <Icon on={on}>
+      <Card
+        className={styles.sfSide}
+        box={{ x: 1, y: 4.5, w: 8, h: 11 }}
+        rest={{}}
+        on={on}
+        onPose={fall}
+      />
+      <Card
+        className={styles.sfSide}
+        box={{ x: 11, y: 4.5, w: 8, h: 11 }}
+        rest={{}}
+        on={on}
+        onPose={fall}
+      />
+      <svg className={styles.svg} viewBox="0 0 20 20">
+        <path className={styles.knock} d={BRACKETS} />
+        <path className={styles.line} d={BRACKETS} />
+      </svg>
+      <Card
+        className={styles.sfKeep}
+        box={{ x: 6, y: 4.5, w: 8, h: 11 }}
+        rest={{}}
+        on={on}
+        onPose={{}}
+      >
+        <span className={styles.face} />
+      </Card>
+    </Icon>
+  );
+}
