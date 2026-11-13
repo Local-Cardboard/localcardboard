@@ -10,7 +10,7 @@ const rules = [
   {
     // docs/agents/issue-tracker.md, "Read an issue": --comments alone prints
     // nothing for an issue with none, and a bare view cut with head hid a blocker.
-    stops: /^gh\s+issue\s+view\b(?!.*\s--json\b)/,
+    stops: /^gh\s+issue\s+view\b(?!.*\s--json\b)/s,
     say: "Read an issue with: gh issue view <n> --json number,title,body,labels,comments,milestone,parent,blockedBy,blocking",
   },
 ];

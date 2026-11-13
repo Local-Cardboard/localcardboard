@@ -23,6 +23,7 @@ describe("the bash-guard hook", () => {
     expect(bash("gh issue view 41 --json title,body,comments")).toEqual(passes);
     // Bash runs a $( ) inside double quotes, so its command is read too.
     expect(bash('body="$(gh issue view 41)"')).toEqual({ code: 2, said: useJson });
+    expect(bash("gh issue view 41 \\\n  --json title")).toEqual(passes);
     expect(bash("cd /some/folder && gh issue view 41 --json title,body,comments")).toEqual(passes);
   });
 
@@ -40,6 +41,15 @@ describe("the bash-guard hook", () => {
     );
     // A command after the heredoc is still read.
     expect(bash("cat <<-EOF\n\tbody\n\tEOF\ngh issue view 41")).toEqual({ code: 2, said: useJson });
+  });
+
+  it("keeps a pipeline whole for a rule about what a command is piped into", async () => {
+    const { pipelinesOf } = await import(resolve(".claude/hooks/call.mjs"));
+    expect(pipelinesOf("cd x && npm test | tail -5 || echo 'a | b'")).toEqual([
+      "cd x",
+      "npm test | tail -5",
+      "echo ''",
+    ]);
   });
 
   it("lets a call it can't read through, with no message", () => {
