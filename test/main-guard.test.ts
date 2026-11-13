@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -49,6 +49,15 @@ describe("the main-guard hook", () => {
     expect(edit(join(worktree, "src", "new.ts"))).toEqual(passes);
     expect(edit(join(shared, "CLAUDE.local.md"))).toEqual(passes);
     expect(edit(join(home, "scratch", "notes.md"))).toEqual(passes);
+    // When git can't answer (an index it can't read), the edit goes through.
+    const index = join(shared, ".git", "index");
+    const kept = readFileSync(index);
+    writeFileSync(index, "not an index");
+    try {
+      expect(edit(join(shared, "README.md"))).toEqual(passes);
+    } finally {
+      writeFileSync(index, kept);
+    }
   });
 
   it("stops a commit and a branch switch in the shared folder, and lets a branch Ronny named through", () => {
@@ -59,6 +68,12 @@ describe("the main-guard hook", () => {
     expect(bash("git commit -m x")).toEqual(stopped(inWorktreeCommit));
     expect(bash("cd src && git -c core.editor=true commit")).toEqual(stopped(inWorktreeCommit));
     expect(bash("git switch -c t1")).toEqual(stopped(named));
+    expect(bash("git switch --detach main")).toEqual(stopped(named));
+    expect(bash("git checkout -btopic")).toEqual(stopped(named));
+    // A name only a remote has: git would make the local branch from it.
+    git(shared, "update-ref", "refs/remotes/origin/topic", "HEAD");
+    expect(bash("git checkout topic")).toEqual(stopped(named));
+    expect(bash("git checkout README.md")).toEqual(passes);
     expect(bash("git checkout design")).toEqual(stopped(named));
     expect(bash("git switch main")).toEqual(passes);
     expect(bash("git pull")).toEqual(passes);
@@ -89,6 +104,8 @@ describe("the main-guard hook", () => {
     // A bare push from a folder on main pushes main.
     expect(push("git push", shared)).toEqual(stopped(viaPr));
     expect(push("git push origin HEAD", shared)).toEqual(stopped(viaPr));
+    expect(push("git push --all origin")).toEqual(stopped(viaPr));
+    expect(push("git push --repo origin HEAD:main")).toEqual(stopped(viaPr));
     expect(push("git push -u origin HEAD")).toEqual(passes);
     expect(push("git push -u origin m15-385")).toEqual(passes);
     expect(push("git push")).toEqual(passes);

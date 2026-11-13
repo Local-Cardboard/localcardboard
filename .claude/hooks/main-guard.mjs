@@ -95,11 +95,17 @@ function gitCommand(command, cwd) {
 function leavesMain({ sub, args, dir }) {
   const named = args.filter((word) => !word.startsWith("-"));
   if (sub === "switch")
-    return named[0] !== "main" || args.some((word) => /^-[cC]$|^--(create|orphan)/.test(word));
-  if (args.some((word) => /^-[bB]$|^--(orphan|detach)$/.test(word))) return true;
+    return (
+      named[0] !== "main" || args.some((word) => /^-[cCd]|^--(create|orphan|detach)/.test(word))
+    );
+  if (args.some((word) => /^-[bB]|^--(orphan|detach)$/.test(word))) return true;
   // A checkout of files (`--`, or a path that isn't a commit) stays on its branch.
   if (args.includes("--") || !named[0] || named[0] === "main") return false;
-  return git(dir, "rev-parse", "--verify", "--quiet", `${named[0]}^{commit}`) !== null;
+  // A name only a remote has is a branch too: git makes the local one from it.
+  return (
+    git(dir, "rev-parse", "--verify", "--quiet", `${named[0]}^{commit}`) !== null ||
+    !!git(dir, "for-each-ref", "--count=1", `refs/remotes/*/${named[0]}`)
+  );
 }
 
 // Whether a push's target is main: a refspec whose destination is main
@@ -107,12 +113,14 @@ function leavesMain({ sub, args, dir }) {
 function pushesMain({ args, dir }) {
   const named = [];
   for (let i = 0; i < args.length; i++) {
-    if (/^(-o|--(push-option|repo|receive-pack|exec))$/.test(args[i])) i++;
+    if (/^(-o|--(push-option|receive-pack|exec))$/.test(args[i])) i++;
     else if (!args[i].startsWith("-")) named.push(args[i]);
   }
   const refspecs = named.slice(1);
   const onMain = () =>
     dir !== null && git(dir, "symbolic-ref", "--quiet", "--short", "HEAD") === "main";
+  // Every branch at once takes main with it.
+  if (args.some((word) => /^--(all|mirror|branches)$/.test(word))) return true;
   if (!refspecs.length) return onMain();
   // `HEAD` with no destination pushes the branch its folder is on.
   return refspecs.some((refspec) => {
