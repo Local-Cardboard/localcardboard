@@ -1,5 +1,5 @@
 /* The advanced-search icon, round 2: sliders. It sits in the round button and
-   takes its colour (currentColor) and its curve (--sb-ease-out). */
+   takes its colour (currentColor) and its curve (--sb-move). */
 
 .icon {
   position: relative;
@@ -31,21 +31,23 @@
 .icon[data-axis="x"] .track,
 .icon[data-axis="x"] .level {
   left: 2.5px;
-  top: calc(var(--lane) - 0.75px);
+  /* On the half-pixel grid, so a 1.5px line isn't smeared over an extra row. */
+  top: round(down, calc(var(--lane) - 0.75px), 0.5px);
   width: 15px;
   height: 1.5px;
 }
 
 .icon[data-axis="y"] .track {
   top: 2.5px;
-  left: calc(var(--lane) - 0.75px);
+  left: round(down, calc(var(--lane) - 0.75px), 0.5px);
   width: 1.5px;
   height: 15px;
 }
 
-/* Filled: the track is faint, and its level, up to the knob, is full. */
+/* Filled: the track is faint, and its level, up to the knob, is full. 0.55
+   keeps the faint part at 3:1 on the button, the floor for an icon. */
 .track[data-dim] {
-  opacity: 0.4;
+  opacity: 0.55;
 }
 
 .level {
@@ -75,21 +77,34 @@
   border: 1.5px solid currentColor;
 }
 
-/* A solid dot with a 1.5px gap of button around it. */
+/* Filled: the knob is only the 1px-each-side gap it cuts in the track, as
+   tall as the track, so its edge never lies over bare button (a full disc
+   left a faint dark ring there). The 5px dot is drawn on it. */
+.icon[data-look="dot"] .knob {
+  top: round(down, calc(var(--lane) - 0.75px), 0.5px);
+  height: 1.5px;
+  border-radius: 0;
+}
+
 .icon[data-look="dot"] .knob::after {
   content: "";
   position: absolute;
-  inset: 1.5px;
+  left: 1px;
+  top: -1.75px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: currentColor;
 }
 
 /* A knob and its level share one clock: the same duration, curve and delay.
    Going on, each knob starts a little after the one before (--delay); going
-   back, they all go together and a little quicker. */
+   back, they all go together and a little quicker. The knobs move across the
+   icon rather than come or go, so they take the house ease-in-out
+   (STANDARDS.md: moving on screen), the search bar's --sb-move. */
 .knob,
 .level {
-  transition: transform 180ms var(--sb-ease-out);
+  transition: transform 180ms var(--sb-move, cubic-bezier(0.77, 0, 0.175, 1));
 }
 
 .icon[data-on] .knob,

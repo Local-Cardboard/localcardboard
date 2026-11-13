@@ -44,6 +44,7 @@
 /* The search bar's round button: its size, colours and press. */
 .button {
   --sb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --sb-move: cubic-bezier(0.77, 0, 0.175, 1);
   display: grid;
   place-items: center;
   width: 48px;

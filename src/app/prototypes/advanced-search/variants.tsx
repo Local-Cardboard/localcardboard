@@ -8,8 +8,8 @@ import styles from "./variants.module.css";
 //
 // 1. Original: round 1's Sliders, for comparison. Three rows, ring knobs;
 //    going on, each knob slides to a new place, top row first.
-// 2. Two rows: fewer, bigger parts, easier to read at 20px. Going on, the two
-//    knobs cross over each other, together.
+// 2. Two rows: fewer, bigger parts, easier to read at 20px. Both knobs rest
+//    left; going on, they slide right, top first.
 // 3. Filled: solid knobs, and each track lit up to the left of its knob, like
 //    a real slider's level. The knob and its level move as one, on one clock.
 // 4. Mixer: the sliders stand up, like a sound desk's faders. Going on, they
@@ -89,42 +89,51 @@ function SliderIcon({ on, d }: IconProps & { d: Drawing }) {
   );
 }
 
+// Council fixes, round 2 (Nov 13): every knob in a version travels the same
+// distance, so none moves faster than another on the shared clock; and a knob
+// either covers its track's end or leaves at least 2px of it, since anything
+// between shows as a 1px stub. For a 5px ring on the 2.5-17.5 track that is a
+// centre of 5, 7 to 13, or 15.
+
 const ORIGINAL: Drawing = {
   axis: "x",
   lanes: [4, 10, 16],
   knobs: [
-    { off: 6, on: 13 },
+    { off: 5, on: 11 },
     { off: 13, on: 7 },
-    { off: 9, on: 14 },
+    { off: 9, on: 15 },
   ],
   knob: 5,
   look: "ring",
   stagger: 30,
 };
 
+// Off and on were mirror images, so a still icon couldn't say which it was.
+// Now both knobs rest left with no filters and sit right with filters on.
 const TWO_ROWS: Drawing = {
   axis: "x",
-  lanes: [6.5, 13.5],
+  lanes: [6, 14],
   knobs: [
-    { off: 6.5, on: 13.5 },
-    { off: 13.5, on: 6.5 },
+    { off: 7.5, on: 12.5 },
+    { off: 7.5, on: 12.5 },
   ],
   knob: 6,
   look: "ring",
-  stagger: 0,
+  stagger: 30,
 };
 
+// The knob here is the 7px gap it cuts in the track; its 5px dot is drawn
+// over it (variants.module.css). Centres of 8.5 to 11.5, or past the ends by
+// half a pixel (5.5, 14.5): exactly at the end, a sliver of track shows.
 const FILLED: Drawing = {
   axis: "x",
   lanes: [4, 10, 16],
-  // A knob either covers its track's end or leaves at least 2px each side:
-  // anything between shows as a stub of track beside it.
   knobs: [
-    { off: 6, on: 14 },
-    { off: 14, on: 9 },
-    { off: 10, on: 6 },
+    { off: 5.5, on: 11.5 },
+    { off: 14.5, on: 8.5 },
+    { off: 8.5, on: 14.5 },
   ],
-  knob: 7.5,
+  knob: 7,
   look: "dot",
   level: true,
   stagger: 30,
@@ -133,11 +142,11 @@ const FILLED: Drawing = {
 // Standing up, "on" is measured from the top, so a fader pushed up has a small number.
 const MIXER: Drawing = {
   axis: "y",
-  lanes: [4.5, 10, 15.5],
+  lanes: [4, 10, 16],
   knobs: [
-    { off: 13, on: 6 },
-    { off: 6, on: 14 },
-    { off: 10, on: 5 },
+    { off: 13, on: 7 },
+    { off: 7, on: 13 },
+    { off: 11, on: 5 },
   ],
   knob: 5,
   look: "ring",
