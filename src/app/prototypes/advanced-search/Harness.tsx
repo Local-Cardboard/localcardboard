@@ -1,19 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
-import { filterSet } from "@/app/preview/search-bar-samples";
-import { SearchBar } from "@/components/search-bar/SearchBar";
-import { siteFont } from "@/components/site-font";
 import { Picker } from "./Picker";
 import styles from "./harness.module.css";
 import { VARIANTS } from "./variants";
 
-// The advanced-search icon (#235), three versions on the real search bar.
-// The bar is the kept component, untouched: each version is put into its
-// round button from here, over the placeholder square, which this page hides.
-// The round button turns the sample filters on and off, so a press shows what
-// each icon does when filters go on.
+// The advanced-search icon (#235), round 2: a riff on Sliders. Ronny: only the
+// icon itself and its animation for now; how it works in the search bar comes
+// once it is refined. So the icon sits in a round button of the bar's size and
+// colours, alone, at real size and three times the size. Either button turns
+// "filters on" on and off; R replays it from off.
 
 function readVersion(): number {
   if (typeof window === "undefined") return 0;
@@ -23,38 +19,42 @@ function readVersion(): number {
 
 const noSubscribe = () => () => {};
 
+/** How long after a replay the icon turns on by itself. */
+const REPLAY_DELAY = 400;
+
 export function Harness() {
   // The version in the address (?v=2), read after hydration; a pick replaces it.
   const fromUrl = useSyncExternalStore(noSubscribe, readVersion, () => 0);
   const [picked, setPicked] = useState<number | null>(null);
   const current = picked ?? fromUrl;
   const [mount, setMount] = useState(0);
-  const [text, setText] = useState("");
   const [on, setOn] = useState(false);
-  const stage = useRef<HTMLDivElement>(null);
-  const [button, setButton] = useState<HTMLElement | null>(null);
-
-  // The round button, found again after each mount: the version goes inside it.
-  useEffect(() => {
-    setButton(
-      stage.current?.querySelector<HTMLElement>('button[aria-label^="Advanced search"]') ?? null,
-    );
-  }, [mount, current]);
+  const replayTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(replayTimer.current), []);
 
   const pick = useCallback((i: number) => {
+    clearTimeout(replayTimer.current);
     setPicked(i);
+    setOn(false);
     setMount((m) => m + 1);
     const url = new URL(window.location.href);
     url.searchParams.set("v", String(i + 1));
     window.history.replaceState(null, "", url);
   }, []);
   const replay = useCallback(() => {
+    clearTimeout(replayTimer.current);
     setOn(false);
     setMount((m) => m + 1);
+    replayTimer.current = setTimeout(() => setOn(true), REPLAY_DELAY);
   }, []);
+  const toggle = () => {
+    clearTimeout(replayTimer.current);
+    setOn(!on);
+  };
 
   const variant = VARIANTS[current] ?? VARIANTS[0]!;
   const { Icon } = variant;
+  const label = on ? "Advanced search, filters on" : "Advanced search";
 
   return (
     <div className={styles.page}>
@@ -65,47 +65,34 @@ export function Harness() {
         onReplay={replay}
       />
 
-      <div ref={stage} className={styles.phone} data-frame="Phone" style={siteFont}>
-        <div className={styles.box} style={{ height: 56 }}>
-          Top bar
-        </div>
-        <div className={styles.searchArea} key={mount}>
-          <SearchBar
-            value={text}
-            onChange={setText}
-            filters={on ? filterSet("and-or") : []}
-            onClearFilters={() => setOn(false)}
-            onUndoClear={() => setOn(true)}
-            onAdvancedSearch={() => setOn(!on)}
-          />
-        </div>
-        <div className={styles.box} style={{ height: 360, margin: "0 16px" }}>
-          Trending shelf
+      <div className={styles.phone} data-frame="Icon" key={mount}>
+        <div className={styles.stage}>
+          <div className={styles.cell}>
+            <button type="button" className={styles.button} aria-label={label} onClick={toggle}>
+              <Icon on={on} />
+            </button>
+            <span className={styles.caption}>Real size</span>
+          </div>
+          <div className={styles.cell}>
+            <button
+              type="button"
+              className={`${styles.button} ${styles.big}`}
+              aria-label={label}
+              onClick={toggle}
+            >
+              <Icon on={on} />
+            </button>
+            <span className={styles.caption}>Three times</span>
+          </div>
         </div>
       </div>
-      {button && createPortal(<Icon on={on} />, button)}
 
-      {/* Not a design: the same icon, both states, at three times the size. */}
       <div className={styles.label}>
         <p>
-          <strong>{variant.name}</strong>, three times the size
+          <strong>{variant.name}</strong>: {on ? "filters on" : "no filters"}
         </p>
-        <div className={styles.zoomRow} style={siteFont}>
-          <div className={styles.zoom}>
-            <span className={styles.zoomButton}>
-              <Icon on={false} />
-            </span>
-            <span>No filters</span>
-          </div>
-          <div className={styles.zoom}>
-            <span className={styles.zoomButton}>
-              <Icon on />
-            </span>
-            <span>Filters on</span>
-          </div>
-        </div>
         <p>
-          Press the round button to turn the sample filters on and off. Keys 1–3 or ←/→ switch
+          Press either button to turn filters on and off. Keys 1–{VARIANTS.length} or ←/→ switch
           versions; R plays it again from no filters.
         </p>
       </div>

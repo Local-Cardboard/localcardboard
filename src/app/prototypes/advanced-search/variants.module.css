@@ -1,5 +1,5 @@
-/* The three advanced-search icons. They sit in the search bar's round button
-   and take its colour (currentColor) and its curves (--sb-ease-out). */
+/* The advanced-search icon, round 2: sliders. It sits in the round button and
+   takes its colour (currentColor) and its curve (--sb-ease-out). */
 
 .icon {
   position: relative;
@@ -9,152 +9,99 @@
   flex: none;
   /* A press goes to the button around it. */
   pointer-events: none;
-  /* The knobs and the card are hollow: they show the button through them by
-     inheriting its background, which also follows the button's pressed gray. */
+  /* Knobs cut their track by showing the button through it: they inherit its
+     background, which also follows the button's pressed gray. */
   background: inherit;
 }
 
-/* 1. Sliders */
-
-.sliderRow {
-  position: absolute;
-  left: 0;
-  width: 20px;
-  height: 5px;
+/* A lane holds one track and its knob. It draws nothing itself; it only
+   passes the background down. */
+.lane {
+  display: contents;
   background: inherit;
-  /* Rows 6px apart, so a knob's ring clears the next track. */
 }
 
-.track {
+.track,
+.level {
   position: absolute;
-  left: 2.5px;
-  top: 1.75px;
-  width: 15px;
-  height: 1.5px;
   border-radius: 0.75px;
   background: currentColor;
 }
 
-/* A ring that cuts the track. It slides; going on, the rows follow one after
-   another, top first. */
+.icon[data-axis="x"] .track,
+.icon[data-axis="x"] .level {
+  left: 2.5px;
+  top: calc(var(--lane) - 0.75px);
+  width: 15px;
+  height: 1.5px;
+}
+
+.icon[data-axis="y"] .track {
+  top: 2.5px;
+  left: calc(var(--lane) - 0.75px);
+  width: 1.5px;
+  height: 15px;
+}
+
+/* Filled: the track is faint, and its level, up to the knob, is full. */
+.track[data-dim] {
+  opacity: 0.4;
+}
+
+.level {
+  transform-origin: left center;
+}
+
 .knob {
   position: absolute;
-  left: 0;
-  top: 0;
-  width: 5px;
-  height: 5px;
+  width: var(--k);
+  height: var(--k);
   box-sizing: border-box;
-  border: 1.5px solid currentColor;
   border-radius: 50%;
   background: inherit;
-  /* Back home a little quicker than going out, with the count's fade. */
+}
+
+.icon[data-axis="x"] .knob {
+  left: 0;
+  top: calc(var(--lane) - var(--k) / 2);
+}
+
+.icon[data-axis="y"] .knob {
+  top: 0;
+  left: calc(var(--lane) - var(--k) / 2);
+}
+
+.icon[data-look="ring"] .knob {
+  border: 1.5px solid currentColor;
+}
+
+/* A solid dot with a 1.5px gap of button around it. */
+.icon[data-look="dot"] .knob::after {
+  content: "";
+  position: absolute;
+  inset: 1.5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* A knob and its level share one clock: the same duration, curve and delay.
+   Going on, each knob starts a little after the one before (--delay); going
+   back, they all go together and a little quicker. */
+.knob,
+.level {
   transition: transform 180ms var(--sb-ease-out);
 }
 
-.icon[data-on] .knob {
+.icon[data-on] .knob,
+.icon[data-on] .level {
   transition-duration: 220ms;
+  transition-delay: var(--delay, 0ms);
 }
 
-.icon[data-on] .sliderRow:nth-child(2) .knob {
-  transition-delay: 30ms;
-}
-
-.icon[data-on] .sliderRow:nth-child(3) .knob {
-  transition-delay: 60ms;
-}
-
-/* 2. Funnel: outline at rest, solid while filters are on. The outline never
-   fades: the solid one, the same shape filled, fades in over it, so nothing
-   dips while the two trade. */
-
-.funnelOutline,
-.funnelFilled {
-  position: absolute;
-  inset: 0;
-  width: 20px;
-  height: 20px;
-}
-
-.funnelOutline path,
-.funnelFilled path {
-  stroke: currentColor;
-  stroke-width: 1.5px;
-  stroke-linejoin: round;
-}
-
-.funnelOutline path {
-  fill: none;
-}
-
-.funnelFilled path {
-  fill: currentColor;
-}
-
-.funnelFilled {
-  opacity: 0;
-  transition: opacity 120ms var(--sb-ease-out);
-}
-
-.icon[data-on] .funnelFilled {
-  opacity: 1;
-  transition-duration: 180ms;
-}
-
-/* 3. Ledger: an upright card, the search icon's shape, with rows. */
-
-.card {
-  position: absolute;
-  left: 4px;
-  top: 2px;
-  width: 12px;
-  height: 16px;
-  box-sizing: border-box;
-  border: 1.5px solid currentColor;
-  border-radius: 2.5px;
-}
-
-.row {
-  position: absolute;
-  left: 1.75px;
-  height: 1.5px;
-  border-radius: 0.75px;
-  background: currentColor;
-  opacity: 0.45;
-  transition: opacity 180ms var(--sb-ease-out);
-}
-
-/* The third row is written in from the left once the first two have lit up. */
-.rowNew {
-  opacity: 1;
-  transform: scaleX(0);
-  transform-origin: left center;
-  transition: transform 140ms var(--sb-ease-out);
-}
-
-.icon[data-on] .row {
-  opacity: 1;
-}
-
-.icon[data-on] .rowNew {
-  transform: scaleX(1);
-  transition-duration: 220ms;
-  transition-delay: 80ms;
-}
-
-/* Reduced motion: nothing slides or writes in; the fades stay. */
+/* Reduced motion: nothing slides; the knobs are simply in their new places. */
 @media (prefers-reduced-motion: reduce) {
-  .knob {
+  .knob,
+  .level {
     transition: none;
-  }
-
-  .rowNew {
-    transform: none;
-    opacity: 0;
-    transition: opacity 180ms var(--sb-ease-out);
-  }
-
-  .icon[data-on] .rowNew {
-    transform: none;
-    opacity: 1;
   }
 }
