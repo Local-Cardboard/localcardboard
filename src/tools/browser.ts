@@ -13,7 +13,7 @@ import {
   type BrowserContext,
   type Page,
 } from "playwright-core";
-import { findChromium } from "./chromium.mjs";
+import { chromiumEnv, findChromium } from "./chromium.mjs";
 
 export const BASE = process.env.MOTION_CHECK_URL ?? "http://127.0.0.1:3000";
 
@@ -89,6 +89,7 @@ export async function launch({
   } else {
     browser = await chromium.launch({
       executablePath: findChromium(),
+      env: chromiumEnv(), // a short TMPDIR for its socket (chromium.mjs)
       args:
         density > 1
           ? [`--force-device-scale-factor=${density}`, `--window-size=${width},${height}`]
