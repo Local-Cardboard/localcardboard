@@ -32,8 +32,8 @@ import styles from "./search-bar.module.css";
 //   Nov 13, 2026, undoing his Nov 11 call that deleting did it).
 //   (SearchIcon.tsx)
 // - A tap on the line opens the ledger over the page, so nothing below moves:
-//   every filter in plain words, and "Clear filters". Open, the line becomes
-//   the top of one card with it, headed "Filters", and the panel slides down
+//   every filter in plain words, and "Clear filters". The line is a card of
+//   the ledger's ground; open, it becomes the top of one card with it, headed "Filters", and the panel slides down
 //   out from under it; closing, it slides back up into it (Ronny's "Middle",
 //   Nov 13). A press
 //   outside or Escape closes it; from the keyboard it opens and closes at

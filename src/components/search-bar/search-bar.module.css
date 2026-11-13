@@ -21,7 +21,7 @@
   --sb-count-text: var(--color-on-primary-bright);
   --sb-line-text: var(--color-text); /* values, "+4 more" */
   --sb-line-label: var(--color-text-muted); /* field names; and / or / not; the open arrow */
-  --sb-line-pressed: var(--color-surface);
+  --sb-line-pressed: var(--color-surface-raised); /* the line's card, pressed */
   /* The ledger's card: the bar's own ground, with a 1px edge to stand off the
      page (Ronny, Nov 13, over the panel gray, which "doesn't really match our
      color scheme"). */
@@ -302,7 +302,10 @@
   grid-area: 1 / 1;
 }
 
-/* The summary line: 44px to press. */
+/* The summary line: 44px to press, on a card of the ledger's ground (Ronny,
+   Nov 13: with the card only while open, the colour came and went and "it's
+   just not working right without it"). Its corners are the bar's family,
+   rounded as far as 44px allows. */
 .line {
   position: relative;
   display: flex;
@@ -313,7 +316,7 @@
   margin: 0;
   padding: 0 12px 0 14px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 22px;
   background: transparent;
   color: var(--sb-line-text);
   font: inherit;
@@ -325,23 +328,22 @@
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   /* Its own layer, so the card's ground (::before) sits under its words and
-     above the page. Closing, the corners go back once the ground is gone. */
+     above the page. Closing, the bottom corners round again once the panel
+     is all but in (its slide eases out, so its last pixels come slowly). */
   isolation: isolate;
   transition:
     opacity 200ms var(--sb-ease-out),
     transform 200ms var(--sb-ease-out),
-    border-radius 0s linear 300ms;
+    border-radius 80ms var(--sb-gentle) 220ms;
 }
 
-/* Open, the line is the top of one card with the ledger: its ground is a
-   face that fades in (opacity) in the first 80ms of the panel's slide, so the
-   card is whole before the panel shows. The corners take their open shape at
-   once, while the face is still clear. Closing, the face waits until the
-   panel is all but in (its slide eases out, so its last pixels come slowly),
-   then goes in 80ms (220ms to 300ms); faded on the slide's own clock, it left
-   the panel's bottom edge alone under a bare line (the council, round 2).
-   One move, the panel's. data-open is the open look: it holds while the
-   line itself fades out after "Clear filters" (SearchBar.tsx). */
+/* The card's ground and edge. Open, the line is the top of one card with
+   the ledger: its bottom corners square off in the slide's first 80ms and
+   its bottom edge goes at once, so the panel hangs from it. Closing, the
+   edge comes back when the panel is in (240ms) and the corners round from
+   220ms to 300ms. Nothing fades: the card is always there, and only the
+   panel moves. data-open is the open look: it holds while the line itself
+   fades out after "Clear filters" (SearchBar.tsx). */
 .line::before {
   content: "";
   position: absolute;
@@ -349,27 +351,26 @@
   z-index: -1;
   border-radius: inherit;
   background: var(--sb-panel);
-  box-shadow:
-    inset 0 1px 0 var(--sb-panel-edge),
-    inset 1px 0 0 var(--sb-panel-edge),
-    inset -1px 0 0 var(--sb-panel-edge);
-  opacity: 0;
+  box-shadow: inset 0 0 0 1px var(--sb-panel-edge);
   pointer-events: none;
-  transition: opacity 80ms var(--sb-gentle) 220ms;
+  transition: box-shadow 0s linear 240ms;
 }
 
 .line[data-open] {
-  border-radius: 24px 24px 0 0;
-  transition-duration: 200ms, 200ms, 0s;
+  border-radius: 22px 22px 0 0;
+  transition-duration: 200ms, 200ms, 80ms;
   transition-delay: 0ms;
 }
 
 .line[data-open]::before {
-  opacity: 1;
-  transition: opacity 80ms var(--sb-gentle);
+  box-shadow:
+    inset 0 1px 0 var(--sb-panel-edge),
+    inset 1px 0 0 var(--sb-panel-edge),
+    inset -1px 0 0 var(--sb-panel-edge);
+  transition: none;
 }
 
-/* From the keyboard the card comes and goes at once (keyboard actions get no
+/* From the keyboard the card changes shape at once (keyboard actions get no
    animation); the line's own coming and going still fades. */
 .line[data-snap] {
   transition-property: opacity, transform;
@@ -429,7 +430,7 @@
   font-size: 0.875rem;
 }
 
-.line:active {
+.line:active::before {
   background: var(--sb-line-pressed);
 }
 
@@ -539,7 +540,7 @@
 
 .panel {
   position: relative;
-  border-radius: 0 0 24px 24px;
+  border-radius: 0 0 22px 22px;
   background: var(--sb-panel);
   box-shadow:
     inset 1px 0 0 var(--sb-panel-edge),
@@ -704,8 +705,8 @@
     transition: none;
   }
 
-  /* The line's ground and words fade with the panel, on its 150ms, the words
-     unblurred; the corners wait until the ground has gone. */
+  /* The line's words fade with the panel, on its 150ms, unblurred; its
+     corners and edge change once the panel has gone. */
   .line {
     transition:
       opacity 200ms var(--sb-ease-out),
@@ -718,9 +719,8 @@
       border-radius 0s;
   }
 
-  .line::before,
-  .line[data-open]::before {
-    transition: opacity 150ms ease-out;
+  .line::before {
+    transition: box-shadow 0s linear 150ms;
   }
 
   .line :is(.lineWords, .more, .heading),
