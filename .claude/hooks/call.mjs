@@ -9,9 +9,9 @@
 
 /** The tool call Claude Code sent on stdin, parsed; exits 0 silently if it can't be read. */
 export async function readCall() {
-  let text = "";
-  for await (const part of process.stdin) text += part;
   try {
+    let text = "";
+    for await (const part of process.stdin) text += part;
     const call = JSON.parse(text);
     if (call && typeof call === "object") return call;
   } catch {}
@@ -22,8 +22,8 @@ export async function readCall() {
  * The simple commands of a Bash command line, each trimmed, split at `&&`, `||`,
  * `;`, `|`, `&`, newlines and brackets. What the line only carries is taken out:
  * a quoted string is left as empty quotes (`-m ""`), and heredoc bodies and
- * comments go. Commands inside an unquoted `$( )` count as commands of their
- * own; inside double quotes they are text, like the rest of the string.
+ * comments go. Commands inside a `$( )` count as commands of their own, in
+ * double quotes too, where Bash runs them; the rest of the string is text.
  * `commandsOf("cd x && git commit -m 'gh issue view'")` is
  * `["cd x", "git commit -m ''"]`.
  */
@@ -53,7 +53,7 @@ function scan(line, i, inSubstitution) {
       i = close < 0 ? line.length : close + 1;
       current += "''";
     } else if (c === '"') {
-      i = skipDoubleQuoted(line, i + 1);
+      i = skipDoubleQuoted(line, i + 1, commands);
       current += '""';
     } else if (heredoc && line[i + 2] !== "<") {
       heredocs.push({ tabs: heredoc[1] === "-", word: heredoc[3] });
@@ -89,13 +89,17 @@ function scan(line, i, inSubstitution) {
 }
 
 // From just after an opening `"`, returns the index after its closing one,
-// stepping over a `$( )` inside it whole, so its own quotes don't end the string.
-function skipDoubleQuoted(line, i) {
+// stepping over a `$( )` inside it whole, so its own quotes don't end the string;
+// the commands of that `$( )` are added to `commands`.
+function skipDoubleQuoted(line, i, commands) {
   while (i < line.length) {
     if (line[i] === "\\") i += 2;
     else if (line[i] === '"') return i + 1;
-    else if (line.startsWith("$(", i)) i = scan(line, i + 2, true).end;
-    else i++;
+    else if (line.startsWith("$(", i)) {
+      const inner = scan(line, i + 2, true);
+      commands.push(...inner.commands);
+      i = inner.end;
+    } else i++;
   }
   return line.length;
 }

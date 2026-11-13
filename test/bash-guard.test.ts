@@ -21,6 +21,8 @@ describe("the bash-guard hook", () => {
     expect(bash("gh issue view 41 --comments")).toEqual({ code: 2, said: useJson });
     expect(bash("cd /tmp && gh issue view 41 | head -40")).toEqual({ code: 2, said: useJson });
     expect(bash("gh issue view 41 --json title,body,comments")).toEqual(passes);
+    // Bash runs a $( ) inside double quotes, so its command is read too.
+    expect(bash('body="$(gh issue view 41)"')).toEqual({ code: 2, said: useJson });
     expect(bash("cd /some/folder && gh issue view 41 --json title,body,comments")).toEqual(passes);
   });
 
