@@ -59,6 +59,9 @@ export type Facts = {
 
   /** #321: the PR's head branch; HEAD_BRANCH unless given. */
   branch?: string;
+
+  /** #377 (A2): the files changed between two commits, keyed `<base>...<head>`. */
+  changedBetween?: Record<string, string[]>;
 };
 
 // #319
@@ -211,6 +214,13 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       asked.push(`wording ${pr}`);
       if (facts.failing) throw new GithubError(facts.failing, false);
       return facts.wording ?? WORDING;
+    },
+
+    // #377 (A2)
+    async changedBetween(base, head) {
+      asked.push(`changedBetween ${base}...${head}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.changedBetween?.[`${base}...${head}`] ?? [];
     },
   };
 }

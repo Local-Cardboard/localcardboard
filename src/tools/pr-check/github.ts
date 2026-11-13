@@ -161,6 +161,13 @@ export function githubReader(run: Gh = gh): PrReader {
       ).map((c) => ({ message: c.commit.message, parents: c.parents.length }));
       return { title, body: body ?? "", commits };
     },
+
+    // #377 (A2): a compare of the two commits; per_page=1 keeps its commit list
+    // short, and the files come on the first page (at most 300, enough for a note).
+    async changedBetween(base, head) {
+      const { files } = get<{ files?: GhFile[] }>(`compare/${base}...${head}?per_page=1`);
+      return (files ?? []).flatMap(bothNames);
+    },
   };
 }
 

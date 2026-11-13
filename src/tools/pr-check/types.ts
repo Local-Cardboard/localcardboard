@@ -76,6 +76,10 @@ export type PrReader = {
   // #319: closing words, and the squash message.
   /** The PR's title and body, and its commits' messages, oldest first. */
   wording(pr: number): Promise<PrWording>;
+
+  // #377 (A2): what changed since Sol's last read.
+  /** The files changed from `base` to `head`, under old and new names alike. */
+  changedBetween(base: string, head: string): Promise<string[]>;
 };
 
 // #317: what changedFiles and mainChangedSince answer.
