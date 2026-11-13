@@ -19,8 +19,10 @@
   --sb-button-icon: var(--color-text-muted);
   --sb-count: var(--color-primary-bright);
   --sb-count-text: var(--color-on-primary-bright);
-  --sb-line-text: var(--color-text); /* values, "+4 more" */
-  --sb-line-label: var(--color-text-muted); /* field names; and / or / not; the open arrow */
+  --sb-line-text: var(--color-text); /* values, field names, "+3" */
+  --sb-line-label: var(
+    --color-text-muted
+  ); /* "Filtered by", the ledger's field names; and / or / not; the open arrow */
   --sb-line-pressed: var(--color-surface-raised); /* the line's card, pressed */
   /* The ledger's card: the bar's own ground, with a 1px edge to stand off the
      page (Ronny, Nov 13, over the panel gray, which "doesn't really match our
@@ -291,7 +293,7 @@
 .under {
   position: relative;
   display: grid;
-  /* One column that can shrink: a long first filter is cut with "…", it never widens the row. */
+  /* One column that can shrink: long field names are cut with "…", they never widen the row. */
   grid-template-columns: minmax(0, 1fr);
   /* The bar's own gap to the round button (Ronny, Nov 13: at 2px the open
      card was cramped against the bar). */
@@ -435,25 +437,27 @@
   background: var(--sb-line-pressed);
 }
 
-/* Open, the summary and the "Filters" heading trade places as one
-   crossfade: the same clock and curve for both, from the same left edge, and
-   a 2px blur at the faint end, so one word turns into the other (160ms).
-   Closing, they trade back as the panel finishes sliding up (120ms from
-   140ms). One after the other, the line stood empty between them and the
-   summary popped back in (Ronny and the council, Nov 13). */
+/* Open, "Filtered by …" and the "Filters" heading trade places as one
+   crossfade from the same left edge, with a 2px blur at the faint end, so
+   one turns into the other: the outgoing words go in 100ms, the incoming
+   come in 160ms from 40ms, so the letters the two share only meet at their
+   faint ends (the council, round 4). Closing, they trade back as the panel
+   finishes sliding up ("Filters" out from 140ms, the line's words in from
+   170ms). One after the other, the line stood empty between them and the
+   words popped back in (Ronny and the council, Nov 13). */
 .lineWords,
 .more {
   transition:
-    opacity 120ms var(--sb-gentle) 140ms,
-    filter 120ms var(--sb-gentle) 140ms;
+    opacity 120ms var(--sb-gentle) 170ms,
+    filter 120ms var(--sb-gentle) 170ms;
 }
 
 .line[data-open] :is(.lineWords, .more) {
   opacity: 0;
   filter: blur(2px);
   transition:
-    opacity 160ms var(--sb-gentle),
-    filter 160ms var(--sb-gentle);
+    opacity 100ms var(--sb-gentle),
+    filter 100ms var(--sb-gentle);
 }
 
 .heading {
@@ -465,16 +469,16 @@
   filter: blur(2px);
   pointer-events: none;
   transition:
-    opacity 120ms var(--sb-gentle) 140ms,
-    filter 120ms var(--sb-gentle) 140ms;
+    opacity 100ms var(--sb-gentle) 140ms,
+    filter 100ms var(--sb-gentle) 140ms;
 }
 
 .line[data-open] .heading {
   opacity: 1;
   filter: none;
   transition:
-    opacity 160ms var(--sb-gentle),
-    filter 160ms var(--sb-gentle);
+    opacity 160ms var(--sb-gentle) 40ms,
+    filter 160ms var(--sb-gentle) 40ms;
 }
 
 .line[data-snap] :is(.lineWords, .more, .heading) {
@@ -738,10 +742,6 @@
 
   .line[data-snap] :is(.lineWords, .more, .heading),
   .line[data-snap][data-open],
-  .line[data-snap]::before {
-    transition: none;
-  }
-
   .line[data-snap]::before {
     transition: none;
   }

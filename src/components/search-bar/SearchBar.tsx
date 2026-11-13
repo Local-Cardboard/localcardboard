@@ -394,6 +394,8 @@ export function SearchBar({
               // At once from the keyboard, but not as the line fades out: then
               // it keeps its look and fades as one.
               data-snap={(snap && !lineHere.leaving) || undefined}
+              // Read aloud as words, not "plus 3".
+              aria-label={`Filtered by ${named}${more > 0 ? `, and ${more} more` : ""}`}
               inert={lineHere.leaving}
               aria-expanded={open}
               onClick={(e) => {

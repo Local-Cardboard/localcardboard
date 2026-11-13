@@ -30,11 +30,11 @@ export const previewComponents: PreviewComponent[] = [
       { part: "The bar, the round button", roles: ["surface"] },
       { part: "A pressed round button", roles: ["surface-raised"] },
       {
-        part: "Typed text; “Filtered by” and field names; ledger values; “+3”; “Clear filters”; “Undo”",
+        part: "Typed text; the line's field names and “+3”; ledger values; “Clear filters”; “Undo”",
         roles: ["text"],
       },
       {
-        part: "Placeholder; field names; AND / OR / NOT; “Filters cleared”; magnifier, deck cards and the other icons",
+        part: "Placeholder; “Filtered by” and the ledger's field names; AND / OR / NOT; “Filters cleared”; magnifier, deck cards and the other icons",
         roles: ["text-muted"],
       },
       { part: "Outline while typing; the outline of a focused button", roles: ["focus"] },
