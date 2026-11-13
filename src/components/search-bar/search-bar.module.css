@@ -35,6 +35,9 @@
   /* How long anything takes to fade out: quicker than it came in. SearchBar.tsx
      takes it out of the page after the same time (LEAVE_MS). */
   --sb-leave: 120ms;
+  /* How long the ledger takes to open; the open arrow turns over on the same
+     time. */
+  --sb-open: 180ms;
 }
 
 /* For screen readers only. */
@@ -318,7 +321,7 @@
   width: 100%;
   height: 44px;
   margin: 0;
-  padding: 0 8px 0 14px;
+  padding: 0 12px 0 14px;
   border: 0;
   border-radius: 12px;
   background: transparent;
@@ -406,7 +409,9 @@
 
 /* The open arrow's box. It turns the arrow over on the panel's clock: 180ms
    on the strong ease-out as the ledger opens, back the way it came in the
-   bar's quicker fade-out as it closes, so the two start and end together. */
+   bar's quicker fade-out as it closes, so the two start and end together.
+   From the keyboard it turns at once; while the line fades out it holds
+   still (SearchBar.tsx). Its centre sits under the round button's. */
 .chevron {
   flex: none;
   display: grid;
@@ -418,9 +423,13 @@
   transition: transform var(--sb-leave) var(--sb-ease-out);
 }
 
-.line[aria-expanded="true"] > .chevron {
+.chevron[data-turned] {
   transform: rotate(180deg);
-  transition-duration: 180ms;
+  transition-duration: var(--sb-open);
+}
+
+.chevron[data-keyed] {
+  transition: none;
 }
 
 /* The panel floats over the page and grows from the line that opened it. A
@@ -437,8 +446,8 @@
   box-shadow: 0 12px 32px var(--sb-shadow);
   transform-origin: 24px 0;
   transition:
-    opacity 180ms var(--sb-ease-out),
-    transform 180ms var(--sb-ease-out);
+    opacity var(--sb-open) var(--sb-ease-out),
+    transform var(--sb-open) var(--sb-ease-out);
 }
 
 @starting-style {

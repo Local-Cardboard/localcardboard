@@ -170,6 +170,14 @@ export function SearchBar({
   if (value !== "" && !hasTyped) setHasTyped(true);
 
   const lineHere = usePresence(filters.length > 0, SWAP_MS);
+  // The open arrow points up while the ledger is open, turning over with the
+  // panel. It holds its pose while the line fades out ("Clear filters"): a
+  // turn inside a line that is leaving would be motion for nothing (the
+  // council, Nov 13, 2026). Opened or closed from the keyboard, it turns at
+  // once: keyboard actions get no animation (Emil's standards).
+  const [turned, setTurned] = useState(open);
+  if (!lineHere.leaving && turned !== open) setTurned(open);
+  const [keyed, setKeyed] = useState(false);
   const panelHere = usePresence(open);
   const noticeHere = usePresence(noticeUp, SWAP_MS);
 
@@ -218,10 +226,13 @@ export function SearchBar({
       const target = e.target as Element;
       // The motion inspector isn't the page: using it leaves an open ledger open.
       if (target.closest("[data-feedback-toolbar]")) return;
-      if (!under.current?.contains(target)) close();
+      if (under.current?.contains(target)) return;
+      setKeyed(false);
+      close();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      setKeyed(true);
       close();
       line.current?.focus();
     };
@@ -366,14 +377,21 @@ export function SearchBar({
               data-leaving={lineHere.leaving || undefined}
               inert={lineHere.leaving}
               aria-expanded={open}
-              onClick={() => setToggled(!open)}
+              onClick={(e) => {
+                setKeyed(e.detail === 0);
+                setToggled(!open);
+              }}
             >
               <span className={styles.lineWords}>
                 <span className={styles.quiet}>{first.field}: </span>
                 <ExprText expr={first.expr} />
               </span>
               {more > 0 && <span className={styles.more}>+{more} more</span>}
-              <span className={styles.chevron}>
+              <span
+                className={styles.chevron}
+                data-turned={turned || undefined}
+                data-keyed={keyed || undefined}
+              >
                 <OpenArrow />
               </span>
             </button>
