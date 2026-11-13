@@ -21,8 +21,9 @@ import styles from "./search-bar.module.css";
 //   at, never at the caret's.
 // - Filters from advanced search never go into the bar. One line under it says
 //   what is filtered, by field: "Filtered by Type, Identity +3" (Ronny, Nov 13;
-//   it showed the first filter in full until then). It reads as a state, not
-//   a second filters button; the values are in the ledger.
+//   it showed the first filter in full until then). It is just words, as wide
+//   as they are, under the round button with the count, so it reads as that
+//   button's (Ronny's "Beneath", Nov 13); the values are in the ledger.
 // - The icon rests as a magnifier. When the bar is tapped it turns into a fan
 //   of three cards. With something typed the cards are a stack, which shuffles
 //   while the player types and while a search loads, and at no other time.
@@ -34,21 +35,19 @@ import styles from "./search-bar.module.css";
 //   Nov 13, 2026, undoing his Nov 11 call that deleting did it).
 //   (SearchIcon.tsx)
 // - A tap on the line opens the ledger over the page, so nothing below moves:
-//   every filter in plain words, and "Clear filters". The line is a card of
-//   the ledger's ground; open, it becomes the top of one card with it, headed "Filters", and the panel slides down
-//   out from under it; closing, it slides back up into it (Ronny's "Middle",
-//   Nov 13). A press
-//   outside or Escape closes it; from the keyboard it opens and closes at
-//   once. The arrow at the line's end points down at it, and turns over to
-//   point up while it is open, on the panel's clock (OpenArrow.tsx).
+//   every filter in plain words, and "Clear filters", on a card of its own
+//   under the line that pops out from the arrow. A press outside or Escape
+//   closes it; from the keyboard it opens and closes at once. The arrow at
+//   the line's end points down at it, and turns over to point up while it
+//   is open, on the card's clock (OpenArrow.tsx).
 // - "Search cards" in the empty bar is our own words, not the field's
 //   placeholder. Keys never move them: typing, pasting or deleting hides and
 //   shows them in the same frame as the text (Ronny's "Instant", Nov 13). Only
 //   the clear button, a press, brings them back with a short fade.
 // - "Clear filters" can be undone: the line's place says "Filters cleared" with
 //   an Undo button for eight seconds.
-// - What leaves fades out (the line, the count, the notice), faster than it
-//   came in; the ledger slides back up. Each stays in the page until it is gone.
+// - What leaves fades out (the line, the count, the notice, the ledger),
+//   faster than it came in. Each stays in the page until it is gone.
 //
 // It uses state and effects, so it renders inside a client component; it takes
 // its font from the page around it.
@@ -78,12 +77,8 @@ export interface SearchBarProps {
 const UNDO_MS = 8000;
 /** How long a fade-out takes; the stylesheet's `--sb-leave` is the same number. */
 const LEAVE_MS = 120;
-/**
- * The ledger's panel slides back up into the line in 240ms (the stylesheet's
- * .panel[data-leaving]), its own time, not the bar's quick fade-out; it
- * stays in the page that long, plus a frame.
- */
-const LEDGER_LEAVE_MS = 260;
+/** The ledger's card goes in 140ms (the stylesheet's .panel[data-leaving]); it stays in the page that long, plus a frame. */
+const LEDGER_LEAVE_MS = 160;
 /** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
 const SWAP_MS = 220;
 /**
@@ -382,8 +377,7 @@ export function SearchBar({
       {(lineHere.mounted || noticeHere.mounted) && (
         <div ref={under} className={styles.under}>
           {((lineHere.mounted && fields.length > 0) || panelHere.mounted) && (
-            // The line and the ledger are one card: the panel slides out from
-            // behind the line, and the card's edge is drawn round both at once.
+            // The line, and the ledger's card placed against the whole row.
             <div className={styles.card}>
               {lineHere.mounted && fields.length > 0 && (
                 <button
@@ -391,13 +385,6 @@ export function SearchBar({
                   type="button"
                   className={styles.line}
                   data-leaving={lineHere.leaving || undefined}
-                  // The open look (the card, "Filters") follows the arrow: it holds
-                  // while the line fades out after "Clear filters", rather than
-                  // closing inside a line that is leaving.
-                  data-open={turned || undefined}
-                  // At once from the keyboard, but not as the line fades out: then
-                  // it keeps its look and fades as one.
-                  data-snap={(snap && !lineHere.leaving) || undefined}
                   // Read aloud as words, not "plus 3".
                   aria-label={`Filtered by ${named}${more > 0 ? `, and ${more} more` : ""}`}
                   inert={lineHere.leaving}
@@ -407,10 +394,6 @@ export function SearchBar({
                     setToggled(!open);
                   }}
                 >
-                  {/* Open, the line is the ledger's heading; its name stays the summary. */}
-                  <span className={styles.heading} aria-hidden="true">
-                    Filters
-                  </span>
                   <span className={styles.lineWords}>
                     <span className={styles.quiet}>Filtered by </span>
                     {named}
@@ -426,33 +409,29 @@ export function SearchBar({
                 </button>
               )}
               {panelHere.mounted && (
-                // The drawer's frame holds still; the panel slides inside it.
-                <div className={styles.drawer}>
-                  <div
-                    className={styles.panel}
-                    data-leaving={panelHere.leaving || undefined}
-                    // At once from the keyboard; only a fade when the line goes too.
-                    data-snap={(snap && !lineHere.leaving) || undefined}
-                    data-fade={lineHere.leaving || undefined}
-                    inert={panelHere.leaving}
-                  >
-                    <div className={styles.body}>
-                      <Ledger filters={shown} />
-                    </div>
-                    <div className={styles.foot}>
-                      <button
-                        type="button"
-                        className={styles.textButton}
-                        onClick={(e) => {
-                          if (e.detail === 0) focusNext.current = "undo";
-                          setCleared(filters);
-                          setToggled(false);
-                          onClearFilters();
-                        }}
-                      >
-                        Clear filters
-                      </button>
-                    </div>
+                <div
+                  className={styles.panel}
+                  data-leaving={panelHere.leaving || undefined}
+                  // At once from the keyboard.
+                  data-snap={(snap && !lineHere.leaving) || undefined}
+                  inert={panelHere.leaving}
+                >
+                  <div className={styles.body}>
+                    <Ledger filters={shown} />
+                  </div>
+                  <div className={styles.foot}>
+                    <button
+                      type="button"
+                      className={styles.textButton}
+                      onClick={(e) => {
+                        if (e.detail === 0) focusNext.current = "undo";
+                        setCleared(filters);
+                        setToggled(false);
+                        onClearFilters();
+                      }}
+                    >
+                      Clear filters
+                    </button>
                   </div>
                 </div>
               )}

@@ -28,7 +28,7 @@ export const previewComponents: PreviewComponent[] = [
     roles: [
       { part: "The page", roles: ["bg"] },
       { part: "The bar, the round button", roles: ["surface"] },
-      { part: "A pressed round button", roles: ["surface-raised"] },
+      { part: "A pressed round button; the line, pressed", roles: ["surface-raised"] },
       {
         part: "Typed text; the line's field names and “+3”; ledger values; “Clear filters”; “Undo”",
         roles: ["text"],
@@ -44,7 +44,7 @@ export const previewComponents: PreviewComponent[] = [
         roles: ["primary-bright", "on-primary-bright"],
       },
       { part: "Found card", roles: ["accent"] },
-      { part: "Ledger panel, its edge, its shadow", roles: ["surface-raised", "border", "shadow"] },
+      { part: "Ledger card, its edge", roles: ["surface", "border"] },
     ],
     states: [
       { label: "Empty", render: () => <SearchBarFrame /> },
