@@ -334,14 +334,15 @@
   transition:
     opacity 200ms var(--sb-ease-out),
     transform 200ms var(--sb-ease-out),
-    border-radius 80ms var(--sb-gentle) 220ms;
+    border-radius 80ms var(--sb-gentle) 200ms;
 }
 
 /* The card's ground and edge. Open, the line is the top of one card with
-   the ledger: its bottom corners square off in the slide's first 80ms and
-   its bottom edge goes at once, so the panel hangs from it. Closing, the
-   edge comes back when the panel is in (240ms) and the corners round from
-   220ms to 300ms. Nothing fades: the card is always there, and only the
+   the ledger: its bottom corners square off and its bottom edge goes at
+   once, so the panel hangs from it from its first frame (eased, the corners
+   pinched the join for 40ms: the council, round 3). Closing, the corners
+   round from 200ms to 280ms and the edge comes back when the panel is in
+   (240ms). Nothing fades: the card is always there, and only the
    panel moves. data-open is the open look: it holds while the line itself
    fades out after "Clear filters" (SearchBar.tsx). */
 .line::before {
@@ -358,7 +359,7 @@
 
 .line[data-open] {
   border-radius: 22px 22px 0 0;
-  transition-duration: 200ms, 200ms, 80ms;
+  transition-duration: 200ms, 200ms, 0s;
   transition-delay: 0ms;
 }
 
@@ -713,10 +714,16 @@
       border-radius 0s linear 150ms;
   }
 
+  /* Opening, the corners and edge change halfway through the panel's fade
+     (75ms), as closing waits for it. */
   .line[data-open] {
     transition:
       opacity 200ms var(--sb-ease-out),
-      border-radius 0s;
+      border-radius 0s linear 75ms;
+  }
+
+  .line[data-open]::before {
+    transition: box-shadow 0s linear 75ms;
   }
 
   .line::before {
@@ -729,7 +736,9 @@
     transition: opacity 150ms ease-out;
   }
 
-  .line[data-snap] :is(.lineWords, .more, .heading) {
+  .line[data-snap] :is(.lineWords, .more, .heading),
+  .line[data-snap][data-open],
+  .line[data-snap]::before {
     transition: none;
   }
 

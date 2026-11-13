@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { AdvancedSearchIcon } from "./AdvancedSearchIcon";
 import { ClearIcon } from "./ClearIcon";
 import type { FilterGroup } from "./filters";
-import { ExprText, Ledger } from "./Ledger";
+import { Ledger } from "./Ledger";
 import { OpenArrow } from "./OpenArrow";
 import { SearchIcon, type SearchIconState } from "./SearchIcon";
 import styles from "./search-bar.module.css";
@@ -19,8 +19,10 @@ import styles from "./search-bar.module.css";
 //   first letter, as "Search cards" goes.
 // - A search longer than the bar fades out at whichever edge it is cut off
 //   at, never at the caret's.
-// - Filters from advanced search never go into the bar. One line under it shows
-//   the first ("Type: Creature AND Legendary") and how many more there are.
+// - Filters from advanced search never go into the bar. One line under it says
+//   what is filtered, by field: "Filtered by Type, Identity +3" (Ronny, Nov 13;
+//   it showed the first filter in full until then). It reads as a state, not
+//   a second filters button; the values are in the ledger.
 // - The icon rests as a magnifier. When the bar is tapped it turns into a fan
 //   of three cards. With something typed the cards are a stack, which shuffles
 //   while the player types and while a search loads, and at no other time.
@@ -274,8 +276,11 @@ export function SearchBar({
     icon = value === "" ? "rest" : "stack";
   }
 
-  const [first] = shown;
-  const more = shown.length - 1;
+  // The fields filtered, each once, in order: the line names the first two
+  // and counts the rest.
+  const fields = [...new Set(shown.map((f) => f.field))];
+  const named = fields.slice(0, 2).join(", ");
+  const more = fields.length - 2;
   const typed = value !== "";
 
   return (
@@ -376,7 +381,7 @@ export function SearchBar({
 
       {(lineHere.mounted || noticeHere.mounted) && (
         <div ref={under} className={styles.under}>
-          {lineHere.mounted && first && (
+          {lineHere.mounted && fields.length > 0 && (
             <button
               ref={line}
               type="button"
@@ -401,10 +406,10 @@ export function SearchBar({
                 Filters
               </span>
               <span className={styles.lineWords}>
-                <span className={styles.quiet}>{first.field}: </span>
-                <ExprText expr={first.expr} />
+                <span className={styles.quiet}>Filtered by </span>
+                {named}
               </span>
-              {more > 0 && <span className={styles.more}>+{more} more</span>}
+              {more > 0 && <span className={styles.more}>+{more}</span>}
               <span
                 className={styles.chevron}
                 data-turned={turned || undefined}

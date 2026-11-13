@@ -30,7 +30,7 @@ export const previewComponents: PreviewComponent[] = [
       { part: "The bar, the round button", roles: ["surface"] },
       { part: "A pressed round button", roles: ["surface-raised"] },
       {
-        part: "Typed text; summary and ledger values; “+4 more”; “Clear filters”; “Undo”",
+        part: "Typed text; “Filtered by” and field names; ledger values; “+3”; “Clear filters”; “Undo”",
         roles: ["text"],
       },
       {
