@@ -39,4 +39,16 @@ describe("the bash-guard hook", () => {
     // A command after the heredoc is still read.
     expect(bash("cat <<-EOF\n\tbody\n\tEOF\ngh issue view 41")).toEqual({ code: 2, said: useJson });
   });
+
+  it("lets a call it can't read through, with no message", () => {
+    for (const input of [
+      "",
+      "gh issue view 41",
+      '{"tool_input": {"command": "gh issue',
+      "null",
+      "{}",
+    ]) {
+      expect(run(input)).toEqual(passes);
+    }
+  });
 });
