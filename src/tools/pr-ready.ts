@@ -76,7 +76,7 @@ export type PrReadyDeps = {
 
 /** pr:ready itself: reads the PR, prints the verdict, returns the exit code. */
 export async function runPrReady(args: string[], deps: PrReadyDeps): Promise<number> {
-  const pr = prNumber(args);
+  const pr = args.length === 1 ? prNumber(args[0]) : null;
   if (pr === null) {
     deps.print(USAGE);
     return 2;

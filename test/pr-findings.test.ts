@@ -107,6 +107,31 @@ describe("pr:findings", () => {
     expect((await ran(["346", "--since", "yesterday"], github)).code).toBe(2);
     expect((await ran(["346", "--since"], github)).code).toBe(2);
     expect((await ran(["346", since], github)).code).toBe(2);
-    expect((await ran(["#346"], github)).code).toBe(2);
+  });
+
+  // #375: one reader of a PR number for the four PR tools.
+  it("takes 346 or #346, and refuses 0 and a number too long to hold exactly without asking GitHub", async () => {
+    for (const arg of ["346", "#346"]) {
+      const { code, lines } = await ran([arg], standIn([finding]));
+      expect(lines[0]).toMatch(/^comment 4556107848 /);
+      expect(code).toBe(0);
+    }
+    for (const arg of ["0", "12345678901234567890"]) {
+      const asked: string[] = [];
+      const github: FindingsReader = {
+        async threadComments(pr) {
+          asked.push(`threadComments ${pr}`);
+          return [];
+        },
+        async reviews(pr) {
+          asked.push(`reviews ${pr}`);
+          return [];
+        },
+      };
+      const { code, lines } = await ran([arg], github);
+      expect(lines).toEqual(["Usage: npm run pr:findings <PR number> [--since <ISO time>]"]);
+      expect(asked).toEqual([]);
+      expect(code).toBe(2);
+    }
   });
 });

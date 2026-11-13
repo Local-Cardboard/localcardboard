@@ -5,6 +5,8 @@
 //   npm run pr:findings 346
 //   npm run pr:findings 346 --since 2026-11-12T21:00:00Z
 //
+// The PR is 346 or #346 (#375: read by prNumber, src/tools/pr-check/report.ts).
+//
 // --since takes an ISO time (2026-11-12, 2026-11-12T21:00Z, ...) and keeps only
 // what was posted after it. npm takes --since as its own option and passes just
 // the time on; the script sees that from npm's npm_config_since, as it does
@@ -22,6 +24,7 @@
 // couldn't be read (gh's own first line follows).
 
 import { GithubError, githubGets } from "./pr-check/github";
+import { prNumber } from "./pr-check/report"; // #375
 
 const USAGE = "Usage: npm run pr:findings <PR number> [--since <ISO time>]";
 
@@ -110,11 +113,12 @@ function parseArgs(
   else if (fromNpm === "true" && rest.length === 1) sinceArg = rest[0];
   else if (fromNpm !== undefined && fromNpm !== "true" && rest.length === 0) sinceArg = fromNpm;
   else if (rest.length > 0 || fromNpm !== undefined) return null;
-  if (prArg === undefined || !/^\d+$/.test(prArg)) return null;
-  if (sinceArg === undefined) return { pr: Number(prArg), since: null };
+  const pr = prNumber(prArg);
+  if (pr === null) return null;
+  if (sinceArg === undefined) return { pr, since: null };
   // An ISO time only: Date.parse reads other shapes ("Nov 12") its own way.
   const since = ISO_TIME.test(sinceArg) ? Date.parse(sinceArg) : NaN;
-  return Number.isNaN(since) ? null : { pr: Number(prArg), since };
+  return Number.isNaN(since) ? null : { pr, since };
 }
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;

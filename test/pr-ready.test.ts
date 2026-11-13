@@ -75,6 +75,17 @@ describe("pr:ready", () => {
     }
   });
 
+  // #375: one reader of a PR number for the four PR tools.
+  it("refuses 0 and a number too long to hold exactly without asking GitHub", async () => {
+    for (const arg of ["0", "12345678901234567890"]) {
+      const github = standIn({ checkRuns: passed });
+      const { code, printed } = await ranPrReady([arg], github);
+      expect(printed).toBe("Usage: npm run pr:ready <PR number>");
+      expect(github.asked).toEqual([]);
+      expect(code).toBe(2);
+    }
+  });
+
   it("refuses a closed or merged PR before checking anything", async () => {
     for (const [state, line] of [
       ["closed", "#307 at 43d59a8: closed without merging, so there is nothing to check"],

@@ -67,7 +67,6 @@ describe("pr:reply", () => {
 
     for (const [args, file] of [
       [["346"], replies],
-      [["#346", "replies.json"], replies],
       [["0", "replies.json"], replies],
       [["12345678901234567890", "replies.json"], replies],
       [["346", "replies.json", "extra"], replies],
@@ -93,6 +92,17 @@ describe("pr:reply", () => {
       "Couldn't read gone.json: ENOENT: no such file or directory, open 'gone.json'",
     );
     expect(unread).toBe(2);
+  });
+
+  // #375: one reader of a PR number for the four PR tools.
+  it("takes the PR as #346 too", async () => {
+    const { run, runs } = standIn();
+
+    const { code, lines } = await ran(["#346", "replies.json"], replies, run);
+
+    expect(runs).toEqual([readArgs(4556107848), replyArgs, commentArgs]);
+    expect(lines.at(-1)).toBe("Posted 2 of 2.");
+    expect(code).toBe(0);
   });
 
   it("tries a post that fails once again, and counts it as posted", async () => {

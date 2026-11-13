@@ -1,13 +1,17 @@
 import type { Verdict } from "./check";
 
-// What pr:ready and pr:merge share around the check: reading the PR's number, and
-// saying the verdict in plain lines with its exit code.
+// What pr:ready and pr:merge share around the check: reading the PR's number (all
+// four PR tools read it here, #375), and saying the verdict in plain lines with
+// its exit code.
 
-/** The PR number from `329` or `#329`, and nothing else; null otherwise. */
-export function prNumber(args: string[]): number | null {
-  const [arg, ...rest] = args;
-  const pr = /^#?(\d+)$/.exec(arg ?? "")?.[1];
-  return pr && rest.length === 0 ? Number(pr) : null;
+/**
+ * The PR number from one argument, `329` or `#329`; null for `0`, a number too
+ * long to hold exactly, or anything that isn't digits.
+ */
+export function prNumber(arg: string | undefined): number | null {
+  const digits = /^#?(\d+)$/.exec(arg ?? "")?.[1];
+  const pr = Number(digits);
+  return digits && Number.isSafeInteger(pr) && pr > 0 ? pr : null;
 }
 
 /**

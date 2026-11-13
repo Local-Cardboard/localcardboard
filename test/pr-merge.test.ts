@@ -241,6 +241,26 @@ describe("pr:merge", () => {
     expect(merger.merged).toEqual([]);
   });
 
+  // #375: one reader of a PR number for the four PR tools.
+  it("takes 329 or #329, and refuses 0 and a number too long to hold exactly without asking GitHub", async () => {
+    for (const arg of ["319", "#319"]) {
+      const { code, printed } = await ranPrMerge([arg], standIn(), mergerStandIn(), ready);
+      expect(printed).toBe("Merged #319 at 43d59a8: pr:merge checks a PR, then merges it");
+      expect(code).toBe(0);
+    }
+    for (const arg of ["0", "12345678901234567890"]) {
+      const github = standIn();
+      const merger = mergerStandIn();
+      const { code, printed } = await ranPrMerge([arg], github, merger, ready);
+      expect(printed).toBe(
+        "Usage: npm run pr:merge <PR number> [reviewer-out <reviewer>]... | [merge-anyway]",
+      );
+      expect(github.asked).toEqual([]);
+      expect(merger.merged).toEqual([]);
+      expect(code).toBe(2);
+    }
+  });
+
   // #321: GitHub deletes the remote branch, pr:merge's tidy the local ones.
   it("asks gh for a squash that names the checked commit", async () => {
     const calls: string[][] = [];

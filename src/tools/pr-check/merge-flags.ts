@@ -53,7 +53,7 @@ export function mergeArgs(
   }
   if (flags.anyway && flags.out.length > 0)
     return { wrong: `${ANYWAY} already skips every reviewer; give one word or the other` };
-  const pr = prNumber(rest);
+  const pr = rest.length === 1 ? prNumber(rest[0]) : null;
   return pr === null ? { wrong: null } : { pr, flags };
 }
 
