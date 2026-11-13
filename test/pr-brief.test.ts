@@ -110,8 +110,8 @@ describe("pr:brief", () => {
     const fix = await ran(["sol-fix", "359", "--worktree", tree, "--since", fixed], main);
     expect(fix.printed).toBe(
       [
-        "You are Sol, reviewing a fix round of ticket #359 in Local-Cardboard/localcardboard " +
-          `before its PR opens. Your brief is \`docs/agents/sol-review.md\` in ${main}; read ` +
+        "You are Sol, reviewing a fix round of ticket #359 in Local-Cardboard/localcardboard. " +
+          `Your brief is \`docs/agents/sol-review.md\` in ${main}; read ` +
           'it first and follow its "A fix round", including its report form.',
         "",
         worktree,

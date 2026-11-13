@@ -141,7 +141,7 @@ function brief(ask: Ask, from: string, git: Git): string[] {
     ];
   const since = ask.since ?? "";
   return [
-    `You are Sol, reviewing a fix round of ${about} before its PR opens. ` +
+    `You are Sol, reviewing a fix round of ${about}. ` +
       `${doc("docs/agents/sol-review.md")} its "A fix round", including its report form.`,
     "",
     ...place,
