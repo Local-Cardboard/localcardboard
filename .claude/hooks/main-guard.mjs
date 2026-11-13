@@ -11,7 +11,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { commandsOf, readCall } from "./call.mjs";
 
 const say = {
@@ -66,6 +66,15 @@ if (/^(Edit|Write)$/.test(call.tool_name) && typeof file === "string") {
     stop(say.edit);
 }
 
+// The folder a `cd` or `-C` leads to from `cwd`, or null when it can't be known:
+// call.mjs empties a quoted path, and a variable's value isn't in the call. A
+// command in an unknown folder is let through, not taken for the shared folder.
+function into(cwd, path) {
+  if (/["'$`]/.test(path)) return null;
+  const to = path.replace(/^~(?=\/|$)/, homedir());
+  return cwd === null && !isAbsolute(to) ? null : resolve(cwd ?? "", to);
+}
+
 // A git command's words: the folder it runs in (after any -C), its VAR=x
 // prefixes, its subcommand and that subcommand's own words.
 function gitCommand(command, cwd) {
@@ -76,7 +85,7 @@ function gitCommand(command, cwd) {
   let dir = cwd;
   while (words[0]?.startsWith("-")) {
     const option = words.shift();
-    if (option === "-C") dir = resolve(dir, words.shift() ?? "");
+    if (option === "-C") dir = into(dir, words.shift() ?? "");
     else if (option === "-c") words.shift();
   }
   return { vars, dir, sub: words.shift(), args: words };
@@ -102,7 +111,8 @@ function pushesMain({ args, dir }) {
     else if (!args[i].startsWith("-")) named.push(args[i]);
   }
   const refspecs = named.slice(1);
-  if (!refspecs.length) return git(dir, "symbolic-ref", "--quiet", "--short", "HEAD") === "main";
+  if (!refspecs.length)
+    return dir !== null && git(dir, "symbolic-ref", "--quiet", "--short", "HEAD") === "main";
   return refspecs.some((refspec) =>
     /^(refs\/heads\/)?main$/.test(refspec.replace(/^\+/, "").split(":").pop()),
   );
@@ -113,12 +123,12 @@ if (call.tool_name === "Bash" && typeof call.cwd === "string") {
   for (const command of commandsOf(call.tool_input?.command)) {
     const cd = /^cd(?:\s+(\S+))?$/.exec(command);
     if (cd) {
-      if (cd[1] !== "-") cwd = resolve(cwd, (cd[1] ?? "~").replace(/^~(?=\/|$)/, homedir()));
+      if (cd[1] !== "-") cwd = into(cwd, cd[1] ?? "~");
       continue;
     }
     const found = gitCommand(command, cwd);
     if (found?.sub === "push" && pushesMain(found)) stop(say.push);
-    if (!found || !["commit", "switch", "checkout"].includes(found.sub)) continue;
+    if (!found?.dir || !["commit", "switch", "checkout"].includes(found.sub)) continue;
     const there = shared(existing(found.dir));
     if (!there) continue;
     if (found.sub === "commit" && there.branch === "main") stop(say.commit);

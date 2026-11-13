@@ -65,6 +65,9 @@ describe("the main-guard hook", () => {
     expect(bash("git checkout -- README.md")).toEqual(passes);
     expect(bash(`git -C ${worktree} commit -m x`)).toEqual(passes);
     expect(bash(`cd ${worktree} && git commit -m x`)).toEqual(passes);
+    // A quoted path is emptied by call.mjs: the folder is unknown, so the commit goes through.
+    expect(bash(`cd "${worktree}" && git commit -m x`)).toEqual(passes);
+    expect(bash(`git -C "${worktree}" commit -m x`)).toEqual(passes);
     expect(bash("LCB_RONNY_NAMED_BRANCH=1 git switch design")).toEqual(passes);
     // Once it is on the branch Ronny named, edits and commits there go through.
     git(shared, "switch", "-q", "design");
