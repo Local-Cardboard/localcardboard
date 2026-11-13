@@ -1,0 +1,82 @@
+import { spawnSync } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+// The guard and the call.mjs it reads the call with, run as Claude Code runs a
+// PreToolUse hook: the tool call as JSON on stdin, exit 2 and stderr to stop it.
+describe("the bash-guard hook", () => {
+  const hook = resolve(".claude/hooks/bash-guard.mjs");
+  const run = (input: string) => {
+    const ran = spawnSync("node", [hook], { input, encoding: "utf8" });
+    return { code: ran.status, said: ran.stdout + ran.stderr };
+  };
+  const bash = (command: string) =>
+    run(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
+  const passes = { code: 0, said: "" };
+  const useJson =
+    "Read an issue with: gh issue view <n> --json number,title,body,labels,comments,milestone,parent,blockedBy,blocking\n";
+
+  it("stops reading an issue without --json, with the line to use", () => {
+    expect(bash("gh issue view 41")).toEqual({ code: 2, said: useJson });
+    expect(bash("gh issue view 41 --comments")).toEqual({ code: 2, said: useJson });
+    expect(bash("cd /tmp && gh issue view 41 | head -40")).toEqual({ code: 2, said: useJson });
+    expect(bash("gh issue view 41 --json title,body,comments")).toEqual(passes);
+    // Bash runs a $( ) inside double quotes, so its command is read too.
+    expect(bash('body="$(gh issue view 41)"')).toEqual({ code: 2, said: useJson });
+    expect(bash("gh issue view 41 \\\n  --json title")).toEqual(passes);
+    // Inside a loop or a condition, after a here-string, and with the command's own words continued.
+    expect(bash('for n in 41 42; do gh issue view "$n"; done')).toEqual({ code: 2, said: useJson });
+    expect(bash("if true; then gh issue view 41; fi")).toEqual({ code: 2, said: useJson });
+    expect(bash("cat <<< body\ngh issue view 41")).toEqual({ code: 2, said: useJson });
+    expect(bash("gh issue \\\n  view 41")).toEqual({ code: 2, said: useJson });
+    expect(bash("for n in 41 42; do gh issue view $n --json title; done")).toEqual(passes);
+    expect(bash("cd /some/folder && gh issue view 41 --json title,body,comments")).toEqual(passes);
+  });
+
+  it("lets through a call that only carries the words, in quotes or a heredoc", () => {
+    expect(
+      bash(`git commit -m "Stop gh issue view; run it with --json" -m 'a | gh issue view 41'`),
+    ).toEqual(passes);
+    expect(
+      bash(
+        `git commit -m "$(cat <<'EOF'\nThe hook stops "gh issue view 41" (said "x)").\ngh issue view 41\nEOF\n)"`,
+      ),
+    ).toEqual(passes);
+    expect(bash("gh issue create --body-file - <<EOF\ngh issue view 41\nEOF\necho done")).toEqual(
+      passes,
+    );
+    // A command after the heredoc is still read.
+    expect(bash("cat <<-EOF\n\tbody\n\tEOF\ngh issue view 41")).toEqual({ code: 2, said: useJson });
+  });
+
+  it("keeps a pipeline whole for a rule about what a command is piped into", async () => {
+    const { pipelinesOf } = await import(resolve(".claude/hooks/call.mjs"));
+    expect(pipelinesOf("cd x && npm test | tail -5 || echo 'a | b'")).toEqual([
+      "cd x",
+      "npm test | tail -5",
+      "echo ''",
+    ]);
+    expect(pipelinesOf("gh pr view 41 |& tail -5")).toEqual(["gh pr view 41 |& tail -5"]);
+  });
+
+  it("lets a call it can't read through, with no message", () => {
+    for (const input of [
+      "",
+      "gh issue view 41",
+      '{"tool_input": {"command": "gh issue',
+      "null",
+      "{}",
+    ]) {
+      expect(run(input)).toEqual(passes);
+    }
+    // A stdin that can't be read at all: one opened for writing only (EBADF).
+    const unreadable = openSync("/dev/null", "w");
+    const ran = spawnSync("node", [hook], {
+      stdio: [unreadable, "pipe", "pipe"],
+      encoding: "utf8",
+    });
+    closeSync(unreadable);
+    expect({ code: ran.status, said: ran.stdout + ran.stderr }).toEqual(passes);
+  });
+});
