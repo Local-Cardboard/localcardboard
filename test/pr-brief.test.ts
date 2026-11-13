@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -170,6 +170,15 @@ describe("pr:brief", () => {
     const first = await ran(["hydrogen", "359", "--worktree", tree], main);
     expect(first.printed).toBe([opening, ...rest(head, [])].join("\n"));
     expect(git(review, "rev-parse", "HEAD")).toBe(head);
+
+    // #377 fix round: an earlier `npm ci` left a node_modules there, which Node uses first.
+    mkdirSync(join(review, "node_modules"));
+    const own = await ran(["hydrogen", "359", "--worktree", tree], main);
+    const ownCi =
+      "It has a node_modules of its own, which Node uses before the main checkout's: run " +
+      "`npm ci` there first.";
+    expect(own.printed).toBe([opening, ...rest(head, [ownCi])].join("\n"));
+    rmSync(join(review, "node_modules"), { recursive: true });
 
     // The builder moves on and changes the lockfile: the same worktree is moved.
     const later = commit(tree, "package-lock.json", '{"lockfileVersion": 3, "changed": 1}\n');

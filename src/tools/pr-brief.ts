@@ -22,12 +22,13 @@
 // the builder's last commit (one already there is moved to it), and names it,
 // with the line that removes it after the review. Node finds the main
 // checkout's node_modules from there; the brief says to run `npm ci` first when
-// its package-lock.json differs from the main checkout's.
+// its package-lock.json differs from the main checkout's, or when it has a
+// node_modules of its own from an earlier `npm ci` (Node would use that one).
 //
 // Exit codes: 0 printed, 1 git couldn't read the worktree, 2 a wrong argument.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { prNumber } from "./pr-check/report";
 
@@ -192,7 +193,12 @@ function hydrogen(ask: Ask, about: string, doc: (path: string) => string, at: Pl
     `${working}; \`npm test -- <file>\` runs there with the main checkout's node_modules.`,
     ...(differs
       ? ["Its package-lock.json differs from the main checkout's: run `npm ci` there first."]
-      : []),
+      : existsSync(join(review, "node_modules"))
+        ? [
+            "It has a node_modules of its own, which Node uses before the main checkout's: " +
+              "run `npm ci` there first.",
+          ]
+        : []),
     `When the review is done the session removes the worktree: \`git -C ${at.main} worktree ` +
       `remove ${review}\`.`,
   ]);
