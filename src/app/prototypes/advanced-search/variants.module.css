@@ -1,5 +1,6 @@
-/* Sliders, the backup advanced-search icon. It sits in the round button and
-   takes its colour (currentColor) and its curve (--sb-move). */
+/* The advanced-search icon's slider versions (variants.tsx). They sit in the
+   round button and take its colour (currentColor) and its curves. --w is the
+   line weight. */
 
 .icon {
   position: relative;
@@ -24,15 +25,19 @@
 .track {
   position: absolute;
   left: 2.5px;
-  /* On the half-pixel grid, so a 1.5px line isn't smeared over an extra row. */
-  top: round(down, calc(var(--lane) - 0.75px), 0.5px);
+  /* On the half-pixel grid, so the line isn't smeared over an extra row. */
+  top: round(down, calc(var(--lane) - var(--w) / 2), 0.5px);
   width: 15px;
-  height: 1.5px;
-  border-radius: 0.75px;
+  height: var(--w);
+  border-radius: calc(var(--w) / 2);
   background: currentColor;
 }
 
-/* A ring that cuts the track. */
+/* The knob cuts its track: it shows the button through it. Going on, each
+   knob starts a little after the one above (--delay); going back, they all go
+   together and a little quicker. The knobs move across the icon rather than
+   come or go, so they take the house ease-in-out (STANDARDS.md: moving on
+   screen), the search bar's --sb-move. */
 .knob {
   position: absolute;
   left: 0;
@@ -40,13 +45,7 @@
   width: var(--k);
   height: var(--k);
   box-sizing: border-box;
-  border: 1.5px solid currentColor;
-  border-radius: 50%;
   background: inherit;
-  /* Going on, each knob starts a little after the one above (--delay); going
-     back, they all go together and a little quicker. The knobs move across the
-     icon rather than come or go, so they take the house ease-in-out
-     (STANDARDS.md: moving on screen), the search bar's --sb-move. */
   transition: transform 180ms var(--sb-move, cubic-bezier(0.77, 0, 0.175, 1));
 }
 
@@ -55,9 +54,61 @@
   transition-delay: var(--delay, 0ms);
 }
 
-/* Reduced motion: nothing slides; the knobs are simply in their new places. */
+/* A ring. */
+.icon[data-knob="ring"] .knob {
+  border: var(--w) solid currentColor;
+  border-radius: 50%;
+}
+
+/* Bars: a 1.5px upright bar, 5px tall, with 1.25px of gap cut each side. */
+.icon[data-knob="bar"] .knob {
+  top: calc(var(--lane) - 2.5px);
+  height: 5px;
+}
+
+.icon[data-knob="bar"] .knob::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - var(--w) / 2);
+  top: 0;
+  width: var(--w);
+  height: 5px;
+  border-radius: calc(var(--w) / 2);
+  background: currentColor;
+}
+
+/* Lit: once its slide is over, each ring fills in solid; going back, it
+   empties before it slides. The fill covers the ring too, so no seam shows
+   between them. */
+.icon[data-extra="lit"] .knob::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--w) * -1);
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity 100ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.icon[data-extra="lit"][data-on] .knob::after {
+  opacity: 1;
+  transition-duration: 160ms;
+  transition-delay: calc(var(--delay, 0ms) + 180ms);
+}
+
+/* Spring: the knobs run a little past their places and settle back. A named
+   alternative to the house curve, for Ronny to compare (design.md § Motion);
+   320ms, past the 300ms rule, because the settle is the point of it. */
+.icon[data-extra="spring"][data-on] .knob {
+  transition-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition-duration: 320ms;
+}
+
+/* Reduced motion: nothing slides; the knobs are simply in their new places,
+   and Lit's fill still fades. */
 @media (prefers-reduced-motion: reduce) {
-  .knob {
+  .knob,
+  .icon[data-on] .knob {
     transition: none;
   }
 }
