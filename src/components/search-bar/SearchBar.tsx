@@ -381,45 +381,82 @@ export function SearchBar({
 
       {(lineHere.mounted || noticeHere.mounted) && (
         <div ref={under} className={styles.under}>
-          {lineHere.mounted && fields.length > 0 && (
-            <button
-              ref={line}
-              type="button"
-              className={styles.line}
-              data-leaving={lineHere.leaving || undefined}
-              // The open look (the card, "Filters") follows the arrow: it holds
-              // while the line fades out after "Clear filters", rather than
-              // closing inside a line that is leaving.
-              data-open={turned || undefined}
-              // At once from the keyboard, but not as the line fades out: then
-              // it keeps its look and fades as one.
-              data-snap={(snap && !lineHere.leaving) || undefined}
-              // Read aloud as words, not "plus 3".
-              aria-label={`Filtered by ${named}${more > 0 ? `, and ${more} more` : ""}`}
-              inert={lineHere.leaving}
-              aria-expanded={open}
-              onClick={(e) => {
-                setSnap(e.detail === 0);
-                setToggled(!open);
-              }}
-            >
-              {/* Open, the line is the ledger's heading; its name stays the summary. */}
-              <span className={styles.heading} aria-hidden="true">
-                Filters
-              </span>
-              <span className={styles.lineWords}>
-                <span className={styles.quiet}>Filtered by </span>
-                {named}
-              </span>
-              {more > 0 && <span className={styles.more}>+{more}</span>}
-              <span
-                className={styles.chevron}
-                data-turned={turned || undefined}
-                data-snap={snap || undefined}
-              >
-                <OpenArrow />
-              </span>
-            </button>
+          {((lineHere.mounted && fields.length > 0) || panelHere.mounted) && (
+            // The line and the ledger are one card: the panel slides out from
+            // behind the line, and the card's edge is drawn round both at once.
+            <div className={styles.card}>
+              {lineHere.mounted && fields.length > 0 && (
+                <button
+                  ref={line}
+                  type="button"
+                  className={styles.line}
+                  data-leaving={lineHere.leaving || undefined}
+                  // The open look (the card, "Filters") follows the arrow: it holds
+                  // while the line fades out after "Clear filters", rather than
+                  // closing inside a line that is leaving.
+                  data-open={turned || undefined}
+                  // At once from the keyboard, but not as the line fades out: then
+                  // it keeps its look and fades as one.
+                  data-snap={(snap && !lineHere.leaving) || undefined}
+                  // Read aloud as words, not "plus 3".
+                  aria-label={`Filtered by ${named}${more > 0 ? `, and ${more} more` : ""}`}
+                  inert={lineHere.leaving}
+                  aria-expanded={open}
+                  onClick={(e) => {
+                    setSnap(e.detail === 0);
+                    setToggled(!open);
+                  }}
+                >
+                  {/* Open, the line is the ledger's heading; its name stays the summary. */}
+                  <span className={styles.heading} aria-hidden="true">
+                    Filters
+                  </span>
+                  <span className={styles.lineWords}>
+                    <span className={styles.quiet}>Filtered by </span>
+                    {named}
+                  </span>
+                  {more > 0 && <span className={styles.more}>+{more}</span>}
+                  <span
+                    className={styles.chevron}
+                    data-turned={turned || undefined}
+                    data-snap={snap || undefined}
+                  >
+                    <OpenArrow />
+                  </span>
+                </button>
+              )}
+              {panelHere.mounted && (
+                // The drawer's frame holds still; the panel slides inside it.
+                <div className={styles.drawer}>
+                  <div
+                    className={styles.panel}
+                    data-leaving={panelHere.leaving || undefined}
+                    // At once from the keyboard; only a fade when the line goes too.
+                    data-snap={(snap && !lineHere.leaving) || undefined}
+                    data-fade={lineHere.leaving || undefined}
+                    inert={panelHere.leaving}
+                  >
+                    <div className={styles.body}>
+                      <Ledger filters={shown} />
+                    </div>
+                    <div className={styles.foot}>
+                      <button
+                        type="button"
+                        className={styles.textButton}
+                        onClick={(e) => {
+                          if (e.detail === 0) focusNext.current = "undo";
+                          setCleared(filters);
+                          setToggled(false);
+                          onClearFilters();
+                        }}
+                      >
+                        Clear filters
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
           {noticeHere.mounted && (
             <div
@@ -440,37 +477,6 @@ export function SearchBar({
               >
                 Undo
               </button>
-            </div>
-          )}
-          {panelHere.mounted && (
-            // The drawer's frame holds still; the panel slides inside it.
-            <div className={styles.drawer}>
-              <div
-                className={styles.panel}
-                data-leaving={panelHere.leaving || undefined}
-                // At once from the keyboard; only a fade when the line goes too.
-                data-snap={(snap && !lineHere.leaving) || undefined}
-                data-fade={lineHere.leaving || undefined}
-                inert={panelHere.leaving}
-              >
-                <div className={styles.body}>
-                  <Ledger filters={shown} />
-                </div>
-                <div className={styles.foot}>
-                  <button
-                    type="button"
-                    className={styles.textButton}
-                    onClick={(e) => {
-                      if (e.detail === 0) focusNext.current = "undo";
-                      setCleared(filters);
-                      setToggled(false);
-                      onClearFilters();
-                    }}
-                  >
-                    Clear filters
-                  </button>
-                </div>
-              </div>
             </div>
           )}
         </div>

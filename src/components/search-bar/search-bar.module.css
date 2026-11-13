@@ -31,7 +31,6 @@
   --sb-panel-edge: var(--color-border);
   --sb-panel-text: var(--color-text); /* values, "Clear filters" */
   --sb-action-pressed: var(--color-border);
-  --sb-shadow: var(--color-shadow);
 
   --sb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   /* What moves or morphs on screen eases in and out: the icon's morph. */
@@ -300,8 +299,21 @@
   margin-top: 8px;
 }
 
-.under > :is(.line, .notice) {
+.under > :is(.card, .notice) {
   grid-area: 1 / 1;
+}
+
+/* The line and the ledger are one card. Its 1px edge is drawn round the
+   whole card at once, line and panel together, so as the panel slides out
+   from behind the line the outline is always one rounded card growing, with
+   no seam and no corner that changes shape (Ronny, Nov 13: a "hard edge"
+   showed while the line's corners squared over a sliver of panel). Four
+   1px drop shadows make a crisp edge just outside the card's ground. */
+.card {
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(1px 0 0 var(--sb-panel-edge)) drop-shadow(-1px 0 0 var(--sb-panel-edge))
+    drop-shadow(0 1px 0 var(--sb-panel-edge)) drop-shadow(0 -1px 0 var(--sb-panel-edge));
 }
 
 /* The summary line: 44px to press, on a card of the ledger's ground (Ronny,
@@ -329,24 +341,19 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  /* Its own layer, so the card's ground (::before) sits under its words and
-     above the page. Closing, the bottom corners round again once the panel
-     is all but in (its slide eases out, so its last pixels come slowly). */
+  /* Its own layer, so the card's ground (::before) sits under its words;
+     and above the drawer, which slides out from behind it. */
   isolation: isolate;
+  z-index: 1;
   transition:
     opacity 200ms var(--sb-ease-out),
-    transform 200ms var(--sb-ease-out),
-    border-radius 80ms var(--sb-gentle) 200ms;
+    transform 200ms var(--sb-ease-out);
 }
 
-/* The card's ground and edge. Open, the line is the top of one card with
-   the ledger: its bottom corners square off and its bottom edge goes at
-   once, so the panel hangs from it from its first frame (eased, the corners
-   pinched the join for 40ms: the council, round 3). Closing, the corners
-   round from 200ms to 280ms and the edge comes back when the panel is in
-   (240ms). Nothing fades: the card is always there, and only the
-   panel moves. data-open is the open look: it holds while the line itself
-   fades out after "Clear filters" (SearchBar.tsx). */
+/* The line's ground. Its corners never change: open, the panel behind it
+   fills its rounded bottom, so the card reads as one. data-open is the open
+   look (the "Filters" heading): it holds while the line itself fades out
+   after "Clear filters" (SearchBar.tsx). */
 .line::before {
   content: "";
   position: absolute;
@@ -354,33 +361,7 @@
   z-index: -1;
   border-radius: inherit;
   background: var(--sb-panel);
-  box-shadow: inset 0 0 0 1px var(--sb-panel-edge);
   pointer-events: none;
-  transition: box-shadow 0s linear 240ms;
-}
-
-.line[data-open] {
-  border-radius: 22px 22px 0 0;
-  transition-duration: 200ms, 200ms, 0s;
-  transition-delay: 0ms;
-}
-
-.line[data-open]::before {
-  box-shadow:
-    inset 0 1px 0 var(--sb-panel-edge),
-    inset 1px 0 0 var(--sb-panel-edge),
-    inset -1px 0 0 var(--sb-panel-edge);
-  transition: none;
-}
-
-/* From the keyboard the card changes shape at once (keyboard actions get no
-   animation); the line's own coming and going still fades. */
-.line[data-snap] {
-  transition-property: opacity, transform;
-}
-
-.line[data-snap]::before {
-  transition: none;
 }
 
 /* Filters coming on: the line drops in from the bar. */
@@ -395,7 +376,7 @@
    and the same gentle curve for both, nothing sliding, and a 2px blur at the
    faint end so the two lines of words read as one changing into the other.
    (A fast fade-out under a fast, sliding fade-in showed both at once.) */
-.under:has(.notice) > .line,
+.under:has(.notice) .line,
 .notice {
   transition:
     opacity 200ms ease,
@@ -403,7 +384,7 @@
 }
 
 @starting-style {
-  .under:has(.notice) > .line,
+  .under:has(.notice) .line,
   .notice {
     opacity: 0;
     transform: none;
@@ -418,7 +399,7 @@
 }
 
 /* With no notice to trade with, the line just fades, quickly. */
-.under:not(:has(.notice)) > .line[data-leaving] {
+.under:not(:has(.notice)) .line[data-leaving] {
   transition-duration: var(--sb-leave);
 }
 
@@ -527,16 +508,17 @@
 
 /* The ledger (Ronny's "Middle", Nov 13, after an activity dropdown he
    brought). Open, the line and the panel are one card over the page, so
-   nothing below moves. The panel is a drawer: it slides down out from under
+   nothing below moves. The panel is a drawer: it slides down out from behind
    the line and, closing, slides back up into it, its rows riding with it
    (one move, Ronny's "one orchestrated collapse"; until then a clip wiped
    over a panel that held still, which read as "pasted on"). The frame holds
-   still and cuts the panel off at the line's bottom edge, leaving room at
-   the sides and below for the shadow. */
+   still and cuts the panel off halfway down the line, behind it: the panel's
+   rounded bottom stays inside the line's until it passes below, so the
+   card's outline is one rounded card at every moment. The panel's first
+   22px sit behind the line. */
 .drawer {
   position: absolute;
-  z-index: 1;
-  top: 100%;
+  top: 22px;
   left: 0;
   right: 0;
   clip-path: inset(0 -40px -48px -40px);
@@ -545,13 +527,9 @@
 
 .panel {
   position: relative;
+  padding-top: 22px;
   border-radius: 0 0 22px 22px;
   background: var(--sb-panel);
-  box-shadow:
-    inset 1px 0 0 var(--sb-panel-edge),
-    inset -1px 0 0 var(--sb-panel-edge),
-    inset 0 -1px 0 var(--sb-panel-edge),
-    0 12px 32px var(--sb-shadow);
   pointer-events: auto;
   transition: transform var(--sb-ledger-open) var(--sb-gentle);
 }
@@ -690,7 +668,7 @@
     transform: none;
   }
 
-  .under > :is(.line, .notice)[data-leaving] {
+  .under :is(.line, .notice)[data-leaving] {
     filter: none;
   }
 
@@ -710,28 +688,10 @@
     transition: none;
   }
 
-  /* The line's words fade with the panel, on its 150ms, unblurred; its
-     corners and edge change once the panel has gone. */
+  /* The line doesn't drop in; its words fade with the panel, on its 150ms,
+     unblurred. */
   .line {
-    transition:
-      opacity 200ms var(--sb-ease-out),
-      border-radius 0s linear 150ms;
-  }
-
-  /* Opening, the corners and edge change halfway through the panel's fade
-     (75ms), as closing waits for it. */
-  .line[data-open] {
-    transition:
-      opacity 200ms var(--sb-ease-out),
-      border-radius 0s linear 75ms;
-  }
-
-  .line[data-open]::before {
-    transition: box-shadow 0s linear 75ms;
-  }
-
-  .line::before {
-    transition: box-shadow 0s linear 150ms;
+    transition: opacity 200ms var(--sb-ease-out);
   }
 
   .line :is(.lineWords, .more, .heading),
@@ -740,15 +700,13 @@
     transition: opacity 150ms ease-out;
   }
 
-  .line[data-snap] :is(.lineWords, .more, .heading),
-  .line[data-snap][data-open],
-  .line[data-snap]::before {
+  .line[data-snap] :is(.lineWords, .more, .heading) {
     transition: none;
   }
 
   @starting-style {
     .badge,
-    .under > :is(.line, .notice) {
+    .under :is(.line, .notice) {
       transform: none;
       filter: none;
     }
