@@ -41,7 +41,10 @@ export function githubGetsAsync(run: GhAsync = ghAsync) {
   return { get, getAll };
 }
 
-/** Each item through `work`, at most `limit` at once; the results keep the items' order. */
+/**
+ * Each item through `work`, at most `limit` at once; the results keep the items'
+ * order. After the first failure no new item starts, and that failure is thrown.
+ */
 export async function mapAtMost<T, R>(
   items: T[],
   limit: number,
@@ -49,10 +52,16 @@ export async function mapAtMost<T, R>(
 ): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
+  let failed = false;
   const worker = async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const i = next++;
-      results[i] = await work(items[i]!);
+      try {
+        results[i] = await work(items[i]!);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
