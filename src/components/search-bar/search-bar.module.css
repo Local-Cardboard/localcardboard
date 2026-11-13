@@ -330,15 +330,18 @@
   transition:
     opacity 200ms var(--sb-ease-out),
     transform 200ms var(--sb-ease-out),
-    border-radius 0s linear 280ms;
+    border-radius 0s linear 300ms;
 }
 
 /* Open, the line is the top of one card with the ledger: its ground is a
-   face that fades in (opacity) in the first 120ms of the panel's slide, so
-   the card is whole before much of the panel shows. The corners take their
-   open shape at once, while the face is still clear. Closing, the face goes
-   in the slide's last 100ms (from 160ms), as the panel finishes sliding up
-   into it: one move, the panel's. */
+   face that fades in (opacity) in the first 80ms of the panel's slide, so the
+   card is whole before the panel shows. The corners take their open shape at
+   once, while the face is still clear. Closing, the face waits until the
+   panel is all but in (its slide eases out, so its last pixels come slowly),
+   then goes in 80ms (220ms to 300ms); faded on the slide's own clock, it left
+   the panel's bottom edge alone under a bare line (the council, round 2).
+   One move, the panel's. data-open is the open look: it holds while the
+   line itself fades out after "Clear filters" (SearchBar.tsx). */
 .line::before {
   content: "";
   position: absolute;
@@ -352,18 +355,18 @@
     inset -1px 0 0 var(--sb-panel-edge);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 100ms var(--sb-gentle) 160ms;
+  transition: opacity 80ms var(--sb-gentle) 220ms;
 }
 
-.line[aria-expanded="true"] {
+.line[data-open] {
   border-radius: 24px 24px 0 0;
   transition-duration: 200ms, 200ms, 0s;
   transition-delay: 0ms;
 }
 
-.line[aria-expanded="true"]::before {
+.line[data-open]::before {
   opacity: 1;
-  transition: opacity 120ms var(--sb-gentle);
+  transition: opacity 80ms var(--sb-gentle);
 }
 
 /* From the keyboard the card comes and goes at once (keyboard actions get no
@@ -443,7 +446,7 @@
     filter 120ms var(--sb-gentle) 140ms;
 }
 
-.line[aria-expanded="true"] :is(.lineWords, .more) {
+.line[data-open] :is(.lineWords, .more) {
   opacity: 0;
   filter: blur(2px);
   transition:
@@ -464,7 +467,7 @@
     filter 120ms var(--sb-gentle) 140ms;
 }
 
-.line[aria-expanded="true"] .heading {
+.line[data-open] .heading {
   opacity: 1;
   filter: none;
   transition:
@@ -673,8 +676,7 @@
   }
 
   .clear,
-  .badge,
-  .line {
+  .badge {
     transition-property: opacity;
   }
 
@@ -702,15 +704,33 @@
     transition: none;
   }
 
-  /* The line's ground fades with the panel; its words trade places unblurred. */
+  /* The line's ground and words fade with the panel, on its 150ms, the words
+     unblurred; the corners wait until the ground has gone. */
+  .line {
+    transition:
+      opacity 200ms var(--sb-ease-out),
+      border-radius 0s linear 150ms;
+  }
+
+  .line[data-open] {
+    transition:
+      opacity 200ms var(--sb-ease-out),
+      border-radius 0s;
+  }
+
   .line::before,
-  .line[aria-expanded="true"]::before {
+  .line[data-open]::before {
     transition: opacity 150ms ease-out;
   }
 
   .line :is(.lineWords, .more, .heading),
-  .line[aria-expanded="true"] :is(.lineWords, .more, .heading) {
+  .line[data-open] :is(.lineWords, .more, .heading) {
     filter: none;
+    transition: opacity 150ms ease-out;
+  }
+
+  .line[data-snap] :is(.lineWords, .more, .heading) {
+    transition: none;
   }
 
   .line[data-snap]::before {

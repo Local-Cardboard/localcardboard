@@ -382,7 +382,13 @@ export function SearchBar({
               type="button"
               className={styles.line}
               data-leaving={lineHere.leaving || undefined}
-              data-snap={snap || undefined}
+              // The open look (the card, "Filters") follows the arrow: it holds
+              // while the line fades out after "Clear filters", rather than
+              // closing inside a line that is leaving.
+              data-open={turned || undefined}
+              // At once from the keyboard, but not as the line fades out: then
+              // it keeps its look and fades as one.
+              data-snap={(snap && !lineHere.leaving) || undefined}
               inert={lineHere.leaving}
               aria-expanded={open}
               onClick={(e) => {
