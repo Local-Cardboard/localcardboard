@@ -1,8 +1,8 @@
 import type { CSSProperties } from "react";
-import { CardFunnel, CardStack, FunnelFace } from "./cards";
+import { Catch, Feed, Pour } from "./cards";
 import styles from "./variants.module.css";
 
-// Round 3 of the advanced-search icon (#235). Only the icon and its own
+// Round 4 of the advanced-search icon (#235). Only the icon and its own
 // motion; how it sits in the search bar comes after. 20px, in the round
 // button's icon gray. `on` is whether any advanced-search filter is on.
 //
@@ -10,16 +10,17 @@ import styles from "./variants.module.css";
 // Two rows, Filled, Mixer), with the council's fixes. Round 3 (Ronny, Nov 13):
 // keep Sliders as the backup, and riff on his reference from the Noun Project
 // ("filter" by White Snow: a page of text lines with a funnel in front of its
-// corner), using a Magic card instead of the page (cards.tsx).
+// corner) with a Magic card for the page: Card + funnel, Funnel card,
+// Narrowing → Card + funnel, "the right idea", but "very boring". Round 4
+// gives it a story when filters go on (cards.tsx):
 //
 // 1. Sliders: round 2's Original, with the council's fixes. The backup.
-// 2. Card + funnel: the reference with a card. Going on, two of the card's
-//    lines drain into the funnel.
-// 3. Funnel card: the funnel drawn on the card's face, as its art. Going on,
-//    the funnel fills in solid.
-// 4. Narrowing: two cards fanned, the front one with the funnel on it. Going
-//    on, the fan closes, the one behind turning in under it: down to one.
-//    (Three cards were tried; at 20px they ran together.)
+// 2. Pour: the card tips toward the funnel and its lines pour in; a drop
+//    falls out of the spout.
+// 3. Catch: the lines drain in, and an Amber dot drops out of the spout and
+//    stays while filters are on.
+// 4. Feed: the card itself slides down into the funnel, its corner going in
+//    behind it.
 
 export type IconProps = { on: boolean };
 
@@ -67,7 +68,7 @@ function Sliders({ on }: IconProps) {
 
 export const VARIANTS = [
   { name: "Sliders", Icon: Sliders },
-  { name: "Card + funnel", Icon: CardFunnel },
-  { name: "Funnel card", Icon: FunnelFace },
-  { name: "Narrowing", Icon: CardStack },
+  { name: "Pour", Icon: Pour },
+  { name: "Catch", Icon: Catch },
+  { name: "Feed", Icon: Feed },
 ];

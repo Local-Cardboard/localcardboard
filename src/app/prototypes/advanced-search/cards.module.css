@@ -1,4 +1,4 @@
-/* Round 3's card icons (cards.tsx). They sit in the round button and take its
+/* Round 4's card icons (cards.tsx). They sit in the round button and take its
    colour (currentColor), its background (inherited) and its curves. */
 
 .icon {
@@ -28,15 +28,8 @@
   stroke-linecap: round;
 }
 
-.solid {
-  fill: currentColor;
-  stroke: currentColor;
-  stroke-width: 1.5px;
-  stroke-linejoin: round;
-}
-
-/* The gap a shape cuts round itself where it lies over another: 1.5px of
-   button each side of its 1.5px line. --knock is the button's colour. */
+/* The gap the funnel cuts round itself: 1.5px of button each side of its
+   line, and its inside filled, so what passes behind it is hidden. */
 .knock {
   fill: var(--knock, var(--color-surface));
   stroke: var(--knock, var(--color-surface));
@@ -44,12 +37,23 @@
   stroke-linejoin: round;
 }
 
-/* 2. Card + funnel: the card's lines. Going on, the lower two drain right,
-   into the funnel, the bottom one first; they leave quicker than they come
-   back (STANDARDS.md: exits are faster), on the ease-out. */
+/* The card: 10.5 by 15px, the search icon's corners. Its lines are inside it,
+   so they move with it. */
+.card {
+  position: absolute;
+  left: 2px;
+  top: 1.5px;
+  width: 10.5px;
+  height: 15px;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 1.75px;
+  transform-origin: 0 100%;
+}
+
 .row {
   position: absolute;
-  left: 4.25px;
+  left: 1.25px;
   height: 1.5px;
   border-radius: 0.75px;
   background: currentColor;
@@ -59,59 +63,98 @@
     opacity 220ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
+/* Going on, the lower two lines drain right, into the funnel, the bottom one
+   first. They leave quicker than they come back (STANDARDS.md). */
 .icon[data-on] .row[data-drains] {
   transform: scaleX(0);
   opacity: 0;
-  transition-duration: 180ms;
-  transition-delay: var(--delay, 0ms);
+  transition-duration: 160ms;
+  transition-delay: calc(var(--delay, 0ms) + var(--after, 0ms));
 }
 
-/* 3. Funnel card: the solid funnel fades in over the outlined one, which
-   never fades, so nothing dips while they trade. */
-.fill {
-  opacity: 0;
-  transition: opacity 120ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
-}
-
-.icon[data-on] .fill {
-  opacity: 1;
-  transition-duration: 180ms;
-}
-
-/* 4. Narrowing: two 10 by 14px cards in a fan, like the search icon's,
-   turning about a point near their bottom-left corner. The front one holds
-   the funnel; the one behind leans out to its left. */
-.front,
-.back {
+/* What comes out of the spout: a 2px dot under its low point, drawn under the
+   funnel so it appears from inside it. It rests clear of the gap the funnel
+   cuts round itself, which reaches down to about 17.4px. */
+.drop {
   position: absolute;
-  top: 3.5px;
-  left: 5.5px;
-  width: 10px;
-  height: 14px;
-  box-sizing: border-box;
-  border: 1.5px solid currentColor;
-  border-radius: 1.75px;
-  /* Each card hides what is behind it. */
-  background: inherit;
-  transform-origin: 10% 100%;
+  left: 11px;
+  top: 17.5px;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  transform: translateY(-3.5px);
 }
 
-.back {
-  transform: rotate(-18deg);
+/* 2. Pour: the card tips 10° toward the funnel and rights itself, all in
+   300ms, while its lines pour in; then a drop falls out of the spout and
+   fades. Keyframes, since each plays once each time filters go on. */
+.icon[data-story="pour"] {
+  --after: 60ms;
 }
 
-/* Going on, the fan closes: the card behind turns in under the front one. It
-   moves across the icon, so the house ease-in-out. */
-.back {
+.icon[data-story="pour"][data-on] .card {
+  animation: tip 300ms var(--sb-move, cubic-bezier(0.77, 0, 0.175, 1));
+}
+
+@keyframes tip {
+  40% {
+    transform: rotate(10deg);
+  }
+}
+
+.icon[data-story="pour"][data-on] .drop {
+  animation: fall 220ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 140ms both;
+}
+
+/* It holds its opacity for the first half, so it is seen before it goes
+   (design.md § Motion: a fade on the strong curve is nearly over in a quarter). */
+@keyframes fall {
+  0% {
+    opacity: 1;
+    transform: translateY(-3.5px);
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(0.5px);
+  }
+}
+
+/* 3. Catch: once the lines have drained, an Amber dot drops out of the spout
+   and stays: Amber is the search icon's "found" colour. It leaves faster than
+   it came. */
+.icon[data-story="catch"] .drop {
+  background: var(--color-accent);
+  transition:
+    transform 120ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    opacity 120ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.icon[data-story="catch"][data-on] .drop {
+  opacity: 1;
+  transform: none;
+  transition-duration: 220ms;
+  transition-delay: 120ms;
+}
+
+/* 4. Feed: the card slides 2.5px down and right, its corner going in behind
+   the funnel, and comes back out when filters are cleared. It moves across
+   the icon, so the house ease-in-out. */
+.icon[data-story="feed"] .card {
   transition: transform 180ms var(--sb-move, cubic-bezier(0.77, 0, 0.175, 1));
 }
 
-.icon[data-on] .back {
-  transform: none;
+.icon[data-story="feed"][data-on] .card {
+  transform: translate(2.5px, 2.5px);
   transition-duration: 220ms;
 }
 
-/* Reduced motion: nothing slides or drains; what goes, fades. */
+/* Reduced motion: nothing tips, slides, falls or drains; what goes or comes,
+   fades. */
 @media (prefers-reduced-motion: reduce) {
   .row {
     transition: opacity 180ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
@@ -121,15 +164,21 @@
     transform: none;
   }
 
-  .back {
-    transition: opacity 180ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  .icon[data-story="pour"][data-on] .card {
+    animation: none;
   }
 
-  .icon[data-on] .back {
-    opacity: 0;
+  .icon[data-story="pour"][data-on] .drop {
+    animation: none;
   }
 
-  .icon[data-on] .back {
-    transform: rotate(-18deg);
+  .drop,
+  .icon[data-story="catch"][data-on] .drop {
+    transform: none;
+  }
+
+  /* Feed: the card is simply in its new place. */
+  .icon[data-story="feed"] .card {
+    transition: none;
   }
 }
