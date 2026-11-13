@@ -1,92 +1,21 @@
-/* The clear icon's three versions (variants.tsx). Each takes its colour from
-   the button (currentColor) and the bar's colour as --knock. Parts that move
-   are HTML boxes animating transform and opacity; the one SVG (Erase's tag)
-   never moves inside itself. What comes in starts fast and settles; what
-   leaves goes quicker than it came. */
+/* The clear icon's versions (variants.tsx), round 2: Disc with some
+   transparency. Each takes its colour from the button (currentColor) and the
+   bar's colour as --knock. Parts that move are HTML boxes animating
+   transform and opacity. What comes in starts fast and settles; what leaves
+   goes quicker than it came, and holds its opacity for the first half so the
+   shrink is seen (design.md § Motion). */
 
-.plain,
-.disc,
-.erase {
+.disc {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* How strong the disc is, and what colour the × is. */
+  --face: 1;
+  --mark: var(--knock);
   position: relative;
   display: block;
   width: 16px;
   height: 16px;
   flex: none;
   pointer-events: none;
-}
-
-.down {
-  transform: rotate(45deg);
-}
-
-.up {
-  transform: rotate(-45deg);
-}
-
-/* ---- Plain: a bare ×, 8px across, that writes itself. ---- */
-
-/* Gone: it shrinks to its middle, 120ms, and fades in the second half of
-   that, so the shrink is seen before it goes (design.md: something that
-   travels while it fades holds its opacity for the first half). */
-.plain {
-  opacity: 0;
-  transform: scale(0.6);
-  transition:
-    opacity 60ms var(--ease-out) 50ms,
-    transform 120ms var(--ease-out);
-}
-
-/* Here: there at once; the strokes do the arriving. */
-.plain[data-shown] {
-  opacity: 1;
-  transform: none;
-  transition: opacity 60ms var(--ease-out);
-}
-
-/* A stroke is a window the ink slides into, so its leading end stays round
-   like a pen's. 8px across at 45° is 11.31px, plus 0.75px of round end each side. */
-.stroke {
-  position: absolute;
-  left: 1.595px;
-  top: 7.25px;
-  width: 12.81px;
-  height: 1.5px;
-  border-radius: 0.75px;
-  overflow: hidden;
-}
-
-.ink {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 0.75px;
-  background: currentColor;
-  /* Put back out of sight only once the icon has gone (120ms). */
-  transition: transform 0s 120ms;
-}
-
-/* Written as by hand: top left to bottom right, then top right to bottom left. */
-.stroke.down .ink {
-  transform: translateX(-101%);
-}
-
-.stroke.up .ink {
-  transform: translateX(101%);
-}
-
-.plain[data-shown] .stroke .ink {
-  transform: none;
-  transition: transform 120ms var(--ease-out);
-}
-
-.plain[data-shown] .stroke.up .ink {
-  transition-delay: 70ms;
-}
-
-/* ---- Disc: a 16px gray disc with a 6px × cut out of it. ---- */
-
-.disc {
   opacity: 0;
   transition: opacity 60ms var(--ease-out) 50ms;
 }
@@ -101,6 +30,7 @@
   inset: 0;
   border-radius: 50%;
   background: currentColor;
+  opacity: var(--face);
   transform: scale(0.5);
   transition: transform 120ms var(--ease-out);
 }
@@ -123,6 +53,14 @@
   transition: transform 160ms var(--ease-out) 50ms;
 }
 
+.down {
+  transform: rotate(45deg);
+}
+
+.up {
+  transform: rotate(-45deg);
+}
+
 /* 6px across at 45° is 8.49px, plus the round ends: 10px. */
 .cut {
   position: absolute;
@@ -131,90 +69,40 @@
   width: 10px;
   height: 1.5px;
   border-radius: 0.75px;
-  background: var(--knock);
+  background: var(--mark);
 }
 
-/* ---- Erase: a backspace key, a tag pointing left with a × in it. ---- */
-
-/* Coming in it slides 3px from the right. The jump back to the right happens
-   only after it has gone (140ms), out of sight. */
-.erase {
-  transform: translateX(3px);
-  transition: transform 0s 140ms;
+/* Faded: half strength; the × is still the bar showing through. */
+.faded {
+  --face: 0.5;
 }
 
-.erase[data-shown] {
-  transform: none;
-  transition: transform 160ms var(--ease-out);
+/* Tint: a faint disc, and the × drawn on it in the full icon gray. */
+.tint {
+  --face: 0.18;
+  --mark: currentColor;
 }
 
-/* Going, it slides 4px to the left, the way backspace goes, and fades in
-   the second half of the slide. */
-.slide {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  transform: translateX(-4px);
-  transition:
-    opacity 70ms var(--ease-out) 60ms,
-    transform 140ms var(--ease-out);
-}
-
-.erase[data-shown] .slide {
-  opacity: 1;
-  transform: none;
-  transition:
-    opacity 120ms var(--ease-out),
-    transform 0s;
-}
-
-.tag {
-  position: absolute;
-  inset: 0;
-  display: block;
-}
-
-/* The × goes first, as if erased, then the key. */
-.mark {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  transition: opacity 60ms var(--ease-out);
-}
-
-.erase[data-shown] .mark {
-  opacity: 1;
-  transition: none;
-}
-
-/* 4px across: 5.66px, plus the round ends. Centred at 9.5, 8, so it stands
-   clear of the tag's right side and its point. */
+/* Small: a 14px disc at 70%, with a 5.25px × (7.42px, plus the round ends). */
 .small {
-  position: absolute;
-  left: 5.92px;
-  top: 7.25px;
-  width: 7.16px;
-  height: 1.5px;
-  border-radius: 0.75px;
-  background: currentColor;
+  --face: 0.7;
 }
 
-/* Reduced motion: nothing slides, draws or grows; each still fades in and out. */
-@media (prefers-reduced-motion: reduce) {
-  .plain,
-  .plain[data-shown],
-  .erase,
-  .erase[data-shown],
-  .slide,
-  .erase[data-shown] .slide {
-    transform: none;
-    transition-property: opacity;
-  }
+.small .face {
+  inset: 1px;
+}
 
-  .stroke.down .ink,
-  .stroke.up .ink,
+.small .cut {
+  left: 3.54px;
+  width: 8.92px;
+}
+
+/* Reduced motion: nothing grows; each still fades in and out. */
+@media (prefers-reduced-motion: reduce) {
   .face,
-  .cross {
+  .cross,
+  .disc[data-shown] .face,
+  .disc[data-shown] .cross {
     transform: none;
     transition: none;
   }

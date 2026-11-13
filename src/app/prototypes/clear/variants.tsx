@@ -1,68 +1,43 @@
 import styles from "./variants.module.css";
 
-// Three versions of the clear icon, 16px, in the bar's icon gray. `shown` is
-// whether there is typed text to clear: each version comes in when the first
-// letter is typed and goes when the bar is emptied (by this button or by
-// deleting). Lines are 1.5px, like the other icons.
+// The clear icon, round 2: a riff on Disc with some transparency (Ronny, Nov
+// 13: the solid disc overpowers the card icon beside it). Round 1 was Plain
+// (a bare × that wrote itself in), Disc, and Erase (a backspace key).
 //
-// - Plain: a bare ×, the lightest. Its two strokes draw themselves in, one
-//   after the other, as if written; it shrinks away when the bar is cleared.
-// - Disc: a gray disc with the × cut out of it, iOS's search-field clear. It
-//   pops in from small, the × a beat after the disc.
-// - Erase: a backspace key, a tag pointing left with a × in it. It says
-//   "erase what you typed" rather than "close". Clearing sweeps it leftward,
-//   the way backspace goes.
+// Every version is 16px, in the bar's icon gray, and comes and goes the same
+// way: it pops in from half size, the × a beat after the disc, and shrinks
+// away when the bar is emptied. Only the drawing differs.
+//
+// - Disc: round 1's, solid, as the yardstick.
+// - Faded: the same drawing at half strength. The × is still cut out, so it
+//   reads as the bar showing through.
+// - Tint: a faint disc with a solid × on it. The × carries the contrast and
+//   the disc is only a soft target behind it.
+// - Small: a 14px disc at 70%, lighter by size as well as by strength.
 
 type IconProps = { shown: boolean };
 
-function Plain({ shown }: IconProps) {
-  return (
-    <span className={styles.plain} data-shown={shown || undefined} aria-hidden="true">
-      <span className={`${styles.stroke} ${styles.down}`}>
-        <span className={styles.ink} />
-      </span>
-      <span className={`${styles.stroke} ${styles.up}`}>
-        <span className={styles.ink} />
-      </span>
-    </span>
-  );
-}
-
-function Disc({ shown }: IconProps) {
-  return (
-    <span className={styles.disc} data-shown={shown || undefined} aria-hidden="true">
-      <span className={styles.face} />
-      <span className={styles.cross}>
-        <span className={`${styles.cut} ${styles.down}`} />
-        <span className={`${styles.cut} ${styles.up}`} />
-      </span>
-    </span>
-  );
-}
-
-function Erase({ shown }: IconProps) {
-  return (
-    <span className={styles.erase} data-shown={shown || undefined} aria-hidden="true">
-      <span className={styles.slide}>
-        <svg className={styles.tag} width="16" height="16" viewBox="0 0 16 16" fill="none">
-          <path
-            d="M5.75 3.25H12.75Q14.75 3.25 14.75 5.25V10.75Q14.75 12.75 12.75 12.75H5.75L1.5 8Z"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-        </svg>
-        <span className={styles.mark}>
-          <span className={`${styles.small} ${styles.down}`} />
-          <span className={`${styles.small} ${styles.up}`} />
+function makeDisc(look: string | undefined) {
+  return function Disc({ shown }: IconProps) {
+    return (
+      <span
+        className={`${styles.disc} ${look ?? ""}`}
+        data-shown={shown || undefined}
+        aria-hidden="true"
+      >
+        <span className={styles.face} />
+        <span className={styles.cross}>
+          <span className={`${styles.cut} ${styles.down}`} />
+          <span className={`${styles.cut} ${styles.up}`} />
         </span>
       </span>
-    </span>
-  );
+    );
+  };
 }
 
 export const VARIANTS = [
-  { name: "Plain", Icon: Plain },
-  { name: "Disc", Icon: Disc },
-  { name: "Erase", Icon: Erase },
+  { name: "Disc", Icon: makeDisc(undefined) },
+  { name: "Faded", Icon: makeDisc(styles.faded) },
+  { name: "Tint", Icon: makeDisc(styles.tint) },
+  { name: "Small", Icon: makeDisc(styles.small) },
 ];

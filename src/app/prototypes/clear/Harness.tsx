@@ -10,11 +10,17 @@ import { Picker } from "./Picker";
 import styles from "./harness.module.css";
 import { VARIANTS } from "./variants";
 
-// The clear (×) icon (#235), round 1. It sits at the right end of the search
-// bar and shows while there is typed text to clear. The bar here is drawn
-// with the real bar's styles and icons, so each version is seen where it will
-// live; only the clear button is the prototype's. Below the phone, the bar's
-// end three times the size. R types "Sol Ring" and clears it again.
+// The clear (×) icon (#235), round 2: a riff on Disc with some transparency.
+// It sits at the right end of the search bar and shows while there is typed
+// text to clear. The bar here is drawn with the real bar's styles and icons,
+// so each version is seen where it will live; only the clear button is the
+// prototype's. Below it, the bar two and a half times the size. R types "Sol
+// Ring" and clears it again.
+//
+// Ronny thought the card icon might need to be bigger beside the disc, so the
+// card icon can be shown at 24px (as built), 28 or 32. It is the real icon
+// enlarged with CSS zoom, which lays it out again at that size, so it stays
+// sharp; typed text moves over with it (12px, the icon, 8px).
 
 function readVersion(): number {
   if (typeof window === "undefined") return 0;
@@ -23,6 +29,8 @@ function readVersion(): number {
 }
 
 const noSubscribe = () => () => {};
+
+const ICON_SIZES = [24, 28, 32];
 
 const SAMPLES = [
   { label: "Empty", text: "" },
@@ -39,6 +47,12 @@ export function Harness() {
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
   const [hasTyped, setHasTyped] = useState(false);
+  const [iconSize, setIconSize] = useState(24);
+  const searchIcon = (state: SearchIconState) => (
+    <span className={styles.searchIcon} style={{ zoom: iconSize / 24 }}>
+      <SearchIcon state={state} />
+    </span>
+  );
   const input = useRef<HTMLInputElement>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const stopTimers = () => {
@@ -116,7 +130,7 @@ export function Harness() {
                 input.current?.focus();
               }}
             >
-              <SearchIcon state={icon} />
+              {searchIcon(icon)}
               <input
                 ref={input}
                 type="text"
@@ -140,6 +154,7 @@ export function Harness() {
               />
               <span
                 className={bar.words}
+                style={{ left: 20 + iconSize }}
                 data-leaving={typed || undefined}
                 data-returning={hasTyped || undefined}
                 aria-hidden="true"
@@ -155,8 +170,12 @@ export function Harness() {
         </div>
 
         <div className={`${bar.search} ${styles.zoomArea}`}>
-          <div className={styles.zoomEnd}>{clear}</div>
-          <span className={styles.caption}>The bar&rsquo;s end, three times the size</span>
+          <div className={styles.zoomBar}>
+            {searchIcon(icon)}
+            <span className={styles.zoomText}>{text}</span>
+            {clear}
+          </div>
+          <span className={styles.caption}>The bar, two and a half times the size</span>
         </div>
 
         <div className={styles.box} style={{ height: 240, margin: "0 16px 16px" }}>
@@ -168,6 +187,20 @@ export function Harness() {
         <p>
           <strong>{variant.name}</strong>: {typed ? "text typed, the icon is showing" : "empty bar"}
         </p>
+        <p>Card icon size</p>
+        <div className={styles.samples}>
+          {ICON_SIZES.map((size) => (
+            <button
+              key={size}
+              type="button"
+              aria-pressed={iconSize === size}
+              onClick={() => setIconSize(size)}
+            >
+              {size === 24 ? "24px (as built)" : `${size}px`}
+            </button>
+          ))}
+        </div>
+        <p>Typed text</p>
         <div className={styles.samples}>
           {SAMPLES.map((s) => (
             <button

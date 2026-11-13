@@ -72,7 +72,7 @@
   outline-offset: 2px;
 }
 
-/* The bar's right end, three times the size. */
+/* The bar, two and a half times the size: card icon, typed text, clear. */
 .zoomArea {
   display: flex;
   flex-direction: column;
@@ -81,17 +81,32 @@
   padding: 8px 16px 24px;
 }
 
-.zoomEnd {
-  zoom: 3;
+.zoomBar {
+  zoom: 2.5;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  width: 72px;
+  width: 136px;
   height: 48px;
   box-sizing: border-box;
-  padding-right: 2px;
-  border-radius: 0 24px 24px 0;
+  padding: 0 2px 0 12px;
+  border-radius: 24px;
   background: var(--sb-bar);
+}
+
+.zoomText {
+  flex: 1;
+  min-width: 0;
+  padding-left: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--sb-bar-text);
+  font-size: 16px;
+  mask-image: linear-gradient(to right, black calc(100% - 12px), transparent);
+}
+
+.searchIcon {
+  flex: none;
+  display: block;
 }
 
 .caption {
