@@ -20,17 +20,19 @@ const LANES = [4, 10, 16];
 const STAGGER = 30;
 
 // Every bar travels 6px, so none moves faster than another on the shared
-// clock. A bar cuts a 4px gap (a 1.5px bar and 1.25px of track each side), so
-// to leave no stub of track shorter than 2px its centre is 4.5 or less, 6.5
-// to 13.5, or 16 or more (at exactly 15.5 a sliver of the track's rounded
-// end still shows past it): there the bar is the track's end.
+// clock. A bar cuts a 4.5px gap: a 1.5px bar and 1.5px of track each side,
+// so every edge lands on the half-pixel grid and the two gaps are equal on a
+// 2x or 3x screen (council, Nov 13: a 1.25px gap drew 1px on one side and
+// 1.5px on the other). To leave no stub of track shorter than 2px a bar's
+// centre is 4.25 or less, 6.75 to 13.25, or 16.25 or more: there the bar is
+// the track's end, with no sliver of its rounded end past it.
 const KNOBS: Slider[] = [
-  { off: 6.5, on: 12.5 },
-  { off: 13.5, on: 7.5 },
-  { off: 10, on: 16 },
+  { off: 6.75, on: 12.75 },
+  { off: 13.25, on: 7.25 },
+  { off: 10.25, on: 16.25 },
 ];
 /** The gap a bar cuts, edge to edge. */
-const GAP = 4;
+const GAP = 4.5;
 const STROKE = 1.5;
 
 function Bars({ on }: IconProps) {

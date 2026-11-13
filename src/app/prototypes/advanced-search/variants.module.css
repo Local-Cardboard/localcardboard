@@ -33,17 +33,20 @@
   background: currentColor;
 }
 
-/* The knob cuts its track: it shows the button through it. Going on, each
-   knob starts a little after the one above (--delay); going back, they all go
-   together and a little quicker. The knobs move across the icon rather than
-   come or go, so they take the house ease-in-out (STANDARDS.md: moving on
-   screen), the search bar's --sb-move. */
+/* The knob: a 1.5px upright bar, 5.5px tall, with 1.5px of gap cut each side,
+   so it shows the button through its track. It is centred on the track as
+   the track is snapped, so it stands 2px clear above and below it (council,
+   Nov 13: centred on the unsnapped lane it stood 1.5px above, 2px below).
+   Going on, each knob starts a little after the one above (--delay); going
+   back, they all go together and a little quicker. The knobs move across the
+   icon rather than come or go, so they take the house ease-in-out
+   (STANDARDS.md: moving on screen), the search bar's --sb-move. */
 .knob {
   position: absolute;
   left: 0;
-  top: calc(var(--lane) - var(--k) / 2);
+  top: calc(round(down, calc(var(--lane) - var(--w) / 2), 0.5px) - 2px);
   width: var(--k);
-  height: var(--k);
+  height: 5.5px;
   box-sizing: border-box;
   background: inherit;
   transition: transform 180ms var(--sb-move, cubic-bezier(0.77, 0, 0.175, 1));
@@ -54,19 +57,13 @@
   transition-delay: var(--delay, 0ms);
 }
 
-/* The knob: a 1.5px upright bar, 5px tall, with 1.25px of gap cut each side. */
-.knob {
-  top: calc(var(--lane) - 2.5px);
-  height: 5px;
-}
-
 .knob::after {
   content: "";
   position: absolute;
   left: calc(50% - var(--w) / 2);
   top: 0;
   width: var(--w);
-  height: 5px;
+  height: 5.5px;
   border-radius: calc(var(--w) / 2);
   background: currentColor;
 }
