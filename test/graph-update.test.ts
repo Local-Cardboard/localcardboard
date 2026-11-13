@@ -28,6 +28,7 @@ describe("the graph-update hook", () => {
     execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: "pipe" });
   const now = Date.now() / 1000;
   const graph = () => join(repo, "graphify-out", "graph.json");
+  const state = () => join(repo, "graphify-out", "graph-update.state");
   /** Sets a file's modified time to `now` plus this many seconds. */
   const age = (file: string, seconds: number) => utimesSync(file, now + seconds, now + seconds);
 
@@ -68,48 +69,85 @@ describe("the graph-update hook", () => {
   const quiet = { code: 0, said: "", calls: "" };
 
   it("updates a graph older than a changed file, from the top of the checkout, and leaves a current one alone", () => {
+    // With no remembered checkout, the update runs once.
     writeFileSync(graph(), "{}");
     age(join(repo, "src", "a.ts"), -100);
+    const updated = { code: 0, said: "", calls: `update . in ${repo}\n` };
+    expect(stop()).toEqual(updated);
     expect(stop()).toEqual(quiet);
 
     // An update that leaves the graph as it was (a doc edit) still counts: it runs once.
-    age(graph(), -100);
     writeFileSync(join(repo, "README.md"), "hello\n");
-    age(join(repo, "README.md"), -50);
-    expect(stop()).toEqual({ code: 0, said: "", calls: `update . in ${repo}\n` });
+    expect(stop()).toEqual(updated);
     expect(stop()).toEqual(quiet);
 
-    // A changed file, then a new one, newer than the graph.
+    // A changed file, then a new one, newer than the remembered checkout.
     writeFileSync(join(repo, "src", "a.ts"), "export const a = 2;\n");
-    age(join(repo, "src", "a.ts"), 100);
-    const updated = { code: 0, said: "", calls: `update . in ${repo}\n` };
     expect(stop(join(repo, "src"))).toEqual(updated);
-    age(graph(), 200);
     expect(stop()).toEqual(quiet);
     writeFileSync(join(repo, "src", "b.ts"), "export const b = 1;\n");
-    age(join(repo, "src", "b.ts"), 300);
     expect(stop()).toEqual(updated);
 
-    // Committed, with the graph older than the commit.
-    git("add", ".");
-    git("commit", "-q", "-m", "second");
-    age(graph(), -1800);
-    age(join(repo, "src", "a.ts"), -1900);
-    age(join(repo, "src", "b.ts"), -1900);
+    // A listed file edited again: the list is the same, but the file is newer.
+    age(state(), -100);
+    writeFileSync(join(repo, "src", "b.ts"), "export const b = 2;\n");
     expect(stop()).toEqual(updated);
-    age(graph(), 400);
     expect(stop()).toEqual(quiet);
 
-    // A file edited while the update runs is still newer than the graph: the next
-    // turn's end updates again, and the one after that does not.
+    // Committed.
+    git("add", ".");
+    git("commit", "-q", "-m", "second");
+    expect(stop()).toEqual(updated);
+    expect(stop()).toEqual(quiet);
+
+    // A file edited while the update runs is still newer than the remembered
+    // checkout: the next turn's end updates again, and the one after that does not.
     const editing = join(home, "editing");
     const edit = `[ -f '${home}/edited' ] || { sleep 0.1; echo late >> README.md; touch '${home}/edited'; }`;
     writeFileSync(editing, `#!/bin/sh\necho "$* in $(pwd)" >> '${calls}'\n${edit}\n`);
     chmodSync(editing, 0o755);
-    age(graph(), -100);
+    writeFileSync(join(repo, "README.md"), "hello again\n");
     expect(stop(repo, editing)).toEqual(updated);
     expect(stop(repo, editing)).toEqual(updated);
     expect(stop(repo, editing)).toEqual(quiet);
+    git("commit", "-qam", "third");
+    expect(stop()).toEqual(updated);
+  });
+
+  /** Brings the graph up to date with the checkout as it is, so the next turn's end is quiet. */
+  const settle = () => {
+    writeFileSync(graph(), "{}");
+    stop();
+    expect(stop()).toEqual(quiet);
+  };
+  const updated = () => ({ code: 0, said: "", calls: `update . in ${repo}\n` });
+
+  it("updates once after an edit the last update covered is discarded", () => {
+    settle();
+    writeFileSync(join(repo, "src", "a.ts"), "export const a = 3;\n");
+    expect(stop()).toEqual(updated());
+    git("checkout", "--", "src/a.ts");
+    expect(stop()).toEqual(updated());
+    expect(stop()).toEqual(quiet);
+  });
+
+  it("updates once after a file is moved and not edited", () => {
+    settle();
+    git("mv", "src/a.ts", "src/c.ts");
+    age(join(repo, "src", "c.ts"), -1000);
+    expect(stop()).toEqual(updated());
+    expect(stop()).toEqual(quiet);
+    git("commit", "-qm", "moved");
+    stop();
+  });
+
+  it("updates once after the checkout moves to a commit older than the graph", () => {
+    settle();
+    // The first commit, dated an hour ago.
+    git("checkout", "-q", "--detach", git("rev-list", "--max-parents=0", "HEAD").trim());
+    expect(stop()).toEqual(updated());
+    expect(stop()).toEqual(quiet);
+    git("checkout", "-q", "main");
   });
 
   it("makes the graph when there is none", () => {
@@ -117,7 +155,7 @@ describe("the graph-update hook", () => {
     expect(stop()).toEqual({ code: 0, said: "", calls: `update . in ${repo}\n` });
   });
 
-  it("exits 0 and prints nothing with no graphify to run, one that fails, or no checkout", () => {
+  it("exits 0 and prints nothing with no graphify to run, one that fails, no checkout, or no state file to use", () => {
     rmSync(graph(), { force: true });
     expect(stop(repo, join(home, "missing"))).toEqual(quiet);
     const failing = join(home, "failing");
@@ -138,5 +176,14 @@ describe("the graph-update hook", () => {
     symlinkSync("graph.json", graph());
     expect(stop()).toEqual(quiet);
     rmSync(graph(), { force: true });
+
+    // A remembered checkout that can't be read or written (a folder in its place):
+    // the update runs, silently, at every turn's end.
+    writeFileSync(graph(), "{}");
+    rmSync(state(), { force: true });
+    mkdirSync(state());
+    expect(stop()).toEqual(updated());
+    expect(stop()).toEqual(updated());
+    rmSync(state(), { recursive: true });
   });
 });
