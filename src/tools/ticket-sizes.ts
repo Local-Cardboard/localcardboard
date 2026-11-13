@@ -7,8 +7,10 @@
 //
 // One row a merged PR, oldest PR first, as a Markdown table:
 //   Ticket        the first issue its body closes ("Closes #316")
-//   Estimate      the closed ticket's "Estimate:" line, up to its first comma or
-//                 full stop ("110 source / about 260 with tests"); blank without one
+//   Estimate      the closed ticket's "Estimate:" line (the line that starts with
+//                 the word, after a list dash; the word in a sentence doesn't count),
+//                 up to its first comma or full stop ("110 source / about 260 with
+//                 tests"); blank without one
 //   First commit  lines the PR's first commit added: the builder's work before review
 //   Source, Tests, Docs, All
 //                 lines the PR added at merge, split by path: under test/ or with
@@ -109,9 +111,13 @@ function closedIssue(body: string): number | null {
   return found ? Number(found[1]) : null;
 }
 
-/** A ticket's "Estimate:" line, up to its first comma or full stop; blank without one. */
+/**
+ * A ticket's "Estimate:" line, up to its first comma or full stop; blank without
+ * one. #376: only a line that starts with the word (after a list dash) counts, not
+ * the word in a sentence.
+ */
 function estimateOf(body: string): string {
-  const line = /Estimate:[ \t]*(.*)/.exec(body);
+  const line = /^[ \t]*(?:[-*][ \t]+)?Estimate:[ \t]*(.*)/m.exec(body);
   // A pipe in the text would start another column of the table.
   return line
     ? line[1]!
