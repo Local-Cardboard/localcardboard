@@ -25,8 +25,11 @@ import styles from "./search-bar.module.css";
 //   while the player types and while a search loads, and at no other time.
 //   A match while typing half opens the cards, an Amber card poking out; a
 //   finished search fans them out with that card lifted; typed text that
-//   finds nothing leaves the stack still. Deleting everything typed
-//   turns the cards back into the magnifier (SearchIcon.tsx).
+//   finds nothing leaves the stack still. Deleting everything typed opens
+//   the fan again, as the first tap did: the player is still in the bar.
+//   Only leaving the bar turns the cards back into the magnifier (Ronny,
+//   Nov 13, 2026, undoing his Nov 11 call that deleting did it).
+//   (SearchIcon.tsx)
 // - A tap on the line opens the ledger in a panel over the page, so nothing
 //   below moves: every filter in plain words, and "Clear filters". A press outside
 //   or Escape closes it.
@@ -133,16 +136,13 @@ export function SearchBar({
 }: SearchBarProps) {
   const [focused, setFocused] = useState(false);
   // Typing: one letter is one shuffle, and more letters more (Ronny, Nov 11,
-  // 2026). Emptied: the player deleted everything
-  // they typed, so the icon is the magnifier again until they type or leave.
+  // 2026).
   const [typing, setTyping] = useState(false);
-  const [emptied, setEmptied] = useState(false);
   const typingOver = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(typingOver.current), []);
   const change = (next: string) => {
     clearTimeout(typingOver.current);
     setTyping(next !== "");
-    setEmptied(next === "");
     if (next !== "") typingOver.current = setTimeout(() => setTyping(false), TYPING_MS);
     onChange(next);
   };
@@ -248,7 +248,7 @@ export function SearchBar({
     if (status === "searching" || typing) icon = "load";
     else if (status === "found") icon = "hint";
     else if (value !== "") icon = "stack";
-    else icon = emptied ? "rest" : "deck";
+    else icon = "deck";
   } else if (status !== "idle") {
     icon = status === "searching" ? "load" : "found";
   } else {
@@ -300,7 +300,6 @@ export function SearchBar({
               clearTimeout(typingOver.current);
               setFocused(false);
               setTyping(false);
-              setEmptied(false);
             }}
           />
           {wordsHere.mounted && (

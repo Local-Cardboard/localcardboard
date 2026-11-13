@@ -140,9 +140,9 @@
    same start and the same 180ms, so the two read as one answer to the
    letter. The words are what the eye is on, so they travel 15px; the clear
    button only grows from 85%. It goes when the bar is emptied, on the very
-   clock the words and the magnifier come back on: from 30ms, 260ms, the
-   house ease-in-out, so it sinks as they rise. Going in the bar's quicker
-   fade-out time, it was gone before the words had moved (Ronny, Nov 13).
+   clock the words come back on (250ms, the strong ease-out, with the fan
+   opening), so it sinks as they rise. Going in the bar's quicker fade-out
+   time, it was gone before the words had moved (Ronny, Nov 13).
 
    Its fade has the gentle ease-out, not the strong one: on the strong curve
    a fade this short is nine-tenths over in its first two frames, and on a
@@ -166,8 +166,8 @@
   transform: scale(0.85);
   pointer-events: none;
   transition:
-    opacity 260ms var(--sb-move) 30ms,
-    transform 260ms var(--sb-move) 30ms;
+    opacity 250ms var(--sb-ease-out),
+    transform 250ms var(--sb-ease-out);
 }
 
 .clear[data-shown] {
@@ -269,14 +269,16 @@
   color: var(--sb-placeholder);
   font-size: max(1rem, 16px);
   /* Coming back. The words only come back when the bar is emptied, which is
-     also when the cards beside them morph back into the magnifier
-     (search-icon.module.css, part 1). The two are one gesture: the same
-     curve, the same 30ms start and the same end, so the words rise as the
-     lens widens and both are home at 290ms. On their own quick ease-out the
-     words had landed before the icon had visibly begun. */
+     also when the cards beside them open into the fan again
+     (search-icon.module.css, part 2: 250ms on the strong ease-out). The two
+     are one gesture, on the fan's curve and clock: the words rise as the
+     cards open, and the clear button goes on the same clock. (Until Nov 13
+     emptying morphed the cards back into the magnifier, and the words came
+     back on that morph's 260ms ease-in-out.) If a shuffle run is under way
+     the cards finish it first, as they always do; the words don't wait. */
   transition:
-    opacity 260ms var(--sb-move) 30ms,
-    transform 260ms var(--sb-move) 30ms;
+    opacity 250ms var(--sb-ease-out),
+    transform 250ms var(--sb-ease-out);
 }
 
 /* Leaving answers a letter typed, so it starts fast and at once. */
