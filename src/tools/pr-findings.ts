@@ -13,10 +13,12 @@
 // `--since=<time>`, which npm takes whole. After npm's `--` the flag reaches the
 // script itself, which works too.
 //
-// Prints each comment on a line of the PR's diff and each review's own body
-// (empty ones left out), oldest first, a blank line after each:
+// Prints each comment on a line of the PR's diff, each review's own body (empty
+// ones left out) and (#377) each comment on the PR's conversation, a reviewer's
+// summary among them, oldest first, a blank line after each:
 //   comment <id> by <author> on <file>:<line>[, reply to <id>,] at <time>
 //   review <id> by <author> (<state>) at <time>
+//   conversation comment <id> by <author> at <time>
 // then the body, each of its lines indented two spaces. A comment GitHub has
 // marked outdated shows the line it was first written on.
 //
@@ -49,10 +51,14 @@ export type Review = {
   body: string;
 };
 
+/** #377 (A3): a comment on the PR's conversation, not on a line. */
+export type ConversationComment = { id: number; author: string; createdAt: string; body: string };
+
 /** What pr:findings reads from GitHub. */
 export type FindingsReader = {
   threadComments(pr: number): Promise<ThreadComment[]>;
   reviews(pr: number): Promise<Review[]>;
+  conversationComments(pr: number): Promise<ConversationComment[]>; // #377 (A3)
 };
 
 export type PrFindingsDeps = {
@@ -84,7 +90,14 @@ export async function runPrFindings(args: string[], deps: PrFindingsDeps): Promi
         header: `review ${r.id} by ${r.author} (${r.state}) at ${r.submittedAt}`,
         body: r.body,
       }));
-    entries = [...comments, ...reviews].filter((e) => since === null || Date.parse(e.at) > since);
+    const conversation = (await deps.github.conversationComments(pr)).map((c) => ({
+      at: c.createdAt,
+      header: `conversation comment ${c.id} by ${c.author} at ${c.createdAt}`,
+      body: c.body,
+    }));
+    entries = [...comments, ...reviews, ...conversation].filter(
+      (e) => since === null || Date.parse(e.at) > since,
+    );
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
     deps.print(`Couldn't read GitHub: ${error.message}`);
@@ -153,8 +166,24 @@ export function githubFindingsReader(): FindingsReader {
         body: r.body ?? "",
       }));
     },
+    // #377 (A3)
+    async conversationComments(pr) {
+      return getAll<GhIssueComment>(`issues/${pr}/comments`).map((c) => ({
+        id: c.id,
+        author: c.user?.login ?? "",
+        createdAt: c.created_at,
+        body: c.body ?? "",
+      }));
+    },
   };
 }
+
+type GhIssueComment = {
+  id: number;
+  user: { login: string } | null;
+  created_at: string;
+  body: string | null;
+};
 
 type GhReviewComment = {
   id: number;
