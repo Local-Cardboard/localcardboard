@@ -49,6 +49,15 @@
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/brief-guard.mjs"
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/workflow-ask.mjs"
+          }
+        ]
       }
     ],
     "SessionStart": [
