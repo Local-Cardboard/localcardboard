@@ -28,6 +28,17 @@ const rules = [
     ),
     say: 'Open a PR with its milestone: gh pr create --milestone "<milestone>" …; repo-wide upkeep with none: LCB_NO_MILESTONE=1 gh pr create …',
   },
+  {
+    // docs/agents/pull-requests.md, "Run the PR commands bare": -s hides a
+    // script that isn't there, and a pipe into tail cuts the verdict off.
+    stops: new RegExp(
+      String.raw`^${settings}npm\b(?=.*\s(-s|--silent)(\s|$))(?=.*\srun\s.*\bpr:)` +
+        String.raw`|^${settings}npm\s+run\s+pr:(ready|findings|reply|body|merge)\b.*\|&?\s*(tail|head|grep)\b`,
+      "s",
+    ),
+    in: "pipelines",
+    say: "Run the PR commands bare, as npm run pr:<name> <n>: no -s or --silent, and no pipe into tail, head or grep (docs/agents/pull-requests.md)",
+  },
 ];
 
 const call = await readCall();

@@ -46,6 +46,23 @@ describe("the bash-guard hook", () => {
     expect(bash("GH_TOKEN=x gh pr create --title x")).toEqual({ code: 2, said: useMilestone });
   });
 
+  it("stops a PR command that hides its own output, silenced or piped", () => {
+    const runBare =
+      "Run the PR commands bare, as npm run pr:<name> <n>: no -s or --silent, and no pipe into tail, head or grep (docs/agents/pull-requests.md)\n";
+    for (const command of [
+      "npm run -s pr:ready 3",
+      "npm run --silent pr:findings 3",
+      "npm run pr:ready 3 | tail -5",
+      "npm run pr:reply 3 f.json | tail -2",
+      "cd /w && npm run pr:merge 3 |& grep ready",
+    ]) {
+      expect(bash(command)).toEqual({ code: 2, said: runBare });
+    }
+    expect(bash("npm run pr:ready 3")).toEqual(passes);
+    // Only the pipeline the PR command is in counts.
+    expect(bash("npm run pr:ready 3 && git log | head -3")).toEqual(passes);
+  });
+
   it("lets through a call that only carries the words, in quotes or a heredoc", () => {
     expect(
       bash(`git commit -m "Stop gh issue view; run it with --json" -m 'a | gh issue view 41'`),
