@@ -31,19 +31,21 @@ import styles from "./search-bar.module.css";
 //   Only leaving the bar turns the cards back into the magnifier (Ronny,
 //   Nov 13, 2026, undoing his Nov 11 call that deleting did it).
 //   (SearchIcon.tsx)
-// - A tap on the line opens the ledger in a panel over the page, so nothing
-//   below moves: every filter in plain words, and "Clear filters". A press outside
-//   or Escape closes it. The arrow at the line's end points down at it, and
-//   turns over to point up while it is open, on the panel's clock
-//   (OpenArrow.tsx).
+// - A tap on the line opens the ledger over the page, so nothing below moves:
+//   every filter in plain words, and "Clear filters". Open, the line becomes
+//   the top of one card with it, headed "Filters", and the panel rolls down
+//   out of it; closing, it rolls back up (Ronny's "Middle", Nov 13). A press
+//   outside or Escape closes it; from the keyboard it opens and closes at
+//   once. The arrow at the line's end points down at it, and turns over to
+//   point up while it is open, on the panel's clock (OpenArrow.tsx).
 // - "Search cards" in the empty bar is our own words, not the field's
 //   placeholder. Keys never move them: typing, pasting or deleting hides and
 //   shows them in the same frame as the text (Ronny's "Instant", Nov 13). Only
 //   the clear button, a press, brings them back with a short fade.
 // - "Clear filters" can be undone: the line's place says "Filters cleared" with
 //   an Undo button for eight seconds.
-// - What leaves fades out (the ledger, the line, the count, the notice), faster
-//   than it came in. Each stays in the page until its fade is over.
+// - What leaves fades out (the line, the count, the notice), faster than it
+//   came in; the ledger rolls back up. Each stays in the page until it is gone.
 //
 // It uses state and effects, so it renders inside a client component; it takes
 // its font from the page around it.
@@ -73,6 +75,12 @@ export interface SearchBarProps {
 const UNDO_MS = 8000;
 /** How long a fade-out takes; the stylesheet's `--sb-leave` is the same number. */
 const LEAVE_MS = 120;
+/**
+ * The ledger takes 280ms to close (the stylesheet's .panel[data-leaving] and
+ * the line's card after it): its own time, not the bar's quick fade-out, so
+ * it rolls back up into the line where it came from.
+ */
+const LEDGER_LEAVE_MS = 280;
 /** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
 const SWAP_MS = 220;
 /**
@@ -180,7 +188,7 @@ export function SearchBar({
   if (!lineHere.leaving && turned !== open) setTurned(open);
   const [snap, setSnap] = useState(false);
   if (lineHere.leaving && turned !== open && !snap) setSnap(true);
-  const panelHere = usePresence(open);
+  const panelHere = usePresence(open, LEDGER_LEAVE_MS);
   const noticeHere = usePresence(noticeUp, SWAP_MS);
 
   const input = useRef<HTMLInputElement>(null);
@@ -373,6 +381,7 @@ export function SearchBar({
               type="button"
               className={styles.line}
               data-leaving={lineHere.leaving || undefined}
+              data-snap={snap || undefined}
               inert={lineHere.leaving}
               aria-expanded={open}
               onClick={(e) => {
@@ -380,6 +389,10 @@ export function SearchBar({
                 setToggled(!open);
               }}
             >
+              {/* Open, the line is the ledger's heading; its name stays the summary. */}
+              <span className={styles.heading} aria-hidden="true">
+                Filters
+              </span>
               <span className={styles.lineWords}>
                 <span className={styles.quiet}>{first.field}: </span>
                 <ExprText expr={first.expr} />
@@ -419,6 +432,9 @@ export function SearchBar({
             <div
               className={styles.panel}
               data-leaving={panelHere.leaving || undefined}
+              // At once from the keyboard; only a fade when the line goes too.
+              data-snap={(snap && !lineHere.leaving) || undefined}
+              data-fade={lineHere.leaving || undefined}
               inert={panelHere.leaving}
             >
               <div className={styles.body}>

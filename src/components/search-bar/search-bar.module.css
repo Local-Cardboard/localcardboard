@@ -34,9 +34,12 @@
   /* How long anything takes to fade out: quicker than it came in. SearchBar.tsx
      takes it out of the page after the same time (LEAVE_MS). */
   --sb-leave: 120ms;
-  /* How long the ledger takes to open; the open arrow turns over on the same
-     time. */
-  --sb-open: 180ms;
+  /* The ledger's own clock (Ronny's "Middle", Nov 13): it opens in 380ms on
+     the gentle ease-out, an ease-out whose speed is spread over the move, so
+     the opening is seen; on the strong one most of it was over in the first
+     few frames. It closes in 280ms (SearchBar.tsx's LEDGER_LEAVE_MS). */
+  --sb-ledger-open: 380ms;
+  --sb-gentle: cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
 
 /* For screen readers only. */
@@ -295,6 +298,7 @@
 
 /* The summary line: 44px to press. */
 .line {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -314,9 +318,28 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+  /* Closing the ledger, the card around the line goes last: it waits while
+     the panel rolls up into it (120ms), then dissolves in 120ms. */
   transition:
     opacity 200ms var(--sb-ease-out),
-    transform 200ms var(--sb-ease-out);
+    transform 200ms var(--sb-ease-out),
+    background-color 120ms var(--sb-gentle) 120ms,
+    border-radius 120ms var(--sb-gentle) 120ms;
+}
+
+/* Open, the line is the top of one card with the ledger: it takes the
+   panel's ground, and the panel hangs from it. */
+.line[aria-expanded="true"] {
+  background: var(--sb-panel);
+  border-radius: 24px 24px 0 0;
+  transition-duration: 200ms, 200ms, var(--sb-ledger-open), var(--sb-ledger-open);
+  transition-delay: 0ms;
+}
+
+/* From the keyboard the card comes and goes at once (keyboard actions get no
+   animation); the line's own coming and going still fades. */
+.line[data-snap] {
+  transition-property: opacity, transform;
 }
 
 /* Filters coming on: the line drops in from the bar. */
@@ -373,6 +396,39 @@
   background: var(--sb-line-pressed);
 }
 
+/* Open, the summary gives way to a "Filters" heading, one after the other,
+   never both at once: the summary is gone (80ms) before the heading comes
+   (150ms). Closing, the heading goes as the card finishes rolling up (from
+   100ms) and the summary comes back last (from 180ms, 100ms). */
+.lineWords,
+.more {
+  transition: opacity 100ms var(--sb-gentle) 180ms;
+}
+
+.line[aria-expanded="true"] :is(.lineWords, .more) {
+  opacity: 0;
+  transition: opacity 80ms ease-out;
+}
+
+.heading {
+  position: absolute;
+  left: 14px;
+  color: var(--sb-line-label);
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 80ms var(--sb-gentle) 100ms;
+}
+
+.line[aria-expanded="true"] .heading {
+  opacity: 1;
+  transition: opacity 150ms ease-out 80ms;
+}
+
+.line[data-snap] :is(.lineWords, .more, .heading) {
+  transition: none;
+}
+
 .lineWords {
   min-width: 0;
   overflow: hidden;
@@ -387,9 +443,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The open arrow's box. It turns the arrow over on the panel's clock: 180ms
-   on the strong ease-out as the ledger opens, back the way it came in the
-   bar's quicker fade-out as it closes, so the two start and end together.
+/* The open arrow's box. It turns the arrow over on the panel's clock: 380ms
+   on the gentle ease-out as the ledger opens, 200ms back as it rolls up, so
+   the two start and end together.
    From the keyboard, or as Undo brings a fading line back, it turns at once;
    while the line fades out it holds still (SearchBar.tsx). Its centre sits
    under the round button's. */
@@ -401,53 +457,113 @@
   height: 24px;
   margin-inline-start: auto;
   color: var(--sb-line-label);
-  transition: transform var(--sb-leave) var(--sb-ease-out);
+  transition: transform 200ms var(--sb-gentle);
 }
 
 .chevron[data-turned] {
   transform: rotate(180deg);
-  transition-duration: var(--sb-open);
+  transition-duration: var(--sb-ledger-open);
 }
 
 .chevron[data-snap] {
   transition: none;
 }
 
-/* The panel floats over the page and grows from the line that opened it. A
-   very long set scrolls inside it; "Clear filters" stays in reach. */
+/* The ledger (Ronny's "Middle", Nov 13, after an activity dropdown he
+   brought). Open, the line and the panel are one card over the page, so
+   nothing below moves: the panel hangs from the line and rolls down out of
+   it, solid within 150ms, while the rows rise into place one after another.
+   The roll is a clip, so the words never scale; the clip leaves room at the
+   sides and bottom for the shadow. */
 .panel {
   position: absolute;
   z-index: 1;
-  top: calc(100% + 4px);
+  top: 100%;
   left: 0;
   right: 0;
-  border: 1px solid var(--sb-panel-edge);
-  border-radius: 16px;
+  border-radius: 0 0 24px 24px;
   background: var(--sb-panel);
   box-shadow: 0 12px 32px var(--sb-shadow);
-  transform-origin: 24px 0;
+  clip-path: inset(0 -40px -48px -40px);
   transition:
-    opacity var(--sb-open) var(--sb-ease-out),
-    transform var(--sb-open) var(--sb-ease-out);
+    clip-path var(--sb-ledger-open) var(--sb-gentle),
+    opacity 150ms ease-out;
 }
 
 @starting-style {
   .panel {
     opacity: 0;
-    transform: scale(0.96);
+    clip-path: inset(0 -40px 100% -40px);
   }
 }
 
+/* Closing is the opening played back, quicker (280ms in all, against about
+   650ms): the words fade first (100ms), so the edge never cuts through them,
+   and the panel rolls back up into the line (200ms) as the arrow turns; then
+   the line's card dissolves (.line). Leaving is one gesture: no rows one by
+   one. */
 .panel[data-leaving] {
+  clip-path: inset(0 -40px 100% -40px);
+  transition: clip-path 200ms var(--sb-gentle);
+}
+
+.panel[data-leaving] :is(.body, .foot) {
   opacity: 0;
-  transform: scale(0.96);
-  transition-duration: var(--sb-leave);
+  transition: opacity 100ms var(--sb-gentle);
+}
+
+/* When the line goes too ("Clear filters"), there is no line to roll up
+   into: the panel only fades, as the line and the notice trade places. */
+.panel[data-leaving][data-fade] {
+  clip-path: inset(0 -40px -48px -40px);
+  opacity: 0;
+  transition: opacity 150ms var(--sb-gentle);
+}
+
+/* The rows rise 14px into place, 55ms apart; "Clear filters" last. */
+.panel :is(.ledgerRow > *, .foot) {
+  transition:
+    opacity var(--sb-ledger-open) var(--sb-gentle),
+    transform var(--sb-ledger-open) var(--sb-gentle);
+}
+
+@starting-style {
+  .panel :is(.ledgerRow > *, .foot) {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+.panel .ledgerRow:nth-child(2) > * {
+  transition-delay: 55ms;
+}
+
+.panel .ledgerRow:nth-child(3) > * {
+  transition-delay: 110ms;
+}
+
+.panel .ledgerRow:nth-child(4) > * {
+  transition-delay: 165ms;
+}
+
+.panel .ledgerRow:nth-child(n + 5) > * {
+  transition-delay: 220ms;
+}
+
+.panel .foot {
+  transition-delay: 275ms;
+}
+
+/* From the keyboard (Enter, Space, Escape) it opens and closes at once. */
+.panel[data-snap],
+.panel[data-snap] :is(.body, .foot, .ledgerRow > *) {
+  transition: none;
 }
 
 /* A set too long for the panel scrolls inside it; the fade at the bottom says there's more. */
 .body {
   max-height: 300px;
-  padding: 14px 14px 18px;
+  padding: 2px 14px 18px;
   mask-image: linear-gradient(to bottom, black calc(100% - 18px), transparent);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -546,13 +662,11 @@
 
   .clear,
   .badge,
-  .line,
-  .panel {
+  .line {
     transition-property: opacity;
   }
 
-  .badge[data-leaving],
-  .panel[data-leaving] {
+  .badge[data-leaving] {
     transform: none;
   }
 
@@ -560,12 +674,43 @@
     filter: none;
   }
 
+  /* The ledger doesn't roll and its rows don't rise: it fades in (150ms) and
+     out (150ms), all at once. */
+  .panel,
+  .panel[data-leaving],
+  .panel[data-leaving][data-fade] {
+    clip-path: inset(0 -40px -48px -40px);
+    transition: opacity 150ms ease-out;
+  }
+
+  .panel[data-leaving] {
+    opacity: 0;
+  }
+
+  .panel .ledgerRow:nth-child(n) > *,
+  .panel .foot {
+    transition-duration: 150ms;
+    transition-delay: 0ms;
+  }
+
+  .panel[data-snap],
+  .panel[data-snap][data-leaving] {
+    transition: none;
+  }
+
   @starting-style {
     .badge,
-    .panel,
     .under > :is(.line, .notice) {
       transform: none;
       filter: none;
+    }
+
+    .panel {
+      clip-path: inset(0 -40px -48px -40px);
+    }
+
+    .panel :is(.ledgerRow > *, .foot) {
+      transform: none;
     }
   }
 }
