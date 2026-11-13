@@ -44,5 +44,6 @@ const longestTmp = 107 - 45;
 export function chromiumEnv(env = process.env) {
   // What Chromium reads, as os.tmpdir() does: TMPDIR without a trailing slash.
   const tmp = (env.TMPDIR ?? "").replace(/\/+$/, "");
-  return tmp.length > longestTmp ? { ...env, TMPDIR: "/tmp" } : env;
+  // Linux counts the socket's path in bytes.
+  return Buffer.byteLength(tmp) > longestTmp ? { ...env, TMPDIR: "/tmp" } : env;
 }

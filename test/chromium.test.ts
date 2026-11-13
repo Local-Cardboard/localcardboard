@@ -27,6 +27,8 @@ describe("Chromium under a long temp folder", () => {
     expect(given.TMPDIR).toBe(long); // the tool keeps its own
     expect(chromiumEnv({ TMPDIR: "/tmp", HOME: "/h" })).toEqual({ TMPDIR: "/tmp", HOME: "/h" });
     expect(chromiumEnv({ HOME: "/h" })).toEqual({ HOME: "/h" });
+    // 35 characters but 65 bytes, and Linux counts bytes.
+    expect(chromiumEnv({ TMPDIR: "/tmp/" + "é".repeat(30) }).TMPDIR).toBe("/tmp");
   });
 
   it.skipIf(!chromium)(
@@ -34,12 +36,13 @@ describe("Chromium under a long temp folder", () => {
     async () => {
       const was = process.env.TMPDIR;
       process.env.TMPDIR = long;
+      let launched: Awaited<ReturnType<typeof launch>> | undefined;
       try {
-        const { browser, page } = await launch({ density: 1 });
-        await page.setContent("<p>up</p>");
-        expect(await page.textContent("p")).toBe("up");
-        await browser.close();
+        launched = await launch({ density: 1 });
+        await launched.page.setContent("<p>up</p>");
+        expect(await launched.page.textContent("p")).toBe("up");
       } finally {
+        await launched?.browser.close(); // a failed check leaves no Chromium running
         if (was === undefined) delete process.env.TMPDIR;
         else process.env.TMPDIR = was;
       }
