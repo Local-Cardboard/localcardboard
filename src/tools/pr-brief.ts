@@ -47,6 +47,12 @@ export type PrBriefDeps = { git: Git; cwd: string; print: (line: string) => void
 const ROLES = ["builder", "tester", "sol", "sol-fix", "hydrogen"] as const;
 type Role = (typeof ROLES)[number];
 
+// CLAUDE.md, graphify: a Codex or Antigravity task opens with this paragraph,
+// which .claude/hooks/brief-guard.mjs checks for.
+const GRAPHIFY_LINE =
+  'Run `graphify query "<task question>"` before any grep or file read (run `graphify update .` ' +
+  "first if graphify-out/graph.json is missing), and run `graphify update .` after changing code.";
+
 type Ask = { role: Role; ticket: number; worktree?: string; branch?: string; since?: string };
 
 /** pr:brief itself: prints the brief's opening, returns the exit code. */
@@ -131,6 +137,8 @@ function brief(ask: Ask, from: string, git: Git): string[] {
     ];
   if (ask.role === "sol")
     return [
+      GRAPHIFY_LINE,
+      "",
       `You are Sol, reviewing ${about} before its PR opens. ` +
         `${doc("docs/agents/sol-review.md")} it, including its report form.`,
       "",
@@ -141,6 +149,8 @@ function brief(ask: Ask, from: string, git: Git): string[] {
     ];
   const since = ask.since ?? "";
   return [
+    GRAPHIFY_LINE,
+    "",
     `You are Sol, reviewing a fix round of ${about}. ` +
       `${doc("docs/agents/sol-review.md")} its "A fix round", including its report form.`,
     "",
@@ -162,8 +172,11 @@ type Place = { main: string; tree: string; branch: string; base: string; head: s
  */
 function hydrogen(ask: Ask, about: string, doc: (path: string) => string, at: Place, git: Git) {
   const lines = (tree: string, place: string, after: string[]) => [
+    GRAPHIFY_LINE,
+    "",
     `You are Hydrogen, reviewing ${about} once, beside Sol, before its PR opens. ` +
-      `${doc("docs/agents/hydrogen-review.md")} it, including its report form.`,
+      `${doc("docs/agents/hydrogen-review.md")} it, including its report form, and read ` +
+      "the worktree's `AGENTS.md` (Antigravity doesn't load it ahead of the task).",
     "",
     `- Worktree: ${tree}, ${place}`,
     `- Base: ${at.base}`,
