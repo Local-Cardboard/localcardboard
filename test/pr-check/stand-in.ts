@@ -59,6 +59,13 @@ export type Facts = {
 
   /** #321: the PR's head branch; HEAD_BRANCH unless given. */
   branch?: string;
+
+  // #377: the size line. Without `files` its read fails, so a test that doesn't
+  // give them prints the verdict alone.
+  /** Each file the PR changes, with the lines it added. */
+  files?: { path: string; additions: number }[];
+  /** Issue bodies by number; an issue not here has none. */
+  tickets?: Record<number, string>;
 };
 
 // #319
@@ -211,6 +218,19 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       asked.push(`wording ${pr}`);
       if (facts.failing) throw new GithubError(facts.failing, false);
       return facts.wording ?? WORDING;
+    },
+
+    // #377
+    async fileAdditions(pr) {
+      asked.push(`fileAdditions ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      if (!facts.files) throw new GithubError("no files in this test's facts", false);
+      return facts.files;
+    },
+    async issueBody(issue) {
+      asked.push(`issueBody ${issue}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.tickets?.[issue] ?? null;
     },
   };
 }

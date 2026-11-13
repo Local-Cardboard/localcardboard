@@ -28,6 +28,7 @@
 
 import { GithubError } from "./pr-check/github";
 import { githubGetsAsync, mapAtMost } from "./pr-check/github-async";
+import { addedLines, closedIssue, estimateOf } from "./pr-check/size-line";
 
 const USAGE = 'Usage: npm run ticket:sizes [--milestone "<milestone title>"]';
 
@@ -100,43 +101,13 @@ function milestoneArg(args: string[], env: TicketSizesDeps["env"]): string | nul
 async function row(pr: MergedPr, github: SizeReader): Promise<string> {
   const ticket = closedIssue(pr.body);
   const body = ticket === null ? null : await github.issueBody(ticket);
-  const estimate = body === null ? "" : estimateOf(body);
-  const first = await github.firstCommitAdditions(pr.number);
-  const split = { source: 0, tests: 0, docs: 0 };
-  for (const file of await github.fileAdditions(pr.number))
-    split[kind(file.path)] += file.additions;
-  const all = split.source + split.tests + split.docs;
-  const cells = [ticket === null ? "" : `#${ticket}`, `#${pr.number}`, estimate, first];
-  const joined = [...cells, split.source, split.tests, split.docs, all].join(" | ");
-  return `| ${joined} |`;
-}
-
-/** The first issue a closing phrase names in the PR's body. */
-function closedIssue(body: string): number | null {
-  const found =
-    /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved):?\s+#(\d+)/i.exec(body);
-  return found ? Number(found[1]) : null;
-}
-
-/**
- * A ticket's "Estimate:" line, up to its first comma or full stop; blank without
- * one. #376: only a line that starts with the word (after a list dash) counts, not
- * the word in a sentence.
- */
-function estimateOf(body: string): string {
-  const line = /^[ \t]*(?:[-*][ \t]+)?Estimate:[ \t]*(.*)/m.exec(body);
   // A pipe in the text would start another column of the table.
-  return line
-    ? line[1]!
-        .split(/,|\.(?:\s|$)/)[0]!
-        .trim()
-        .replaceAll("|", "\\|")
-    : "";
-}
-
-function kind(path: string): "source" | "tests" | "docs" {
-  if (path.startsWith("test/") || path.includes(".test.")) return "tests";
-  return path.endsWith(".md") ? "docs" : "source";
+  const estimate = body === null ? "" : estimateOf(body).replaceAll("|", "\\|");
+  const first = await github.firstCommitAdditions(pr.number);
+  const { source, tests, docs, all } = addedLines(await github.fileAdditions(pr.number));
+  const cells = [ticket === null ? "" : `#${ticket}`, `#${pr.number}`, estimate, first];
+  const joined = [...cells, source, tests, docs, all].join(" | ");
+  return `| ${joined} |`;
 }
 
 /**

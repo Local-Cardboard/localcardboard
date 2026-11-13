@@ -76,6 +76,12 @@ export type PrReader = {
   // #319: closing words, and the squash message.
   /** The PR's title and body, and its commits' messages, oldest first. */
   wording(pr: number): Promise<PrWording>;
+
+  // #377: pr:ready's size line.
+  /** Each file the PR changes, with the lines it added. */
+  fileAdditions(pr: number): Promise<{ path: string; additions: number }[]>;
+  /** An issue's body; null when it has none or there is no such issue. */
+  issueBody(issue: number): Promise<string | null>;
 };
 
 // #317: what changedFiles and mainChangedSince answer.

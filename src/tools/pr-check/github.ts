@@ -161,6 +161,22 @@ export function githubReader(run: Gh = gh): PrReader {
       ).map((c) => ({ message: c.commit.message, parents: c.parents.length }));
       return { title, body: body ?? "", commits };
     },
+
+    // #377
+    async fileAdditions(pr) {
+      return getAll<{ filename: string; additions: number }>(`pulls/${pr}/files`).map((file) => ({
+        path: file.filename,
+        additions: file.additions,
+      }));
+    },
+    async issueBody(issue) {
+      try {
+        return get<{ body: string | null }>(`issues/${issue}`).body;
+      } catch (error) {
+        if (error instanceof GithubError && error.notFound) return null;
+        throw error;
+      }
+    },
   };
 }
 
