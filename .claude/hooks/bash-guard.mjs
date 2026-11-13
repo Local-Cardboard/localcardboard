@@ -39,6 +39,24 @@ const rules = [
     in: "pipelines",
     say: "Run the PR commands bare, as npm run pr:<name> <n>: no -s or --silent, and no pipe into tail, head or grep (docs/agents/pull-requests.md)",
   },
+  {
+    // CLAUDE.local.md, "Postgres details": tests reset the tables they touch, so
+    // a DATABASE_URL naming localcardboard, set in front of a test command or
+    // set or exported by a command before it, stops the call.
+    stopsCall: (commands) => {
+      const cardDatabase = /\bDATABASE_URL=postgres(ql)?:\/\/[^\s/]*\/localcardboard(?=[?\s]|$)/;
+      const tests = new RegExp(String.raw`^${settings}(npm\s+(run\s+)?test|npx\s+vitest)\b`);
+      let setAhead = false;
+      for (const command of commands) {
+        if (tests.test(command) && (setAhead || cardDatabase.test(command))) return true;
+        // `DATABASE_URL=x` or `export DATABASE_URL=x` alone, for the commands after it.
+        const setting = /^(export\s+)?(\w+=\S*\s*)+$/.test(command);
+        if (setting && /\bDATABASE_URL=/.test(command)) setAhead = cardDatabase.test(command);
+      }
+      return false;
+    },
+    say: "Tests reset the tables they touch: point DATABASE_URL at localcardboard_test or a throwaway database (createdb <worktree name>), never localcardboard",
+  },
 ];
 
 const call = await readCall();

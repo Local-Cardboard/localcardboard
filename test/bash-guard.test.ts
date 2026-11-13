@@ -63,6 +63,27 @@ describe("the bash-guard hook", () => {
     expect(bash("npm run pr:ready 3 && git log | head -3")).toEqual(passes);
   });
 
+  it("stops tests pointed at the card database, set in front or exported ahead", () => {
+    const throwaway =
+      "Tests reset the tables they touch: point DATABASE_URL at localcardboard_test or a throwaway database (createdb <worktree name>), never localcardboard\n";
+    for (const command of [
+      "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm test",
+      "export DATABASE_URL=postgresql:///localcardboard && npm run test -- test/x.test.ts",
+      "DATABASE_URL=postgres://u@localhost:5432/localcardboard?sslmode=disable npx vitest run",
+    ]) {
+      expect(bash(command)).toEqual({ code: 2, said: throwaway });
+    }
+    for (const command of [
+      "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard_test npm test",
+      "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///t3-719a7555 npm test",
+      "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run search -- bolt",
+      // Set for the search only, then tests on PGlite.
+      "DATABASE_URL=postgresql:///localcardboard npm run search -- bolt && npm test",
+    ]) {
+      expect(bash(command)).toEqual(passes);
+    }
+  });
+
   it("lets through a call that only carries the words, in quotes or a heredoc", () => {
     expect(
       bash(`git commit -m "Stop gh issue view; run it with --json" -m 'a | gh issue view 41'`),
