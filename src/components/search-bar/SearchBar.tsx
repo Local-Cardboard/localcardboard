@@ -16,7 +16,7 @@ import styles from "./search-bar.module.css";
 //   (AdvancedSearchIcon.tsx).
 // - With something typed, a clear button shows at the bar's end: a gray disc
 //   at half strength with a × cut out (ClearIcon.tsx). It comes with the
-//   first letter, together with "Search cards" leaving.
+//   first letter, as "Search cards" goes.
 // - A search longer than the bar fades out at whichever edge it is cut off
 //   at, never at the caret's.
 // - Filters from advanced search never go into the bar. One line under it shows
@@ -37,10 +37,9 @@ import styles from "./search-bar.module.css";
 //   turns over to point up while it is open, on the panel's clock
 //   (OpenArrow.tsx).
 // - "Search cards" in the empty bar is our own words, not the field's
-//   placeholder, so they can move: the first letter sends them 15px up and out,
-//   and clearing the bar brings them back up from 15px below (Ronny's "Through
-//   15", Nov 9), always from below, even when the bar empties again before
-//   they have finished leaving. On first paint they are simply there.
+//   placeholder. Keys never move them: typing, pasting or deleting hides and
+//   shows them in the same frame as the text (Ronny's "Instant", Nov 13). Only
+//   the clear button, a press, brings them back with a short fade.
 // - "Clear filters" can be undone: the line's place says "Filters cleared" with
 //   an Undo button for eight seconds.
 // - What leaves fades out (the ledger, the line, the count, the notice), faster
@@ -76,8 +75,6 @@ const UNDO_MS = 8000;
 const LEAVE_MS = 120;
 /** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
 const SWAP_MS = 220;
-/** "Search cards" takes 180ms to leave (the stylesheet's `.words`). */
-const WORDS_MS = 180;
 /**
  * A letter typed (or text pasted; deleting doesn't count) keeps the cards shuffling this long. It is shorter than one
  * run of the shuffle (600ms), so one letter is one shuffle, and letters that
@@ -164,20 +161,11 @@ export function SearchBar({
     return () => clearTimeout(timer);
   }, [cleared]);
 
-  // "Search cards": there while the bar is empty. Once something has been
-  // typed, it comes back with a movement; before that it is just there.
-  const wordsHere = usePresence(value === "", WORDS_MS);
-  const [hasTyped, setHasTyped] = useState(value !== "");
-  if (value !== "" && !hasTyped) setHasTyped(true);
-  // Each emptying of the bar is a new round with a new span, so the words
-  // always come back up from below. Kept, a span still fading out (within
-  // WORDS_MS) would turn round and come back down from above.
-  const [round, setRound] = useState(0);
-  const [wasEmpty, setWasEmpty] = useState(value === "");
-  if ((value === "") !== wasEmpty) {
-    setWasEmpty(value === "");
-    if (value === "") setRound(round + 1);
-  }
+  // "Search cards": there while the bar is empty, in the same frame as the
+  // text. It fades back in only when the clear button emptied the bar; the
+  // next letter typed ends that.
+  const [wordsFade, setWordsFade] = useState(false);
+  if (value !== "" && wordsFade) setWordsFade(false);
 
   const lineHere = usePresence(filters.length > 0, SWAP_MS);
   // The open arrow points up while the ledger is open, turning over with the
@@ -329,14 +317,8 @@ export function SearchBar({
               setTyping(false);
             }}
           />
-          {wordsHere.mounted && (
-            <span
-              key={round}
-              className={styles.words}
-              data-leaving={wordsHere.leaving || undefined}
-              data-returning={hasTyped || undefined}
-              aria-hidden="true"
-            >
+          {value === "" && (
+            <span className={styles.words} data-fade={wordsFade || undefined} aria-hidden="true">
               {fieldProps.placeholder}
             </span>
           )}
@@ -349,6 +331,7 @@ export function SearchBar({
             aria-label="Clear search"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => {
+              setWordsFade(true);
               change("");
               input.current?.focus();
             }}

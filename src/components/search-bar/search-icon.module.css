@@ -359,7 +359,7 @@
 
 /* The deck the cards shuffle as, and rest as once something is typed (the
    stack state: Ronny, Nov 11). Gathering into it answers a letter typed or a
-   search sent, over 180ms, the time "Search cards" takes to leave. It is
+   search sent, over 180ms, the time the clear button takes to come. It is
    movement across the icon, so it eases in and out, on the shuffle's own
    curve, and it is still moving when the first run starts (120ms in), so
    the two read as one move. On the strong ease-out the cards turned 6° in

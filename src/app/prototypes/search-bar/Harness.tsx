@@ -44,6 +44,9 @@ import { TYPING, play } from "./typing";
 //    and Vanish Input", which Ronny brought) → Original; Back 15, Back 5, Through
 //    15, Through 5 → Through 15, kept: the words leave 15px upward and come
 //    back up from 15px below, 300ms at a constant speed.
+// 8. Nov 13: "Search cards", after a council round: Now, Gentle, Hold + blur,
+//    Instant → Instant: keys never move the words; the clear button fades
+//    them back in.
 
 // DESIGN.md § Known hard content, the lines that fit a search bar.
 const SAMPLES = [

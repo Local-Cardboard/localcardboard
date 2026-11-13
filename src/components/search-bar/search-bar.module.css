@@ -29,8 +29,7 @@
   --sb-shadow: var(--color-shadow);
 
   --sb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  /* What moves or morphs on screen eases in and out: the icon's morph, and the
-     words that come back beside it. */
+  /* What moves or morphs on screen eases in and out: the icon's morph. */
   --sb-move: cubic-bezier(0.77, 0, 0.175, 1);
   /* How long anything takes to fade out: quicker than it came in. SearchBar.tsx
      takes it out of the page after the same time (LEAVE_MS). */
@@ -131,13 +130,10 @@
 /* 44px to press, a 16px icon to see (ClearIcon.tsx). The button does the
    coming and going; the icon holds still inside it.
 
-   It comes with the first letter, together with "Search cards" leaving: the
-   same start and the same 180ms, so the two read as one answer to the
-   letter. The words are what the eye is on, so they travel 15px; the clear
-   button only grows from 85%. It goes when the bar is emptied, on the very
-   clock the words come back on (250ms, the strong ease-out, with the fan
-   opening), so it sinks as they rise. Going in the bar's quicker fade-out
-   time, it was gone before the words had moved (Ronny, Nov 13).
+   It comes with the first letter, in 180ms, as "Search cards" goes (at
+   once). It goes when the bar is emptied, in 250ms on the strong ease-out,
+   with the fan opening. Going in the bar's quicker fade-out time, it was
+   gone before anything else had moved (Ronny, Nov 13).
 
    Its fade has the gentle ease-out, not the strong one: on the strong curve
    a fade this short is nine-tenths over in its first two frames, and on a
@@ -240,16 +236,16 @@
 }
 
 /* The field's own placeholder is kept for what reads the page without our
-   styles, and hidden: `.words` draws it, so it can move. */
+   styles, and hidden: `.words` draws it, so it can fade after a clear. */
 .input::placeholder {
   color: transparent;
 }
 
-/* "Search cards", exactly where typed text starts. The first letter sends it
-   15px up and out; when the bar is cleared it comes back up from 15px below
-   (Ronny's "Through 15", Nov 9, from Aceternity UI's vanish input). It starts
-   fast and settles, out in 180ms (SearchBar.tsx's WORDS_MS). Coming back is
-   timed with the icon's morph, below. */
+/* "Search cards", exactly where typed text starts. Keys never move it:
+   typing, pasting and deleting hide and show it in the same frame as the
+   text, since a keyboard action is repeated hundreds of times a day (Ronny's
+   "Instant", Nov 13, from the council; until then it rose 15px out and back,
+   "Through 15", Nov 9). */
 .words {
   position: absolute;
   left: 48px;
@@ -263,33 +259,17 @@
   white-space: nowrap;
   color: var(--sb-placeholder);
   font-size: max(1rem, 16px);
-  /* Coming back. The words only come back when the bar is emptied, which is
-     also when the cards beside them open into the fan again
-     (search-icon.module.css, part 2: 250ms on the strong ease-out). The two
-     are one gesture, on the fan's curve and clock: the words rise as the
-     cards open, and the clear button goes on the same clock. (Until Nov 13
-     emptying morphed the cards back into the magnifier, and the words came
-     back on that morph's 260ms ease-in-out.) If a shuffle run is under way
-     the cards finish it first, as they always do; the words don't wait. */
-  transition:
-    opacity 250ms var(--sb-ease-out),
-    transform 250ms var(--sb-ease-out);
 }
 
-/* Leaving answers a letter typed, so it starts fast and at once. */
-.words[data-leaving] {
-  opacity: 0;
-  transform: translateY(-15px);
-  transition:
-    opacity 180ms var(--sb-ease-out),
-    transform 180ms var(--sb-ease-out);
+/* The clear button is a press, not a key: after it the words fade back in,
+   opacity only, in 150ms. */
+.words[data-fade] {
+  transition: opacity 150ms var(--sb-ease-out);
 }
 
-/* Only after something has been typed: on first paint the words don't move. */
 @starting-style {
-  .words[data-returning] {
+  .words[data-fade] {
     opacity: 0;
-    transform: translateY(15px);
   }
 }
 
@@ -567,13 +547,8 @@
   .clear,
   .badge,
   .line,
-  .panel,
-  .words {
+  .panel {
     transition-property: opacity;
-  }
-
-  .words[data-leaving] {
-    transform: none;
   }
 
   .badge[data-leaving],
@@ -588,7 +563,6 @@
   @starting-style {
     .badge,
     .panel,
-    .words[data-returning],
     .under > :is(.line, .notice) {
       transform: none;
       filter: none;
