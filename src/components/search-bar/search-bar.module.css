@@ -69,10 +69,16 @@
   transition: transform 140ms var(--sb-ease-out);
 }
 
-/* A press shrinks it and lightens it, the moment the finger lands. */
+/* A press shrinks it and lightens it, the moment the finger lands. Only a
+   finger or a mouse shrinks it: a key (Space) only lightens it, since
+   keyboard actions get no motion (the council, Nov 13). */
 .filterButton:active,
 .search[data-show="pressed"] .filterButton {
   background: var(--sb-button-pressed);
+}
+
+.filterButton:not(:focus-visible):active,
+.search[data-show="pressed"] .filterButton {
   transform: scale(0.96);
 }
 
@@ -172,7 +178,7 @@
 }
 
 /* The press is the round button's: a small shrink in 140ms. */
-.clear[data-shown]:active {
+.clear[data-shown]:not(:focus-visible):active {
   transform: scale(0.96);
   transition-duration: 180ms, 140ms;
 }
@@ -335,11 +341,12 @@
   isolation: isolate;
   transition:
     opacity 200ms var(--sb-ease-out),
-    transform 200ms var(--sb-ease-out);
+    transform 140ms var(--sb-ease-out);
 }
 
-/* A press shows a pill behind the words and shrinks them a little, as the
-   round button beside it does: scale 0.96 in 140ms. */
+/* A press shows a pill behind the words and, from a finger or a mouse,
+   shrinks them a little, as the round button beside it does: scale 0.96,
+   140ms each way. */
 .line::before {
   content: "";
   position: absolute;
@@ -353,9 +360,8 @@
   background: var(--sb-line-pressed);
 }
 
-.line:active {
+.line:not(:focus-visible):active {
   transform: scale(0.96);
-  transition-duration: 200ms, 140ms;
 }
 
 /* Filters coming on: the line drops in from the bar. */
@@ -367,7 +373,7 @@
 }
 
 /* The line and the notice trade places as one soft crossfade: the same 200ms
-   and the same gentle curve for both, nothing sliding, and a 2px blur at the
+   on `ease` for both, nothing sliding, and a 2px blur at the
    faint end so the two lines of words read as one changing into the other.
    (A fast fade-out under a fast, sliding fade-in showed both at once.) */
 .under:has(.notice) .line,
@@ -390,6 +396,13 @@
 .notice[data-leaving] {
   opacity: 0;
   filter: blur(2px);
+}
+
+/* From the keyboard ("Clear filters" or Undo pressed with a key), the two
+   trade places at once (SearchBar.tsx's data-snap). */
+.under .line[data-snap],
+.under .notice[data-snap] {
+  transition: none;
 }
 
 /* With no notice to trade with, the line just fades, quickly. */
@@ -522,6 +535,11 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+  transition: transform 140ms var(--sb-ease-out);
+}
+
+.textButton:not(:focus-visible):active {
+  transform: scale(0.96);
 }
 
 .textButton:active {
@@ -574,7 +592,7 @@
 }
 
 /* Reduced motion: nothing moves or shuffles. What comes and goes still fades,
-   so a change is seen; presses swap at once. The icon's own rules are in
+   so a change is seen; presses only lighten. The icon's own rules are in
    search-icon.module.css. */
 @media (prefers-reduced-motion: reduce) {
   .filterButton,
@@ -616,9 +634,24 @@
     transition: opacity 200ms var(--sb-ease-out);
   }
 
+  /* The line and the notice trade places by opacity alone, unblurred. */
+  .under:has(.notice) .line,
+  .notice {
+    transition: opacity 200ms ease;
+  }
+
+  /* Presses only lighten; nothing shrinks. */
+  .filterButton:not(:focus-visible):active,
+  .clear[data-shown]:not(:focus-visible):active,
+  .line:not(:focus-visible):active,
+  .textButton:not(:focus-visible):active {
+    transform: none;
+  }
+
   @starting-style {
     .badge,
-    .under :is(.line, .notice) {
+    .under :is(.line, .notice),
+    .under:has(.notice) .line {
       transform: none;
       filter: none;
     }

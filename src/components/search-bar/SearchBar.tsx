@@ -187,6 +187,15 @@ export function SearchBar({
   const [snap, setSnap] = useState(false);
   if (lineHere.leaving && turned !== open && !snap) setSnap(true);
   const panelHere = usePresence(open, LEDGER_LEAVE_MS);
+  // "Clear filters" or Undo pressed with a key: the ledger, the line and the
+  // notice change at once (keyboard actions get no motion; the council, Nov
+  // 13). It lasts as long as the swap.
+  const [keyedSwap, setKeyedSwap] = useState(false);
+  useEffect(() => {
+    if (!keyedSwap) return;
+    const timer = setTimeout(() => setKeyedSwap(false), SWAP_MS);
+    return () => clearTimeout(timer);
+  }, [keyedSwap]);
   const noticeHere = usePresence(noticeUp, SWAP_MS);
 
   const input = useRef<HTMLInputElement>(null);
@@ -385,6 +394,7 @@ export function SearchBar({
                   type="button"
                   className={styles.line}
                   data-leaving={lineHere.leaving || undefined}
+                  data-snap={keyedSwap || undefined}
                   // Read aloud as words, not "plus 3".
                   aria-label={`Filtered by ${named}${more > 0 ? `, and ${more} more` : ""}`}
                   inert={lineHere.leaving}
@@ -413,7 +423,7 @@ export function SearchBar({
                   className={styles.panel}
                   data-leaving={panelHere.leaving || undefined}
                   // At once from the keyboard.
-                  data-snap={(snap && !lineHere.leaving) || undefined}
+                  data-snap={(snap && !lineHere.leaving) || keyedSwap || undefined}
                   inert={panelHere.leaving}
                 >
                   <div className={styles.body}>
@@ -425,6 +435,7 @@ export function SearchBar({
                       className={styles.textButton}
                       onClick={(e) => {
                         if (e.detail === 0) focusNext.current = "undo";
+                        setKeyedSwap(e.detail === 0);
                         setCleared(filters);
                         setToggled(false);
                         onClearFilters();
@@ -441,6 +452,7 @@ export function SearchBar({
             <div
               className={styles.notice}
               data-leaving={noticeHere.leaving || undefined}
+              data-snap={keyedSwap || undefined}
               inert={noticeHere.leaving}
             >
               <span aria-hidden="true">Filters cleared</span>
@@ -450,6 +462,7 @@ export function SearchBar({
                 className={styles.textButton}
                 onClick={(e) => {
                   if (e.detail === 0) focusNext.current = "line";
+                  setKeyedSwap(e.detail === 0);
                   setCleared(null);
                   onUndoClear(cleared ?? []);
                 }}
