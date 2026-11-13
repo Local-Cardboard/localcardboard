@@ -84,4 +84,5 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
+- A fresh worktree has no graphify-out/graph.json: run `graphify update .` there before the first code lookup.
 - When delegating to Codex or Antigravity through T3 Code, start every task prompt with: run `graphify query "<task question>"` before any grep or file read (run `graphify update .` first if graphify-out/graph.json is missing), and run `graphify update .` after changing code.
