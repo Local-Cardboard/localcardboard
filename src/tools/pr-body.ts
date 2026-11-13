@@ -7,16 +7,19 @@
 //   npm run pr:body 372 "Review comments turned down" turned-down.md
 //   npm run pr:body -- 372 "Only CodeRabbit" --remove
 //
-// A section is a `## ` heading of SECTIONS (any case) and runs to the next `## `
-// heading or the footer line (`🤖 Generated with …`). The `Closes #<n>` lines
+// A section is a `## ` heading of SECTIONS (any case, in the argument and the
+// body) and runs to the next `## ` heading or the footer line (`🤖 Generated
+// with …`); lines inside a ``` or ~~~ code fence are never either. The file's
+// blank lines at the start and whitespace at the end are dropped, its first
+// line's indentation kept. The `Closes #<n>` lines
 // above the first heading, the footer and all below it (an outside reviewer's
 // summary) stay as they are. The body is read, that section changed, and the
 // body written back whole; a failed read writes nothing. A relative path is
 // read from the folder npm was run in (npm's INIT_CWD).
 //
 // Exit codes: 0 written (or nothing to remove), 1 GitHub's read or write failed,
-// 2 a wrong argument, a section not in SECTIONS, or a file that can't be read
-// or is empty (nothing written).
+// 2 a wrong argument, a section not in SECTIONS, or a file that can't be read,
+// is empty or has a `## ` heading outside a fence (nothing written).
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -63,13 +66,25 @@ export async function runPrBody(args: string[], deps: PrBodyDeps): Promise<numbe
   let text: string | null = null;
   if (file !== "--remove") {
     try {
-      text = deps.readFile(file).trim();
+      // Blank lines at the start and whitespace at the end go; the first line's
+      // indentation (an indented code block) stays.
+      text = deps
+        .readFile(file)
+        .replace(/^(?:[ \t]*\r?\n)+/, "")
+        .trimEnd();
     } catch (error) {
       deps.print(`Couldn't read ${file}: ${(error as Error).message}`);
       return 2;
     }
-    if (text === "") {
+    if (text.trim() === "") {
       deps.print(`${file} is empty; to take the section out, use --remove.`);
+      return 2;
+    }
+    const heading = unfenced(text.split("\n")).findIndex((line) => line?.startsWith("## "));
+    if (heading !== -1) {
+      deps.print(
+        `${file} has a \`## \` heading of its own (line ${heading + 1}); use \`### \` inside a section.`,
+      );
       return 2;
     }
   }
@@ -104,23 +119,26 @@ export async function runPrBody(args: string[], deps: PrBodyDeps): Promise<numbe
  */
 function withSection(body: string, name: string, text: string | null) {
   const lines = body.split("\n");
-  const footer = lines.findIndex((line) => line.startsWith("🤖 Generated with"));
+  const outside = unfenced(lines);
+  const footer = outside.findIndex((line) => line?.startsWith("🤖 Generated with"));
   const end = footer === -1 ? lines.length : footer;
-  const starts = lines.flatMap((line, at) => (at < end && line.startsWith("## ") ? [at] : []));
+  const starts = outside.flatMap((line, at) => (at < end && line?.startsWith("## ") ? [at] : []));
   const head = lines.slice(0, starts[0] ?? end);
   const sections = starts.map((start, k) => ({
     name: lines[start]!.slice(3).trim(),
     lines: lines.slice(start, starts[k + 1] ?? end),
   }));
   const fresh = text === null ? [] : [`## ${name}`, "", ...text.split("\n"), ""];
-  const at = sections.findIndex((section) => section.name === name);
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const at = sections.findIndex((section) => same(section.name, name));
   let done;
   if (at !== -1) {
     sections[at]!.lines = fresh;
     done = text === null ? "removed" : "replaced";
   } else if (text === null) return null;
   else {
-    const order = (section: { name: string }) => SECTIONS.indexOf(section.name);
+    const order = (section: { name: string }) =>
+      SECTIONS.findIndex((known) => same(known, section.name));
     const before = sections.findIndex((section) => order(section) > SECTIONS.indexOf(name));
     const place = before === -1 ? sections.length : before;
     const above = place === 0 ? head : sections[place - 1]!.lines;
@@ -130,6 +148,24 @@ function withSection(body: string, name: string, text: string | null) {
   }
   const all = [...head, ...sections.flatMap((section) => section.lines), ...lines.slice(end)];
   return { body: all.join("\n"), done };
+}
+
+/**
+ * The lines with those inside a code fence (``` or ~~~, and the fence lines
+ * themselves) blanked to undefined, so a `## ` or footer line there is text.
+ */
+function unfenced(lines: string[]): (string | undefined)[] {
+  let fence: string | null = null; // the opening run, e.g. "````"
+  return lines.map((line) => {
+    const run = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence === null) {
+      if (run) fence = run;
+      return run ? undefined : line;
+    }
+    if (run && run[0] === fence[0] && run.length >= fence.length && line.trim() === run)
+      fence = null;
+    return undefined;
+  });
 }
 
 if (process.argv[1]?.endsWith("pr-body.ts")) {

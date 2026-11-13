@@ -37,8 +37,12 @@ const BODY = [
   "* **New Features**",
 ].join("\n");
 
-async function ran(args: string[], options: { file?: string; failing?: string } = {}) {
-  const github = standIn({ wording: { ...WORDING, body: BODY }, failing: options.failing });
+async function ran(
+  args: string[],
+  options: { file?: string; failing?: string; body?: string } = {},
+) {
+  const body = options.body ?? BODY;
+  const github = standIn({ wording: { ...WORDING, body }, failing: options.failing });
   const merger = mergerStandIn();
   const lines: string[] = [];
   const code = await runPrBody(args, {
@@ -106,5 +110,64 @@ describe("pr:body", () => {
     expect(written).toEqual([]);
     expect(printed).toBe("Couldn't read #372's body: HTTP 502: Bad Gateway. Nothing written.");
     expect(code).toBe(1);
+  });
+
+  it("finds headings and the footer only outside code fences, and in any case", async () => {
+    // #377 fix round: a `## ` line or the footer inside ``` or ~~~ is text, not a boundary.
+    const fenced = [
+      "Closes #358",
+      "",
+      "## summary",
+      "",
+      "```md",
+      "## Evidence",
+      "```",
+      "~~~",
+      FOOTER,
+      "~~~",
+      "",
+      "## Evidence",
+      "",
+      "Before.",
+      "",
+      FOOTER,
+    ].join("\n");
+    const file = "Fenced:\n\n```\n## Decided\n```\n";
+    const replaced = await ran(["372", "Summary", "x.md"], { body: fenced, file });
+
+    const after = fenced.replace(
+      fenced.slice(fenced.indexOf("## summary"), fenced.indexOf("## Evidence\n\nBefore")),
+      "## Summary\n\nFenced:\n\n```\n## Decided\n```\n\n",
+    );
+    expect(replaced.written).toEqual([{ pr: 372, body: after }]);
+    expect(replaced.printed).toBe('#372: "Summary" replaced.');
+
+    const removed = await ran(["372", "SUMMARY", "--remove"], { body: fenced });
+    expect(removed.written[0]?.body).toBe(
+      fenced.replace(/## summary[\s\S]*?(?=## Evidence\n\nBefore)/, ""),
+    );
+    expect(removed.printed).toBe('#372: "Summary" removed.');
+  });
+
+  it("keeps the file's first-line indentation and refuses a heading of our level in it", async () => {
+    const indented = await ran(["372", "Decided", "x.md"], {
+      file: "\n  \n    npm run pr:body\n- Kept.\n\n  \n",
+    });
+    expect(indented.written[0]?.body).toContain(
+      "## Decided\n\n    npm run pr:body\n- Kept.\n\n## Only Hydrogen",
+    );
+
+    for (const file of [" \n\t\n", ""]) {
+      const blank = await ran(["372", "Decided", "x.md"], { file });
+      expect(blank.written).toEqual([]);
+      expect(blank.code).toBe(2);
+    }
+
+    const heading = await ran(["372", "Decided", "x.md"], { file: "- New.\n\n## Extra\n" });
+    expect(heading.written).toEqual([]);
+    expect(heading.printed).toBe(
+      "x.md has a `## ` heading of its own (line 3); use `### ` inside a section.",
+    );
+    expect(heading.code).toBe(2);
   });
 });
