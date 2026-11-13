@@ -100,7 +100,10 @@ function leavesMain({ sub, args, dir }) {
     );
   if (args.some((word) => /^-[bB]|^--(orphan|detach)$/.test(word))) return true;
   // A checkout of files (`--`, or a path that isn't a commit) stays on its branch.
-  if (args.includes("--") || !named[0] || named[0] === "main") return false;
+  if (args.includes("--")) return false;
+  // `-` is the branch the folder was on before.
+  if (args.includes("-")) return git(dir, "rev-parse", "--abbrev-ref", "@{-1}") !== "main";
+  if (!named[0] || named[0] === "main") return false;
   // A name only a remote has is a branch too: git makes the local one from it.
   return (
     git(dir, "rev-parse", "--verify", "--quiet", `${named[0]}^{commit}`) !== null ||
@@ -121,6 +124,8 @@ function pushesMain({ args, dir }) {
     dir !== null && git(dir, "symbolic-ref", "--quiet", "--short", "HEAD") === "main";
   // Every branch at once takes main with it.
   if (args.some((word) => /^--(all|mirror|branches)$/.test(word))) return true;
+  // Tags alone push no branch.
+  if (!refspecs.length && args.includes("--tags")) return false;
   if (!refspecs.length) return onMain();
   // `HEAD` with no destination pushes the branch its folder is on.
   return refspecs.some((refspec) => {

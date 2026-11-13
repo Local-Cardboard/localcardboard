@@ -74,6 +74,10 @@ describe("the main-guard hook", () => {
     git(shared, "update-ref", "refs/remotes/origin/topic", "HEAD");
     expect(bash("git checkout topic")).toEqual(stopped(named));
     expect(bash("git checkout README.md")).toEqual(passes);
+    // `-` goes back to the branch the folder was on before: here, design.
+    git(shared, "switch", "-q", "design");
+    git(shared, "switch", "-q", "main");
+    expect(bash("git checkout -")).toEqual(stopped(named));
     expect(bash("git checkout design")).toEqual(stopped(named));
     expect(bash("git switch main")).toEqual(passes);
     expect(bash("git pull")).toEqual(passes);
@@ -105,6 +109,7 @@ describe("the main-guard hook", () => {
     expect(push("git push", shared)).toEqual(stopped(viaPr));
     expect(push("git push origin HEAD", shared)).toEqual(stopped(viaPr));
     expect(push("git push --all origin")).toEqual(stopped(viaPr));
+    expect(push("git push --tags origin", shared)).toEqual(passes);
     expect(push("git push --repo origin HEAD:main")).toEqual(stopped(viaPr));
     expect(push("git push -u origin HEAD")).toEqual(passes);
     expect(push("git push -u origin m15-385")).toEqual(passes);
