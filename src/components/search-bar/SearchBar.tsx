@@ -76,11 +76,12 @@ const UNDO_MS = 8000;
 /** How long a fade-out takes; the stylesheet's `--sb-leave` is the same number. */
 const LEAVE_MS = 120;
 /**
- * The ledger takes 280ms to close (the stylesheet's .panel[data-leaving] and
- * the line's card after it): its own time, not the bar's quick fade-out, so
- * it rolls back up into the line where it came from.
+ * The ledger's panel rolls back up into the line in 200ms (the stylesheet's
+ * .panel[data-leaving]), its own time, not the bar's quick fade-out; it
+ * stays in the page that long, plus a frame. The line's card dissolves after
+ * it, to 240ms.
  */
-const LEDGER_LEAVE_MS = 280;
+const LEDGER_LEAVE_MS = 220;
 /** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
 const SWAP_MS = 220;
 /**

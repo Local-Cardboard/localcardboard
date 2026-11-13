@@ -37,7 +37,8 @@
   /* The ledger's own clock (Ronny's "Middle", Nov 13): it opens in 380ms on
      the gentle ease-out, an ease-out whose speed is spread over the move, so
      the opening is seen; on the strong one most of it was over in the first
-     few frames. It closes in 280ms (SearchBar.tsx's LEDGER_LEAVE_MS). */
+     few frames. It closes in 240ms; the panel's part ends at 200ms
+     (SearchBar.tsx's LEDGER_LEAVE_MS). */
   --sb-ledger-open: 380ms;
   --sb-gentle: cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
@@ -318,28 +319,53 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  /* Closing the ledger, the card around the line goes last: it waits while
-     the panel rolls up into it (120ms), then dissolves in 120ms. */
+  /* Its own layer, so the card's ground (::before) sits under its words and
+     above the page. Closing, the corners go back once the ground is gone. */
+  isolation: isolate;
   transition:
     opacity 200ms var(--sb-ease-out),
     transform 200ms var(--sb-ease-out),
-    background-color 120ms var(--sb-gentle) 120ms,
-    border-radius 120ms var(--sb-gentle) 120ms;
+    border-radius 0s linear 260ms;
 }
 
-/* Open, the line is the top of one card with the ledger: it takes the
-   panel's ground, and the panel hangs from it. */
-.line[aria-expanded="true"] {
+/* Open, the line is the top of one card with the ledger. Its ground is a
+   face that fades (opacity, on the compositor), on the very clock the
+   panel's does: 200ms on the gentle ease-out. Faded as a background colour
+   on a clock of its own, a lighter panel hung under a half-faded line for
+   most of the opening (the council, Nov 13). The corners take their open
+   shape at once, while the face is still clear. Closing, the face waits while
+   the panel rolls up into it (120ms), then dissolves in 120ms. */
+.line::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
   background: var(--sb-panel);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms var(--sb-gentle) 120ms;
+}
+
+.line[aria-expanded="true"] {
   border-radius: 24px 24px 0 0;
-  transition-duration: 200ms, 200ms, var(--sb-ledger-open), var(--sb-ledger-open);
+  transition-duration: 200ms, 200ms, 0s;
   transition-delay: 0ms;
+}
+
+.line[aria-expanded="true"]::before {
+  opacity: 1;
+  transition: opacity 200ms var(--sb-gentle);
 }
 
 /* From the keyboard the card comes and goes at once (keyboard actions get no
    animation); the line's own coming and going still fades. */
 .line[data-snap] {
   transition-property: opacity, transform;
+}
+
+.line[data-snap]::before {
+  transition: none;
 }
 
 /* Filters coming on: the line drops in from the bar. */
@@ -396,18 +422,25 @@
   background: var(--sb-line-pressed);
 }
 
-/* Open, the summary gives way to a "Filters" heading, one after the other,
-   never both at once: the summary is gone (80ms) before the heading comes
-   (150ms). Closing, the heading goes as the card finishes rolling up (from
-   100ms) and the summary comes back last (from 180ms, 100ms). */
+/* Open, the summary and the "Filters" heading trade places as one
+   crossfade: the same clock and curve for both, from the same left edge, and
+   a 2px blur at the faint end, so one word turns into the other (160ms).
+   Closing, they trade back once the words in the panel have gone (140ms from
+   100ms). One after the other, the line stood empty between them and the
+   summary popped back in (Ronny and the council, Nov 13). */
 .lineWords,
 .more {
-  transition: opacity 100ms var(--sb-gentle) 180ms;
+  transition:
+    opacity 140ms var(--sb-gentle) 100ms,
+    filter 140ms var(--sb-gentle) 100ms;
 }
 
 .line[aria-expanded="true"] :is(.lineWords, .more) {
   opacity: 0;
-  transition: opacity 80ms ease-out;
+  filter: blur(2px);
+  transition:
+    opacity 160ms var(--sb-gentle),
+    filter 160ms var(--sb-gentle);
 }
 
 .heading {
@@ -416,13 +449,19 @@
   color: var(--sb-line-label);
   font-weight: 600;
   opacity: 0;
+  filter: blur(2px);
   pointer-events: none;
-  transition: opacity 80ms var(--sb-gentle) 100ms;
+  transition:
+    opacity 140ms var(--sb-gentle) 100ms,
+    filter 140ms var(--sb-gentle) 100ms;
 }
 
 .line[aria-expanded="true"] .heading {
   opacity: 1;
-  transition: opacity 150ms ease-out 80ms;
+  filter: none;
+  transition:
+    opacity 160ms var(--sb-gentle),
+    filter 160ms var(--sb-gentle);
 }
 
 .line[data-snap] :is(.lineWords, .more, .heading) {
@@ -472,7 +511,7 @@
 /* The ledger (Ronny's "Middle", Nov 13, after an activity dropdown he
    brought). Open, the line and the panel are one card over the page, so
    nothing below moves: the panel hangs from the line and rolls down out of
-   it, solid within 150ms, while the rows rise into place one after another.
+   it, solid within 200ms (with the line's face), while the rows rise into place one after another.
    The roll is a clip, so the words never scale; the clip leaves room at the
    sides and bottom for the shadow. */
 .panel {
@@ -487,7 +526,7 @@
   clip-path: inset(0 -40px -48px -40px);
   transition:
     clip-path var(--sb-ledger-open) var(--sb-gentle),
-    opacity 150ms ease-out;
+    opacity 200ms var(--sb-gentle);
 }
 
 @starting-style {
@@ -497,10 +536,10 @@
   }
 }
 
-/* Closing is the opening played back, quicker (280ms in all, against about
+/* Closing is the opening played back, quicker (240ms in all, against about
    650ms): the words fade first (100ms), so the edge never cuts through them,
    and the panel rolls back up into the line (200ms) as the arrow turns; then
-   the line's card dissolves (.line). Leaving is one gesture: no rows one by
+   the line's card dissolves (.line::before). Leaving is one gesture: no rows one by
    one. */
 .panel[data-leaving] {
   clip-path: inset(0 -40px 100% -40px);
@@ -695,6 +734,21 @@
 
   .panel[data-snap],
   .panel[data-snap][data-leaving] {
+    transition: none;
+  }
+
+  /* The line's ground fades with the panel; its words trade places unblurred. */
+  .line::before,
+  .line[aria-expanded="true"]::before {
+    transition: opacity 150ms ease-out;
+  }
+
+  .line :is(.lineWords, .more, .heading),
+  .line[aria-expanded="true"] :is(.lineWords, .more, .heading) {
+    filter: none;
+  }
+
+  .line[data-snap]::before {
     transition: none;
   }
 
