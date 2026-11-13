@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   FILTER_SETS,
   LONGEST_NAME,
@@ -11,6 +11,7 @@ import {
 import { SearchBar } from "@/components/search-bar/SearchBar";
 import { siteFont } from "@/components/site-font";
 import styles from "./harness.module.css";
+import { TYPING, play } from "./typing";
 
 // The search bar Ronny kept (docs/agents/design.md § Designing a component,
 // step 2), on a page for trying it with hard content. The picker is gone:
@@ -78,11 +79,14 @@ export function Harness() {
   const [status, setStatus] = useState<"idle" | "searching" | "found">("idle");
 
   const filters = on ? filterSet(setKey) : [];
+  // The typing being played into the bar, if any; a new one stops the last.
+  const playing = useRef(0);
+  const phone = useRef<HTMLDivElement>(null);
 
   return (
     <div className={styles.page}>
       {/* The phone: 375px, dark ground. Parts not designed yet are labelled boxes. */}
-      <div className={styles.phone} data-frame="Phone" style={siteFont}>
+      <div ref={phone} className={styles.phone} data-frame="Phone" style={siteFont}>
         <div className={styles.box} style={{ height: 56 }}>
           Top bar
         </div>
@@ -162,6 +166,25 @@ export function Harness() {
           {SAMPLES.map((s) => (
             <button key={s.label} type="button" onClick={() => setText(s.text)}>
               {s.label}
+            </button>
+          ))}
+        </div>
+        <p>
+          <strong>Typing to try</strong> (played into the bar, to watch the icon)
+        </p>
+        <div className={styles.samples}>
+          {TYPING.map((t) => (
+            <button
+              key={t.label}
+              type="button"
+              onClick={() => {
+                const input = phone.current?.querySelector<HTMLInputElement>('input[name="q"]');
+                if (!input) return;
+                const id = ++playing.current;
+                void play(input, t.steps, () => playing.current === id);
+              }}
+            >
+              {t.label}
             </button>
           ))}
         </div>
