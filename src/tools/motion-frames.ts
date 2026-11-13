@@ -21,7 +21,10 @@
 //
 // Options:
 //   --at=<ms,ms,…>       the frames' times (default 0,100,200,300)
-//   --selector=<css>     picture this element (its first match), not the view
+//   --selector=<css>     picture this element (its first match), not the view.
+//                        CSS-module class names are renamed when the page is
+//                        built, so match part of one ([class*=chevron]) or an
+//                        attribute, not .chevron
 //   --scale=<n>          draw each frame n times larger, pixels kept square (1)
 //   --own-clock          put each animation at --at ms from its own start (its
 //                        rate not applied), which lines up loops that began at
@@ -152,6 +155,14 @@ async function frame(page: import("playwright-core").Page, o: FramesOptions, ms:
     () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))),
   );
   const target = o.selector ? page.locator(o.selector).first() : page;
+  // Checked once the steps have run, so an element they bring in counts; a
+  // screenshot of a missing one would wait out Playwright's 30 s.
+  if (o.selector && !(await page.locator(o.selector).count()))
+    throw new Error(
+      `No element matches --selector=${o.selector}. CSS-module class names are renamed when ` +
+        "the page is built (.chevron becomes search-bar-module__…__chevron), so match part " +
+        "of one ([class*=chevron]) or an attribute.",
+    );
   return { png: await target.screenshot({ animations: "allow" }), count };
 }
 
