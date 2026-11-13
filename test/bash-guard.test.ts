@@ -34,6 +34,68 @@ describe("the bash-guard hook", () => {
     expect(bash("cd /some/folder && gh issue view 41 --json title,body,comments")).toEqual(passes);
   });
 
+  it("stops a PR opened without its milestone, and names the flag", () => {
+    const useMilestone =
+      'Open a PR with its milestone: gh pr create --milestone "<milestone>" …; repo-wide upkeep with none: LCB_NO_MILESTONE=1 gh pr create …\n';
+    expect(bash("gh pr create --title x")).toEqual({ code: 2, said: useMilestone });
+    expect(bash('gh pr create --title x --milestone "M15: Hooks for written rules"')).toEqual(
+      passes,
+    );
+    expect(bash("gh pr create --title x --milestone=M15")).toEqual(passes);
+    expect(bash("LCB_NO_MILESTONE=1 gh pr create --title x")).toEqual(passes);
+    expect(bash("GH_TOKEN=x gh pr create --title x")).toEqual({ code: 2, said: useMilestone });
+    // The repository named first, and the same prefixes on the issue row.
+    expect(bash("gh -R local-cardboard/localcardboard pr create --title x")).toEqual({
+      code: 2,
+      said: useMilestone,
+    });
+    expect(bash("GH_TOKEN=x gh issue view 41").code).toBe(2);
+    expect(bash("GH_TOKEN=x gh issue view 41 --json title")).toEqual(passes);
+  });
+
+  it("stops a PR command that hides its own output, silenced or piped", () => {
+    const runBare =
+      "Run the PR commands bare, as npm run pr:<name> <n>: no -s or --silent, and no pipe into tail, head or grep (docs/agents/pull-requests.md)\n";
+    for (const command of [
+      "npm run -s pr:ready 3",
+      "npm run --silent pr:findings 3",
+      "npm run pr:ready 3 | tail -5",
+      "npm run pr:reply 3 f.json | tail -2",
+      "cd /w && npm run pr:merge 3 |& grep ready",
+      "npm run pr:ready 3 2>&1 | tail -5",
+    ]) {
+      expect(bash(command)).toEqual({ code: 2, said: runBare });
+    }
+    expect(bash("npm run pr:ready 3")).toEqual(passes);
+    // Only the pipeline the PR command is in counts.
+    expect(bash("npm run pr:ready 3 && git log | head -3")).toEqual(passes);
+  });
+
+  it("stops tests pointed at the card database, set in front or exported ahead", () => {
+    const throwaway =
+      "Tests reset the tables they touch: point DATABASE_URL at localcardboard_test or a throwaway database (createdb <worktree name>), never localcardboard\n";
+    for (const command of [
+      "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm test",
+      "export DATABASE_URL=postgresql:///localcardboard && npm run test -- test/x.test.ts",
+      "DATABASE_URL=postgres://u@localhost:5432/localcardboard?sslmode=disable npx vitest run",
+      "DATABASE_URL=postgresql:///localcardboard npm run -s test",
+    ]) {
+      expect(bash(command)).toEqual({ code: 2, said: throwaway });
+    }
+    for (const command of [
+      "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard_test npm test",
+      "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///t3-719a7555 npm test",
+      "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run search -- bolt",
+      // The value in front of the test command wins over one exported ahead, and unset clears it.
+      "export DATABASE_URL=postgresql:///localcardboard && DATABASE_URL=postgresql:///localcardboard_test npm test",
+      "export DATABASE_URL=postgresql:///localcardboard && unset DATABASE_URL && npm test",
+      // Set for the search only, then tests on PGlite.
+      "DATABASE_URL=postgresql:///localcardboard npm run search -- bolt && npm test",
+    ]) {
+      expect(bash(command)).toEqual(passes);
+    }
+  });
+
   it("lets through a call that only carries the words, in quotes or a heredoc", () => {
     expect(
       bash(`git commit -m "Stop gh issue view; run it with --json" -m 'a | gh issue view 41'`),
