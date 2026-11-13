@@ -1,5 +1,5 @@
 // Finds the Chromium the motion inspector's tools drive: CHROMIUM_PATH, else the
-// newest one under ~/.cache/ms-playwright.
+// newest one under ~/.cache/ms-playwright; and the environment to start it with.
 
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -25,4 +25,24 @@ export function findChromium() {
   throw new Error(
     "No Chromium found. Set CHROMIUM_PATH or run: npx playwright-core install chromium",
   );
+}
+
+// Chromium puts its single-instance socket at
+// $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket, 45 characters after the
+// folder, and Linux allows 107 in a socket's path. T3 Code gives Antigravity a
+// 69-character TMPDIR, and Chromium crashed at start ("Socket path too long").
+// --user-data-dir doesn't help: Playwright already sets it and the socket
+// still goes under TMPDIR. WebKit makes no such socket.
+const longestTmp = 107 - 45;
+
+/**
+ * The environment to launch Chromium with: `env` with TMPDIR=/tmp when its temp
+ * folder is too long for Chromium's socket, otherwise `env` as given. Only
+ * Chromium's copy changes; the tool keeps its own. /tmp is RAM-backed here
+ * (CLAUDE.local.md), and Playwright removes the profile when Chromium closes.
+ */
+export function chromiumEnv(env = process.env) {
+  // What Chromium reads, as os.tmpdir() does: TMPDIR without a trailing slash.
+  const tmp = (env.TMPDIR ?? "").replace(/\/+$/, "");
+  return tmp.length > longestTmp ? { ...env, TMPDIR: "/tmp" } : env;
 }
