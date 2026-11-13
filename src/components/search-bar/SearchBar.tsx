@@ -3,6 +3,7 @@ import { AdvancedSearchIcon } from "./AdvancedSearchIcon";
 import { ClearIcon } from "./ClearIcon";
 import type { FilterGroup } from "./filters";
 import { ExprText, Ledger } from "./Ledger";
+import { OpenArrow } from "./OpenArrow";
 import { SearchIcon, type SearchIconState } from "./SearchIcon";
 import styles from "./search-bar.module.css";
 
@@ -32,7 +33,9 @@ import styles from "./search-bar.module.css";
 //   (SearchIcon.tsx)
 // - A tap on the line opens the ledger in a panel over the page, so nothing
 //   below moves: every filter in plain words, and "Clear filters". A press outside
-//   or Escape closes it.
+//   or Escape closes it. The arrow at the line's end points down at it, and
+//   turns over to point up while it is open, on the panel's clock
+//   (OpenArrow.tsx).
 // - "Search cards" in the empty bar is our own words, not the field's
 //   placeholder, so they can move: the first letter sends them 15px up and out,
 //   and clearing the bar brings them back up from 15px below (Ronny's "Through
@@ -109,18 +112,6 @@ const fieldProps = {
   autoCapitalize: "none",
   spellCheck: false,
 } as const;
-
-/** A square slot where one of Ronny's Quiver icons will go. */
-function IconSlot({ name, size }: { name: string; size: number }) {
-  return (
-    <span
-      className={styles.iconSlot}
-      style={{ width: size, height: size }}
-      title={`Icon · Quiver · ${name}`}
-      aria-hidden="true"
-    />
-  );
-}
 
 export function SearchBar({
   value,
@@ -383,7 +374,7 @@ export function SearchBar({
               </span>
               {more > 0 && <span className={styles.more}>+{more} more</span>}
               <span className={styles.chevron}>
-                <IconSlot name="open" size={16} />
+                <OpenArrow />
               </span>
             </button>
           )}

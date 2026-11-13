@@ -190,7 +190,7 @@ export function Harness() {
         </div>
         <p>
           Advanced search isn&rsquo;t designed yet, so the round button just turns the chosen sample
-          filters on and off. The dashed square is the slot for the one icon still to make: open.
+          filters on and off.
         </p>
       </div>
     </div>

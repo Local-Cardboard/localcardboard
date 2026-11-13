@@ -47,14 +47,6 @@
   white-space: nowrap;
 }
 
-.iconSlot {
-  flex: none;
-  display: block;
-  box-sizing: border-box;
-  border: 1px dashed currentColor;
-  border-radius: 3px;
-}
-
 /* The round advanced-search button. */
 .filterButton {
   position: relative;
@@ -412,6 +404,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The open arrow's box. It turns the arrow over on the panel's clock: 180ms
+   on the strong ease-out as the ledger opens, back the way it came in the
+   bar's quicker fade-out as it closes, so the two start and end together. */
 .chevron {
   flex: none;
   display: grid;
@@ -420,11 +415,12 @@
   height: 24px;
   margin-inline-start: auto;
   color: var(--sb-line-label);
-  transition: transform 180ms var(--sb-ease-out);
+  transition: transform var(--sb-leave) var(--sb-ease-out);
 }
 
 .line[aria-expanded="true"] > .chevron {
   transform: rotate(180deg);
+  transition-duration: 180ms;
 }
 
 /* The panel floats over the page and grows from the line that opened it. A
