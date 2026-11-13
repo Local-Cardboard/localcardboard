@@ -131,6 +131,25 @@ describe("the graph-update hook", () => {
     expect(stop()).toEqual(quiet);
   });
 
+  it("updates once after a file is moved and not edited", () => {
+    settle();
+    git("mv", "src/a.ts", "src/c.ts");
+    age(join(repo, "src", "c.ts"), -1000);
+    expect(stop()).toEqual(updated());
+    expect(stop()).toEqual(quiet);
+    git("commit", "-qm", "moved");
+    stop();
+  });
+
+  it("updates once after the checkout moves to a commit older than the graph", () => {
+    settle();
+    // The first commit, dated an hour ago.
+    git("checkout", "-q", "--detach", git("rev-list", "--max-parents=0", "HEAD").trim());
+    expect(stop()).toEqual(updated());
+    expect(stop()).toEqual(quiet);
+    git("checkout", "-q", "main");
+  });
+
   it("makes the graph when there is none", () => {
     rmSync(graph(), { force: true });
     expect(stop()).toEqual({ code: 0, said: "", calls: `update . in ${repo}\n` });
