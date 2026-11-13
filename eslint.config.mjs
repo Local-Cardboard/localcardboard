@@ -3,6 +3,7 @@ import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import prettier from "eslint-config-prettier/flat";
 import globals from "globals";
+import local from "./eslint-local-rules.mjs";
 
 // CODING_STANDARDS.md, Layout: a call nested inside a call inside a sql`…`
 // template, as sql.join(values.map(…)), is a piece to name first.
@@ -55,6 +56,12 @@ export default defineConfig([
     ],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
     rules: { "no-undef": "error" },
+  },
+  {
+    // #377: a test that checks only an exit code (eslint-local-rules.mjs).
+    files: ["test/**"],
+    plugins: { local },
+    rules: { "local/exit-code-only": "error" },
   },
   globalIgnores([
     ".claude/worktrees/**",
