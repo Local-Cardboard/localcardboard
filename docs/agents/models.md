@@ -48,6 +48,8 @@ tstack's `council` and `sol-loop` skills are not edited. Where they differ, this
 
 Every helper with a model or effort of its own is started with T3 Code's `delegate_task`; the first call in a thread comes after one `orchestrator_capabilities` call, which lists the providers, models and options on this machine. A helper sees only its task text, so the brief names the files to read: the ticket, the spec sections, and the doc for its role. `npm run pr:brief -- <role> <ticket>` prints that opening with the worktree, base and diff command filled in (usage at the top of `src/tools/pr-brief.ts`); write the ticket's particulars under it.
 
+A hook (`.claude/hooks/brief-guard.mjs`) stops a `codex` or `antigravity` task whose first paragraph isn't CLAUDE.md's graphify line, and an `antigravity` task that doesn't name `AGENTS.md`; `pr:brief` prints both.
+
 | Helper | Target | Also |
 | --- | --- | --- |
 | Builder | provider `claudeAgent`, model `claude-opus-5-5`, option `effort` | `isolation: "worktree"`, role `implementation` |

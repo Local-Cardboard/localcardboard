@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { gitIn, runPrBrief } from "@/tools/pr-brief";
 
@@ -46,6 +46,11 @@ function repository(where: "outside" | "inside") {
   const head = commit(tree, "b.ts", "two\n");
   return { main, tree, base, fixed, head };
 }
+
+// The opening paragraph CLAUDE.md asks of a Codex or Antigravity brief.
+const graphify =
+  'Run `graphify query "<task question>"` before any grep or file read (run `graphify update .` ' +
+  "first if graphify-out/graph.json is missing), and run `graphify update .` after changing code.";
 
 async function ran(args: string[], cwd: string) {
   const lines: string[] = [];
@@ -92,6 +97,8 @@ describe("pr:brief", () => {
 
     expect((await ran(["sol", "359", "--worktree", tree], main)).printed).toBe(
       [
+        graphify,
+        "",
         "You are Sol, reviewing ticket #359 in Local-Cardboard/localcardboard before its PR " +
           `opens. Your brief is \`docs/agents/sol-review.md\` in ${main}; read it first and ` +
           "follow it, including its report form.",
@@ -110,6 +117,8 @@ describe("pr:brief", () => {
     const fix = await ran(["sol-fix", "359", "--worktree", tree, "--since", fixed], main);
     expect(fix.printed).toBe(
       [
+        graphify,
+        "",
         "You are Sol, reviewing a fix round of ticket #359 in Local-Cardboard/localcardboard. " +
           `Your brief is \`docs/agents/sol-review.md\` in ${main}; read ` +
           'it first and follow its "A fix round", including its report form.',
@@ -150,7 +159,8 @@ describe("pr:brief", () => {
     const opening =
       "You are Hydrogen, reviewing ticket #359 in Local-Cardboard/localcardboard once, beside " +
       `Sol, before its PR opens. Your brief is \`docs/agents/hydrogen-review.md\` in ${main}; ` +
-      "read it first and follow it, including its report form.";
+      "read it first and follow it, including its report form, and read the worktree's " +
+      "`AGENTS.md` (Antigravity doesn't load it ahead of the task).";
     const rest = (at: string, lock: string[]) => [
       "",
       `- Worktree: ${review}, detached at ${at} (the builder's is ${tree}, branch \`m14-359\`)`,
@@ -168,7 +178,7 @@ describe("pr:brief", () => {
     ];
 
     const first = await ran(["hydrogen", "359", "--worktree", tree], main);
-    expect(first.printed).toBe([opening, ...rest(head, [])].join("\n"));
+    expect(first.printed).toBe([graphify, "", opening, ...rest(head, [])].join("\n"));
     expect(git(review, "rev-parse", "HEAD")).toBe(head);
 
     // #377 fix round: an earlier `npm ci` left a node_modules there, which Node uses first.
@@ -177,14 +187,14 @@ describe("pr:brief", () => {
     const ownCi =
       "It has a node_modules of its own, which Node uses before the main checkout's: run " +
       "`npm ci` there first.";
-    expect(own.printed).toBe([opening, ...rest(head, [ownCi])].join("\n"));
+    expect(own.printed).toBe([graphify, "", opening, ...rest(head, [ownCi])].join("\n"));
     rmSync(join(review, "node_modules"), { recursive: true });
 
     // The builder moves on and changes the lockfile: the same worktree is moved.
     const later = commit(tree, "package-lock.json", '{"lockfileVersion": 3, "changed": 1}\n');
     const again = await ran(["hydrogen", "359", "--worktree", tree], main);
     const ci = "Its package-lock.json differs from the main checkout's: run `npm ci` there first.";
-    expect(again.printed).toBe([opening, ...rest(later, [ci])].join("\n"));
+    expect(again.printed).toBe([graphify, "", opening, ...rest(later, [ci])].join("\n"));
     expect(git(review, "rev-parse", "HEAD")).toBe(later);
     expect(git(main, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(3);
   });
@@ -196,9 +206,28 @@ describe("pr:brief", () => {
 
     expect(printed).toContain(`- Worktree: ${tree}, branch \`m14-359\`, head ${head}\n`);
     expect(printed).toContain(`- Base diff: \`git diff ${base}...${head}\`\n`);
-    expect(printed).toMatch(/^You are Hydrogen, reviewing ticket #359 /);
+    expect(printed).toMatch(/\n\nYou are Hydrogen, reviewing ticket #359 /);
     expect(printed).not.toContain("review-359");
     expect(git(main, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(2);
     expect(code).toBe(0);
+  });
+
+  it("opens Sol's and Hydrogen's briefs as the brief-guard hook asks", async () => {
+    const { main, tree, fixed } = repository("inside");
+    // The hook run as Claude Code runs it, on a delegate_task call with this task.
+    const guard = (task: string, providerInstanceId: string) => {
+      const tool_input = { role: "review", target: { providerInstanceId }, task };
+      const input = JSON.stringify({ tool_name: "mcp__t3-code__delegate_task", tool_input });
+      const ran = spawnSync("node", [resolve(".claude/hooks/brief-guard.mjs")], { input });
+      return { code: ran.status, said: String(ran.stderr) };
+    };
+    const passes = { code: 0, said: "" };
+
+    const sol = (await ran(["sol", "359", "--worktree", tree], main)).printed;
+    expect(guard(sol, "codex")).toEqual(passes);
+    const fix = await ran(["sol-fix", "359", "--worktree", tree, "--since", fixed], main);
+    expect(guard(fix.printed, "codex")).toEqual(passes);
+    const hydrogen = (await ran(["hydrogen", "359", "--worktree", tree], main)).printed;
+    expect(guard(hydrogen, "antigravity")).toEqual(passes);
   });
 });
