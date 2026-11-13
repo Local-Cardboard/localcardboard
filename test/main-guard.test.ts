@@ -50,4 +50,29 @@ describe("the main-guard hook", () => {
     expect(edit(join(shared, "CLAUDE.local.md"))).toEqual(passes);
     expect(edit(join(home, "scratch", "notes.md"))).toEqual(passes);
   });
+
+  it("stops a commit and a branch switch in the shared folder, and lets a branch Ronny named through", () => {
+    const bash = (command: string) =>
+      run({ tool_name: "Bash", cwd: shared, tool_input: { command } });
+    const inWorktreeCommit = /^Commit in your worktree.*\n$/;
+    const named = /LCB_RONNY_NAMED_BRANCH=1 git switch <branch>\n$/;
+    expect(bash("git commit -m x")).toEqual(stopped(inWorktreeCommit));
+    expect(bash("cd src && git -c core.editor=true commit")).toEqual(stopped(inWorktreeCommit));
+    expect(bash("git switch -c t1")).toEqual(stopped(named));
+    expect(bash("git checkout design")).toEqual(stopped(named));
+    expect(bash("git switch main")).toEqual(passes);
+    expect(bash("git pull")).toEqual(passes);
+    expect(bash("git checkout -- README.md")).toEqual(passes);
+    expect(bash(`git -C ${worktree} commit -m x`)).toEqual(passes);
+    expect(bash(`cd ${worktree} && git commit -m x`)).toEqual(passes);
+    expect(bash("LCB_RONNY_NAMED_BRANCH=1 git switch design")).toEqual(passes);
+    // Once it is on the branch Ronny named, edits and commits there go through.
+    git(shared, "switch", "-q", "design");
+    try {
+      expect(edit(join(shared, "README.md"))).toEqual(passes);
+      expect(bash("git commit -m x")).toEqual(passes);
+    } finally {
+      git(shared, "switch", "-q", "main");
+    }
+  });
 });

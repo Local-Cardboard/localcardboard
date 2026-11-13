@@ -10,11 +10,16 @@
 // The main checkout is the first entry of `git worktree list`.
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { dirname } from "node:path";
-import { readCall } from "./call.mjs";
+import { homedir } from "node:os";
+import { dirname, resolve } from "node:path";
+import { commandsOf, readCall } from "./call.mjs";
 
 const say = {
   edit: "Make this change in a worktree (git worktree add .claude/worktrees/<name> -b <branch> origin/main), not in the shared folder on main.",
+  commit:
+    "Commit in your worktree (cd <worktree> && git commit, or git -C <worktree> commit), not in the shared folder on main.",
+  branch:
+    "The shared folder stays on main: build in a worktree (git worktree add .claude/worktrees/<name> -b <branch> origin/main); if Ronny named this branch for it, run: LCB_RONNY_NAMED_BRANCH=1 git switch <branch>",
 };
 
 // git run in `dir`: its exit status and output. A git hook's GIT_* settings aren't passed on.
@@ -55,7 +60,52 @@ const call = await readCall();
 const file = call.tool_input?.file_path;
 if (/^(Edit|Write)$/.test(call.tool_name) && typeof file === "string") {
   const dir = existing(dirname(file));
-  // check-ignore answers 0 for a file git ignores and doesn't track.
-  if (shared(dir)?.branch === "main" && git(dir, "check-ignore", "-q", file) === null)
+  // check-ignore answers 1 for a file git tracks or doesn't ignore (0 ignored, 128 failed).
+  if (shared(dir)?.branch === "main" && run(dir, "check-ignore", "-q", file).status === 1)
     stop(say.edit);
+}
+
+// A git command's words: the folder it runs in (after any -C), its VAR=x
+// prefixes, its subcommand and that subcommand's own words.
+function gitCommand(command, cwd) {
+  const words = command.split(/\s+/);
+  const vars = [];
+  while (/^\w+=/.test(words[0])) vars.push(words.shift());
+  if (words.shift() !== "git") return null;
+  let dir = cwd;
+  while (words[0]?.startsWith("-")) {
+    const option = words.shift();
+    if (option === "-C") dir = resolve(dir, words.shift() ?? "");
+    else if (option === "-c") words.shift();
+  }
+  return { vars, dir, sub: words.shift(), args: words };
+}
+
+// Whether a switch or checkout moves its folder to a branch other than main.
+function leavesMain({ sub, args, dir }) {
+  const named = args.filter((word) => !word.startsWith("-"));
+  if (sub === "switch")
+    return named[0] !== "main" || args.some((word) => /^-[cC]$|^--(create|orphan)/.test(word));
+  if (args.some((word) => /^-[bB]$|^--(orphan|detach)$/.test(word))) return true;
+  // A checkout of files (`--`, or a path that isn't a commit) stays on its branch.
+  if (args.includes("--") || !named[0] || named[0] === "main") return false;
+  return git(dir, "rev-parse", "--verify", "--quiet", `${named[0]}^{commit}`) !== null;
+}
+
+if (call.tool_name === "Bash" && typeof call.cwd === "string") {
+  let cwd = call.cwd;
+  for (const command of commandsOf(call.tool_input?.command)) {
+    const cd = /^cd(?:\s+(\S+))?$/.exec(command);
+    if (cd) {
+      if (cd[1] !== "-") cwd = resolve(cwd, (cd[1] ?? "~").replace(/^~(?=\/|$)/, homedir()));
+      continue;
+    }
+    const found = gitCommand(command, cwd);
+    if (!found || !["commit", "switch", "checkout"].includes(found.sub)) continue;
+    const there = shared(existing(found.dir));
+    if (!there) continue;
+    if (found.sub === "commit" && there.branch === "main") stop(say.commit);
+    const named = found.vars.includes("LCB_RONNY_NAMED_BRANCH=1");
+    if (found.sub !== "commit" && !named && leavesMain(found)) stop(say.branch);
+  }
 }
