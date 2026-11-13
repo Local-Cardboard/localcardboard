@@ -1,3 +1,4 @@
+import { prNumber } from "./report";
 import type { PrReader } from "./types";
 
 // How big a PR came out beside what its ticket estimated. ticket:sizes (#353)
@@ -22,11 +23,11 @@ function kind(path: string): "source" | "tests" | "docs" {
   return path.endsWith(".md") ? "docs" : "source";
 }
 
-/** The first issue a closing phrase names in the PR's body. */
+/** The first issue a closing phrase names in the PR's body; #0 and a number too long to hold exactly name none. */
 export function closedIssue(body: string): number | null {
   const found =
     /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved):?\s+#(\d+)/i.exec(body);
-  return found ? Number(found[1]) : null;
+  return prNumber(found?.[1]);
 }
 
 /**

@@ -330,6 +330,19 @@ describe("pr:ready's size line", () => {
     const { printed } = await ranPrReady(["329"], github, { conditions: met });
 
     expect(printed).toBe(`#329 at 43d59a8: ready\n${added}`);
+
+    // #377 fix round: #0 and a number too long to hold exactly name no ticket.
+    const odd = { 0: "- Estimate: 5", 1e20: "- Estimate: 6" };
+    for (const body of ["Closes #0", "Closes #99999999999999999999"]) {
+      const named = standIn({
+        checkRuns: passed,
+        wording: { ...WORDING, body },
+        files,
+        tickets: odd,
+      });
+      const ran = await ranPrReady(["329"], named, { conditions: met });
+      expect(ran.printed).toBe(`#329 at 43d59a8: ready\n${added}`);
+    }
   });
 
   it("prints the verdict without the line when a read of it fails", async () => {
