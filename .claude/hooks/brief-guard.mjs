@@ -1,0 +1,26 @@
+#!/usr/bin/env node
+// PreToolUse hook for T3 Code's delegate_task (.claude/settings.json): stops a
+// brief to Codex or Antigravity that lacks the opening the rules ask for, and
+// says in one line on stderr what to add (exit 2). A Claude helper, or a call
+// with no target, goes through: it reads CLAUDE.md itself.
+import { readCall } from "./call.mjs";
+
+// CLAUDE.md, graphify: "start every task prompt with" this line.
+const graphifyLine =
+  'Run `graphify query "<task question>"` before any grep or file read (run `graphify update .` ' +
+  "first if graphify-out/graph.json is missing), and run `graphify update .` after changing code.";
+
+const call = await readCall();
+const provider = call.tool_input?.target?.providerInstanceId;
+const task = typeof call.tool_input?.task === "string" ? call.tool_input.task : "";
+const stop = (said) => {
+  process.stderr.write(said + "\n");
+  process.exit(2);
+};
+
+if (provider === "codex" || provider === "antigravity") {
+  // The first paragraph is the text before the first blank line.
+  const first = task.trimStart().split(/\n[ \t]*\n/)[0];
+  if (!(first.includes('graphify query "') && first.includes("graphify update .")))
+    stop(`Open the task with this paragraph: ${graphifyLine}`);
+}
