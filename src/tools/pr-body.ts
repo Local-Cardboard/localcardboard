@@ -19,7 +19,8 @@
 //
 // Exit codes: 0 written (or nothing to remove), 1 GitHub's read or write failed,
 // 2 a wrong argument, a section not in SECTIONS, or a file that can't be read,
-// is empty or has a `## ` heading outside a fence (nothing written).
+// is empty, has a `## ` heading outside a fence or a fence that never closes
+// (nothing written).
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -80,7 +81,13 @@ export async function runPrBody(args: string[], deps: PrBodyDeps): Promise<numbe
       deps.print(`${file} is empty; to take the section out, use --remove.`);
       return 2;
     }
-    const heading = unfenced(text.split("\n")).findIndex((line) => line?.startsWith("## "));
+    // A fence left open would swallow every later section on the next edit.
+    const lines = unfenced([...text.split("\n"), "the line after the text"]);
+    if (lines.at(-1) === undefined) {
+      deps.print(`${file} has a code fence that never closes.`);
+      return 2;
+    }
+    const heading = lines.findIndex((line) => line?.startsWith("## "));
     if (heading !== -1) {
       deps.print(
         `${file} has a \`## \` heading of its own (line ${heading + 1}); use \`### \` inside a section.`,

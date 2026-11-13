@@ -163,6 +163,11 @@ describe("pr:body", () => {
       expect(blank.code).toBe(2);
     }
 
+    const open = await ran(["372", "Decided", "x.md"], { file: "- New.\n\n~~~ts\nconst a = 1;\n" });
+    expect(open.written).toEqual([]);
+    expect(open.printed).toBe("x.md has a code fence that never closes.");
+    expect(open.code).toBe(2);
+
     const heading = await ran(["372", "Decided", "x.md"], { file: "- New.\n\n## Extra\n" });
     expect(heading.written).toEqual([]);
     expect(heading.printed).toBe(
