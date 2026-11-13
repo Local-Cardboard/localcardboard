@@ -34,6 +34,18 @@ describe("the bash-guard hook", () => {
     expect(bash("cd /some/folder && gh issue view 41 --json title,body,comments")).toEqual(passes);
   });
 
+  it("stops a PR opened without its milestone, and names the flag", () => {
+    const useMilestone =
+      'Open a PR with its milestone: gh pr create --milestone "<milestone>" …; repo-wide upkeep with none: LCB_NO_MILESTONE=1 gh pr create …\n';
+    expect(bash("gh pr create --title x")).toEqual({ code: 2, said: useMilestone });
+    expect(bash('gh pr create --title x --milestone "M15: Hooks for written rules"')).toEqual(
+      passes,
+    );
+    expect(bash("gh pr create --title x --milestone=M15")).toEqual(passes);
+    expect(bash("LCB_NO_MILESTONE=1 gh pr create --title x")).toEqual(passes);
+    expect(bash("GH_TOKEN=x gh pr create --title x")).toEqual({ code: 2, said: useMilestone });
+  });
+
   it("lets through a call that only carries the words, in quotes or a heredoc", () => {
     expect(
       bash(`git commit -m "Stop gh issue view; run it with --json" -m 'a | gh issue view 41'`),

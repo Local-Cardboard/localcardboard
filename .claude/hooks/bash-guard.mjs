@@ -3,8 +3,14 @@
 // written rule and says, in one line on stderr, what to run instead (exit 2).
 // It looks at the commands of the call only, not at text the call carries in
 // quotes or a heredoc, so a commit message that names a command goes through.
-// Each rule is a row: `stops` is tested against every command of the call.
-import { commandsOf, readCall } from "./call.mjs";
+// Each rule is a row: `stops` is tested against every command of the call, or,
+// for a row with `in: "pipelines"`, every pipeline (a rule about what is piped
+// into what); a row with `stopsCall` is given the call's commands all at once.
+// `VAR=x` in front of a command is kept, so a row reads it at the start.
+import { commandsOf, pipelinesOf, readCall } from "./call.mjs";
+
+// `VAR=x ` settings in front of a command.
+const settings = String.raw`(?:\w+=\S*\s+)*`;
 
 const rules = [
   {
@@ -13,13 +19,27 @@ const rules = [
     stops: /^gh\s+issue\s+view\b(?!.*\s--json\b)/s,
     say: "Read an issue with: gh issue view <n> --json number,title,body,labels,comments,milestone,parent,blockedBy,blocking",
   },
+  {
+    // docs/agents/issue-tracker.md, "Milestones": every PR belongs to one, but
+    // repo-wide upkeep belongs to none and goes through with LCB_NO_MILESTONE=1.
+    stops: new RegExp(
+      String.raw`^(?!${settings}LCB_NO_MILESTONE=1\s)${settings}gh\s+pr\s+create\b(?!.*\s(--milestone|-m)(=|\s|$))`,
+      "s",
+    ),
+    say: 'Open a PR with its milestone: gh pr create --milestone "<milestone>" …; repo-wide upkeep with none: LCB_NO_MILESTONE=1 gh pr create …',
+  },
 ];
 
 const call = await readCall();
-for (const command of commandsOf(call.tool_input?.command)) {
-  const broken = rules.find((rule) => rule.stops.test(command));
+const line = call.tool_input?.command;
+const commands = commandsOf(line);
+const pipelines = pipelinesOf(line);
+for (const rule of rules) {
+  const broken = rule.stopsCall
+    ? rule.stopsCall(commands)
+    : (rule.in === "pipelines" ? pipelines : commands).some((part) => rule.stops.test(part));
   if (broken) {
-    process.stderr.write(broken.say + "\n");
+    process.stderr.write(rule.say + "\n");
     process.exit(2);
   }
 }
