@@ -173,11 +173,15 @@ export function SearchBar({
   // The open arrow points up while the ledger is open, turning over with the
   // panel. It holds its pose while the line fades out ("Clear filters"): a
   // turn inside a line that is leaving would be motion for nothing (the
-  // council, Nov 13, 2026). Opened or closed from the keyboard, it turns at
-  // once: keyboard actions get no animation (Emil's standards).
+  // council, Nov 13, 2026). `snap` makes its next change happen at once:
+  // opened or closed from the keyboard (keyboard actions get no animation,
+  // Emil's standards), and when Undo brings a fading line back, where it
+  // would turn inside a line still coming in. A tap or a press outside turns
+  // it again.
   const [turned, setTurned] = useState(open);
   if (!lineHere.leaving && turned !== open) setTurned(open);
-  const [keyed, setKeyed] = useState(false);
+  const [snap, setSnap] = useState(false);
+  if (lineHere.leaving && turned !== open && !snap) setSnap(true);
   const panelHere = usePresence(open);
   const noticeHere = usePresence(noticeUp, SWAP_MS);
 
@@ -227,12 +231,12 @@ export function SearchBar({
       // The motion inspector isn't the page: using it leaves an open ledger open.
       if (target.closest("[data-feedback-toolbar]")) return;
       if (under.current?.contains(target)) return;
-      setKeyed(false);
+      setSnap(false);
       close();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      setKeyed(true);
+      setSnap(true);
       close();
       line.current?.focus();
     };
@@ -378,7 +382,7 @@ export function SearchBar({
               inert={lineHere.leaving}
               aria-expanded={open}
               onClick={(e) => {
-                setKeyed(e.detail === 0);
+                setSnap(e.detail === 0);
                 setToggled(!open);
               }}
             >
@@ -390,7 +394,7 @@ export function SearchBar({
               <span
                 className={styles.chevron}
                 data-turned={turned || undefined}
-                data-keyed={keyed || undefined}
+                data-snap={snap || undefined}
               >
                 <OpenArrow />
               </span>

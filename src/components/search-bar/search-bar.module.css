@@ -410,8 +410,8 @@
 /* The open arrow's box. It turns the arrow over on the panel's clock: 180ms
    on the strong ease-out as the ledger opens, back the way it came in the
    bar's quicker fade-out as it closes, so the two start and end together.
-   From the keyboard it turns at once; while the line fades out it holds
-   still (SearchBar.tsx). Its centre sits under the round button's. */
+   From the keyboard, or as Undo brings a fading line back, it turns at once;
+   while the line fades out it holds still (SearchBar.tsx). Its centre sits under the round button's. */
 .chevron {
   flex: none;
   display: grid;
@@ -428,7 +428,7 @@
   transition-duration: var(--sb-open);
 }
 
-.chevron[data-keyed] {
+.chevron[data-snap] {
   transition: none;
 }
 
