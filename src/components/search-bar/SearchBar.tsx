@@ -19,11 +19,12 @@ import styles from "./search-bar.module.css";
 //   first letter, as "Search cards" goes.
 // - A search longer than the bar fades out at whichever edge it is cut off
 //   at, never at the caret's.
-// - Filters from advanced search never go into the bar. One line under it says
-//   what is filtered, by field: "Filtered by Type, Identity +3" (Ronny, Nov 13;
-//   it showed the first filter in full until then). It is just words, as wide
-//   as they are, under the round button with the count, so it reads as that
-//   button's (Ronny's "Beneath", Nov 13); the values are in the ledger.
+// - Filters from advanced search never go into the bar. One line under it
+//   says "Applied filters" (Ronny, Nov 13: "Filtered by Type, Identity +3"
+//   could clash with the filters tab in advanced search). It is just words,
+//   as wide as they are, under the round button with the count, so it reads
+//   as that button's (Ronny's "Beneath", Nov 13); the filters themselves are
+//   in the ledger.
 // - The icon rests as a magnifier. When the bar is tapped it turns into a fan
 //   of three cards. With something typed the cards are a stack, which shuffles
 //   while the player types and while a search loads, and at no other time.
@@ -280,11 +281,6 @@ export function SearchBar({
     icon = value === "" ? "rest" : "stack";
   }
 
-  // The fields filtered, each once, in order: the line names the first two
-  // and counts the rest.
-  const fields = [...new Set(shown.map((f) => f.field))];
-  const named = fields.slice(0, 2).join(", ");
-  const more = fields.length - 2;
   const typed = value !== "";
 
   return (
@@ -385,18 +381,16 @@ export function SearchBar({
 
       {(lineHere.mounted || noticeHere.mounted) && (
         <div ref={under} className={styles.under}>
-          {((lineHere.mounted && fields.length > 0) || panelHere.mounted) && (
+          {((lineHere.mounted && shown.length > 0) || panelHere.mounted) && (
             // The line, and the ledger's card placed against the whole row.
             <div className={styles.card}>
-              {lineHere.mounted && fields.length > 0 && (
+              {lineHere.mounted && shown.length > 0 && (
                 <button
                   ref={line}
                   type="button"
                   className={styles.line}
                   data-leaving={lineHere.leaving || undefined}
                   data-snap={keyedSwap || undefined}
-                  // Read aloud as words, not "plus 3".
-                  aria-label={`Filtered by ${named}${more > 0 ? `, and ${more} more` : ""}`}
                   inert={lineHere.leaving}
                   aria-expanded={open}
                   onClick={(e) => {
@@ -404,11 +398,7 @@ export function SearchBar({
                     setToggled(!open);
                   }}
                 >
-                  <span className={styles.lineWords}>
-                    <span className={styles.quiet}>Filtered by </span>
-                    {named}
-                  </span>
-                  {more > 0 && <span className={styles.more}>+{more}</span>}
+                  <span className={styles.lineWords}>Applied filters</span>
                   <span
                     className={styles.chevron}
                     data-turned={turned || undefined}

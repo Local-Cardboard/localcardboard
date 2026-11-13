@@ -19,10 +19,10 @@
   --sb-button-icon: var(--color-text-muted);
   --sb-count: var(--color-primary-bright);
   --sb-count-text: var(--color-on-primary-bright);
-  --sb-line-text: var(--color-text); /* values, field names, "+3" */
+  --sb-line-text: var(--color-text); /* "Applied filters", the ledger's values */
   --sb-line-label: var(
     --color-text-muted
-  ); /* "Filtered by", the ledger's field names; and / or / not; the open arrow */
+  ); /* the ledger's field names; and / or / not; the open arrow */
   --sb-line-pressed: var(--color-surface-raised); /* the line's card, pressed */
   /* The ledger's card: the bar's own ground, with a 1px edge to stand off the
      page (Ronny, Nov 13, over the panel gray, which "doesn't really match our
@@ -313,7 +313,7 @@
    under the round button with the count, so it reads as that button's
    (Ronny's "Beneath", Nov 13: the full-width line "spans the entire
    screen"). 44px tall to press; only the words can be pressed, not the row
-   beside them. Long field names are cut with "…" before it fills the row.
+   beside them.
    Open, it stays as it is; the ledger is a card of its own under it. */
 .line {
   position: relative;
@@ -430,13 +430,6 @@
   text-overflow: ellipsis;
 }
 
-.more {
-  flex: none;
-  white-space: nowrap;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
 /* The open arrow's box. The arrow points down at the ledger and turns over
    while it is open: 200ms on the strong ease-out as the ledger comes, 140ms
    back as it goes, so it ends with it. From the keyboard, or as Undo brings
@@ -550,11 +543,6 @@
   content: "";
   position: absolute;
   inset: -4px 0;
-}
-
-/* Field names and joining words, one step back from the values. */
-.quiet {
-  color: var(--sb-line-label);
 }
 
 /* Ledger: fields left, values right. */
