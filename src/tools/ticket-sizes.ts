@@ -15,7 +15,8 @@
 //   Source, Tests, Docs, All
 //                 lines the PR added at merge, split by path: under test/ or with
 //                 .test. in its name is tests, .md is docs, anything else source
-// Only added lines count; a file's deletions don't.
+// Only added lines count; a file's deletions don't. Eight PRs are read at once
+// (#377: one at a time, the whole repo took over two and a half minutes).
 //
 // --milestone takes the milestone's whole title and limits the rows to PRs in it.
 // npm takes --milestone as its own option and passes just the title on; the script
@@ -25,9 +26,13 @@
 // Exit codes: 0 printed (or no merged PR to print), 2 a wrong argument, 4 GitHub
 // couldn't be read (gh's own first line follows).
 
-import { GithubError, githubGets } from "./pr-check/github";
+import { GithubError } from "./pr-check/github";
+import { githubGetsAsync, mapAtMost } from "./pr-check/github-async";
 
 const USAGE = 'Usage: npm run ticket:sizes [--milestone "<milestone title>"]';
+
+/** How many PRs' rows are read from GitHub at once. */
+const ROWS_AT_ONCE = 8;
 
 /** A merged PR, as the list of them gives it. */
 export type MergedPr = { number: number; milestone: string | null; body: string };
@@ -68,7 +73,9 @@ export async function runTicketSizes(args: string[], deps: TicketSizesDeps): Pro
     }
     deps.print("| Ticket | PR | Estimate | First commit | Source | Tests | Docs | All |");
     deps.print("| --- | --- | --- | --- | --- | --- | --- | --- |");
-    for (const pr of prs) deps.print(await row(pr, deps.github));
+    // #377: each row's reads wait on GitHub, so eight rows are read at once.
+    const rows = await mapAtMost(prs, ROWS_AT_ONCE, (pr) => row(pr, deps.github));
+    for (const line of rows) deps.print(line);
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
     deps.print(`Couldn't read GitHub: ${error.message}`);
@@ -133,15 +140,15 @@ function kind(path: string): "source" | "tests" | "docs" {
 }
 
 /**
- * SizeReader over gh's REST calls, each a plain GET (githubGets). The first
+ * SizeReader over gh's REST calls, each a plain GET (githubGetsAsync). The first
  * commit's size is from its own commit page, which GitHub's list of a PR's
  * commits leaves out.
  */
 export function githubSizeReader(): SizeReader {
-  const { get, getAll } = githubGets();
+  const { get, getAll } = githubGetsAsync();
   return {
     async mergedPullRequests() {
-      return getAll<GhPull>("pulls?state=closed")
+      return (await getAll<GhPull>("pulls?state=closed"))
         .filter((pr) => pr.merged_at !== null)
         .map((pr) => ({
           number: pr.number,
@@ -150,19 +157,21 @@ export function githubSizeReader(): SizeReader {
         }));
     },
     async firstCommitAdditions(pr) {
-      const [first] = getAll<{ sha: string }>(`pulls/${pr}/commits`);
+      const [first] = await getAll<{ sha: string }>(`pulls/${pr}/commits`);
       if (!first) return 0;
-      return get<{ stats: { additions: number } }>(`commits/${first.sha}`).stats.additions;
+      return (await get<{ stats: { additions: number } }>(`commits/${first.sha}`)).stats.additions;
     },
     async fileAdditions(pr) {
-      return getAll<{ filename: string; additions: number }>(`pulls/${pr}/files`).map((file) => ({
-        path: file.filename,
-        additions: file.additions,
-      }));
+      return (await getAll<{ filename: string; additions: number }>(`pulls/${pr}/files`)).map(
+        (file) => ({
+          path: file.filename,
+          additions: file.additions,
+        }),
+      );
     },
     async issueBody(issue) {
       try {
-        return get<{ body: string | null }>(`issues/${issue}`).body;
+        return (await get<{ body: string | null }>(`issues/${issue}`)).body;
       } catch (error) {
         if (error instanceof GithubError && error.notFound) return null;
         throw error;
