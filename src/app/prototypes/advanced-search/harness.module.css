@@ -1,0 +1,89 @@
+/* The page around the versions. Labels are kept apart from the site, as on
+   /preview: light-gray cards, never the site's look. */
+
+.page {
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding: 80px 0 96px;
+  background: #3a3a3a;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.phone {
+  width: 375px;
+  max-width: 100%;
+  padding-bottom: 16px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+/* The placeholder square the versions stand in for. */
+.phone :global([title="Icon · Quiver · advanced search"]) {
+  display: none;
+}
+
+.searchArea {
+  padding: 12px 16px 16px;
+}
+
+.box {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  border: 1px dashed var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.label {
+  width: 375px;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  padding: 12px;
+  background: #e6e6e6;
+  color: #1a1a1a;
+  font:
+    14px/1.4 system-ui,
+    sans-serif;
+}
+
+.label p {
+  margin: 0 0 8px;
+}
+
+.zoomRow {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.zoom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font:
+    12px system-ui,
+    sans-serif;
+}
+
+/* The round button, three times the size, in the bar's colours. */
+.zoomButton {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin: 48px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  transform: scale(3);
+  --sb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}

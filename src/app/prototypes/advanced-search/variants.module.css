@@ -1,0 +1,160 @@
+/* The three advanced-search icons. They sit in the search bar's round button
+   and take its colour (currentColor) and its curves (--sb-ease-out). */
+
+.icon {
+  position: relative;
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  /* A press goes to the button around it. */
+  pointer-events: none;
+  /* The knobs and the card are hollow: they show the button through them by
+     inheriting its background, which also follows the button's pressed gray. */
+  background: inherit;
+}
+
+/* 1. Sliders */
+
+.sliderRow {
+  position: absolute;
+  left: 0;
+  width: 20px;
+  height: 5px;
+  background: inherit;
+  /* Rows 6px apart, so a knob's ring clears the next track. */
+}
+
+.track {
+  position: absolute;
+  left: 2.5px;
+  top: 1.75px;
+  width: 15px;
+  height: 1.5px;
+  border-radius: 0.75px;
+  background: currentColor;
+}
+
+/* A ring that cuts the track. It slides; going on, the rows follow one after
+   another, top first. */
+.knob {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 5px;
+  height: 5px;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  background: inherit;
+  /* Back home a little quicker than going out, with the count's fade. */
+  transition: transform 180ms var(--sb-ease-out);
+}
+
+.icon[data-on] .knob {
+  transition-duration: 220ms;
+}
+
+.icon[data-on] .sliderRow:nth-child(2) .knob {
+  transition-delay: 30ms;
+}
+
+.icon[data-on] .sliderRow:nth-child(3) .knob {
+  transition-delay: 60ms;
+}
+
+/* 2. Funnel: outline at rest, solid while filters are on. The outline never
+   fades: the solid one, the same shape filled, fades in over it, so nothing
+   dips while the two trade. */
+
+.funnelOutline,
+.funnelFilled {
+  position: absolute;
+  inset: 0;
+  width: 20px;
+  height: 20px;
+}
+
+.funnelOutline path,
+.funnelFilled path {
+  stroke: currentColor;
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
+}
+
+.funnelOutline path {
+  fill: none;
+}
+
+.funnelFilled path {
+  fill: currentColor;
+}
+
+.funnelFilled {
+  opacity: 0;
+  transition: opacity 120ms var(--sb-ease-out);
+}
+
+.icon[data-on] .funnelFilled {
+  opacity: 1;
+  transition-duration: 180ms;
+}
+
+/* 3. Ledger: an upright card, the search icon's shape, with rows. */
+
+.card {
+  position: absolute;
+  left: 4px;
+  top: 2px;
+  width: 12px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 2.5px;
+}
+
+.row {
+  position: absolute;
+  left: 1.75px;
+  height: 1.5px;
+  border-radius: 0.75px;
+  background: currentColor;
+  opacity: 0.45;
+  transition: opacity 180ms var(--sb-ease-out);
+}
+
+/* The third row is written in from the left once the first two have lit up. */
+.rowNew {
+  opacity: 1;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 140ms var(--sb-ease-out);
+}
+
+.icon[data-on] .row {
+  opacity: 1;
+}
+
+.icon[data-on] .rowNew {
+  transform: scaleX(1);
+  transition-duration: 220ms;
+  transition-delay: 80ms;
+}
+
+/* Reduced motion: nothing slides or writes in; the fades stay. */
+@media (prefers-reduced-motion: reduce) {
+  .knob {
+    transition: none;
+  }
+
+  .rowNew {
+    transform: none;
+    opacity: 0;
+    transition: opacity 180ms var(--sb-ease-out);
+  }
+
+  .icon[data-on] .rowNew {
+    transform: none;
+    opacity: 1;
+  }
+}
