@@ -24,3 +24,9 @@ if (provider === "codex" || provider === "antigravity") {
   if (!(first.includes('graphify query "') && first.includes("graphify update .")))
     stop(`Open the task with this paragraph: ${graphifyLine}`);
 }
+// CLAUDE.local.md, "Other agents": AGENTS.md isn't loaded for Antigravity ahead
+// of the task, so the brief names it.
+if (provider === "antigravity" && !task.includes("AGENTS.md"))
+  stop(
+    "Name AGENTS.md in the task (read it first): Antigravity doesn't load it ahead of the task.",
+  );

@@ -38,4 +38,17 @@ describe("the brief-guard hook", () => {
     expect(delegate(brief, "claudeAgent")).toEqual(passes);
     expect(delegate(brief)).toEqual(passes);
   });
+
+  it("stops an Antigravity task that doesn't name AGENTS.md", () => {
+    const brief = `${graphifyLine}\n\nYou are Hydrogen, reviewing ticket #386.`;
+
+    expect(delegate(brief, "antigravity")).toEqual({
+      code: 2,
+      said: "Name AGENTS.md in the task (read it first): Antigravity doesn't load it ahead of the task.\n",
+    });
+    expect(delegate(`${brief} Read \`AGENTS.md\` first.`, "antigravity")).toEqual(passes);
+    expect(delegate(brief, "codex")).toEqual(passes);
+    // Both are asked of Antigravity: the graphify line first.
+    expect(delegate("Read AGENTS.md first.", "antigravity").said).toMatch(/^Open the task with/);
+  });
 });
