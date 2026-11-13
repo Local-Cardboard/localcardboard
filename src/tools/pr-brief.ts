@@ -29,6 +29,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { prNumber } from "./pr-check/report";
 
 const USAGE =
   "Usage: npm run pr:brief -- <builder|tester|sol|sol-fix|hydrogen> <ticket> " +
@@ -71,8 +72,8 @@ export async function runPrBrief(args: string[], deps: PrBriefDeps): Promise<num
 function parseArgs(args: string[]): Ask | null {
   const [role, ticketArg, ...rest] = args;
   if (!ROLES.includes(role as Role)) return null;
-  const ticket = /^\d+$/.test(ticketArg ?? "") ? Number(ticketArg) : 0;
-  if (!Number.isSafeInteger(ticket) || ticket < 1) return null;
+  const ticket = prNumber(ticketArg); // #375: a ticket's number is read as a PR's is
+  if (ticket === null) return null;
   const options: Record<string, string> = {};
   for (let i = 0; i < rest.length; i += 2) {
     const [flag, value] = [rest[i], rest[i + 1]];

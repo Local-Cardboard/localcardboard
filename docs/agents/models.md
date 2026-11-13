@@ -6,7 +6,7 @@ For the session that orchestrates a build. Agreed with Ronny on Nov 12, 2026 (#3
 
 | Role | Model | Job |
 | --- | --- | --- |
-| Orchestrator | Fable, at the effort Ronny sets for the thread | Briefs, watches diffs, integrates, answers reviews, merges. Writes no ticket code except small review fixes (one file, no new test file). |
+| Orchestrator | Fable, at the effort Ronny sets for the thread | Briefs, watches diffs, integrates, answers reviews, merges. Writes no ticket code except small review fixes (`docs/agents/pull-requests.md`, "A fix of yours"). |
 | Explorer | Sonnet 5.5 on high to read and report; Haiku 5.5 for plain lookups | Runs only when a ticket doesn't name its files. |
 | Builder | Opus 5.5 on medium; on high for a migration, search grammar, timing or concurrency. Never below medium. | Builds one ticket test-first (`docs/agents/builder-brief.md`). Takes back review fixes too large for the orchestrator. |
 | Tester | Sonnet 5.5 on medium; Opus 5.5 on medium for browser and motion checks | Didn't write the code. Runs the full suite and tries the ticket's own examples for real, and reports what it saw. Never edits code. |
@@ -46,7 +46,7 @@ tstack's `council` and `sol-loop` skills are not edited. Where they differ, this
 
 ## Starting a helper
 
-Every helper with a model or effort of its own is started with T3 Code's `delegate_task`; the first call in a thread comes after one `orchestrator_capabilities` call, which lists the providers, models and options on this machine. A helper sees only its task text, so the brief names the files to read: the ticket, the spec sections, and the doc for its role.
+Every helper with a model or effort of its own is started with T3 Code's `delegate_task`; the first call in a thread comes after one `orchestrator_capabilities` call, which lists the providers, models and options on this machine. A helper sees only its task text, so the brief names the files to read: the ticket, the spec sections, and the doc for its role. `npm run pr:brief -- <role> <ticket>` prints that opening with the worktree, base and diff command filled in (usage at the top of `src/tools/pr-brief.ts`); write the ticket's particulars under it.
 
 | Helper | Target | Also |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ Every helper with a model or effort of its own is started with T3 Code's `delega
 | Tester | provider `claudeAgent`, model `claude-sonnet-5-5` (`claude-opus-5-5` for browser and motion checks), option `effort` | the builder's worktree by path; role `test` |
 | Explorer | provider `claudeAgent`, model `claude-sonnet-5-5` to read and report, `claude-haiku-5-5` for plain lookups, option `effort` | role `research` |
 | Sol | provider `codex`, model `gpt-6.1-sol`, option `reasoningEffort: "high"` | role `review`; one thread per review |
-| Hydrogen | provider `antigravity`, model `gemini-4-hydrogen`, option `thinking_level: "high"` | role `review`; one thread per ticket, started with Sol's; everything it needs in the task text, it can't read Claude's scratchpad or a worktree outside the repository's folder, so name the commit and the base commit of the diff as well |
+| Hydrogen | provider `antigravity`, model `gemini-4-hydrogen`, option `thinking_level: "high"` | role `review`; one thread per ticket, started with Sol's; everything it needs in the task text; it can't read Claude's scratchpad or a worktree outside the repository's folder, so `pr:brief hydrogen` makes it a review worktree inside the repository's folder to read and run tests in: remove it once Hydrogen has reported, with the line the brief prints |
 | Antigravity | provider `antigravity`, model `gemini-4-argon` | role `review`; give its brief inline, it can't read Claude's scratchpad |
 
 The orchestrator doesn't poll a helper: its completion wakes the thread. How T3 Code, Codex and Antigravity behave (what a helper can read, their limits, where each looks for skills) is in `docs/research/t3-code.md` and `docs/research/codex-and-antigravity.md`.

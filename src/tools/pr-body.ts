@@ -23,6 +23,7 @@ import { resolve } from "node:path";
 import { GithubError, githubReader } from "./pr-check/github";
 import { githubMerger } from "./pr-check/merge";
 import type { PrMerger, PrReader } from "./pr-check/types";
+import { prNumber } from "./pr-check/report";
 
 const USAGE = "Usage: npm run pr:body -- <PR number> <section> <file | --remove>";
 
@@ -48,9 +49,8 @@ export type PrBodyDeps = {
 /** pr:body itself: changes the one section, returns the exit code. */
 export async function runPrBody(args: string[], deps: PrBodyDeps): Promise<number> {
   const [prArg, sectionArg, file, ...rest] = args;
-  const pr = /^\d+$/.test(prArg ?? "") ? Number(prArg) : 0;
-  // 0 and a number too long to hold exactly are no PR's: nothing is read or written.
-  if (!Number.isSafeInteger(pr) || pr < 1 || file === undefined || rest.length > 0) {
+  const pr = prNumber(prArg); // #375: 372 or #372; refuses 0 and a number too long to hold exactly
+  if (pr === null || file === undefined || rest.length > 0) {
     deps.print(USAGE);
     return 2;
   }
