@@ -92,4 +92,19 @@ describe("the graph-update hook", () => {
     age(graph(), 400);
     expect(stop()).toEqual(quiet);
   });
+
+  it("makes the graph when there is none", () => {
+    rmSync(graph(), { force: true });
+    expect(stop()).toEqual({ code: 0, said: "", calls: `update . in ${repo}\n` });
+  });
+
+  it("exits 0 and prints nothing with no graphify to run, one that fails, or no checkout", () => {
+    rmSync(graph(), { force: true });
+    expect(stop(repo, join(home, "missing"))).toEqual(quiet);
+    const failing = join(home, "failing");
+    writeFileSync(failing, "#!/bin/sh\necho 'graphify: broken' >&2\necho partial\nexit 1\n");
+    chmodSync(failing, 0o755);
+    expect(stop(repo, failing)).toEqual(quiet);
+    expect(stop(home)).toEqual(quiet);
+  });
 });
