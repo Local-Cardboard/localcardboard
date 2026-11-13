@@ -155,7 +155,7 @@ describe("the graph-update hook", () => {
     expect(stop()).toEqual({ code: 0, said: "", calls: `update . in ${repo}\n` });
   });
 
-  it("exits 0 and prints nothing with no graphify to run, one that fails, or no checkout", () => {
+  it("exits 0 and prints nothing with no graphify to run, one that fails, no checkout, or no state file to use", () => {
     rmSync(graph(), { force: true });
     expect(stop(repo, join(home, "missing"))).toEqual(quiet);
     const failing = join(home, "failing");
@@ -176,5 +176,14 @@ describe("the graph-update hook", () => {
     symlinkSync("graph.json", graph());
     expect(stop()).toEqual(quiet);
     rmSync(graph(), { force: true });
+
+    // A remembered checkout that can't be read or written (a folder in its place):
+    // the update runs, silently, at every turn's end.
+    writeFileSync(graph(), "{}");
+    rmSync(state(), { force: true });
+    mkdirSync(state());
+    expect(stop()).toEqual(updated());
+    expect(stop()).toEqual(updated());
+    rmSync(state(), { recursive: true });
   });
 });
