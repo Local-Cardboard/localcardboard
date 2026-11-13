@@ -166,7 +166,7 @@
   transform: scale(0.85);
   pointer-events: none;
   transition:
-    opacity 250ms var(--sb-ease-out),
+    opacity 250ms ease-out,
     transform 250ms var(--sb-ease-out);
 }
 

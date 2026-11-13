@@ -29,6 +29,8 @@
   /* House ease-in-out, as all movement on screen: the morph, and the bar's
      words that come back with it. */
   --morph: var(--sb-move);
+  /* The shuffle's gentler ease-in-out (part 3 says why), also the gather. */
+  --shuffle: cubic-bezier(0.45, 0, 0.55, 1);
 }
 
 .glass {
@@ -357,22 +359,26 @@
 
 /* The deck the cards shuffle as, and rest as once something is typed (the
    stack state: Ronny, Nov 11). Gathering into it answers a letter typed or a
-   search sent, so it starts fast, in step with "Search cards" leaving
-   (180ms on the same curve). */
+   search sent, over 180ms, the time "Search cards" takes to leave. It is
+   movement across the icon, so it eases in and out, on the shuffle's own
+   curve, and it is still moving when the first run starts (120ms in), so
+   the two read as one move. On the strong ease-out the cards turned 6° in
+   the first frame and then stood nearly still for 100ms before the first
+   cut: a jump, a stop, a go (the council, Nov 13). */
 @media (prefers-reduced-motion: no-preference) {
   .icon:is([data-state="load"], [data-state="stack"]) .tl {
     transform: rotate(-10deg);
-    transition: transform 180ms var(--in);
+    transition: transform 180ms var(--shuffle);
   }
 
   .icon:is([data-state="load"], [data-state="stack"]) .tc {
     transform: rotate(0deg);
-    transition: transform 180ms var(--in);
+    transition: transform 180ms var(--shuffle);
   }
 
   .icon:is([data-state="load"], [data-state="stack"]) .tr {
     transform: rotate(10deg);
-    transition: transform 180ms var(--in);
+    transition: transform 180ms var(--shuffle);
   }
 }
 
@@ -477,7 +483,7 @@
     transform: rotate(20deg) translate(6px, -1.5px);
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  85% {
+  95% {
     transform: rotate(0deg) translate(0px, 0px);
   }
   100% {
@@ -498,7 +504,7 @@
     transform: rotate(-16deg) translate(-5px, 1.5px);
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  70% {
+  80% {
     transform: rotate(0deg) translate(0px, 0px);
   }
   100% {
@@ -519,7 +525,7 @@
     transform: rotate(-14deg) translate(-3.5px, 0.5px);
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  70% {
+  80% {
     transform: rotate(0deg) translate(0px, 0px);
   }
   100% {
@@ -540,7 +546,7 @@
     opacity: 1;
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  85% {
+  95% {
     opacity: 1;
   }
   100% {
@@ -561,7 +567,7 @@
     opacity: 0;
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  85% {
+  95% {
     opacity: 0;
   }
   100% {
@@ -582,7 +588,7 @@
     opacity: 1;
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  85% {
+  95% {
     opacity: 0;
   }
   100% {
@@ -603,7 +609,7 @@
     opacity: 1;
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  70% {
+  80% {
     opacity: 1;
   }
   100% {
@@ -624,7 +630,7 @@
     opacity: 0;
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  70% {
+  80% {
     opacity: 1;
   }
   100% {
@@ -645,7 +651,7 @@
     opacity: 0;
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  70% {
+  80% {
     opacity: 0;
   }
   100% {
@@ -666,7 +672,7 @@
     opacity: 0;
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  70% {
+  80% {
     opacity: 0;
   }
   100% {
@@ -687,7 +693,7 @@
     opacity: 1;
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  70% {
+  80% {
     opacity: 1;
   }
   100% {
@@ -708,7 +714,7 @@
     opacity: 0;
     animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  70% {
+  80% {
     opacity: 1;
   }
   100% {

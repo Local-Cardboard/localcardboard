@@ -5,6 +5,7 @@ import {
   RUN_MS,
   STYLESHEET,
   SWAPS,
+  SWAP_AT,
   keyframes,
   withBlock,
 } from "../src/tools/search-icon-keyframes";
@@ -48,5 +49,7 @@ describe("the search icon's shuffle keyframes", () => {
     expect(new Set(durations)).toEqual(new Set([RUNS * RUN_MS]));
     const icon = readFileSync("src/components/search-bar/SearchIcon.tsx", "utf8");
     expect(icon).toContain(`const RUN_MS = ${RUN_MS};`);
+    // SearchIcon.tsx waits for the swap before opening the fan over a run.
+    expect(icon).toContain(`const SWAP_MS = ${SWAP_AT * RUN_MS};`);
   });
 });

@@ -64,10 +64,17 @@ const stacked = (k: Card): Pose => [STACK[k], 0, 0];
  * When the hidden swap happens, as a fraction of a run: the cut takes 240ms.
  * At 150ms it jutted out (Ronny, Nov 13).
  */
-const SWAP_AT = 0.4;
-/** When the packet is back in the middle, and when the cut card is in behind it. */
-const PACKET_HOME = 0.7;
-const CUT_HOME = 0.85;
+export const SWAP_AT = 0.4;
+/**
+ * When the packet is back in the middle (480ms), and when the cut card is in
+ * behind it (570ms). The packet's centre card travels about 9.6px back, so it
+ * gets 240ms, peaking near 1.2px a frame; the cut card lands 30ms before the
+ * run ends, so the loop never stands still for long. (At 420ms and 510ms the
+ * packet peaked at 1.6px a frame and all three cards stood still for 90ms at
+ * every run's end: the council, Nov 13.)
+ */
+const PACKET_HOME = 0.8;
+const CUT_HOME = 0.95;
 /**
  * One run per card: [when, pose, the easing to the next]. The pose before the
  * swap holds (step-end), and "swap" is the keyframe 0.01% later, where the
