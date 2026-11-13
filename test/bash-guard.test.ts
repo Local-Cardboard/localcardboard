@@ -23,4 +23,20 @@ describe("the bash-guard hook", () => {
     expect(bash("gh issue view 41 --json title,body,comments")).toEqual(passes);
     expect(bash("cd /some/folder && gh issue view 41 --json title,body,comments")).toEqual(passes);
   });
+
+  it("lets through a call that only carries the words, in quotes or a heredoc", () => {
+    expect(
+      bash(`git commit -m "Stop gh issue view; run it with --json" -m 'a | gh issue view 41'`),
+    ).toEqual(passes);
+    expect(
+      bash(
+        `git commit -m "$(cat <<'EOF'\nThe hook stops "gh issue view 41" (said "x)").\ngh issue view 41\nEOF\n)"`,
+      ),
+    ).toEqual(passes);
+    expect(bash("gh issue create --body-file - <<EOF\ngh issue view 41\nEOF\necho done")).toEqual(
+      passes,
+    );
+    // A command after the heredoc is still read.
+    expect(bash("cat <<-EOF\n\tbody\n\tEOF\ngh issue view 41")).toEqual({ code: 2, said: useJson });
+  });
 });

@@ -20,24 +20,96 @@ export async function readCall() {
 
 /**
  * The simple commands of a Bash command line, each trimmed, split at `&&`, `||`,
- * `;`, `|`, `&`, newlines and brackets.
+ * `;`, `|`, `&`, newlines and brackets. What the line only carries is taken out:
+ * a quoted string is left as empty quotes (`-m ""`), and heredoc bodies and
+ * comments go. Commands inside an unquoted `$( )` count as commands of their
+ * own; inside double quotes they are text, like the rest of the string.
+ * `commandsOf("cd x && git commit -m 'gh issue view'")` is
+ * `["cd x", "git commit -m ''"]`.
  */
 export function commandsOf(line) {
-  if (typeof line !== "string") return [];
+  return typeof line === "string" ? scan(line, 0, false).commands : [];
+}
+
+// Reads from `i` to the end of the line, or, inside `$(`, to its closing `)`;
+// returns the commands found and where it stopped.
+function scan(line, i, inSubstitution) {
   const commands = [];
   let current = "";
+  let heredocs = [];
+  let depth = 0;
   const end = () => {
     if (current.trim()) commands.push(current.trim());
     current = "";
   };
-  for (let i = 0; i < line.length; i++) {
+  while (i < line.length) {
     const c = line[i];
+    const heredoc = c === "<" && /^<<(-?)\s*(['"]?)([^\s'"<>;&|()]+)\2/.exec(line.slice(i));
     if (c === "\\") {
-      current += c + (line[i + 1] ?? "");
+      current += line.slice(i, i + 2);
+      i += 2;
+    } else if (c === "'") {
+      const close = line.indexOf("'", i + 1);
+      i = close < 0 ? line.length : close + 1;
+      current += "''";
+    } else if (c === '"') {
+      i = skipDoubleQuoted(line, i + 1);
+      current += '""';
+    } else if (heredoc && line[i + 2] !== "<") {
+      heredocs.push({ tabs: heredoc[1] === "-", word: heredoc[3] });
+      current += "<<";
+      i += heredoc[0].length;
+    } else if (c === "\n") {
+      end();
+      i = skipHeredocBodies(line, i + 1, heredocs);
+      heredocs = [];
+    } else if (c === "#" && /(^|\s)$/.test(current)) {
+      const next = line.indexOf("\n", i);
+      i = next < 0 ? line.length : next;
+    } else if (c === "$" && line[i + 1] === "(") {
+      const inner = scan(line, i + 2, true);
+      commands.push(...inner.commands);
+      current += "$()";
+      i = inner.end;
+    } else if (c === ")" && depth === 0 && inSubstitution) {
+      end();
+      return { commands, end: i + 1 };
+    } else if (";&|()".includes(c)) {
+      if (c === "(") depth++;
+      if (c === ")") depth = Math.max(0, depth - 1);
+      end();
       i++;
-    } else if (";&|\n()".includes(c)) end();
-    else current += c;
+    } else {
+      current += c;
+      i++;
+    }
   }
   end();
-  return commands;
+  return { commands, end: i };
+}
+
+// From just after an opening `"`, returns the index after its closing one,
+// stepping over a `$( )` inside it whole, so its own quotes don't end the string.
+function skipDoubleQuoted(line, i) {
+  while (i < line.length) {
+    if (line[i] === "\\") i += 2;
+    else if (line[i] === '"') return i + 1;
+    else if (line.startsWith("$(", i)) i = scan(line, i + 2, true).end;
+    else i++;
+  }
+  return line.length;
+}
+
+// From the start of the line after `<<WORD`, returns the index after each body's
+// closing WORD line, in the order the heredocs were opened.
+function skipHeredocBodies(line, i, heredocs) {
+  for (const { tabs, word } of heredocs) {
+    while (i < line.length) {
+      const next = line.indexOf("\n", i);
+      const text = line.slice(i, next < 0 ? line.length : next);
+      i = next < 0 ? line.length : next + 1;
+      if ((tabs ? text.replace(/^\t+/, "") : text) === word) break;
+    }
+  }
+  return Math.min(i, line.length);
 }
