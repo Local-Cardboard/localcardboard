@@ -33,8 +33,9 @@ import styles from "./search-bar.module.css";
 //   (SearchIcon.tsx)
 // - A tap on the line opens the ledger over the page, so nothing below moves:
 //   every filter in plain words, and "Clear filters". Open, the line becomes
-//   the top of one card with it, headed "Filters", and the panel rolls down
-//   out of it; closing, it rolls back up (Ronny's "Middle", Nov 13). A press
+//   the top of one card with it, headed "Filters", and the panel slides down
+//   out from under it; closing, it slides back up into it (Ronny's "Middle",
+//   Nov 13). A press
 //   outside or Escape closes it; from the keyboard it opens and closes at
 //   once. The arrow at the line's end points down at it, and turns over to
 //   point up while it is open, on the panel's clock (OpenArrow.tsx).
@@ -45,7 +46,7 @@ import styles from "./search-bar.module.css";
 // - "Clear filters" can be undone: the line's place says "Filters cleared" with
 //   an Undo button for eight seconds.
 // - What leaves fades out (the line, the count, the notice), faster than it
-//   came in; the ledger rolls back up. Each stays in the page until it is gone.
+//   came in; the ledger slides back up. Each stays in the page until it is gone.
 //
 // It uses state and effects, so it renders inside a client component; it takes
 // its font from the page around it.
@@ -76,12 +77,11 @@ const UNDO_MS = 8000;
 /** How long a fade-out takes; the stylesheet's `--sb-leave` is the same number. */
 const LEAVE_MS = 120;
 /**
- * The ledger's panel rolls back up into the line in 200ms (the stylesheet's
+ * The ledger's panel slides back up into the line in 240ms (the stylesheet's
  * .panel[data-leaving]), its own time, not the bar's quick fade-out; it
- * stays in the page that long, plus a frame. The line's card dissolves after
- * it, to 240ms.
+ * stays in the page that long, plus a frame.
  */
-const LEDGER_LEAVE_MS = 220;
+const LEDGER_LEAVE_MS = 260;
 /** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
 const SWAP_MS = 220;
 /**
@@ -430,30 +430,33 @@ export function SearchBar({
             </div>
           )}
           {panelHere.mounted && (
-            <div
-              className={styles.panel}
-              data-leaving={panelHere.leaving || undefined}
-              // At once from the keyboard; only a fade when the line goes too.
-              data-snap={(snap && !lineHere.leaving) || undefined}
-              data-fade={lineHere.leaving || undefined}
-              inert={panelHere.leaving}
-            >
-              <div className={styles.body}>
-                <Ledger filters={shown} />
-              </div>
-              <div className={styles.foot}>
-                <button
-                  type="button"
-                  className={styles.textButton}
-                  onClick={(e) => {
-                    if (e.detail === 0) focusNext.current = "undo";
-                    setCleared(filters);
-                    setToggled(false);
-                    onClearFilters();
-                  }}
-                >
-                  Clear filters
-                </button>
+            // The drawer's frame holds still; the panel slides inside it.
+            <div className={styles.drawer}>
+              <div
+                className={styles.panel}
+                data-leaving={panelHere.leaving || undefined}
+                // At once from the keyboard; only a fade when the line goes too.
+                data-snap={(snap && !lineHere.leaving) || undefined}
+                data-fade={lineHere.leaving || undefined}
+                inert={panelHere.leaving}
+              >
+                <div className={styles.body}>
+                  <Ledger filters={shown} />
+                </div>
+                <div className={styles.foot}>
+                  <button
+                    type="button"
+                    className={styles.textButton}
+                    onClick={(e) => {
+                      if (e.detail === 0) focusNext.current = "undo";
+                      setCleared(filters);
+                      setToggled(false);
+                      onClearFilters();
+                    }}
+                  >
+                    Clear filters
+                  </button>
+                </div>
               </div>
             </div>
           )}
