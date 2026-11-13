@@ -39,7 +39,8 @@ import styles from "./search-bar.module.css";
 // - "Search cards" in the empty bar is our own words, not the field's
 //   placeholder, so they can move: the first letter sends them 15px up and out,
 //   and clearing the bar brings them back up from 15px below (Ronny's "Through
-//   15", Nov 9). On first paint they are simply there.
+//   15", Nov 9), always from below, even when the bar empties again before
+//   they have finished leaving. On first paint they are simply there.
 // - "Clear filters" can be undone: the line's place says "Filters cleared" with
 //   an Undo button for eight seconds.
 // - What leaves fades out (the ledger, the line, the count, the notice), faster
@@ -168,6 +169,15 @@ export function SearchBar({
   const wordsHere = usePresence(value === "", WORDS_MS);
   const [hasTyped, setHasTyped] = useState(value !== "");
   if (value !== "" && !hasTyped) setHasTyped(true);
+  // Each emptying of the bar is a new round with a new span, so the words
+  // always come back up from below. Kept, a span still fading out (within
+  // WORDS_MS) would turn round and come back down from above.
+  const [round, setRound] = useState(0);
+  const [wasEmpty, setWasEmpty] = useState(value === "");
+  if ((value === "") !== wasEmpty) {
+    setWasEmpty(value === "");
+    if (value === "") setRound(round + 1);
+  }
 
   const lineHere = usePresence(filters.length > 0, SWAP_MS);
   // The open arrow points up while the ledger is open, turning over with the
@@ -321,6 +331,7 @@ export function SearchBar({
           />
           {wordsHere.mounted && (
             <span
+              key={round}
               className={styles.words}
               data-leaving={wordsHere.leaving || undefined}
               data-returning={hasTyped || undefined}
