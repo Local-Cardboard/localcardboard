@@ -88,31 +88,42 @@ function useDrawnState(state: SearchIconState) {
   // it (`tail` keeps the shuffle going to the run's end).
   const [tail, setTail] = useState(false);
   const tailOver = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const tailFrame = useRef(0);
+  const stopTailTimers = useCallback(() => {
+    clearTimeout(tailOver.current);
+    cancelAnimationFrame(tailFrame.current);
+  }, []);
   // A search in flight, or an emptied bar's last run, is held while it
   // leaves (data-out: the cards stop where they are and draw in); anything
   // else is drawn at once.
   const holding = loading || (tail && state === "rest");
   if (state !== drawn && !holding) setDrawn(state);
-  useEffect(() => () => clearTimeout(tailOver.current), []);
+  useEffect(() => stopTailTimers, [stopTailTimers]);
   const endTail = useCallback(() => {
-    clearTimeout(tailOver.current);
+    stopTailTimers();
     setTail(false);
-  }, []);
+  }, [stopTailTimers]);
   // Ends the tail on its run's end. Caught before the next run's swap (on
   // time, or late on a busy phone), it ends there and settle() puts the cards
   // back: under the open fan the swap would show, so a whole extra run is the
   // worse fault (the council, Nov 13). Caught early, or past that swap, it
   // looks again at the next end. While the clock is paused (the bar being
-  // left), it waits; the leave ends the tail itself.
+  // left), it waits; the leave ends the tail itself. The clock is read in a
+  // frame, not in the timer: after a long task Chromium's clock, read from a
+  // timer, still says the last frame before it, which once let a whole extra
+  // run play under the fan (the council, Nov 13).
   const endTailOnRunEnd = useCallback(() => {
     const check = () => {
       const clock = run.current?.getAnimations().find((a) => "animationName" in a);
       const into = Number(clock?.currentTime ?? 0) % RUN_MS;
       if (!clock) return setTail(false);
       if (clock.playState === "running" && into < SWAP_MS) return setTail(false);
-      tailOver.current = setTimeout(check, Math.max(30, RUN_MS - into));
+      tailOver.current = setTimeout(
+        () => (tailFrame.current = requestAnimationFrame(check)),
+        Math.max(30, RUN_MS - into),
+      );
     };
-    check();
+    tailFrame.current = requestAnimationFrame(check);
   }, []);
   useEffect(() => {
     if (state === drawn) return;
@@ -147,7 +158,7 @@ function useDrawnState(state: SearchIconState) {
           timer = setTimeout(draw, SWAP_MS + 1 - into);
           return;
         }
-        clearTimeout(tailOver.current);
+        stopTailTimers();
         setTail(true);
         tailOver.current = setTimeout(endTailOnRunEnd, RUN_MS - into);
         return setDrawn(state);
@@ -171,7 +182,7 @@ function useDrawnState(state: SearchIconState) {
     };
     timer = setTimeout(draw, state === "rest" ? LEAVE_MS : 0);
     return () => clearTimeout(timer);
-  }, [state, drawn, endTail, endTailOnRunEnd]);
+  }, [state, drawn, endTail, endTailOnRunEnd, stopTailTimers]);
   // Leaving the bar ends a search early: the cards hold where they are and
   // draw in, also when an emptied bar's last run is still playing out.
   return { drawn, run, tail, endTail, leaving: (loading || tail) && state === "rest" };
