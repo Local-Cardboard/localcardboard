@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { isAbsolute, relative, sep } from "node:path";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 
 // #321: after a merge, pr:merge removes the ticket's worktree and local branches
 // (spec #311, "The check-and-merge script"). GitHub deletes the remote branch
@@ -24,6 +24,11 @@ export type LocalGit = {
   /** Whether `ancestor` is `commit` or in its history; false when either is unknown here. */
   contains(commit: string, ancestor: string): boolean;
   deleteBranch(name: string): void;
+  /**
+   * #377 (A4): runs `npx simple-git-hooks` in the main checkout, reinstalling the
+   * shared git hook from package.json, and returns that checkout's folder.
+   */
+  reinstallHook(): string;
 };
 
 /**
@@ -150,5 +155,15 @@ export function localGit(cwd = process.cwd()): LocalGit {
     },
     contains: (commit, ancestor) => succeeds("merge-base", "--is-ancestor", ancestor, commit),
     deleteBranch: (name) => void git("branch", "-D", name),
+    // #377 (A4): the main checkout is the folder that holds the shared .git.
+    reinstallHook() {
+      const main = dirname(git("rev-parse", "--path-format=absolute", "--git-common-dir").trim());
+      execFileSync("npx", ["simple-git-hooks"], {
+        cwd: main,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return main;
+    },
   };
 }

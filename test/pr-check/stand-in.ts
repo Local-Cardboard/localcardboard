@@ -304,6 +304,8 @@ export function gitStandIn(
     dirty?: string[];
     branches?: Record<string, string>;
     history?: Record<string, string[]>;
+    /** #377 (A4): the reinstall of the shared git hook fails with this. */
+    hookFails?: string;
   } = {},
 ): LocalGit & { changed: string[] } {
   const changed: string[] = [];
@@ -331,6 +333,15 @@ export function gitStandIn(
         });
       changed.push(`delete ${name}`);
       delete branches[name];
+    },
+    // #377 (A4)
+    reinstallHook() {
+      if (facts.hookFails)
+        throw Object.assign(new Error("Command failed: npx simple-git-hooks"), {
+          stderr: `${facts.hookFails}\n`,
+        });
+      changed.push(`reinstall hook in ${worktrees[0]!.path}`);
+      return worktrees[0]!.path;
     },
   };
 }
