@@ -1,6 +1,6 @@
-/* The advanced-search icon's slider versions (variants.tsx). They sit in the
-   round button and take its colour (currentColor) and its curves. --w is the
-   line weight. */
+/* The advanced-search icon, Bars (variants.tsx). It sits in the round button
+   and takes its colour (currentColor) and its curve. --w is the line
+   weight. */
 
 .icon {
   position: relative;
@@ -54,19 +54,13 @@
   transition-delay: var(--delay, 0ms);
 }
 
-/* A ring. */
-.icon[data-knob="ring"] .knob {
-  border: var(--w) solid currentColor;
-  border-radius: 50%;
-}
-
-/* Bars: a 1.5px upright bar, 5px tall, with 1.25px of gap cut each side. */
-.icon[data-knob="bar"] .knob {
+/* The knob: a 1.5px upright bar, 5px tall, with 1.25px of gap cut each side. */
+.knob {
   top: calc(var(--lane) - 2.5px);
   height: 5px;
 }
 
-.icon[data-knob="bar"] .knob::after {
+.knob::after {
   content: "";
   position: absolute;
   left: calc(50% - var(--w) / 2);
@@ -77,35 +71,7 @@
   background: currentColor;
 }
 
-/* Lit: once its slide is over, each ring fills in solid; going back, it
-   empties before it slides. The fill covers the ring too, so no seam shows
-   between them. */
-.icon[data-extra="lit"] .knob::after {
-  content: "";
-  position: absolute;
-  inset: calc(var(--w) * -1);
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0;
-  transition: opacity 100ms var(--sb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
-}
-
-.icon[data-extra="lit"][data-on] .knob::after {
-  opacity: 1;
-  transition-duration: 160ms;
-  transition-delay: calc(var(--delay, 0ms) + 180ms);
-}
-
-/* Spring: the knobs run a little past their places and settle back. A named
-   alternative to the house curve, for Ronny to compare (design.md § Motion);
-   320ms, past the 300ms rule, because the settle is the point of it. */
-.icon[data-extra="spring"][data-on] .knob {
-  transition-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
-  transition-duration: 320ms;
-}
-
-/* Reduced motion: nothing slides; the knobs are simply in their new places,
-   and Lit's fill still fades. */
+/* Reduced motion: nothing slides; the knobs are simply in their new places. */
 @media (prefers-reduced-motion: reduce) {
   .knob,
   .icon[data-on] .knob {
