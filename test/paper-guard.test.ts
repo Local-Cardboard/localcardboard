@@ -81,4 +81,26 @@ describe("the paper-guard hook", () => {
       paper("write_html", { targetNodeId: "A-0", mode: "insert-children", html: "<div/>" }, unread),
     ).toEqual(passes);
   });
+
+  it("lets through a layer Paper answered a read of, not one whose read failed", () => {
+    const read = transcript(
+      call("toolu_1", "mcp__paper__get_children", { fileId, nodeId: "A-0" }),
+      result("toolu_1"),
+      call("toolu_2", "mcp__paper__get_children", { fileId, nodeId: "B-0" }),
+      result("toolu_2", true),
+      // A read of the same id in another file doesn't count.
+      call("toolu_3", "mcp__paper__get_node_info", { fileId: "01OTHERFILE", nodeId: "B-0" }),
+      result("toolu_3"),
+    );
+
+    expect(paper("delete_nodes", { nodeIds: ["A-0"] }, read)).toEqual(passes);
+    expect(paper("delete_nodes", { nodeIds: ["A-0", "B-0"] }, read)).toEqual(stopped("B-0"));
+  });
+
+  it("lets the call through, silently, when the transcript is missing", () => {
+    const gone = join(mkdtempSync(join(tmpdir(), "paper-guard-")), "gone.jsonl");
+
+    expect(paper("delete_nodes", { nodeIds: ["A-0"] }, gone)).toEqual(passes);
+    expect(paper("delete_nodes", { nodeIds: ["A-0"] })).toEqual(passes);
+  });
 });
