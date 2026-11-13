@@ -50,6 +50,13 @@
 // code: it prints what it couldn't do, keeping a branch whose worktree couldn't be
 // checked or removed.
 //
+// #377: then, when the PR changed package.json (where the shared git hook is
+// set), it pulls `main` in the main checkout, so the merged package.json is the
+// one on disk, runs `npx simple-git-hooks` there and prints one line saying the
+// hook was reinstalled. A failure (a main checkout on another branch, a pull
+// that can't fast-forward, the install) prints one line instead and, like a
+// failed tidy, changes neither the merge's line nor the exit code.
+//
 // Exit codes, each with plain lines:
 //   0  merged: "Merged #329 at 43d59a8: <title>", the one line for chat
 //   1  not ready, so not merged (what it waits for follows)
@@ -174,6 +181,7 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
       deps.print(merged);
       deps.print(`(gh said afterwards: ${error.message})`);
       tidyAfter(branch, commit, deps);
+      await hookAfter(pr, deps); // #377 (A4)
       return 0;
     }
     if (after?.state === "open") {
@@ -191,7 +199,31 @@ export async function runPrMerge(args: string[], deps: PrMergeDeps): Promise<num
   }
   deps.print(merged);
   tidyAfter(branch, commit, deps);
+  await hookAfter(pr, deps); // #377 (A4)
   return 0;
+}
+
+/**
+ * #377 (A4): after merging a PR that changed package.json, where the shared git
+ * hook is set, reinstalls the hook in the main checkout. Its one line, success or
+ * failure, comes after the merge's, which it doesn't change.
+ */
+async function hookAfter(pr: number, deps: PrMergeDeps): Promise<void> {
+  try {
+    if (!(await deps.github.changedFiles(pr)).includes("package.json")) return;
+  } catch (error) {
+    if (!(error instanceof GithubError)) throw error;
+    deps.print(`Couldn't read whether #${pr} changed package.json: ${error.message}`);
+    return;
+  }
+  try {
+    const main = deps.git.reinstallHook();
+    deps.print(`Reinstalled the shared git hook in ${main}, since #${pr} changed package.json.`);
+  } catch (error) {
+    deps.print(
+      `Couldn't reinstall the shared git hook (npx simple-git-hooks): ${firstLine(error)}`,
+    );
+  }
 }
 
 /** #321: the tidy after a merge, its lines printed under the one for chat. */

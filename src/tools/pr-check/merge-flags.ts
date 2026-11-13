@@ -45,15 +45,15 @@ export function mergeArgs(
     } else if (word(arg) === OUT) {
       const name = args[++i]?.toLowerCase();
       const reviewer = REVIEWERS.find((r) => r.name.toLowerCase() === name);
-      if (!reviewer)
-        return { wrong: `${OUT} takes one of: ${REVIEWERS.map((r) => r.name).join(", ")}` };
+      const names = REVIEWERS.map((r) => r.name);
+      if (!reviewer) return { wrong: `${OUT} takes one of: ${names.join(", ")}` };
       if (flags.out.includes(reviewer)) return { wrong: `${OUT} names ${reviewer.name} once` };
       flags.out.push(reviewer);
     } else rest.push(arg);
   }
   if (flags.anyway && flags.out.length > 0)
     return { wrong: `${ANYWAY} already skips every reviewer; give one word or the other` };
-  const pr = prNumber(rest);
+  const pr = rest.length === 1 ? prNumber(rest[0]) : null;
   return pr === null ? { wrong: null } : { pr, flags };
 }
 
@@ -83,7 +83,8 @@ function fill({ text }: Form, values: Record<string, string>): string {
   return text.replace(/\{(\w+)\}/g, (_, hole: string) => values[hole]!);
 }
 
-const NAME = `(?:${REVIEWERS.map((r) => escape(r.name)).join("|")})`;
+const NAME_PATTERNS = REVIEWERS.map((r) => escape(r.name));
+const NAME = `(?:${NAME_PATTERNS.join("|")})`;
 const ANYWAY_FORM = form(
   "Merge anyway: Ronny said in chat to merge this at {commit} without pr:merge's readiness check.",
   { commit: "[0-9a-f]{7}" },
@@ -104,7 +105,8 @@ export function flagLine(flags: MergeFlags, commit: string, docPr: boolean): str
   if (flags.out.length === 0) return null;
   const names = (reviewers: Reviewer[]) => reviewers.map((r) => r.name).join(" and ");
   const left = REVIEWERS.filter((r) => !flags.out.includes(r));
-  const theirs = `${left.map((r) => `${r.name}'s`).join(" and ")} review${left.length > 1 ? "s" : ""}`;
+  const possessives = left.map((r) => `${r.name}'s`);
+  const theirs = `${possessives.join(" and ")} review${left.length > 1 ? "s" : ""}`;
   const on = docPr
     ? left.length === 0
       ? "with no review, as a doc PR needs none of ours"

@@ -185,6 +185,7 @@ async function strip(
     deviceScaleFactor: o.density,
   });
   const page = await context.newPage();
+  const shown = flags.filter(Boolean);
   await page.setContent(
     `<style>
       body { margin: 0; background: #fff; font: 14px system-ui, sans-serif; color: #222; }
@@ -194,7 +195,7 @@ async function strip(
       img { image-rendering: pixelated; outline: 1px solid #ccc; }
       p { margin: 0; color: #555; }
     </style>
-    <main><p>${escape(title)} · ${flags.filter(Boolean).join(" · ")}</p><div class="row">${cells}</div></main>`,
+    <main><p>${escape(title)} · ${shown.join(" · ")}</p><div class="row">${cells}</div></main>`,
   );
   await page.evaluate(() => Promise.all([...document.images].map((img) => img.decode())));
   const png = await page.locator("main").screenshot();

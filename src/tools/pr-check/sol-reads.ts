@@ -9,7 +9,7 @@ import type { PrComment } from "./types";
 const CAP = 3;
 
 /** One of Sol's records: a review record of ours whose first line names Sol. */
-const isSolRead = (comment: PrComment) =>
+export const isSolRead = (comment: PrComment) =>
   reviewedCommit(comment) !== null && comment.body.startsWith("Our review: Sol read ");
 
 /** The note pr:ready prints after its other lines, or null within the cap. */

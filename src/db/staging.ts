@@ -72,7 +72,8 @@ export function copyRows(client: Sql): ImportDb["stageRows"] {
 // it was sent.
 async function* copyLines(rows: StagingRows): AsyncGenerator<string> {
   for await (const row of rows) {
-    yield `${row.map((value) => String(value).replace(/[\\\t\n\r]/g, copyEscape)).join("\t")}\n`;
+    const values = row.map((value) => String(value).replace(/[\\\t\n\r]/g, copyEscape));
+    yield `${values.join("\t")}\n`;
   }
 }
 

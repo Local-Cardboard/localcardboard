@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runTicketSizes, type MergedPr, type SizeReader } from "@/tools/ticket-sizes";
+import { mapAtMost } from "@/tools/pr-check/github-async";
 
 // ticket:sizes (src/tools/ticket-sizes.ts) through its run function, with a
 // stand-in for GitHub.
@@ -77,6 +78,22 @@ describe("ticket:sizes", () => {
     ]);
   });
 
+  // #376: #353's own row printed the prose after a mid-sentence "Estimate:".
+  it("reads the estimate from the line that starts with Estimate:, not from a sentence", async () => {
+    const pr338: Pr = { ...pr335, number: 338, body: "Closes #317", files: [] };
+    const tickets = {
+      316: 'Prints the "Estimate:" line of the ticket it closes.\n\n- Estimate: 100 source / about 300 with tests.\n',
+      317: 'Prints the "Estimate:" line of the ticket it closes, and nothing else.\n',
+    };
+
+    const { lines } = await ran([], standIn([pr338, pr335], tickets));
+
+    expect(lines.slice(2).map((line) => line.split(" | ")[2])).toEqual([
+      "100 source / about 300 with tests",
+      "",
+    ]);
+  });
+
   it("limits the rows to the milestone --milestone names, however npm passes it", async () => {
     const pr293: Pr = { ...pr335, number: 293, milestone: "M12: Agent tools", files: [] };
     const pr308: Pr = { ...pr335, number: 308, milestone: null, files: [] };
@@ -95,5 +112,22 @@ describe("ticket:sizes", () => {
     expect((await ran(["M13"], github)).code).toBe(2);
     expect((await ran(["stray"], github, { npm_config_milestone: m13 })).code).toBe(2);
     expect((await ran(["--milestone", "M99"], github)).lines).toEqual(["No merged PR in M99."]);
+  });
+});
+
+describe("mapAtMost", () => {
+  it("starts no new item after one fails, and throws the first error", async () => {
+    // #377 fix round: ticket:sizes stopped reading PRs once it had reported a failure.
+    const started: number[] = [];
+    const work = async (item: number) => {
+      started.push(item);
+      await new Promise((done) => setTimeout(done, item === 1 ? 1 : 5));
+      if (item === 1) throw new Error("first");
+      return item; // item 2 is still running when 1 fails, and finishes after
+    };
+
+    await expect(mapAtMost([1, 2, 3, 4, 5], 2, work)).rejects.toThrow("first");
+    await new Promise((done) => setTimeout(done, 20));
+    expect(started).toEqual([1, 2]);
   });
 });

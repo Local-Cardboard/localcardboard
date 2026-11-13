@@ -21,7 +21,8 @@ function outline(part: Part | null): string {
   if (!part) return "";
   const sign = part.negated ? "-" : "";
   if (part.type === "term") return `${sign}${part.word}${part.comparison}${part.value}`;
-  return `${sign}${part.join}(${part.parts.map(outline).join(", ")})`;
+  const outlined = part.parts.map(outline);
+  return `${sign}${part.join}(${outlined.join(", ")})`;
 }
 
 // Parts without the stretches of text they came from, to compare two readings.

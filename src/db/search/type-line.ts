@@ -15,7 +15,10 @@ export const LAND = wholeWords(["Land"]);
 const escapeType = (type: string) => type.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
 // The types, as an alternation of patterns matching each as written.
-const typeAlternation = (types: string[]) => `(${types.map(escapeType).join("|")})`;
+const typeAlternation = (types: string[]) => {
+  const patterns = types.map(escapeType);
+  return `(${patterns.join("|")})`;
+};
 
 // One of the types, each whole between spaces or the line's ends, as t: matches a type
 // Scryfall knows: t:plant doesn't find Power-Plant, t:bolas doesn't find Bolas's, and

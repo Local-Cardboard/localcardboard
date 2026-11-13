@@ -5,6 +5,8 @@
 //
 //   npm run pr:reply 346 replies.json
 //
+// The PR is 346 or #346 (#375: read by prNumber, src/tools/pr-check/report.ts).
+//
 // The file is a JSON list, posted in order:
 //   [[4556107848, "Fixed in 1a2b3c4."], ["pr", "Both findings answered."]]
 // A number is the id of a comment on a line (pr:findings prints it): the body
@@ -31,6 +33,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { gh, ghFailure, GithubError, githubGets, type Gh } from "./pr-check/github";
+import { prNumber } from "./pr-check/report"; // #375
 
 const USAGE = 'Usage: npm run pr:reply <PR number> <file of [comment id or "pr", body] pairs>';
 
@@ -52,9 +55,8 @@ export type PrReplyDeps = {
 /** pr:reply itself: posts each reply in order, returns the exit code. */
 export async function runPrReply(args: string[], deps: PrReplyDeps): Promise<number> {
   const [prArg, file, ...rest] = args;
-  const pr = /^\d+$/.test(prArg ?? "") ? Number(prArg) : 0;
-  // 0 and a number too long to hold exactly are no PR's: nothing is read or posted.
-  if (!Number.isSafeInteger(pr) || pr < 1 || file === undefined || rest.length > 0) {
+  const pr = prNumber(prArg); // #375: refuses 0 and a number too long to hold exactly
+  if (pr === null || file === undefined || rest.length > 0) {
     deps.print(USAGE);
     return 2;
   }

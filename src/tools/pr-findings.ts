@@ -5,16 +5,20 @@
 //   npm run pr:findings 346
 //   npm run pr:findings 346 --since 2026-11-12T21:00:00Z
 //
+// The PR is 346 or #346 (#375: read by prNumber, src/tools/pr-check/report.ts).
+//
 // --since takes an ISO time (2026-11-12, 2026-11-12T21:00Z, ...) and keeps only
 // what was posted after it. npm takes --since as its own option and passes just
 // the time on; the script sees that from npm's npm_config_since, as it does
 // `--since=<time>`, which npm takes whole. After npm's `--` the flag reaches the
 // script itself, which works too.
 //
-// Prints each comment on a line of the PR's diff and each review's own body
-// (empty ones left out), oldest first, a blank line after each:
+// Prints each comment on a line of the PR's diff, each review's own body (empty
+// ones left out) and (#377) each comment on the PR's conversation, a reviewer's
+// summary among them, oldest first, a blank line after each:
 //   comment <id> by <author> on <file>:<line>[, reply to <id>,] at <time>
 //   review <id> by <author> (<state>) at <time>
+//   conversation comment <id> by <author> at <time>
 // then the body, each of its lines indented two spaces. A comment GitHub has
 // marked outdated shows the line it was first written on.
 //
@@ -22,6 +26,7 @@
 // couldn't be read (gh's own first line follows).
 
 import { GithubError, githubGets } from "./pr-check/github";
+import { prNumber } from "./pr-check/report"; // #375
 
 const USAGE = "Usage: npm run pr:findings <PR number> [--since <ISO time>]";
 
@@ -46,10 +51,14 @@ export type Review = {
   body: string;
 };
 
+/** #377 (A3): a comment on the PR's conversation, not on a line. */
+export type ConversationComment = { id: number; author: string; createdAt: string; body: string };
+
 /** What pr:findings reads from GitHub. */
 export type FindingsReader = {
   threadComments(pr: number): Promise<ThreadComment[]>;
   reviews(pr: number): Promise<Review[]>;
+  conversationComments(pr: number): Promise<ConversationComment[]>; // #377 (A3)
 };
 
 export type PrFindingsDeps = {
@@ -81,7 +90,14 @@ export async function runPrFindings(args: string[], deps: PrFindingsDeps): Promi
         header: `review ${r.id} by ${r.author} (${r.state}) at ${r.submittedAt}`,
         body: r.body,
       }));
-    entries = [...comments, ...reviews].filter((e) => since === null || Date.parse(e.at) > since);
+    const conversation = (await deps.github.conversationComments(pr)).map((c) => ({
+      at: c.createdAt,
+      header: `conversation comment ${c.id} by ${c.author} at ${c.createdAt}`,
+      body: c.body,
+    }));
+    entries = [...comments, ...reviews, ...conversation].filter(
+      (e) => since === null || Date.parse(e.at) > since,
+    );
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
     deps.print(`Couldn't read GitHub: ${error.message}`);
@@ -110,11 +126,12 @@ function parseArgs(
   else if (fromNpm === "true" && rest.length === 1) sinceArg = rest[0];
   else if (fromNpm !== undefined && fromNpm !== "true" && rest.length === 0) sinceArg = fromNpm;
   else if (rest.length > 0 || fromNpm !== undefined) return null;
-  if (prArg === undefined || !/^\d+$/.test(prArg)) return null;
-  if (sinceArg === undefined) return { pr: Number(prArg), since: null };
+  const pr = prNumber(prArg);
+  if (pr === null) return null;
+  if (sinceArg === undefined) return { pr, since: null };
   // An ISO time only: Date.parse reads other shapes ("Nov 12") its own way.
   const since = ISO_TIME.test(sinceArg) ? Date.parse(sinceArg) : NaN;
-  return Number.isNaN(since) ? null : { pr: Number(prArg), since };
+  return Number.isNaN(since) ? null : { pr, since };
 }
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
@@ -149,8 +166,24 @@ export function githubFindingsReader(): FindingsReader {
         body: r.body ?? "",
       }));
     },
+    // #377 (A3)
+    async conversationComments(pr) {
+      return getAll<GhIssueComment>(`issues/${pr}/comments`).map((c) => ({
+        id: c.id,
+        author: c.user?.login ?? "",
+        createdAt: c.created_at,
+        body: c.body ?? "",
+      }));
+    },
   };
 }
+
+type GhIssueComment = {
+  id: number;
+  user: { login: string } | null;
+  created_at: string;
+  body: string | null;
+};
 
 type GhReviewComment = {
   id: number;

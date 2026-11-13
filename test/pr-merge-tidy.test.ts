@@ -340,4 +340,43 @@ describe("pr:merge's tidy over real git", () => {
       "main",
     ]);
   });
+
+  // #377 (A4), Hydrogen's H1: the merge happened on GitHub, so the main checkout
+  // is pulled before its package.json is read for the hook.
+  it("pulls main before reinstalling the hook, and fails when the install says so", () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "pr-merge-hook-")));
+    const commit = (cwd: string, message: string) =>
+      run(
+        cwd,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        message,
+      );
+    const origin = join(dir, "origin");
+    run(dir, "init", "-q", "-b", "main", origin);
+    commit(origin, "a");
+    const repo = join(dir, "repo");
+    run(dir, "clone", "-q", origin, repo);
+    commit(origin, "the merged PR");
+    const worktree = join(dir, "ticket");
+    run(repo, "worktree", "add", "-q", "-b", "ticket", worktree);
+    const seen: string[] = [];
+    const install = (main: string) => {
+      seen.push(`${main} at ${run(main, "log", "-1", "--format=%s")}`);
+      return "";
+    };
+
+    expect(localGit(worktree, install).reinstallHook()).toBe(repo);
+    expect(seen).toEqual([`${repo} at the merged PR`]);
+    const failing = localGit(worktree, () => "[ERROR], Was not able to set git hooks. Error: x");
+    expect(() => failing.reinstallHook()).toThrow("Was not able to set git hooks");
+    run(repo, "checkout", "-q", "-b", "elsewhere");
+    expect(() => localGit(worktree, install).reinstallHook()).toThrow("is on elsewhere, not main");
+  });
 });

@@ -21,7 +21,7 @@ Before design or data-model work, read the ADRs your task cites (decision 49 is 
 
 Settings come from environment variables; `.env.example` lists them.
 
-Before opening a PR, run `npm run lint`, `npm run typecheck` and `npm test`. CI runs on every push to a PR and to `main`, on Blacksmith's runners (decision 21); push work in progress without a PR so it costs no CI minutes.
+Before opening a PR, `npm run lint`, `npm run typecheck` and `npm test` pass: a builder runs its ticket's test files, the tester the full suite (`docs/agents/models.md`). CI runs on every push to a PR and to `main`, on Blacksmith's runners (decision 21); push work in progress without a PR so it costs no CI minutes.
 
 ## Workflow
 

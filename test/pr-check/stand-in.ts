@@ -59,6 +59,16 @@ export type Facts = {
 
   /** #321: the PR's head branch; HEAD_BRANCH unless given. */
   branch?: string;
+
+  /** #377 (A2): the files changed between two commits, keyed `<base>...<head>`. */
+  changedBetween?: Record<string, string[]>;
+
+  // #377: the size line. Without `files` its read fails, so a test that doesn't
+  // give them prints the verdict alone.
+  /** Each file the PR changes, with the lines it added. */
+  files?: { path: string; additions: number }[];
+  /** Issue bodies by number; an issue not here has none. */
+  tickets?: Record<number, string>;
 };
 
 // #319
@@ -212,6 +222,26 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       if (facts.failing) throw new GithubError(facts.failing, false);
       return facts.wording ?? WORDING;
     },
+
+    // #377 (A2)
+    async changedBetween(base, head) {
+      asked.push(`changedBetween ${base}...${head}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.changedBetween?.[`${base}...${head}`] ?? [];
+    },
+
+    // #377
+    async fileAdditions(pr) {
+      asked.push(`fileAdditions ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      if (!facts.files) throw new GithubError("no files in this test's facts", false);
+      return facts.files;
+    },
+    async issueBody(issue) {
+      asked.push(`issueBody ${issue}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.tickets?.[issue] ?? null;
+    },
   };
 }
 
@@ -294,6 +324,8 @@ export function gitStandIn(
     dirty?: string[];
     branches?: Record<string, string>;
     history?: Record<string, string[]>;
+    /** #377 (A4): the reinstall of the shared git hook fails with this. */
+    hookFails?: string;
   } = {},
 ): LocalGit & { changed: string[] } {
   const changed: string[] = [];
@@ -321,6 +353,15 @@ export function gitStandIn(
         });
       changed.push(`delete ${name}`);
       delete branches[name];
+    },
+    // #377 (A4)
+    reinstallHook() {
+      if (facts.hookFails)
+        throw Object.assign(new Error("Command failed: npx simple-git-hooks"), {
+          stderr: `${facts.hookFails}\n`,
+        });
+      changed.push(`reinstall hook in ${worktrees[0]!.path}`);
+      return worktrees[0]!.path;
     },
   };
 }
