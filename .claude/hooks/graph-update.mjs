@@ -10,7 +10,9 @@
 // changed or not, so a file edited while it ran is still newer than the graph.
 // It never keeps a turn from ending and never prints: it exits 0 whatever
 // happens, and an update that can't run or fails is left alone.
-// LCB_GRAPHIFY names another graphify binary (the tests' stand-in).
+// An update still running after 50 seconds is killed, whatever signals it handles.
+// LCB_GRAPHIFY names another graphify binary and LCB_GRAPHIFY_CUTOFF_MS another
+// cutoff (the tests' stand-ins).
 import { execFileSync, spawnSync } from "node:child_process";
 import { statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
@@ -52,7 +54,8 @@ try {
     const ran = spawnSync(graphify, ["update", "."], {
       cwd: top,
       stdio: "ignore",
-      timeout: 50_000,
+      timeout: Number(process.env.LCB_GRAPHIFY_CUTOFF_MS) || 50_000,
+      killSignal: "SIGKILL",
     });
     // An update that found nothing to change leaves graph.json as it was (a doc
     // edit, say), so its date is moved to the update's start: the next turn doesn't

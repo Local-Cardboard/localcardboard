@@ -53,13 +53,13 @@ describe("the graph-update hook", () => {
   afterAll(() => rmSync(home, { recursive: true, force: true }));
 
   /** Runs the hook as a turn ends in `cwd`; returns its exit code, its output and graphify's calls. */
-  const stop = (cwd = repo, bin = graphify) => {
+  const stop = (cwd = repo, bin = graphify, cutoff = "") => {
     rmSync(calls, { force: true });
     const input = JSON.stringify({ hook_event_name: "Stop", cwd, stop_hook_active: false });
     const ran = spawnSync("node", [hook], {
       input,
       encoding: "utf8",
-      env: { ...process.env, LCB_GRAPHIFY: bin },
+      env: { ...process.env, LCB_GRAPHIFY: bin, LCB_GRAPHIFY_CUTOFF_MS: cutoff },
     });
     const made = existsSync(calls) ? readFileSync(calls, "utf8") : "";
     return { code: ran.status, said: ran.stdout + ran.stderr, calls: made };
@@ -124,5 +124,13 @@ describe("the graph-update hook", () => {
     chmodSync(failing, 0o755);
     expect(stop(repo, failing)).toEqual(quiet);
     expect(stop(home)).toEqual(quiet);
+
+    // An update that ignores the signal to end is cut off all the same.
+    const hanging = join(home, "hanging");
+    writeFileSync(hanging, "#!/bin/sh\ntrap '' TERM\nsleep 4\n");
+    chmodSync(hanging, 0o755);
+    const before = Date.now();
+    expect(stop(repo, hanging, "200")).toEqual(quiet);
+    expect(Date.now() - before).toBeLessThan(2000);
   });
 });
