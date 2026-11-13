@@ -14,8 +14,8 @@
 // in the repository's folder (the main checkout, the first of `git worktree
 // list`). Every role but the builder's, whose worktree T3 Code makes, names the
 // worktree with its branch and last commit, the base (`git merge-base
-// origin/main HEAD` there) and the diff command. A relative path is read from
-// the folder npm was run in (npm's INIT_CWD).
+// origin/main HEAD` there) and the diff command. Without --worktree it is the
+// folder npm was run in (npm's INIT_CWD), which a relative path is read from too.
 //
 // Hydrogen can open only the repository's folder, so for a builder's worktree
 // outside it pr:brief makes .claude/worktrees/review-<ticket> there, detached at
@@ -82,7 +82,8 @@ function parseArgs(args: string[]): Ask | null {
     options[name] = value;
   }
   const ask: Ask = { role: role as Role, ticket, ...options };
-  const needs = ask.role === "builder" ? ["branch"] : ["worktree"];
+  // --worktree may be left out: the folder npm was run in is the worktree then.
+  const needs = ask.role === "builder" ? ["branch"] : [];
   if (ask.role === "sol-fix") needs.push("since");
   return needs.every((name) => name in options) ? ask : null;
 }

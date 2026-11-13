@@ -126,11 +126,14 @@ describe("pr:brief", () => {
       ].join("\n"),
     );
 
+    // Without --worktree, the folder it was run in is the worktree.
+    const here = await ran(["sol", "359"], tree);
+    expect(here.printed).toBe((await ran(["sol", "359", "--worktree", tree], main)).printed);
+
     for (const wrong of [
       [],
       ["planner", "359", "--worktree", tree],
       ["sol", "0", "--worktree", tree],
-      ["sol", "359"],
       ["builder", "359"],
       ["sol-fix", "359", "--worktree", tree],
       ["sol", "359", "--worktree", tree, "extra"],
