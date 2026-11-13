@@ -298,15 +298,15 @@
   margin-top: 8px;
 }
 
-.under > :is(.card, .notice) {
+.under > :is(.lineRow, .notice) {
   grid-area: 1 / 1;
 }
 
-/* The line and the ledger's card under it. The card is placed against this
-   box, so it spans the whole row however short the line is. */
-.card {
+/* The line's row. The ledger's card is placed against it (Base UI's
+   popover, SearchBar.tsx), so the card spans the whole row however short
+   the line is. */
+.lineRow {
   position: relative;
-  z-index: 1;
 }
 
 /* The summary line: its words and the arrow, no card, as wide as they are,
@@ -454,37 +454,39 @@
   transition: none;
 }
 
-/* The ledger (Ronny's "Beneath", Nov 13): a card of its own, 4px under the
-   line and over the page, so nothing below moves. It pops out from the
-   arrow, where the finger was: in from 97% and 4px up, its opacity in 180ms
-   and the rest in 200ms, on the strong ease-out; out the same way in 140ms
-   (SearchBar.tsx's LEDGER_LEAVE_MS). From the keyboard (Enter, Space,
-   Escape) it opens and closes at once. */
+/* Base UI places the card: 4px under the line's row, as wide as it, over
+   the page, so nothing below moves. */
+.positioner {
+  z-index: 1;
+  width: var(--anchor-width);
+}
+
+/* The ledger (Ronny's "Beneath", Nov 13): a card of its own, popping out
+   from the arrow, where the finger was: in from 97% and 4px up, its opacity
+   in 180ms and the rest in 200ms, on the strong ease-out; out the same way
+   in 140ms. Base UI marks it coming (data-starting-style) and going
+   (data-ending-style), and keeps it in the page until it has gone. From
+   the keyboard (Enter, Space, Escape) it opens and closes at once. */
 .panel {
-  position: absolute;
-  top: 48px;
-  left: 0;
-  right: 0;
+  box-sizing: border-box;
   padding-top: 12px;
   border-radius: 22px;
   background: var(--sb-panel);
   box-shadow: inset 0 0 0 1px var(--sb-panel-edge);
+  outline: 0;
   transform-origin: calc(100% - 24px) 0;
   transition:
     opacity 180ms var(--sb-ease-out),
     transform 200ms var(--sb-ease-out);
 }
 
-@starting-style {
-  .panel {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.97);
-  }
-}
-
-.panel[data-leaving] {
+.panel[data-starting-style],
+.panel[data-ending-style] {
   opacity: 0;
   transform: translateY(-4px) scale(0.97);
+}
+
+.panel[data-ending-style] {
   transition-duration: 140ms;
 }
 
@@ -608,7 +610,8 @@
 
   /* The ledger doesn't move: it fades in and out, 150ms. */
   .panel,
-  .panel[data-leaving] {
+  .panel[data-starting-style],
+  .panel[data-ending-style] {
     transform: none;
     transition: opacity 150ms ease-out;
   }
@@ -642,11 +645,6 @@
     .under:has(.notice) .line {
       transform: none;
       filter: none;
-    }
-
-    .panel {
-      transform: none;
-      opacity: 0;
     }
   }
 }

@@ -41,6 +41,7 @@
     "motion:check:webkit": "python3 -I -u src/tools/motion-inspector-webkit-check.py && tsx src/tools/motion-inspector-webkit-touch-check.mjs"
   },
   "dependencies": {
+    "@base-ui/react": "1.9.0",
     "drizzle-orm": "1.0.0-rc.5",
     "next": "16.4.3",
     "postgres": "3.4.9",

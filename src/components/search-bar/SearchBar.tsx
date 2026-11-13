@@ -1,3 +1,4 @@
+import { Popover } from "@base-ui/react/popover";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AdvancedSearchIcon } from "./AdvancedSearchIcon";
 import { ClearIcon } from "./ClearIcon";
@@ -78,8 +79,6 @@ export interface SearchBarProps {
 const UNDO_MS = 8000;
 /** How long a fade-out takes; the stylesheet's `--sb-leave` is the same number. */
 const LEAVE_MS = 120;
-/** The ledger's card goes in 140ms (the stylesheet's .panel[data-leaving]); it stays in the page that long, plus a frame. */
-const LEDGER_LEAVE_MS = 160;
 /** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
 const SWAP_MS = 220;
 /**
@@ -104,6 +103,10 @@ function usePresence(shown: boolean, ms = LEAVE_MS): { mounted: boolean; leaving
   }, [shown, mounted, ms]);
   return { mounted: mounted || shown, leaving: mounted && !shown };
 }
+
+/** A press that came from a key: Enter or Space on a button clicks with no count of clicks. */
+const fromKeyboard = (event: Event) =>
+  event instanceof KeyboardEvent || (event instanceof MouseEvent && event.detail === 0);
 
 /** What the text field carries (DESIGN.md § Failure checklist, Input). */
 const fieldProps = {
@@ -150,7 +153,6 @@ export function SearchBar({
   };
   const [toggled, setToggled] = useState(false);
   const open = (ledgerOpen ?? toggled) && filters.length > 0;
-  const close = useCallback(() => setToggled(false), []);
 
   // The last filters that were on: what the line, the ledger and the count
   // show while they fade out.
@@ -187,7 +189,6 @@ export function SearchBar({
   if (!lineHere.leaving && turned !== open) setTurned(open);
   const [snap, setSnap] = useState(false);
   if (lineHere.leaving && turned !== open && !snap) setSnap(true);
-  const panelHere = usePresence(open, LEDGER_LEAVE_MS);
   // "Clear filters" or Undo pressed with a key: the ledger, the line and the
   // notice change at once (keyboard actions get no motion; the council, Nov
   // 13). It lasts as long as the swap.
@@ -221,6 +222,12 @@ export function SearchBar({
   useLayoutEffect(measureCut, [value, measureCut]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const under = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
+  // "Clear filters" was pressed: the card's close hands focus to nobody.
+  const clearing = useRef(false);
+  useEffect(() => {
+    if (open) clearing.current = false;
+  }, [open]);
   const line = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
 
@@ -235,32 +242,6 @@ export function SearchBar({
     else return;
     focusNext.current = null;
   }, [noticeUp, filters.length]);
-
-  // While the ledger is open, a press outside it or Escape closes it; Escape
-  // also hands focus back to the line.
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Element;
-      // The motion inspector isn't the page: using it leaves an open ledger open.
-      if (target.closest("[data-feedback-toolbar]")) return;
-      if (under.current?.contains(target)) return;
-      setSnap(false);
-      close();
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setSnap(true);
-      close();
-      line.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, close]);
 
   // The icon follows the bar: idle and empty, the magnifier; tapped and still
   // empty, a fan of cards; with something typed, a stack of them, which
@@ -381,22 +362,41 @@ export function SearchBar({
 
       {(lineHere.mounted || noticeHere.mounted) && (
         <div ref={under} className={styles.under}>
-          {((lineHere.mounted && shown.length > 0) || panelHere.mounted) && (
-            // The line, and the ledger's card placed against the whole row.
-            <div className={styles.card}>
+          {/* The ledger is Base UI's popover (Ronny, Nov 13: building it
+              ourselves "has just not gone the way that I've wanted it to").
+              It opens and closes it, closes it on a press outside or Escape,
+              hands focus back to the line, and keeps the card in the page
+              until its close has played. The card is placed against the
+              line's whole row, not its words, so it spans the row. */}
+          <Popover.Root
+            open={open}
+            onOpenChange={(next, details) => {
+              const target = details.event.target;
+              // The motion inspector isn't the page: using it leaves an open ledger open.
+              if (
+                details.reason === "outside-press" &&
+                target instanceof Element &&
+                target.closest("[data-feedback-toolbar]")
+              ) {
+                details.cancel();
+                return;
+              }
+              // From the keyboard (Enter, Space, Escape) it opens and closes at once.
+              setSnap(
+                details.reason === "escape-key" ||
+                  (details.reason === "trigger-press" && fromKeyboard(details.event)),
+              );
+              setToggled(next);
+            }}
+          >
+            <div ref={row} className={styles.lineRow}>
               {lineHere.mounted && shown.length > 0 && (
-                <button
+                <Popover.Trigger
                   ref={line}
-                  type="button"
                   className={styles.line}
                   data-leaving={lineHere.leaving || undefined}
                   data-snap={keyedSwap || undefined}
                   inert={lineHere.leaving}
-                  aria-expanded={open}
-                  onClick={(e) => {
-                    setSnap(e.detail === 0);
-                    setToggled(!open);
-                  }}
                 >
                   <span className={styles.lineWords}>Applied filters</span>
                   <span
@@ -406,15 +406,25 @@ export function SearchBar({
                   >
                     <OpenArrow />
                   </span>
-                </button>
+                </Popover.Trigger>
               )}
-              {panelHere.mounted && (
-                <div
+            </div>
+            <Popover.Portal container={under}>
+              <Popover.Positioner
+                className={styles.positioner}
+                anchor={row}
+                side="bottom"
+                align="end"
+                sideOffset={4}
+              >
+                <Popover.Popup
                   className={styles.panel}
-                  data-leaving={panelHere.leaving || undefined}
                   // At once from the keyboard.
                   data-snap={(snap && !lineHere.leaving) || keyedSwap || undefined}
-                  inert={panelHere.leaving}
+                  // Focus stays where it was when the card opens; after
+                  // "Clear filters" it goes to Undo, not back to the line.
+                  initialFocus={false}
+                  finalFocus={() => !clearing.current}
                 >
                   <div className={styles.body}>
                     <Ledger filters={shown} />
@@ -425,6 +435,7 @@ export function SearchBar({
                       className={styles.textButton}
                       onClick={(e) => {
                         if (e.detail === 0) focusNext.current = "undo";
+                        clearing.current = true;
                         setKeyedSwap(e.detail === 0);
                         setCleared(filters);
                         setToggled(false);
@@ -434,10 +445,10 @@ export function SearchBar({
                       Clear filters
                     </button>
                   </div>
-                </div>
-              )}
-            </div>
-          )}
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
           {noticeHere.mounted && (
             <div
               className={styles.notice}
