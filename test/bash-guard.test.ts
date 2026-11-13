@@ -44,6 +44,13 @@ describe("the bash-guard hook", () => {
     expect(bash("gh pr create --title x --milestone=M15")).toEqual(passes);
     expect(bash("LCB_NO_MILESTONE=1 gh pr create --title x")).toEqual(passes);
     expect(bash("GH_TOKEN=x gh pr create --title x")).toEqual({ code: 2, said: useMilestone });
+    // The repository named first, and the same prefixes on the issue row.
+    expect(bash("gh -R local-cardboard/localcardboard pr create --title x")).toEqual({
+      code: 2,
+      said: useMilestone,
+    });
+    expect(bash("GH_TOKEN=x gh issue view 41").code).toBe(2);
+    expect(bash("GH_TOKEN=x gh issue view 41 --json title")).toEqual(passes);
   });
 
   it("stops a PR command that hides its own output, silenced or piped", () => {
@@ -55,6 +62,7 @@ describe("the bash-guard hook", () => {
       "npm run pr:ready 3 | tail -5",
       "npm run pr:reply 3 f.json | tail -2",
       "cd /w && npm run pr:merge 3 |& grep ready",
+      "npm run pr:ready 3 2>&1 | tail -5",
     ]) {
       expect(bash(command)).toEqual({ code: 2, said: runBare });
     }
@@ -77,6 +85,9 @@ describe("the bash-guard hook", () => {
       "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard_test npm test",
       "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///t3-719a7555 npm test",
       "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run search -- bolt",
+      // The value in front of the test command wins over one exported ahead, and unset clears it.
+      "export DATABASE_URL=postgresql:///localcardboard && DATABASE_URL=postgresql:///localcardboard_test npm test",
+      "export DATABASE_URL=postgresql:///localcardboard && unset DATABASE_URL && npm test",
       // Set for the search only, then tests on PGlite.
       "DATABASE_URL=postgresql:///localcardboard npm run search -- bolt && npm test",
     ]) {

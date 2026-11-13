@@ -95,6 +95,10 @@ function scan(line, i, inSubstitution, whole) {
       const both = line[i + 1] === "&";
       current += both ? "|&" : "|";
       i += both ? 2 : 1;
+    } else if (c === "&" && (line[i - 1] === ">" || line[i + 1] === ">")) {
+      // `2>&1` and `&>file` are redirections, not the `&` that ends a command.
+      current += c;
+      i++;
     } else if (";&|()".includes(c)) {
       if (c === "(") depth++;
       if (c === ")") depth = Math.max(0, depth - 1);

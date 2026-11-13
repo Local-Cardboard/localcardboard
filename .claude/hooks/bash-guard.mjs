@@ -12,18 +12,21 @@ import { commandsOf, pipelinesOf, readCall } from "./call.mjs";
 // `VAR=x ` settings in front of a command.
 const settings = String.raw`(?:\w+=\S*\s+)*`;
 
+// `gh `, with the repository named first or not (`gh -R owner/repo pr create`).
+const gh = String.raw`gh\s+(?:(?:-R|--repo)[=\s]\s*\S+\s+)?`;
+
 const rules = [
   {
     // docs/agents/issue-tracker.md, "Read an issue": --comments alone prints
     // nothing for an issue with none, and a bare view cut with head hid a blocker.
-    stops: /^gh\s+issue\s+view\b(?!.*\s--json\b)/s,
+    stops: new RegExp(String.raw`^${settings}${gh}issue\s+view\b(?!.*\s--json\b)`, "s"),
     say: "Read an issue with: gh issue view <n> --json number,title,body,labels,comments,milestone,parent,blockedBy,blocking",
   },
   {
     // docs/agents/issue-tracker.md, "Milestones": every PR belongs to one, but
     // repo-wide upkeep belongs to none and goes through with LCB_NO_MILESTONE=1.
     stops: new RegExp(
-      String.raw`^(?!${settings}LCB_NO_MILESTONE=1\s)${settings}gh\s+pr\s+create\b(?!.*\s(--milestone|-m)(=|\s|$))`,
+      String.raw`^(?!${settings}LCB_NO_MILESTONE=1\s)${settings}${gh}pr\s+create\b(?!.*\s(--milestone|-m)(=|\s|$))`,
       "s",
     ),
     say: 'Open a PR with its milestone: gh pr create --milestone "<milestone>" …; repo-wide upkeep with none: LCB_NO_MILESTONE=1 gh pr create …',
@@ -48,7 +51,10 @@ const rules = [
       const tests = new RegExp(String.raw`^${settings}(npm\s+(run\s+)?test|npx\s+vitest)\b`);
       let setAhead = false;
       for (const command of commands) {
-        if (tests.test(command) && (setAhead || cardDatabase.test(command))) return true;
+        // A value set in front of the test command is the one it gets.
+        const own = /\bDATABASE_URL=/.test(command);
+        if (tests.test(command) && (own ? cardDatabase.test(command) : setAhead)) return true;
+        if (/^unset\s+(\S+\s+)*DATABASE_URL\b/.test(command)) setAhead = false;
         // `DATABASE_URL=x` or `export DATABASE_URL=x` alone, for the commands after it.
         const setting = /^(export\s+)?(\w+=\S*\s*)+$/.test(command);
         if (setting && /\bDATABASE_URL=/.test(command)) setAhead = cardDatabase.test(command);
