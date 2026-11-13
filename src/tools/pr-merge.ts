@@ -51,8 +51,10 @@
 // checked or removed.
 //
 // #377: then, when the PR changed package.json (where the shared git hook is
-// set), it runs `npx simple-git-hooks` in the main checkout and prints one line
-// saying the hook was reinstalled. A failure prints one line instead and, like a
+// set), it pulls `main` in the main checkout, so the merged package.json is the
+// one on disk, runs `npx simple-git-hooks` there and prints one line saying the
+// hook was reinstalled. A failure (a main checkout on another branch, a pull
+// that can't fast-forward, the install) prints one line instead and, like a
 // failed tidy, changes neither the merge's line nor the exit code.
 //
 // Exit codes, each with plain lines:

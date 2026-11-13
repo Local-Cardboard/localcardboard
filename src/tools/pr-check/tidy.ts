@@ -117,7 +117,17 @@ export function firstLine(error: unknown): string {
 }
 
 /** LocalGit over the git command, run from `cwd`. */
-export function localGit(cwd = process.cwd()): LocalGit {
+/** Runs `npx simple-git-hooks` in that folder; what it printed. */
+const installHooks = (main: string) =>
+  execFileSync("npx", ["simple-git-hooks"], {
+    cwd: main,
+    // simple-git-hooks reads INIT_CWD before its own folder.
+    env: { ...process.env, INIT_CWD: main },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+export function localGit(cwd = process.cwd(), install = installHooks): LocalGit {
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const succeeds = (...args: string[]) => {
@@ -155,14 +165,17 @@ export function localGit(cwd = process.cwd()): LocalGit {
     },
     contains: (commit, ancestor) => succeeds("merge-base", "--is-ancestor", ancestor, commit),
     deleteBranch: (name) => void git("branch", "-D", name),
-    // #377 (A4): the main checkout is the folder that holds the shared .git.
+    // #377 (A4): the main checkout is the folder that holds the shared .git. The
+    // merge happened on GitHub, so its package.json is the old one until main is
+    // pulled; a checkout on another branch is left alone and the reinstall fails.
     reinstallHook() {
       const main = dirname(git("rev-parse", "--path-format=absolute", "--git-common-dir").trim());
-      execFileSync("npx", ["simple-git-hooks"], {
-        cwd: main,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      const branch = git("-C", main, "rev-parse", "--abbrev-ref", "HEAD").trim();
+      if (branch !== "main") throw new Error(`${main} is on ${branch}, not main`);
+      git("-C", main, "pull", "--ff-only", "--quiet");
+      // simple-git-hooks prints its failure and still exits 0.
+      const failed = install(main).match(/\[ERROR\].*/)?.[0];
+      if (failed) throw new Error(failed);
       return main;
     },
   };
