@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -62,5 +63,13 @@ describe("the bash-guard hook", () => {
     ]) {
       expect(run(input)).toEqual(passes);
     }
+    // A stdin that can't be read at all: one opened for writing only (EBADF).
+    const unreadable = openSync("/dev/null", "w");
+    const ran = spawnSync("node", [hook], {
+      stdio: [unreadable, "pipe", "pipe"],
+      encoding: "utf8",
+    });
+    closeSync(unreadable);
+    expect({ code: ran.status, said: ran.stdout + ran.stderr }).toEqual(passes);
   });
 });
