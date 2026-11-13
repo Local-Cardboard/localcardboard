@@ -111,11 +111,14 @@ function pushesMain({ args, dir }) {
     else if (!args[i].startsWith("-")) named.push(args[i]);
   }
   const refspecs = named.slice(1);
-  if (!refspecs.length)
-    return dir !== null && git(dir, "symbolic-ref", "--quiet", "--short", "HEAD") === "main";
-  return refspecs.some((refspec) =>
-    /^(refs\/heads\/)?main$/.test(refspec.replace(/^\+/, "").split(":").pop()),
-  );
+  const onMain = () =>
+    dir !== null && git(dir, "symbolic-ref", "--quiet", "--short", "HEAD") === "main";
+  if (!refspecs.length) return onMain();
+  // `HEAD` with no destination pushes the branch its folder is on.
+  return refspecs.some((refspec) => {
+    const to = refspec.replace(/^\+/, "").split(":").pop();
+    return /^(refs\/heads\/)?main$/.test(to) || (to === "HEAD" && onMain());
+  });
 }
 
 if (call.tool_name === "Bash" && typeof call.cwd === "string") {

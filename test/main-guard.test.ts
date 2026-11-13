@@ -88,6 +88,8 @@ describe("the main-guard hook", () => {
     expect(push("git push --force origin t1:refs/heads/main")).toEqual(stopped(viaPr));
     // A bare push from a folder on main pushes main.
     expect(push("git push", shared)).toEqual(stopped(viaPr));
+    expect(push("git push origin HEAD", shared)).toEqual(stopped(viaPr));
+    expect(push("git push -u origin HEAD")).toEqual(passes);
     expect(push("git push -u origin m15-385")).toEqual(passes);
     expect(push("git push")).toEqual(passes);
   });
