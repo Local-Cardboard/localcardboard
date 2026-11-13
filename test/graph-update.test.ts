@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -132,5 +133,10 @@ describe("the graph-update hook", () => {
     const before = Date.now();
     expect(stop(repo, hanging, "200")).toEqual(quiet);
     expect(Date.now() - before).toBeLessThan(2000);
+
+    // A graph that can't be read (a link to itself): nothing runs.
+    symlinkSync("graph.json", graph());
+    expect(stop()).toEqual(quiet);
+    rmSync(graph(), { force: true });
   });
 });
