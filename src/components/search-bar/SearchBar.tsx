@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AdvancedSearchIcon } from "./AdvancedSearchIcon";
 import type { FilterGroup } from "./filters";
 import { ExprText, Ledger } from "./Ledger";
 import { SearchIcon, type SearchIconState } from "./SearchIcon";
@@ -8,7 +9,9 @@ import styles from "./search-bar.module.css";
 // 2026 ("Search bar", #235); not approved yet.
 //
 // - The bar holds only what the player typed. The round advanced-search button
-//   sits outside it and carries the count of filters that are on.
+//   sits outside it and carries the count of filters that are on. Its icon is
+//   three sliders whose bars slide to new places when filters go on
+//   (AdvancedSearchIcon.tsx).
 // - Filters from advanced search never go into the bar. One line under it shows
 //   the first ("Type: Creature AND Legendary") and how many more there are.
 // - The icon rests as a magnifier. When the bar is tapped it turns into a fan
@@ -302,7 +305,7 @@ export function SearchBar({
           }
           onClick={onAdvancedSearch}
         >
-          <IconSlot name="advanced search" size={20} />
+          <AdvancedSearchIcon on={filters.length > 0} />
           {lineHere.mounted && (
             <span
               className={styles.badge}
