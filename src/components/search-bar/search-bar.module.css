@@ -133,7 +133,19 @@
   transition-duration: var(--sb-leave);
 }
 
-/* 44px to press, a 16px icon to see. */
+/* 44px to press, a 16px icon to see (ClearIcon.tsx). The button does the
+   coming and going; the icon holds still inside it.
+
+   It comes with the first letter, together with "Search cards" leaving: the
+   same start and the same 180ms, so the two read as one answer to the
+   letter. The words are what the eye is on, so they travel 15px; the clear
+   button only grows from 85%. It goes when the bar is emptied, in the bar's
+   fade-out time, as the words and the magnifier come back.
+
+   Its fade has the gentle ease-out, not the strong one: on the strong curve
+   a fade this short is nine-tenths over in its first two frames, and on a
+   phone that read as a jump (Ronny, Nov 13: "choppy"). The growing keeps the
+   strong curve; both are ease-outs, one family. */
 .clear {
   flex: none;
   display: grid;
@@ -149,21 +161,26 @@
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   opacity: 0;
-  transform: scale(0.8);
+  transform: scale(0.85);
   pointer-events: none;
   transition:
-    opacity 120ms var(--sb-ease-out),
-    transform 120ms var(--sb-ease-out);
+    opacity var(--sb-leave) ease-out,
+    transform var(--sb-leave) var(--sb-ease-out);
 }
 
 .clear[data-shown] {
   opacity: 1;
   transform: scale(1);
   pointer-events: auto;
+  transition:
+    opacity 180ms ease-out,
+    transform 180ms var(--sb-ease-out);
 }
 
+/* The press is the round button's: a small shrink in 140ms. */
 .clear[data-shown]:active {
   transform: scale(0.96);
+  transition-duration: 180ms, 140ms;
 }
 
 /* The bar: icon, field, clear. */
@@ -201,8 +218,28 @@
   font: inherit;
   /* Never under 16px, whatever the reader's text size: smaller, and iPhones zoom the page on focus. */
   font-size: max(1rem, 16px);
-  /* A long search fades out before the clear button instead of being cut. */
-  mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+  /* A long search fades out at the edge where it is cut off, instead of
+     being cut. SearchBar.tsx says which edges are (data-cut), from where the
+     field is scrolled: typing past the end scrolls the start out of sight,
+     and the end, where the caret is, stays clear of the fade. Faded on the
+     right while typing at the end, the caret was lost (Ronny, Nov 13). */
+  --fade-start: 0px;
+  --fade-end: 0px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-start),
+    black calc(100% - var(--fade-end)),
+    transparent
+  );
+}
+
+.input[data-cut~="start"] {
+  --fade-start: 20px;
+}
+
+.input[data-cut~="end"] {
+  --fade-end: 20px;
 }
 
 /* The field's own placeholder is kept for what reads the page without our
@@ -218,7 +255,7 @@
    timed with the icon's morph, below. */
 .words {
   position: absolute;
-  left: 44px;
+  left: 48px;
   top: 0;
   height: 100%;
   display: flex;
@@ -509,11 +546,15 @@
    search-icon.module.css. */
 @media (prefers-reduced-motion: reduce) {
   .filterButton,
-  .clear,
   .chevron {
     transition: none;
   }
 
+  .clear:not([data-shown]) {
+    transform: none;
+  }
+
+  .clear,
   .badge,
   .line,
   .panel,

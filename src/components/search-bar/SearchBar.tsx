@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AdvancedSearchIcon } from "./AdvancedSearchIcon";
+import { ClearIcon } from "./ClearIcon";
 import type { FilterGroup } from "./filters";
 import { ExprText, Ledger } from "./Ledger";
 import { SearchIcon, type SearchIconState } from "./SearchIcon";
@@ -12,6 +13,11 @@ import styles from "./search-bar.module.css";
 //   sits outside it and carries the count of filters that are on. Its icon is
 //   three sliders whose bars slide to new places when filters go on
 //   (AdvancedSearchIcon.tsx).
+// - With something typed, a clear button shows at the bar's end: a gray disc
+//   at half strength with a × cut out (ClearIcon.tsx). It comes with the
+//   first letter, together with "Search cards" leaving.
+// - A search longer than the bar fades out at whichever edge it is cut off
+//   at, never at the caret's.
 // - Filters from advanced search never go into the bar. One line under it shows
 //   the first ("Type: Creature AND Legendary") and how many more there are.
 // - The icon rests as a magnifier. When the bar is tapped it turns into a fan
@@ -171,6 +177,26 @@ export function SearchBar({
   const noticeHere = usePresence(noticeUp, SWAP_MS);
 
   const input = useRef<HTMLInputElement>(null);
+  // Which edges of a long search are out of sight, for the fade there
+  // (data-cut, search-bar.module.css). Read a frame later: the field
+  // scrolls to the caret after the letter is drawn, and back to the start
+  // when it loses focus.
+  const frame = useRef(0);
+  const measureCut = useCallback(() => {
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      const el = input.current;
+      if (!el) return;
+      const hidden = el.scrollWidth - el.clientWidth;
+      const cut = [el.scrollLeft > 1 && "start", el.scrollLeft < hidden - 1 && "end"]
+        .filter(Boolean)
+        .join(" ");
+      if (cut) el.dataset.cut = cut;
+      else delete el.dataset.cut;
+    });
+  }, []);
+  useLayoutEffect(measureCut, [value, measureCut]);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const under = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
@@ -263,8 +289,14 @@ export function SearchBar({
             className={styles.input}
             value={value}
             onChange={(e) => change(e.target.value)}
-            onFocus={() => setFocused(true)}
+            onScroll={measureCut}
+            onSelect={measureCut}
+            onFocus={() => {
+              setFocused(true);
+              measureCut();
+            }}
             onBlur={() => {
+              measureCut();
               clearTimeout(typingOver.current);
               setFocused(false);
               setTyping(false);
@@ -294,7 +326,7 @@ export function SearchBar({
               input.current?.focus();
             }}
           >
-            <IconSlot name="clear" size={16} />
+            <ClearIcon />
           </button>
         </div>
         <button

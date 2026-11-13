@@ -9,16 +9,20 @@
       magnifier.
    3. The shuffle.
 
-   The box is 24px (Ronny picked 24 from 20, 24 and 28 on his phone, Nov 9:
-   at 20 the cards blurred together); everything inside is laid out in px on
-   that grid and stacked in it. Typed text starts 44px into the bar: 12px,
-   the icon, 8px. */
+   Everything inside is laid out in px on a 24px grid and stacked in it.
+   The box is drawn at 28px: zoom lays the whole drawing out again at that
+   size, so it stays sharp and every animation inside scales with it. Ronny
+   picked 24 for the magnifier from 20, 24 and 28 on Nov 9 (at 20 the cards
+   blurred together), then 28 on Nov 13, once the clear disc sat at the
+   bar's other end and the stack looked small beside it. Typed text starts
+   48px into the bar: 12px, the icon, 8px. */
 .icon {
   position: relative;
   display: block;
   flex: none;
   width: 24px;
   height: 24px;
+  zoom: calc(28 / 24);
   --icon: var(--sb-icon);
   --bar: var(--sb-bar);
   --in: var(--sb-ease-out); /* what comes, goes and settles */
