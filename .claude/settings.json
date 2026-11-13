@@ -40,6 +40,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "mcp__t3-code__delegate_task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/brief-guard.mjs"
+          }
+        ]
       }
     ],
     "SessionStart": [
