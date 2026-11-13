@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { CrystalBall, DiviningTop, Lantern, ScrollRack, Tome } from "./artifacts";
 import styles from "./variants.module.css";
 
 // The advanced-search icon (#235). Only the icon and its own motion; how it
@@ -6,8 +7,11 @@ import styles from "./variants.module.css";
 // `on` is whether any advanced-search filter is on.
 //
 // Five rounds were tried on Nov 13 (the progress comment on #235 lists them);
-// Ronny dropped all but Sliders and starts again from his own sketch. Sliders
-// is round 2's Original, with the council's fixes, kept as the backup.
+// Ronny dropped all but Sliders. Round 6 starts afresh from Magic cards about
+// finding the card you want: Crystal Ball, Scroll Rack, Sensei's Divining
+// Top, Lantern of Insight, and a tome from the tutors (artifacts.tsx).
+// Sliders is round 2's Original, with the council's fixes, kept as the
+// backup, last on the picker.
 
 export type IconProps = { on: boolean };
 
@@ -53,4 +57,11 @@ function Sliders({ on }: IconProps) {
   );
 }
 
-export const VARIANTS = [{ name: "Sliders", Icon: Sliders }];
+export const VARIANTS = [
+  { name: "Crystal Ball", Icon: CrystalBall },
+  { name: "Scroll Rack", Icon: ScrollRack },
+  { name: "Divining Top", Icon: DiviningTop },
+  { name: "Lantern", Icon: Lantern },
+  { name: "Tome", Icon: Tome },
+  { name: "Sliders", Icon: Sliders },
+];
