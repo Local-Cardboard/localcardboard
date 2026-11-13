@@ -17,12 +17,12 @@ import styles from "./search-icon.module.css";
 export type SearchIconState = "rest" | "deck" | "stack" | "load" | "hint" | "found";
 
 // One run of the shuffle (search-icon.module.css, part 3).
-const RUN_MS = 400;
+const RUN_MS = 600;
 // How long the cards take to gather into the stack before the first run: from
 // the fan (or a found card), and from the magnifier (whose lens first becomes
 // a card). From the stack they are already there.
 // The first run starts a little before they have settled, so the two read as
-// one move; they are home well before the run's swap, 150ms in.
+// one move; they are home well before the run's swap, 240ms in.
 const GATHER_MS: Partial<Record<SearchIconState, number>> = { rest: 180, stack: 0 };
 const GATHER_FROM_FAN_MS = 120;
 // How long the cards take to go when a search is ended early (part 2).

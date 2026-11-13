@@ -73,7 +73,7 @@ const SWAP_MS = 220;
 const WORDS_MS = 180;
 /**
  * A letter typed keeps the cards shuffling this long. It is shorter than one
- * run of the shuffle (400ms), so one letter is one shuffle, and letters that
+ * run of the shuffle (600ms), so one letter is one shuffle, and letters that
  * keep coming keep it going; the icon always finishes the run it is in.
  */
 const TYPING_MS = 300;

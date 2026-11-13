@@ -2,8 +2,9 @@
 // the "generated" marker comments) from the poses and timings below. Twelve
 // animations must change at exactly the same written percentages on one clock
 // of RUNS runs: in each run the cards' hidden place swap and their grey step
-// land on the same keyframe. Hand-editing twelve blocks keeps them in step only
-// by luck (0.04ms apart showed the grey swap, Nov 11, 2026), so change the
+// land on the same keyframe, and each grey then fades on the same keyframes
+// as its card moves. Hand-editing twelve blocks keeps them in step only by
+// luck (0.04ms apart showed the grey swap, Nov 11, 2026), so change the
 // numbers here and run it:
 //
 //   npm run icon:keyframes             rewrite the block
@@ -26,21 +27,39 @@ export const END = "/* End of the generated keyframes. */";
 
 /** The house ease-in-out (--morph), written out: a keyframe can't read a custom property. */
 const EASE = "cubic-bezier(0.77, 0, 0.175, 1)";
-/** One run's length (SearchIcon.tsx's RUN_MS), and how many are written out before the loop. */
-export const RUN_MS = 400;
-export const RUNS = 3;
+/**
+ * One run's length (SearchIcon.tsx's RUN_MS), and how many are written out
+ * before the loop. Since Nov 13, 2026 a card's grey says how deep it is, not
+ * which card it is, so every run ends as it began and one run is the loop.
+ * (Before, each card kept its grey and three runs went round: the top card
+ * was a new grey every run, which Ronny saw as the colour shifting at random.)
+ */
+export const RUN_MS = 600;
+export const RUNS = 1;
 type Card = "l" | "c" | "r";
 type Pose = [angle: number, x: number, y: number];
 const CARDS: Card[] = ["l", "c", "r"];
 /** Each card's angle in the stack the runs start and end on, in degrees. */
 const STACK: Record<Card, number> = { l: -10, c: 0, r: 10 };
-/** The packet's back and front card, and the cut card. */
-const BACK: Pose = [-13, -4, 1];
-const FRONT: Pose = [-5, -4, 1];
-const CUT: Pose = [8, 4.5, -4.5];
+/**
+ * The packet's back and front card, and the cut card. The packet's cards are
+ * 12° and 1.5px apart, so the back one shows behind the front one (at 8° and
+ * level it hid, and the shuffle read as two cards). The cut card keeps the
+ * stack's lean and slides out along it, the way a card slides off a deck,
+ * rather than jumping up and to the right.
+ */
+const BACK: Pose = [-16, -5, 1.5];
+const FRONT: Pose = [-4, -3.5, 0.5];
+const CUT: Pose = [10, 6, -1.5];
 const stacked = (k: Card): Pose => [STACK[k], 0, 0];
-/** When the hidden swap happens, as a fraction of a run. */
-const SWAP_AT = 0.375;
+/**
+ * When the hidden swap happens, as a fraction of a run: the cut takes 240ms.
+ * At 150ms it jutted out (Ronny, Nov 13).
+ */
+const SWAP_AT = 0.4;
+/** When the packet is back in the middle, and when the cut card is in behind it. */
+const PACKET_HOME = 0.7;
+const CUT_HOME = 0.85;
 /**
  * One run per card: [when, pose, the easing to the next]. The pose before the
  * swap holds (step-end), and "swap" is the keyframe 0.01% later, where the
@@ -51,26 +70,42 @@ const RUN: Record<Card, [when: number | "swap", pose: Pose, easing?: string][]> 
     [0, stacked("l"), EASE],
     [SWAP_AT, BACK, "step-end"],
     ["swap", CUT, EASE],
-    [0.8, stacked("l")],
+    [CUT_HOME, stacked("l")],
   ],
   c: [
     [0, stacked("c"), EASE],
     [SWAP_AT, FRONT, "step-end"],
     ["swap", BACK, EASE],
-    [0.625, stacked("c")],
+    [PACKET_HOME, stacked("c")],
   ],
   r: [
     [0, stacked("r"), EASE],
     [SWAP_AT, CUT, "step-end"],
     ["swap", FRONT, EASE],
-    [0.625, stacked("r")],
+    [PACKET_HOME, stacked("r")],
   ],
 };
 /**
- * Which grey (face 0, 1 or 2) each card shows: the first until the first swap,
- * then the next at each swap, one per run; the last swap brings back the first.
+ * The greys, by depth: the back card darkest (face 0), the top card lightest
+ * (face 2). Each element always shows `base`, and one face drawn above it
+ * (`over`) fades to change its grey, so a card is never see-through on the
+ * way. Its opacity is `before` until the swap, `swapped` from the swap on (the
+ * grey of the card whose place the element takes, so the frames either side
+ * are the same), and fades to `after` as the card moves to its new depth:
+ * the cut card darkens as it goes in behind; the packet's cards lighten a
+ * step as they come up.
  */
-const GREYS: Record<Card, number[]> = { l: [0, 2, 1], c: [1, 0, 2], r: [2, 1, 0] };
+const GREYS: Record<
+  Card,
+  { base: number; over: number; before: number; swapped: number; after: number; home: number }
+> = {
+  // Dark at the back; the cut card's light from the swap, fading to dark as it goes in.
+  l: { base: 0, over: 2, before: 0, swapped: 1, after: 0, home: CUT_HOME },
+  // Mid in the middle; the packet's dark back card from the swap, lightening to mid.
+  c: { base: 0, over: 1, before: 1, swapped: 0, after: 1, home: PACKET_HOME },
+  // Light on top; the packet's mid front card from the swap, lightening to light.
+  r: { base: 1, over: 2, before: 1, swapped: 0, after: 1, home: PACKET_HOME },
+};
 
 const pct = (x: number) => `${Number(x.toFixed(4))}%`;
 const at = (run: number, fraction: number) => pct(((run + fraction) * 100) / RUNS);
@@ -93,16 +128,24 @@ function motion(k: Card) {
 }
 
 function face(k: Card, face: number) {
-  if (GREYS[k].length !== RUNS) throw new Error(`GREYS.${k} needs one grey per run (${RUNS})`);
-  const shown = (run: number) => (GREYS[k][run % RUNS] === face ? 1 : 0);
-  const lines = [`@keyframes cycleFace${k.toUpperCase()}${face} {`, "  0% {"];
-  lines.push(`    opacity: ${shown(0)};`, "  }");
-  SWAPS.forEach((swap, run) => {
-    const last = run === RUNS - 1;
-    lines.push(last ? `  ${swap},` : `  ${swap} {`);
-    if (last) lines.push("  100% {");
-    lines.push(`    opacity: ${shown(run + 1)};`, "  }");
-  });
+  const g = GREYS[k];
+  const lines = [`@keyframes cycleFace${k.toUpperCase()}${face} {`];
+  const stop = (when: string, opacity: number, easing?: string) => {
+    lines.push(`  ${when} {`, `    opacity: ${opacity};`);
+    if (easing) lines.push(`    animation-timing-function: ${easing};`);
+    lines.push("  }");
+  };
+  // A card's three faces share its movement's stops: the swap on the same
+  // keyframe for all twelve, and the fade landing as the card does.
+  for (let run = 0; run < RUNS; run++) {
+    const [before, swapped, after] =
+      face === g.over ? [g.before, g.swapped, g.after] : face === g.base ? [1, 1, 1] : [0, 0, 0];
+    stop(run === 0 ? "0%" : at(run, 0), before, "step-end");
+    stop(at(run, SWAP_AT), before, "step-end");
+    stop(SWAPS[run]!, swapped, EASE);
+    stop(at(run, g.home), after);
+  }
+  stop("100%", face === g.over ? g.before : face === g.base ? 1 : 0);
   lines.push("}");
   return lines.join("\n");
 }

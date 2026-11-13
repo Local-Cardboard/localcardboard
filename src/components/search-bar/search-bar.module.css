@@ -139,8 +139,10 @@
    It comes with the first letter, together with "Search cards" leaving: the
    same start and the same 180ms, so the two read as one answer to the
    letter. The words are what the eye is on, so they travel 15px; the clear
-   button only grows from 85%. It goes when the bar is emptied, in the bar's
-   fade-out time, as the words and the magnifier come back.
+   button only grows from 85%. It goes when the bar is emptied, on the very
+   clock the words and the magnifier come back on: from 30ms, 260ms, the
+   house ease-in-out, so it sinks as they rise. Going in the bar's quicker
+   fade-out time, it was gone before the words had moved (Ronny, Nov 13).
 
    Its fade has the gentle ease-out, not the strong one: on the strong curve
    a fade this short is nine-tenths over in its first two frames, and on a
@@ -164,8 +166,8 @@
   transform: scale(0.85);
   pointer-events: none;
   transition:
-    opacity var(--sb-leave) ease-out,
-    transform var(--sb-leave) var(--sb-ease-out);
+    opacity 260ms var(--sb-move) 30ms,
+    transform 260ms var(--sb-move) 30ms;
 }
 
 .clear[data-shown] {
