@@ -6,7 +6,8 @@
 //
 // The graph is older than the code when graphify-out/graph.json is missing, or
 // older than a file git lists as changed or new, or than the last commit.
-// After an update that worked, the graph's date is now, changed or not.
+// After an update that worked, the graph's date is the time that update started,
+// changed or not, so a file edited while it ran is still newer than the graph.
 // It never keeps a turn from ending and never prints: it exits 0 whatever
 // happens, and an update that can't run or fails is left alone.
 // LCB_GRAPHIFY names another graphify binary (the tests' stand-in).
@@ -47,15 +48,16 @@ try {
   const call = await readCall();
   const top = execFileSync("git", ["-C", call.cwd, "rev-parse", "--show-toplevel"], quietly).trim();
   if (stale(top)) {
+    const started = new Date();
     const ran = spawnSync(graphify, ["update", "."], {
       cwd: top,
       stdio: "ignore",
       timeout: 50_000,
     });
     // An update that found nothing to change leaves graph.json as it was (a doc
-    // edit, say), so its date is moved to now: the next turn doesn't run it again.
-    if (ran.status === 0)
-      utimesSync(join(top, "graphify-out", "graph.json"), new Date(), new Date());
+    // edit, say), so its date is moved to the update's start: the next turn doesn't
+    // run it again, unless a file changed while it ran.
+    if (ran.status === 0) utimesSync(join(top, "graphify-out", "graph.json"), started, started);
   }
 } catch {}
 process.exit(0);

@@ -98,6 +98,17 @@ describe("the graph-update hook", () => {
     expect(stop()).toEqual(updated);
     age(graph(), 400);
     expect(stop()).toEqual(quiet);
+
+    // A file edited while the update runs is still newer than the graph: the next
+    // turn's end updates again, and the one after that does not.
+    const editing = join(home, "editing");
+    const edit = `[ -f '${home}/edited' ] || { sleep 0.1; echo late >> README.md; touch '${home}/edited'; }`;
+    writeFileSync(editing, `#!/bin/sh\necho "$* in $(pwd)" >> '${calls}'\n${edit}\n`);
+    chmodSync(editing, 0o755);
+    age(graph(), -100);
+    expect(stop(repo, editing)).toEqual(updated);
+    expect(stop(repo, editing)).toEqual(updated);
+    expect(stop(repo, editing)).toEqual(quiet);
   });
 
   it("makes the graph when there is none", () => {
