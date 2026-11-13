@@ -20,6 +20,7 @@ const say = {
     "Commit in your worktree (cd <worktree> && git commit, or git -C <worktree> commit), not in the shared folder on main.",
   branch:
     "The shared folder stays on main: build in a worktree (git worktree add .claude/worktrees/<name> -b <branch> origin/main); if Ronny named this branch for it, run: LCB_RONNY_NAMED_BRANCH=1 git switch <branch>",
+  push: "Never push to main: push your branch (git push -u origin <branch>) and merge its PR with npm run pr:merge <n>.",
 };
 
 // git run in `dir`: its exit status and output. A git hook's GIT_* settings aren't passed on.
@@ -92,6 +93,21 @@ function leavesMain({ sub, args, dir }) {
   return git(dir, "rev-parse", "--verify", "--quiet", `${named[0]}^{commit}`) !== null;
 }
 
+// Whether a push's target is main: a refspec whose destination is main
+// (`main`, `HEAD:main`, `+x:refs/heads/main`), or no refspec from a folder on main.
+function pushesMain({ args, dir }) {
+  const named = [];
+  for (let i = 0; i < args.length; i++) {
+    if (/^(-o|--(push-option|repo|receive-pack|exec))$/.test(args[i])) i++;
+    else if (!args[i].startsWith("-")) named.push(args[i]);
+  }
+  const refspecs = named.slice(1);
+  if (!refspecs.length) return git(dir, "symbolic-ref", "--quiet", "--short", "HEAD") === "main";
+  return refspecs.some((refspec) =>
+    /^(refs\/heads\/)?main$/.test(refspec.replace(/^\+/, "").split(":").pop()),
+  );
+}
+
 if (call.tool_name === "Bash" && typeof call.cwd === "string") {
   let cwd = call.cwd;
   for (const command of commandsOf(call.tool_input?.command)) {
@@ -101,6 +117,7 @@ if (call.tool_name === "Bash" && typeof call.cwd === "string") {
       continue;
     }
     const found = gitCommand(command, cwd);
+    if (found?.sub === "push" && pushesMain(found)) stop(say.push);
     if (!found || !["commit", "switch", "checkout"].includes(found.sub)) continue;
     const there = shared(existing(found.dir));
     if (!there) continue;

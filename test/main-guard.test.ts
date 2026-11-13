@@ -75,4 +75,17 @@ describe("the main-guard hook", () => {
       git(shared, "switch", "-q", "main");
     }
   });
+
+  it("stops a push to main from any folder, and lets a branch's own push through", () => {
+    const push = (command: string, cwd = worktree) =>
+      run({ tool_name: "Bash", cwd, tool_input: { command } });
+    const viaPr = /^Never push to main.*\n$/;
+    expect(push("git push origin main")).toEqual(stopped(viaPr));
+    expect(push("git push origin HEAD:main", home)).toEqual(stopped(viaPr));
+    expect(push("git push --force origin t1:refs/heads/main")).toEqual(stopped(viaPr));
+    // A bare push from a folder on main pushes main.
+    expect(push("git push", shared)).toEqual(stopped(viaPr));
+    expect(push("git push -u origin m15-385")).toEqual(passes);
+    expect(push("git push")).toEqual(passes);
+  });
 });
