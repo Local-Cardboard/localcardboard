@@ -67,6 +67,15 @@
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/workflow-ask.mjs"
           }
         ]
+      },
+      {
+        "matcher": "mcp__paper__delete_nodes|mcp__paper__write_html",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/paper-guard.mjs"
+          }
+        ]
       }
     ],
     "SessionStart": [
