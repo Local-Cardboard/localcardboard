@@ -48,7 +48,9 @@ const rules = [
     // set or exported by a command before it, stops the call.
     stopsCall: (commands) => {
       const cardDatabase = /\bDATABASE_URL=postgres(ql)?:\/\/[^\s/]*\/localcardboard(?=[?\s]|$)/;
-      const tests = new RegExp(String.raw`^${settings}(npm\s+(run\s+)?test|npx\s+vitest)\b`);
+      const tests = new RegExp(
+        String.raw`^${settings}(npm\s+(run\s+)?(-\S+\s+)*test|npx\s+vitest)\b`,
+      );
       let setAhead = false;
       for (const command of commands) {
         // A value set in front of the test command is the one it gets.

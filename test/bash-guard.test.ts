@@ -78,6 +78,7 @@ describe("the bash-guard hook", () => {
       "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm test",
       "export DATABASE_URL=postgresql:///localcardboard && npm run test -- test/x.test.ts",
       "DATABASE_URL=postgres://u@localhost:5432/localcardboard?sslmode=disable npx vitest run",
+      "DATABASE_URL=postgresql:///localcardboard npm run -s test",
     ]) {
       expect(bash(command)).toEqual({ code: 2, said: throwaway });
     }
