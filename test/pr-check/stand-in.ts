@@ -62,6 +62,13 @@ export type Facts = {
 
   /** #377 (A2): the files changed between two commits, keyed `<base>...<head>`. */
   changedBetween?: Record<string, string[]>;
+
+  // #377: the size line. Without `files` its read fails, so a test that doesn't
+  // give them prints the verdict alone.
+  /** Each file the PR changes, with the lines it added. */
+  files?: { path: string; additions: number }[];
+  /** Issue bodies by number; an issue not here has none. */
+  tickets?: Record<number, string>;
 };
 
 // #319
@@ -221,6 +228,19 @@ export function standIn(facts: Facts = {}): PrReader & { asked: string[] } {
       asked.push(`changedBetween ${base}...${head}`);
       if (facts.failing) throw new GithubError(facts.failing, false);
       return facts.changedBetween?.[`${base}...${head}`] ?? [];
+    },
+
+    // #377
+    async fileAdditions(pr) {
+      asked.push(`fileAdditions ${pr}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      if (!facts.files) throw new GithubError("no files in this test's facts", false);
+      return facts.files;
+    },
+    async issueBody(issue) {
+      asked.push(`issueBody ${issue}`);
+      if (facts.failing) throw new GithubError(facts.failing, false);
+      return facts.tickets?.[issue] ?? null;
     },
   };
 }

@@ -62,8 +62,9 @@ export function safetyBrake(
 ): BrakeShare[] {
   const tripped = shares.filter((share) => trips(share, limit));
   if (tripped.length > 0 && !allowMissing) {
+    const described = tripped.map(describeShare);
     throw new BrakeError(
-      `safety brake: ${tripped.map(describeShare).join(" and ")} would go, so nothing was ` +
+      `safety brake: ${described.join(" and ")} would go, so nothing was ` +
         `changed. If the drop is real, rerun with --allow-missing.`,
       { brakeStopped: tripped },
     );

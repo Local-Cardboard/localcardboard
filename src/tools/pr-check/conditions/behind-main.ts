@@ -24,5 +24,6 @@ export const behindMain: Condition = {
 
 /** "a", "a and b", "a, b and c". */
 function listed(files: string[]) {
-  return files.length === 1 ? files[0]! : `${files.slice(0, -1).join(", ")} and ${files.at(-1)}`;
+  const allButLast = files.slice(0, -1);
+  return files.length === 1 ? files[0]! : `${allButLast.join(", ")} and ${files.at(-1)}`;
 }

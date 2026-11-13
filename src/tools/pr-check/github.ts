@@ -168,6 +168,22 @@ export function githubReader(run: Gh = gh): PrReader {
       const { files } = get<{ files?: GhFile[] }>(`compare/${base}...${head}?per_page=1`);
       return (files ?? []).flatMap(bothNames);
     },
+
+    // #377
+    async fileAdditions(pr) {
+      return getAll<{ filename: string; additions: number }>(`pulls/${pr}/files`).map((file) => ({
+        path: file.filename,
+        additions: file.additions,
+      }));
+    },
+    async issueBody(issue) {
+      try {
+        return get<{ body: string | null }>(`issues/${issue}`).body;
+      } catch (error) {
+        if (error instanceof GithubError && error.notFound) return null;
+        throw error;
+      }
+    },
   };
 }
 

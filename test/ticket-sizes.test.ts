@@ -77,6 +77,22 @@ describe("ticket:sizes", () => {
     ]);
   });
 
+  // #376: #353's own row printed the prose after a mid-sentence "Estimate:".
+  it("reads the estimate from the line that starts with Estimate:, not from a sentence", async () => {
+    const pr338: Pr = { ...pr335, number: 338, body: "Closes #317", files: [] };
+    const tickets = {
+      316: 'Prints the "Estimate:" line of the ticket it closes.\n\n- Estimate: 100 source / about 300 with tests.\n',
+      317: 'Prints the "Estimate:" line of the ticket it closes, and nothing else.\n',
+    };
+
+    const { lines } = await ran([], standIn([pr338, pr335], tickets));
+
+    expect(lines.slice(2).map((line) => line.split(" | ")[2])).toEqual([
+      "100 source / about 300 with tests",
+      "",
+    ]);
+  });
+
   it("limits the rows to the milestone --milestone names, however npm passes it", async () => {
     const pr293: Pr = { ...pr335, number: 293, milestone: "M12: Agent tools", files: [] };
     const pr308: Pr = { ...pr335, number: 308, milestone: null, files: [] };

@@ -766,7 +766,8 @@ export async function loadTags(
 
 // A list as a Postgres array literal, for the tag table's array columns.
 function arrayLiteral(list: string[]): string {
-  return `{${list.map((item) => JSON.stringify(item)).join(",")}}`;
+  const quoted = list.map((item) => JSON.stringify(item));
+  return `{${quoted.join(",")}}`;
 }
 
 // The oracle or illustration ID a test tagging names.

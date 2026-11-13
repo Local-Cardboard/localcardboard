@@ -544,13 +544,14 @@ section("bar", async () => {
       .getAnimations()
       .map((a) => a.currentTime),
   }));
+  const rounded = f2.times.map((t) => Math.round(t));
   check(
     "freeze keeps the menu mid-fade (transitions paused, not cancelled)",
     f1.times.length === 2 &&
       f2.opacity > 0 &&
       f2.opacity < 1 &&
       JSON.stringify(f1.times) === JSON.stringify(f2.times),
-    `opacity ${f2.opacity.toFixed(3)}, currentTime ${f2.times.map((t) => Math.round(t)).join("/")}`,
+    `opacity ${f2.opacity.toFixed(3)}, currentTime ${rounded.join("/")}`,
   );
   const held = await engine(async () => {
     let fired = false;

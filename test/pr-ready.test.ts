@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { findingsAnswered } from "@/tools/pr-check/conditions/findings-answered";
-import { githubReader } from "@/tools/pr-check/github";
+import { GithubError, githubReader } from "@/tools/pr-check/github";
 import type { Condition, PrReader } from "@/tools/pr-check/types";
-import { LAST_COMMIT, ranPrReady, standIn } from "./pr-check/stand-in";
+import { LAST_COMMIT, WORDING, ranPrReady, standIn } from "./pr-check/stand-in";
 
 // pr:ready (src/tools/pr-ready.ts) through its run function, with a stand-in for
 // GitHub. Each condition's own tests are in test/pr-check/.
@@ -294,3 +294,55 @@ function ghComment(
     ...more,
   };
 }
+
+// #377 (B3): the size line after the verdict.
+describe("pr:ready's size line", () => {
+  const met = [waitsFor("met", [])];
+  // PR #335's files at merge, cut down to one of each kind, as test/ticket-sizes.test.ts has them.
+  const files = [
+    { path: "src/tools/pr-ready.ts", additions: 75 },
+    { path: "package.json", additions: 1 },
+    { path: "test/pr-ready.test.ts", additions: 193 },
+    { path: "src/tools/pr-check/ci.test.ts", additions: 20 },
+    { path: "docs/agents/pull-requests.md", additions: 12 },
+  ];
+  const tickets = {
+    377: 'Prints the "Estimate:" line.\n\n- Estimate: 450 source / about 1,250 with tests. Part A 120 / 370.\n',
+  };
+  const added = "Added: 76 source, 213 tests, 12 docs, 301 in all";
+
+  it("prints the PR's added lines beside the estimate of the ticket it closes", async () => {
+    const wording = { ...WORDING, body: "Closes #377\nCloses #376\n\n## Summary" };
+    const github = standIn({ checkRuns: passed, wording, files, tickets });
+
+    const { code, printed } = await ranPrReady(["329"], github, { conditions: met });
+
+    expect(printed).toBe(
+      `#329 at 43d59a8: ready\n${added}; #377's estimate: 450 source / about 1,250 with tests`,
+    );
+    expect(code).toBe(0);
+  });
+
+  it("prints the numbers alone for a PR that closes no ticket", async () => {
+    const wording = { ...WORDING, body: "## Summary\n\nNo ticket." };
+    const github = standIn({ checkRuns: passed, wording, files, tickets });
+
+    const { printed } = await ranPrReady(["329"], github, { conditions: met });
+
+    expect(printed).toBe(`#329 at 43d59a8: ready\n${added}`);
+  });
+
+  it("prints the verdict without the line when a read of it fails", async () => {
+    const github: PrReader = {
+      ...standIn({ checkRuns: passed, files, tickets }),
+      async issueBody() {
+        throw new GithubError("gh: HTTP 502 Bad Gateway", false);
+      },
+    };
+
+    const { code, printed } = await ranPrReady(["329"], github, { conditions: met });
+
+    expect(printed).toBe("#329 at 43d59a8: ready");
+    expect(code).toBe(0);
+  });
+});

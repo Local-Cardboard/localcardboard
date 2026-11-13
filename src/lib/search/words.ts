@@ -627,9 +627,10 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   if (!spec) return { kind: "unknown", reason: `unknown search word "${word}"` };
   if (spec.noData) return treatment(spec);
   if (spec.comparisons && !spec.comparisons.includes(comparison)) {
+    const quoted = spec.comparisons.map((c) => `"${c}"`);
     return {
       kind: "unknown",
-      reason: `${word}: takes only ${spec.comparisons.map((c) => `"${c}"`).join(", ")}`,
+      reason: `${word}: takes only ${quoted.join(", ")}`,
     };
   }
   if (term.form === "regex" && !spec.patterns) {

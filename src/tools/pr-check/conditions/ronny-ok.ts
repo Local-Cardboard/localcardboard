@@ -48,7 +48,8 @@ export const ronnyOk: Condition = {
     const seen = (await github.changedFiles(pr)).filter(seenByPlayers);
     if (seen.length > 0) {
       const more = seen.length > NAMED ? ` and ${seen.length - NAMED} more` : "";
-      why.push(`it changes what a player or shop sees (${seen.slice(0, NAMED).join(", ")}${more})`);
+      const named = seen.slice(0, NAMED);
+      why.push(`it changes what a player or shop sees (${named.join(", ")}${more})`);
     }
     if (why.length === 0) return [];
     return [`Ronny's ok (the ${OK_LABEL} label): ${why.join(", and ")}`];

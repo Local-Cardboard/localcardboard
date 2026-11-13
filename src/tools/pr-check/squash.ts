@@ -29,7 +29,8 @@ export function squashMessage(pr: number, wording: PrWording) {
       const key = found?.[1]!.toLowerCase();
       if (key !== undefined && !coAuthors.has(key)) coAuthors.set(key, line.trim());
     }
-  const trailers = coAuthors.size > 0 ? `\n\n${[...coAuthors.values()].join("\n")}` : "";
+  const lines = [...coAuthors.values()];
+  const trailers = coAuthors.size > 0 ? `\n\n${lines.join("\n")}` : "";
   return { subject: `${wording.title} (#${pr})`, body: subjects.join("\n") + trailers };
 }
 
