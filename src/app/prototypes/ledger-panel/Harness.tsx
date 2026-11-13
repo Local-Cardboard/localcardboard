@@ -9,8 +9,8 @@ import styles from "./harness.module.css";
 import { VERSIONS } from "./versions";
 
 // The ledger panel (#235): the filters in plain words, opened from the line
-// under the search bar. Four versions: the panel as it is (Now) and three
-// directions for its look and how it opens. The search bar is the real one,
+// under the search bar. Round 2: Attached and three riffs on it, each changing
+// one thing (versions.ts lists round 1). The search bar is the real one,
 // with sample filters on; each version is a stylesheet over its class names
 // (versions.ts). R opens the ledger and closes it again.
 

@@ -1,14 +1,20 @@
 import bar from "@/components/search-bar/search-bar.module.css";
 
-// The four versions of the ledger panel (the filters under the search bar,
-// opened from the line). Each is a stylesheet over the real search bar's own
-// class names, scoped to the phone's data-version, so the bar's code is
-// untouched. Now is the panel as it is.
+// The ledger panel (the filters under the search bar, opened from the line),
+// round 2: riffs on Attached, round 1's closest (Ronny: "close but not there
+// yet"). Each riff changes one thing about it. Each is a stylesheet over the
+// real search bar's own class names, scoped to the phone's data-version, so
+// the bar's code is untouched.
+//
+// Round 1 was Now (a floating card growing from 96%), Attached, From the
+// arrow (a popover with a notch, growing out of the arrow) and Rows (a ruled
+// ledger whose rows arrive one by one).
 
 const P = `.${bar.panel}`;
 const L = `.${bar.line}`;
-const LEDGER = `.${bar.ledger}`;
-const ROW = `.${bar.ledgerRow}`;
+const BODY = `.${bar.body}`;
+const WORDS = `.${bar.lineWords}`;
+const MORE = `.${bar.more}`;
 const FOOT = `.${bar.foot}`;
 const OPEN_LINE = `${L}[aria-expanded="true"]`;
 
@@ -20,37 +26,46 @@ const scope = (key: string) => `[data-version="${key}"]`;
  * Attached: the open line and the panel are one surface. The line takes the
  * panel's ground and edge, the panel hangs from it with no gap, and it rolls
  * down out of the line (a clip, so the words never scale) in 220ms; it rolls
- * back up in the bar's 120ms.
+ * back up in the bar's 120ms. The riffs below start from this.
  */
-function attached(): string {
-  const S = scope("attached");
-  const edge = "var(--sb-panel-edge)";
+function attached(
+  key: string,
+  { ground = "var(--sb-panel)", edge = "var(--sb-panel-edge)", shadow = true, divider = true } = {},
+): string {
+  const S = scope(key);
   return `
 ${S} ${L} {
   transition: opacity 200ms var(--sb-ease-out), transform 200ms var(--sb-ease-out),
     background-color 120ms ease-out, border-radius 120ms ease-out, box-shadow 120ms ease-out;
 }
 ${S} ${OPEN_LINE} {
-  background: var(--sb-panel);
+  background: ${ground};
   border-radius: 16px 16px 0 0;
   box-shadow: inset 0 1px 0 ${edge}, inset 1px 0 0 ${edge}, inset -1px 0 0 ${edge};
   transition-duration: 200ms, 200ms, 180ms, 180ms, 180ms;
 }
 ${S} ${P} {
   top: 100%;
+  border-color: ${edge};
   border-top: 0;
   border-radius: 0 0 16px 16px;
+  background: ${ground};
+  ${shadow ? "" : "box-shadow: none;"}
   transform: none;
   clip-path: inset(0 -40px -48px -40px);
   transition: clip-path 220ms var(--sb-ease-out), opacity 120ms ease-out;
 }
-${S} ${P}::before {
+${
+  divider
+    ? `${S} ${P}::before {
   content: "";
   position: absolute;
   top: 0;
   left: 14px;
   right: 14px;
   border-top: 1px solid ${edge};
+}`
+    : ""
 }
 @starting-style { ${S} ${P} { opacity: 1; transform: none; clip-path: inset(0 -40px 100% -40px); } }
 ${S} ${P}[data-leaving] {
@@ -67,109 +82,91 @@ ${S} ${P}[data-leaving] {
 }
 
 /**
- * Arrow: a popover tied to the arrow that opened it. A small notch
- * points up at the arrow, and the panel grows out of that point (from 92%) in
- * 200ms; it shrinks back into it in 120ms.
+ * Seamless: nothing said twice. Open, the line's summary ("Type: Creature AND
+ * Legendary +4 more", the ledger's own first row) fades out and a quiet
+ * "Filters" heading fades in where it was; no hairline between them, so the
+ * line reads as the ledger's title. Shut, the summary comes back.
  */
-function fromArrow(): string {
-  const S = scope("from-arrow");
-  return `
-${S} ${P} {
-  top: calc(100% + 8px);
-  transform-origin: calc(100% - 24px) -6px;
-  transition: opacity 200ms var(--sb-ease-out), transform 200ms var(--sb-ease-out);
-}
-${S} ${P}::before {
-  content: "";
+function seamless(): string {
+  const S = scope("seamless");
+  return `${attached("seamless", { divider: false })}
+${S} ${L} { position: relative; }
+${S} ${L} :is(${WORDS}, ${MORE}) { transition: opacity 120ms ease-out; }
+${S} ${OPEN_LINE} :is(${WORDS}, ${MORE}) { opacity: 0; transition-duration: 150ms; }
+${S} ${L}::before {
+  content: "Filters";
   position: absolute;
-  top: -7px;
-  right: 18px;
-  width: 12px;
-  height: 12px;
-  box-sizing: border-box;
-  background: var(--sb-panel);
-  border-top: 1px solid var(--sb-panel-edge);
-  border-left: 1px solid var(--sb-panel-edge);
-  border-top-left-radius: 3px;
-  transform: rotate(45deg);
-}
-@starting-style { ${S} ${P} { opacity: 0; transform: scale(0.92); } }
-${S} ${P}[data-leaving] {
+  left: 14px;
+  color: var(--sb-line-label);
+  font-weight: 600;
   opacity: 0;
-  transform: scale(0.96);
-  transition-duration: var(--sb-leave);
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+${S} ${OPEN_LINE}::before { opacity: 1; transition-duration: 150ms; }
+${S} ${BODY} { padding-top: 2px; }`;
+}
+
+/**
+ * Settle: the same look, a softer opening. The words don't wait to be
+ * uncovered by the edge, sliced: they fade in and drop 6px into place just
+ * behind it (40ms later, 200ms). Shut, the words fade first (80ms), while the
+ * panel rolls up.
+ */
+function settle(): string {
+  const S = scope("settle");
+  return `${attached("settle")}
+${S} ${P} :is(${BODY}, ${FOOT}) {
+  transition: opacity 200ms var(--sb-ease-out) 40ms, transform 200ms var(--sb-ease-out) 40ms;
+}
+@starting-style { ${S} ${P} :is(${BODY}, ${FOOT}) { opacity: 0; transform: translateY(-6px); } }
+${S} ${P}[data-leaving] :is(${BODY}, ${FOOT}) {
+  opacity: 0;
+  transition: opacity 80ms ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
-  ${S} ${P}, ${S} ${P}[data-leaving] { transform: none; }
-  @starting-style { ${S} ${P} { transform: none; } }
+  ${S} ${P} :is(${BODY}, ${FOOT}) { transition: none; }
+  @starting-style { ${S} ${P} :is(${BODY}, ${FOOT}) { opacity: 1; transform: none; } }
 }`;
 }
 
 /**
- * Rows: a ruled ledger, a hairline between rows and room to read. The panel
- * itself only fades in (120ms, no growing); the rows come in one after
- * another, each dropping 4px, 30ms apart, the last no later than 150ms in.
- * Closing, everything fades together in 120ms.
+ * Outline: the lightest. The same one surface, drawn as an edge on the page's
+ * own black: no lighter ground and no shadow, a drawer opened in the page
+ * rather than a card laid over it. The edge is the strong one (3:1 on the
+ * page) so it still holds against the shelf below.
  */
-function rows(): string {
-  const S = scope("rows");
-  const delays = [0, 30, 60, 90, 120, 150]
-    .map(
-      (ms, i) =>
-        `${S} ${P}:not([data-leaving]) ${ROW}:nth-child(${i + 1}) > * { animation-delay: ${ms}ms; }`,
-    )
-    .join("\n");
-  return `
-@keyframes ledger-row-in {
-  from { opacity: 0; transform: translateY(-4px); }
-}
-${S} ${P} {
-  transform: none;
-  transition: opacity 120ms ease-out;
-}
-@starting-style { ${S} ${P} { opacity: 0; transform: none; } }
-${S} ${P}[data-leaving] { transform: none; }
-${S} ${LEDGER} { column-gap: 0; row-gap: 0; }
-${S} ${LEDGER} dt, ${S} ${LEDGER} dd { padding: 9px 0; }
-${S} ${LEDGER} dd { padding-left: 14px; }
-${S} ${ROW} + ${ROW} > * { border-top: 1px solid var(--sb-panel-edge); }
-${S} ${ROW}:first-child > * { padding-top: 0; }
-${S} ${P}:not([data-leaving]) ${ROW} > *,
-${S} ${P}:not([data-leaving]) ${FOOT} {
-  animation: ledger-row-in 200ms var(--sb-ease-out) both;
-  animation-delay: 150ms;
-}
-${delays}
-${S} ${P}:not([data-leaving]) ${FOOT} { animation-delay: 150ms; }
-@media (prefers-reduced-motion: reduce) {
-  ${S} ${P}:not([data-leaving]) ${ROW} > *,
-  ${S} ${P}:not([data-leaving]) ${FOOT} { animation: none; }
-}`;
+function outline(): string {
+  return attached("outline", {
+    ground: "var(--color-bg)",
+    edge: "var(--color-border-strong)",
+    shadow: false,
+  });
 }
 
 export const VERSIONS: Version[] = [
   {
-    key: "now",
-    name: "Now",
-    axis: "A floating card that grows from 96% at the line's left corner",
-    css: "",
-  },
-  {
     key: "attached",
     name: "Attached",
-    axis: "The line and the panel are one surface; it rolls down out of the line",
-    css: attached(),
+    axis: "Round 1: the line and the panel are one surface; it rolls down out of the line",
+    css: attached("attached"),
   },
   {
-    key: "from-arrow",
-    name: "Arrow",
-    axis: "A popover with a notch at the arrow, growing out of it",
-    css: fromArrow(),
+    key: "seamless",
+    name: "Seamless",
+    axis: 'Nothing said twice: the open line becomes a quiet "Filters" heading',
+    css: seamless(),
   },
   {
-    key: "rows",
-    name: "Rows",
-    axis: "A ruled ledger; the panel fades, the rows arrive one by one",
-    css: rows(),
+    key: "settle",
+    name: "Settle",
+    axis: "The words fade and drop into place behind the rolling edge",
+    css: settle(),
+  },
+  {
+    key: "outline",
+    name: "Outline",
+    axis: "An edge on the page's black: no lighter ground, no shadow",
+    css: outline(),
   },
 ];
