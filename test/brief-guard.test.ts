@@ -7,9 +7,9 @@ import { describe, expect, it } from "vitest";
 const hook = resolve(".claude/hooks/brief-guard.mjs");
 
 /** Runs the hook on a delegate_task call for this provider with this task. */
-function delegate(task: string, providerInstanceId?: string) {
+function delegate(task: string, providerInstanceId?: string, aim = "providerInstanceId") {
   const target = providerInstanceId
-    ? { providerInstanceId, model: "gpt-6.1-sol", options: { reasoningEffort: "high" } }
+    ? { [aim]: providerInstanceId, model: "gpt-6.1-sol", options: { reasoningEffort: "high" } }
     : undefined;
   const input = JSON.stringify({
     tool_name: "mcp__t3-code__delegate_task",
@@ -50,5 +50,14 @@ describe("the brief-guard hook", () => {
     expect(delegate(brief, "codex")).toEqual(passes);
     // Both are asked of Antigravity: the graphify line first.
     expect(delegate("Read AGENTS.md first.", "antigravity").said).toMatch(/^Open the task with/);
+  });
+
+  it("reads a target aimed by driverKind as that provider", () => {
+    const brief = `${graphifyLine}\n\nYou are Argon, a council seat.`;
+
+    expect(delegate(brief, "antigravity", "driverKind").said).toMatch(/^Name AGENTS.md/);
+    expect(delegate("You are Sol.", "codex", "driverKind").said).toMatch(/^Open the task with/);
+    expect(delegate(`${brief} Read AGENTS.md first.`, "antigravity", "driverKind")).toEqual(passes);
+    expect(delegate("You are a builder.", "claudeAgent", "driverKind")).toEqual(passes);
   });
 });

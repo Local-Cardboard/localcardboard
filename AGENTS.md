@@ -8,6 +8,12 @@ You are here to review: Codex's Sol or Antigravity's Hydrogen before a PR opens,
 - Sol: your brief is `docs/agents/sol-review.md`.
 - Hydrogen: your brief is `docs/agents/hydrogen-review.md`.
 
+## This server
+
+- `CLAUDE.local.md`, this server's facts (tools, paths, what's missing), is only in `/home/lcb-claude/localcardboard`; worktrees don't have it.
+- A `tsx -e` script with top-level `await` needs `--input-type=module`: `npx tsx --input-type=module -e '…'`. Without it tsx compiles the snippet as CommonJS, though `package.json` says `"type": "module"`.
+- Python is `python3`; there is no `python`.
+
 ## Code Review Rules
 
 **A real finding** is one that can happen in the way this repo actually uses the thing. A finding about a form nobody here uses (an input no caller sends, a flag no script passes) is a nit at most; say which caller or command reaches it.

@@ -11,14 +11,17 @@ const graphifyLine =
   "first if graphify-out/graph.json is missing), and run `graphify update .` after changing code.";
 
 const call = await readCall();
-const provider = call.tool_input?.target?.providerInstanceId;
+// A target names its provider by instance, by kind, or both (t3-code.md, the
+// delegate_task schema); a brief aimed either way is checked.
+const target = call.tool_input?.target ?? {};
+const aimedAt = (name) => target.providerInstanceId === name || target.driverKind === name;
 const task = typeof call.tool_input?.task === "string" ? call.tool_input.task : "";
 const stop = (said) => {
   process.stderr.write(said + "\n");
   process.exit(2);
 };
 
-if (provider === "codex" || provider === "antigravity") {
+if (aimedAt("codex") || aimedAt("antigravity")) {
   // The first paragraph is the text before the first blank line.
   const first = task.trimStart().split(/\n[ \t]*\n/)[0];
   if (!(first.includes('graphify query "') && first.includes("graphify update .")))
@@ -26,7 +29,7 @@ if (provider === "codex" || provider === "antigravity") {
 }
 // CLAUDE.local.md, "Other agents": AGENTS.md isn't loaded for Antigravity ahead
 // of the task, so the brief names it.
-if (provider === "antigravity" && !task.includes("AGENTS.md"))
+if (aimedAt("antigravity") && !task.includes("AGENTS.md"))
   stop(
     "Name AGENTS.md in the task (read it first): Antigravity doesn't load it ahead of the task.",
   );

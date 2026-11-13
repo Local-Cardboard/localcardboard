@@ -30,7 +30,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { findChromium } from "./chromium.mjs";
+import { chromiumEnv, findChromium } from "./chromium.mjs";
 import { ensureDevServer } from "./dev-server.mjs";
 
 const BASE = process.env.PREVIEW_CHECK_URL ?? "http://127.0.0.1:3000";
@@ -137,7 +137,7 @@ const stopServer = await ensureDevServer(BASE, { canStart: !process.env.PREVIEW_
 const failures = [];
 let browser;
 try {
-  browser = await chromium.launch({ executablePath: findChromium() });
+  browser = await chromium.launch({ executablePath: findChromium(), env: chromiumEnv() });
   for (const path of pages) {
     const page = await browser.newPage({ viewport: { width: WIDTH, height: 812 } });
     const fail = (problem) => failures.push(`${path}: ${problem}`);

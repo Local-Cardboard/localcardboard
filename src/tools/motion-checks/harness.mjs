@@ -4,7 +4,7 @@
 // it imports what it uses from here and calls `section(name, run)`.
 
 import { chromium } from "playwright-core";
-import { findChromium } from "../chromium.mjs";
+import { chromiumEnv, findChromium } from "../chromium.mjs";
 import { ANNOTATIONS_KEY, BASE, DENSITY, VERBOSE } from "./env.mjs";
 
 export * from "./env.mjs";
@@ -19,6 +19,7 @@ function check(name, ok, detail = "") {
 // Video takes: accept the "share this tab" prompt automatically.
 const browser = await chromium.launch({
   executablePath: findChromium(),
+  env: chromiumEnv(), // a short TMPDIR for its socket (chromium.mjs)
   args: [
     "--auto-accept-this-tab-capture",
     "--auto-select-tab-capture-source-by-title=Motion test page",

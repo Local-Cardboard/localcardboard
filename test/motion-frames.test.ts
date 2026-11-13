@@ -1,5 +1,9 @@
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { parseStep } from "../src/tools/browser";
+import { findChromium } from "../src/tools/chromium.mjs";
 import { freeze, layout, parseFrames } from "../src/tools/motion-frames";
 
 // motion:frames (src/tools/motion-frames.ts) is the agent's one tool for still
@@ -137,4 +141,45 @@ describe("motion:frames' strip layout", () => {
     expect(strip.height).toBe(150 + 80);
     expect(layout([{ w: 200, h: 100 }], 1, 1)).toEqual({ widths: [200], width: 236, height: 180 });
   });
+});
+
+let chromium = true;
+try {
+  findChromium();
+} catch {
+  chromium = false; // CI has none
+}
+
+describe("motion:frames' --selector", () => {
+  // A built page renames CSS-module classes (.chevron is
+  // search-bar-module__BvPSCq__chevron), so a plain class can never match.
+  it.skipIf(!chromium)(
+    "that matches nothing stops at once and says why",
+    async () => {
+      const server = createServer((_, res) =>
+        res.end('<button class="search-bar-module__BvPSCq__chevron">v</button>'),
+      );
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+      const { port } = server.address() as AddressInfo;
+      const started = Date.now();
+      try {
+        const run = spawn(
+          "npx",
+          ["tsx", "src/tools/motion-frames.ts", "/", "--at=0,100", "--selector=.chevron"],
+          { env: { ...process.env, MOTION_CHECK_URL: `http://127.0.0.1:${port}` } },
+        );
+        let said = "";
+        run.stderr.on("data", (d) => (said += d));
+        run.stdout.on("data", (d) => (said += d));
+        const code = await new Promise((r) => run.on("close", r));
+        expect(code).toBe(1);
+        expect(said).toContain("No element matches --selector=.chevron");
+        expect(said).toContain("[class*=chevron]");
+      } finally {
+        server.close();
+      }
+      expect(Date.now() - started).toBeLessThan(15_000); // not Playwright's 30 s wait
+    },
+    40_000,
+  );
 });
