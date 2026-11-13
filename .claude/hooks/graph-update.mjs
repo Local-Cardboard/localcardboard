@@ -6,11 +6,12 @@
 //
 // The graph is older than the code when graphify-out/graph.json is missing, or
 // older than a file git lists as changed or new, or than the last commit.
+// After an update that worked, the graph's date is now, changed or not.
 // It never keeps a turn from ending and never prints: it exits 0 whatever
 // happens, and an update that can't run or fails is left alone.
 // LCB_GRAPHIFY names another graphify binary (the tests' stand-in).
 import { execFileSync, spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { readCall } from "./call.mjs";
 
@@ -45,7 +46,16 @@ function stale(top) {
 try {
   const call = await readCall();
   const top = execFileSync("git", ["-C", call.cwd, "rev-parse", "--show-toplevel"], quietly).trim();
-  if (stale(top))
-    spawnSync(graphify, ["update", "."], { cwd: top, stdio: "ignore", timeout: 50_000 });
+  if (stale(top)) {
+    const ran = spawnSync(graphify, ["update", "."], {
+      cwd: top,
+      stdio: "ignore",
+      timeout: 50_000,
+    });
+    // An update that found nothing to change leaves graph.json as it was (a doc
+    // edit, say), so its date is moved to now: the next turn doesn't run it again.
+    if (ran.status === 0)
+      utimesSync(join(top, "graphify-out", "graph.json"), new Date(), new Date());
+  }
 } catch {}
 process.exit(0);

@@ -71,6 +71,13 @@ describe("the graph-update hook", () => {
     age(join(repo, "src", "a.ts"), -100);
     expect(stop()).toEqual(quiet);
 
+    // An update that leaves the graph as it was (a doc edit) still counts: it runs once.
+    age(graph(), -100);
+    writeFileSync(join(repo, "README.md"), "hello\n");
+    age(join(repo, "README.md"), -50);
+    expect(stop()).toEqual({ code: 0, said: "", calls: `update . in ${repo}\n` });
+    expect(stop()).toEqual(quiet);
+
     // A changed file, then a new one, newer than the graph.
     writeFileSync(join(repo, "src", "a.ts"), "export const a = 2;\n");
     age(join(repo, "src", "a.ts"), 100);
