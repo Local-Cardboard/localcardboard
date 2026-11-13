@@ -75,7 +75,7 @@ const SWAP_MS = 220;
 /** "Search cards" takes 180ms to leave (the stylesheet's `.words`). */
 const WORDS_MS = 180;
 /**
- * A letter typed keeps the cards shuffling this long. It is shorter than one
+ * A letter typed (or text pasted; deleting doesn't count) keeps the cards shuffling this long. It is shorter than one
  * run of the shuffle (600ms), so one letter is one shuffle, and letters that
  * keep coming keep it going; the icon always finishes the run it is in.
  */
@@ -140,10 +140,16 @@ export function SearchBar({
   const [typing, setTyping] = useState(false);
   const typingOver = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(typingOver.current), []);
-  const change = (next: string) => {
+  // Only text added (typed, pasted, typed over a selection) shuffles the
+  // cards; deleting doesn't, and ends any typing in progress, so the run under
+  // way finishes and the cards settle (Ronny, Nov 13, from the council:
+  // holding backspace kept the cards shuffling until the bar was empty). The
+  // field's own input event says which it was.
+  const change = (next: string, deleting = false) => {
     clearTimeout(typingOver.current);
-    setTyping(next !== "");
-    if (next !== "") typingOver.current = setTimeout(() => setTyping(false), TYPING_MS);
+    const adding = next !== "" && !deleting;
+    setTyping(adding);
+    if (adding) typingOver.current = setTimeout(() => setTyping(false), TYPING_MS);
     onChange(next);
   };
   const [toggled, setToggled] = useState(false);
@@ -288,7 +294,12 @@ export function SearchBar({
             type="text"
             className={styles.input}
             value={value}
-            onChange={(e) => change(e.target.value)}
+            onChange={(e) =>
+              change(
+                e.target.value,
+                (e.nativeEvent as InputEvent).inputType?.startsWith("delete") ?? false,
+              )
+            }
             onScroll={measureCut}
             onSelect={measureCut}
             onFocus={() => {

@@ -39,16 +39,16 @@ export const TYPING: { label: string; steps: Step[] }[] = [
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** Sets the field's value as typing would: React hears it as an ordinary change. */
-function put(input: HTMLInputElement, value: string) {
+function put(input: HTMLInputElement, value: string, inputType = "insertText") {
   const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
   set?.call(input, value);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType }));
 }
 
 /** Plays `steps` into the field from an empty bar. Stops early when `still()` turns false. */
 export async function play(input: HTMLInputElement, steps: Step[], still: () => boolean) {
   input.focus();
-  put(input, "");
+  put(input, "", "deleteContent");
   await sleep(500);
   for (const step of steps) {
     if (!still()) return;
@@ -61,10 +61,10 @@ export async function play(input: HTMLInputElement, steps: Step[], still: () => 
     } else if ("del" in step) {
       for (let i = 0; i < step.del; i++) {
         if (!still()) return;
-        put(input, input.value.slice(0, -1));
+        put(input, input.value.slice(0, -1), "deleteContentBackward");
         await sleep(step.every);
       }
-    } else if ("paste" in step) put(input, step.paste);
+    } else if ("paste" in step) put(input, step.paste, "insertFromPaste");
     else if ("wait" in step) await sleep(step.wait);
     else if ("enter" in step) input.form?.requestSubmit();
     else input.blur();
