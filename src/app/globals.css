@@ -5,6 +5,11 @@
 
 body {
   margin: 0;
+  /* Every page draws text thin and crisp, as the design pages do, and a
+     missing weight or italic shows instead of being faked. */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: none;
 }
 
 main {

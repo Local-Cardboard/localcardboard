@@ -73,8 +73,6 @@
   background: var(--color-bg);
   color: var(--color-text);
   font-synthesis: none;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
   /* Clipped sideways only: an opened ledger is a panel over the page, as on the
      site, so it hangs out below a frame that has no room reserved for it. */
   overflow-x: clip;

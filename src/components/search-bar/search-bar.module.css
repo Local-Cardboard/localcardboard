@@ -90,9 +90,21 @@
   outline-offset: 2px;
 }
 
+/* With a mouse, a hover shows what can be pressed: the press's own colour,
+   in 150ms on ease-out, and gone the same way. A press lands at once. */
 @media (hover: hover) and (pointer: fine) {
+  .filterButton {
+    transition:
+      transform 140ms var(--sb-ease-out),
+      background-color 150ms ease-out;
+  }
+
   .filterButton:hover {
     background: var(--sb-button-pressed);
+  }
+
+  .filterButton:active {
+    transition-duration: 140ms, 0ms;
   }
 }
 
@@ -573,6 +585,37 @@
   content: "";
   position: absolute;
   inset: -4px 0;
+}
+
+/* The line and the text buttons hover as the round button does (above): a
+   step lighter than their press, in 150ms on ease-out; a press lands at once. */
+@media (hover: hover) and (pointer: fine) {
+  .line::before {
+    transition: background-color 150ms ease-out;
+  }
+
+  .line:hover::before {
+    background: var(--sb-line-pressed);
+  }
+
+  .line:active::before {
+    transition-duration: 0ms;
+  }
+
+  .textButton {
+    transition:
+      background-color 150ms ease-out,
+      transform 140ms var(--sb-ease-out);
+  }
+
+  .textButton:hover {
+    background: var(--sb-line-pressed);
+  }
+
+  .textButton:active {
+    background: var(--sb-action-pressed);
+    transition-duration: 0ms, 140ms;
+  }
 }
 
 /* Ledger: fields left, values right. */

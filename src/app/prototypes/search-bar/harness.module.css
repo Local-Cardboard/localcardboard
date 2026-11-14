@@ -20,8 +20,6 @@
   color: var(--color-text);
   /* The font is set by the harness. A missing weight must show, never be faked. */
   font-synthesis: none;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
   overflow: hidden;
 }
 
@@ -89,8 +87,6 @@
   font-size: 1rem;
   line-height: 1.5;
   font-synthesis: none;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
 .specimen ul {
