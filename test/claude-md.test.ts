@@ -3,11 +3,12 @@ import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // The files an agent is told to follow: the two rules files, the briefs and how-tos
-// in docs/agents, and the repo's skills for other agents.
+// in docs/agents, and the repo's skills (Claude's in .claude/skills, other agents'
+// in .agents).
 const ruleFiles = [
   "AGENTS.md",
   "CLAUDE.md",
-  ...[".agents", "docs/agents"].flatMap((dir) =>
+  ...[".agents", ".claude/skills", "docs/agents"].flatMap((dir) =>
     readdirSync(dir, { recursive: true, encoding: "utf8" })
       .filter((name) => /\.(md|ya?ml)$/.test(name))
       .map((name) => `${dir}/${name}`),
