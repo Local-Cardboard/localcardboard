@@ -94,9 +94,11 @@ export function Harness() {
         className={styles.phone}
         data-frame="Phone"
         style={siteFont}
-        // Typing of one's own stops a typing sample that is playing.
-        onKeyDown={() => playing.current++}
-        onPaste={() => playing.current++}
+        // An edit of one's own (typing, pasting, cutting, dropping) stops a
+        // typing sample that is playing; the sample's own edits are synthetic.
+        onInput={(e) => {
+          if (e.nativeEvent.isTrusted) playing.current++;
+        }}
       >
         <div className={styles.box} style={{ height: 56 }}>
           Top bar
