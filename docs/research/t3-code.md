@@ -136,6 +136,25 @@ Tool descriptions (read only):
 - Delegated children are "app-owned" subagents; their PR watches end at once (`endsWithoutRead` returns `"subagent"` for a thread whose `relationshipToParent` is `subagent`). A child that must watch a PR needs its own thread (`t3_thread_launch`); T3's docs tell outside agents to use that instead of `delegate_task` (`outside-agents.md`: "instead of `create_threads` or `delegate_task`").
 - The tstack skills (`council`, `sol-loop`) rely on this: tstack README: "`council` and `sol-loop` need subagents on other providers' models. T3 Code does this with `delegate_task`."
 
+### 2.5 A question to a review thread that has reported (trial, Nov 14, 2026)
+
+Tool description (`mcp__t3-code__t3_thread_send`, read only): "Send a message to any thread. … `mode:'auto'` starts an idle thread, steers a running turn, or queues. … A send to a finished child thread starts a fresh task and returns its `taskId`."
+
+For #395 I sent one question each, at 9:17 AM, to two review threads that had reported hours before and were settled. Both were children of other sessions, not of the one asking. Each question asked for something the thread had done but left out of its report, and told it to say so if that work was gone from its context.
+
+| | Codex (Sol, `gpt-6.1-sol`) | Claude (Opus 5.5) |
+| --- | --- | --- |
+| Thread | "Sol review #426 round 1", reported 3:38 AM | "Review: bash-guard stops npm t, quoted URLs and wrappers (#412)", reported Nov 13, 11:39 PM |
+| Takes the message | Yes: `delivery: "started"`, a second run in the same thread | Yes, the same |
+| Answers with its earlier context | Yes, in 6 s: named the five test files it had run and the lines of `test/search-fixtures.ts` it had read, neither of which was in its report | Yes, in 9 s: said what its `package.json` check had listed and why it left the finding as it was |
+| Wakes a session | No. Not the asking session, and not the session that started the review (its last run is still the one before the question) | No, the same |
+
+- **Reading the answer:** `t3_thread_wait` on the thread returns when the run completes; `t3_thread_read` then shows the question and the answer as its last two messages.
+- **Threads used:** the question ran as run 2 of the same thread. The thread list showed no new thread, and the send returned no `taskId`; whether T3 made a task behind it I did not read. In these two trials, from a session that didn't start the review, a question added nothing to the count of review threads for a ticket.
+- **From the session that started the review, it is a task and it wakes.** Later that morning I asked Sol one question in "Sol review #395 round 1", a review this session had started. The send returned a `taskId` (`…thread-send:t395-sol-q1`), as the tool description says, and the answer woke the session as a finished task does (§2.4): "Delegated task <id> (Sol review #395 round 1) [completed]:" with the answer. It ran as run 2 of the same thread, with the review in mind. Whether T3 counts that task anywhere I did not read.
+- **A re-check in the reviewer's own thread is ruled out by T3, with no setting to change it** (Ronny asked, Nov 14). Binary `0.1.10-nightly.20261113.4656`, `T3_CODE_ORCHESTRATION_SECTIONS`, a fixed string: "Every new delegate review or re-check is a new `delegate_task` (brief, findings, objections), never a `t3_thread_send`." `t3OrchestrationSystemPrompt(hasT3Mcp, hasDeviceTools)` sends it to every thread that has T3's tools and reads no setting. The `customInstructions` settings in `ServerSettings` belong to speech clean-up and to commit and PR writing, not to this text, and `~/.t3/userdata/settings.json` has none. The Nov 11 build (`…20261111.4529`) carries the same sentence. tstack's `sol-loop` agrees for T3 ("Use a fresh `delegate_task` in T3") and keeps one reviewer only outside it ("or follow up the saved native ID").
+- **Not tried:** Antigravity, which is no longer used (decision 83).
+
 ## 3. Skills and the `/` menu
 
 ### 3.1 Claude

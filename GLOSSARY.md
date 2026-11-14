@@ -205,3 +205,83 @@ A printing, set or card symbol that Scryfall no longer lists. It is kept, never 
 **Import run**:
 One run of one import for one source (the Scryfall card file, MTGJSON's prices, one tag file, the shop file, one shop's stock), recorded in the run log, skipped and failed runs too.
 _Avoid_: job (the command, which can hold several import runs), sync
+
+### How we work
+
+**Orchestrator**:
+The session Ronny talks to. It owns the code and the outcome: it briefs each worker, reads their work, pushes back, answers review findings, advises a worker that asks, and accepts each ticket. It makes small fixes itself and builds no ticket.
+_Avoid_: senior, lead, foreman
+
+**Worker**:
+Any model the orchestrator starts to do a job: a builder, a tester or a reviewer. Together they are the team.
+_Avoid_: helper, child, subagent, agent
+
+**Builder**:
+A worker that writes one ticket's code and tests, in its own worktree, and fixes what the orchestrator sends back. It never reviews, pushes or opens a PR.
+_Avoid_: implementer, coder
+
+**Tester**:
+A worker that runs built work it didn't write: the full test suite and the ticket's examples for real. It reports what it saw and never changes code.
+_Avoid_: QA
+
+**Reviewer**:
+A worker from the other vendor than the builder. It reads work and reports findings, and never changes code.
+
+**Ticket review**:
+A reviewer's reading of one ticket's work.
+
+**Final review**:
+A reviewer's reading of the whole branch, once, when every ticket of the spec is in.
+_Avoid_: end-of-spec read
+
+**Second opinion**:
+One read-only opinion from Astra on a builder that has failed the same ticket twice. It is not a role: it builds nothing.
+_Avoid_: stuck opinion, adviser
+
+**Session**:
+Ronny's conversation with the orchestrator.
+_Avoid_: chat, conversation
+
+**Thread**:
+One worker's conversation with the orchestrator, started by the orchestrator during a session. It holds everything that worker has read and done.
+_Avoid_: chat, context
+
+**Brief**:
+What a worker is started with: its role's standing page (the builder brief, the tester brief or the review brief) plus this job's particulars. A worker knows nothing the brief doesn't give it.
+_Avoid_: prompt, task
+
+**Question**:
+A message into a worker's thread that asks about its own work. It changes nothing by itself.
+
+**Pushback**:
+A message into a builder's thread that sends work back because it drifts from the ticket, the spec or the brief. The builder is expected to change something.
+
+**Finding**:
+One problem a reviewer reports, with a number that never changes, a severity (blocker, should or nit) and the line it rests on. The orchestrator answers each one: fixed, disagree or declined.
+_Avoid_: issue (a GitHub issue), comment, bug
+
+**Ledger**:
+The list of a review's findings, each with its answer, plus every question asked about one and what the reviewer said.
+
+**Round**:
+One report from a reviewer. A review has up to three.
+
+**Re-check**:
+A round after the first. The reviewer looks only at the findings still open and the code changed since.
+
+**Accept**:
+The orchestrator's call that a ticket is done: its review is settled and its tests pass. A builder stopping is not acceptance.
+_Avoid_: approve (a reviewer's verdict), merge (Ronny's word)
+
+**Spec**:
+The written agreement for work bigger than one sitting: what is built and what is not. It gets one branch and one PR.
+
+**Ticket**:
+One thing you could see or use, cut from a spec and built by one builder.
+_Avoid_: task, story
+
+**Milestone**:
+The spec, its tickets and its PR, grouped under one number that never changes.
+
+**Council**:
+Opus and Astra working toward a written target until both agree, only on Ronny's word. Its rules are the `council` skill.
