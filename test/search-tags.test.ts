@@ -1,8 +1,11 @@
+import { asc, inArray } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { importRun } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { createScryfallClient } from "@/lib/scryfall/client";
-import type { TagKind } from "@/lib/scryfall/shapes";
+import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { importTagFile } from "@/lib/scryfall/tag-import";
+import { TAG_FILES } from "@/lib/scryfall/tags";
 import { resetTags } from "./db";
 import {
   database,
@@ -448,6 +451,30 @@ describe("hidden tags", () => {
     const every = await names("-is:contentwarning");
     expect(await namesHiding("-art:animal", [tagId("art", "mammal")])).toEqual(
       every.filter((name) => name !== "Sprouting Thrinax"),
+    );
+  });
+});
+
+// The fixture tag tree goes in through the tag import (#429), one run per tag file, as
+// the nightly run loads them, with every tag and tagging kept.
+describe("the fixture tags", () => {
+  it("are loaded by the tag import, one run per file, none skipped", async () => {
+    const runs = await database.db
+      .select({ source: importRun.source, status: importRun.status, counts: importRun.counts })
+      .from(importRun)
+      .where(inArray(importRun.source, [TAG_FILES.function.source, TAG_FILES.art.source]))
+      .orderBy(asc(importRun.id));
+    const read = (kind: TagKind) => {
+      const tags = testTags.filter((tag) => tag.kind === kind);
+      const taggings = tags.reduce((sum, tag) => sum + (tag.taggings?.length ?? 0), 0);
+      return { tags: tags.length, taggings, oddRecords: [] };
+    };
+    expect(runs).toEqual(
+      TAG_KINDS.map((kind) => ({
+        source: TAG_FILES[kind].source,
+        status: "succeeded",
+        counts: expect.objectContaining(read(kind)),
+      })),
     );
   });
 });

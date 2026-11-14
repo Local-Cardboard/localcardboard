@@ -6,10 +6,13 @@ import { CURRENCY, PROVIDER } from "@/lib/mtgjson/csv";
 import { type DigitalPrinting, processPrintingLine } from "@/lib/scryfall/printings";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
-import { setShape, type TagKind } from "@/lib/scryfall/shapes";
+import { setShape, TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
+import { importTagFile } from "@/lib/scryfall/tag-import";
+import { TAG_FILES } from "@/lib/scryfall/tags";
 import type { TestDatabase } from "./db";
 import { testShop } from "./fixtures";
 import { fakeScryfall, fixtureTypeCatalogs, syntheticId } from "./scryfall-fixtures";
+import { fakeScryfallTags } from "./tag-fixtures";
 
 // 24 real printings from Scryfall's Default Cards file (Oct 28, 2026), as our import
 // stores them (without prices and purchase links). First, 16 picked for name search:
@@ -763,49 +766,66 @@ export const testTags: TestTag[] = [
   },
 ];
 
-// Loads tags and their taggings as the tag import keeps them, each tagging found in
-// `lines`.
-export async function loadTags(
+// Loads tags and their taggings through the tag import and the fake Scryfall (#429), as
+// the nightly run does: each tag a line of its kind's tag file, its child tags following
+// from the file's child lists, and each tagging found in `lines`. A kind with no tags
+// has no file, as the import fails a file that holds none. Throws if the import skips a
+// tag, so a fixture it refuses is fixed rather than tested on.
+export async function importTags(
   database: TestDatabase,
   tags: TestTag[],
   lines: string[],
 ): Promise<void> {
-  const idOf = (slug: string, kind: TagKind) => {
-    const found = tags.find((tag) => tag.slug === slug && tag.kind === kind);
-    if (!found) throw new Error(`no test ${kind} tag ${slug}`);
-    return found.id;
-  };
-  const tagRows = tags.map((tag) => {
-    const parentIds = (tag.parents ?? []).map((slug) => idOf(slug, tag.kind));
-    const childIds = tags
-      .filter((child) => child.kind === tag.kind && child.parents?.includes(tag.slug))
-      .map((child) => child.id);
-    return sql`(${tag.id}::uuid, ${tag.kind}, ${tag.slug}, ${tag.label ?? tag.slug},
-      ${arrayLiteral(tag.aliases ?? [])}::text[], ${arrayLiteral(parentIds)}::uuid[],
-      ${arrayLiteral(childIds)}::uuid[])`;
+  const fileLines = (kind: TagKind) =>
+    tags.filter((tag) => tag.kind === kind).map((tag) => tagFileLine(tag, tags, lines));
+  const fake = fakeScryfallTags({ oracle_tags: fileLines("function"), art_tags: fileLines("art") });
+  const client = createScryfallClient({
+    fetch: fake.fetch,
+    sleep: async () => {},
+    minApiIntervalMs: 0,
   });
-  await database.rows(
-    sql`INSERT INTO tag (id, kind, slug, label, aliases, parent_ids, child_ids)
-      VALUES ${sql.join(tagRows, sql`, `)}`,
-  );
-  const taggingRows = tags.flatMap((tag) =>
-    (tag.taggings ?? []).map((target) => {
-      const id = taggedId(tag.kind, target, lines);
-      return tag.kind === "function"
-        ? sql`(${tag.id}::uuid, ${id}::uuid, NULL::uuid)`
-        : sql`(${tag.id}::uuid, NULL::uuid, ${id}::uuid)`;
-    }),
-  );
-  await database.rows(
-    sql`INSERT INTO tagging (tag_id, oracle_id, illustration_id)
-      VALUES ${sql.join(taggingRows, sql`, `)}`,
-  );
+  for (const kind of TAG_KINDS) {
+    if (!tags.some((tag) => tag.kind === kind)) continue;
+    const outcome = await importTagFile({ kind, db: database.db, client });
+    if (outcome.status !== "succeeded") {
+      throw new Error(
+        `fixture ${kind} tags: ${outcome.status === "failed" ? outcome.error : "unchanged"}`,
+      );
+    }
+    if (outcome.counts.oddRecords.length > 0) {
+      throw new Error(
+        `fixture ${kind} tags the tag import skipped: ${JSON.stringify(outcome.counts.oddRecords)}`,
+      );
+    }
+  }
 }
 
-// A list as a Postgres array literal, for the tag table's array columns.
-function arrayLiteral(list: string[]): string {
-  const quoted = list.map((item) => JSON.stringify(item));
-  return `{${quoted.join(",")}}`;
+// A test tag as a line of Scryfall's tag file of its kind: its parents and children by
+// ID, the children those tags of its kind that name it a parent.
+function tagFileLine(tag: TestTag, tags: TestTag[], lines: string[]): string {
+  const sameKind = tags.filter((other) => other.kind === tag.kind);
+  const idOf = (slug: string) => {
+    const found = sameKind.find((other) => other.slug === slug);
+    if (!found) throw new Error(`no test ${tag.kind} tag ${slug}`);
+    return found.id;
+  };
+  const { lineType, taggedColumn } = TAG_FILES[tag.kind];
+  return JSON.stringify({
+    object: "tag",
+    id: tag.id,
+    label: tag.label ?? tag.slug,
+    slug: tag.slug,
+    type: lineType,
+    description: null,
+    parent_ids: (tag.parents ?? []).map(idOf),
+    child_ids: sameKind
+      .filter((child) => child.parents?.includes(tag.slug))
+      .map((child) => child.id),
+    aliases: tag.aliases ?? [],
+    taggings: (tag.taggings ?? []).map((target) => ({
+      [taggedColumn]: taggedId(tag.kind, target, lines),
+    })),
+  });
 }
 
 // The oracle or illustration ID a test tagging names.
