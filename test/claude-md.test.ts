@@ -2,12 +2,72 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// CLAUDE.md sends agents to other files instead of repeating them, so a file
-// that moves, or a usage comment that falls behind its script, hides material
-// from every agent without anything else failing.
-describe("what CLAUDE.md and the other agents' files point to", () => {
-  // Backticked names in CLAUDE.md that look like paths but aren't files here.
-  const notFiles = new Map([["Local-Cardboard/localcardboard", "the GitHub repository"]]);
+// Codex loads AGENTS.md at the start of a session and Claude loads CLAUDE.md, so
+// the shared rules live in AGENTS.md and CLAUDE.md imports it ("@AGENTS.md" on a
+// line of its own; Claude reads the imported file first). A rule only one of
+// them loads holds for one vendor only.
+describe("what Claude and Codex load at the start of a session", () => {
+  const agents = readFileSync("AGENTS.md", "utf8");
+  const claude = readFileSync("CLAUDE.md", "utf8");
+
+  // Codex stops reading project instructions at 32 KiB (project_doc_max_bytes),
+  // silently: the rest of the file is never loaded.
+  it("keeps AGENTS.md under Codex's 32 KiB limit", () => {
+    expect(Buffer.byteLength(agents, "utf8")).toBeLessThan(32 * 1024);
+  });
+
+  it("gives Claude AGENTS.md first, through CLAUDE.md's import", () => {
+    expect(claude.split("\n")[0]).toBe("@AGENTS.md");
+  });
+
+  // Claude loads both files, so a rule in both is read twice and, once one copy
+  // changes, read two ways. A rule is a line of prose or a list item; headings and
+  // short labels repeat harmlessly.
+  it("states each rule in one of the two files", () => {
+    const rules = (text: string) =>
+      text
+        .split("\n")
+        .map((line) => line.replace(/^\s*[-*\d.]+\s+/, "").trim())
+        .filter((line) => line.length >= 40 && !line.startsWith("#"));
+    const shared = new Set(rules(agents));
+
+    expect(rules(agents).length).toBeGreaterThan(20);
+    expect(rules(claude).filter((rule) => shared.has(rule))).toEqual([]);
+  });
+
+  // The graph answers code structure and misses exact text, so a rule that sends
+  // agents to it ahead of every search costs a lookup for nothing; and git ignores
+  // the graph, so a rule about a committed one describes nothing here. The rule
+  // lives in AGENTS.md, where both vendors read it.
+  it("states the graph rule once, in AGENTS.md", () => {
+    const ruleFiles = [
+      "AGENTS.md",
+      "CLAUDE.md",
+      ...[".agents", "docs/agents"].flatMap((dir) =>
+        readdirSync(dir, { recursive: true, encoding: "utf8" })
+          .filter((name) => name.endsWith(".md"))
+          .map((name) => `${dir}/${name}`),
+      ),
+    ];
+    const text = new Map(ruleFiles.map((file) => [file, readFileSync(file, "utf8")]));
+    const saying = (pattern: RegExp) => ruleFiles.filter((file) => pattern.test(text.get(file)!));
+
+    expect(ruleFiles).toContain("docs/agents/builder-brief.md");
+    expect(saying(/graphify query/)).toEqual(["AGENTS.md"]);
+    expect(saying(/before (your|the|any) first (grep|search)|before any grep/i)).toEqual([]);
+    expect(saying(/committed (graph|graphify-out)/i)).toEqual([]);
+  });
+});
+
+// AGENTS.md and CLAUDE.md send agents to other files instead of repeating them,
+// so a file that moves, or a usage comment that falls behind its script, hides
+// material from every agent without anything else failing.
+describe("what the rule files point to", () => {
+  // Backticked names in the rules that look like paths but aren't files here.
+  const notFiles = new Map([
+    ["Local-Cardboard/localcardboard", "the GitHub repository"],
+    ["CLAUDE.local.md", "this server's facts, kept in the main checkout only"],
+  ]);
 
   // A path has a slash or a file extension; slash commands, script names
   // (`import:*`) and templates (`<name>`) don't count.
@@ -25,15 +85,14 @@ describe("what CLAUDE.md and the other agents' files point to", () => {
   }
 
   it("names only files that exist", () => {
-    const paths = pathsNamedIn("CLAUDE.md");
+    const paths = ["AGENTS.md", "CLAUDE.md"].flatMap(pathsNamedIn);
 
     expect(paths).toContain("docs/architecture.md");
     expect(paths.filter((path) => !found(path))).toEqual([]);
   });
 
-  // Reviewers that are not Claude read AGENTS.md, and every doc in docs/agents is a
-  // brief or a how-to some agent is pointed at; each sends its reader on to other
-  // files, as CLAUDE.md does.
+  // Every doc in docs/agents is a brief or a how-to some agent is pointed at; each
+  // sends its reader on to other files, as the rules do.
   const agentDocs = readdirSync("docs/agents")
     .filter((name) => name.endsWith(".md"))
     .map((name) => `docs/agents/${name}`);
@@ -49,9 +108,8 @@ describe("what CLAUDE.md and the other agents' files point to", () => {
   });
 
   // These docs also name a file by its bare name once its folder is known (`words.ts`,
-  // a skill's `STANDARDS.md`) and name `CLAUDE.local.md`, which is not in the repo, so
-  // only a name with a folder in it is held to exist.
-  it.each(["AGENTS.md", ...agentDocs])("%s names only files that exist", (file) => {
+  // a skill's `STANDARDS.md`), so only a name with a folder in it is held to exist.
+  it.each(agentDocs)("%s names only files that exist", (file) => {
     const paths = pathsNamedIn(file).filter((path) => path.includes("/"));
 
     expect(paths.filter((path) => !found(path))).toEqual([]);
