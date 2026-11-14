@@ -185,7 +185,7 @@ Approved by Ronny on Nov 14, 2026 (#436; the rounds are on #235 and in the decis
   - **Open arrow** (Turn): a chevron that turns over while the ledger is open.
 - **Motion:** in the decisions log and `docs/agents/design.md` § Motion; the timings are in the stylesheets, each with its reason.
 - **Code:** `src/components/search-bar/` (`SearchBar.tsx`, `Ledger.tsx`, the four icons, `filters.ts`). Its behaviour checks are `preview-ledger` and `search-icon` in `src/tools/motion-checks/sections/`.
-- **Paper:** `10 Components`, Section / Search, the search bar's row (`Search bar / Approved / <state>`).
+- **Paper:** `10 Components`, Section / Home screen, the search bar's row (`Search bar / Approved / <state>`).
 
 ## Systems
 
