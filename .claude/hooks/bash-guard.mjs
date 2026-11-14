@@ -6,14 +6,15 @@ import { commandsOf, readCall } from "./call.mjs";
 
 // `VAR=x ` settings in front of a command.
 const settings = String.raw`(?:\w+=\S*\s+)*`;
-// The env wrapper and timeout with its duration, each followed by assignments.
-const wrappers = String.raw`(?:env\s+${settings}|timeout\s+\S+\s+${settings})*`;
+// The env wrapper and timeout with its duration, each with its own options
+// (`env -i`, `timeout -k 5 600`) and followed by assignments.
+const wrappers = String.raw`(?:env\s+(?:-u\s+\S+\s+|-\S+\s+)*${settings}|timeout\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*\S+\s+${settings})*`;
 
 // A DATABASE_URL set in front of a test command, or set or exported ahead of it.
 function testsCardDatabase(commands) {
   const cardDatabase = /\bDATABASE_URL=postgres(ql)?:\/\/[^\s/]*\/localcardboard(?=[?\s]|$)/;
   const tests = new RegExp(
-    String.raw`^${settings}${wrappers}(npm\s+((run\s+)?(-\S+\s+)*test|(-\S+\s+)*t)|npx\s+vitest)\b`,
+    String.raw`^${settings}${wrappers}(npm\s+((run(-script)?\s+)?(-\S+\s+)*test|(-\S+\s+)*(t|tst))|npx\s+vitest)(?=\s|$)`,
   );
   let setAhead = false;
   for (const command of commands) {

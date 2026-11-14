@@ -41,6 +41,12 @@ describe("the bash-guard hook", () => {
       "export DATABASE_URL='postgresql:///localcardboard' && npx vitest",
       "env DATABASE_URL=postgresql:///localcardboard npm test",
       "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard timeout 600 npm test",
+      "DATABASE_URL=postgresql:///localcardboard timeout -k 5 600 npm test",
+      "DATABASE_URL=postgresql:///localcardboard timeout --signal=KILL 600 npm test",
+      "env -i DATABASE_URL=postgresql:///localcardboard npm test",
+      "env -u FOO DATABASE_URL=postgresql:///localcardboard npm test",
+      "DATABASE_URL=postgresql:///localcardboard npm tst",
+      "DATABASE_URL=postgresql:///localcardboard npm run-script test",
     ]) {
       expect.soft(bash(command), command).toEqual({ code: 2, said: throwaway });
     }
@@ -50,6 +56,9 @@ describe("the bash-guard hook", () => {
       'DATABASE_URL="postgresql:///t3-412" npm test',
       "env DATABASE_URL=postgresql:///localcardboard_test npm test",
       "DATABASE_URL=postgresql:///t3-412 timeout 600 npm test",
+      "DATABASE_URL=postgresql:///t3-412 timeout -k 5 600 npm test",
+      "env -i DATABASE_URL=postgresql:///localcardboard_test npm test",
+      "DATABASE_URL=postgresql:///localcardboard npm t-shirt",
       "DATABASE_URL=postgresql:///localcardboard npm run t",
       'export NOTE="DATABASE_URL=postgresql:///localcardboard" && npm test',
       'export DATABASE_URL="postgresql:///localcardboard" && env DATABASE_URL="postgresql:///localcardboard_test" npm test',
