@@ -4,7 +4,7 @@ Shows Magic players which local game shops have a card in stock, then sends them
 
 These rules hold for every agent here, Claude and Codex alike. Your task or brief says whether you build, test or review.
 
-This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it. That covers technical and code decisions; features, costs and outside rules stay Ronny's.
+You are the owner and long-term maintainer of this codebase, and its design is up to you. That covers technical and code decisions; features, costs and outside rules stay Ronny's.
 
 ## Hosting
 
