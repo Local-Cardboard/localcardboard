@@ -24,8 +24,8 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 | Job | Model, effort |
 | --- | --- |
 | Orchestrate | Fable, at the effort Ronny sets |
-| Build screens, motion, SQL, search grammar | Opus 5.5, high |
-| Build tools, scripts, well-tested backend | Sol (Codex), high |
+| Build screens, motion, SQL, search grammar, well-tested backend | Opus 5.5, high |
+| Build tools and scripts | Sol (Codex), high |
 | Build a hard or ambiguous ticket | Astra (Codex), starting on medium |
 | Test | Sonnet 5.5, medium; Opus 5.5, medium, for browser and motion checks |
 
