@@ -1,17 +1,11 @@
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { search, type SearchWarning } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDatabase } from "./db";
-import type { DigitalPrinting } from "@/lib/scryfall/printings";
-import {
-  loadDigitalPrintings,
-  loadPrintings,
-  loadSets,
-  loadTags,
-  type TestTag,
-} from "./search-fixtures";
+import { importSnapshot, importTags, type TestTag } from "./search-fixtures";
 
-// What the search word test files share: their fixture sets and printings, and the
-// ways to search them. A test file calls searchData() once, at its top.
+// What the search word test files share: their fixture sets and printings, loaded
+// through the Scryfall import before each test (#426), and the ways to search them. A
+// test file calls searchData() once, at its top.
 
 // The test file's database, from its beforeAll on.
 export let database: TestDatabase;
@@ -26,10 +20,11 @@ export function searchData(fixtures: {
   // Scryfall's set lines, when the test file needs its sets.
   sets?: string[];
   printings: string[];
-  // Tags tagging those printings, when the test file needs them.
+  // Tags tagging those printings, loaded through the tag import, when the test file
+  // needs them.
   tags?: TestTag[];
-  // Digital-only printings, as the Scryfall import keeps them for the print counts.
-  digitalPrintings?: DigitalPrinting[];
+  // Digital-only printings' lines, for the print counts and kw:, in the same card file.
+  digitalPrintings?: string[];
   control: string;
 }): void {
   control = fixtures.control;
@@ -44,12 +39,14 @@ export function searchData(fixtures: {
   beforeEach(async () => {
     await resetShops(database);
     await resetScryfall(database);
-    if (fixtures.sets) await loadSets(database, fixtures.sets);
-    await loadPrintings(database, fixtures.printings);
-    if (fixtures.digitalPrintings) await loadDigitalPrintings(database, fixtures.digitalPrintings);
+    await importSnapshot(database, {
+      sets: fixtures.sets,
+      printings: fixtures.printings,
+      digitalPrintings: fixtures.digitalPrintings,
+    });
     if (fixtures.tags) {
       await resetTags(database);
-      await loadTags(database, fixtures.tags, fixtures.printings);
+      await importTags(database, fixtures.tags, fixtures.printings);
     }
   });
 

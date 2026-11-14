@@ -6,7 +6,7 @@ import {
   digitalHistorySetLines,
   HAG,
   HATEBLADE,
-  historyDigitalPrintings,
+  historyDigitalLines,
   historyId,
   historyLines,
   LANDING,
@@ -27,7 +27,7 @@ import {
 searchData({
   sets: digitalHistorySetLines,
   printings: [...historyLines, ...digitalHistoryLines],
-  digitalPrintings: historyDigitalPrintings,
+  digitalPrintings: historyDigitalLines,
   control: HAG,
 });
 

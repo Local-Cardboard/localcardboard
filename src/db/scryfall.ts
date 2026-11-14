@@ -10,7 +10,7 @@ import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { count, countChanged, type Db } from "./query";
 import { cardKeyword, cardPrinting, cardType, digitalPrinting } from "./schema";
-import { insertRows, toRows, type ImportDb, type StagingTable } from "./staging";
+import { insertRows, toRows, type Stager, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
 
@@ -88,14 +88,14 @@ export type ScryfallCounts = Partial<ReadingCounts> & {
   types: Record<string, number>;
 };
 
-// Streams the card file's kept printings into staging, as a run reads it. COPY on
-// the import's one connection can't run inside the run's transaction, which holds
-// that connection, so this comes before the save.
+// Hands the card file's kept printings to `stage` as staging rows, as a run reads it.
+// COPY on the import's one connection can't run inside the run's transaction, which
+// holds that connection, so a run stages before the save.
 export function stagePrintings(
-  db: ImportDb,
+  stage: Stager,
   printings: AsyncIterable<StagedPrinting>,
 ): Promise<void> {
-  return db.stageRows(
+  return stage(
     SCRYFALL_STAGING.printings,
     toRows(printings, (printing) => [printing.id, printing.json]),
   );
@@ -151,12 +151,7 @@ export async function saveSnapshot(
     sets: await merge(SET_TABLE),
     symbols: await merge(SYMBOL_TABLE),
     printings: cardFile ? await merge(PRINTING_TABLE) : null,
-    ...(cardFile
-      ? {
-          keywords: await rebuildKeywords(tx, [...cardFile.digitalKeywords]),
-          digitalKept: await rebuildDigitalPrintings(tx, cardFile.digitalPrintings, oddIds),
-        }
-      : {}),
+    ...(cardFile ? await rebuildFromPrintings(tx, { ...cardFile, oddIds }) : {}),
     types: await replaceTypes(tx, snapshot.typeCatalogs),
     ...cardFile?.summary(),
     ...letThroughCounts(brakeOverridden),
@@ -221,18 +216,33 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
   return { added, changed, markedMissing, returned, present };
 }
 
-// Replaces the keywords kw: knows with those of this run's card file: every staged
-// printing's (a skipped odd one's stored keywords included), and the digital-only
-// ones'. A keyword is no printing, and nothing points at one, so a keyword no printing
+// What the save derives from the printings once they are merged: the keywords kw: knows
+// and the digital-only printings the print counts read. Exported for the search tests
+// that load their printings with inserts of their own (#427), so that what the import
+// derives reaches them too.
+export async function rebuildFromPrintings(
+  db: Db,
+  cardFile: Pick<PrintingTally, "digitalKeywords" | "digitalPrintings"> & { oddIds: string[] },
+): Promise<{ keywords: number; digitalKept: number }> {
+  return {
+    keywords: await rebuildKeywords(db, [...cardFile.digitalKeywords]),
+    digitalKept: await rebuildDigitalPrintings(db, cardFile.digitalPrintings, cardFile.oddIds),
+  };
+}
+
+// Replaces the keywords kw: knows with those of the printings held, once the merge has
+// made them this run's card file's (a skipped odd one's stored keywords included), and
+// the digital-only ones'. A missing printing's are left out, as it isn't in the card
+// file. A keyword is no printing, and nothing points at one, so a keyword no printing
 // lists any more is deleted, not marked missing as decision 33 has printings.
 async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<number> {
-  const staging = sql.identifier(SCRYFALL_STAGING.printings.name);
   const digital = JSON.stringify(digitalKeywords);
   await db.delete(cardKeyword);
   return countChanged(
     db,
     sql`INSERT INTO ${cardKeyword} (keyword)
-      SELECT jsonb_array_elements_text(data->'keywords') FROM ${staging}
+      SELECT jsonb_array_elements_text(${cardPrinting.data}->'keywords') FROM ${cardPrinting}
+      WHERE ${isNull(cardPrinting.missingSince)}
       UNION
       SELECT jsonb_array_elements_text(${digital}::text::jsonb)
       RETURNING 1`,
@@ -268,8 +278,12 @@ async function rebuildDigitalPrintings(
 
 // Replaces the types t: knows with this run's type catalogs, and counts each catalog's.
 // Like a keyword, a type is no printing and nothing points at one, so a type Scryfall
-// drops is deleted, not marked missing as decision 33 has printings.
-async function replaceTypes(db: Db, catalogs: TypeCatalogs): Promise<Record<string, number>> {
+// drops is deleted, not marked missing as decision 33 has printings. Exported for the
+// same search tests as rebuildFromPrintings.
+export async function replaceTypes(
+  db: Db,
+  catalogs: TypeCatalogs,
+): Promise<Record<string, number>> {
   await db.delete(cardType);
   const rows = Object.entries(catalogs).flatMap(([catalog, types]) =>
     types.map((type) => ({ catalog, type })),

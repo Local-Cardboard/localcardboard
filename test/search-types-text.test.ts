@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import {
-  loadKeywords,
+  digitalKeywordLines,
   loadPrintings,
   manaLines,
   rulesTypeLines,
@@ -565,7 +565,7 @@ describe("kw: (keyword abilities)", () => {
 
   it("finds nothing for a keyword some printing lists but no card here has", async () => {
     // Specialize is listed only by Arena cards, which the import reads and skips.
-    await loadKeywords(database, ["Specialize"]);
+    await loadPrintings(database, [], { digital: digitalKeywordLines });
     const result = await find("kw:specialize");
     expect(result.cards).toEqual([]);
     expect(result.warnings).toEqual([]);

@@ -1,22 +1,20 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { importRun, tag, tagging } from "@/db/schema";
-import { createStaging, dropStaging } from "@/db/staging";
-import { applyTags, TAG_STAGING } from "@/db/tags";
 import { userAgent } from "@/lib/http-client";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import {
+  checkTags,
   importTagFile,
   importTagFiles,
-  stageTagFile,
   type TagImportOptions,
 } from "@/lib/scryfall/tag-import";
-import type { TagKind } from "@/lib/scryfall/shapes";
-import { checkTags, readTags, TAG_FILES, TagTally, type TagRead } from "@/lib/scryfall/tags";
+import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
+import { readTags, TAG_FILES, TagTally, type TagRead } from "@/lib/scryfall/tags";
 import { openTestDatabase, resetTags, type TestDatabase } from "./db";
 import {
   ART_TAGGINGS,
@@ -355,8 +353,9 @@ describe("one tag file", () => {
     await database.close();
   });
 
+  type Fake = ReturnType<typeof fakeScryfallTags>;
   type LoadOptions = Partial<Pick<TagImportOptions, "kind" | "allowMissing" | "force">>;
-  const run = (fake: ReturnType<typeof fakeScryfallTags>, options: LoadOptions = {}) =>
+  const run = (fake: Fake, options: LoadOptions = {}) =>
     importTagFile({
       kind: "function",
       db: database.db,
@@ -364,38 +363,38 @@ describe("one tag file", () => {
       ...options,
     });
   // A run that loads its file rather than skipping it, with its counts.
-  const load = async (fake: ReturnType<typeof fakeScryfallTags>, options: LoadOptions = {}) => {
+  const load = async (fake: Fake, options: LoadOptions = {}) => {
     const result = await run(fake, options);
     if (result.status !== "succeeded") throw new Error(`expected a load, got ${result.status}`);
     return result;
   };
   // A run that fails, with its message.
-  const fail = async (fake: ReturnType<typeof fakeScryfallTags>, options: LoadOptions = {}) => {
+  const fail = async (fake: Fake, options: LoadOptions = {}) => {
     const result = await run(fake, options);
     if (result.status !== "failed") throw new Error(`expected a failure, got ${result.status}`);
     return result.error;
   };
 
-  // Hands the save a tag file directly, as a run does once it has downloaded it, with no
-  // freshness check and no run row: `lines`, written as `<kind>-tags.jsonl`, staged
-  // through the tally, then applied.
-  const save = async (
-    lines: string[],
-    { kind = "function", allowMissing = false }: { kind?: TagKind; allowMissing?: boolean } = {},
-  ) => {
-    const path = join(dir, `${kind}-tags.jsonl.gz`);
-    await writeFile(path, gzipSync(lines.join("\n") + "\n"));
-    const tally = new TagTally();
-    const db = database.db;
-    await createStaging(db, TAG_STAGING);
-    try {
-      await stageTagFile(db, kind, path, tally);
-      const reading = tally.summary();
-      return await db.transaction((tx) => applyTags(tx, { kind, allowMissing, reading }));
-    } finally {
-      await dropStaging(db, TAG_STAGING);
-    }
+  const bulkType = { function: "oracle_tags", art: "art_tags" } as const;
+  // Scryfall builds the next file of a kind a day after the last, holding `lines`, as it
+  // does each night, so a run loads it without `force`.
+  const publish = (fake: Fake, lines: string[], kind: TagKind = "function") => {
+    const type = bulkType[kind];
+    fake.state[type] = lines;
+    const last = fake.state.updatedAtOf?.[type] ?? fake.state.updatedAt;
+    fake.state.updatedAtOf = { ...fake.state.updatedAtOf, [type]: dayAfter(last) };
   };
+  // The next night's run, on `lines`: loaded, with its counts, or failed, with its message.
+  const loadNext = async (fake: Fake, lines: string[], options: LoadOptions = {}) => {
+    publish(fake, lines, options.kind);
+    return (await load(fake, options)).counts;
+  };
+  const failNext = (fake: Fake, lines: string[], options: LoadOptions = {}) => {
+    publish(fake, lines, options.kind);
+    return fail(fake, options);
+  };
+  // The name odd records give the function file the fake serves now.
+  const functionFile = (fake: Fake) => basename(fake.fileUri("oracle_tags"), ".gz");
 
   const storedTags = () => database.db.select().from(tag).orderBy(asc(tag.slug));
   const storedTag = async (id: string) =>
@@ -416,7 +415,7 @@ describe("one tag file", () => {
       .from(importRun)
       .where(eq(importRun.source, TAG_FILES.function.source))
       .orderBy(asc(importRun.id));
-  // Every tag and tagging stored, to show a failed save changed nothing.
+  // Every tag and tagging stored, to show a failed run changed nothing.
   const everything = async () => ({
     tags: await storedTags(),
     taggings: await database.db
@@ -565,15 +564,17 @@ describe("one tag file", () => {
   const updatedAts = async () =>
     Object.fromEntries((await storedTags()).map((stored) => [stored.id, stored.updatedAt]));
 
-  it("saved again with an alias and a tagging added to one tag, updates only that", async () => {
-    await save(functionTagLines);
+  it("loaded again with an alias and a tagging added to one tag, updates only that", async () => {
+    const fake = fakeScryfallTags();
+    await load(fake);
     const before = await updatedAts();
 
     const once = JSON.parse(tagLine(tagIds.triggerOnceEachTurn)) as {
       taggings: { oracle_id: string; weight: string }[];
     };
     const addedOracleId = "00000000-0000-4000-8000-000000000001";
-    const counts = await save(
+    const counts = await loadNext(
+      fake,
       withLine(
         functionTagLines,
         tagIds.triggerOnceEachTurn,
@@ -594,6 +595,7 @@ describe("one tag file", () => {
       tagsRemoved: 0,
       taggingsAdded: 1,
       taggingsRemoved: 0,
+      peakMemoryMb: expect.any(Number),
     });
     expect(await storedTag(tagIds.triggerOnceEachTurn)).toMatchObject({
       aliases: ["once per turn"],
@@ -612,8 +614,9 @@ describe("one tag file", () => {
   });
 
   it("counts a change to a slug, label, description, parents or children, but not lists in a new order", async () => {
+    const fake = fakeScryfallTags();
     let lines = functionTagLines;
-    await save(lines);
+    await load(fake);
     const changes: [string, Record<string, unknown>][] = [
       [tagIds.triggerOnceEachTurn, { slug: "trigger-once-per-turn" }],
       [tagIds.opponentSacrificeMatters, { label: "their sacrifice matters" }],
@@ -628,7 +631,7 @@ describe("one tag file", () => {
     ];
     for (const [id, change] of changes) {
       lines = withLine(lines, id, changedTagLine(id, change));
-      expect(await save(lines), JSON.stringify(change)).toMatchObject({
+      expect(await loadNext(fake, lines), JSON.stringify(change)).toMatchObject({
         tagsAdded: 0,
         tagsChanged: 1,
         taggingsAdded: 0,
@@ -639,13 +642,13 @@ describe("one tag file", () => {
     });
 
     // Back to the first file, with every list in the opposite order.
-    await save(functionTagLines);
+    await loadNext(fake, functionTagLines);
     const reordered = (line: string) => {
       const value = JSON.parse(line) as Record<string, unknown[]>;
       for (const key of ["aliases", "parent_ids", "child_ids", "taggings"]) value[key]!.reverse();
       return JSON.stringify(value);
     };
-    expect(await save(functionTagLines.map(reordered))).toMatchObject({
+    expect(await loadNext(fake, functionTagLines.map(reordered))).toMatchObject({
       tagsAdded: 0,
       tagsChanged: 0,
       taggingsAdded: 0,
@@ -653,14 +656,17 @@ describe("one tag file", () => {
   });
 
   it("adds a new tag with its taggings", async () => {
-    expect(await save(without(functionTagLines, tagIds.triggerOnceEachTurn))).toMatchObject({
+    const fake = fakeScryfallTags();
+    expect(
+      await loadNext(fake, without(functionTagLines, tagIds.triggerOnceEachTurn)),
+    ).toMatchObject({
       tags: FUNCTION_TAGS - 1,
       tagsAdded: FUNCTION_TAGS - 1,
       taggingsAdded: FUNCTION_TAGGINGS - 1,
     });
     expect(await storedTag(tagIds.triggerOnceEachTurn)).toBeUndefined();
 
-    expect(await save(functionTagLines)).toMatchObject({
+    expect(await loadNext(fake, functionTagLines)).toMatchObject({
       tagsAdded: 1,
       tagsChanged: 0,
       taggingsAdded: 1,
@@ -688,11 +694,12 @@ describe("one tag file", () => {
   };
 
   it("deletes the tags and taggings no longer in the file, and counts how many went", async () => {
+    const fake = fakeScryfallTags();
     const padding = madeUpTags(20);
-    await save([...functionTagLines, ...padding]);
+    await loadNext(fake, [...functionTagLines, ...padding]);
     const stored = FUNCTION_TAGS + 20;
 
-    const counts = await save([
+    const counts = await loadNext(fake, [
       ...withLine(
         without(functionTagLines, tagIds.triggerOnceEachTurn),
         tagIds.synergySacrificeSelf,
@@ -724,8 +731,9 @@ describe("one tag file", () => {
         ),
       );
 
-    it("skips an odd line, lists it in the counts, and keeps its tag and taggings as stored, not counted as removed", async () => {
-      await save(functionTagLines);
+    it("skips an odd line, lists it in the counts, and keeps its tag and taggings as stored, so the brake doesn't count them as going", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake);
       const tagBefore = await storedTag(tagIds.synergySacrificeSelf);
       const taggingsBefore = await taggingsOfEach();
 
@@ -737,7 +745,7 @@ describe("one tag file", () => {
         tagIds.triggerOnceEachTurn,
         changedTagLine(tagIds.triggerOnceEachTurn, { aliases: ["once per turn"] }),
       );
-      const counts = await save(lines);
+      const counts = await loadNext(fake, lines);
 
       expect(counts).toEqual({
         lines: FUNCTION_TAGS,
@@ -745,7 +753,7 @@ describe("one tag file", () => {
         taggings: FUNCTION_TAGGINGS - 15,
         oddRecords: [
           {
-            file: "function-tags.jsonl",
+            file: functionFile(fake),
             line: 4,
             id: tagIds.synergySacrificeSelf,
             problem: expect.stringMatching(/^slug: /),
@@ -756,6 +764,7 @@ describe("one tag file", () => {
         tagsRemoved: 0,
         taggingsAdded: 0,
         taggingsRemoved: 0,
+        peakMemoryMb: expect.any(Number),
       });
       expect(await storedTag(tagIds.synergySacrificeSelf)).toEqual(tagBefore);
       expect(await taggingsOfEach()).toEqual(taggingsBefore);
@@ -765,10 +774,12 @@ describe("one tag file", () => {
     });
 
     it("keeps a tag whose ID is on two lines as stored, applying neither line", async () => {
-      await save(functionTagLines);
+      const fake = fakeScryfallTags();
+      await load(fake);
       const tagBefore = await storedTag(tagIds.triggerOnceEachTurn);
 
-      const counts = await save(
+      const counts = await loadNext(
+        fake,
         withLines(functionTagLines, tagIds.triggerOnceEachTurn, [
           changedTagLine(tagIds.triggerOnceEachTurn, { aliases: ["once per turn"] }),
           changedTagLine(tagIds.triggerOnceEachTurn, { aliases: ["once a turn"], taggings: [] }),
@@ -794,22 +805,19 @@ describe("one tag file", () => {
       tag: await storedTag(tagIds.elwing),
       taggings: await database.db.select().from(tagging).where(eq(tagging.tagId, tagIds.elwing)),
     });
-    const saveArt = async () => {
-      await save(artTagLines, { kind: "art" });
-      const elwing = await storedElwing();
-      expect(elwing.taggings).toHaveLength(1);
-      return elwing;
-    };
     // A function tag line under elwing's ID, with one tagging.
     const elwingAsFunction = changedTagLine(tagIds.triggerOnceEachTurn, {
       id: tagIds.elwing,
       slug: "elwing-function",
     });
 
-    it("skips a line whose tag ID is stored as the other kind as an odd record, keeping that tag and its taggings as stored", async () => {
-      const before = await saveArt();
+    it("skips a line whose tag ID is stored as the other kind as an odd record on that line, keeping that tag and its taggings as stored", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake, { kind: "art" });
+      const before = await storedElwing();
+      expect(before.taggings).toHaveLength(1);
 
-      const counts = await save([...functionTagLines, elwingAsFunction]);
+      const counts = await loadNext(fake, [...functionTagLines, elwingAsFunction]);
 
       expect(counts).toEqual({
         lines: FUNCTION_TAGS + 1,
@@ -817,7 +825,7 @@ describe("one tag file", () => {
         taggings: FUNCTION_TAGGINGS,
         oddRecords: [
           {
-            file: "function-tags.jsonl",
+            file: functionFile(fake),
             line: FUNCTION_TAGS + 1,
             id: tagIds.elwing,
             problem: "tag ID stored as an art tag",
@@ -828,26 +836,46 @@ describe("one tag file", () => {
         tagsRemoved: 0,
         taggingsAdded: FUNCTION_TAGGINGS,
         taggingsRemoved: 0,
+        peakMemoryMb: expect.any(Number),
       });
       expect(await storedElwing()).toEqual(before);
     });
 
-    it("counts a line whose tag ID is stored as the other kind toward the 10 odd lines a run allows", async () => {
-      const before = await saveArt();
+    it("counts a line whose tag ID is stored as the other kind toward the 10 odd lines a run allows: the 11th fails the run, which changes nothing and logs what it read", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake, { kind: "art" });
+      const before = await everything();
 
       const broken = Array.from({ length: 10 }, () => "{not json");
-      await expect(save([...functionTagLines, ...broken, elwingAsFunction])).rejects.toThrow(
-        /^more than 10 odd records/,
+      const tooMany = /^more than 10 odd records, .* First problems: \S+ line 6: not valid JSON/;
+      expect(await failNext(fake, [...functionTagLines, ...broken, elwingAsFunction])).toMatch(
+        tooMany,
       );
 
-      expect(await storedElwing()).toEqual(before);
+      expect(await everything()).toEqual(before);
       expect(await storedTags()).toHaveLength(ART_TAGS);
+      const [failed] = await runs();
+      expect(failed).toMatchObject({
+        status: "failed",
+        fileUri: fake.fileUri("oracle_tags"),
+        counts: { lines: FUNCTION_TAGS + 11 },
+      });
+      const oddRecords = (failed?.counts as { oddRecords: { line: number; problem: string }[] })
+        .oddRecords;
+      expect(oddRecords).toHaveLength(11);
+      expect(oddRecords[10]).toMatchObject({
+        line: FUNCTION_TAGS + 11,
+        id: tagIds.elwing,
+        problem: "tag ID stored as an art tag",
+      });
+      expect(failed?.error).toMatch(tooMany);
     });
 
     it("adds nothing for a new tag whose line is odd", async () => {
+      const fake = fakeScryfallTags();
       const fewer = without(functionTagLines, tagIds.triggerOnceEachTurn);
-      await save(fewer);
-      const counts = await save([
+      await loadNext(fake, fewer);
+      const counts = await loadNext(fake, [
         ...fewer,
         changedTagLine(tagIds.triggerOnceEachTurn, { label: "" }),
       ]);
@@ -856,10 +884,12 @@ describe("one tag file", () => {
     });
 
     it("can't match a line too broken to show its tag ID, so that tag is gone for the night", async () => {
+      const fake = fakeScryfallTags();
       const lines = [...functionTagLines, ...madeUpTags(20)];
-      await save(lines);
+      await loadNext(fake, lines);
 
-      const counts = await save(
+      const counts = await loadNext(
+        fake,
         withLine(lines, tagIds.triggerOnceEachTurn, '{"object":"tag","id":'),
       );
       expect(counts).toMatchObject({
@@ -875,9 +905,10 @@ describe("one tag file", () => {
   // The limit itself is in safety-brake.test.ts's table; a stopped run's row in
   // import-run.test.ts.
   describe("the safety brake", () => {
-    it("stops a save that would remove more than 5% of the stored tags, changing nothing; --allow-missing lets it through", async () => {
+    it("stops a run that would remove more than 5% of the stored tags, changing nothing; rerun with --allow-missing, it goes through", async () => {
+      const fake = fakeScryfallTags();
       const padding = madeUpTags(20);
-      await save([...functionTagLines, ...padding]);
+      await loadNext(fake, [...functionTagLines, ...padding]);
       const before = await everything();
 
       // sacrifice-matters has no taggings of its own: only the tag count trips.
@@ -885,13 +916,14 @@ describe("one tag file", () => {
         ...without(functionTagLines, tagIds.triggerOnceEachTurn, tagIds.sacrificeMatters),
         ...padding,
       ];
-      await expect(save(lines)).rejects.toThrow(
+      expect(await failNext(fake, lines)).toBe(
         "safety brake: 2 of 25 function tags (8.0%) would go, so nothing was changed. " +
           "If the drop is real, rerun with --allow-missing.",
       );
       expect(await everything()).toEqual(before);
 
-      expect(await save(lines, { allowMissing: true })).toMatchObject({
+      const { counts } = await load(fake, { allowMissing: true });
+      expect(counts).toMatchObject({
         tagsRemoved: 2,
         taggingsRemoved: 1,
         brakeOverridden: [{ what: "function tags", wouldGo: 2, outOf: 25 }],
@@ -899,8 +931,9 @@ describe("one tag file", () => {
       expect(await storedTag(tagIds.sacrificeMatters)).toBeUndefined();
     });
 
-    it("stops a save that would remove more than 5% of the stored taggings, even when as many are added", async () => {
-      await save(functionTagLines);
+    it("stops a run that would remove more than 5% of the stored taggings, even when as many are added", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake);
 
       // 7 of 156 (4.5%) go.
       const fewer = withLine(
@@ -908,8 +941,8 @@ describe("one tag file", () => {
         tagIds.yourSacrificeMatters,
         withoutTaggings(tagIds.yourSacrificeMatters, 7),
       );
-      expect(await save(fewer)).toMatchObject({ tagsRemoved: 0, taggingsRemoved: 7 });
-      await save(functionTagLines);
+      expect(await loadNext(fake, fewer)).toMatchObject({ tagsRemoved: 0, taggingsRemoved: 7 });
+      await loadNext(fake, functionTagLines);
       const before = await everything();
 
       // 8 of 156 (5.1%) go and 8 new ones come: no net change, but the brake trips.
@@ -925,12 +958,13 @@ describe("one tag file", () => {
         tagIds.yourSacrificeMatters,
         changedTagLine(tagIds.yourSacrificeMatters, { taggings: [...kept.taggings, ...added] }),
       );
-      await expect(save(swapped)).rejects.toThrow(
+      expect(await failNext(fake, swapped)).toMatch(
         /^safety brake: 8 of 156 function taggings \(5\.1%\) would go/,
       );
       expect(await everything()).toEqual(before);
 
-      expect(await save(swapped, { allowMissing: true })).toMatchObject({
+      const { counts } = await load(fake, { allowMissing: true });
+      expect(counts).toMatchObject({
         taggingsAdded: 8,
         taggingsRemoved: 8,
         brakeOverridden: [{ what: "function taggings", wouldGo: 8, outOf: 156 }],
@@ -939,16 +973,18 @@ describe("one tag file", () => {
     });
 
     it("names both when tags and taggings would go", async () => {
-      await save(functionTagLines);
-      await expect(save(without(functionTagLines, tagIds.synergySacrificeSelf))).rejects.toThrow(
+      const fake = fakeScryfallTags();
+      await load(fake);
+      expect(await failNext(fake, without(functionTagLines, tagIds.synergySacrificeSelf))).toMatch(
         "safety brake: 1 of 5 function tags (20.0%) and 15 of 156 function taggings (9.6%) " +
           "would go",
       );
     });
 
-    it("counts only the file's own kind: a first function save beside stored art tags removes nothing", async () => {
-      await save(artTagLines, { kind: "art" });
-      expect(await save(functionTagLines)).toMatchObject({
+    it("counts only the file's own kind: a first function load beside stored art tags removes nothing", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake, { kind: "art" });
+      expect((await load(fake)).counts).toMatchObject({
         tagsAdded: FUNCTION_TAGS,
         tagsRemoved: 0,
         taggingsAdded: FUNCTION_TAGGINGS,
@@ -957,8 +993,8 @@ describe("one tag file", () => {
       expect(await storedTag(tagIds.elwing)).toMatchObject({ kind: "art" });
       expect(await taggingCount()).toBe(FUNCTION_TAGGINGS + ART_TAGGINGS);
 
-      // And the function file, saved again without a tag, leaves the art tags alone.
-      const again = await save(without(functionTagLines, tagIds.triggerOnceEachTurn), {
+      // And the function file, loaded again without a tag, leaves the art tags alone.
+      const again = await loadNext(fake, without(functionTagLines, tagIds.triggerOnceEachTurn), {
         allowMissing: true,
       });
       expect(again).toMatchObject({ tagsRemoved: 1, taggingsRemoved: 1 });
@@ -1014,6 +1050,26 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
     const art = fake.state.updatedAtOf?.art_tags ?? fake.state.updatedAt;
     fake.state.updatedAtOf = { ...fake.state.updatedAtOf, art_tags: dayAfter(art) };
   };
+
+  it("reads both files as --check does, to the same counts and odd records", async () => {
+    const odd = changedTagLine(tagIds.elwing, { slug: "" });
+    const fake = fakeScryfallTags({
+      art_tags: [...artTagLines.filter((line) => !line.includes(tagIds.elwing)), odd],
+    });
+    const outcomes = await loadBoth(fake);
+    const report = await checkTags(clientFor(fake));
+
+    for (const kind of TAG_KINDS) {
+      const outcome = outcomes[kind];
+      if (outcome.status !== "succeeded") throw new Error(`${kind}: ${outcome.status}`);
+      const { tags, taggings, oddRecords } = outcome.counts;
+      const { fileUri } = outcome;
+      expect(report[kind]).toMatchObject({ fileUri, tags, taggings, oddRecords });
+    }
+    expect(report.function).toMatchObject({ tags: FUNCTION_TAGS, taggings: FUNCTION_TAGGINGS });
+    expect(report.art).toMatchObject({ tags: ART_TAGS - 1, taggings: ART_TAGGINGS - 1 });
+    expect(report.art.oddRecords).toHaveLength(1);
+  });
 
   it("loads each file as its own run with its own run-log entry, art names that aren't plain ASCII unchanged", async () => {
     const fake = fakeScryfallTags();

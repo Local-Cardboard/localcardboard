@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
 import type { Finish } from "@/db/schema";
-import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
+import { fileName, OddRecordList } from "@/lib/odd-records";
 
 // The only provider loaded (decision 40), in MTGJSON's word, and its currency.
 export const PROVIDER = "tcgplayer";
@@ -42,12 +42,12 @@ export class MtgjsonTally {
   priceRows = 0;
   tcgplayerRows = 0;
   tcgplayerByFinish: Record<Finish, number> = { nonfoil: 0, foil: 0, etched: 0 };
-  oddRecords: OddRecord[] = [];
+  // The reading's odd records; the price save adds faces that disagree to it.
+  readonly odd = new OddRecordList();
   skippedPrices: SkippedPrice[] = [];
 
-  addOdd(record: OddRecord): void {
-    this.oddRecords.push(record);
-    checkOddLimit(this.oddRecords);
+  get oddRecords() {
+    return this.odd.records;
   }
 
   summary() {
@@ -87,7 +87,7 @@ export async function* readPrices(
     tally.priceRows += 1;
     const { line } = result;
     if ("problem" in result) {
-      tally.addOdd({ file, line, problem: result.problem });
+      tally.odd.add({ file, line, problem: result.problem });
       continue;
     }
     const { row } = result;
@@ -102,7 +102,7 @@ export async function* readPrices(
     tally.tcgplayerRows += 1;
     const checked = checkPrice(row);
     if (typeof checked === "string") {
-      tally.addOdd({ file, line, problem: checked });
+      tally.odd.add({ file, line, problem: checked });
       const finish = FINISHES[row.cardFinish];
       if (UUID.test(row.uuid) && finish) tally.skippedPrices.push({ uuid: row.uuid, finish });
       continue;
@@ -124,16 +124,16 @@ export async function* readIdentifiers(
     tally.identifierRows += 1;
     const { line } = result;
     if ("problem" in result) {
-      tally.addOdd({ file, line, problem: result.problem });
+      tally.odd.add({ file, line, problem: result.problem });
       continue;
     }
     const { uuid, scryfallId } = result.row;
     if (!UUID.test(uuid)) {
-      tally.addOdd({ file, line, problem: `uuid '${uuid}' isn't an ID` });
+      tally.odd.add({ file, line, problem: `uuid '${uuid}' isn't an ID` });
     } else if (scryfallId === "") {
       tally.withoutScryfallId += 1;
     } else if (!UUID.test(scryfallId)) {
-      tally.addOdd({ file, line, problem: `scryfallId '${scryfallId}' isn't an ID` });
+      tally.odd.add({ file, line, problem: `scryfallId '${scryfallId}' isn't an ID` });
     } else {
       yield { uuid, scryfallId };
     }

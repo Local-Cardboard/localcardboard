@@ -9,7 +9,9 @@
 //   npm run import:prices -- --force         load even if MTGJSON's date isn't newer
 //   npm run import:prices -- --allow-missing let one run past the safety brake,
 //                                            after a person has checked the drop is real
-//   npm run import:prices -- --check         every step except the database
+//   npm run import:prices -- --check         reads MTGJSON's files through the run's own
+//                                            reader and reports what it read, a file with
+//                                            no TCGplayer prices included; no database
 import type { PriceCounts } from "@/db/prices";
 import { createHttpClient } from "@/lib/http-client";
 import { checkPrices, importPrices } from "@/lib/mtgjson/import";
@@ -54,7 +56,7 @@ function printCounts(counts: PriceCounts) {
   printOdd(counts.oddRecords, "  odd        ");
 }
 
-function printOdd(records: OddRecord[], label: string) {
+function printOdd(records: readonly OddRecord[], label: string) {
   console.log(`${label}${records.length}`);
   for (const odd of records) console.warn(`    ${describeOdd(odd)}`);
 }
