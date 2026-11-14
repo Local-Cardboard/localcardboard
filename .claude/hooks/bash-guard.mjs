@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 // PreToolUse hook for Bash: tests reset tables, so never run them against the
 // card database. Report the rule on stderr and stop the call with exit 2.
+// Commands hidden inside strings, such as bash -c "npm test", are not inspected.
 import { commandsOf, readCall } from "./call.mjs";
 
 // `VAR=x ` settings in front of a command.
 const settings = String.raw`(?:\w+=\S*\s+)*`;
+// The env wrapper and timeout with its duration, each followed by assignments.
+const wrappers = String.raw`(?:env\s+${settings}|timeout\s+\S+\s+${settings})*`;
 
 // A DATABASE_URL set in front of a test command, or set or exported ahead of it.
 function testsCardDatabase(commands) {
   const cardDatabase = /\bDATABASE_URL=postgres(ql)?:\/\/[^\s/]*\/localcardboard(?=[?\s]|$)/;
-  const tests = new RegExp(String.raw`^${settings}(npm\s+(run\s+)?(-\S+\s+)*test|npx\s+vitest)\b`);
+  const tests = new RegExp(
+    String.raw`^${settings}${wrappers}(npm\s+((run\s+)?(-\S+\s+)*test|(-\S+\s+)*t)|npx\s+vitest)\b`,
+  );
   let setAhead = false;
   for (const command of commands) {
     // A value set in front of the test command is the one it gets.
@@ -24,7 +29,9 @@ function testsCardDatabase(commands) {
 }
 
 const call = await readCall();
-if (testsCardDatabase(commandsOf(call.tool_input?.command))) {
+if (
+  testsCardDatabase(commandsOf(call.tool_input?.command, { preserveAssignments: ["DATABASE_URL"] }))
+) {
   process.stderr.write(
     "Tests reset the tables they touch: point DATABASE_URL at localcardboard_test or a throwaway database (createdb <worktree name>), never localcardboard\n",
   );

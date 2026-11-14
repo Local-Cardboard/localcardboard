@@ -26,14 +26,16 @@ export async function readCall() {
  * double quotes too, where Bash runs them; the rest of the string is text.
  * `commandsOf("cd x && git commit -m 'gh issue view'")` is
  * `["cd x", "git commit -m ''"]`.
+ * `preserveAssignments` names assignments whose quoted values must be kept;
+ * quoted arguments still become empty quotes, as they do for main-guard.
  */
-export function commandsOf(line) {
-  return typeof line === "string" ? scan(line, 0, false).commands : [];
+export function commandsOf(line, { preserveAssignments = [] } = {}) {
+  return typeof line === "string" ? scan(line, 0, false, preserveAssignments).commands : [];
 }
 
 // Reads from `i` to the end of the line, or, inside `$(`, to its closing `)`;
 // returns the commands found and where it stopped.
-function scan(line, i, inSubstitution) {
+function scan(line, i, inSubstitution, preserveAssignments) {
   const commands = [];
   let current = "";
   let heredocs = [];
@@ -55,11 +57,15 @@ function scan(line, i, inSubstitution) {
       i += 2;
     } else if (c === "'") {
       const close = line.indexOf("'", i + 1);
+      const value = line.slice(i + 1, close < 0 ? line.length : close);
       i = close < 0 ? line.length : close + 1;
-      current += "''";
+      current += preserveAssignments.includes(/(?:^|\s)(\w+)=$/.exec(current)?.[1]) ? value : "''";
     } else if (c === '"') {
-      i = skipDoubleQuoted(line, i + 1, commands);
-      current += '""';
+      const start = i + 1;
+      i = skipDoubleQuoted(line, start, commands, preserveAssignments);
+      current += preserveAssignments.includes(/(?:^|\s)(\w+)=$/.exec(current)?.[1])
+        ? line.slice(start, i - 1)
+        : '""';
     } else if (line.startsWith("<<<", i)) {
       current += "<<<";
       i += 3;
@@ -75,7 +81,7 @@ function scan(line, i, inSubstitution) {
       const next = line.indexOf("\n", i);
       i = next < 0 ? line.length : next;
     } else if (c === "$" && line[i + 1] === "(") {
-      const inner = scan(line, i + 2, true);
+      const inner = scan(line, i + 2, true, preserveAssignments);
       commands.push(...inner.commands);
       current += "$()";
       i = inner.end;
@@ -103,12 +109,12 @@ function scan(line, i, inSubstitution) {
 // From just after an opening `"`, returns the index after its closing one,
 // stepping over a `$( )` inside it whole, so its own quotes don't end the string;
 // the commands of that `$( )` are added to `commands`.
-function skipDoubleQuoted(line, i, commands) {
+function skipDoubleQuoted(line, i, commands, preserveAssignments) {
   while (i < line.length) {
     if (line[i] === "\\") i += 2;
     else if (line[i] === '"') return i + 1;
     else if (line.startsWith("$(", i)) {
-      const inner = scan(line, i + 2, true);
+      const inner = scan(line, i + 2, true, preserveAssignments);
       commands.push(...inner.commands);
       i = inner.end;
     } else i++;
