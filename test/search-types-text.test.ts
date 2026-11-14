@@ -8,7 +8,9 @@ import {
   manaLines,
   rulesTypeLines,
   searchLines,
+  statManaRuleLines,
   textLines,
+  typeCatalogLines,
   typeWordLines,
 } from "./search-fixtures";
 
@@ -230,6 +232,66 @@ describe("t: with a type Scryfall knows (#101)", () => {
     expect(await names("t:mount")).toEqual(["Alacrian Jaguar", "Mountain"]);
     await database.rows(sql`INSERT INTO card_type (catalog, type) VALUES ('land-types', 'Moun')`);
     expect(await names("t:moun")).toEqual([]);
+  });
+});
+
+// #432: each of Scryfall's type catalogs is loaded, so a type from any of them matches
+// only whole. Each test fails when its catalog is missing from what the import stores.
+describe("t: with a type from each of Scryfall's type catalogs (#432)", () => {
+  const SIEGE = "Invasion of Zendikar // Awakened Skyclave";
+  const BESIEGER = "Snowman Besieger";
+
+  beforeEach(async () => {
+    await loadPrintings(database, [...typeWordLines, ...typeCatalogLines]);
+  });
+
+  it("matches an artifact type whole", async () => {
+    // Scryfall: !"The Mightstone and Weakstone" t:stone finds nothing, t:ston finds it;
+    // t:stone gives 2 cards, t:ston -t:stone 1 (Nov 14, 2026).
+    expect(await names("t:stone")).toEqual(["The Mind Stone"]);
+    expect(await names("t:ston")).toEqual(["The Mightstone and Weakstone", "The Mind Stone"]);
+  });
+
+  it("matches an enchantment type whole", async () => {
+    // Scryfall: t:plan gives 9 cards, the same 9 as t:/\bplan\b/ (Nov 14, 2026).
+    expect(await names("t:plan")).toEqual(["Death to Our Enemies"]);
+    expect(await names("t:pla")).toContain("Urza's Power Plant");
+  });
+
+  it("matches a land type whole", async () => {
+    // Scryfall: !"Cheap Ass" t:town finds nothing, t:tow finds it (Nov 14, 2026).
+    expect(await names("t:town")).toEqual(["Adventurer's Inn"]);
+    expect(await names("t:tow")).toEqual(["Adventurer's Inn", "Cheap Ass"]);
+  });
+
+  it("matches a spell type whole", async () => {
+    // Scryfall: !"Dictation Quillograph" t:trap finds nothing, t:tra finds it, each
+    // with extras (Nov 14, 2026).
+    expect(await names("t:trap include:extras")).toEqual(["Archive Trap"]);
+    expect(await names("t:tra include:extras")).toContain("Dictation Quillograph");
+  });
+
+  // No real card can show these two: no type line holds a supertype or Siege, the one
+  // battle type, inside a longer word (Scryfall: t:/siege/ -t:siege finds nothing, nor
+  // does the same search for the seven supertypes; with extras, Nov 14, 2026). So the
+  // card is made up, as Lander was to Land before it was printed: Bartizan Bats with a
+  // type line that holds Snow and Siege inside longer words.
+  it("matches a supertype and a battle type whole", async () => {
+    const bats = typeWordLines.find((line) => line.includes('"name": "Bartizan Bats"'))!;
+    const madeUp = {
+      ...(JSON.parse(bats) as Record<string, unknown>),
+      id: "00000000-0000-4000-8000-000000000432",
+      oracle_id: "00000000-0000-4000-8000-000000004320",
+      name: BESIEGER,
+      type_line: "Creature — Snowman Besieger",
+    };
+    // The fixtures' one Snow card (mh1 224). Scryfall: t:snow gives 107 cards.
+    const golem = statManaRuleLines.find((line) => line.includes('"name": "Icehide Golem"'))!;
+    await loadPrintings(database, [golem, JSON.stringify(madeUp)]);
+    expect(await names("t:sno")).toEqual(["Icehide Golem", BESIEGER]);
+    expect(await names("t:snow")).toEqual(["Icehide Golem"]);
+    expect(await names("t:sieg")).toEqual([SIEGE, BESIEGER]);
+    expect(await names("t:siege")).toEqual([SIEGE]);
   });
 });
 

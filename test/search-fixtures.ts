@@ -201,6 +201,17 @@ export const representativeLines: string[] = jsonLines("test/fixtures/search/rep
 // marks, a plane typed "Bolas's Meditation Realm" (Pools of Becoming, ohop 30) and a
 // playtest card typed "Human?" (The Good Time Sleuth, unk RZ05h).
 export const typeWordLines: string[] = jsonLines("test/fixtures/search/type-words.jsonl");
+
+// 7 more real printings, one pair for each type catalog whose loss no search test
+// noticed (#432), taken from the local full-card database as our import stored it
+// (Nov 14, 2026). Each pair is a type from that catalog alone and a longer type that
+// holds it: the artifact types Stone (The Mind Stone, msh 21) and Powerstone (The
+// Mightstone and Weakstone, bro 238); the land type Town (Adventurer's Inn, fin 271)
+// in the creature type Townsfolk (Cheap Ass, unh 5); and the spell type Trap (Archive
+// Trap, zen 41) in the artifact type Contraption (Dictation Quillograph, ust 175). The
+// enchantment type Plan (Death to Our Enemies, msh 127) is held by typeWordLines'
+// Power-Plant.
+export const typeCatalogLines: string[] = jsonLines("test/fixtures/search/type-catalogs.jsonl");
 // 4 real printings for the types a card's rules text gives it (#102), taken from the
 // local full-card database as our import stored it (Oct 31, 2026): two whose text says
 // "~ is also a Cleric, Rogue, Warrior, and Wizard." (Tajuru Paragon, znr 209, an Elf;
