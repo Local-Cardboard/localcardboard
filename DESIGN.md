@@ -151,7 +151,7 @@ Approved by Ronny on Nov 14, 2026 (#436; the rounds are on #235 and in the decis
 - **Parts:**
   - **The bar** holds the search icon, the typed text or the words "Search cards", and the clear button. It holds nothing else.
   - **The round advanced-search button** sits outside the bar, with a count of the filters that are on.
-  - **The summary line** under the bar is the ledger's first row and "+N more".
+  - **The summary line** under the bar reads "Applied filters", with the open arrow at its end.
   - **The ledger** opens from the line and floats over the page: field names and values in two columns, AND / OR / NOT between them, and "Clear filters".
   - **The notice** takes the line's place after a clear: "Filters cleared" and Undo, for eight seconds.
 - **States**, each a frame on `/preview`: empty; typing; typing with a match; typed with nothing found; searching; found; round button pressed; the longest card name; one, five and fifteen filters; ledger open; a long ledger, which scrolls inside its panel; filters cleared. It has no loading, empty or error state of its own: those belong to autocomplete and the status panel.
