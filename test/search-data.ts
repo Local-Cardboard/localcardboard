@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { search, type SearchWarning } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDatabase } from "./db";
-import { importSnapshot, loadTags, type TestTag } from "./search-fixtures";
+import { importSnapshot, importTags, type TestTag } from "./search-fixtures";
 
 // What the search word test files share: their fixture sets and printings, loaded
 // through the Scryfall import before each test (#426), and the ways to search them. A
@@ -20,7 +20,8 @@ export function searchData(fixtures: {
   // Scryfall's set lines, when the test file needs its sets.
   sets?: string[];
   printings: string[];
-  // Tags tagging those printings, when the test file needs them.
+  // Tags tagging those printings, loaded through the tag import, when the test file
+  // needs them.
   tags?: TestTag[];
   // Digital-only printings' lines, for the print counts and kw:, in the same card file.
   digitalPrintings?: string[];
@@ -45,7 +46,7 @@ export function searchData(fixtures: {
     });
     if (fixtures.tags) {
       await resetTags(database);
-      await loadTags(database, fixtures.tags, fixtures.printings);
+      await importTags(database, fixtures.tags, fixtures.printings);
     }
   });
 
