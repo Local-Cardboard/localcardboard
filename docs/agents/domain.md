@@ -14,7 +14,7 @@ The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codeb
 - A resolved term goes into `GLOSSARY.md` straight away.
 - A decision becomes a new ADR in `docs/adr/`, numbered one past the highest there, laid out like the existing ones: `status` and `date` frontmatter, a short title, the decision, then **Why:** with the reason and a link to where it was agreed, and **Considered options** when alternatives were weighed.
 - A changed decision keeps its file: edit the decision and add a dated line under **Changes**, e.g. "Oct 29, 2026, widened: …". A withdrawn one gets `status: withdrawn`, a replaced one `status: superseded by 00NN`, each with a dated Changes line.
-- A Hard rule in `CLAUDE.md` that restates a changed decision changes with it, in the same PR.
+- A Hard rule in `AGENTS.md` that restates a changed decision changes with it, in the same PR.
 - When a PR changes `docs/architecture.md`, its "Last updated" line changes in the same PR.
 
 ## Use the glossary's vocabulary
@@ -25,6 +25,6 @@ If the concept you need isn't in the glossary yet, that's a signal: either you'r
 
 ## Flag decision conflicts
 
-If your output contradicts an ADR, surface it explicitly. Ask Ronny before re-deciding one about a feature, a cost or an outside rule; re-decide a technical one yourself and record why (CLAUDE.md):
+If your output contradicts an ADR, surface it explicitly. Ask Ronny before re-deciding one about a feature, a cost or an outside rule; re-decide a technical one yourself and record why (AGENTS.md):
 
 > _Contradicts decision 33 (printings are never deleted), but worth reopening because…_

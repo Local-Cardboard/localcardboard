@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [Local-Cardboard/localcardboard](https://github.com/Local-Cardboard/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) and M8 (search, spec #35) are merged, with search deepening (#173). M10 (deepening, spec #187) is built, as version 0.5.0, in its build PR (#188). GitHub Issues and milestones track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Nov 12, 2026 (M13, #325: how a PR is reviewed and merged is in `docs/agents/pull-requests.md`) |
+| **Last updated** | Nov 13, 2026 (M16, #407: one PR per spec, merged when Ronny says "merge"; how we work is in `docs/agents/workflow.md`) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -159,8 +159,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 
 **Delivery**
 
-- Private GitHub repository in the `Local-Cardboard` organization. Claude builds each ticket on its own short-lived branch and opens a PR into `main` ([decision 81](adr/0081-each-ticket-merges-to-main-through-its-own-pr.md)); Ronny reads merged PRs when he can.
-- Two outside code reviewers read each ticket's PR when it opens and once more, on request, after its first fix round: Greptile ([decision 78](adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md)) and CodeRabbit, on a trial until about Nov 25, 2026. Claude merges it with `npm run pr:merge`, which checks what the merge needs first (`docs/agents/pull-requests.md`).
+- Private GitHub repository in the `Local-Cardboard` organization. Each spec is built on one branch and goes into `main` through one PR, opened as a draft with its first ticket; small work with no spec is its own small PR ([decision 83](adr/0083-matts-workflow-one-pr-per-spec.md)). Each ticket is reviewed by the other vendor's model, and Greptile reads the spec's PR twice, when asked. Claude merges with `npm run pr:merge`, which refuses unless CI passed on the PR's last commit, only after Ronny says "merge" (`docs/agents/workflow.md`).
 - GitHub Actions runs tests, builds the site, and deploys to Vultr, keeping memory-heavy Next.js builds off the 4 GB server.
 
 ## 7. Alternatives considered

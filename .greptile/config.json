@@ -1,6 +1,6 @@
 {
-  "autoReview": ["open"],
-  "triggerOnDrafts": true,
+  "autoReview": [],
+  "triggerOnDrafts": false,
   "strictness": 2,
   "commentTypes": ["logic", "syntax"],
   "ignorePatterns": "drizzle/*/snapshot.json\npackage-lock.json\ntest/fixtures/**",

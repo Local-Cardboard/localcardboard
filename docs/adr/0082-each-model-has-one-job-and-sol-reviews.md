@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by 0083
 date: Nov 12, 2026
 ---
 
@@ -23,3 +23,4 @@ When tickets are built, Fable orchestrates and writes no ticket code beyond smal
 **Changes:**
 
 - Nov 12, 2026 (#342, Ronny in chat): Gemini 4 Hydrogen was released that day, and Ronny added it to our reviews beside Sol. It reads each code ticket once before its PR opens, on Antigravity at thinking level high. Fix rounds stay with Sol alone, Sol keeps the last word on a finding Claude turns down, and no merge waits on Hydrogen: if it is out of quota or can't be reached, the PR goes on with Sol alone and says so. Why one read and no wait: a second model finds the most on the first read, and Google publishes no number for the plan's allowance, with users reporting lockouts of several days (`docs/research/codex-and-antigravity.md`). The council's Antigravity seat is unchanged. Its brief is `docs/agents/hydrogen-review.md`.
+- Nov 13, 2026, replaced by decision 83 (Ronny, plan #402, spec #404): Opus builds screens, motion, SQL and search grammar, Sol builds tools, scripts and well-tested backend, and Astra only hard or ambiguous tickets; the other vendor reviews each ticket, and a builder that fails twice gets one Astra opinion. Antigravity (Hydrogen, Argon) is no longer used.

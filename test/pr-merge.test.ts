@@ -1,315 +1,196 @@
-import { describe, expect, it } from "vitest";
-import { GithubError, githubReader } from "@/tools/pr-check/github";
-import { githubMerger } from "@/tools/pr-check/merge";
-import type { Condition, PrMerger } from "@/tools/pr-check/types";
-import {
-  HEAD_BRANCH,
-  LAST_COMMIT,
-  mergerStandIn,
-  PR_340,
-  ranPrMerge,
-  standIn,
-} from "./pr-check/stand-in";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 
-// pr:merge (src/tools/pr-merge.ts) through its run function, with stand-ins for
-// GitHub's reads and for the merge. The closing-words tests are in
-// test/pr-check/closing-words.test.ts.
-const met: Condition = { name: "met", waits: async () => [] };
-const ready = { conditions: [met] };
-const NEWER = "9f1c2e0b6d4a8f3e5c7b9a1d2e4f6a8c0b2d4e6f";
+const head = "43d59a8c229d801b587f6890f9e2e51aacfe9921";
+const folders: string[] = [];
+afterEach(() => folders.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-describe("pr:merge", () => {
-  it("merges a ready PR on the commit it checked, and prints one line for chat", async () => {
-    const merger = mergerStandIn();
+type Check = {
+  id: number;
+  name: string;
+  app: { slug: string };
+  status: string;
+  conclusion: string | null;
+};
+const ci = (conclusion: string | null, status = "completed"): Check => ({
+  id: 1,
+  name: "CI",
+  app: { slug: "github-actions" },
+  status,
+  conclusion,
+});
 
-    const { code, printed } = await ranPrMerge(["#319"], standIn(), merger, ready);
-
-    expect(merger.merged).toEqual([
-      {
-        pr: 319,
-        commit: LAST_COMMIT,
-        subject: "pr:merge checks a PR, then merges it (#319)",
-        body: "npm run pr:merge merges a ready PR (#319)",
-      },
-    ]);
-    expect(printed).toBe("Merged #319 at 43d59a8: pr:merge checks a PR, then merges it");
-    expect(code).toBe(0);
-  });
-
-  it("doesn't merge a PR that isn't ready, and says what it waits for", async () => {
-    const merger = mergerStandIn();
-    const waiting: Condition = { name: "ci", waits: async () => ["CI to finish on 43d59a8"] };
-
-    const { code, printed } = await ranPrMerge(["319"], standIn(), merger, {
-      conditions: [waiting],
-    });
-
-    expect(printed).toBe("#319 at 43d59a8 waits for:\n- CI to finish on 43d59a8\nNot merged.");
-    expect(code).toBe(1);
-    expect(merger.merged).toEqual([]);
-  });
-
-  it("fails the merge when a commit was pushed after the check", async () => {
-    const merger = mergerStandIn(NEWER);
-
-    const { code, printed } = await ranPrMerge(["319"], standIn(), merger, ready);
-
-    expect(printed).toBe(
-      "#319 at 43d59a8: not merged: GraphQL: Head branch was modified. " +
-        "Review and try the merge again. (mergePullRequest)",
+function run(
+  checks: Check[],
+  options: {
+    changedPackage?: boolean;
+    pushed?: boolean;
+    hookFails?: boolean;
+    pullFails?: boolean;
+    args?: string[];
+  } = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), "pr-merge-"));
+  folders.push(dir);
+  const calls = join(dir, "calls.jsonl");
+  const data = { head, checks, ...options };
+  for (const command of ["gh", "git", "npx"]) {
+    const file = join(dir, command);
+    writeFileSync(
+      file,
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const data = ${JSON.stringify(data)};
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ command: ${JSON.stringify(command)}, args, cwd: process.cwd() }) + '\\n');
+if (${JSON.stringify(command)} === 'gh') {
+  if (args[0] === 'pr' && args[1] === 'merge') {
+    if (data.pushed) { console.error('Head branch was modified.'); process.exit(1); }
+  } else if (args[1] === 'repos/{owner}/{repo}/pulls/408') {
+    console.log(JSON.stringify({ head: { sha: data.head }, state: 'open' }));
+  } else if (args[1] === 'repos/{owner}/{repo}/commits/' + data.head + '/check-runs?per_page=100') {
+    console.log(JSON.stringify([{ check_runs: data.checks }]));
+  } else if (args[1] === 'repos/{owner}/{repo}/pulls/408/files?per_page=100') {
+    console.log(JSON.stringify([data.changedPackage ? [{ filename: 'package.json' }] : []]));
+  } else { console.error('Unexpected gh call: ' + args.join(' ')); process.exit(1); }
+} else if (${JSON.stringify(command)} === 'git') {
+  if (args[0] === 'rev-parse') console.log(${JSON.stringify(join(dir, ".git"))});
+  else if (args.includes('--abbrev-ref')) console.log('main');
+  else if (args.includes('pull') && data.pullFails) { console.error('fatal: Not possible to fast-forward, aborting.'); process.exit(128); }
+} else if (data.hookFails) console.log('[ERROR] hook install failed');
+`,
     );
-    expect(code).toBe(5);
-    expect(merger.merged).toEqual([]);
-  });
+    chmodSync(file, 0o755);
+  }
+  const result = spawnSync(
+    process.execPath,
+    [
+      resolve("node_modules/tsx/dist/cli.mjs"),
+      resolve("src/tools/pr-merge.ts"),
+      ...(options.args ?? ["408"]),
+    ],
+    {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}` },
+    },
+  );
+  return {
+    code: result.status,
+    printed: result.stdout.trim(),
+    stderr: result.stderr.trim(),
+    calls: (existsSync(calls) ? readFileSync(calls, "utf8") : "")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { command: string; args: string[]; cwd: string }),
+  };
+}
 
-  it("counts a merge GitHub made even when gh failed afterwards", async () => {
-    const github = standIn();
-    let reads = 0;
-    const merged = {
-      ...github,
-      async pullRequest(pr: number) {
-        reads++;
-        return reads === 1
-          ? github.pullRequest(pr)
-          : { commit: LAST_COMMIT, state: "merged" as const, branch: HEAD_BRANCH };
-      },
-    };
-    const merger: PrMerger = {
-      editBody: async () => {},
-      async merge() {
-        throw new GithubError("failed to delete local branch m13-319-pr-merge", false);
-      },
-    };
+describe("the merge command", () => {
+  it.each([[], ["main"], ["408", "extra"]])(
+    "refuses invalid arguments: %j",
+    (...args: string[]) => {
+      const result = run([], { args });
+      expect(result.code).toBe(2);
+      expect(result.printed).toBe("Usage: npm run pr:merge <PR number>");
+      expect(result.calls).toEqual([]);
+    },
+  );
 
-    const { code, printed } = await ranPrMerge(["319"], merged, merger, ready);
-
-    expect(printed).toBe(
-      "Merged #319 at 43d59a8: pr:merge checks a PR, then merges it\n" +
-        "(gh said afterwards: failed to delete local branch m13-319-pr-merge)",
+  it("reports a failed local hook install without claiming the merge failed", () => {
+    const result = run([ci("success")], { changedPackage: true, hookFails: true });
+    expect(result.code).toBe(0);
+    expect(result.printed).toBe(
+      "Merged #408 at 43d59a8.\nCouldn't refresh main and its shared git hook: [ERROR] hook install failed",
     );
-    expect(code).toBe(0);
   });
 
-  // gh failed and the PR couldn't be read afterwards either: GitHub may have merged.
-  it("says the outcome is unknown when the PR can't be read after gh failed", async () => {
-    const github = standIn();
-    let reads = 0;
-    const unreadable = {
-      ...github,
-      async pullRequest(pr: number) {
-        reads++;
-        if (reads === 1) return github.pullRequest(pr);
-        throw new GithubError("gh: HTTP 502", false);
-      },
-    };
-    const merger: PrMerger = {
-      editBody: async () => {},
-      async merge() {
-        throw new GithubError("gh: connection reset", false);
-      },
-    };
-
-    const { code, printed } = await ranPrMerge(["319"], unreadable, merger, ready);
-
-    expect(printed).toBe(
-      "#319 at 43d59a8: merged or not is unknown: gh failed (gh: connection reset) and " +
-        "the PR couldn't be read afterwards (gh: HTTP 502); look at the PR on GitHub " +
-        "before running pr:merge again",
+  it("reports a failed pull of main without claiming the merge failed, and installs no hook", () => {
+    const result = run([ci("success")], { changedPackage: true, pullFails: true });
+    expect(result.code).toBe(0);
+    expect(result.printed).toBe(
+      "Merged #408 at 43d59a8.\nCouldn't refresh main and its shared git hook: fatal: Not possible to fast-forward, aborting.",
     );
-    expect(code).toBe(6);
+    expect(result.calls.some((call) => call.command === "npx")).toBe(false);
   });
 
-  it("says a PR closed or merged elsewhere wasn't merged by this run", async () => {
-    const github = standIn();
-    let reads = 0;
-    const closed = {
-      ...github,
-      async pullRequest(pr: number) {
-        reads++;
-        return reads === 1
-          ? github.pullRequest(pr)
-          : { commit: LAST_COMMIT, state: "closed" as const, branch: HEAD_BRANCH };
-      },
-    };
-    const merger: PrMerger = {
-      editBody: async () => {},
-      async merge() {
-        throw new GithubError("GraphQL: Pull request is closed (mergePullRequest)", false);
-      },
-    };
-
-    const { code, printed } = await ranPrMerge(["319"], closed, merger, ready);
-
-    expect(printed).toBe(
-      "#319 at 43d59a8: not merged by this run, and the PR is now closed: " +
-        "GraphQL: Pull request is closed (mergePullRequest)",
+  it("fails if a push changes the PR head between the check and merge", () => {
+    const result = run([ci("success")], { pushed: true, changedPackage: true });
+    expect(result.code).not.toBe(0);
+    expect(result.printed).toBe(
+      "Merge call failed: Head branch was modified.; check #408 on GitHub before retrying.",
     );
-    expect(code).toBe(3);
+    expect(result.calls.find((call) => call.args[0] === "pr")?.args).toContain(head);
+    expect(result.calls.some((call) => call.command !== "gh")).toBe(false);
   });
 
-  it("writes the squash message: the title, then the branch's commit subjects", async () => {
-    const merger = mergerStandIn();
-    const github = standIn({
-      wording: {
-        title: "Search: the set word",
-        body: "Closes #210",
-        commits: [
-          { message: "e: finds a card by its set code (#210)", parents: 1 },
-          { message: "Merge remote-tracking branch 'origin/main' into m9-210", parents: 2 },
-          { message: "e: an unknown set code warns (#210)", parents: 1 },
-        ],
-      },
-    });
-
-    await ranPrMerge(["212"], github, merger, ready);
-
-    expect(merger.merged).toEqual([
-      expect.objectContaining({
-        subject: "Search: the set word (#212)",
-        body: "e: finds a card by its set code (#210)\ne: an unknown set code warns (#210)",
-      }),
-    ]);
+  it.each([
+    [],
+    [ci(null, "in_progress")],
+    [ci("skipped")],
+    [{ ...ci("success"), name: "Other" }],
+    [{ ...ci("success"), app: { slug: "someone-else" } }],
+  ])("refuses missing, unfinished, skipped or unrelated CI: %j", (...checks: Check[]) => {
+    const result = run(checks);
+    expect(result.code).not.toBe(0);
+    expect(result.printed).toBe("Not merged: CI has not passed on 43d59a8.");
+    expect(result.calls.some((call) => call.args[0] === "pr")).toBe(false);
   });
 
-  // PR #340's commits as GitHub lists them: bdf5f80 has two parents but carries
-  // the ticket's work under a subject of its own, so only git's own merge
-  // subjects ("Merge …") are left out.
-  it("leaves out only the merges of main that carry git's own merge subject", async () => {
-    const merger = mergerStandIn();
-    const github = standIn({ wording: { ...PR_340, body: "Closes #331" } });
-
-    await ranPrMerge(["340"], github, merger, ready);
-
-    expect(merger.merged).toEqual([
-      expect.objectContaining({
-        body:
-          "pr:ready waits until each outside reviewer has read the PR and every finding " +
-          "of theirs has a reply from us (#331)\n" +
-          "pr:ready waits while an outside review of the last commit is still running, and " +
-          "drops a Greptile review of a commit no longer in the PR (#331)\n" +
-          "pr:ready lets an older review of ours stand once an outside reviewer has read " +
-          "the PR's last commit (#331)\n\n" +
-          // Who built it reaches main, as GitHub's own squash would carry it: each
-          // co-author once, first seen first, merges of main included.
-          "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n" +
-          "Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>",
-      }),
-    ]);
+  it("refuses a newer queued rerun even when an earlier run passed", () => {
+    const result = run([ci("success"), { ...ci(null, "queued"), id: 2 }]);
+    expect(result.code).not.toBe(0);
+    expect(result.printed).toBe("Not merged: CI has not passed on 43d59a8.");
+    expect(result.calls.some((call) => call.args[0] === "pr")).toBe(false);
   });
 
-  it("names a co-author once whatever the capitals of the whole line", async () => {
-    const merger = mergerStandIn();
-    const github = standIn({
-      wording: {
-        title: "Search: the set word",
-        body: "Closes #210",
-        commits: [
-          { message: "a (#210)\n\nco-authored-by: Ana <ana@example.com>", parents: 1 },
-          { message: "b (#210)\n\nCo-Authored-By: Ana <ana@example.com>", parents: 1 },
-          { message: "c (#210)\n\nCO-AUTHORED-BY: Ben <ben@example.com>", parents: 1 },
-          { message: "d (#210)\n\nCo-Authored-By: ANA <ANA@example.com>", parents: 1 },
-        ],
-      },
-    });
-
-    await ranPrMerge(["212"], github, merger, ready);
-
-    expect(merger.merged).toEqual([
-      expect.objectContaining({
-        body:
-          "a (#210)\nb (#210)\nc (#210)\nd (#210)\n\n" +
-          "co-authored-by: Ana <ana@example.com>\nCO-AUTHORED-BY: Ben <ben@example.com>",
-      }),
-    ]);
-  });
-
-  it("refuses a wrong argument, a closed PR and an unreadable GitHub without merging", async () => {
-    const merger = mergerStandIn();
-
-    expect(await ranPrMerge(["main"], standIn(), merger, ready)).toEqual({
-      code: 2,
-      printed: "Usage: npm run pr:merge <PR number> [reviewer-out <reviewer>]... | [merge-anyway]",
-    });
-    expect(await ranPrMerge(["307"], standIn({ state: "merged" }), merger, ready)).toEqual({
-      code: 3,
-      printed: "#307 at 43d59a8: already merged, so there is nothing to check",
-    });
-    expect(await ranPrMerge(["319"], standIn({ failing: "gh: HTTP 502" }), merger)).toEqual({
-      code: 4,
-      printed: "Couldn't read GitHub: gh: HTTP 502",
-    });
-    expect(merger.merged).toEqual([]);
-  });
-
-  // #375: one reader of a PR number for the four PR tools.
-  it("takes 329 or #329, and refuses 0 and a number too long to hold exactly without asking GitHub", async () => {
-    for (const arg of ["319", "#319"]) {
-      const { code, printed } = await ranPrMerge([arg], standIn(), mergerStandIn(), ready);
-      expect(printed).toBe("Merged #319 at 43d59a8: pr:merge checks a PR, then merges it");
-      expect(code).toBe(0);
-    }
-    for (const arg of ["0", "12345678901234567890"]) {
-      const github = standIn();
-      const merger = mergerStandIn();
-      const { code, printed } = await ranPrMerge([arg], github, merger, ready);
-      expect(printed).toBe(
-        "Usage: npm run pr:merge <PR number> [reviewer-out <reviewer>]... | [merge-anyway]",
-      );
-      expect(github.asked).toEqual([]);
-      expect(merger.merged).toEqual([]);
-      expect(code).toBe(2);
-    }
-  });
-
-  // #321: GitHub deletes the remote branch, pr:merge's tidy the local ones.
-  it("asks gh for a squash that names the checked commit", async () => {
-    const calls: string[][] = [];
-    const merger = githubMerger((args) => {
-      calls.push(args);
-      return "";
-    });
-
-    await merger.merge(319, { commit: LAST_COMMIT, subject: "Title (#319)", body: "a\nb" });
-
-    expect(calls).toEqual([
+  it("pulls main and reinstalls its hook after a package.json change", () => {
+    const result = run([ci("success")], { changedPackage: true });
+    expect(result.code).toBe(0);
+    expect(result.printed).toMatch(
+      /^Merged #408 at 43d59a8.\nReinstalled the shared git hook in .+\.$/,
+    );
+    expect(result.calls.filter((call) => call.command === "git").map((call) => call.args)).toEqual([
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
       [
-        ...["pr", "merge", "319", "--squash"],
-        ...["--match-head-commit", LAST_COMMIT, "--subject", "Title (#319)", "--body", "a\nb"],
+        "-C",
+        result.calls.find((call) => call.command === "npx")!.cwd,
+        "rev-parse",
+        "--abbrev-ref",
+        "HEAD",
+      ],
+      [
+        "-C",
+        result.calls.find((call) => call.command === "npx")!.cwd,
+        "pull",
+        "--ff-only",
+        "--quiet",
       ],
     ]);
+    expect(result.calls.find((call) => call.command === "npx")?.args).toEqual(["simple-git-hooks"]);
   });
 
-  it("reads each commit's message and how many parents it has", async () => {
-    const github = githubReader(([, path]) => {
-      if (path === "repos/{owner}/{repo}/pulls/212")
-        return JSON.stringify({ title: "Search: the set word", body: null });
-      if (path === "repos/{owner}/{repo}/pulls/212/commits?per_page=100&page=1")
-        return JSON.stringify([
-          { commit: { message: "e: finds a set (#210)\n\nLonger.\n" }, parents: [{}] },
-          { commit: { message: "Merge branch 'main' into m9-210" }, parents: [{}, {}] },
-        ]);
-      throw new Error(`no answer for ${path}`);
-    });
-
-    expect(await github.wording(212)).toEqual({
-      title: "Search: the set word",
-      body: "",
-      commits: [
-        { message: "e: finds a set (#210)\n\nLonger.\n", parents: 1 },
-        { message: "Merge branch 'main' into m9-210", parents: 2 },
-      ],
-    });
+  it("squash-merges exactly the last commit when CI passed", () => {
+    const result = run([ci("success")]);
+    expect(result.code).toBe(0);
+    expect(result.printed).toBe("Merged #408 at 43d59a8.");
+    expect(result.calls.filter((call) => call.args[0] === "pr")).toEqual([
+      {
+        command: "gh",
+        args: ["pr", "merge", "408", "--squash", "--match-head-commit", head],
+        cwd: process.cwd(),
+      },
+    ]);
   });
-
-  it("passes on gh's first line when GitHub refuses the merge", async () => {
-    const merger = githubMerger(() => {
-      throw Object.assign(new Error("Command failed"), {
-        stderr: "GraphQL: Head branch was modified. (mergePullRequest)\nmore\n",
-      });
-    });
-
-    await expect(
-      merger.merge(319, { commit: LAST_COMMIT, subject: "s", body: "b" }),
-    ).rejects.toThrow("GraphQL: Head branch was modified. (mergePullRequest)");
+  it("refuses when CI has not passed on the last commit", () => {
+    const result = run([ci("failure")]);
+    expect(result.code).not.toBe(0);
+    expect(result.printed).toBe("Not merged: CI has not passed on 43d59a8.");
+    expect(result.calls.some((call) => call.args[0] === "pr" && call.args[1] === "merge")).toBe(
+      false,
+    );
   });
 });

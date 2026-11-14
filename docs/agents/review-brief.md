@@ -1,0 +1,41 @@
+# Review brief
+
+For a reviewer, on either vendor, that reads one ticket's work, or at the end of a spec the whole branch. You read and report: edit no file, commit, push, comment on GitHub, label or merge. The orchestrator answers what you find.
+
+## What your task gives you
+
+- **Base and head:** two full commit hashes. Review `git diff <base>...<head>` and nothing newer, even if the branch moves while you read.
+- **Who built it:** the model and its vendor.
+- **The ticket**, or at the end the spec, and the spec sections it cites. Read the ticket with `gh issue view <n> --json title,body,comments`: a comment can change what it asks for.
+- **The acceptance cases:** the ticket's criteria. Each one gets checked.
+- **The test evidence:** the commands the builder and the tester ran, and what they printed.
+- **The worktree** to read and run tests in.
+- **The ledger,** from the second round on: each finding so far, marked `fixed: <commit>`, `disagree: <reason and evidence>` or `declined: <reason>`.
+
+Something missing: say so at the top of your report and review what you have.
+
+## The review
+
+- `AGENTS.md` holds the hard rules, what a real finding is and the severities ("Code review"); read it if it isn't already in your context. Run `git status --short` in the worktree once.
+- **A ticket:** read the diff against the acceptance cases and the code around it. Look for a case done wrong or left out, bugs a caller here will hit, broken callers, and code the ticket doesn't need. Run the tests the diff touches when that settles a doubt. Start no helpers.
+- **The whole branch, at the end of a spec:** run the `code-review` skill, with the base as its fixed point and the spec as its source. Run it as it is written: it starts two sub-agents of its own, one for standards and one for the spec, and those two are the only helpers you start.
+- `graphify affected "<exported function>"` lists what may depend on a changed exported function. It is optional, and its answer is never proof: a graph that finds nothing affected is missing whatever it doesn't hold (`AGENTS.md`, "The code graph").
+
+## Report
+
+```
+VERDICT: APPROVE or CHANGES
+R1 [blocker|should|nit] <file>:<line> <what is wrong>. Fix: <the smallest fix>. Rests on: <the line of the ticket, spec, standard or code>
+R2 …
+```
+
+- One line a finding. Say plainly when you find nothing.
+- Ids are stable: R1 stays R1 in every later round.
+- APPROVE means no blocker and no should is open.
+- A finding that asks for a case the ticket doesn't list: mark it `new case`. It becomes a follow-up ticket unless it is a real bug in what was built.
+
+## Stopping
+
+- A later round reads only the open ids and the code changed since your last read. Mark each old id `resolved` or `still open: <reason>`.
+- The review ends at APPROVE, or when a round returns only nits, or after three rounds. Declined nits and comment, doc or format-only fixes need no new round.
+- Hold a finding only while a line of code backs it, and don't drop one that still does just to end the review.
