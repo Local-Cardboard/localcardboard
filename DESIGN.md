@@ -57,7 +57,7 @@ The look itself is open and is built up one component at a time. These rules sta
 - **Trending is a plain list,** not a slot machine.
 - **Protective defaults:** restock alerts and any email are opt-in, and unsubscribing takes one tap.
 - **Location is never saved** (decision 74).
-- **Nothing is locked behind an account.** A player can make one, but it only adds keeping things (such as a list) across browsers and devices. We say so once, where it matters (next to a saved list), never in a popup or banner. The wording is decided in "Player accounts" (#212).
+- **Nothing is locked behind an account.** A player can make one, but it only adds keeping things (such as a list) across browsers and devices. We say so once, where it matters (next to a saved list), never in a popup or banner. The wording is decided with player accounts (its ticket, #212, was closed unanswered on Nov 14, 2026).
 - **A searching player is never asked to sign in.**
 
 ## Site-wide patterns
@@ -132,7 +132,7 @@ The site is built from **components** (one part of a screen with one job, approv
 
 Find a card's components, in the order they're designed (Ronny may move one ahead):
 
-1. **Search:** search bar (search icon, advanced-search button) → autocomplete, with the shared **status panel** (loading, empty, error, Try again) → search area → trending shelf → top bar (wordmark, and an *Account / lists* slot until "Player accounts" (#212) is decided)
+1. **Search:** search bar (search icon, advanced-search button) → autocomplete, with the shared **status panel** (loading, empty, error, Try again) → search area → trending shelf → top bar (wordmark, and an *Account / lists* slot until player accounts are decided)
 2. **Results:** result card → grid size control → floating filter/sort (sort and filters live only here) → results header (the count) → page controls → "did you mean"
 3. **Card view:** card summary → stock list header → stock line → market price → printing finder → card details
 4. **Shop page:** shop header → hours → contact links → map
@@ -143,9 +143,33 @@ A component named later (such as the shop picker) is added to its screen's list 
 
 Each approved component gets an entry below: its job, parts, states, sizes and type, the icons it uses, and where it lives in Paper.
 
+### Search bar
+
+Approved by Ronny on Nov 14, 2026 (#436; the rounds are on #235 and in the decisions log from Nov 9).
+
+- **Job:** where a player types a card name or Scryfall syntax, and where the filters picked in advanced search are shown and cleared.
+- **Parts:**
+  - **The bar** holds the search icon, the typed text or the words "Search cards", and the clear button. It holds nothing else.
+  - **The round advanced-search button** sits outside the bar, with a count of the filters that are on.
+  - **The summary line** under the bar is the ledger's first row and "+N more".
+  - **The ledger** opens from the line and floats over the page: field names and values in two columns, AND / OR / NOT between them, and "Clear filters".
+  - **The notice** takes the line's place after a clear: "Filters cleared" and Undo, for eight seconds.
+- **States**, each a frame on `/preview`: empty; typing; typing with a match; typed with nothing found; searching; found; round button pressed; the longest card name; one, five and fifteen filters; ledger open; a long ledger, which scrolls inside its panel; filters cleared. It has no loading, empty or error state of its own: those belong to autocomplete and the status panel.
+- **Sizes:** the bar and the round button are 48px tall, the bar's ends fully round; the field, the clear button, the summary line and the notice are 44px tall; bar and button sit 8px apart; the ledger's text scrolls past 300px; "Clear filters" and Undo are 36px tall with a 44px tap area.
+- **Type:** 16px for what the player types and for "Search cards"; 14px for the line, the ledger and the notice; 12px at weight 600 for AND / OR / NOT and the filter count.
+- **Colour:** a gray surface, never a fill. Green is on the caret and the filter count only, Amber on the found card, and every focus outline is neutral. The role of each part is listed at the top of `search-bar.module.css`.
+- **Icons**, all made by Ronny and Claude:
+  - **Search** (24px): a magnifier at rest, three cards once the bar is tapped. The cards shuffle while text is added and while a search runs, and the centre card lifts in Amber when the search is found.
+  - **Clear** (in a 44px button): a ×.
+  - **Advanced search** (Bars): three tracks, each cut by a short upright bar; the bars slide when filters go on. Still, it looks the same on and off apart from where the bars sit: the count shows that filters are on (Ronny, Nov 14).
+  - **Open arrow** (Turn): a chevron that turns over while the ledger is open.
+- **Motion:** in the decisions log and `docs/agents/design.md` § Motion; the timings are in the stylesheets, each with its reason.
+- **Code:** `src/components/search-bar/` (`SearchBar.tsx`, `Ledger.tsx`, the four icons, `filters.ts`). Its behaviour checks are `preview-ledger` and `search-icon` in `src/tools/motion-checks/sections/`.
+- **Paper:** `10 Components`, Section / Search, the search bar's row (`Search bar / Approved / <state>`).
+
 ## Systems
 
-Filled in as components are designed ("Type, spacing and gray systems", #229).
+Filled in as components are designed.
 
 ### Type
 
@@ -175,7 +199,7 @@ The palette was replaced on Nov 11, 2026: five colours Ronny finalised with his 
 The designer gave the colours no names; these are ours, and Ronny said to go with them (Nov 11).
 
 - **Ramps:** Green, Amber and Blue, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between), except the step that is the palette's colour itself: it stays unchanged, at its own lightness (Green 600 is 0.526, Amber 200 is 0.81, Blue 800 is 0.385). Darker steps keep its share of the most chroma sRGB allows; lighter steps fade its chroma towards white, so a light green reads quiet, not mint or neon.
-- **Neutral:** the grays, with a whisper of Brown's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 49.42)`) is the ground, darker than every ramp. "Type, spacing and gray systems" (#229) picks its grays from this ramp.
+- **Neutral:** the grays, with a whisper of Brown's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 49.42)`) is the ground, darker than every ramp. The gray system picks its grays from this ramp.
 - **No ramp for Cream or Brown:** Cream is already near white, and Brown brightened turns orange, which Amber already is.
 - **Dark on dark:** Blue (1.98:1) and Brown (1.49:1) barely stand off the ground, so they work only as a fill carrying cream text, never as text, an icon or an edge on their own. Green itself is 3.81:1 on the ground and 3.43:1 on a surface: enough for a fill or a small mark (the caret, the filter count), never for text. A lighter green for the marks was tried and turned down (Ronny, Nov 11).
 - **Not in the palette:** a red for errors, added when a component first needs to show an error (Ronny, Nov 11), and a separate green for "in stock". Amber could carry warnings.
@@ -256,3 +280,4 @@ A component lists which role each of its parts uses at the top of its stylesheet
 - Nov 13, 2026, night: the council approved the shuffle after four rounds (Opus 7 → 7.5 → 7 → 8.5, Sol 8 → 8 → 8 → 9, Argon 6.5 → 9 → 9 → 9.5). Rounds 2–4 fixed edge cases in the round-1 changes: a letter typed about half a second after the last one gets its own whole run; an emptied bar's last run ends when the motion preference changes, and, when the player leaves the bar during it, the cards stop and draw in like a search ended early and the run ends out of sight; a late timer on a busy phone stops the run before the next swap rather than playing it under the open fan (the clock read in a frame, since Chromium's, read from a timer after a long task, is stale). The try-out page's sampler scenarios (Typing to try) cover each.
 - Nov 13, 2026, night: **deleting doesn't shuffle** (Ronny, agreeing with Argon from the council). Only text added (a letter typed, text pasted, typing over a selection) shuffles the cards; a delete ends any typing in progress, so the run under way finishes and the cards settle as the still stack, and emptying the bar opens the fan. SearchBar.tsx reads it from the field's input event (`inputType`). Before, each delete but the last kept the shuffle going, so holding backspace always emptied the bar mid-run.
 - Nov 13, 2026, night: the open arrow is **Turn** (Ronny, from `/prototypes/open-arrow`, now deleted), the last of the search bar's placeholder icons. A plain chevron, 8px across and 4px tall in 1.5px round-ended lines (the clear icon's ×), in the line's label gray at the end of the line under the bar. It points down at the ledger and turns over to point up while the ledger is open, on the panel's clock: 180ms on the strong ease-out opening, the bar's 120ms closing, so the two start and end together. With reduced motion it changes at once, and so it does when the keyboard opens or closes the ledger (Enter, Space, Escape): Emil's standards give keyboard actions no animation. It holds still while the line fades out after "Clear filters" (and turns at once if Undo brings the line back before it has gone), and its centre sits under the round button's (the line's right padding is 12px). From the council (Opus 8.5, Sol 8, Argon 9). The others were Fold (the arms swing through flat, so the arrow never turns upside down) and Disc (the chevron cut out of the clear button's half-strength disc).
+- Nov 14, 2026: **the search bar is approved** (Ronny, on `/preview`, #436), the first component. Its entry is under Components. The advanced-search icon keeps one still drawing for off and on: the count shows that filters are on (Ronny, over the council's other two views on #235). The try-out page `/prototypes/search-bar` is deleted; the six rounds and the twelve fonts it listed are in the Nov 9 lines above and in git history (`src/app/prototypes/search-bar/Harness.tsx`). The launch map (#205) and its open tickets were closed the same day, so later components are plain issues (`docs/agents/design.md`).
