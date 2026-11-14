@@ -6,7 +6,7 @@ Build the ticket yourself: start no helpers.
 
 ## Start
 
-1. Read the ticket and its comments: `gh issue view <n> --json title,body,comments`. A comment can change what the ticket asks for. Read the spec sections it cites (`docs/agents/issue-tracker.md`, "Read one spec section"). `AGENTS.md` and `CLAUDE.local.md` in the main checkout (/home/lcb-claude/localcardboard) bind you; worktrees don't have the second.
+1. Read the ticket and its comments: `gh issue view <n> --json title,body,comments`. A comment can change what the ticket asks for. Read the spec sections it cites (`docs/agents/issue-tracker.md`, "Read one spec section"). `AGENTS.md` in your worktree and `CLAUDE.local.md` in the main checkout (/home/lcb-claude/localcardboard) bind you; worktrees don't have the second.
 2. Set up your fresh worktree, in this order:
    1. Get onto the branch your task names: `git fetch origin <branch>`, then `git reset --hard origin/<branch>`, then make your own branch from it.
    2. `npm ci`. The commit hook needs it: a failing commit hook is fixed by installing, never bypassed.

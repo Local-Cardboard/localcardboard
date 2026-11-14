@@ -9,7 +9,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 - A ticket is one thing you could see or use.
 - **One PR per spec**, from one branch. `implement-spec`'s integration branch is the spec's branch, and its draft PR is the spec's PR: it opens as a draft once the first ticket is merged into the branch.
 - The PR body is Matt's `pr` skill unchanged, then one line that closes the spec, each ticket and the plan issue: `Closes #<spec>, closes #<ticket>, closes #<plan>`. GitHub needs the word before each number.
-- The spec's PR bumps the version when it changes what runs in production (decision 36); otherwise its body says "no version bump: tools only".
+- A milestone's last PR bumps the version when any of the milestone's PRs changed what runs in production (decision 36); otherwise its body says "no version bump: tools only".
 
 ## Ready and merge
 
