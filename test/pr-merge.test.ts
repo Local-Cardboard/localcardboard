@@ -29,6 +29,7 @@ function run(
     changedPackage?: boolean;
     pushed?: boolean;
     hookFails?: boolean;
+    pullFails?: boolean;
     args?: string[];
   } = {},
 ) {
@@ -58,6 +59,7 @@ if (${JSON.stringify(command)} === 'gh') {
 } else if (${JSON.stringify(command)} === 'git') {
   if (args[0] === 'rev-parse') console.log(${JSON.stringify(join(dir, ".git"))});
   else if (args.includes('--abbrev-ref')) console.log('main');
+  else if (args.includes('pull') && data.pullFails) { console.error('fatal: Not possible to fast-forward, aborting.'); process.exit(128); }
 } else if (data.hookFails) console.log('[ERROR] hook install failed');
 `,
     );
@@ -104,6 +106,15 @@ describe("the merge command", () => {
     expect(result.printed).toBe(
       "Merged #408 at 43d59a8.\nCouldn't refresh main and its shared git hook: [ERROR] hook install failed",
     );
+  });
+
+  it("reports a failed pull of main without claiming the merge failed, and installs no hook", () => {
+    const result = run([ci("success")], { changedPackage: true, pullFails: true });
+    expect(result.code).toBe(0);
+    expect(result.printed).toBe(
+      "Merged #408 at 43d59a8.\nCouldn't refresh main and its shared git hook: fatal: Not possible to fast-forward, aborting.",
+    );
+    expect(result.calls.some((call) => call.command === "npx")).toBe(false);
   });
 
   it("fails if a push changes the PR head between the check and merge", () => {
