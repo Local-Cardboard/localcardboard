@@ -18,6 +18,13 @@ section("preview-ledger", async () => {
     const hit = document.elementFromPoint(r.left + 4, r.top + r.height / 2);
     return { found: true, reachable: !!hit && dd.contains(hit) };
   });
+  // A ledger open from the start (the pinned frames) is inside its own bar,
+  // so it takes the bar's font and stays in its frame.
+  const pinned = await page.evaluate(() => {
+    const ledgers = [...document.querySelectorAll("dl")];
+    const outside = ledgers.filter((dl) => !dl.closest("form[role=search]")).length;
+    return { ledgers: ledgers.length, outside };
+  });
   await page.goto(TEST_PAGE);
   await page.waitForSelector("[data-motion-inspector] .panel[data-ready]", { state: "attached" });
   await wait(1500);
@@ -25,5 +32,10 @@ section("preview-ledger", async () => {
     "/preview: a ledger opened in a frame without reserved room shows all its rows",
     lastRow.found && lastRow.reachable,
     JSON.stringify(lastRow),
+  );
+  check(
+    "/preview: a ledger that is open from the start sits inside its own bar",
+    pinned.ledgers >= 3 && pinned.outside === 0,
+    JSON.stringify(pinned),
   );
 });
