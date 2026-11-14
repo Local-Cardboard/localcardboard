@@ -15,8 +15,8 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 ## Ready and merge
 
 - CI skips a draft: mark the PR ready (`implement-spec`'s last step) once every ticket is in and reviewed.
-- **Ready** is a message to Ronny in chat: the dev-site link with the page's path (`CLAUDE.local.md`, "Network"), and a short list of what changed. Nothing merges until he has looked.
-- **Merge** only after Ronny says "merge" in chat: `npm run pr:merge <n>`. It refuses unless CI passed on the PR's last commit, then squash-merges. A raw `gh pr merge` is denied in `.claude/settings.json`, because `main` has no branch protection (decision 8); a broken merge command gets fixed, never worked around.
+- **Ready** is a message to Ronny in the session: the dev-site link with the page's path (`CLAUDE.local.md`, "Network"), and a short list of what changed. Nothing merges until he has looked.
+- **Merge** only after Ronny says "merge" in the session: `npm run pr:merge <n>`. It refuses unless CI passed on the PR's last commit, then squash-merges. A raw `gh pr merge` is denied in `.claude/settings.json`, because `main` has no branch protection (decision 8); a broken merge command gets fixed, never worked around.
 - **After a spec's PR merges,** refresh the saved reading of the docs in the main checkout, so new worktrees copy a current one: pull `main` there, then `ANTHROPIC_API_KEY="$(cat ~/.config/localcardboard/anthropic-api-key)" graphify extract . --backend claude --model claude-sonnet-5-5`. Only changed docs are read again. The key is Ronny's, kept in that file outside the repo; no builder is given it.
   - **If it refuses to save** with "unverified semantic shrink detected for '<doc>' (11 -> 8 nodes)", the model read that doc into fewer entries than the graph has; the doc seldom really shrank. The saved graph is left as it was, and Graphify marks that doc's reading so the next run reads it again: run the same command again. If it refuses again for a doc whose text wasn't cut, add `--allow-partial` (it is missing from `graphify --help`), which saves the smaller reading of the named docs and keeps everything else. Don't add it when the message says the doc "was replayed from the semantic cache"; run once more without it. After #413 two runs refused (`docs/research/greptile.md` 20 → 8); the next complete run read it into 24 and saved (Nov 14).
   - **If it then refuses with a message that names `--allow-dedup-shrink`,** merging duplicate entries would leave the graph smaller than the saved one: add that flag beside `--allow-partial`. After #431 it took both (3,673 → 3,669 entries).
@@ -38,7 +38,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 - **A worker that can't tell what the ticket or the spec means asks the orchestrator** and waits for the answer; its question wakes the session. Fable answers a technical one itself and takes a feature, a cost or an outside rule to Ronny. A small technical choice stays the worker's, to make and report.
 - **A ticket is done when the orchestrator accepts it**, not when its builder stops. Accept it once its review is settled and its tests pass; otherwise send it back in the builder's thread.
 - **The tester** didn't write the code. It runs the full suite once builders are idle, tries the ticket's own examples for real, reports what it saw, and never edits code. Each later ticket, and each re-run after a fix, goes into its thread (`t3_thread_send`) with the worktrees and examples for that run. Tickets built side by side are run merged together as well.
-- **The other vendor reviews each ticket**, with `docs/agents/review-brief.md` filled in. The task's intent is one or two sentences: what the ticket is for and what is out of scope. The reviewer reads what the code does from the diff; a description of it in the task becomes something to hold the code to (a finding on #426 rested on one that overstated the code, Nov 14):
+- **The other vendor reviews each ticket**, with `docs/agents/review-brief.md` filled in. The brief's intent is one or two sentences: what the ticket is for and what is out of scope. The reviewer reads what the code does from the diff; a description of it in the task becomes something to hold the code to (a finding on #426 rested on one that overstated the code, Nov 14):
   - Claude built it: Sol through `sol-loop`, on high, with its three-round budget.
   - Codex built it: Opus 5.5 on high, in a fresh thread.
 
@@ -78,4 +78,4 @@ Only on Ronny's word; the rules are in our `council` skill, `.claude/skills/coun
 
 ## Ronny
 
-`ready-for-human` marks a task only Ronny can do. Decisions come to him in chat, never through a label.
+`ready-for-human` marks a task only Ronny can do. Decisions come to him in the session, never through a label.

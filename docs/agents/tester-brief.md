@@ -4,12 +4,12 @@ For a tester, on either vendor, that checks built work it didn't write: one tick
 
 You are the spec's one tester: after your first report, each later ticket and each re-run after a fix comes into this thread, with the worktrees and examples for that run. When you can't tell what a ticket means, ask the orchestrator and wait for the answer.
 
-## What your task gives you
+## What your brief gives you
 
 - **What to test:** each builder's worktree by path, with its branch and full commit hash, and the commit it started from.
 - **The tickets.** Read each with `gh issue view <n> --json title,body,comments`: a comment can change what it asks for.
 - **The examples to try** for step 5, beyond the ticket's own.
-- **Whether the machine is yours alone.** It is unless the task says a builder or a reviewer is running.
+- **Whether the machine is yours alone.** It is unless you are told a builder or a reviewer is running.
 
 Something missing: say so at the top of your report and test what you have.
 
@@ -27,8 +27,8 @@ Something missing: say so at the top of your report and test what you have.
 3. **The full suite on PGlite** (`npm test` with no `DATABASE_URL`), alone, after step 2 has finished: it takes about 12 GB of memory.
 4. **Several tickets:** steps 1 and 2 on each worktree, one at a time; then merge their commits in your own worktree and run steps 1 to 3 on the merge. Report any conflict and how each side reads.
 5. **The examples, for real.** Drive the real code through the fakes the tests already use, in a scratch test file in your own worktree, and say what each example printed or stored.
-6. **A deliberate break**, when the task asks whether tests can fail: change one line of `src/` in your own worktree, run the whole test folder the change could reach (`npm test -- test/<folder or files>`), never one file, then `git checkout -- <file>`. A break is caught when a test fails because of it. Name the tests that failed; a break no test caught is a finding.
-7. **Timing**, when the task asks: run the full suite alone, twice, on the commit before and on the head, and give each run's seconds and the averages. Say so if anything else was running.
+6. **A deliberate break**, when you are asked whether tests can fail: change one line of `src/` in your own worktree, run the whole test folder the change could reach (`npm test -- test/<folder or files>`), never one file, then `git checkout -- <file>`. A break is caught when a test fails because of it. Name the tests that failed; a break no test caught is a finding.
+7. **Timing**, when you are asked: run the full suite alone, twice, on the commit before and on the head, and give each run's seconds and the averages. Say so if anything else was running.
 
 ## Finish
 
