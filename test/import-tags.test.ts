@@ -378,7 +378,7 @@ describe("one tag file", () => {
 
   // Hands the save a tag file directly, as a run does once it has downloaded it, with no
   // freshness check and no run row: `lines`, written as `<kind>-tags.jsonl`, staged
-  // through the tally, then applied.
+  // through the tally, then applied, which skips the tags stored as the other kind.
   const save = async (
     lines: string[],
     { kind = "function", allowMissing = false }: { kind?: TagKind; allowMissing?: boolean } = {},
@@ -390,8 +390,7 @@ describe("one tag file", () => {
     await createStaging(db, TAG_STAGING);
     try {
       await stageTagFile(db, kind, path, tally);
-      const reading = tally.summary();
-      return await db.transaction((tx) => applyTags(tx, { kind, allowMissing, reading }));
+      return await db.transaction((tx) => applyTags(tx, { kind, allowMissing, tally }));
     } finally {
       await dropStaging(db, TAG_STAGING);
     }
@@ -842,6 +841,87 @@ describe("one tag file", () => {
 
       expect(await storedElwing()).toEqual(before);
       expect(await storedTags()).toHaveLength(ART_TAGS);
+    });
+
+    // The same three through a whole run, which finds the tags stored as the other kind
+    // in its save, inside the run's transaction.
+    it("a run skips a line whose tag ID is stored as the other kind as an odd record on that line, keeping that tag and its taggings", async () => {
+      await load(fakeScryfallTags(), { kind: "art" });
+      const before = await storedElwing();
+
+      const fake = fakeScryfallTags({ oracle_tags: [...functionTagLines, elwingAsFunction] });
+      const { counts } = await load(fake);
+
+      expect(counts).toMatchObject({
+        lines: FUNCTION_TAGS + 1,
+        tags: FUNCTION_TAGS,
+        taggings: FUNCTION_TAGGINGS,
+        oddRecords: [
+          {
+            file: "oracle-tags-20261028210039.jsonl",
+            line: FUNCTION_TAGS + 1,
+            id: tagIds.elwing,
+            problem: "tag ID stored as an art tag",
+          },
+        ],
+        tagsAdded: FUNCTION_TAGS,
+        taggingsAdded: FUNCTION_TAGGINGS,
+      });
+      expect(await storedElwing()).toEqual(before);
+    });
+
+    it("a run keeps a skipped tag's stored rows, so the brake doesn't count them as going", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake);
+      const tagBefore = await storedTag(tagIds.synergySacrificeSelf);
+      const taggingsBefore = await taggingsOf(tagIds.synergySacrificeSelf);
+
+      // 1 of 5 function tags and 15 of 156 taggings would trip the brake if they went.
+      fake.state.oracle_tags = withLine(
+        functionTagLines,
+        tagIds.synergySacrificeSelf,
+        changedTagLine(tagIds.synergySacrificeSelf, { slug: "" }),
+      );
+      fake.state.updatedAt = dayAfter(fake.state.updatedAt);
+      const { counts } = await load(fake);
+
+      expect(counts).toMatchObject({
+        tags: FUNCTION_TAGS - 1,
+        oddRecords: [{ line: 4, id: tagIds.synergySacrificeSelf }],
+        tagsRemoved: 0,
+        taggingsRemoved: 0,
+      });
+      expect(await storedTag(tagIds.synergySacrificeSelf)).toEqual(tagBefore);
+      expect(await taggingsOf(tagIds.synergySacrificeSelf)).toEqual(taggingsBefore);
+    });
+
+    it("a run whose 11th odd record is a tag stored as the other kind fails, changes nothing and logs what it read", async () => {
+      await load(fakeScryfallTags(), { kind: "art" });
+      const before = await everything();
+
+      const broken = Array.from({ length: 10 }, () => "{not json");
+      const fake = fakeScryfallTags({
+        oracle_tags: [...functionTagLines, ...broken, elwingAsFunction],
+      });
+      const tooMany = /^more than 10 odd records, .* First problems: \S+ line 6: not valid JSON/;
+      expect(await fail(fake)).toMatch(tooMany);
+
+      expect(await everything()).toEqual(before);
+      const [failed] = await runs();
+      expect(failed).toMatchObject({
+        status: "failed",
+        fileUri: fake.fileUri("oracle_tags"),
+        counts: { lines: FUNCTION_TAGS + 11 },
+      });
+      const oddRecords = (failed?.counts as { oddRecords: { line: number; problem: string }[] })
+        .oddRecords;
+      expect(oddRecords).toHaveLength(11);
+      expect(oddRecords[10]).toMatchObject({
+        line: FUNCTION_TAGS + 11,
+        id: tagIds.elwing,
+        problem: "tag ID stored as an art tag",
+      });
+      expect(failed?.error).toMatch(tooMany);
     });
 
     it("adds nothing for a new tag whose line is odd", async () => {

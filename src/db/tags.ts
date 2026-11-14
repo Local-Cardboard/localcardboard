@@ -17,9 +17,9 @@ export const TAG_STAGING = {
 } as const satisfies Record<string, StagingTable>;
 
 // The staged tags whose IDs are stored as the other kind. A tag ID belongs to one file,
-// so applying one would mix the kinds: the run skips it as an odd record (decision 39),
+// so applying one would mix the kinds: the save skips it as an odd record (decision 39),
 // and the other file's tag and taggings stay as stored.
-export async function tagsStoredAsOtherKind(
+async function tagsStoredAsOtherKind(
   db: Db,
   kind: TagKind,
 ): Promise<{ id: string; kind: TagKind }[]> {
@@ -36,7 +36,7 @@ export async function tagsStoredAsOtherKind(
 // tag and taggings are staged as they are, so the merge leaves them alone and the brake
 // doesn't count them. One not stored stays out. A line too broken to show its tag ID
 // can't be matched, so that tag is gone for the night.
-export async function keepSkippedTags(
+async function keepSkippedTags(
   db: Db,
   kind: TagKind,
   oddRecords: readonly OddRecord[],
@@ -79,15 +79,23 @@ export interface ApplyTagsOptions {
   kind: TagKind;
   // Let a run past the safety brake, after a person has checked the removals.
   allowMissing: boolean;
-  // What the run read from the file.
-  reading: ReturnType<TagTally["summary"]>;
+  // What the run read from the file. The save adds to its odd records.
+  tally: TagTally;
 }
 
-// Applies the staged tags of one file, in the run's transaction: deletes the tags and
-// taggings the file no longer holds, stops at the safety brake, adds new ones and
-// updates changed tags. Any error rolls all of it back (decision 34).
+// Applies the staged tags of one file, in the run's transaction. First it skips as odd
+// records the tags whose IDs are stored as the other kind, and stages the stored rows of
+// every tag skipped, so the merge leaves them as they are (decisions 39, 72); an 11th odd
+// record stops the run here. Then it deletes the tags and taggings the file no longer
+// holds, stops at the safety brake, adds new ones and updates changed tags. Any error
+// rolls all of it back (decision 34).
 export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagCounts> {
-  const { kind } = options;
+  const { kind, tally } = options;
+  for (const other of await tagsStoredAsOtherKind(tx, kind)) {
+    tally.skipRead(other.id, `tag ID stored as ${TAG_FILES[other.kind].oneTag}`);
+  }
+  await keepSkippedTags(tx, kind, tally.oddRecords);
+
   const staging = sql.identifier(TAG_STAGING.tags.name);
   const taggedColumn = sql.identifier(TAG_FILES[kind].taggedColumn);
   // The staged tags as the tag table holds them, lists sorted.
@@ -174,7 +182,7 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
   );
 
   return {
-    ...options.reading,
+    ...tally.summary(),
     tagsAdded,
     tagsChanged,
     tagsRemoved,
