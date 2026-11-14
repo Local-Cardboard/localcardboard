@@ -3,7 +3,13 @@ import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
 import type { Db } from "./query";
 import { importRun, importStatus } from "./schema";
-import { createStaging, dropStaging, type ImportDb, type StagingTable } from "./staging";
+import {
+  createStaging,
+  dropStaging,
+  type ImportDb,
+  type Stager,
+  type StagingTable,
+} from "./staging";
 
 // The date of the newest file any successful run of `source` loaded, so a file no
 // newer is skipped. Unlike the last run's, it can't slip back when a stale or
@@ -70,8 +76,9 @@ export interface ImportSource<
   // Finds today's file, before anything is downloaded. A source that looks up more
   // after learning the file notes it first, so a failure after that still logs it.
   find(note?: (file: SourceFile) => void): Promise<File>;
-  // Streams the file into staging.
-  read(db: ImportDb, file: File): Promise<void>;
+  // Reads the file, handing its rows to `stage`: the run's connection stages them before
+  // its transaction opens; `--check` drains them. It never gets the connection.
+  read(file: File, stage: Stager): Promise<void>;
   // Saves the staged snapshot in the run's transaction, returning its counts.
   save(tx: Db, file: File, flags: { allowMissing: boolean }): Promise<Counts>;
   // Saves what the source refreshes even when its file is unchanged and left unread
@@ -158,7 +165,7 @@ export async function runImport<
     }
 
     await createStaging(db, source.staging);
-    await source.read(db, found);
+    await source.read(found, (table, rows) => db.stageRows(table, rows));
     const counts = await saveWithRow("succeeded", (tx) => source.save(tx, found, saveFlags));
     return { status: "succeeded", fileUri: found.uri, counts };
   } catch (error) {

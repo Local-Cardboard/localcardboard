@@ -1,22 +1,10 @@
 import { createReadStream } from "node:fs";
-import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
 import { z } from "zod";
-import { peakMemoryMb } from "@/db/import-run";
-import { withDownloadFolder } from "@/lib/http-client";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem } from "@/lib/parse";
-import { fetchBulkListing } from "./api";
-import type { ScryfallClient } from "./client";
-import {
-  isScryfallId,
-  scryfallId,
-  TAG_KINDS,
-  type BulkFileType,
-  type BulkListing,
-  type TagKind,
-} from "./shapes";
+import { isScryfallId, scryfallId, type BulkFileType, type TagKind } from "./shapes";
 
 // One tag as we read it. Taggings' weights and annotations are read past and not
 // kept (decision 72).
@@ -248,54 +236,4 @@ export async function* readTags(
   if (!tally.anyRead) {
     throw new Error(`${file} holds no tags, so Scryfall may have changed the format`);
   }
-}
-
-export interface TagFileReport {
-  fileUri: string;
-  fileUpdatedAt: string;
-  compressedBytes: number;
-  tags: number;
-  taggings: number;
-  // The lines skipped as odd records (decision 39).
-  oddRecords: readonly OddRecord[];
-}
-
-export type TagCheckReport = Record<TagKind, TagFileReport> & { peakMemoryMb: number };
-
-// `--check`: finds, downloads and reads both tag files, touching no database.
-export async function checkTags(client: ScryfallClient): Promise<TagCheckReport> {
-  const files: Partial<Record<TagKind, TagFileReport>> = {};
-  for (const kind of TAG_KINDS) {
-    const listing = await fetchBulkListing(client, TAG_FILES[kind].bulkType);
-    const tally = new TagTally();
-    await downloadTagFile(client, listing, async (path) => {
-      for await (const tag of readTags(kind, path, tally)) void tag;
-    });
-    files[kind] = {
-      fileUri: listing.jsonl_download_uri,
-      fileUpdatedAt: listing.updated_at,
-      compressedBytes: listing.compressed_size,
-      tags: tally.tags,
-      taggings: tally.taggings,
-      oddRecords: tally.oddRecords,
-    };
-  }
-  return {
-    ...(files as Record<TagKind, TagFileReport>),
-    peakMemoryMb: peakMemoryMb(),
-  };
-}
-
-// Downloads a listed tag file under its own name and hands its path to `read`; the
-// file is removed after.
-export function downloadTagFile<T>(
-  client: ScryfallClient,
-  listing: BulkListing,
-  read: (path: string) => Promise<T>,
-): Promise<T> {
-  return withDownloadFolder("tags", async (folder) => {
-    const path = join(folder, basename(new URL(listing.jsonl_download_uri).pathname));
-    await client.download(listing.jsonl_download_uri, path, { bytes: listing.compressed_size });
-    return read(path);
-  });
 }

@@ -19,8 +19,8 @@
 //                                          it went; the command prints both, then exits 1
 //                                          naming the failed file
 //   npm run import:tags -- --check         finds, downloads and reads both files through
-//                                          the shape check, listing odd lines; touches no
-//                                          database
+//                                          the run's own reader, listing odd lines;
+//                                          touches no database
 //   npm run import:tags -- --force         load both files even if they aren't newer than
 //                                          the newest loaded, e.g. after fixing the import
 //   npm run import:tags -- --allow-missing let one run past the safety brake, after a
@@ -30,9 +30,9 @@
 //                                          reaches only the one the brake stopped
 import { describeOdd } from "@/lib/odd-records";
 import { createScryfallClient } from "@/lib/scryfall/client";
-import { importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
+import { checkTags, importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
 import { TAG_KINDS } from "@/lib/scryfall/shapes";
-import { checkTags, TAG_FILES } from "@/lib/scryfall/tags";
+import { TAG_FILES } from "@/lib/scryfall/tags";
 import { runImportCommand } from "./command";
 
 const client = createScryfallClient();

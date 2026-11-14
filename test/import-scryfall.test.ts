@@ -78,7 +78,8 @@ async function save(
   const db = database.db;
   await createStaging(db, SCRYFALL_STAGING);
   try {
-    if (lines) await stagePrintings(db, tallyPrintings(lines, "default-cards.jsonl", tally));
+    if (lines)
+      await stagePrintings(db.stageRows, tallyPrintings(lines, "default-cards.jsonl", tally));
     const snapshot = {
       sets: fixtureSetList.data.map((set) => setShape.parse(set)).filter((set) => !set.digital),
       symbols: symbols.map((symbol) => symbolShape.parse(symbol)),

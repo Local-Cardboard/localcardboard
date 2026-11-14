@@ -10,13 +10,14 @@ import { applyTags, TAG_STAGING } from "@/db/tags";
 import { userAgent } from "@/lib/http-client";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import {
+  checkTags,
   importTagFile,
   importTagFiles,
   stageTagFile,
   type TagImportOptions,
 } from "@/lib/scryfall/tag-import";
-import type { TagKind } from "@/lib/scryfall/shapes";
-import { checkTags, readTags, TAG_FILES, TagTally, type TagRead } from "@/lib/scryfall/tags";
+import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
+import { readTags, TAG_FILES, TagTally, type TagRead } from "@/lib/scryfall/tags";
 import { openTestDatabase, resetTags, type TestDatabase } from "./db";
 import {
   ART_TAGGINGS,
@@ -389,7 +390,7 @@ describe("one tag file", () => {
     const db = database.db;
     await createStaging(db, TAG_STAGING);
     try {
-      await stageTagFile(db, kind, path, tally);
+      await stageTagFile(db.stageRows, kind, path, tally);
       return await db.transaction((tx) => applyTags(tx, { kind, allowMissing, tally }));
     } finally {
       await dropStaging(db, TAG_STAGING);
@@ -1094,6 +1095,26 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
     const art = fake.state.updatedAtOf?.art_tags ?? fake.state.updatedAt;
     fake.state.updatedAtOf = { ...fake.state.updatedAtOf, art_tags: dayAfter(art) };
   };
+
+  it("reads both files as --check does, to the same counts and odd records", async () => {
+    const odd = changedTagLine(tagIds.elwing, { slug: "" });
+    const fake = fakeScryfallTags({
+      art_tags: [...artTagLines.filter((line) => !line.includes(tagIds.elwing)), odd],
+    });
+    const outcomes = await loadBoth(fake);
+    const report = await checkTags(clientFor(fake));
+
+    for (const kind of TAG_KINDS) {
+      const outcome = outcomes[kind];
+      if (outcome.status !== "succeeded") throw new Error(`${kind}: ${outcome.status}`);
+      const { tags, taggings, oddRecords } = outcome.counts;
+      const { fileUri } = outcome;
+      expect(report[kind]).toMatchObject({ fileUri, tags, taggings, oddRecords });
+    }
+    expect(report.function).toMatchObject({ tags: FUNCTION_TAGS, taggings: FUNCTION_TAGGINGS });
+    expect(report.art).toMatchObject({ tags: ART_TAGS - 1, taggings: ART_TAGGINGS - 1 });
+    expect(report.art.oddRecords).toHaveLength(1);
+  });
 
   it("loads each file as its own run with its own run-log entry, art names that aren't plain ASCII unchanged", async () => {
     const fake = fakeScryfallTags();

@@ -15,7 +15,7 @@ import {
   type PriceCounts,
 } from "@/db/prices";
 import type { Db } from "@/db/query";
-import { toRows, type ImportDb } from "@/db/staging";
+import { drainRows, toRows, type ImportDb, type Stager } from "@/db/staging";
 import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { MtgjsonTally, readIdentifiers, readPrices } from "./csv";
@@ -37,25 +37,44 @@ interface PriceFile {
   meta: MtgjsonMeta;
 }
 
+// MTGJSON's price reader, the one place that reads MTGJSON's files, for the run and
+// `--check` alike. `find` fetches Meta.json; `read` downloads the ID lists and the price
+// file and hands their rows, streamed through the tally, to `stage`.
+function priceReader(client: HttpClient) {
+  const tally = new MtgjsonTally();
+  return {
+    tally,
+    find: async (): Promise<PriceFile> => {
+      const meta = await fetchMeta(client);
+      return { uri: FILES.prices, updatedAt: mtgjsonDate(meta.date), meta };
+    },
+    read: (file: PriceFile, stage: Stager) =>
+      withDownloadFolder("mtgjson", async (folder) => {
+        await stagePriceFiles(stage, await download(client, folder), file.meta, tally);
+      }),
+  };
+}
+
 // MTGJSON's prices as a source of the import run. Its file is the price file, dated
 // by Meta.json's build date (decision 43), so a night MTGJSON hasn't rebuilt is
 // skipped before anything is downloaded. Reading downloads the ID lists and the price
-// file into staging, then stops a file with no TCGplayer prices (decision 53); saving
-// stops one with far fewer than last time (decision 45), then applies the staged prices.
+// file into staging, then stops a file with no TCGplayer prices (decision 53), which
+// `--check` only reports; saving stops one with far fewer than last time (decision 45),
+// then applies the staged prices.
 function priceSource(client: HttpClient) {
-  const tally = new MtgjsonTally();
+  const reader = priceReader(client);
+  const { tally } = reader;
   let meta: MtgjsonMeta | undefined;
   const source: ImportSource<PriceFile, PriceCounts> = {
     name: MTGJSON_SOURCE,
     staging: PRICE_STAGING,
     find: async () => {
-      meta = await fetchMeta(client);
-      return { uri: FILES.prices, updatedAt: mtgjsonDate(meta.date), meta };
+      const file = await reader.find();
+      meta = file.meta;
+      return file;
     },
-    read: async (db, file) => {
-      await withDownloadFolder("mtgjson", async (folder) => {
-        await stagePriceFiles(db, await download(client, folder), file.meta, tally);
-      });
+    read: async (file, stage) => {
+      await reader.read(file, stage);
       if (tally.tcgplayerRows === 0) {
         throw new Error("MTGJSON's price file has no TCGplayer prices, so nothing was changed");
       }
@@ -76,21 +95,21 @@ export interface PriceFilePaths {
   tokenIdentifiers: string;
 }
 
-// Streams the downloaded ID lists and price file into staging through the tally. Every
-// price must carry the build's date.
+// Hands the downloaded ID lists and price file to `stage` as staging rows, through the
+// tally. Every price must carry the build's date.
 export async function stagePriceFiles(
-  db: ImportDb,
+  stage: Stager,
   paths: PriceFilePaths,
   meta: MtgjsonMeta,
   tally: MtgjsonTally,
 ): Promise<void> {
   for (const path of [paths.cardIdentifiers, paths.tokenIdentifiers]) {
-    await db.stageRows(
+    await stage(
       PRICE_STAGING.identifiers,
       toRows(readIdentifiers(path, tally), (id) => [id.uuid, id.scryfallId]),
     );
   }
-  await db.stageRows(
+  await stage(
     PRICE_STAGING.prices,
     toRows(readPrices(paths.prices, meta.date, tally), (p) => [p.line, p.uuid, p.finish, p.price]),
   );
@@ -165,21 +184,17 @@ export interface PriceCheckReport extends ReturnType<MtgjsonTally["summary"]> {
   peakMemoryMb: number;
 }
 
-// `--check`: downloads and reads the real files without touching the database.
-// Linking prices to printings needs the catalogue, so it isn't covered.
+// `--check`: the run's own reader against the real files, their rows drained instead of
+// staged, and nothing written to the database. A file with no TCGplayer prices is
+// reported, not stopped. Linking prices to printings needs the catalogue, so it isn't
+// covered.
 export async function checkPrices(client: HttpClient): Promise<PriceCheckReport> {
-  const meta = await fetchMeta(client);
-  const tally = new MtgjsonTally();
-  await withDownloadFolder("mtgjson", async (folder) => {
-    const paths = await download(client, folder);
-    for (const path of [paths.cardIdentifiers, paths.tokenIdentifiers]) {
-      for await (const id of readIdentifiers(path, tally)) void id;
-    }
-    for await (const price of readPrices(paths.prices, meta.date, tally)) void price;
-  });
+  const { tally, find, read } = priceReader(client);
+  const file = await find();
+  await read(file, drainRows);
   return {
-    date: meta.date,
-    version: meta.version,
+    date: file.meta.date,
+    version: file.meta.version,
     ...tally.summary(),
     peakMemoryMb: peakMemoryMb(),
   };

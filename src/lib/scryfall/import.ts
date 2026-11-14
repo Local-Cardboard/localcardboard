@@ -15,11 +15,11 @@ import {
   type ScryfallCounts,
   type ScryfallSnapshot,
 } from "@/db/scryfall";
-import type { ImportDb } from "@/db/staging";
+import { drainRows, type ImportDb, type Stager } from "@/db/staging";
 import { withDownloadFolder } from "@/lib/http-client";
 import { fetchBulkListing, fetchSets, fetchSymbols, fetchTypeCatalogs, typeCounts } from "./api";
 import type { ScryfallClient } from "./client";
-import { PrintingTally, readPrintings, type ReadingCounts, type StagedPrinting } from "./printings";
+import { PrintingTally, readPrintings, type ReadingCounts } from "./printings";
 import type { BulkListing } from "./shapes";
 
 export interface ImportOptions extends ImportFlags {
@@ -41,8 +41,8 @@ interface ScryfallFile extends Omit<ScryfallSnapshot, "cardFile"> {
 // The Scryfall snapshot reader, the one place that reads Scryfall's files, for the run
 // and `--check` alike. `find` fetches the bulk-data listing, sets, card symbols and type
 // catalogs; `read` downloads the card file and hands its printings, streamed through the
-// tally, to `take`, which must read them all. M5's symbol copy downloads new or redrawn
-// symbols here (decision 48).
+// tally, to `stage` as staging rows. M5's symbol copy downloads new or redrawn symbols
+// here (decision 48).
 function scryfallReader(client: ScryfallClient) {
   const tally = new PrintingTally();
   return {
@@ -60,11 +60,11 @@ function scryfallReader(client: ScryfallClient) {
         typeCatalogs: await fetchTypeCatalogs(client),
       };
     },
-    read: (file: ScryfallFile, take: (printings: AsyncIterable<StagedPrinting>) => Promise<void>) =>
+    read: (file: ScryfallFile, stage: Stager) =>
       withDownloadFolder("scryfall", async (folder) => {
         const path = join(folder, "default-cards.jsonl.gz");
         await client.download(file.uri, path, { bytes: file.listing.compressed_size });
-        await take(readPrintings(path, tally));
+        await stagePrintings(stage, readPrintings(path, tally));
       }),
   };
 }
@@ -82,7 +82,7 @@ function scryfallSource(
     name: SCRYFALL_SOURCE,
     staging: SCRYFALL_STAGING,
     find: reader.find,
-    read: (db, file) => reader.read(file, (printings) => stagePrintings(db, printings)),
+    read: reader.read,
     save: (tx, file, flags) => saveSnapshot(tx, { ...file, cardFile: tally }, flags),
     saveUnchanged: (tx, file, flags) => saveSnapshot(tx, { ...file, cardFile: null }, flags),
     readSoFar: () => (tally.lines > 0 ? tally.summary() : {}),
@@ -114,9 +114,7 @@ export interface CheckReport extends ReadingCounts {
 export async function checkScryfall(client: ScryfallClient): Promise<CheckReport> {
   const { tally, find, read } = scryfallReader(client);
   const file = await find();
-  await read(file, async (printings) => {
-    for await (const printing of printings) void printing;
-  });
+  await read(file, drainRows);
   const listed = new Set(file.sets.map((set) => set.code));
   return {
     fileUri: file.uri,

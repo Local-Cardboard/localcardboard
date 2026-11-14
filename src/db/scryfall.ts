@@ -10,7 +10,7 @@ import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { count, countChanged, type Db } from "./query";
 import { cardKeyword, cardPrinting, cardType, digitalPrinting } from "./schema";
-import { insertRows, toRows, type ImportDb, type StagingTable } from "./staging";
+import { insertRows, toRows, type Stager, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
 
@@ -88,14 +88,14 @@ export type ScryfallCounts = Partial<ReadingCounts> & {
   types: Record<string, number>;
 };
 
-// Streams the card file's kept printings into staging, as a run reads it. COPY on
-// the import's one connection can't run inside the run's transaction, which holds
-// that connection, so this comes before the save.
+// Hands the card file's kept printings to `stage` as staging rows, as a run reads it.
+// COPY on the import's one connection can't run inside the run's transaction, which
+// holds that connection, so a run stages before the save.
 export function stagePrintings(
-  db: ImportDb,
+  stage: Stager,
   printings: AsyncIterable<StagedPrinting>,
 ): Promise<void> {
-  return db.stageRows(
+  return stage(
     SCRYFALL_STAGING.printings,
     toRows(printings, (printing) => [printing.id, printing.json]),
   );

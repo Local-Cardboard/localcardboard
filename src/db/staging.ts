@@ -41,24 +41,33 @@ export async function dropStaging(
 
 type StagingRows = AsyncIterable<StagingRow> | Iterable<StagingRow>;
 
+// A way to put rows into a staging table, which a source's reading is handed: the
+// import connection's own for a run, `drainRows` for `--check`. It must read every row.
+export type Stager = (table: StagingTable, rows: StagingRows) => Promise<void>;
+
 // The connection an import runs on. Staging tables are temporary, so it must be a
-// single connection, and it carries its own way to stage rows: COPY on real
-// Postgres, inserts on PGlite.
+// single connection, and it carries its own stager: COPY on real Postgres, inserts on
+// PGlite.
 export type ImportDb = Db & {
-  stageRows(table: StagingTable, rows: StagingRows): Promise<void>;
+  stageRows: Stager;
+};
+
+// `--check`'s stager: reads every row, so the reading runs to its end, and keeps none.
+export const drainRows: Stager = async (_table, rows) => {
+  for await (const row of rows) void row;
 };
 
 // Gives `db` its way to stage rows.
 export function withStager<T extends Db>(
   db: T,
-  stageRows: ImportDb["stageRows"],
+  stageRows: Stager,
 ): T & Pick<ImportDb, "stageRows"> {
   return Object.assign(db, { stageRows });
 }
 
 // For the real jobs: streams rows into Postgres with COPY, with backpressure, so
 // only a few are in memory at once. `client` is the import connection's own.
-export function copyRows(client: Sql): ImportDb["stageRows"] {
+export function copyRows(client: Sql): Stager {
   return async (table, rows) => {
     const columns = Object.keys(table.columns);
     const writable =

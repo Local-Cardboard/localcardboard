@@ -40,15 +40,17 @@ interface StandInFile {
 }
 
 function standIn(file: StandInFile) {
-  const calls = { read: 0 };
+  const calls = { read: 0, readWith: [] as unknown[][] };
   let read = 0;
   const source: ImportSource<StandInFile, { lines: number; saved: number }> = {
     name: SOURCE,
     staging: STAGING,
     find: async () => file,
-    read: async (db, found) => {
+    read: async (...args) => {
+      const [found, stage] = args;
       calls.read += 1;
-      await db.stageRows(
+      calls.readWith.push(args);
+      await stage(
         STAGING.lines,
         (function* () {
           for (const line of found.lines) {
@@ -112,6 +114,20 @@ describe("runImport", () => {
     const [run] = await runs();
     expect(run!.startedAt.getTime()).toBeLessThanOrEqual(run!.finishedAt.getTime());
     expect((run!.counts as { peakMemoryMb: number }).peakMemoryMb).toBeGreaterThan(0);
+  });
+
+  it("hands the source's read the file it found and a stager to put its rows in, not the connection", async () => {
+    const found = file();
+    const { source, calls } = standIn(found);
+    await runImport(database.db, source);
+
+    expect(calls.readWith).toHaveLength(1);
+    const [args] = calls.readWith;
+    expect(args).toHaveLength(2);
+    expect(args![0]).toBe(found);
+    expect(args![1]).toBeTypeOf("function");
+    expect(args).not.toContain(database.db);
+    expect(await saved()).toEqual(["a", "b", "c"]);
   });
 
   it("skips a file as old as or older than the newest loaded, without reading it, and logs it as unchanged; --force loads it", async () => {

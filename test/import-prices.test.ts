@@ -107,7 +107,7 @@ async function save(
   const db = database.db;
   await createStaging(db, PRICE_STAGING);
   try {
-    await stagePriceFiles(db, paths, meta, tally);
+    await stagePriceFiles(db.stageRows, paths, meta, tally);
     const snapshot = { meta, fileUri: FILES.prices, tally };
     return await db.transaction((tx) => savePrices(tx, snapshot, flags));
   } finally {
@@ -485,6 +485,50 @@ describe("savePrices", () => {
 });
 
 describe("checkPrices (--check)", () => {
+  // What reading MTGJSON's files found, as a run logs it and --check reports it.
+  const reading = (counts: ReturnType<MtgjsonTally["summary"]>) => ({
+    identifierRows: counts.identifierRows,
+    withoutScryfallId: counts.withoutScryfallId,
+    priceRows: counts.priceRows,
+    tcgplayerRows: counts.tcgplayerRows,
+    tcgplayerByFinish: counts.tcgplayerByFinish,
+    oddRecords: counts.oddRecords,
+  });
+
+  it("reads the same files as a run does, to the same counts and odd records", async () => {
+    const twoOdd = Array.from({ length: 2 }, () =>
+      priceRow({ uuid: uuids.bolt, price: "lots", date: FIXTURE_DATE }),
+    );
+    const fake = fakeMtgjson({ prices: [...priceLines, ...twoOdd] });
+    const { counts } = await load(fake);
+    const report = await checkPrices(
+      createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
+    );
+
+    expect(reading(report)).toEqual(reading(counts));
+    // An odd row still counts as read, as a TCGplayer row.
+    expect(report).toMatchObject({ priceRows: PRICE_ROWS + 2, tcgplayerRows: TCGPLAYER_ROWS + 2 });
+    expect(report.oddRecords).toEqual([
+      { file: "cardPrices.csv", line: PRICE_ROWS + 2, problem: "price 'lots' isn't a number" },
+      { file: "cardPrices.csv", line: PRICE_ROWS + 3, problem: "price 'lots' isn't a number" },
+    ]);
+  });
+
+  it("reports a file with no TCGplayer prices as zero rows, where a run stops (decision 53)", async () => {
+    const fake = fakeMtgjson({
+      prices: priceLines.filter((line) => !line.includes("tcgplayer")),
+    });
+    const report = await checkPrices(
+      createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
+    );
+    expect(report).toMatchObject({
+      tcgplayerRows: 0,
+      tcgplayerByFinish: { nonfoil: 0, foil: 0, etched: 0 },
+      oddRecords: [],
+    });
+    expect(await fail(fake)).toContain("MTGJSON's price file has no TCGplayer prices");
+  });
+
   it("downloads and reads the real files' worth of steps without touching the database", async () => {
     const fake = fakeMtgjson();
     const report = await checkPrices(
