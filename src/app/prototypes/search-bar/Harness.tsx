@@ -89,7 +89,15 @@ export function Harness() {
   return (
     <div className={styles.page}>
       {/* The phone: 375px, dark ground. Parts not designed yet are labelled boxes. */}
-      <div ref={phone} className={styles.phone} data-frame="Phone" style={siteFont}>
+      <div
+        ref={phone}
+        className={styles.phone}
+        data-frame="Phone"
+        style={siteFont}
+        // Typing of one's own stops a typing sample that is playing.
+        onKeyDown={() => playing.current++}
+        onPaste={() => playing.current++}
+      >
         <div className={styles.box} style={{ height: 56 }}>
           Top bar
         </div>
@@ -167,7 +175,15 @@ export function Harness() {
         </p>
         <div className={styles.samples}>
           {SAMPLES.map((s) => (
-            <button key={s.label} type="button" onClick={() => setText(s.text)}>
+            <button
+              key={s.label}
+              type="button"
+              onClick={() => {
+                // A chosen text stops a typing sample that is playing.
+                playing.current++;
+                setText(s.text);
+              }}
+            >
               {s.label}
             </button>
           ))}

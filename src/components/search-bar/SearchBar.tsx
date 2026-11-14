@@ -243,6 +243,15 @@ export function SearchBar({
     });
   }, []);
   useLayoutEffect(measureCut, [value, measureCut]);
+  // And when the field's width changes (a phone turned, a window resized), so
+  // an edge newly cut off fades (Greptile, Nov 13).
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    const sized = new ResizeObserver(measureCut);
+    sized.observe(el);
+    return () => sized.disconnect();
+  }, [measureCut]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const under = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
