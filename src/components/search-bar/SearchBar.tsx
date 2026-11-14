@@ -47,7 +47,8 @@ import styles from "./search-bar.module.css";
 //   shows them in the same frame as the text (Ronny's "Instant", Nov 13). Only
 //   the clear button, a press, brings them back with a short fade.
 // - "Clear filters" can be undone: the line's place says "Filters cleared" with
-//   an Undo button for eight seconds.
+//   an Undo button for eight seconds, which wait while it has focus or a mouse
+//   is over it. Then the row under the bar closes and the page comes up.
 // - What leaves fades out (the line, the count, the notice, the ledger),
 //   faster than it came in. Each stays in the page until it is gone.
 //
@@ -81,6 +82,8 @@ const UNDO_MS = 8000;
 const LEAVE_MS = 120;
 /** The line and the notice trade places over 200ms (the stylesheet's crossfade), plus a frame. */
 const SWAP_MS = 220;
+/** The empty row under the bar closes in 200ms (the stylesheet's `.underShell`), plus a frame. */
+const COLLAPSE_MS = 220;
 /**
  * A letter typed (or text pasted; deleting doesn't count) keeps the cards shuffling this long. It is shorter than one
  * run of the shuffle (600ms), so one letter is one shuffle, and letters that
@@ -164,11 +167,24 @@ export function SearchBar({
   const [cleared, setCleared] = useState<FilterGroup[] | null>(null);
   if (cleared && filters.length > 0) setCleared(null);
   const noticeUp = filters.length === 0 && (cleared !== null || show === "cleared");
+  // The eight seconds wait while the notice has focus or a pointer is over
+  // it, and start again when both have left (the UI review, Nov 13: a
+  // keyboard user on Undo lost focus to the page when it went).
+  const [held, setHeld] = useState({ focus: false, pointer: false });
+  if (!cleared && (held.focus || held.pointer)) setHeld({ focus: false, pointer: false });
+  const holding = held.focus || held.pointer;
+  const notice = useRef<HTMLDivElement>(null);
+  const filterButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!cleared) return;
-    const timer = setTimeout(() => setCleared(null), UNDO_MS);
+    if (!cleared || holding) return;
+    const timer = setTimeout(() => {
+      // Never leave focus on a button that is going: it goes to the round button.
+      if (notice.current?.contains(document.activeElement))
+        filterButton.current?.focus({ preventScroll: true });
+      setCleared(null);
+    }, UNDO_MS);
     return () => clearTimeout(timer);
-  }, [cleared]);
+  }, [cleared, holding]);
 
   // "Search cards": there while the bar is empty, in the same frame as the
   // text. It fades back in only when the clear button emptied the bar; the
@@ -199,6 +215,10 @@ export function SearchBar({
     return () => clearTimeout(timer);
   }, [keyedSwap]);
   const noticeHere = usePresence(noticeUp, SWAP_MS);
+  // The row under the bar closes up once the line or notice in it has faded,
+  // drawing the page up after it rather than letting it jump 52px (the UI
+  // review, Nov 13).
+  const underHere = usePresence(lineHere.mounted || noticeHere.mounted, COLLAPSE_MS);
 
   const input = useRef<HTMLInputElement>(null);
   // Which edges of a long search are out of sight, for the fade there
@@ -322,7 +342,9 @@ export function SearchBar({
             type="button"
             className={styles.clear}
             data-shown={typed || undefined}
-            tabIndex={typed ? 0 : -1}
+            // Unseen, it is out of reach for screen readers too. A press on it
+            // moves focus to the field first, so it never goes inert with focus.
+            inert={!typed}
             aria-label="Clear search"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => {
@@ -335,6 +357,7 @@ export function SearchBar({
           </button>
         </div>
         <button
+          ref={filterButton}
           type="button"
           className={styles.filterButton}
           aria-label={
@@ -360,118 +383,132 @@ export function SearchBar({
         {noticeUp ? "Filters cleared" : ""}
       </span>
 
-      {(lineHere.mounted || noticeHere.mounted) && (
-        <div ref={under} className={styles.under}>
-          {/* The ledger is Base UI's popover (Ronny, Nov 13: building it
+      {underHere.mounted && (
+        <div className={styles.underShell} data-collapsing={underHere.leaving || undefined}>
+          <div ref={under} className={styles.under}>
+            {/* The ledger is Base UI's popover (Ronny, Nov 13: building it
               ourselves "has just not gone the way that I've wanted it to").
               It opens and closes it, closes it on a press outside or Escape,
               hands focus back to the line, and keeps the card in the page
               until its close has played. The card is placed against the
               line's whole row, not its words, so it spans the row. */}
-          <Popover.Root
-            open={open}
-            onOpenChange={(next, details) => {
-              const target = details.event.target;
-              // The motion inspector isn't the page: using it leaves an open ledger open.
-              if (
-                details.reason === "outside-press" &&
-                target instanceof Element &&
-                target.closest("[data-feedback-toolbar]")
-              ) {
-                details.cancel();
-                return;
-              }
-              // From the keyboard (Enter, Space, Escape) it opens and closes at once.
-              setSnap(
-                details.reason === "escape-key" ||
-                  (details.reason === "trigger-press" && fromKeyboard(details.event)),
-              );
-              setToggled(next);
-            }}
-          >
-            <div ref={row} className={styles.lineRow}>
-              {lineHere.mounted && shown.length > 0 && (
-                <Popover.Trigger
-                  ref={line}
-                  className={styles.line}
-                  data-leaving={lineHere.leaving || undefined}
-                  data-snap={keyedSwap || undefined}
-                  inert={lineHere.leaving}
-                >
-                  <span className={styles.lineWords}>Applied filters</span>
-                  <span
-                    className={styles.chevron}
-                    data-turned={turned || undefined}
-                    data-snap={snap || undefined}
-                  >
-                    <OpenArrow />
-                  </span>
-                </Popover.Trigger>
-              )}
-            </div>
-            <Popover.Portal container={under}>
-              <Popover.Positioner
-                className={styles.positioner}
-                anchor={row}
-                side="bottom"
-                align="end"
-                sideOffset={4}
-              >
-                <Popover.Popup
-                  className={styles.panel}
-                  // At once from the keyboard.
-                  data-snap={(snap && !lineHere.leaving) || keyedSwap || undefined}
-                  // Focus stays where it was when the card opens; after
-                  // "Clear filters" it goes to Undo, not back to the line.
-                  initialFocus={false}
-                  finalFocus={() => !clearing.current}
-                >
-                  <div className={styles.body}>
-                    <Ledger filters={shown} />
-                  </div>
-                  <div className={styles.foot}>
-                    <button
-                      type="button"
-                      className={styles.textButton}
-                      onClick={(e) => {
-                        if (e.detail === 0) focusNext.current = "undo";
-                        clearing.current = true;
-                        setKeyedSwap(e.detail === 0);
-                        setCleared(filters);
-                        setToggled(false);
-                        onClearFilters();
-                      }}
-                    >
-                      Clear filters
-                    </button>
-                  </div>
-                </Popover.Popup>
-              </Popover.Positioner>
-            </Popover.Portal>
-          </Popover.Root>
-          {noticeHere.mounted && (
-            <div
-              className={styles.notice}
-              data-leaving={noticeHere.leaving || undefined}
-              data-snap={keyedSwap || undefined}
-              inert={noticeHere.leaving}
+            <Popover.Root
+              open={open}
+              onOpenChange={(next, details) => {
+                const target = details.event.target;
+                // The motion inspector isn't the page: using it leaves an open ledger open.
+                if (
+                  details.reason === "outside-press" &&
+                  target instanceof Element &&
+                  target.closest("[data-feedback-toolbar]")
+                ) {
+                  details.cancel();
+                  return;
+                }
+                // From the keyboard (Enter, Space, Escape) it opens and closes at once.
+                setSnap(
+                  details.reason === "escape-key" ||
+                    (details.reason === "trigger-press" && fromKeyboard(details.event)),
+                );
+                setToggled(next);
+              }}
             >
-              <span aria-hidden="true">Filters cleared</span>
-              <button
-                ref={undo}
-                type="button"
-                className={styles.textButton}
-                onClick={(e) => {
-                  if (e.detail === 0) focusNext.current = "line";
-                  setKeyedSwap(e.detail === 0);
-                  setCleared(null);
-                  onUndoClear(cleared ?? []);
+              <div ref={row} className={styles.lineRow}>
+                {lineHere.mounted && shown.length > 0 && (
+                  <Popover.Trigger
+                    ref={line}
+                    className={styles.line}
+                    data-leaving={lineHere.leaving || undefined}
+                    data-snap={keyedSwap || undefined}
+                    inert={lineHere.leaving}
+                  >
+                    <span className={styles.lineWords}>Applied filters</span>
+                    <span
+                      className={styles.chevron}
+                      data-turned={turned || undefined}
+                      data-snap={snap || undefined}
+                    >
+                      <OpenArrow />
+                    </span>
+                  </Popover.Trigger>
+                )}
+              </div>
+              <Popover.Portal container={under}>
+                <Popover.Positioner
+                  className={styles.positioner}
+                  anchor={row}
+                  side="bottom"
+                  align="end"
+                  sideOffset={4}
+                >
+                  <Popover.Popup
+                    className={styles.panel}
+                    // At once from the keyboard.
+                    data-snap={(snap && !lineHere.leaving) || keyedSwap || undefined}
+                    // Focus stays where it was when the card opens; after
+                    // "Clear filters" it goes to Undo, not back to the line.
+                    initialFocus={false}
+                    // Base UI makes it a dialog; this is its name.
+                    aria-label="Applied filters"
+                    finalFocus={() => !clearing.current}
+                  >
+                    <div className={styles.body}>
+                      <Ledger filters={shown} />
+                    </div>
+                    <div className={styles.foot}>
+                      <button
+                        type="button"
+                        className={styles.textButton}
+                        onClick={(e) => {
+                          if (e.detail === 0) focusNext.current = "undo";
+                          clearing.current = true;
+                          setKeyedSwap(e.detail === 0);
+                          setCleared(filters);
+                          setToggled(false);
+                          onClearFilters();
+                        }}
+                      >
+                        Clear filters
+                      </button>
+                    </div>
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
+            {noticeHere.mounted && (
+              <div
+                ref={notice}
+                className={styles.notice}
+                data-leaving={noticeHere.leaving || undefined}
+                data-snap={keyedSwap || undefined}
+                inert={noticeHere.leaving}
+                onFocus={() => setHeld((h) => ({ ...h, focus: true }))}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget))
+                    setHeld((h) => ({ ...h, focus: false }));
                 }}
+                onPointerEnter={(e) => {
+                  if (e.pointerType === "mouse") setHeld((h) => ({ ...h, pointer: true }));
+                }}
+                onPointerLeave={() => setHeld((h) => ({ ...h, pointer: false }))}
               >
-                Undo
-              </button>
-            </div>
-          )}
+                <span aria-hidden="true">Filters cleared</span>
+                <button
+                  ref={undo}
+                  type="button"
+                  className={styles.textButton}
+                  onClick={(e) => {
+                    if (e.detail === 0) focusNext.current = "line";
+                    setKeyedSwap(e.detail === 0);
+                    setCleared(null);
+                    onUndoClear(cleared ?? []);
+                  }}
+                >
+                  Undo
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </form>

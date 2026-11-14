@@ -286,6 +286,30 @@
   gap: 8px;
 }
 
+/* Holds the row under the bar. Once the line or notice in it has faded out,
+   the row closes in 200ms and the page comes up with it, on the ease-in-out,
+   since it moves on screen. Dropping out at once, it jumped the page 52px
+   with nobody touching it (the UI review, Nov 13). Opening, the row is there
+   at once: what fills it comes in on its own. */
+.underShell {
+  /* The line and the notice are each 44px; the ledger lies over the page,
+     out of this box. */
+  height: 44px;
+  /* The bar's own gap to the round button (Ronny, Nov 13: at 2px the open
+     card was cramped against the bar). */
+  margin-top: 8px;
+}
+
+/* The line or notice is gone by now, so the row's own height closes. */
+.underShell[data-collapsing] {
+  height: 0;
+  margin-top: 0;
+  overflow: hidden;
+  transition:
+    height 200ms var(--sb-move),
+    margin-top 200ms var(--sb-move);
+}
+
 /* The line and the "Filters cleared" notice share one place, so one fades
    out as the other fades in and nothing below moves. */
 .under {
@@ -293,9 +317,6 @@
   display: grid;
   /* One column that can shrink: long field names are cut with "…", they never widen the row. */
   grid-template-columns: minmax(0, 1fr);
-  /* The bar's own gap to the round button (Ronny, Nov 13: at 2px the open
-     card was cramped against the bar). */
-  margin-top: 8px;
 }
 
 .under > :is(.lineRow, .notice) {
@@ -307,6 +328,13 @@
    the line is. */
 .lineRow {
   position: relative;
+  /* Empty once "Clear filters" has taken the line, it lies over the notice:
+     only the line itself takes a press or a pointer. */
+  pointer-events: none;
+}
+
+.lineRow > .line {
+  pointer-events: auto;
 }
 
 /* The summary line: its words and the arrow, no card, as wide as they are,
@@ -587,7 +615,8 @@
 @media (prefers-reduced-motion: reduce) {
   .filterButton,
   .chevron,
-  .chevron[data-turned] {
+  .chevron[data-turned],
+  .underShell[data-collapsing] {
     transition: none;
   }
 
