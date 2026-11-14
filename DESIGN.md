@@ -159,7 +159,7 @@ Approved by Ronny on Nov 14, 2026 (#436; the rounds are on #235 and in the decis
 - **Type:** 16px for what the player types and for "Search cards"; 14px for the line, the ledger and the notice; 12px at weight 600 for AND / OR / NOT and the filter count.
 - **Colour:** a gray surface, never a fill. Green is on the caret and the filter count only, Amber on the found card, and every focus outline is neutral. The role of each part is listed at the top of `search-bar.module.css`.
 - **Icons**, all made by Ronny and Claude:
-  - **Search** (24px): a magnifier at rest, three cards once the bar is tapped. The cards shuffle while text is added and while a search runs, and the centre card lifts in Amber when the search is found.
+  - **Search** (28px, drawn on a 24px grid): a magnifier at rest, three cards once the bar is tapped. The cards shuffle while text is added and while a search runs, and the centre card lifts in Amber when the search is found.
   - **Clear** (in a 44px button): a ×.
   - **Advanced search** (Bars): three tracks, each cut by a short upright bar; the bars slide when filters go on. Still, it looks the same on and off apart from where the bars sit: the count shows that filters are on (Ronny, Nov 14).
   - **Open arrow** (Turn): a chevron that turns over while the ledger is open.
