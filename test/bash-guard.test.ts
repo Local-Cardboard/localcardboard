@@ -14,12 +14,12 @@ describe("the bash-guard hook", () => {
   const bash = (command: string) =>
     run(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
   const passes = { code: 0, said: "" };
-  it("lets issue reads, PRs without milestones, and quiet or piped PR commands through", () => {
+  it("lets issue reads, PRs without milestones, and quiet or piped npm commands through", () => {
     for (const command of [
       "gh issue view 41",
       "gh pr create --title x",
-      "npm run -s pr:ready 3",
-      "npm run pr:ready 3 | tail -5",
+      "npm run -s lint",
+      "npm run lint | tail -5",
     ]) {
       expect(bash(command), command).toEqual(passes);
     }
