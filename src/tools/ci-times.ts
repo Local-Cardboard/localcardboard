@@ -16,6 +16,9 @@ type Step = {
   completed_at: string | null;
 };
 
+// GitHub's largest page of runs.
+const PAGE = 100;
+
 function gh(path: string): unknown {
   const out = execFileSync("gh", ["api", `repos/{owner}/{repo}/actions/${path}`], {
     encoding: "utf8",
@@ -41,17 +44,21 @@ function times(args: string[]): number {
     return 2;
   }
   try {
-    const { workflow_runs: runs } = gh("workflows/ci.yml/runs?status=success&per_page=100") as {
-      workflow_runs: Run[];
-    };
     const seconds: number[] = [];
-    for (const run of runs) {
-      if (seconds.length === wanted) break;
-      const took = testSeconds(run);
-      if (took === null) continue;
-      seconds.push(took);
-      const day = run.created_at.slice(0, 16).replace("T", " ");
-      console.log(`${day} UTC  ${run.head_sha.slice(0, 7)}  ${took} s  ${run.head_branch}`);
+    // Docs-only runs thin a page out, so read on until enough runs are found or none are left.
+    for (let page = 1; seconds.length < wanted; page++) {
+      const { workflow_runs: runs } = gh(
+        `workflows/ci.yml/runs?status=success&per_page=${PAGE}&page=${page}`,
+      ) as { workflow_runs: Run[] };
+      for (const run of runs) {
+        if (seconds.length === wanted) break;
+        const took = testSeconds(run);
+        if (took === null) continue;
+        seconds.push(took);
+        const day = run.created_at.slice(0, 16).replace("T", " ");
+        console.log(`${day} UTC  ${run.head_sha.slice(0, 7)}  ${took} s  ${run.head_branch}`);
+      }
+      if (runs.length < PAGE) break;
     }
     if (seconds.length === 0) {
       console.log("No recent successful CI run ran the tests.");

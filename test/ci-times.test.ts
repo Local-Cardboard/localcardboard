@@ -19,7 +19,7 @@ function run(runs: FakeRun[], args: string[] = [], ghFails = false) {
     id: index + 1,
     head_branch: fake.branch,
     head_sha: `${index + 1}`.padStart(7, "0") + "abcdef",
-    created_at: `2026-11-${14 - index}T10:50:14Z`,
+    created_at: new Date(Date.parse("2026-11-14T10:50:14Z") - index * 86_400_000).toISOString(),
   }));
   const steps = runs.map(({ test }) => [
     { name: "Lint", conclusion: "success", started_at: null, completed_at: null },
@@ -39,9 +39,10 @@ function run(runs: FakeRun[], args: string[] = [], ghFails = false) {
 const path = process.argv[3];
 if (${JSON.stringify(ghFails)}) { console.error("gh: not found\\nmore"); process.exit(1); }
 const job = path.match(/runs\\/(\\d+)\\/jobs$/);
+const page = path.match(/workflows\\/ci\\.yml\\/runs\\?status=success&per_page=100&page=(\\d+)$/);
 if (job) console.log(JSON.stringify({ jobs: [{ steps: ${JSON.stringify(steps)}[job[1] - 1] }] }));
-else if (path.includes("workflows/ci.yml/runs?status=success"))
-  console.log(JSON.stringify({ workflow_runs: ${JSON.stringify(list)} }));
+else if (page)
+  console.log(JSON.stringify({ workflow_runs: ${JSON.stringify(list)}.slice((page[1] - 1) * 100, page[1] * 100) }));
 else process.exit(1);
 `,
   );
@@ -93,6 +94,16 @@ describe("npm run ci:times", () => {
     );
 
     expect(lines.at(-1)).toBe("Median of 2: 85 s (80 to 90 s)");
+  });
+
+  it("reads on past GitHub's first page of 100 runs when docs-only runs thinned it out", () => {
+    const { lines } = run(
+      [{ branch: "main", test: "skipped" }, ...Array(100).fill({ branch: "main", test: 80 })],
+      ["100"],
+    );
+
+    expect(lines).toHaveLength(101);
+    expect(lines.at(-1)).toBe("Median of 100: 80 s (80 to 80 s)");
   });
 
   it("says so when no run ran the tests", () => {
