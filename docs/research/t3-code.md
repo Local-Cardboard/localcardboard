@@ -150,8 +150,9 @@ For #395 I sent one question each, at 9:17 AM, to two review threads that had re
 | Wakes a session | No. Not the asking session, and not the session that started the review (its last run is still the one before the question) | No, the same |
 
 - **Reading the answer:** `t3_thread_wait` on the thread returns when the run completes; `t3_thread_read` then shows the question and the answer as its last two messages.
-- **Threads used:** the question ran as run 2 of the same thread. No new thread or task was made, and the send returned no `taskId`, so it adds nothing to the count of review threads for a ticket.
-- **Not tried:** a question from the session that started the review. The tool description says that send "starts a fresh task and returns its `taskId`", which may wake the session as a task's completion does (§2.4). Antigravity is no longer used (decision 83) and was not tried.
+- **Threads used:** the question ran as run 2 of the same thread. The thread list showed no new thread, and the send returned no `taskId`; whether T3 made a task behind it I did not read. In these two trials, from a session that didn't start the review, a question added nothing to the count of review threads for a ticket.
+- **From the session that started the review, it is a task and it wakes.** Later that morning I asked Sol one question in "Sol review #395 round 1", a review this session had started. The send returned a `taskId` (`…thread-send:t395-sol-q1`), as the tool description says, and the answer woke the session as a finished task does (§2.4): "Delegated task <id> (Sol review #395 round 1) [completed]:" with the answer. It ran as run 2 of the same thread, with the review in mind. Whether T3 counts that task anywhere I did not read.
+- **Not tried:** Antigravity, which is no longer used (decision 83).
 
 ## 3. Skills and the `/` menu
 
