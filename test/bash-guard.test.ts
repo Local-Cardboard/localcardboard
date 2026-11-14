@@ -33,11 +33,29 @@ describe("the bash-guard hook", () => {
       "export DATABASE_URL=postgresql:///localcardboard && npm run test -- test/x.test.ts",
       "DATABASE_URL=postgres://u@localhost:5432/localcardboard?sslmode=disable npx vitest run",
       "DATABASE_URL=postgresql:///localcardboard npm run -s test",
+      "DATABASE_URL=postgresql:///localcardboard npm t",
+      "DATABASE_URL=postgresql:///localcardboard npm t -- test/x.test.ts",
+      'DATABASE_URL="postgresql:///localcardboard" npm test',
+      "DATABASE_URL='postgresql:///localcardboard' npx vitest",
+      'export DATABASE_URL="postgresql:///localcardboard" && npm test',
+      "export DATABASE_URL='postgresql:///localcardboard' && npx vitest",
+      "env DATABASE_URL=postgresql:///localcardboard npm test",
+      "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard timeout 600 npm test",
     ]) {
-      expect(bash(command)).toEqual({ code: 2, said: throwaway });
+      expect.soft(bash(command), command).toEqual({ code: 2, said: throwaway });
     }
     for (const command of [
       "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard_test npm test",
+      "DATABASE_URL=postgresql:///localcardboard_test npm t",
+      'DATABASE_URL="postgresql:///t3-412" npm test',
+      "env DATABASE_URL=postgresql:///localcardboard_test npm test",
+      "DATABASE_URL=postgresql:///t3-412 timeout 600 npm test",
+      "DATABASE_URL=postgresql:///localcardboard npm run t",
+      'export NOTE="DATABASE_URL=postgresql:///localcardboard" && npm test',
+      'export DATABASE_URL="postgresql:///localcardboard" && env DATABASE_URL="postgresql:///localcardboard_test" npm test',
+      "export DATABASE_URL='postgresql:///localcardboard' && unset DATABASE_URL && npm t",
+      'DATABASE_URL="postgresql:///localcardboard" npm run search -- bolt',
+      'DATABASE_URL="postgresql:///localcardboard" npm run search -- bolt && npm t',
       "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///t3-719a7555 npm test",
       "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run search -- bolt",
       // The value in front of the test command wins over one exported ahead, and unset clears it.
