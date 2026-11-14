@@ -8,10 +8,10 @@ Build the ticket yourself: start no helpers.
 
 1. Read the ticket and its comments: `gh issue view <n> --json title,body,comments`. A comment can change what the ticket asks for. Read the spec sections it cites (`docs/agents/issue-tracker.md`, "Read one spec section"). `AGENTS.md` in your worktree and `CLAUDE.local.md` in the main checkout (/home/lcb-claude/localcardboard) bind you; worktrees don't have the second.
 2. Set up your fresh worktree, in this order:
-   1. Get onto the branch your task names: `git fetch origin <branch>`, then `git reset --hard origin/<branch>`, then make your own branch from it.
-   2. `npm ci`. The commit hook needs it: a failing commit hook is fixed by installing, never bypassed.
-   3. Copy the main checkout's saved reading of the docs: make `graphify-out/cache/` in your worktree, and copy /home/lcb-claude/localcardboard/graphify-out/cache/semantic into it.
-   4. `graphify extract .` builds your graph from that reading with no model call. A doc changed since the reading was saved gets an error line, and the graph keeps the old reading of it: carry on. No saved reading in the main checkout yet: run `graphify update .` instead, which builds the graph from the code and the docs' headings.
+   1. Build the graph from the main checkout's saved reading of the docs, on the commit that reading was made from. `git -C /home/lcb-claude/localcardboard rev-parse HEAD` prints that commit; `git checkout --detach <that commit>` puts your worktree on it. Make `graphify-out/cache/` in your worktree, copy /home/lcb-claude/localcardboard/graphify-out/cache/semantic into it, then run `ANTHROPIC_API_KEY=none graphify extract . --backend claude`. The key is a placeholder: on that commit every doc is found in the saved reading, so no model is called (it prints "semantic cache: … hit / 0 miss"). If it ends in an error (there is no saved reading, or it is behind the main checkout), carry on: the last step still builds a graph, from the code and the docs' headings.
+   2. Get onto the branch your task names: `git fetch origin <branch>`, then `git reset --hard origin/<branch>`, then make your own branch from it.
+   3. `npm ci`. The commit hook needs it: a failing commit hook is fixed by installing, never bypassed.
+   4. `graphify update .` brings the graph up to your branch with no model call. A doc the branch changed keeps the old reading of it until the spec merges.
 3. Read what your kind of ticket adds:
    - **A search word:** `docs/agents/builder-search.md`.
    - **The motion inspector:** `src/dev/motion-inspector/README.md`. Its headings are the map (`grep -n '^#'`): read the sections your ticket names and "Tests", not the whole file.

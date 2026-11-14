@@ -16,6 +16,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 - CI skips a draft: mark the PR ready (`implement-spec`'s last step) once every ticket is in and reviewed.
 - **Ready** is a message to Ronny in chat: the dev-site link with the page's path (`CLAUDE.local.md`, "Network"), and a short list of what changed. Nothing merges until he has looked.
 - **Merge** only after Ronny says "merge" in chat: `npm run pr:merge <n>`. It refuses unless CI passed on the PR's last commit, then squash-merges. A raw `gh pr merge` is denied in `.claude/settings.json`, because `main` has no branch protection (decision 8); a broken merge command gets fixed, never worked around.
+- **After a spec's PR merges,** refresh the saved reading of the docs in the main checkout, so new worktrees copy a current one: pull `main` there, then `ANTHROPIC_API_KEY="$(cat ~/.config/localcardboard/anthropic-api-key)" graphify extract . --backend claude --model claude-sonnet-5-5`. Only changed docs are read again. The key is Ronny's, kept in that file outside the repo; no builder is given it.
 
 ## Who builds and who reviews
 
