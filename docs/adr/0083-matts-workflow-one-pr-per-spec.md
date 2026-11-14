@@ -1,0 +1,21 @@
+---
+status: accepted
+date: Nov 13, 2026
+---
+
+# Matt's workflow as shipped: one PR per spec, merged when Ronny says "merge"
+
+We work the way Matt Pocock's skills do as shipped: grill, spec, tickets, build, review, and one PR per spec, from one branch, opened as a draft with its first ticket. Small work with no spec (a bug fix, upkeep, one design component) is its own small PR; anything bigger than one sitting gets a spec first. A ticket is one thing you could see or use. Claude merges only after Ronny says "merge" in chat, with one command that refuses unless CI passed on the PR's last commit, then squash-merges; "ready" is a chat message with the dev-site link and a short list of what changed. Fable orchestrates, talks back to builders in their threads, and accepts each ticket. Opus builds screens, motion, SQL and search grammar; Sol builds tools, scripts and well-tested backend; Astra builds only hard or ambiguous tickets; a separate tester runs the full suite. The other vendor reviews each ticket, and the whole branch is read once at the end. The calls made without asking are a fixed list, and a failed call is reported once, not relaunched. Greptile reads a spec's PR only when asked, twice at most. Antigravity and CodeRabbit are no longer used. This replaces decisions 78, 81 and 82. How a session does each step is in [`docs/agents/workflow.md`](../agents/workflow.md).
+
+**Why:**
+
+- Ronny, Nov 13, 2026, after M13 and M15 (plan [#402](https://github.com/Local-Cardboard/localcardboard/issues/402), spec [#404](https://github.com/Local-Cardboard/localcardboard/issues/404)): the scripts, hooks and rules added on top of Matt's workflow were "way over-engineered", and the automatic merging "an absolute nightmare".
+- The logs for Nov 12 and 13 (spec #404, "Problem Statement"): 17 council rounds in one design day; the readiness check run 137 times on 36 PRs, 69% of them answering "wait", nearly all for CodeRabbit, Greptile or CI; 159 calls to other models on Nov 12; about 2,900 lines of PR scripts and 3,300 of tests for them; a PR per ticket that piled up small PRs, each drawing its own reviews and Greptile credits; builders finishing with nobody pushing back.
+- Cross-vendor review, models and efforts: the research notes [`docs/research/model-choice-and-cross-vendor-review.md`](../research/model-choice-and-cross-vendor-review.md) and [`docs/research/agents-md-for-claude-and-codex.md`](../research/agents-md-for-claude-and-codex.md). In one study, the model that wrote code approved it in 31.7% of the cases where it had silently changed meaning; Ronny wants no vendor to mark its own work.
+- Greptile's tier: 3 credits a read until Nov 30, 2026, with 63 credits left that month; the deepest after.
+
+**Considered options:**
+
+- Rejected: keeping a PR per ticket (decision 81). It is what multiplied the reviews and the credits; one PR per spec spends them once, on finished work (spec #404, story 1).
+- Rejected: Astra building tools and scripts, as the model-choice note advises. Ronny gave those to Sol on high, and Astra only hard or ambiguous tickets, starting on medium, "so that each model works where it is strongest and my Codex allowance lasts" (spec #404, story 12).
+- Rejected: Greptile reading each PR by itself when it opens (decision 78). Ronny wants it to read "only when asked … so that my credits are spent on purpose" (spec #404, story 29).
