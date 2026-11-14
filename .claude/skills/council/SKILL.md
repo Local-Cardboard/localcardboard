@@ -54,7 +54,7 @@ it: `review-animations` for motion, `ui-review` for anything else. Both come
 from Emil's plugin, installed for Claude and Codex. `review-animations` runs
 only when asked by name, so start the brief with the skill's command and put
 the question after it (`/emil:review-animations <question>` for Claude,
-`$review-animations <question>` for Codex). A delegate that could not run the
+`$emil:review-animations <question>` for Codex). A delegate that could not run the
 skill has failed.
 
 ## Rounds
