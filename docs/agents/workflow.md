@@ -55,7 +55,7 @@ A failed call (an error, a timeout, a model out of quota) is reported to Ronny o
 
 ## Councils
 
-Only on Ronny's word; the rules are in our `council` skill.
+Only on Ronny's word; the rules are in our `council` skill, `.claude/skills/council/SKILL.md`.
 
 ## Greptile
 
