@@ -9,7 +9,7 @@ import { SearchIcon, type SearchIconState } from "./SearchIcon";
 import styles from "./search-bar.module.css";
 
 // The search bar (DESIGN.md § Components, Search). Kept by Ronny on Nov 9,
-// 2026 ("Search bar", #235); not approved yet.
+// 2026 ("Search bar", #235); approved on Nov 14 (#436).
 //
 // - The bar holds only what the player typed. The round advanced-search button
 //   sits outside it and carries the count of filters that are on. Its icon is
@@ -253,7 +253,11 @@ export function SearchBar({
     return () => sized.disconnect();
   }, [measureCut]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  const under = useRef<HTMLDivElement>(null);
+  // Where the ledger's card is put. Kept in state, not a ref: a ledger that is
+  // open from the first render has no element to go into yet, and a ref's
+  // late arrival redraws nothing, so its card stayed on <body>, outside the
+  // font and the frame around the bar.
+  const [under, setUnder] = useState<HTMLDivElement | null>(null);
   const row = useRef<HTMLDivElement>(null);
   // "Clear filters" was pressed: the card's close hands focus to nobody.
   const clearing = useRef(false);
@@ -397,7 +401,7 @@ export function SearchBar({
 
       {underHere.mounted && (
         <div className={styles.underShell} data-collapsing={underHere.leaving || undefined}>
-          <div ref={under} className={styles.under}>
+          <div ref={setUnder} className={styles.under}>
             {/* The ledger is Base UI's popover (Ronny, Nov 13: building it
               ourselves "has just not gone the way that I've wanted it to").
               It opens and closes it, closes it on a press outside or Escape,
