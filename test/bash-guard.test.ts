@@ -50,6 +50,18 @@ describe("the bash-guard hook", () => {
     }
   });
 
+  // main-guard reads commands through the same call.mjs, so how it reads quotes,
+  // heredocs and $( ) is held here.
+  it("reads a command inside $( ) or after a heredoc, and not one that is only quoted words", () => {
+    const cardTests = "DATABASE_URL=postgresql:///localcardboard npm test";
+    expect(bash(`git commit -m "${cardTests}" -m 'a | ${cardTests}'`)).toEqual(passes);
+    expect(bash(`gh issue create --body-file - <<EOF\n${cardTests}\nEOF\necho done`)).toEqual(
+      passes,
+    );
+    expect(bash(`x="$(${cardTests})"`).code).toBe(2);
+    expect(bash(`cat <<-EOF\n\tbody\n\tEOF\n${cardTests}`).code).toBe(2);
+  });
+
   it("lets a call it can't read through, with no message", () => {
     for (const input of [
       "",
