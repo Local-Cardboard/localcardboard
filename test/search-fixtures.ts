@@ -340,9 +340,11 @@ export function editedLine(base: string, n: number, changes: Record<string, unkn
 }
 
 // Loads a snapshot of sets and printings by running the Scryfall import through the fake
-// Scryfall, with the real card symbols and type catalogs (#426): printings, sets,
-// symbols, keywords and types are what the import stores. Every printing must be kept: a
-// line the import would skip, as an odd record or as not in paper, fails the load.
+// Scryfall, with Scryfall's type catalogs (#426): printings, sets, keywords and types are
+// what the import stores. No card symbols: no search reads them, and merging 84 of them
+// before every search test cost about 6 ms a test on Postgres (Nov 14, 2026). Every
+// printing must be kept: a line the import would skip, as an odd record or as not in
+// paper, fails the load.
 export async function importSnapshot(
   database: TestDatabase,
   snapshot: { sets?: string[]; printings: string[] },
@@ -350,6 +352,7 @@ export async function importSnapshot(
   const fake = fakeScryfall({
     lines: snapshot.printings,
     sets: (snapshot.sets ?? []).map((line) => JSON.parse(line) as Record<string, unknown>),
+    symbols: [],
   });
   const client = createScryfallClient({
     fetch: fake.fetch,
