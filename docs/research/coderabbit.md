@@ -1,5 +1,7 @@
 # CodeRabbit, the code review tool: limits, price and review settings
 
+**No longer in use:** CodeRabbit was uninstalled on Nov 13, 2026 (#402; [decision 83](../adr/0083-matts-workflow-one-pr-per-spec.md)). This note is a record of the research.
+
 Checked on Nov 12, 2026 (about 00:40–01:10 Chicago time) against Context7's copy of CodeRabbit's docs ([`/websites/coderabbit_ai`][ctx7], about 14 focused queries), two pages read with WebFetch ([live pricing page][pricing] and [rate limits][ratelimits]; WebFetch returns a summary, so quotes marked "WebFetch" are as that tool gave them) and our own PRs [#289–#294][prs] read with `gh api` the same day. Context7 gives no scrape date, but its copy already has the current plan names (Essentials, Team, Advanced) and the pricing page's numbers agree with it. Nothing was installed or configured. Nothing here is a decision.
 
 ## Summary for Ronny
