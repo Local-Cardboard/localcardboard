@@ -128,7 +128,7 @@ export async function* readPrintings(
 
 // Each line of the card file `file` through the shape check and the tally, yielding the
 // printings kept.
-export async function* tallyPrintings(
+async function* tallyPrintings(
   lines: AsyncIterable<string> | Iterable<string>,
   file: string,
   tally: PrintingTally,

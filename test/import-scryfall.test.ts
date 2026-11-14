@@ -8,17 +8,14 @@ import {
   digitalPrinting,
   importRun,
 } from "@/db/schema";
-import { SCRYFALL_STAGING, saveSnapshot, stagePrintings } from "@/db/scryfall";
-import { createStaging, dropStaging } from "@/db/staging";
 import { userAgent } from "@/lib/http-client";
-import { TYPE_CATALOGS, type TypeCatalogs } from "@/lib/scryfall/api";
+import { TYPE_CATALOGS } from "@/lib/scryfall/api";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { checkScryfall, importScryfall, type ImportOptions } from "@/lib/scryfall/import";
-import { PrintingTally, tallyPrintings } from "@/lib/scryfall/printings";
-import { setShape, symbolShape } from "@/lib/scryfall/shapes";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   fakeScryfall,
+  type FakeScryfallState,
   fixtureLines,
   fixtureSetList,
   fixtureSymbolList,
@@ -65,33 +62,12 @@ async function load(...args: Parameters<typeof run>) {
   return outcome;
 }
 
-// Hands the save a snapshot directly, as a run does once it has read the card file,
-// with no freshness check and no run row: the fixture's sets, symbols and type catalogs
-// unless given, and `lines` streamed into staging through the tally. `lines: null`
-// leaves the card file out, as a run does when it is unchanged.
-async function save(
-  given: { lines?: string[] | null; symbols?: Record<string, unknown>[] } = {},
-  flags = { allowMissing: false },
-) {
-  const { lines = fixtureLines, symbols = fixtureSymbolList.data } = given;
-  const tally = new PrintingTally();
-  const db = database.db;
-  await createStaging(db, SCRYFALL_STAGING);
-  try {
-    if (lines)
-      await stagePrintings(db.stageRows, tallyPrintings(lines, "default-cards.jsonl", tally));
-    const snapshot = {
-      sets: fixtureSetList.data.map((set) => setShape.parse(set)).filter((set) => !set.digital),
-      symbols: symbols.map((symbol) => symbolShape.parse(symbol)),
-      typeCatalogs: Object.fromEntries(
-        Object.entries(fixtureTypeCatalogs).map(([name, catalog]) => [name, catalog.data]),
-      ) as TypeCatalogs,
-      cardFile: lines ? tally : null,
-    };
-    return await db.transaction((tx) => saveSnapshot(tx, snapshot, flags));
-  } finally {
-    await dropStaging(db, SCRYFALL_STAGING);
-  }
+// The next night's file: a day newer than the one the fake lists now, with `changes`
+// made to what it answers.
+function nextFile(fake: ReturnType<typeof fakeScryfall>, changes: Partial<FakeScryfallState> = {}) {
+  const next = new Date(Date.parse(fake.state.updatedAt) + 24 * 60 * 60 * 1000);
+  Object.assign(fake.state, changes, { updatedAt: next.toISOString().replace("Z", "+00:00") });
+  return fake;
 }
 
 const printings = () =>
@@ -335,9 +311,14 @@ describe("importScryfall", () => {
   });
 
   it("changes nothing when the same data comes again", async () => {
-    await save();
+    const fake = fakeScryfall();
+    await load(fake);
     const before = await printings();
-    expect(await save()).toMatchObject({ printings: nothing, sets: nothing, symbols: nothing });
+    expect((await load(fake, { force: true })).counts).toMatchObject({
+      printings: nothing,
+      sets: nothing,
+      symbols: nothing,
+    });
     expect(await printings()).toEqual(before);
   });
 
@@ -379,28 +360,36 @@ describe("importScryfall", () => {
   });
 
   it("updates only the printing that changed", async () => {
-    await save();
+    const fake = fakeScryfall();
+    await load(fake);
     const before = await printing(ids.split);
     const bolt = JSON.parse(line(ids.bolt));
     const lines = fixtureLines.map((l) =>
       l === line(ids.bolt) ? JSON.stringify({ ...bolt, tcgplayer_id: 99999 }) : l,
     );
 
-    expect((await save({ lines })).printings).toEqual({ ...nothing, changed: 1 });
+    expect((await load(nextFile(fake, { lines }))).counts.printings).toEqual({
+      ...nothing,
+      changed: 1,
+    });
     expect(await printing(ids.bolt)).toMatchObject({ tcgplayerId: 99999 });
     expect(await printing(ids.split)).toEqual(before);
   });
 
   it("marks a dropped printing missing, and clears it when the printing comes back", async () => {
-    await save();
+    const fake = fakeScryfall();
+    await load(fake);
     const withoutBolt = fixtureLines.filter((l) => l !== line(ids.bolt));
-    expect((await save({ lines: withoutBolt })).printings).toEqual({
+    expect((await load(nextFile(fake, { lines: withoutBolt }))).counts.printings).toEqual({
       ...nothing,
       markedMissing: 1,
     });
     expect((await printing(ids.bolt))?.missingSince).not.toBeNull();
 
-    expect((await save()).printings).toEqual({ ...nothing, returned: 1 });
+    expect((await load(nextFile(fake, { lines: fixtureLines }))).counts.printings).toEqual({
+      ...nothing,
+      returned: 1,
+    });
     expect((await printing(ids.bolt))?.missingSince).toBeNull();
   });
 
@@ -424,11 +413,12 @@ describe("importScryfall", () => {
   });
 
   it("rebuilds the keywords from each run's card file, dropping ones no printing lists any more", async () => {
-    await save();
+    const fake = fakeScryfall();
+    await load(fake);
     const withoutVigilance = fixtureLines.map((each) =>
       each.includes('"Vigilance"') ? each.replace('["Vigilance"]', "[]") : each,
     );
-    await save({ lines: withoutVigilance });
+    await load(nextFile(fake, { lines: withoutVigilance }));
     expect(await keywords()).toEqual(["Flash", "Flying", "Storm", "Transform"]);
   });
 
@@ -440,7 +430,9 @@ describe("importScryfall", () => {
 
   it("keeps what the print counts read of each digital-only printing, rebuilt from each run's card file", async () => {
     // Kemba's Outfitter, on Arena alone, and Saru, a preview no game lists yet.
-    expect((await save()).digitalKept).toBe(2);
+    const fake = fakeScryfall();
+    const firstFile = fake.state.updatedAt;
+    expect((await load(fake)).counts.digitalKept).toBe(2);
     const kemba = {
       scryfallId: ids.digital,
       oracleId: "cbf8d277-35b7-4047-b17e-677a73c874f2",
@@ -458,20 +450,25 @@ describe("importScryfall", () => {
     // Saru reaches paper: it is a printing like any other, and no longer one of these.
     const inPaper = JSON.stringify({ ...JSON.parse(line(ids.notInPaper)), games: ["paper"] });
     const lines = fixtureLines.map((each) => (each.includes(ids.notInPaper) ? inPaper : each));
-    await save({ lines });
+    await load(nextFile(fake, { lines }));
     expect(await digitalPrintings()).toEqual([kemba]);
     expect(await printing(ids.notInPaper)).toBeDefined();
 
-    // An unchanged card file leaves them alone.
-    expect((await save({ lines: null })).digitalKept).toBeUndefined();
+    // A stale listing of the first file, where Saru was still digital-only, is left
+    // unread, and leaves them alone.
+    Object.assign(fake.state, { lines: fixtureLines, updatedAt: firstFile });
+    const stale = await run(fake);
+    expect(stale.status).toBe("unchanged");
+    expect(stale.counts).not.toHaveProperty("digitalKept");
     expect(await digitalPrintings()).toEqual([kemba]);
   });
 
   it("keeps a digital-only printing that turns odd as it was, as it keeps an odd paper printing", async () => {
-    await save();
+    const fake = fakeScryfall();
+    await load(fake);
     const odd = JSON.stringify({ ...JSON.parse(line(ids.digital)), set: "" });
     const lines = fixtureLines.map((each) => (each.includes(ids.digital) ? odd : each));
-    await save({ lines });
+    await load(nextFile(fake, { lines }));
     expect((await digitalPrintings()).map((row) => row.setCode)).toEqual(["yone", "trk"]);
   });
 
@@ -560,25 +557,30 @@ describe("importScryfall", () => {
 
 // The limit itself is in safety-brake.test.ts's table.
 describe("the safety brake", () => {
-  // Saves 1,000 extra printings four times: about 3 s alone, past 5 s when the whole
-  // suite shares the machine.
+  // Imports 1,000 extra printings four times: about 4.5 s alone on PGlite, past 5 s
+  // when the whole suite shares the machine.
   it(
     "lets 1% of printings go, stops at more, and --allow-missing lets it through",
     { timeout: 15_000 },
     async () => {
       const many = [...fixtureLines, ...syntheticLines(1000)];
-      await save({ lines: many });
+      const fake = fakeScryfall({ lines: many });
+      await load(fake);
       const present = PAPER_PRINTINGS + 1000;
 
-      expect((await save({ lines: many.slice(0, -10) })).printings?.markedMissing).toBe(10);
+      const tenGone = await load(nextFile(fake, { lines: many.slice(0, -10) }));
+      expect(tenGone.counts.printings?.markedMissing).toBe(10);
 
-      await expect(save({ lines: many.slice(0, -21) })).rejects.toThrow(
-        `safety brake: 11 of ${present - 10} printings (1.1%) would go, so nothing was changed. ` +
+      expect(await run(nextFile(fake, { lines: many.slice(0, -21) }))).toMatchObject({
+        status: "failed",
+        error:
+          `safety brake: 11 of ${present - 10} printings (1.1%) would go, so nothing was changed. ` +
           "If the drop is real, rerun with --allow-missing.",
-      );
+      });
       expect(await missingCount(cardPrinting)).toBe(10);
 
-      const allowed = await save({ lines: many.slice(0, -21) }, { allowMissing: true });
+      // The same file again: the stopped run loaded nothing, so it is still newer.
+      const allowed = (await load(fake, { allowMissing: true })).counts;
       expect(allowed.printings?.markedMissing).toBe(11);
       expect(allowed.brakeOverridden).toEqual([
         { what: "printings", wouldGo: 11, outOf: present - 10 },
@@ -588,14 +590,15 @@ describe("the safety brake", () => {
   );
 
   it("doesn't trip on one vanished symbol, but does on five", async () => {
-    await save();
-    expect((await save({ symbols: fixtureSymbolList.data.slice(1) })).symbols.markedMissing).toBe(
-      1,
-    );
+    const fake = fakeScryfall();
+    await load(fake);
+    const oneGone = await load(nextFile(fake, { symbols: fixtureSymbolList.data.slice(1) }));
+    expect(oneGone.counts.symbols.markedMissing).toBe(1);
 
-    await expect(save({ symbols: fixtureSymbolList.data.slice(6) })).rejects.toThrow(
-      /safety brake: 5 of 83 symbols/,
-    );
+    expect(await run(nextFile(fake, { symbols: fixtureSymbolList.data.slice(6) }))).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/^safety brake: 5 of 83 symbols/),
+    });
     expect(await missingCount(cardSymbol)).toBe(1);
   });
 
@@ -699,7 +702,8 @@ describe("failures", () => {
   });
 
   it("leaves a stored printing that fails the shape check as it was, not marked missing", async () => {
-    await save();
+    const fake = fakeScryfall();
+    await load(fake);
     const bolt = await printing(ids.bolt);
     // A field of the wrong kind, plus a change that must not reach the database.
     const broken = (id: string) =>
@@ -709,7 +713,7 @@ describe("failures", () => {
     const lines = fixtureLines
       .filter((l) => l !== line(ids.split))
       .map((l) => (l === line(ids.bolt) ? broken(ids.bolt) : l));
-    const saved = await save({ lines });
+    const saved = (await load(nextFile(fake, { lines }))).counts;
     expect(saved.printings).toEqual({ ...nothing, markedMissing: 1 });
     expect(saved.oddRecords).toMatchObject([{ id: ids.bolt, problem: /^collector_number: / }]);
     expect(await printing(ids.bolt)).toEqual(bolt);
@@ -717,7 +721,8 @@ describe("failures", () => {
     // The split card comes back failing the check too: it stays missing.
     const split = await printing(ids.split);
     expect(split?.missingSince).not.toBeNull();
-    expect((await save({ lines: [...lines, broken(ids.split)] })).printings).toEqual(nothing);
+    const splitBack = await load(nextFile(fake, { lines: [...lines, broken(ids.split)] }));
+    expect(splitBack.counts.printings).toEqual(nothing);
     expect(await printing(ids.split)).toEqual(split);
   });
 
