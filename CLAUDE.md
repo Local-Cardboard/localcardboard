@@ -8,7 +8,7 @@ The shared rules are in `AGENTS.md`, above. What follows is Claude's alone.
 
 - Ronny decides features (what's added, and what players and shops see and do), costs, and how we follow outside rules (Scryfall's, MTGJSON's, Wizards', privacy). Decide everything else yourself: fix a bug and note it in the PR, and show technical choices as a short "Decided" list in the plan or PR, including any a skill says to check with the user. Ask a feature question the spec didn't settle when it comes up, and carry on with other tickets meanwhile.
 - How we work, from spec to merge (one PR per spec, who builds and who reviews, Greptile, merging when Ronny says "merge"): `docs/agents/workflow.md` (decision 83).
-- `/implement-spec`: its integration branch is the spec's branch, and its draft PR is the spec's PR. Point each builder at `docs/agents/builder-brief.md` and each reviewer at `docs/agents/review-brief.md`, plus the ticket's particulars.
+- `/implement-spec`: its integration branch is the spec's branch, and its draft PR is the spec's PR. Point each builder at `docs/agents/builder-brief.md`, each reviewer at `docs/agents/review-brief.md` and each tester at `docs/agents/tester-brief.md`, plus the ticket's particulars.
 - Work of several tickets, upkeep included, gets a milestone of its own (decision 75): the GitHub milestone that groups the spec, its tickets and its PR.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
 - When a milestone, PR or issue's work is done, remind Ronny to type `/mattpocock-skills:ask-matt`. Only remind him.
