@@ -23,3 +23,4 @@ We work the way Matt Pocock's skills do as shipped: grill, spec, tickets, build,
 **Changes:**
 
 - Nov 14, 2026 (Ronny, in chat, while planning M17, #417): well-tested backend moves from Sol to Opus 5.5 on high, and Sol reviews it. Tools and scripts stay with Sol. He gave no reason.
+- Nov 14, 2026 (Ronny, in chat, #395): before deciding on a finding, Fable may question the reviewer that made it, in that reviewer's thread, and Astra after its stuck opinion, as often as it needs and without asking him: "they are workers, you are the senior who owns the code. feedback is important." The cap of two questions that #395 was written with is dropped. A re-check after fixes stays a new thread. A trial that day showed a finished Sol thread and a finished Opus thread each answer with their review still in mind ([`docs/research/t3-code.md`](../research/t3-code.md), §2.5).

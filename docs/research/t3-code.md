@@ -136,6 +136,23 @@ Tool descriptions (read only):
 - Delegated children are "app-owned" subagents; their PR watches end at once (`endsWithoutRead` returns `"subagent"` for a thread whose `relationshipToParent` is `subagent`). A child that must watch a PR needs its own thread (`t3_thread_launch`); T3's docs tell outside agents to use that instead of `delegate_task` (`outside-agents.md`: "instead of `create_threads` or `delegate_task`").
 - The tstack skills (`council`, `sol-loop`) rely on this: tstack README: "`council` and `sol-loop` need subagents on other providers' models. T3 Code does this with `delegate_task`."
 
+### 2.5 A question to a review thread that has reported (trial, Nov 14, 2026)
+
+Tool description (`mcp__t3-code__t3_thread_send`, read only): "Send a message to any thread. … `mode:'auto'` starts an idle thread, steers a running turn, or queues. … A send to a finished child thread starts a fresh task and returns its `taskId`."
+
+For #395 I sent one question each, at 9:17 AM, to two review threads that had reported hours before and were settled. Both were children of other sessions, not of the one asking. Each question asked for something the thread had done but left out of its report, and told it to say so if that work was gone from its context.
+
+| | Codex (Sol, `gpt-6.1-sol`) | Claude (Opus 5.5) |
+| --- | --- | --- |
+| Thread | "Sol review #426 round 1", reported 3:38 AM | "Review: bash-guard stops npm t, quoted URLs and wrappers (#412)", reported Nov 13, 11:39 PM |
+| Takes the message | Yes: `delivery: "started"`, a second run in the same thread | Yes, the same |
+| Answers with its earlier context | Yes, in 6 s: named the five test files it had run and the lines of `test/search-fixtures.ts` it had read, neither of which was in its report | Yes, in 9 s: said what its `package.json` check had listed and why it left the finding as it was |
+| Wakes a session | No. Not the asking session, and not the session that started the review (its last run is still the one before the question) | No, the same |
+
+- **Reading the answer:** `t3_thread_wait` on the thread returns when the run completes; `t3_thread_read` then shows the question and the answer as its last two messages.
+- **Threads used:** the question ran as run 2 of the same thread. No new thread or task was made, and the send returned no `taskId`, so it adds nothing to the count of review threads for a ticket.
+- **Not tried:** a question from the session that started the review. The tool description says that send "starts a fresh task and returns its `taskId`", which may wake the session as a task's completion does (§2.4). Antigravity is no longer used (decision 83) and was not tried.
+
 ## 3. Skills and the `/` menu
 
 ### 3.1 Claude

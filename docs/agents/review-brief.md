@@ -11,7 +11,7 @@ For a reviewer, on either vendor, that reads one ticket's work, or at the end of
 - **The acceptance cases:** the ticket's criteria. Each one gets checked.
 - **The test evidence:** the commands the builder and the tester ran, and what they printed.
 - **The worktree** to read and run tests in.
-- **The ledger,** from the second round on: each finding so far, marked `fixed: <commit>`, `disagree: <reason and evidence>` or `declined: <reason>`.
+- **The ledger,** from the second round on: each finding so far, marked `fixed: <commit>`, `disagree: <reason and evidence>` or `declined: <reason>`, with any question the orchestrator asked about it and the answer.
 
 Something missing: say so at the top of your report and review what you have.
 
@@ -34,6 +34,10 @@ R2 …
 - Ids are stable: R1 stays R1 in every later round.
 - APPROVE means no blocker and no should is open.
 - A finding that asks for a case the ticket doesn't list: mark it `new case`. It becomes a follow-up ticket unless it is a real bug in what was built.
+
+## Questions
+
+After you report, the orchestrator may ask you about a finding in this thread, more than once: the input that breaks it, or whether you still hold it given a reason. Answer from what you read, and run something only when that settles it. Say plainly when the reason changes your mind. A re-check after fixes never comes here: it is a new thread, with the ledger.
 
 ## Stopping
 

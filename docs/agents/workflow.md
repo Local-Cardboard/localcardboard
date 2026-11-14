@@ -41,20 +41,24 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
   - Codex built it: Opus 5.5 on high, in a fresh thread.
 
   Fable answers the findings: a small fix itself, anything larger back to the builder in its thread.
+- **A question about a finding goes to the reviewer that made it, in its thread** (`t3_thread_send`), before Fable decides on a finding it doesn't understand or disagrees with: the input that breaks it, or whether the reviewer still holds it given a stated reason. Ask as often as it takes; there is no limit (Ronny, Nov 14).
+  - The thread answers with its review still in mind. If the answer doesn't wake the session, wait for it with `t3_thread_wait` and read it with `t3_thread_read` (`docs/research/t3-code.md`, §2.5).
+  - Each question and its answer go in the review's ledger, so the next round sees them.
+  - A question is not a round. The re-check after fixes is still a new `delegate_task`: a reviewer that has argued for its finding is more likely to pass its own earlier call. A question is the one message a review thread gets, whatever `sol-loop` says about `t3_thread_send`.
 - **End of spec:** once every ticket is in, the whole branch is read once with the `code-review` skill (`implement-spec`'s review step). Both vendors built parts: Opus and Sol each read it. One vendor built it all: the other reads it alone. Its fixes are Fable's when small; otherwise each goes back to the builder of the ticket it falls in, in that builder's thread.
-- **Stuck:** a builder that fails the same ticket twice gets one read-only Astra opinion, on medium. If that doesn't unstick it, tell Ronny.
+- **Stuck:** a builder that fails the same ticket twice gets one read-only Astra opinion, on medium. Follow-up questions to Astra go in that one thread, as with a reviewer. If that doesn't unstick it, tell Ronny.
 - **Builders at once:** up to three, at most one of them adding a migration, and one full test run at a time (Postgres allows 20 connections; a full PGlite run takes about 12 GB).
 
 ## Calls made without asking
 
-Exactly these: a builder and a tester per ticket, the other vendor's review per ticket, the end-of-spec read, and the stuck opinion. Anything else (a council, a second opinion, an extra reviewer) runs only on Ronny's word.
+Exactly these: a builder and a tester per ticket, the other vendor's review per ticket, the end-of-spec read, and the stuck opinion. Anything else (a council, a second opinion, an extra reviewer) runs only on Ronny's word. A question to a helper in its own thread is not a new call and needs no word.
 
 A failed call (an error, a timeout, a model out of quota) is reported to Ronny once and not relaunched. This replaces `sol-loop`'s restart on failure.
 
 ## Starting a helper
 
 - Every helper is started with T3 Code's `delegate_task`, after one `orchestrator_capabilities` call in the thread, which gives the provider and model IDs. Efforts are in the table above.
-- A builder gets `isolation: "worktree"`, the branch to start from (the spec's branch), and `docs/agents/builder-brief.md` with its ticket's particulars. A tester gets `docs/agents/tester-brief.md`, each builder's worktree by path, and the examples to try. A reviewer gets the review brief filled in, one thread per review.
+- A builder gets `isolation: "worktree"`, the branch to start from (the spec's branch), and `docs/agents/builder-brief.md` with its ticket's particulars. A tester gets `docs/agents/tester-brief.md`, each builder's worktree by path, and the examples to try. A reviewer gets the review brief filled in, in a new thread for each review and each re-check; a question about a finding goes into the thread that made it.
 - A Codex helper can read the project folder and ~/.t3/userdata/attachments only, not Claude's scratchpad: put any file it needs in one of those.
 - Don't poll a helper: its completion wakes the thread.
 
