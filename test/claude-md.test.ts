@@ -53,10 +53,11 @@ describe("what Claude and Codex load at the start of a session", () => {
   // The graph answers code structure and misses exact text, so a rule that sends
   // agents to it ahead of every search costs a lookup for nothing; and git ignores
   // the graph, so a rule about a committed one describes nothing here. The rule
-  // lives in AGENTS.md, where both vendors read it.
-  it("states the graph rule once, in AGENTS.md", () => {
+  // lives in one page, which AGENTS.md sends both vendors to.
+  it("states the graph rule once, in the page AGENTS.md points to", () => {
     expect(ruleFiles).toContain("docs/agents/builder-brief.md");
-    expect(saying(/graphify query/)).toEqual(["AGENTS.md"]);
+    expect(saying(/graphify query/)).toEqual(["docs/agents/code-graph.md"]);
+    expect(agents).toContain("`docs/agents/code-graph.md`");
     expect(saying(/before (your|the|any) first (grep|search)|before any grep/i)).toEqual([]);
     expect(saying(/committed (graph|graphify-out)/i)).toEqual([]);
   });

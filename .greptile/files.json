@@ -5,6 +5,10 @@
       "description": "Project rules; its Hard rules section is what the code must obey"
     },
     {
+      "path": "docs/agents/code-review.md",
+      "description": "What counts as a real finding here, and how severe it is"
+    },
+    {
       "path": "CODING_STANDARDS.md",
       "description": "Coding standards our own code review checks"
     },

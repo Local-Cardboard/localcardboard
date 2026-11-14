@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // CLAUDE.md is the project's one agent-instructions file; stop `next dev` writing AGENTS.md.
+  // AGENTS.md holds our own rules for every agent; stop `next dev` writing its rules into it.
   agentRules: false,
   // Ronny opens the design pages from the tailnet at
   // https://death-machine-server.tailb23883.ts.net:3443 (tailscale serve → 127.0.0.1:3000),
