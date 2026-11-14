@@ -3,7 +3,7 @@ name: code-review
 description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs the two reviews as two passes, one after the other, and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
 ---
 
-<!-- Copied from Matt Pocock's skills plugin, version 1.3.1 (skills/engineering/code-review), MIT: see LICENSE beside this file. One change: the two reviews run as two passes in one thread, where the original starts two sub-agents. When his plugin changes the skill, copy it again and make the change again (docs/agents/sol-review.md). -->
+<!-- Copied from Matt Pocock's skills plugin, version 1.3.1 (skills/engineering/code-review), MIT: see LICENSE beside this file. One change: the two reviews run as two passes in one thread, where the original starts two sub-agents. When his plugin changes the skill, copy it again and make the change again. -->
 
 Two-axis review of the diff between `HEAD` and a fixed point the user supplies:
 
