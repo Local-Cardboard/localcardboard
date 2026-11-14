@@ -2,16 +2,11 @@ import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { search, type SearchWarning } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDatabase } from "./db";
 import type { DigitalPrinting } from "@/lib/scryfall/printings";
-import {
-  loadDigitalPrintings,
-  loadPrintings,
-  loadSets,
-  loadTags,
-  type TestTag,
-} from "./search-fixtures";
+import { importSnapshot, loadDigitalPrintings, loadTags, type TestTag } from "./search-fixtures";
 
-// What the search word test files share: their fixture sets and printings, and the
-// ways to search them. A test file calls searchData() once, at its top.
+// What the search word test files share: their fixture sets and printings, loaded
+// through the Scryfall import before each test (#426), and the ways to search them. A
+// test file calls searchData() once, at its top.
 
 // The test file's database, from its beforeAll on.
 export let database: TestDatabase;
@@ -44,8 +39,7 @@ export function searchData(fixtures: {
   beforeEach(async () => {
     await resetShops(database);
     await resetScryfall(database);
-    if (fixtures.sets) await loadSets(database, fixtures.sets);
-    await loadPrintings(database, fixtures.printings);
+    await importSnapshot(database, { sets: fixtures.sets, printings: fixtures.printings });
     if (fixtures.digitalPrintings) await loadDigitalPrintings(database, fixtures.digitalPrintings);
     if (fixtures.tags) {
       await resetTags(database);

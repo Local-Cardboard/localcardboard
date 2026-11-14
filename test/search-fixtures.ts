@@ -4,10 +4,12 @@ import type { Condition, Finish } from "@/db/schema";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
 import { CURRENCY, PROVIDER } from "@/lib/mtgjson/csv";
 import { type DigitalPrinting, processPrintingLine } from "@/lib/scryfall/printings";
+import { createScryfallClient } from "@/lib/scryfall/client";
+import { importScryfall } from "@/lib/scryfall/import";
 import { setShape, type TagKind } from "@/lib/scryfall/shapes";
 import type { TestDatabase } from "./db";
 import { testShop } from "./fixtures";
-import { fixtureTypeCatalogs, syntheticId } from "./scryfall-fixtures";
+import { fakeScryfall, fixtureTypeCatalogs, syntheticId } from "./scryfall-fixtures";
 
 // 24 real printings from Scryfall's Default Cards file (Oct 28, 2026), as our import
 // stores them (without prices and purchase links). First, 16 picked for name search:
@@ -335,6 +337,39 @@ export function editedLine(base: string, n: number, changes: Record<string, unkn
     collector_number: `s${n}`,
     ...changes,
   });
+}
+
+// Loads a snapshot of sets and printings by running the Scryfall import through the fake
+// Scryfall, with the real card symbols and type catalogs (#426): printings, sets,
+// symbols, keywords and types are what the import stores. Every printing must be kept: a
+// line the import would skip, as an odd record or as not in paper, fails the load.
+export async function importSnapshot(
+  database: TestDatabase,
+  snapshot: { sets?: string[]; printings: string[] },
+): Promise<void> {
+  const fake = fakeScryfall({
+    lines: snapshot.printings,
+    sets: (snapshot.sets ?? []).map((line) => JSON.parse(line) as Record<string, unknown>),
+  });
+  const client = createScryfallClient({
+    fetch: fake.fetch,
+    sleep: async () => {},
+    minApiIntervalMs: 0,
+  });
+  const outcome = await importScryfall({ db: database.db, client });
+  if (outcome.status !== "succeeded") {
+    throw new Error(
+      `fixture snapshot: ${outcome.status === "failed" ? outcome.error : "unchanged"}`,
+    );
+  }
+  const { digitalSkipped = 0, oddRecords = [] } = outcome.counts;
+  const skipped = [
+    ...(digitalSkipped > 0 ? [`${digitalSkipped} not in paper`] : []),
+    ...(oddRecords.length > 0 ? [JSON.stringify(oddRecords)] : []),
+  ];
+  if (skipped.length > 0) {
+    throw new Error(`fixture printings the Scryfall import skipped: ${skipped.join("; ")}`);
+  }
 }
 
 // Loads printings the way the Scryfall import keeps them: each must pass its
