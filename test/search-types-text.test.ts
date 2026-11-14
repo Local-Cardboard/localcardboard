@@ -8,6 +8,7 @@ import {
   manaLines,
   rulesTypeLines,
   searchLines,
+  statManaRuleLines,
   textLines,
   typeCatalogLines,
   typeWordLines,
@@ -284,9 +285,11 @@ describe("t: with a type from each of Scryfall's type catalogs (#432)", () => {
       name: BESIEGER,
       type_line: "Creature — Snowman Besieger",
     };
-    await loadPrintings(database, [JSON.stringify(madeUp)]);
-    expect(await names("t:sno")).toEqual([BESIEGER]);
-    expect(await names("t:snow")).toEqual([]);
+    // The fixtures' one Snow card (mh1 224). Scryfall: t:snow gives 107 cards.
+    const golem = statManaRuleLines.find((line) => line.includes('"name": "Icehide Golem"'))!;
+    await loadPrintings(database, [golem, JSON.stringify(madeUp)]);
+    expect(await names("t:sno")).toEqual(["Icehide Golem", BESIEGER]);
+    expect(await names("t:snow")).toEqual(["Icehide Golem"]);
     expect(await names("t:sieg")).toEqual([SIEGE, BESIEGER]);
     expect(await names("t:siege")).toEqual([SIEGE]);
   });
