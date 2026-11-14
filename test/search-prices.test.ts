@@ -67,6 +67,23 @@ const swords = idIn(copyLines, "Swords to Plowshares");
 const moxOpal = idIn(copyLines, "Mox Opal");
 const sylvanTutor = idIn(copyLines, "Sylvan Tutor");
 
+describe("fixture market prices", () => {
+  // They go in through the price import (#428), so a price it wouldn't store fails the
+  // fixture instead of passing a search on a price production never has.
+  it("are refused in a finish the printing doesn't come in", async () => {
+    const wasteland = printingId("Wasteland");
+    await expect(
+      loadPrices(database, [
+        { scryfallId: shock, finish: "nonfoil", price: "0.25" },
+        { scryfallId: wasteland, finish: "foil", price: "9.00" },
+      ]),
+    ).rejects.toThrow(
+      `price import refused (a printing not loaded, or a finish it doesn't come in): foil ${wasteland}`,
+    );
+    expect(await names("wasteland usd>0 include:unstocked")).toEqual([]);
+  });
+});
+
 describe("usd on a copy", () => {
   it("uses the printing's market price in the copy's finish", async () => {
     await loadPrices(database, [

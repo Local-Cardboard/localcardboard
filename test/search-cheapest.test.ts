@@ -33,6 +33,10 @@ const bolt = (n: number, set: string, released: string, changes: Record<string, 
   editedLine(m11, n, { set, released_at: released, ...changes });
 const boltId = (line: string) => (JSON.parse(line) as { id: string }).id;
 
+// A bolt() printing's finishes, when they aren't m11's nonfoil and foil.
+const FOIL_ONLY = { finishes: ["foil"], nonfoil: false, foil: true };
+const ETCHED_ONLY = { finishes: ["etched"], nonfoil: false, foil: false };
+
 const lea = printingId("Lightning Bolt", "lea");
 const m11Id = printingId("Lightning Bolt", "m11");
 
@@ -74,8 +78,8 @@ describe("prefer:usd-low and prefer:usd-high", () => {
     // As Scryfall shows Avatar of Hope by ppcy 3 (foil only, $7.23) with usd-high, not
     // pcy 3 ($0.79, foil $43.58), and Sliver Gravemother by cmm 782 (etched only, $2.41)
     // with usd-low (Nov 2, 2026).
-    const foilOnly = bolt(1, "zza", "2020-01-01");
-    const etchedOnly = bolt(2, "zzb", "2021-01-01");
+    const foilOnly = bolt(1, "zza", "2020-01-01", FOIL_ONLY);
+    const etchedOnly = bolt(2, "zzb", "2021-01-01", ETCHED_ONLY);
     await loadPrintings(database, [foilOnly, etchedOnly]);
     await loadPrices(database, [
       price(lea, "nonfoil", "5.00"),
@@ -174,12 +178,12 @@ describe("cheapest:usd", () => {
     // As Scryfall shows Spelltithe Enforcer by plst GPT-18 (foil $6.30), not gpt 18
     // ($11.38, foil $0.25), and Sliver Gravemother by cmm 707 (foil $21.19), not cmm 782
     // (etched only, $2.41) (Nov 2, 2026).
-    const foilOnly = bolt(1, "zza", "2020-01-01");
-    const etchedOnly = bolt(2, "zzb", "2021-01-01");
+    const foilOnly = bolt(1, "zza", "2020-01-01", FOIL_ONLY);
+    const etchedOnly = bolt(2, "zzb", "2021-01-01", ETCHED_ONLY);
     await loadPrintings(database, [foilOnly, etchedOnly]);
     await loadPrices(database, [
-      price(lea, "nonfoil", "11.38"),
-      price(lea, "foil", "0.25"),
+      price(m11Id, "nonfoil", "11.38"),
+      price(m11Id, "foil", "0.25"),
       price(boltId(foilOnly), "foil", "6.30"),
       price(boltId(etchedOnly), "etched", "2.41"),
     ]);
