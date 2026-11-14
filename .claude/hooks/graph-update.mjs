@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stop hook (.claude/settings.json): when a turn ends with the code graph older
 // than the code, runs `graphify update .` at the top of the checkout the session
-// is in. AGENTS.md, "The code graph": run `graphify update .` after changing code;
+// is in. AGENTS.md, "Every change": run `graphify update .` after changing code;
 // Graphify's own git hooks skip linked worktrees, where every ticket is built.
 //
 // After an update that worked, the hook remembers the checkout it covered in

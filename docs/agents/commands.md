@@ -1,0 +1,20 @@
+# Commands, tests and CI
+
+For any agent about to run or change a test, a migration, an import, a one-off script or CI. `package.json` lists the scripts; this page holds what it doesn't say.
+
+## Commands
+
+- `build`: runs in GitHub Actions, not on the server. Needs no database.
+- `test`: database tests use real Postgres when `DATABASE_URL` is set (CI, or a local Postgres) and an in-process PGlite with PostGIS and `pg_trgm` otherwise. Tests reset the tables they touch, so point `DATABASE_URL` only at a throwaway database. CI is the source of truth; gate postgres.js-only tests (e.g. `COPY`) on `hasRealPostgres` from `test/db.ts`.
+- `db:generate`: extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
+- `import:*`: before running or changing an import, read the usage comment at the top of its `src/imports/<name>.ts`.
+
+## One-off scripts
+
+- A `tsx -e` script with top-level `await` needs `--input-type=module`: `npx tsx --input-type=module -e '…'`. Without it tsx compiles the snippet as CommonJS, though `package.json` says `"type": "module"`.
+- Python is `python3`; there is no `python`.
+
+## CI
+
+- CI runs on Blacksmith's runners (decision 21), on every push to `main` and to a PR that is marked ready. It skips a draft PR and a branch with no PR, so work in progress costs no CI minutes.
+- Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month. The budget now is Blacksmith's 3,000 free minutes a month on the 2-CPU runner (decision 21).
