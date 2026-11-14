@@ -1,16 +1,5 @@
 {
   "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format-on-edit.sh"
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
       {
         "matcher": "Bash",
@@ -47,15 +36,6 @@
             "type": "command",
             "command": "/home/lcb-claude/.local/bin/graphify hook-guard read",
             "timeout": 10
-          }
-        ]
-      },
-      {
-        "matcher": "mcp__t3-code__delegate_task",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/brief-guard.mjs"
           }
         ]
       },

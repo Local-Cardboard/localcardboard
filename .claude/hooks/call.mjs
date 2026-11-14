@@ -28,21 +28,12 @@ export async function readCall() {
  * `["cd x", "git commit -m ''"]`.
  */
 export function commandsOf(line) {
-  return typeof line === "string" ? scan(line, 0, false, false).commands : [];
-}
-
-/**
- * The same, with a pipeline kept whole: `pipelinesOf("cd x && npm test | tail -5")`
- * is `["cd x", "npm test | tail -5"]`. For a rule about what a command is piped into.
- */
-export function pipelinesOf(line) {
-  return typeof line === "string" ? scan(line, 0, false, true).commands : [];
+  return typeof line === "string" ? scan(line, 0, false).commands : [];
 }
 
 // Reads from `i` to the end of the line, or, inside `$(`, to its closing `)`;
-// returns the commands found and where it stopped. `whole` keeps a pipeline as
-// one command, its `|` in place.
-function scan(line, i, inSubstitution, whole) {
+// returns the commands found and where it stopped.
+function scan(line, i, inSubstitution) {
   const commands = [];
   let current = "";
   let heredocs = [];
@@ -67,7 +58,7 @@ function scan(line, i, inSubstitution, whole) {
       i = close < 0 ? line.length : close + 1;
       current += "''";
     } else if (c === '"') {
-      i = skipDoubleQuoted(line, i + 1, commands, whole);
+      i = skipDoubleQuoted(line, i + 1, commands);
       current += '""';
     } else if (line.startsWith("<<<", i)) {
       current += "<<<";
@@ -84,17 +75,13 @@ function scan(line, i, inSubstitution, whole) {
       const next = line.indexOf("\n", i);
       i = next < 0 ? line.length : next;
     } else if (c === "$" && line[i + 1] === "(") {
-      const inner = scan(line, i + 2, true, whole);
+      const inner = scan(line, i + 2, true);
       commands.push(...inner.commands);
       current += "$()";
       i = inner.end;
     } else if (c === ")" && depth === 0 && inSubstitution) {
       end();
       return { commands, end: i + 1 };
-    } else if (whole && c === "|" && line[i + 1] !== "|" && line[i - 1] !== "|") {
-      const both = line[i + 1] === "&";
-      current += both ? "|&" : "|";
-      i += both ? 2 : 1;
     } else if (c === "&" && (line[i - 1] === ">" || line[i + 1] === ">")) {
       // `2>&1` and `&>file` are redirections, not the `&` that ends a command.
       current += c;
@@ -116,12 +103,12 @@ function scan(line, i, inSubstitution, whole) {
 // From just after an opening `"`, returns the index after its closing one,
 // stepping over a `$( )` inside it whole, so its own quotes don't end the string;
 // the commands of that `$( )` are added to `commands`.
-function skipDoubleQuoted(line, i, commands, whole) {
+function skipDoubleQuoted(line, i, commands) {
   while (i < line.length) {
     if (line[i] === "\\") i += 2;
     else if (line[i] === '"') return i + 1;
     else if (line.startsWith("$(", i)) {
-      const inner = scan(line, i + 2, true, whole);
+      const inner = scan(line, i + 2, true);
       commands.push(...inner.commands);
       i = inner.end;
     } else i++;
