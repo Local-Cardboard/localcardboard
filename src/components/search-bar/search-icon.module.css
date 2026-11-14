@@ -9,22 +9,28 @@
       magnifier.
    3. The shuffle.
 
-   The box is 24px (Ronny picked 24 from 20, 24 and 28 on his phone, Nov 9:
-   at 20 the cards blurred together); everything inside is laid out in px on
-   that grid and stacked in it. Typed text starts 44px into the bar: 12px,
-   the icon, 8px. */
+   Everything inside is laid out in px on a 24px grid and stacked in it.
+   The box is drawn at 28px: zoom lays the whole drawing out again at that
+   size, so it stays sharp and every animation inside scales with it. Ronny
+   picked 24 for the magnifier from 20, 24 and 28 on Nov 9 (at 20 the cards
+   blurred together), then 28 on Nov 13, once the clear disc sat at the
+   bar's other end and the stack looked small beside it. Typed text starts
+   48px into the bar: 12px, the icon, 8px. */
 .icon {
   position: relative;
   display: block;
   flex: none;
   width: 24px;
   height: 24px;
+  zoom: calc(28 / 24);
   --icon: var(--sb-icon);
   --bar: var(--sb-bar);
   --in: var(--sb-ease-out); /* what comes, goes and settles */
   /* House ease-in-out, as all movement on screen: the morph, and the bar's
      words that come back with it. */
   --morph: var(--sb-move);
+  /* The shuffle's gentler ease-in-out (part 3 says why), also the gather. */
+  --shuffle: cubic-bezier(0.45, 0, 0.55, 1);
 }
 
 .glass {
@@ -308,32 +314,36 @@
    While a search is in flight the cards stay a deck: a tight, even stack
    (−10°, 0°, 10°), which they gather into over 180ms. The fan opens once,
    when the search ends (Ronny, Nov 11: "open the fan only once"). One run is
-   400ms, and starts and ends on the stack:
-   0–150ms, the cut: the top card goes off to the right, lifted 4.5px and
-   leaning right; the other two go left as a packet, leaning left, the back
-   one showing behind the front one. The two piles do not touch (about 3px
-   apart; 4px between what shows, as each card is outlined in the bar
-   colour).
-   At 150ms, while nothing is moving, the drawing swaps which element is
+   600ms, and starts and ends on the stack:
+   0–240ms, the cut: the top card slides off to the right along its own
+   lean, 6px; the other two go left as a packet, 12° apart, so the back one
+   shows behind the front one. The two piles do not touch.
+   At 240ms, while nothing is moving, the drawing swaps which element is
    where, unseen: the right element (drawn on top) takes the packet's front
    card's place and grey, the centre element takes the packet's back card's,
    and the left element (drawn at the back) takes the cut card's. That is
    what lets the cut card go in underneath. The frames either side are
    identical.
-   150–250ms, the packet comes back to the middle; 150–320ms, the mash: the
+   240–480ms, the packet comes back to the middle; 240–570ms, the mash: the
    cut card is pushed down and in behind it, arriving after the packet has
-   landed. They hold as the stack until 400ms, a different card on top.
-   Greys by slot go (dark, mid, light) → (light, dark, mid) → (mid, light,
-   dark) and back, over three runs: lightness 0.44, 0.59, 0.745, even steps.
+   landed. They hold as the stack until 600ms, a different card on top.
+   The greys say depth (lightness 0.44, 0.59, 0.745, even steps): the back
+   card darkest, the top card lightest, at the start and end of every run.
+   Between, each card's grey follows it: the cut card darkens as it goes in
+   behind, and the packet's two lighten a step as they come up, on the same
+   keyframes and curve as their movement. (Until Nov 13 each card kept its
+   own grey over three runs, so the top card was a new grey every run;
+   Ronny: "the color shifts randomly". The cut was 150ms and jumped up and
+   right: "it juts out quickly".)
 
    Keeping the greys in step with the movement, to the frame:
-   - Each element carries all three greys as faces, one showing; its grey
-     changes by stepping the faces' opacity. So movement (transform) and
+   - Each element carries all three greys as faces; its grey changes by
+     fading a face above the one showing, so the card is never see-through. So movement (transform) and
      greys (opacity) are both drawn by the compositor. (A grey stepped as a
      colour is drawn by the main thread, a frame or more apart: it showed.)
-   - Movement and greys are on one clock: every animation here is 1200ms,
-     three runs written out, and a place swap and its grey step are written
-     at the very same percentage. (On a 400ms and a 1200ms clock the two fell
+   - Movement and greys are on one clock: every animation here is one 600ms
+     run, and a place swap and its grey step are written at the very same
+     percentage. (On a 400ms and a 1200ms clock the two fell
      0.04ms apart, and a frame can land in between.)
    - All of them are always there, started together, and are only ever paused
      and played together (data-go, from SearchIcon.tsx); when they pause, SearchIcon.tsx
@@ -349,22 +359,26 @@
 
 /* The deck the cards shuffle as, and rest as once something is typed (the
    stack state: Ronny, Nov 11). Gathering into it answers a letter typed or a
-   search sent, so it starts fast, in step with "Search cards" leaving
-   (180ms on the same curve). */
+   search sent, over 180ms, the time the clear button takes to come. It is
+   movement across the icon, so it eases in and out, on the shuffle's own
+   curve, and it is still moving when the first run starts (120ms in), so
+   the two read as one move. On the strong ease-out the cards turned 6° in
+   the first frame and then stood nearly still for 100ms before the first
+   cut: a jump, a stop, a go (the council, Nov 13). */
 @media (prefers-reduced-motion: no-preference) {
   .icon:is([data-state="load"], [data-state="stack"]) .tl {
     transform: rotate(-10deg);
-    transition: transform 180ms var(--in);
+    transition: transform 180ms var(--shuffle);
   }
 
   .icon:is([data-state="load"], [data-state="stack"]) .tc {
     transform: rotate(0deg);
-    transition: transform 180ms var(--in);
+    transition: transform 180ms var(--shuffle);
   }
 
   .icon:is([data-state="load"], [data-state="stack"]) .tr {
     transform: rotate(10deg);
-    transition: transform 180ms var(--in);
+    transition: transform 180ms var(--shuffle);
   }
 }
 
@@ -381,60 +395,60 @@
 }
 
 .l {
-  animation: cycleL 1200ms infinite paused;
+  animation: cycleL 600ms infinite paused;
 }
 
 .tl [data-face="0"] {
   opacity: 1;
-  animation: cycleFaceL0 1200ms step-end infinite paused;
+  animation: cycleFaceL0 600ms linear infinite paused;
 }
 
 .tl [data-face="1"] {
   opacity: 0;
-  animation: cycleFaceL1 1200ms step-end infinite paused;
+  animation: cycleFaceL1 600ms linear infinite paused;
 }
 
 .tl [data-face="2"] {
   opacity: 0;
-  animation: cycleFaceL2 1200ms step-end infinite paused;
+  animation: cycleFaceL2 600ms linear infinite paused;
 }
 
 .c {
-  animation: cycleC 1200ms infinite paused;
+  animation: cycleC 600ms infinite paused;
 }
 
 .tc [data-face="0"] {
-  opacity: 0;
-  animation: cycleFaceC0 1200ms step-end infinite paused;
+  opacity: 1;
+  animation: cycleFaceC0 600ms linear infinite paused;
 }
 
 .tc [data-face="1"] {
   opacity: 1;
-  animation: cycleFaceC1 1200ms step-end infinite paused;
+  animation: cycleFaceC1 600ms linear infinite paused;
 }
 
 .tc [data-face="2"] {
   opacity: 0;
-  animation: cycleFaceC2 1200ms step-end infinite paused;
+  animation: cycleFaceC2 600ms linear infinite paused;
 }
 
 .r {
-  animation: cycleR 1200ms infinite paused;
+  animation: cycleR 600ms infinite paused;
 }
 
 .tr [data-face="0"] {
   opacity: 0;
-  animation: cycleFaceR0 1200ms step-end infinite paused;
+  animation: cycleFaceR0 600ms linear infinite paused;
 }
 
 .tr [data-face="1"] {
-  opacity: 0;
-  animation: cycleFaceR1 1200ms step-end infinite paused;
+  opacity: 1;
+  animation: cycleFaceR1 600ms linear infinite paused;
 }
 
 .tr [data-face="2"] {
   opacity: 1;
-  animation: cycleFaceR2 1200ms step-end infinite paused;
+  animation: cycleFaceR2 600ms linear infinite paused;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -450,7 +464,8 @@
   }
 }
 
-/* The curve is written out in the keyframes below (it is --morph): a
+/* The curve is written out in the keyframes below: a gentler ease-in-out
+   than --morph, which made the cards jump (the script says why). A
    keyframe's timing function cannot read a custom property, and falls back
    to `ease`. */
 /* Generated by src/tools/search-icon-keyframes.ts: edit there, then run it. */
@@ -458,47 +473,17 @@
 @keyframes cycleL {
   0% {
     transform: rotate(0deg) translate(0px, 0px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  12.5% {
-    transform: rotate(-3deg) translate(-4px, 1px);
+  40% {
+    transform: rotate(-6deg) translate(-5px, 1.5px);
     animation-timing-function: step-end;
   }
-  12.51% {
-    transform: rotate(18deg) translate(4.5px, -4.5px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  40.01% {
+    transform: rotate(20deg) translate(6px, -1.5px);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  26.6667% {
-    transform: rotate(0deg) translate(0px, 0px);
-  }
-  33.3333% {
-    transform: rotate(0deg) translate(0px, 0px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  45.8333% {
-    transform: rotate(-3deg) translate(-4px, 1px);
-    animation-timing-function: step-end;
-  }
-  45.8433% {
-    transform: rotate(18deg) translate(4.5px, -4.5px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  60% {
-    transform: rotate(0deg) translate(0px, 0px);
-  }
-  66.6667% {
-    transform: rotate(0deg) translate(0px, 0px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  79.1667% {
-    transform: rotate(-3deg) translate(-4px, 1px);
-    animation-timing-function: step-end;
-  }
-  79.1767% {
-    transform: rotate(18deg) translate(4.5px, -4.5px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  93.3333% {
+  95% {
     transform: rotate(0deg) translate(0px, 0px);
   }
   100% {
@@ -509,47 +494,17 @@
 @keyframes cycleC {
   0% {
     transform: rotate(0deg) translate(0px, 0px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  12.5% {
-    transform: rotate(-5deg) translate(-4px, 1px);
+  40% {
+    transform: rotate(-4deg) translate(-3.5px, 0.5px);
     animation-timing-function: step-end;
   }
-  12.51% {
-    transform: rotate(-13deg) translate(-4px, 1px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  40.01% {
+    transform: rotate(-16deg) translate(-5px, 1.5px);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  20.8333% {
-    transform: rotate(0deg) translate(0px, 0px);
-  }
-  33.3333% {
-    transform: rotate(0deg) translate(0px, 0px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  45.8333% {
-    transform: rotate(-5deg) translate(-4px, 1px);
-    animation-timing-function: step-end;
-  }
-  45.8433% {
-    transform: rotate(-13deg) translate(-4px, 1px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  54.1667% {
-    transform: rotate(0deg) translate(0px, 0px);
-  }
-  66.6667% {
-    transform: rotate(0deg) translate(0px, 0px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  79.1667% {
-    transform: rotate(-5deg) translate(-4px, 1px);
-    animation-timing-function: step-end;
-  }
-  79.1767% {
-    transform: rotate(-13deg) translate(-4px, 1px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  87.5% {
+  80% {
     transform: rotate(0deg) translate(0px, 0px);
   }
   100% {
@@ -560,47 +515,17 @@
 @keyframes cycleR {
   0% {
     transform: rotate(0deg) translate(0px, 0px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  12.5% {
-    transform: rotate(-2deg) translate(4.5px, -4.5px);
+  40% {
+    transform: rotate(0deg) translate(6px, -1.5px);
     animation-timing-function: step-end;
   }
-  12.51% {
-    transform: rotate(-15deg) translate(-4px, 1px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+  40.01% {
+    transform: rotate(-14deg) translate(-3.5px, 0.5px);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  20.8333% {
-    transform: rotate(0deg) translate(0px, 0px);
-  }
-  33.3333% {
-    transform: rotate(0deg) translate(0px, 0px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  45.8333% {
-    transform: rotate(-2deg) translate(4.5px, -4.5px);
-    animation-timing-function: step-end;
-  }
-  45.8433% {
-    transform: rotate(-15deg) translate(-4px, 1px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  54.1667% {
-    transform: rotate(0deg) translate(0px, 0px);
-  }
-  66.6667% {
-    transform: rotate(0deg) translate(0px, 0px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  79.1667% {
-    transform: rotate(-2deg) translate(4.5px, -4.5px);
-    animation-timing-function: step-end;
-  }
-  79.1767% {
-    transform: rotate(-15deg) translate(-4px, 1px);
-    animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
-  }
-  87.5% {
+  80% {
     transform: rotate(0deg) translate(0px, 0px);
   }
   100% {
@@ -611,14 +536,19 @@
 @keyframes cycleFaceL0 {
   0% {
     opacity: 1;
+    animation-timing-function: step-end;
   }
-  12.51% {
-    opacity: 0;
+  40% {
+    opacity: 1;
+    animation-timing-function: step-end;
   }
-  45.8433% {
-    opacity: 0;
+  40.01% {
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  79.1767%,
+  95% {
+    opacity: 1;
+  }
   100% {
     opacity: 1;
   }
@@ -627,14 +557,19 @@
 @keyframes cycleFaceL1 {
   0% {
     opacity: 0;
+    animation-timing-function: step-end;
   }
-  12.51% {
+  40% {
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+  40.01% {
+    opacity: 0;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  95% {
     opacity: 0;
   }
-  45.8433% {
-    opacity: 1;
-  }
-  79.1767%,
   100% {
     opacity: 0;
   }
@@ -643,14 +578,19 @@
 @keyframes cycleFaceL2 {
   0% {
     opacity: 0;
+    animation-timing-function: step-end;
   }
-  12.51% {
+  40% {
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+  40.01% {
     opacity: 1;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  45.8433% {
+  95% {
     opacity: 0;
   }
-  79.1767%,
   100% {
     opacity: 0;
   }
@@ -658,31 +598,41 @@
 
 @keyframes cycleFaceC0 {
   0% {
-    opacity: 0;
+    opacity: 1;
+    animation-timing-function: step-end;
   }
-  12.51% {
+  40% {
+    opacity: 1;
+    animation-timing-function: step-end;
+  }
+  40.01% {
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  80% {
     opacity: 1;
   }
-  45.8433% {
-    opacity: 0;
-  }
-  79.1767%,
   100% {
-    opacity: 0;
+    opacity: 1;
   }
 }
 
 @keyframes cycleFaceC1 {
   0% {
     opacity: 1;
+    animation-timing-function: step-end;
   }
-  12.51% {
+  40% {
+    opacity: 1;
+    animation-timing-function: step-end;
+  }
+  40.01% {
     opacity: 0;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  45.8433% {
-    opacity: 0;
+  80% {
+    opacity: 1;
   }
-  79.1767%,
   100% {
     opacity: 1;
   }
@@ -691,14 +641,19 @@
 @keyframes cycleFaceC2 {
   0% {
     opacity: 0;
+    animation-timing-function: step-end;
   }
-  12.51% {
+  40% {
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+  40.01% {
+    opacity: 0;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  80% {
     opacity: 0;
   }
-  45.8433% {
-    opacity: 1;
-  }
-  79.1767%,
   100% {
     opacity: 0;
   }
@@ -707,14 +662,19 @@
 @keyframes cycleFaceR0 {
   0% {
     opacity: 0;
+    animation-timing-function: step-end;
   }
-  12.51% {
+  40% {
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+  40.01% {
+    opacity: 0;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  80% {
     opacity: 0;
   }
-  45.8433% {
-    opacity: 1;
-  }
-  79.1767%,
   100% {
     opacity: 0;
   }
@@ -722,31 +682,41 @@
 
 @keyframes cycleFaceR1 {
   0% {
-    opacity: 0;
+    opacity: 1;
+    animation-timing-function: step-end;
   }
-  12.51% {
+  40% {
+    opacity: 1;
+    animation-timing-function: step-end;
+  }
+  40.01% {
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  80% {
     opacity: 1;
   }
-  45.8433% {
-    opacity: 0;
-  }
-  79.1767%,
   100% {
-    opacity: 0;
+    opacity: 1;
   }
 }
 
 @keyframes cycleFaceR2 {
   0% {
     opacity: 1;
+    animation-timing-function: step-end;
   }
-  12.51% {
+  40% {
+    opacity: 1;
+    animation-timing-function: step-end;
+  }
+  40.01% {
     opacity: 0;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   }
-  45.8433% {
-    opacity: 0;
+  80% {
+    opacity: 1;
   }
-  79.1767%,
   100% {
     opacity: 1;
   }

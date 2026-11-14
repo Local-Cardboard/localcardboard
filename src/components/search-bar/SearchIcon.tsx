@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import styles from "./search-icon.module.css";
 
 /**
@@ -16,13 +16,15 @@ import styles from "./search-icon.module.css";
  */
 export type SearchIconState = "rest" | "deck" | "stack" | "load" | "hint" | "found";
 
-// One run of the shuffle (search-icon.module.css, part 3).
-const RUN_MS = 400;
+// One run of the shuffle (search-icon.module.css, part 3), and when in it the
+// cards swap places unseen.
+const RUN_MS = 600;
+const SWAP_MS = 240;
 // How long the cards take to gather into the stack before the first run: from
 // the fan (or a found card), and from the magnifier (whose lens first becomes
 // a card). From the stack they are already there.
 // The first run starts a little before they have settled, so the two read as
-// one move; they are home well before the run's swap, 150ms in.
+// one move; they are home well before the run's swap, 240ms in.
 const GATHER_MS: Partial<Record<SearchIconState, number>> = { rest: 180, stack: 0 };
 const GATHER_FROM_FAN_MS = 120;
 // How long the cards take to go when a search is ended early (part 2).
@@ -30,6 +32,12 @@ const LEAVE_MS = 220;
 // A run's end caught this late or less is close enough: the cards have barely
 // left the stack, and are put back on it unseen.
 const LATE_MS = 40;
+// A wait for a run's end that fires later than that (a busy phone) still
+// stops on the end it waited for, up to this late, rather than playing a
+// whole extra run (the council, Nov 13). settle() puts the cards back on that
+// end, which is the pose this far into the next run: at 60ms, under 1px.
+// Later than that, one extra run is the lesser fault.
+const OVERSHOT_MS = 60;
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)");
 const onReducedMotion = (changed: () => void) => {
@@ -68,7 +76,6 @@ function useDrawnState(state: SearchIconState) {
   const run = useRef<HTMLSpanElement>(null);
   const [drawn, setDrawn] = useState(state);
   const loading = drawn === "load";
-  if (state !== drawn && !loading) setDrawn(state);
   // Where the shuffle's clock stood when this shuffle was asked for: a run
   // boundary, since it only ever pauses on one.
   const began = useRef(0);
@@ -77,35 +84,108 @@ function useDrawnState(state: SearchIconState) {
     const clock = run.current?.getAnimations().find((a) => "animationName" in a);
     began.current = Math.round(Number(clock?.currentTime ?? 0) / RUN_MS) * RUN_MS;
   }, [loading]);
+  // The bar was emptied mid-run: the fan opens while the run plays out under
+  // it (`tail` keeps the shuffle going to the run's end).
+  const [tail, setTail] = useState(false);
+  const tailOver = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const tailFrame = useRef(0);
+  const stopTailTimers = useCallback(() => {
+    clearTimeout(tailOver.current);
+    cancelAnimationFrame(tailFrame.current);
+  }, []);
+  // A search in flight, or an emptied bar's last run, is held while it
+  // leaves (data-out: the cards stop where they are and draw in); anything
+  // else is drawn at once.
+  const holding = loading || (tail && state === "rest");
+  if (state !== drawn && !holding) setDrawn(state);
+  useEffect(() => stopTailTimers, [stopTailTimers]);
+  const endTail = useCallback(() => {
+    stopTailTimers();
+    setTail(false);
+  }, [stopTailTimers]);
+  // Ends the tail on its run's end. Caught before the next run's swap (on
+  // time, or late on a busy phone), it ends there and settle() puts the cards
+  // back: under the open fan the swap would show, so a whole extra run is the
+  // worse fault (the council, Nov 13). Caught early, or past that swap, it
+  // looks again at the next end. While the clock is paused (the bar being
+  // left), it waits; the leave ends the tail itself. The clock is read in a
+  // frame, not in the timer: after a long task Chromium's clock, read from a
+  // timer, still says the last frame before it, which once let a whole extra
+  // run play under the fan (the council, Nov 13).
+  const endTailOnRunEnd = useCallback(() => {
+    const check = () => {
+      const clock = run.current?.getAnimations().find((a) => "animationName" in a);
+      const into = Number(clock?.currentTime ?? 0) % RUN_MS;
+      if (!clock) return setTail(false);
+      if (clock.playState === "running" && into < SWAP_MS) return setTail(false);
+      tailOver.current = setTimeout(
+        () => (tailFrame.current = requestAnimationFrame(check)),
+        Math.max(30, RUN_MS - into),
+      );
+    };
+    tailFrame.current = requestAnimationFrame(check);
+  }, []);
   useEffect(() => {
     if (state === drawn) return;
     let timer: ReturnType<typeof setTimeout>;
+    // The run end this wait is for, so a late timer still stops there. It
+    // lives as long as this one wait: a letter typed meanwhile starts a new
+    // wait, which owes that letter its own run.
+    let end: number | null = null;
     const draw = () => {
       const clock = run.current?.getAnimations().find((a) => "animationName" in a);
       const moves = clock && !reducedMotion().matches;
-      if (state === "rest" || !moves) return setDrawn(state);
+      if (state === "rest" || !moves) {
+        // Once the leave is over, out of sight, an emptied bar's last run
+        // ends too: left on, it would play on the next tap (the council).
+        if (state === "rest") endTail();
+        return setDrawn(state);
+      }
       // In the animation's own time: not divided by its playbackRate. A page
       // slowed by the motion inspector slows that rate and these timers
       // alike, so dividing would count the slow-down twice.
       const now = Number(clock.currentTime ?? 0);
       const into = now % RUN_MS;
-      if (clock.playState !== "running") {
+      const running = clock.playState === "running";
+      // Emptied (the fan, as on the first tap): the letter is gone, so no run
+      // is owed (Ronny, Nov 13; the council). Still gathering, the fan opens
+      // at once. Mid-run, it waits for the swap, which is unseen only with
+      // the cards on the stack's places, and then opens over the rest of the
+      // run, so the cards come home and fan out as one move.
+      if (state === "deck") {
+        if (!running || into <= LATE_MS) return setDrawn(state);
+        if (into <= SWAP_MS) {
+          timer = setTimeout(draw, SWAP_MS + 1 - into);
+          return;
+        }
+        stopTailTimers();
+        setTail(true);
+        tailOver.current = setTimeout(endTailOnRunEnd, RUN_MS - into);
+        return setDrawn(state);
+      }
+      if (!running) {
         // The cards are still gathering. A shuffle asked for is owed one
         // whole run (one letter, one shuffle): look again shortly.
         timer = setTimeout(draw, 30);
         return;
       }
-      // Stop on a run's end. Part-way through, wait for it: also when this
-      // timer fired late (a busy page, as when results arrive) and the next
-      // run is under way, and for the first run, however soon the answer came.
+      // The run end this was waiting for has passed, by a little or (on a
+      // busy phone) by more: stop there; settle() puts the cards back on it.
+      if (end !== null && now >= end && now - end <= OVERSHOT_MS) return setDrawn(state);
+      // Stop on a run's end. Part-way through, wait for it, and for the
+      // first run, however soon the answer came.
       const owed = now - began.current < RUN_MS - LATE_MS;
-      if (into > LATE_MS || owed) timer = setTimeout(draw, RUN_MS - into);
-      else setDrawn(state);
+      if (into > LATE_MS || owed) {
+        end = now - into + RUN_MS;
+        timer = setTimeout(draw, RUN_MS - into);
+      } else setDrawn(state);
     };
     timer = setTimeout(draw, state === "rest" ? LEAVE_MS : 0);
     return () => clearTimeout(timer);
-  }, [state, drawn]);
-  return { drawn, run, leaving: loading && state === "rest" };
+  }, [state, drawn, endTail, endTailOnRunEnd, stopTailTimers]);
+  // Leaving the bar ends a search early: the cards hold where they are and
+  // draw in, also when an emptied bar's last run is still playing out.
+  return { drawn, run, tail, endTail, leaving: (loading || tail) && state === "rest" };
 }
 
 /**
@@ -138,7 +218,7 @@ function Card({ found = false }: { found?: boolean }) {
  * search-icon.module.css.
  */
 export function SearchIcon({ state }: { state: SearchIconState }) {
-  const { drawn, run, leaving } = useDrawnState(state);
+  const { drawn, run, tail, endTail, leaving } = useDrawnState(state);
   const icon = useRef<HTMLSpanElement>(null);
   // The state drawn before this one: coming from the magnifier, the cards
   // wait for the lens to become a card before they move.
@@ -151,7 +231,10 @@ export function SearchIcon({ state }: { state: SearchIconState }) {
   // on the stack, the greys exactly between two swaps.
   const [gathered, setGathered] = useState(false);
   if (!loading && gathered) setGathered(false);
-  const go = loading && gathered;
+  // Typing again while an emptied bar's last run plays out: the shuffle is
+  // already going, so it simply goes on.
+  if (loading && tail && !gathered) setGathered(true);
+  const go = (loading && gathered) || tail;
   const gatherMs = GATHER_MS[seen.from] ?? GATHER_FROM_FAN_MS;
   useEffect(() => {
     if (!loading || gathered) return;
@@ -173,13 +256,17 @@ export function SearchIcon({ state }: { state: SearchIconState }) {
   useEffect(
     () =>
       onReducedMotion(() => {
+        // Whatever was playing stops here, an emptied bar's last run too:
+        // left going, it would play on under the open fan once motion is
+        // back, and show the run's hidden swap (the council, Nov 13).
+        endTail();
         setGathered(false);
         settle(icon.current);
         // The cards may be anywhere between the fan and the stack now: give
         // them the fan's full time to gather, wherever they came from.
         setSeen((was) => ({ ...was, from: "deck" }));
       }),
-    [],
+    [endTail],
   );
   // With reduced motion a search in flight shows as the cards fading to 70%
   // and back (Ronny's pick over 55%). It is run from here, not from CSS, so
@@ -190,14 +277,17 @@ export function SearchIcon({ state }: { state: SearchIconState }) {
     const el = cards.current;
     if (!el || !reduced || !loading) return;
     // The curve is on each keyframe, so the fade rests at full and at 70%;
-    // as an option it would shape the whole second into a blink.
-    // The bar's own curves (search-bar.module.css).
+    // as an option it would shape the whole 600ms into a blink. It is the
+    // shuffle's own gentle curve (--shuffle), over a run: a letter keeps the
+    // search going 300ms, half a pulse, so one letter fades to 70% and then
+    // settles back. On the house curve over 1000ms the cards sat still for
+    // 200ms and then blinked (the council, Nov 13).
     const css = getComputedStyle(el);
-    const ease = css.getPropertyValue("--sb-move").trim() || "ease-in-out";
+    const ease = css.getPropertyValue("--shuffle").trim() || "ease-in-out";
     const settleEase = css.getPropertyValue("--sb-ease-out").trim() || "ease-out";
     const pulse = el.animate(
       [{ opacity: 1, easing: ease }, { opacity: 0.7, easing: ease }, { opacity: 1 }],
-      { duration: 1000, iterations: Infinity },
+      { duration: RUN_MS, iterations: Infinity },
     );
     return () => {
       const from = getComputedStyle(el).opacity;

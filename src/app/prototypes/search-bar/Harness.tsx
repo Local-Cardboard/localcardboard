@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   FILTER_SETS,
   LONGEST_NAME,
@@ -11,6 +11,7 @@ import {
 import { SearchBar } from "@/components/search-bar/SearchBar";
 import { siteFont } from "@/components/site-font";
 import styles from "./harness.module.css";
+import { TYPING, play } from "./typing";
 
 // The search bar Ronny kept (docs/agents/design.md § Designing a component,
 // step 2), on a page for trying it with hard content. The picker is gone:
@@ -43,6 +44,9 @@ import styles from "./harness.module.css";
 //    and Vanish Input", which Ronny brought) → Original; Back 15, Back 5, Through
 //    15, Through 5 → Through 15, kept: the words leave 15px upward and come
 //    back up from 15px below, 300ms at a constant speed.
+// 8. Nov 13: "Search cards", after a council round: Now, Gentle, Hold + blur,
+//    Instant → Instant: keys never move the words; the clear button fades
+//    them back in.
 
 // DESIGN.md § Known hard content, the lines that fit a search bar.
 const SAMPLES = [
@@ -78,11 +82,24 @@ export function Harness() {
   const [status, setStatus] = useState<"idle" | "searching" | "found">("idle");
 
   const filters = on ? filterSet(setKey) : [];
+  // The typing being played into the bar, if any; a new one stops the last.
+  const playing = useRef(0);
+  const phone = useRef<HTMLDivElement>(null);
 
   return (
     <div className={styles.page}>
       {/* The phone: 375px, dark ground. Parts not designed yet are labelled boxes. */}
-      <div className={styles.phone} data-frame="Phone" style={siteFont}>
+      <div
+        ref={phone}
+        className={styles.phone}
+        data-frame="Phone"
+        style={siteFont}
+        // An edit of one's own (typing, pasting, cutting, dropping) stops a
+        // typing sample that is playing; the sample's own edits are synthetic.
+        onInput={(e) => {
+          if (e.nativeEvent.isTrusted) playing.current++;
+        }}
+      >
         <div className={styles.box} style={{ height: 56 }}>
           Top bar
         </div>
@@ -160,15 +177,41 @@ export function Harness() {
         </p>
         <div className={styles.samples}>
           {SAMPLES.map((s) => (
-            <button key={s.label} type="button" onClick={() => setText(s.text)}>
+            <button
+              key={s.label}
+              type="button"
+              onClick={() => {
+                // A chosen text stops a typing sample that is playing.
+                playing.current++;
+                setText(s.text);
+              }}
+            >
               {s.label}
             </button>
           ))}
         </div>
         <p>
+          <strong>Typing to try</strong> (played into the bar, to watch the icon)
+        </p>
+        <div className={styles.samples}>
+          {TYPING.map((t) => (
+            <button
+              key={t.label}
+              type="button"
+              onClick={() => {
+                const input = phone.current?.querySelector<HTMLInputElement>('input[name="q"]');
+                if (!input) return;
+                const id = ++playing.current;
+                void play(input, t.steps, () => playing.current === id);
+              }}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <p>
           Advanced search isn&rsquo;t designed yet, so the round button just turns the chosen sample
-          filters on and off. Dashed squares are slots for your Quiver icons: search, clear,
-          advanced search, open.
+          filters on and off.
         </p>
       </div>
     </div>

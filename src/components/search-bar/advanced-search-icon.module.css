@@ -1,0 +1,73 @@
+/* The advanced-search icon (AdvancedSearchIcon.tsx). It sits in the round
+   button and takes its colour (currentColor), its background and its curve
+   (--sb-move) from the search bar. Lines are 1.5px. */
+
+.icon {
+  position: relative;
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  /* A press goes to the button around it. */
+  pointer-events: none;
+  /* The bars cut their tracks by showing the button through them. */
+  background: inherit;
+}
+
+/* A lane holds one track and its bar. It draws nothing itself; it only passes
+   the background down. */
+.lane {
+  display: contents;
+  background: inherit;
+}
+
+.track {
+  position: absolute;
+  left: 2.5px;
+  /* On the half-pixel grid, so the line isn't smeared over an extra row. */
+  top: round(down, calc(var(--lane) - 0.75px), 0.5px);
+  width: 15px;
+  height: 1.5px;
+  border-radius: 0.75px;
+  background: currentColor;
+}
+
+/* The bar: 1.5px wide, 5.5px tall, with a 1.5px gap cut each side. It is
+   centred on the track as the track is snapped, so it stands 2px clear above
+   and below it. Going on, each bar starts a little after the one above
+   (--delay); going back, they all go together and a little quicker. The bars
+   move across the icon rather than come or go, so they take the house
+   ease-in-out (STANDARDS.md: moving on screen). */
+.bar {
+  position: absolute;
+  left: 0;
+  top: calc(round(down, calc(var(--lane) - 0.75px), 0.5px) - 2px);
+  width: var(--gap);
+  height: 5.5px;
+  background: inherit;
+  transition: transform 180ms var(--sb-move);
+}
+
+.icon[data-on] .bar {
+  transition-duration: 220ms;
+  transition-delay: var(--delay, 0ms);
+}
+
+.bar::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 0.75px);
+  top: 0;
+  width: 1.5px;
+  height: 5.5px;
+  border-radius: 0.75px;
+  background: currentColor;
+}
+
+/* Reduced motion: nothing slides; the bars are simply in their new places. */
+@media (prefers-reduced-motion: reduce) {
+  .bar,
+  .icon[data-on] .bar {
+    transition: none;
+  }
+}

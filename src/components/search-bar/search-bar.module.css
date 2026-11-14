@@ -19,18 +19,21 @@
   --sb-button-icon: var(--color-text-muted);
   --sb-count: var(--color-primary-bright);
   --sb-count-text: var(--color-on-primary-bright);
-  --sb-line-text: var(--color-text); /* values, "+4 more" */
-  --sb-line-label: var(--color-text-muted); /* field names; and / or / not; the open arrow */
-  --sb-line-pressed: var(--color-surface);
-  --sb-panel: var(--color-surface-raised);
+  --sb-line-text: var(--color-text); /* "Applied filters", the ledger's values */
+  --sb-line-label: var(
+    --color-text-muted
+  ); /* the ledger's field names; and / or / not; the open arrow */
+  --sb-line-pressed: var(--color-surface-raised); /* the line's card, pressed */
+  /* The ledger's card: the bar's own ground, with a 1px edge to stand off the
+     page (Ronny, Nov 13, over the panel gray, which "doesn't really match our
+     color scheme"). */
+  --sb-panel: var(--color-surface);
   --sb-panel-edge: var(--color-border);
   --sb-panel-text: var(--color-text); /* values, "Clear filters" */
   --sb-action-pressed: var(--color-border);
-  --sb-shadow: var(--color-shadow);
 
   --sb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  /* What moves or morphs on screen eases in and out: the icon's morph, and the
-     words that come back beside it. */
+  /* What moves or morphs on screen eases in and out: the icon's morph. */
   --sb-move: cubic-bezier(0.77, 0, 0.175, 1);
   /* How long anything takes to fade out: quicker than it came in. SearchBar.tsx
      takes it out of the page after the same time (LEAVE_MS). */
@@ -45,14 +48,6 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-.iconSlot {
-  flex: none;
-  display: block;
-  box-sizing: border-box;
-  border: 1px dashed currentColor;
-  border-radius: 3px;
 }
 
 /* The round advanced-search button. */
@@ -74,10 +69,16 @@
   transition: transform 140ms var(--sb-ease-out);
 }
 
-/* A press shrinks it and lightens it, the moment the finger lands. */
+/* A press shrinks it and lightens it, the moment the finger lands. Only a
+   finger or a mouse shrinks it: a key (Space) only lightens it, since
+   keyboard actions get no motion (the council, Nov 13). */
 .filterButton:active,
 .search[data-show="pressed"] .filterButton {
   background: var(--sb-button-pressed);
+}
+
+.filterButton:not(:focus-visible):active,
+.search[data-show="pressed"] .filterButton {
   transform: scale(0.96);
 }
 
@@ -89,9 +90,21 @@
   outline-offset: 2px;
 }
 
+/* With a mouse, a hover shows what can be pressed: the press's own colour,
+   in 150ms on ease-out, and gone the same way. A press lands at once. */
 @media (hover: hover) and (pointer: fine) {
+  .filterButton {
+    transition:
+      transform 140ms var(--sb-ease-out),
+      background-color 150ms ease-out;
+  }
+
   .filterButton:hover {
     background: var(--sb-button-pressed);
+  }
+
+  .filterButton:active {
+    transition-duration: 140ms, 0ms;
   }
 }
 
@@ -133,7 +146,18 @@
   transition-duration: var(--sb-leave);
 }
 
-/* 44px to press, a 16px icon to see. */
+/* 44px to press, a 16px icon to see (ClearIcon.tsx). The button does the
+   coming and going; the icon holds still inside it.
+
+   It comes with the first letter, in 180ms, as "Search cards" goes (at
+   once). It goes when the bar is emptied, in 250ms on the strong ease-out,
+   with the fan opening. Going in the bar's quicker fade-out time, it was
+   gone before anything else had moved (Ronny, Nov 13).
+
+   Its fade has the gentle ease-out, not the strong one: on the strong curve
+   a fade this short is nine-tenths over in its first two frames, and on a
+   phone that read as a jump (Ronny, Nov 13: "choppy"). The growing keeps the
+   strong curve; both are ease-outs, one family. */
 .clear {
   flex: none;
   display: grid;
@@ -149,21 +173,26 @@
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   opacity: 0;
-  transform: scale(0.8);
+  transform: scale(0.85);
   pointer-events: none;
   transition:
-    opacity 120ms var(--sb-ease-out),
-    transform 120ms var(--sb-ease-out);
+    opacity 250ms ease-out,
+    transform 250ms var(--sb-ease-out);
 }
 
 .clear[data-shown] {
   opacity: 1;
   transform: scale(1);
   pointer-events: auto;
+  transition:
+    opacity 180ms ease-out,
+    transform 180ms var(--sb-ease-out);
 }
 
-.clear[data-shown]:active {
+/* The press is the round button's: a small shrink in 140ms. */
+.clear[data-shown]:not(:focus-visible):active {
   transform: scale(0.96);
+  transition-duration: 180ms, 140ms;
 }
 
 /* The bar: icon, field, clear. */
@@ -201,24 +230,44 @@
   font: inherit;
   /* Never under 16px, whatever the reader's text size: smaller, and iPhones zoom the page on focus. */
   font-size: max(1rem, 16px);
-  /* A long search fades out before the clear button instead of being cut. */
-  mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+  /* A long search fades out at the edge where it is cut off, instead of
+     being cut. SearchBar.tsx says which edges are (data-cut), from where the
+     field is scrolled: typing past the end scrolls the start out of sight,
+     and the end, where the caret is, stays clear of the fade. Faded on the
+     right while typing at the end, the caret was lost (Ronny, Nov 13). */
+  --fade-start: 0px;
+  --fade-end: 0px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-start),
+    black calc(100% - var(--fade-end)),
+    transparent
+  );
+}
+
+.input[data-cut~="start"] {
+  --fade-start: 20px;
+}
+
+.input[data-cut~="end"] {
+  --fade-end: 20px;
 }
 
 /* The field's own placeholder is kept for what reads the page without our
-   styles, and hidden: `.words` draws it, so it can move. */
+   styles, and hidden: `.words` draws it, so it can fade after a clear. */
 .input::placeholder {
   color: transparent;
 }
 
-/* "Search cards", exactly where typed text starts. The first letter sends it
-   15px up and out; when the bar is cleared it comes back up from 15px below
-   (Ronny's "Through 15", Nov 9, from Aceternity UI's vanish input). It starts
-   fast and settles, out in 180ms (SearchBar.tsx's WORDS_MS). Coming back is
-   timed with the icon's morph, below. */
+/* "Search cards", exactly where typed text starts. Keys never move it:
+   typing, pasting and deleting hide and show it in the same frame as the
+   text, since a keyboard action is repeated hundreds of times a day (Ronny's
+   "Instant", Nov 13, from the council; until then it rose 15px out and back,
+   "Through 15", Nov 9). */
 .words {
   position: absolute;
-  left: 44px;
+  left: 48px;
   top: 0;
   height: 100%;
   display: flex;
@@ -229,31 +278,17 @@
   white-space: nowrap;
   color: var(--sb-placeholder);
   font-size: max(1rem, 16px);
-  /* Coming back. The words only come back when the bar is emptied, which is
-     also when the cards beside them morph back into the magnifier
-     (search-icon.module.css, part 1). The two are one gesture: the same
-     curve, the same 30ms start and the same end, so the words rise as the
-     lens widens and both are home at 290ms. On their own quick ease-out the
-     words had landed before the icon had visibly begun. */
-  transition:
-    opacity 260ms var(--sb-move) 30ms,
-    transform 260ms var(--sb-move) 30ms;
 }
 
-/* Leaving answers a letter typed, so it starts fast and at once. */
-.words[data-leaving] {
-  opacity: 0;
-  transform: translateY(-15px);
-  transition:
-    opacity 180ms var(--sb-ease-out),
-    transform 180ms var(--sb-ease-out);
+/* The clear button is a press, not a key: after it the words fade back in,
+   opacity only, in 150ms. */
+.words[data-fade] {
+  transition: opacity 150ms var(--sb-ease-out);
 }
 
-/* Only after something has been typed: on first paint the words don't move. */
 @starting-style {
-  .words[data-returning] {
+  .words[data-fade] {
     opacity: 0;
-    transform: translateY(15px);
   }
 }
 
@@ -263,31 +298,75 @@
   gap: 8px;
 }
 
+/* Holds the row under the bar. Once the line or notice in it has faded out,
+   the row closes in 200ms and the page comes up with it, on the ease-in-out,
+   since it moves on screen. Dropping out at once, it jumped the page 52px
+   with nobody touching it (the UI review, Nov 13). Opening, the row is there
+   at once: what fills it comes in on its own. */
+.underShell {
+  /* The line and the notice are each 44px; the ledger lies over the page,
+     out of this box. */
+  height: 44px;
+  /* The bar's own gap to the round button (Ronny, Nov 13: at 2px the open
+     card was cramped against the bar). */
+  margin-top: 8px;
+}
+
+/* The line or notice is gone by now, so the row's own height closes. */
+.underShell[data-collapsing] {
+  height: 0;
+  margin-top: 0;
+  overflow: hidden;
+  transition:
+    height 200ms var(--sb-move),
+    margin-top 200ms var(--sb-move);
+}
+
 /* The line and the "Filters cleared" notice share one place, so one fades
    out as the other fades in and nothing below moves. */
 .under {
   position: relative;
   display: grid;
-  /* One column that can shrink: a long first filter is cut with "…", it never widens the row. */
+  /* One column that can shrink: long field names are cut with "…", they never widen the row. */
   grid-template-columns: minmax(0, 1fr);
-  margin-top: 2px;
 }
 
-.under > :is(.line, .notice) {
+.under > :is(.lineRow, .notice) {
   grid-area: 1 / 1;
 }
 
-/* The summary line: 44px to press. */
+/* The line's row. The ledger's card is placed against it (Base UI's
+   popover, SearchBar.tsx), so the card spans the whole row however short
+   the line is. */
+.lineRow {
+  position: relative;
+  /* Empty once "Clear filters" has taken the line, it lies over the notice:
+     only the line itself takes a press or a pointer. */
+  pointer-events: none;
+}
+
+.lineRow > .line {
+  pointer-events: auto;
+}
+
+/* The summary line: its words and the arrow, no card, as wide as they are,
+   under the round button with the count, so it reads as that button's
+   (Ronny's "Beneath", Nov 13: the full-width line "spans the entire
+   screen"). 44px tall to press; only the words can be pressed, not the row
+   beside them.
+   Open, it stays as it is; the ledger is a card of its own under it. */
 .line {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
   height: 44px;
-  margin: 0;
-  padding: 0 8px 0 14px;
+  margin: 0 0 0 auto;
+  padding: 0 12px 0 14px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 22px;
   background: transparent;
   color: var(--sb-line-text);
   font: inherit;
@@ -298,9 +377,31 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+  /* Its own layer, so the press's pill (::before) sits under its words. */
+  isolation: isolate;
   transition:
     opacity 200ms var(--sb-ease-out),
-    transform 200ms var(--sb-ease-out);
+    transform 140ms var(--sb-ease-out);
+}
+
+/* A press shows a pill behind the words and, from a finger or a mouse,
+   shrinks them a little, as the round button beside it does: scale 0.96,
+   140ms each way. */
+.line::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.line:active::before {
+  background: var(--sb-line-pressed);
+}
+
+.line:not(:focus-visible):active {
+  transform: scale(0.96);
 }
 
 /* Filters coming on: the line drops in from the bar. */
@@ -312,10 +413,10 @@
 }
 
 /* The line and the notice trade places as one soft crossfade: the same 200ms
-   and the same gentle curve for both, nothing sliding, and a 2px blur at the
+   on `ease` for both, nothing sliding, and a 2px blur at the
    faint end so the two lines of words read as one changing into the other.
    (A fast fade-out under a fast, sliding fade-in showed both at once.) */
-.under:has(.notice) > .line,
+.under:has(.notice) .line,
 .notice {
   transition:
     opacity 200ms ease,
@@ -323,7 +424,7 @@
 }
 
 @starting-style {
-  .under:has(.notice) > .line,
+  .under:has(.notice) .line,
   .notice {
     opacity: 0;
     transform: none;
@@ -337,24 +438,29 @@
   filter: blur(2px);
 }
 
+/* From the keyboard ("Clear filters" or Undo pressed with a key), the two
+   trade places at once (SearchBar.tsx's data-snap). */
+.under .line[data-snap],
+.under .notice[data-snap] {
+  transition: none;
+}
+
 /* With no notice to trade with, the line just fades, quickly. */
-.under:not(:has(.notice)) > .line[data-leaving] {
+.under:not(:has(.notice)) .line[data-leaving] {
   transition-duration: var(--sb-leave);
 }
 
-/* "Filters cleared" and Undo, where the line was. */
+/* "Filters cleared" and Undo, where the line was: at the right, as the line
+   is, so one fades into the other in the same place. */
 .notice {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 2px;
   height: 44px;
   padding: 0 4px 0 14px;
   color: var(--sb-line-label);
   font-size: 0.875rem;
-}
-
-.line:active {
-  background: var(--sb-line-pressed);
 }
 
 .lineWords {
@@ -364,63 +470,74 @@
   text-overflow: ellipsis;
 }
 
-.more {
-  flex: none;
-  white-space: nowrap;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
+/* The open arrow's box. The arrow points down at the ledger and turns over
+   while it is open: 200ms on the strong ease-out as the ledger comes, 140ms
+   back as it goes, so it ends with it. From the keyboard, or as Undo brings
+   a fading line back, it turns at once; while the line fades out it holds
+   still (SearchBar.tsx). Its centre sits under the round button's. */
 .chevron {
   flex: none;
   display: grid;
   place-items: center;
   width: 24px;
   height: 24px;
-  margin-inline-start: auto;
   color: var(--sb-line-label);
-  transition: transform 180ms var(--sb-ease-out);
+  transition: transform 140ms var(--sb-ease-out);
 }
 
-.line[aria-expanded="true"] > .chevron {
+.chevron[data-turned] {
   transform: rotate(180deg);
+  transition-duration: 200ms;
 }
 
-/* The panel floats over the page and grows from the line that opened it. A
-   very long set scrolls inside it; "Clear filters" stays in reach. */
-.panel {
-  position: absolute;
+.chevron[data-snap] {
+  transition: none;
+}
+
+/* Base UI places the card: 4px under the line's row, as wide as it, over
+   the page, so nothing below moves. */
+.positioner {
   z-index: 1;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  border: 1px solid var(--sb-panel-edge);
-  border-radius: 16px;
+  width: var(--anchor-width);
+}
+
+/* The ledger (Ronny's "Beneath", Nov 13): a card of its own, popping out
+   from the arrow, where the finger was: in from 97% and 4px up, its opacity
+   in 180ms and the rest in 200ms, on the strong ease-out; out the same way
+   in 140ms. Base UI marks it coming (data-starting-style) and going
+   (data-ending-style), and keeps it in the page until it has gone. From
+   the keyboard (Enter, Space, Escape) it opens and closes at once. */
+.panel {
+  box-sizing: border-box;
+  padding-top: 12px;
+  border-radius: 22px;
   background: var(--sb-panel);
-  box-shadow: 0 12px 32px var(--sb-shadow);
-  transform-origin: 24px 0;
+  box-shadow: inset 0 0 0 1px var(--sb-panel-edge);
+  outline: 0;
+  transform-origin: calc(100% - 24px) 0;
   transition:
     opacity 180ms var(--sb-ease-out),
-    transform 180ms var(--sb-ease-out);
+    transform 200ms var(--sb-ease-out);
 }
 
-@starting-style {
-  .panel {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-}
-
-.panel[data-leaving] {
+.panel[data-starting-style],
+.panel[data-ending-style] {
   opacity: 0;
-  transform: scale(0.96);
-  transition-duration: var(--sb-leave);
+  transform: translateY(-4px) scale(0.97);
+}
+
+.panel[data-ending-style] {
+  transition-duration: 140ms;
+}
+
+.panel[data-snap] {
+  transition: none;
 }
 
 /* A set too long for the panel scrolls inside it; the fade at the bottom says there's more. */
 .body {
   max-height: 300px;
-  padding: 14px 14px 18px;
+  padding: 2px 14px 18px;
   mask-image: linear-gradient(to bottom, black calc(100% - 18px), transparent);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -453,6 +570,11 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+  transition: transform 140ms var(--sb-ease-out);
+}
+
+.textButton:not(:focus-visible):active {
+  transform: scale(0.96);
 }
 
 .textButton:active {
@@ -465,9 +587,35 @@
   inset: -4px 0;
 }
 
-/* Field names and joining words, one step back from the values. */
-.quiet {
-  color: var(--sb-line-label);
+/* The line and the text buttons hover as the round button does (above): a
+   step lighter than their press, in 150ms on ease-out; a press lands at once. */
+@media (hover: hover) and (pointer: fine) {
+  .line::before {
+    transition: background-color 150ms ease-out;
+  }
+
+  .line:hover::before {
+    background: var(--sb-line-pressed);
+  }
+
+  .line:active::before {
+    transition-duration: 0ms;
+  }
+
+  .textButton {
+    transition:
+      background-color 150ms ease-out,
+      transform 140ms var(--sb-ease-out);
+  }
+
+  .textButton:hover {
+    background: var(--sb-line-pressed);
+  }
+
+  .textButton:active {
+    background: var(--sb-action-pressed);
+    transition-duration: 0ms, 140ms;
+  }
 }
 
 /* Ledger: fields left, values right. */
@@ -505,40 +653,75 @@
 }
 
 /* Reduced motion: nothing moves or shuffles. What comes and goes still fades,
-   so a change is seen; presses swap at once. The icon's own rules are in
+   so a change is seen; presses only lighten. The icon's own rules are in
    search-icon.module.css. */
 @media (prefers-reduced-motion: reduce) {
   .filterButton,
-  .clear,
-  .chevron {
+  .chevron,
+  .chevron[data-turned],
+  .underShell[data-collapsing] {
     transition: none;
   }
 
-  .badge,
-  .line,
-  .panel,
-  .words {
+  .clear:not([data-shown]) {
+    transform: none;
+  }
+
+  .clear,
+  .badge {
     transition-property: opacity;
   }
 
-  .words[data-leaving] {
+  .badge[data-leaving] {
     transform: none;
   }
 
-  .badge[data-leaving],
-  .panel[data-leaving] {
-    transform: none;
-  }
-
-  .under > :is(.line, .notice)[data-leaving] {
+  .under :is(.line, .notice)[data-leaving] {
     filter: none;
+  }
+
+  /* The ledger doesn't move: it fades in and out, 150ms. */
+  .panel,
+  .panel[data-starting-style],
+  .panel[data-ending-style] {
+    transform: none;
+    transition: opacity 150ms ease-out;
+  }
+
+  .panel[data-snap] {
+    transition: none;
+  }
+
+  /* The line doesn't drop in. */
+  .line {
+    transition: opacity 200ms var(--sb-ease-out);
+  }
+
+  /* The line and the notice trade places by opacity alone, unblurred. */
+  .under:has(.notice) .line,
+  .notice {
+    transition: opacity 200ms ease;
+  }
+
+  /* From the keyboard they still trade places at once: the rule above
+     outranks the one outside this block. */
+  .under .line[data-snap],
+  .under .notice[data-snap] {
+    transition: none;
+  }
+
+  /* Presses only lighten; nothing shrinks. */
+  .filterButton:not(:focus-visible):active,
+  .clear[data-shown]:not(:focus-visible):active,
+  .line:not(:focus-visible):active,
+  .textButton:not(:focus-visible):active {
+    transform: none;
   }
 
   @starting-style {
     .badge,
-    .panel,
-    .words[data-returning],
-    .under > :is(.line, .notice) {
+    .under :is(.line, .notice),
+    .under:has(.notice) .line {
       transform: none;
       filter: none;
     }

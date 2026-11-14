@@ -24,17 +24,17 @@ export const previewComponents: PreviewComponent[] = [
   {
     name: "Search bar",
     status: "kept Nov 9 · not approved yet",
-    note: "Every frame is live: type, clear, open the ledger, clear the filters and undo. Type a first letter in an empty bar to see “Search cards” leave, and clear it to see the words come back. The round button turns a frame's sample filters off and on. Colour is in two small places: the caret and the filter count. The outline while typing is a neutral gray. The bar has no loading, empty or error state of its own; those belong to autocomplete and the status panel.",
+    note: "Every frame is live: type, clear, open the ledger, clear the filters and undo. “Search cards” goes and comes with the text, without moving; after the clear button it fades back in. The round button turns a frame's sample filters off and on. Colour is in two small places: the caret and the filter count. The outline while typing is a neutral gray. The bar has no loading, empty or error state of its own; those belong to autocomplete and the status panel.",
     roles: [
       { part: "The page", roles: ["bg"] },
       { part: "The bar, the round button", roles: ["surface"] },
-      { part: "A pressed round button", roles: ["surface-raised"] },
+      { part: "A pressed round button; the line, pressed", roles: ["surface-raised"] },
       {
-        part: "Typed text; summary and ledger values; “+4 more”; “Clear filters”; “Undo”",
+        part: "Typed text; “Applied filters”; ledger values; “Clear filters”; “Undo”",
         roles: ["text"],
       },
       {
-        part: "Placeholder; field names; AND / OR / NOT; “Filters cleared”; magnifier, deck cards and the other icons",
+        part: "Placeholder; the ledger's field names; AND / OR / NOT; “Filters cleared”; magnifier, deck cards and the other icons",
         roles: ["text-muted"],
       },
       { part: "Outline while typing; the outline of a focused button", roles: ["focus"] },
@@ -44,7 +44,7 @@ export const previewComponents: PreviewComponent[] = [
         roles: ["primary-bright", "on-primary-bright"],
       },
       { part: "Found card", roles: ["accent"] },
-      { part: "Ledger panel, its edge, its shadow", roles: ["surface-raised", "border", "shadow"] },
+      { part: "Ledger card, its edge", roles: ["surface", "border"] },
     ],
     states: [
       { label: "Empty", render: () => <SearchBarFrame /> },
