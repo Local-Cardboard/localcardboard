@@ -144,6 +144,14 @@ The popup form that writes search syntax into the search bar, and fills itself i
 A place and a distance from it, chosen by the player. Only listed shops inside it count when search shows who has a card in stock.
 _Avoid_: range, radius, location (the place alone)
 
+**Home screen**:
+The first screen a player sees at the site's address. It holds the search bar; the results are another screen.
+_Avoid_: home page, search page, landing page
+
+**Recently viewed**:
+The cards whose card view a player last opened, newest first, kept in that player's browser.
+_Avoid_: recent searches, history
+
 **Representative printing**:
 The printing whose image stands for a card in search results.
 

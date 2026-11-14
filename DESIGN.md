@@ -16,13 +16,13 @@ The spec every screen is built and reviewed against. Written with Ronny in an in
 3. **Read the card:** rules, legality, other printings, including which printings nearby shops have (full art, foil…) without going back and forth.
 4. **Check a deck list** against the shops.
 5. **Look at a shop:** hours, address, contact.
-6. **Browse trending.** It lives on the home page under the search bar. The search bar still has the most weight there.
+6. **Browse trending.** Later, once the site has traffic to measure it from (Ronny, Nov 14, 2026); it is not on the home screen at launch.
 
 A one-card search goes straight to that card's view (players expect this from Scryfall).
 
 ## First feature to design
 
-Find a card: search page → results → card view → shop page, all the way through, before any other flow.
+Find a card: home screen → results → card view → shop page, all the way through, before any other flow.
 
 ## Working rules for the look
 
@@ -56,7 +56,7 @@ The look itself is open and is built up one component at a time. These rules sta
 - **No infinite scroll and no pull-to-refresh lottery.** Results have an end.
 - **Trending is a plain list,** not a slot machine.
 - **Protective defaults:** restock alerts and any email are opt-in, and unsubscribing takes one tap.
-- **Location is never saved** (decision 74).
+- **Location is never saved** by us (decision 74). The search area a player sets is kept in their own browser.
 - **Nothing is locked behind an account.** A player can make one, but it only adds keeping things (such as a list) across browsers and devices. We say so once, where it matters (next to a saved list), never in a popup or banner. The wording is decided with player accounts (its ticket, #212, was closed unanswered on Nov 14, 2026).
 - **A searching player is never asked to sign in.**
 
@@ -88,7 +88,7 @@ Principle 4's rules. Every screen passes these before Ronny reviews it. Lines ma
 **Navigation and the address bar**
 - The search, filters, sort and page number live in the web address, so refreshing or sharing keeps the view.
 - Back works everywhere and returns to the same scroll position in a list.
-- Every shared or refreshed link opens the right thing, never a 404 or the home page.
+- Every shared or refreshed link opens the right thing, never a 404 or the home screen.
 - Paging never loses its place or repeats results.
 - The page survives the browser reloading the tab in the background and turning the phone.
 
@@ -132,16 +132,36 @@ The site is built from **components** (one part of a screen with one job, approv
 
 Find a card's components, in the order they're designed (Ronny may move one ahead):
 
-1. **Search:** search bar (search icon, advanced-search button) → autocomplete, with the shared **status panel** (loading, empty, error, Try again) → search area → trending shelf → top bar (wordmark, and an *Account / lists* slot until player accounts are decided)
+1. **Home screen:** search bar (search icon, advanced-search button) → autocomplete, with the shared **status panel** (loading, empty, error, Try again) → search area line → shops near you → recently viewed → top bar (the wordmark alone) → footer
 2. **Results:** result card → grid size control → floating filter/sort (sort and filters live only here) → results header (the count) → page controls → "did you mean"
 3. **Card view:** card summary → stock list header → stock line → market price → printing finder → card details
 4. **Shop page:** shop header → hours → contact links → map
 
-A component named later (such as the shop picker) is added to its screen's list the day Ronny names it.
+A component named later (such as the shop picker, or the list of all shops that "All shops" opens) is added to its screen's list the day Ronny names it.
 
 **Icons** are made by Ronny and Claude together (from Nov 9, 2026; before that they were Ronny's alone, from Quiver); a labelled placeholder stands in until each is made. **Card symbols** are Scryfall's, shown unchanged and in their own colours, like card images.
 
 Each approved component gets an entry below: its job, parts, states, sizes and type, the icons it uses, and where it lives in Paper.
+
+### Home screen
+
+What the screen holds, agreed with Ronny on Nov 14, 2026 (plan #439). Its components are designed one at a time; this is the list they fill. Top to bottom:
+
+1. **Top bar:** the wordmark alone. No menu and no account slot.
+2. **One line** saying what the site does: "See which local shops have the card you want." (placeholder wording).
+3. **Search bar** (below). The keyboard waits for a tap; it never opens by itself when the screen loads.
+4. **Search area line:** the search area, or "All shops" when none is set. A tap opens the setter. The area is remembered in the player's browser.
+5. **Recently viewed**, shown once the player has opened a card:
+   - a card joins when its card view opens, however the player got there (a tap in the results, a one-card search, a shared link);
+   - the last 10, newest first; a card opened again moves to the front and is listed once; the printing the player looked at is remembered and reopened;
+   - a sideways row of card images, each with one line: "At 3 shops", or "No shop has it", counting any printing at counted shops. Whether a price fits is tried in Paper. No stock age here: each stock line on the card view has its own;
+   - one "Clear" for the whole row.
+6. **Shops near you:**
+   - with a search area, the 3 nearest counted shops, each with its name, distance, and open or closed with the next change ("Open · closes 9 pm"); a tap opens the shop page; "All shops" below them;
+   - with no search area, no shop rows (any three we picked would be favoured): "All 16 shops" and a nudge to set an area.
+7. **Footer:** Wizards' Fan Content notice (decision 51), a credit to Scryfall, a contact address, and "Own a shop? Get listed", which opens an email to us. Ronny may add to it.
+
+Left off at launch: trending, example searches, events, the newest set, and an entry for checking a deck list. "New at shops" is the likely next addition once real stock is in (M4). A location that follows a player across devices is parked until player accounts are decided.
 
 ### Search bar
 
@@ -238,6 +258,7 @@ A component lists which role each of its parts uses at the top of its stylesheet
 ## Decisions log
 
 - Nov 6, 2026: the brief above (#227). Polish means finish, not extras.
+- Nov 14, 2026: **the home screen's parts are agreed, and a component's look is designed in Paper first** (Ronny, grilled; plan #439). The screen is named the home screen everywhere. Trending is dropped until the site has traffic; in its place are recently viewed (cards, not searches: a search would make the player scroll a list of possibly hundreds again) and shops near you. The stock count stays on each recently viewed card, against Claude's first answer: seeing which shops have a card at a glance is the point of the site (Ronny). The top bar is the wordmark alone, since "All shops" sits under the shops. From the search bar Ronny learned that tuning the look before the motion is the better order, so each component's look is settled in Paper and the browser is for how it moves and behaves (`docs/agents/design.md`).
 - Nov 7, 2026: WCAG 2.2 AA is the accessibility bar for every screen (Ronny, #228).
 - Nov 8, 2026: every decision about the look is rolled back (Ronny): the personality (print textures, ASCII and dither, the ASCII mascot, hard corners, motion style), his notes on the references, the card view's form and the floating buttons. Kept: grayscale with colour from Sev, dark only, the logo never textured, wording, and everything about users, tasks, principles, ethics, the phone floor and the failure checklist. The look is designed again one component at a time instead of a whole screen at once. The rolled-back text is in git history (`DESIGN.md` before this entry) and on "Style exploration: the site's look" (#228).
 - Nov 8, 2026: the look is designed one component at a time, in the order under Components, starting with the search bar (Ronny, #233). Fonts are picked on the search bar; the type and spacing scales are written once three components are approved. Ronny brings back a floating filter/sort button as a component of its own, starting fresh.
