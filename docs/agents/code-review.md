@@ -12,7 +12,7 @@ For any agent reviewing code, on either vendor: what counts as a finding, how se
 
 **Our standards are stated in:**
 
-- `AGENTS.md`: hard rules and conventions
+- `AGENTS.md`: hard rules
 - `CODING_STANDARDS.md`: judgement rules agreed after past reviews
 - `docs/adr/`: one numbered decision a file; code that departs from one cites its number
 - `docs/architecture.md`: the design those decisions add up to

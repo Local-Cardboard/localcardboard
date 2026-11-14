@@ -6,10 +6,8 @@ These rules hold for every agent here, Claude and Codex alike. Your task or brie
 
 This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it. That covers technical and code decisions; features, costs and outside rules stay Ronny's.
 
-## Stack
+## Hosting
 
-- TypeScript, Next.js (React), PostgreSQL + PostGIS, Drizzle
-- npm: install with `npm ci`
 - Production: one Vultr server in Dallas runs the site, database and nightly imports; Cloudflare in front
 
 ## Hard rules
@@ -27,9 +25,6 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 - The shared folder stays on `main`; switch it only when Ronny names a branch. Build every ticket in its own git worktree, set up before your first commit or graph lookup as `docs/agents/builder-brief.md`, "Start", step 2, says.
 - Before a PR is marked ready, `npm run lint`, `npm run typecheck` and `npm test` pass: a builder runs its ticket's test files, the tester the full suite (`docs/agents/workflow.md`).
 - After changing code, run `graphify update .`.
-- Plain SQL-shaped queries through Drizzle.
-- Keep Postgres closed to the internet; the app and imports connect locally.
-- If a change touches more than one container (web, database, imports), say so up front.
 
 ## Read first
 
