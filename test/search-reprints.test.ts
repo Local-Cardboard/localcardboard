@@ -6,7 +6,7 @@ import {
   firstPrintLines,
   HAG,
   HATEBLADE,
-  historyDigitalPrintings,
+  historyDigitalLines,
   historyId,
   historyLines,
   LANDING,
@@ -22,7 +22,7 @@ import {
 // and digitalHistoryLines (#166); has:x is is:x, and not:x is -is:x.
 
 const lines = [...historyLines, ...firstPrintLines, ...digitalHistoryLines];
-searchData({ printings: lines, digitalPrintings: historyDigitalPrintings, control: HAG });
+searchData({ printings: lines, digitalPrintings: historyDigitalLines, control: HAG });
 
 const AANG = "Aang, Airbending Master";
 const OVERLORD = "Abhorrent Overlord";

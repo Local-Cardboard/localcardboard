@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import type { Condition, Finish } from "@/db/schema";
+import { rebuildFromPrintings, replaceTypes } from "@/db/scryfall";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
 import { CURRENCY, PROVIDER } from "@/lib/mtgjson/csv";
-import { type DigitalPrinting, processPrintingLine } from "@/lib/scryfall/printings";
+import { processPrintingLine } from "@/lib/scryfall/printings";
+import type { TypeCatalogs } from "@/lib/scryfall/api";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { setShape, type TagKind } from "@/lib/scryfall/shapes";
@@ -340,17 +342,19 @@ export function editedLine(base: string, n: number, changes: Record<string, unkn
 }
 
 // Loads a snapshot of sets and printings by running the Scryfall import through the fake
-// Scryfall, with Scryfall's type catalogs (#426): printings, sets, keywords and types are
-// what the import stores. No card symbols: no search reads them, and merging 84 of them
-// before every search test cost about 6 ms a test on Postgres (Nov 14, 2026). Every
-// printing must be kept: a line the import would skip, as an odd record or as not in
-// paper, fails the load.
+// Scryfall, with Scryfall's type catalogs (#426): printings, sets, keywords, types and
+// digital-only printings are what the import stores. No card symbols: no search reads
+// them, and merging 84 of them before every search test cost about 6 ms a test on
+// Postgres (Nov 14, 2026). The digital-only printings are lines of the same card file
+// (#427). Every printing must be kept but those: a line the import would skip, as an odd
+// record or as not in paper, fails the load, as does a digital line the import keeps.
 export async function importSnapshot(
   database: TestDatabase,
-  snapshot: { sets?: string[]; printings: string[] },
+  snapshot: { sets?: string[]; printings: string[]; digitalPrintings?: string[] },
 ): Promise<void> {
+  const digital = snapshot.digitalPrintings ?? [];
   const fake = fakeScryfall({
-    lines: snapshot.printings,
+    lines: [...snapshot.printings, ...digital],
     sets: (snapshot.sets ?? []).map((line) => JSON.parse(line) as Record<string, unknown>),
     symbols: [],
   });
@@ -367,7 +371,9 @@ export async function importSnapshot(
   }
   const { digitalSkipped = 0, oddRecords = [] } = outcome.counts;
   const skipped = [
-    ...(digitalSkipped > 0 ? [`${digitalSkipped} not in paper`] : []),
+    ...(digitalSkipped !== digital.length
+      ? [`${digitalSkipped} not in paper, of ${digital.length} digital lines`]
+      : []),
     ...(oddRecords.length > 0 ? [JSON.stringify(oddRecords)] : []),
   ];
   if (skipped.length > 0) {
@@ -375,37 +381,46 @@ export async function importSnapshot(
   }
 }
 
-// Loads printings the way the Scryfall import keeps them: each must pass its
-// shape check, and only the stored object goes in.
-export async function loadPrintings(database: TestDatabase, lines: string[]): Promise<void> {
+// Loads printings the way the Scryfall import keeps them: each must pass its shape check,
+// and only the stored object goes in. Then the save's own derived steps run on them
+// (#427): kw: knows the keywords of the printings held and of `digital`, the
+// digital-only printings, which the print counts read too; t: knows Scryfall's type
+// catalogs. Each call's digital-only printings replace an earlier call's, as a card
+// file's do.
+export async function loadPrintings(
+  database: TestDatabase,
+  lines: string[],
+  { digital = [] }: { digital?: string[] } = {},
+): Promise<void> {
   const kept = lines.map((line, i) => {
     const result = processPrintingLine(line, i + 1);
     if (result.kind !== "printing")
       throw new Error(`fixture line ${i + 1}: ${JSON.stringify(result)}`);
     return result.printing.json;
   });
-  const rows = sql.join(
-    kept.map((json) => sql`(${json}::text::jsonb)`),
-    sql`, `,
-  );
-  await database.rows(sql`INSERT INTO card_printing (data) VALUES ${rows}`);
-  // kw: knows the keywords the printings list, as after an import.
-  await database.rows(
-    sql`INSERT INTO card_keyword (keyword)
-      SELECT DISTINCT jsonb_array_elements_text(data->'keywords') FROM card_printing
-      ON CONFLICT DO NOTHING`,
-  );
-  await loadTypeCatalogs(database);
-}
-
-// t: knows the types in Scryfall's type catalogs, as after an import (#106).
-async function loadTypeCatalogs(database: TestDatabase): Promise<void> {
-  const rows = Object.entries(fixtureTypeCatalogs).flatMap(([catalog, { data }]) =>
-    data.map((type) => sql`(${catalog}, ${type})`),
-  );
-  await database.rows(
-    sql`INSERT INTO card_type (catalog, type) VALUES ${sql.join(rows, sql`, `)}
-      ON CONFLICT DO NOTHING`,
+  const skipped = digital.map((line, i) => {
+    const result = processPrintingLine(line, i + 1);
+    if (result.kind !== "digital")
+      throw new Error(`fixture digital line ${i + 1}: ${JSON.stringify(result)}`);
+    return result;
+  });
+  if (kept.length > 0) {
+    const rows = sql.join(
+      kept.map((json) => sql`(${json}::text::jsonb)`),
+      sql`, `,
+    );
+    await database.rows(sql`INSERT INTO card_printing (data) VALUES ${rows}`);
+  }
+  await rebuildFromPrintings(database.db, {
+    digitalKeywords: new Set(skipped.flatMap((result) => result.keywords)),
+    digitalPrintings: skipped.map((result) => result.printing),
+    oddIds: [],
+  });
+  await replaceTypes(
+    database.db,
+    Object.fromEntries(
+      Object.entries(fixtureTypeCatalogs).map(([catalog, { data }]) => [catalog, data]),
+    ) as TypeCatalogs,
   );
 }
 
@@ -419,15 +434,13 @@ export async function loadSets(database: TestDatabase, lines: string[]): Promise
   await database.rows(sql`INSERT INTO card_set (data) VALUES ${rows}`);
 }
 
-// Keywords kw: knows though no loaded printing lists them, as the import keeps those of
-// the digital-only printings it skips.
-export async function loadKeywords(database: TestDatabase, keywords: string[]): Promise<void> {
-  const rows = sql.join(
-    keywords.map((keyword) => sql`(${keyword})`),
-    sql`, `,
-  );
-  await database.rows(sql`INSERT INTO card_keyword (keyword) VALUES ${rows}`);
-}
+// A real digital-only printing, from Scryfall's card file (Nov 1, 2026), for a keyword
+// only digital-only printings list: Klement, Novice Acolyte (hbg 1, on Arena alone),
+// whose one keyword is Specialize. Kept as our import stores a printing (without prices
+// and purchase links), though the import keeps only what kw: and the print counts read.
+export const digitalKeywordLines: string[] = jsonLines(
+  "test/fixtures/search/digital-only-keywords.jsonl",
+);
 
 // The Scryfall ID of the fixture printing of `name`, in `set` when it has several.
 export function printingId(name: string, set?: string): string {
@@ -889,22 +902,26 @@ export function historyId(set: string, number: string): string {
 export const historySetLines: string[] = jsonLines("test/fixtures/search/history-sets.jsonl");
 
 // The print counts read digital-only printings too (#166), from what the Scryfall import
-// keeps of them. These are real ones, from Scryfall's card file (Nov 1, 2026), of the
-// history cards and 2 more: Shivan Dragon's 4 on Magic Online and Arena, in prm (twice),
-// me4 and j21, digital sets all; Whiteout's in me2; Mardu Hateblade's ktk 16y, on Arena
-// alone, in a paper set; and Acid Rain's in me4. Brine Hag's is made up, a variation
-// as Grafted Identity mid 57† is on Arena.
-const SHIVAN_ORACLE = "711eea87-0fa3-46e0-a42b-fa5a86455f04";
-export const historyDigitalPrintings: DigitalPrinting[] = [
-  ["175fbbe6-5cf5-48d1-a610-564c295dad8d", SHIVAN_ORACLE, "prm", false],
-  ["9130912c-5729-4fc6-8d68-1d94dd6ba009", SHIVAN_ORACLE, "prm", false],
-  ["40f32503-8400-4572-aa5c-43cd5c2eeab5", SHIVAN_ORACLE, "me4", false],
-  ["8f87a412-5f29-4e34-988c-682ef7ba533a", SHIVAN_ORACLE, "j21", false],
-  ["ee7bb29a-daf4-42d3-9404-c9f25d72a648", "9e8de3e1-1159-460f-99b7-1043e5814597", "me2", false],
-  ["1238755c-5272-45b5-b685-e4e36411b831", "acff2573-cf8a-4aee-96a3-28721a4128f6", "ktk", false],
-  ["13281377-6d16-4ed3-8aa6-c47d6eb783df", "6ae3c3a2-bd17-4fea-ae27-9d2d1eaf8cc0", "me4", false],
-  [syntheticId(166), "e0165326-f1a6-4fc0-94c1-4b33f24d36f5", "leg", true],
-].map(([id, oracleId, set, variation]) => ({ id, oracleId, set, variation }) as DigitalPrinting);
+// keeps of them, so they are lines of the card file (#427). These are real ones, from
+// Scryfall's card file (Nov 1, 2026), kept as our import stores a printing (without
+// prices and purchase links), of the history cards and 2 more: Shivan Dragon's 4 on
+// Magic Online and Arena, in prm (twice), me4 and j21, digital sets all; Whiteout's in
+// me2; Mardu Hateblade's ktk 16y, on Arena alone, in a paper set; and Acid Rain's in
+// me4. Brine Hag's is made up, a variation as Grafted Identity mid 57† is on Arena.
+export const historyDigitalLines: string[] = [
+  ...jsonLines("test/fixtures/search/digital-only-history.jsonl"),
+  brineHagOnArena(),
+];
+
+function brineHagOnArena(): string {
+  const paper = historyLines.find((line) => fixturePrinting(line).name === HAG)!;
+  return editedLine(paper, 166, {
+    digital: true,
+    games: ["arena"],
+    variation: true,
+    variation_of: fixturePrinting(paper).id,
+  });
+}
 
 // The paper printings of the 2 more cards (Mardu Hateblade ktk 16, Acid Rain leg 44),
 // and the ktk set, from the local full-card database as our import stored them (Nov 2,
@@ -917,23 +934,6 @@ export const digitalHistorySetLines: string[] = jsonLines(
 );
 export const HATEBLADE = "Mardu Hateblade";
 export const ACID_RAIN = "Acid Rain";
-
-// Loads digital-only printings as the Scryfall import keeps them.
-export async function loadDigitalPrintings(
-  database: TestDatabase,
-  printings: DigitalPrinting[],
-): Promise<void> {
-  const rows = sql.join(
-    printings.map(
-      (printing) =>
-        sql`(${printing.id}::uuid, ${printing.oracleId}::uuid, ${printing.set}, ${printing.variation})`,
-    ),
-    sql`, `,
-  );
-  await database.rows(
-    sql`INSERT INTO digital_printing (scryfall_id, oracle_id, set_code, variation) VALUES ${rows}`,
-  );
-}
 
 // 2 more real printings and their sets for in: (#42 review), beside historyLines, from
 // the local full-card database as our import stored it (Nov 2, 2026): Rotting Rats in
