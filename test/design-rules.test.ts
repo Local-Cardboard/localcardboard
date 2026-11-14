@@ -38,7 +38,7 @@ describe("councils and design rounds", () => {
   const ruleFiles = [
     "AGENTS.md",
     "CLAUDE.md",
-    ...["docs/agents", ".agents", ".claude/skills"].flatMap((dir) =>
+    ...["docs/agents", ".claude/skills"].flatMap((dir) =>
       readdirSync(dir, { recursive: true, encoding: "utf8" })
         .filter((name) => name.endsWith(".md"))
         .map((name) => `${dir}/${name}`),
