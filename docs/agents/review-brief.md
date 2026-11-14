@@ -7,6 +7,7 @@ For a reviewer, on either vendor, that reads one ticket's work, or at the end of
 - **Base and head:** two full commit hashes. Review `git diff <base>...<head>` and nothing newer, even if the branch moves while you read.
 - **Who built it:** the model and its vendor.
 - **The ticket**, or at the end the spec, and the spec sections it cites. Read the ticket with `gh issue view <n> --json title,body,comments`: a comment can change what it asks for.
+- **The intent,** in a sentence or two: what the ticket is for and what is out of scope. What the code does is in the diff; where the task describes the code and the diff differs, the diff is right and the difference is no finding.
 - **The acceptance cases:** the ticket's criteria. Each one gets checked.
 - **The test evidence:** the commands the builder and the tester ran, and what they printed.
 - **The worktree** to read and run tests in.

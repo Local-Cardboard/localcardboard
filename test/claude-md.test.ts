@@ -82,8 +82,12 @@ describe("what Claude and Codex load at the start of a session", () => {
 
   // A builder or reviewer on either vendor gets the same brief, so a brief names
   // the step or the skill ("the `tdd` skill"), not one harness's tool for it.
-  it("gives the builder and the reviewer briefs that name no vendor's tools", () => {
-    const briefs = ["docs/agents/builder-brief.md", "docs/agents/review-brief.md"];
+  it("gives the builder, the reviewer and the tester briefs that name no vendor's tools", () => {
+    const briefs = [
+      "docs/agents/builder-brief.md",
+      "docs/agents/review-brief.md",
+      "docs/agents/tester-brief.md",
+    ];
     const tools =
       /Skill tool|Agent tool|Task tool|\bBash\b|\bMonitor\b|TodoWrite|delegate_task|\bt3_\w+|spawn_agent|apply_patch/;
 
@@ -132,14 +136,15 @@ describe("what the rule files point to", () => {
     .filter((name) => name.endsWith(".md"))
     .map((name) => `docs/agents/${name}`);
 
-  // The way of working is one page, and a builder and a reviewer on either vendor
-  // each get one brief (decision 83); the four pages it replaced are gone.
-  it("covers the way-of-working page and the two briefs", () => {
+  // The way of working is one page, and a builder, a reviewer and a tester on either
+  // vendor each get one brief (decision 83); the four pages it replaced are gone.
+  it("covers the way-of-working page and the three briefs", () => {
     expect(agentDocs).toEqual(
       expect.arrayContaining([
         "docs/agents/workflow.md",
         "docs/agents/builder-brief.md",
         "docs/agents/review-brief.md",
+        "docs/agents/tester-brief.md",
       ]),
     );
     for (const gone of ["models", "pull-requests", "sol-review", "hydrogen-review"]) {
