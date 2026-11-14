@@ -703,6 +703,13 @@
     transition: opacity 200ms ease;
   }
 
+  /* From the keyboard they still trade places at once: the rule above
+     outranks the one outside this block. */
+  .under .line[data-snap],
+  .under .notice[data-snap] {
+    transition: none;
+  }
+
   /* Presses only lighten; nothing shrinks. */
   .filterButton:not(:focus-visible):active,
   .clear[data-shown]:not(:focus-visible):active,

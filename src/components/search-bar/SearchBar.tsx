@@ -155,6 +155,9 @@ export function SearchBar({
     onChange(next);
   };
   const [toggled, setToggled] = useState(false);
+  // Filters taken off by any route close the ledger for good, so it doesn't
+  // pop open unasked when filters come back (Hydrogen, Nov 13).
+  if (filters.length === 0 && toggled) setToggled(false);
   const open = (ledgerOpen ?? toggled) && filters.length > 0;
 
   // The last filters that were on: what the line, the ledger and the count
