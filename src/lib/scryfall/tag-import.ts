@@ -70,7 +70,7 @@ function tagSource(kind: TagKind, client: ScryfallClient): ImportSource<TagFile,
 }
 
 // Hands a downloaded tag file's tags to `stage` as staging rows, through the tally.
-export async function stageTagFile(
+async function stageTagFile(
   stage: Stager,
   kind: TagKind,
   path: string,
