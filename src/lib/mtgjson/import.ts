@@ -119,6 +119,7 @@ export async function savePrices(
       mtgjsonVersion: meta.version,
       ...letThroughCounts(brakeOverridden),
     },
+    odd: tally.odd,
     skippedPrices: tally.skippedPrices,
   });
 }

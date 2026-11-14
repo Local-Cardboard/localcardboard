@@ -1,6 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { CURRENCY, PROVIDER, type MtgjsonTally, type SkippedPrice } from "@/lib/mtgjson/csv";
-import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
+import { fileName, type OddRecordList } from "@/lib/odd-records";
 import type { BrakeShare } from "@/lib/safety-brake";
 import { count, countChanged, rows, type Db } from "./query";
 import type { Finish } from "./schema";
@@ -47,6 +47,8 @@ export interface ApplyPricesOptions {
   fileUri: string;
   // What the run read from the files.
   reading: ReadingCounts;
+  // The reading's odd records: faces that disagree on a price are added to them.
+  odd: OddRecordList;
   // Odd TCGplayer rows that still name their printing and finish.
   skippedPrices: readonly SkippedPrice[];
 }
@@ -96,15 +98,13 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
     sql`SELECT scryfall_id, finish, prices, line FROM mtgjson_price_grouped
         WHERE on_printing AND variants > 1 ORDER BY line`,
   );
-  const oddRecords: OddRecord[] = [
-    ...options.reading.oddRecords,
-    ...conflicts.map((conflict) => ({
+  for (const conflict of conflicts) {
+    options.odd.add({
       file: fileName(options.fileUri),
       line: Number(conflict.line),
       problem: `different ${conflict.finish} prices for one printing (${conflict.scryfall_id}): ${conflict.prices}`,
-    })),
-  ];
-  checkOddLimit(oddRecords);
+    });
+  }
 
   const match = sql`t.scryfall_id = g.scryfall_id AND t.provider = ${PROVIDER} AND t.finish = g.finish
                     AND g.on_printing AND g.variants = 1`;
@@ -154,7 +154,7 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
 
   return {
     ...options.reading,
-    oddRecords,
+    oddRecords: options.odd.records,
     notInCatalogue,
     finishNotOnPrinting,
     added,

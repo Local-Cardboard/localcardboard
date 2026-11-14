@@ -233,6 +233,36 @@ describe("importPrices", () => {
       });
     });
 
+    it("stops at 8 odd rows and 3 printings whose faces disagree, logging all 11", async () => {
+      const { fake, before } = await loaded();
+      fake.state.date = "2026-10-29";
+      // Fire // Ice's second face disagrees on both its prices, Delver's on its non-foil.
+      const disagreeing = [
+        `foil,USD,2026-10-29,paper,60.0,tcgplayer,retail,${uuids.fireIce[1]}`,
+        `normal,USD,2026-10-29,paper,3.46,tcgplayer,retail,${uuids.fireIce[1]}`,
+        `normal,USD,2026-10-29,paper,0.31,tcgplayer,retail,${uuids.delver[1]}`,
+      ];
+      const prices = pricesOn("2026-10-29").map((line) =>
+        disagreeing.includes(line) ? line.replace(/,paper,[\d.]+,/, ",paper,99.0,") : line,
+      );
+      const eightOdd = Array.from({ length: 8 }, () =>
+        priceRow({ uuid: uuids.bolt, price: "lots", date: "2026-10-29" }),
+      );
+      fake.state.prices = [...prices, ...eightOdd];
+      const first = prices.length + 1;
+      expect(await fail(fake)).toBe(
+        "more than 10 odd records, so the format may have changed; nothing was changed. " +
+          `First problems: cardPrices.csv line ${first}: price 'lots' isn't a number; ` +
+          `cardPrices.csv line ${first + 1}: price 'lots' isn't a number; ` +
+          `cardPrices.csv line ${first + 2}: price 'lots' isn't a number`,
+      );
+      expect(await storedPrices()).toEqual(before);
+      const [, failed] = await runs();
+      const logged = (failed?.counts as { oddRecords: { problem: string }[] }).oddRecords;
+      expect(logged).toHaveLength(11);
+      expect(logged.filter((odd) => odd.problem.startsWith("different "))).toHaveLength(3);
+    });
+
     it("fails when the price file is from a different day than Meta.json", async () => {
       const { fake, before } = await loaded();
       fake.state.date = "2026-10-29";

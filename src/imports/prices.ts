@@ -54,7 +54,7 @@ function printCounts(counts: PriceCounts) {
   printOdd(counts.oddRecords, "  odd        ");
 }
 
-function printOdd(records: OddRecord[], label: string) {
+function printOdd(records: readonly OddRecord[], label: string) {
   console.log(`${label}${records.length}`);
   for (const odd of records) console.warn(`    ${describeOdd(odd)}`);
 }

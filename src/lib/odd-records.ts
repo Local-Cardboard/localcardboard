@@ -15,14 +15,25 @@ export interface OddRecord {
   problem: string;
 }
 
-// Throws once there are more odd records than we allow.
-export function checkOddLimit(records: readonly OddRecord[]): void {
-  if (records.length <= MAX_ODD_RECORDS) return;
-  const examples = records.slice(0, 3).map(describeOdd).join("; ");
-  throw new Error(
-    `more than ${MAX_ODD_RECORDS} odd records, so the format may have changed; ` +
-      `nothing was changed. First problems: ${examples}`,
-  );
+// The odd records one reading found. Adding one past the limit stops the run; the
+// record is listed first, so a failed run's log shows every one read.
+export class OddRecordList {
+  private readonly list: OddRecord[] = [];
+
+  // Listed in the order added: the same array each time, growing as records are added.
+  get records(): readonly OddRecord[] {
+    return this.list;
+  }
+
+  add(record: OddRecord): void {
+    this.list.push(record);
+    if (this.list.length <= MAX_ODD_RECORDS) return;
+    const examples = this.list.slice(0, 3).map(describeOdd).join("; ");
+    throw new Error(
+      `more than ${MAX_ODD_RECORDS} odd records, so the format may have changed; ` +
+        `nothing was changed. First problems: ${examples}`,
+    );
+  }
 }
 
 // "cardPrices.csv line 4: price 'lots' isn't a number"

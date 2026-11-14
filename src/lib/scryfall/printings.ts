@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
-import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
+import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem } from "@/lib/parse";
 import { isScryfallId, printingShape } from "./shapes";
 
@@ -86,12 +86,16 @@ export class PrintingTally {
   kept = 0;
   digitalSkipped = 0;
   withoutTcgplayerProductId = 0;
-  oddRecords: OddRecord[] = [];
+  readonly odd = new OddRecordList();
   setCodes = new Set<string>();
   // The keywords of the digital-only printings skipped; the kept ones carry their own.
   digitalKeywords = new Set<string>();
   // The digital-only printings skipped, for the print counts.
   digitalPrintings: DigitalPrinting[] = [];
+
+  get oddRecords() {
+    return this.odd.records;
+  }
 
   summary() {
     return {
@@ -138,8 +142,7 @@ export async function* tallyPrintings(
       for (const keyword of result.keywords) tally.digitalKeywords.add(keyword);
       tally.digitalPrintings.push(result.printing);
     } else if (result.kind === "odd") {
-      tally.oddRecords.push({ file, ...result.odd });
-      checkOddLimit(tally.oddRecords);
+      tally.odd.add({ file, ...result.odd });
     } else {
       tally.kept += 1;
       if (!result.hasTcgplayerProductId) tally.withoutTcgplayerProductId += 1;

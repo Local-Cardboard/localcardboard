@@ -5,7 +5,7 @@ import { createGunzip } from "node:zlib";
 import { z } from "zod";
 import { peakMemoryMb } from "@/db/import-run";
 import { withDownloadFolder } from "@/lib/http-client";
-import { checkOddLimit, fileName, type OddRecord } from "@/lib/odd-records";
+import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem } from "@/lib/parse";
 import { fetchBulkListing } from "./api";
 import type { ScryfallClient } from "./client";
@@ -148,7 +148,7 @@ export class TagTally {
   lines = 0;
   tags = 0;
   taggings = 0;
-  oddRecords: OddRecord[] = [];
+  readonly odd = new OddRecordList();
   // Each tag ID read, with where and how many taggings: a few thousand IDs.
   private readonly read = new Map<
     string,
@@ -160,6 +160,10 @@ export class TagTally {
     this.read.set(tag.id, { file, line, taggings: tag.taggings.length, skipped: false });
     this.tags += 1;
     this.taggings += tag.taggings.length;
+  }
+
+  get oddRecords() {
+    return this.odd.records;
   }
 
   // The line a tag ID was first read on.
@@ -175,8 +179,7 @@ export class TagTally {
   // Lists an odd record; more than 10 fail the run (decision 39). A tag already read
   // under its ID is skipped with it, so it no longer counts as read.
   skip(odd: OddRecord): void {
-    this.oddRecords.push(odd);
-    checkOddLimit(this.oddRecords);
+    this.odd.add(odd);
     const read = odd.id === undefined ? undefined : this.read.get(odd.id);
     if (!read || read.skipped) return;
     read.skipped = true;
@@ -254,7 +257,7 @@ export interface TagFileReport {
   tags: number;
   taggings: number;
   // The lines skipped as odd records (decision 39).
-  oddRecords: OddRecord[];
+  oddRecords: readonly OddRecord[];
 }
 
 export type TagCheckReport = Record<TagKind, TagFileReport> & { peakMemoryMb: number };
