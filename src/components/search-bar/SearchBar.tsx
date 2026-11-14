@@ -9,7 +9,7 @@ import { SearchIcon, type SearchIconState } from "./SearchIcon";
 import styles from "./search-bar.module.css";
 
 // The search bar (DESIGN.md § Components, Search). Kept by Ronny on Nov 9,
-// 2026 ("Search bar", #235); not approved yet.
+// 2026 ("Search bar", #235); approved on Nov 14 (#436).
 //
 // - The bar holds only what the player typed. The round advanced-search button
 //   sits outside it and carries the count of filters that are on. Its icon is
