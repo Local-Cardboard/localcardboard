@@ -75,6 +75,15 @@ export function priceRow(row: {
   ].join(",");
 }
 
+// One row of an ID list (cardIdentifiers.csv, tokenIdentifiers.csv), under the fixture
+// file's header: the MTGJSON ID and its Scryfall ID, every other column empty.
+export function identifierRow(row: { uuid: string; scryfallId: string }): string {
+  const header = cardIdentifierLines[0]!.split(",");
+  return header
+    .map((column) => (column === "uuid" || column === "scryfallId" ? row[column] : ""))
+    .join(",");
+}
+
 // The fixture price file with every date changed, as MTGJSON's next build would be.
 export function pricesOn(date: string, lines = priceLines): string[] {
   return lines.map((l) => l.replace(`,${FIXTURE_DATE},`, `,${date},`));

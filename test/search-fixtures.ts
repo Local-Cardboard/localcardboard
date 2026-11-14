@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import type { Condition, Finish } from "@/db/schema";
 import { rebuildFromPrintings, replaceTypes } from "@/db/scryfall";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
-import { CURRENCY, PROVIDER } from "@/lib/mtgjson/csv";
+import { createHttpClient } from "@/lib/http-client";
+import { importPrices } from "@/lib/mtgjson/import";
 import { processPrintingLine } from "@/lib/scryfall/printings";
 import type { TypeCatalogs } from "@/lib/scryfall/api";
 import { createScryfallClient } from "@/lib/scryfall/client";
@@ -13,6 +15,14 @@ import { importTagFile } from "@/lib/scryfall/tag-import";
 import { TAG_FILES } from "@/lib/scryfall/tags";
 import type { TestDatabase } from "./db";
 import { testShop } from "./fixtures";
+import {
+  cardIdentifierLines,
+  fakeMtgjson,
+  identifierRow,
+  priceLines,
+  priceRow,
+  tokenIdentifierLines,
+} from "./mtgjson-fixtures";
 import { fakeScryfall, fixtureTypeCatalogs, syntheticId } from "./scryfall-fixtures";
 import { fakeScryfallTags } from "./tag-fixtures";
 
@@ -609,19 +619,73 @@ export interface TestMarketPrice {
   price: string;
 }
 
-// Writes TCGplayer market prices, one per printing and finish, as the MTGJSON import
-// keeps them (decision 65's `usd`).
+// Loads TCGplayer market prices, one per printing and finish, by running the price import
+// through the fake MTGJSON (#428): each printing gets a made-up MTGJSON ID and a row in
+// the card ID list, and each price a row in the price file, so only what the import stores
+// goes in (decision 65's `usd`). A price the import wouldn't store, in a finish the
+// printing doesn't come in, say, fails the load. No prices, no import: a file with no
+// TCGplayer prices fails it (decision 53).
 export async function loadPrices(database: TestDatabase, prices: TestMarketPrice[]): Promise<void> {
-  const values = sql.join(
-    prices.map(({ scryfallId, finish, price }) => sql`(${scryfallId}, ${finish}, ${price})`),
-    sql`, `,
+  if (prices.length === 0) return;
+  const printings = [...new Set(prices.map((p) => p.scryfallId))];
+  const fake = fakeMtgjson({
+    prices: [
+      priceLines[0]!,
+      ...prices.map((p) =>
+        priceRow({
+          uuid: mtgjsonId(p.scryfallId),
+          finish: MTGJSON_FINISH[p.finish],
+          price: p.price,
+        }),
+      ),
+    ],
+    cardIdentifiers: [
+      cardIdentifierLines[0]!,
+      ...printings.map((scryfallId) => identifierRow({ uuid: mtgjsonId(scryfallId), scryfallId })),
+    ],
+    tokenIdentifiers: [tokenIdentifierLines[0]!],
+  });
+  const outcome = await importPrices({
+    db: database.db,
+    client: createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
+  });
+  if (outcome.status !== "succeeded") {
+    throw new Error(`fixture prices: ${outcome.status === "failed" ? outcome.error : "unchanged"}`);
+  }
+  const { oddRecords } = outcome.counts;
+  const stored = await database.rows<{ scryfall_id: string; finish: Finish }>(
+    sql`SELECT scryfall_id, finish FROM card_price`,
   );
-  await database.rows(
-    sql`INSERT INTO card_price (scryfall_id, provider, finish, price, currency, price_date)
-    SELECT line.scryfall_id::uuid, ${PROVIDER}, line.finish, line.price::numeric, ${CURRENCY},
-      '2026-11-01'
-    FROM (VALUES ${values}) AS line (scryfall_id, finish, price)`,
-  );
+  const storedPairs = new Set(stored.map((row) => `${row.scryfall_id} ${row.finish}`));
+  const refused = prices
+    .filter((p) => !storedPairs.has(`${p.scryfallId} ${p.finish}`))
+    .map((p) => `${p.finish} ${p.scryfallId}`);
+  const problems = [...refused, ...oddRecords.map((record) => JSON.stringify(record))];
+  if (problems.length > 0) {
+    throw new Error(
+      `fixture prices the price import refused (a printing not loaded, or a finish it doesn't come in): ${problems.join("; ")}`,
+    );
+  }
+}
+
+// MTGJSON's finish words, by Scryfall's.
+const MTGJSON_FINISH: Record<Finish, string> = {
+  nonfoil: "normal",
+  foil: "foil",
+  etched: "etched",
+};
+
+// A made-up MTGJSON ID for a fixture printing, the same every time: a version 5 UUID, as
+// MTGJSON's are, from the Scryfall ID.
+function mtgjsonId(scryfallId: string): string {
+  const hex = createHash("sha1").update(scryfallId).digest("hex");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `5${hex.slice(13, 16)}`,
+    `${((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16)}${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join("-");
 }
 
 // A small tag tree for the tag words (#117–#122; decisions 57 and 63), tagging
