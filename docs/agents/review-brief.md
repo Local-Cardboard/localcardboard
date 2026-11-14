@@ -18,8 +18,8 @@ Something missing: say so at the top of your report and review what you have.
 ## The review
 
 - `AGENTS.md` holds the hard rules; read it if it isn't already in your context. `docs/agents/code-review.md` holds what a real finding is, the severities and where our standards are written: read it. Run `git status --short` in the worktree once.
-- **A ticket:** read the diff against the acceptance cases and the code around it. Look for a case done wrong or left out, bugs a caller here will hit, broken callers, and code the ticket doesn't need. Run the tests the diff touches when that settles a doubt. Start no helpers.
-- **The whole branch, at the end of a spec:** run the `code-review` skill, with the base as its fixed point and the spec as its source. Run it as it is written: it starts two sub-agents of its own, one for standards and one for the spec, and those two are the only helpers you start.
+- **A ticket:** read the diff against the acceptance cases and the code around it. Look for a case done wrong or left out, bugs a caller here will hit, broken callers, and code the ticket doesn't need. Run the tests the diff touches when that settles a doubt. Start no workers of your own.
+- **The whole branch (the final review):** run the `code-review` skill, with the base as its fixed point and the spec as its source. Run it as it is written: it starts two sub-agents of its own, one for standards and one for the spec, and those two are the only ones you start.
 - `graphify affected "<exported function>"` lists what may depend on a changed exported function. It is optional, and its answer is never proof: a graph that finds nothing affected is missing whatever it doesn't hold (`docs/agents/code-graph.md`).
 
 ## Report

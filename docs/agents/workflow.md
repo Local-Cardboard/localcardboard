@@ -33,9 +33,11 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 | Test | Sonnet 5.5, medium; Opus 5.5, medium, for browser and motion checks |
 
 - **Codex's share:** the first spec on these roles gives Codex one or two tickets; Ronny adjusts from his Codex usage page.
-- **Fable reads each builder's thread and work, and pushes back in that thread** (`t3_thread_read`, `t3_thread_send`) when the work drifts from the ticket, the spec or the builder brief. Read the work in the worktree: `git -C <worktree> diff <base>`, plus `git -C <worktree> status --short` for files not yet added, which the diff leaves out.
+- **Fable reads each worker's thread and work while it runs, and pushes back in a builder's thread** (`t3_thread_read`, `t3_thread_send`) when the work drifts from the ticket, the spec or the builder brief. Read the work in the worktree: `git -C <worktree> diff <base>`, plus `git -C <worktree> status --short` for files not yet added, which the diff leaves out.
+- **A worker keeps its thread**, so it doesn't learn the code again each time (Ronny, Nov 14). A builder keeps its thread until its ticket is accepted. A spec has one tester, kept until the spec's PR is ready; a spec with browser or motion checks has a second, on Opus. Reviews are the exception: each review and each re-check is a new thread, because T3 Code rules out any other way (`docs/research/t3-code.md`, §2.5).
+- **A worker that can't tell what the ticket or the spec means asks the orchestrator** and waits for the answer; its question wakes the session. Fable answers a technical one itself and takes a feature, a cost or an outside rule to Ronny. A small technical choice stays the worker's, to make and report.
 - **A ticket is done when the orchestrator accepts it**, not when its builder stops. Accept it once its review is settled and its tests pass; otherwise send it back in the builder's thread.
-- **The tester** didn't write the code. It runs the full suite once builders are idle, tries the ticket's own examples for real, reports what it saw, and never edits code. Tickets built side by side share one tester, which also runs them merged together.
+- **The tester** didn't write the code. It runs the full suite once builders are idle, tries the ticket's own examples for real, reports what it saw, and never edits code. Each later ticket, and each re-run after a fix, goes into its thread (`t3_thread_send`) with the worktrees and examples for that run. Tickets built side by side are run merged together as well.
 - **The other vendor reviews each ticket**, with `docs/agents/review-brief.md` filled in. The task's intent is one or two sentences: what the ticket is for and what is out of scope. The reviewer reads what the code does from the diff; a description of it in the task becomes something to hold the code to (a finding on #426 rested on one that overstated the code, Nov 14):
   - Claude built it: Sol through `sol-loop`, on high, with its three-round budget.
   - Codex built it: Opus 5.5 on high, in a fresh thread.
@@ -45,22 +47,22 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
   - The thread answers with its review still in mind. The answer wakes the session that started the review, as a finished task does. In a thread another session started it doesn't: wait for it with `t3_thread_wait` and read it with `t3_thread_read` (`docs/research/t3-code.md`, §2.5).
   - Each question and its answer go in the review's ledger, so the next round sees them.
   - A question is not a round. The re-check after fixes is still a new `delegate_task`: a reviewer that has argued for its finding is more likely to pass its own earlier call. Questions are the only messages a review thread gets after its brief, whatever `sol-loop` says about `t3_thread_send`.
-- **End of spec:** once every ticket is in, the whole branch is read once with the `code-review` skill (`implement-spec`'s review step). Both vendors built parts: Opus and Sol each read it. One vendor built it all: the other reads it alone. Its fixes are Fable's when small; otherwise each goes back to the builder of the ticket it falls in, in that builder's thread.
-- **Stuck:** a builder that fails the same ticket twice gets one read-only Astra opinion, on medium. Follow-up questions to Astra go in that one thread, as with a reviewer. If that doesn't unstick it, tell Ronny.
+- **Final review:** once every ticket is in, the whole branch is read once with the `code-review` skill (`implement-spec`'s review step). Both vendors built parts: Opus and Sol each read it. One vendor built it all: the other reads it alone. Its fixes are Fable's when small; otherwise each goes back to the builder of the ticket it falls in, in that builder's thread.
+- **Second opinion:** a builder that fails the same ticket twice gets one read-only Astra opinion, on medium. Follow-up questions to Astra go in that one thread, as with a reviewer. If that doesn't unstick it, tell Ronny.
 - **Builders at once:** up to three, at most one of them adding a migration, and one full test run at a time (Postgres allows 20 connections; a full PGlite run takes about 12 GB).
 
 ## Calls made without asking
 
-Exactly these: a builder and a tester per ticket, the other vendor's review per ticket, the end-of-spec read, and the stuck opinion. Anything else (a council, a second opinion, an extra reviewer) runs only on Ronny's word. A question to a helper in its own thread is not a new call and needs no word.
+Exactly these: a builder per ticket, a tester per spec (two when it has browser or motion checks), the other vendor's review per ticket, the final review, and the second opinion on a stuck builder. Anything else (a council, another opinion, an extra reviewer) runs only on Ronny's word. A message into a worker's own thread is not a new call and needs no word.
 
 A failed call (an error, a timeout, a model out of quota) is reported to Ronny once and not relaunched. This replaces `sol-loop`'s restart on failure.
 
-## Starting a helper
+## Starting a worker
 
-- Every helper is started with T3 Code's `delegate_task`, after one `orchestrator_capabilities` call in the thread, which gives the provider and model IDs. Efforts are in the table above.
-- A builder gets `isolation: "worktree"`, the branch to start from (the spec's branch), and `docs/agents/builder-brief.md` with its ticket's particulars. A tester gets `docs/agents/tester-brief.md`, each builder's worktree by path, and the examples to try. A reviewer gets the review brief filled in, in a new thread for each review and each re-check; a question about a finding goes into the thread that made it.
-- A Codex helper can read the project folder and ~/.t3/userdata/attachments only, not Claude's scratchpad: put any file it needs in one of those.
-- Don't poll a helper: its completion wakes the thread.
+- Every worker is started with T3 Code's `delegate_task`, after one `orchestrator_capabilities` call in the thread, which gives the provider and model IDs. Efforts are in the table above.
+- A builder gets `isolation: "worktree"`, the branch to start from (the spec's branch), and `docs/agents/builder-brief.md` with its ticket's particulars. A tester gets `docs/agents/tester-brief.md`, each builder's worktree by path, and the examples to try; a later run gets only the last two, in its thread. A reviewer gets the review brief filled in, in a new thread for each review and each re-check; a question about a finding goes into the thread that made it.
+- A Codex worker can read the project folder and ~/.t3/userdata/attachments only, not Claude's scratchpad: put any file it needs in one of those.
+- Don't poll a worker: its completion wakes the session.
 
 ## Councils
 

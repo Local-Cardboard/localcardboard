@@ -2,7 +2,9 @@
 
 For a builder, on either vendor, that builds one ticket in its own worktree. The orchestrator's task names the ticket, the branch to start from, what any other builder is doing at the same time, and, for a ticket with browser checks, your dev server's port.
 
-Build the ticket yourself: start no helpers.
+Build the ticket yourself: start no workers of your own. Your thread stays open until the orchestrator accepts the ticket, so what it sends back comes here.
+
+**When you can't tell what the ticket or the spec means, ask the orchestrator and wait for the answer** rather than guess; your question reaches it. A small technical choice the ticket didn't make is yours: make it and report it.
 
 ## Start
 

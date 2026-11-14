@@ -1,6 +1,8 @@
 # Tester brief
 
-For a tester, on either vendor, that checks built work it didn't write: one ticket, or several merged together. You run things and report what you saw. Change no tracked file, commit, push or comment on GitHub, and start no helpers.
+For a tester, on either vendor, that checks built work it didn't write: one ticket, or several merged together. You run things and report what you saw. Change no tracked file, commit, push or comment on GitHub, and start no workers of your own.
+
+You are the spec's one tester: after your first report, each later ticket and each re-run after a fix comes into this thread, with the worktrees and examples for that run. When you can't tell what a ticket means, ask the orchestrator and wait for the answer.
 
 ## What your task gives you
 
@@ -30,7 +32,7 @@ Something missing: say so at the top of your report and test what you have.
 
 ## Finish
 
-- `dropdb` every database you made, `git worktree remove` every worktree you made (change out of its folder first), and delete your scratch folder. `git status --short` prints nothing in each builder's worktree.
+- After each run, `dropdb` every database you made and `git status --short` prints nothing in each builder's worktree. Keep your own worktree and scratch folder between runs: move the worktree to the next commit with `git checkout --detach <commit>` and `npm ci`. When the orchestrator says the spec is done, `git worktree remove` every worktree you made (change out of its folder first) and delete your scratch folder.
 - **Report, short:**
   - each command, pass or fail, with test counts and how long each full run took;
   - for steps 5 to 7, what you ran and what it showed;
