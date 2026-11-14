@@ -70,6 +70,15 @@ describe("what Claude and Codex load at the start of a session", () => {
     expect(saying(/antigravity|hydrogen|argon|coderabbit/i)).toEqual([]);
   });
 
+  // The readiness check, the findings, reply, body and brief commands, the
+  // ticket-size command and two hooks were deleted with decision 83. A rule that
+  // still names one sends an agent to a command that isn't there.
+  it("names no deleted command or hook", () => {
+    const deleted =
+      /pr:(ready|findings|reply|body|brief)|ticket:sizes|pr-check|format-on-edit|brief-guard/;
+    expect(saying(deleted)).toEqual([]);
+  });
+
   // A builder or reviewer on either vendor gets the same brief, so a brief names
   // the step or the skill ("the `tdd` skill"), not one harness's tool for it.
   it("gives the builder and the reviewer briefs that name no vendor's tools", () => {

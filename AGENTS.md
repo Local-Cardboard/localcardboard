@@ -25,6 +25,9 @@ Settings come from environment variables; `.env.example` lists them.
 
 Before opening a PR, `npm run lint`, `npm run typecheck` and `npm test` pass: a builder runs its ticket's test files, the tester the full suite (`docs/agents/workflow.md`). CI runs on every push to a PR and to `main`, on Blacksmith's runners (decision 21); push work in progress without a PR so it costs no CI minutes.
 
+- Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month. The budget now is Blacksmith's 3,000 free minutes a month on the 2-CPU runner (decision 21).
+- If a change touches more than one container (web, database, imports), say so up front.
+
 ## Worktrees
 
 - The shared folder stays on `main`; switch it only when Ronny names a branch. Build every ticket in its own git worktree.

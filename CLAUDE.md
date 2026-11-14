@@ -11,14 +11,12 @@ The shared rules are in `AGENTS.md`, above. What follows is Claude's alone.
 - `/implement-spec`: its integration branch is the spec's branch, and its draft PR is the spec's PR. Point each builder at `docs/agents/builder-brief.md` and each reviewer at `docs/agents/review-brief.md`, plus the ticket's particulars.
 - Work of several tickets, upkeep included, gets a milestone of its own (decision 75): the GitHub milestone that groups the spec, its tickets and its PR.
 - Before starting a milestone, state in one paragraph what it covers and what it does not.
-- If a change touches more than one container (web, database, imports), say so up front.
-- Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month. The budget now is Blacksmith's 3,000 free minutes a month on the 2-CPU runner (decision 21).
 - When a milestone, PR or issue's work is done, remind Ronny to type `/mattpocock-skills:ask-matt`. Only remind him.
 
 ## Tools
 
 - Read library and framework docs through the Context7 tools; use web search only for what Context7 doesn't cover.
-- The code graph: a `Stop` hook (`.claude/hooks/graph-update.mjs`) runs `graphify update .` at the end of a turn with changed code, so the graph stays current without you running it.
+- The code graph: a `Stop` hook (`.claude/hooks/graph-update.mjs`) runs `graphify update .` at the end of a turn with changed code, so Claude doesn't run `AGENTS.md`'s "after changing code" step by hand: the hook does it.
 
 ## Agent skills
 

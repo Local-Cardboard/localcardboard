@@ -14,7 +14,7 @@ describe("the bash-guard hook", () => {
   const bash = (command: string) =>
     run(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
   const passes = { code: 0, said: "" };
-  it("lets issue reads, PRs without milestones, and quiet or piped npm commands through", () => {
+  it("lets through what the removed rules used to stop", () => {
     for (const command of [
       "gh issue view 41",
       "gh pr create --title x",

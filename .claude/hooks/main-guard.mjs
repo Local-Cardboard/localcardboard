@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // PreToolUse hook for Edit, Write and Bash (.claude/settings.json): the shared
 // folder, the main checkout every session works in, stays on `main`, and `main`
-// is reached only through a PR (CLAUDE.md, Workflow; CLAUDE.local.md, GitHub).
+// is reached only through a PR (AGENTS.md, Worktrees; CLAUDE.local.md, GitHub).
 // It stops, with one line on stderr saying what to do instead (exit 2):
 //   - an edit there of a file git tracks or doesn't ignore, while it is on main;
 //   - a git commit run there while it is on main, and a switch from there to

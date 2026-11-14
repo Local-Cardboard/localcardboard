@@ -14,7 +14,6 @@ type Check = {
   app: { slug: string };
   status: string;
   conclusion: string | null;
-  started_at: string;
 };
 const ci = (conclusion: string | null, status = "completed"): Check => ({
   id: 1,
@@ -22,7 +21,6 @@ const ci = (conclusion: string | null, status = "completed"): Check => ({
   app: { slug: "github-actions" },
   status,
   conclusion,
-  started_at: "2026-11-13T12:00:00Z",
 });
 
 function run(
@@ -132,7 +130,7 @@ describe("the merge command", () => {
   });
 
   it("refuses a newer queued rerun even when an earlier run passed", () => {
-    const result = run([ci("success"), { ...ci(null, "queued"), id: 2, started_at: "" }]);
+    const result = run([ci("success"), { ...ci(null, "queued"), id: 2 }]);
     expect(result.code).not.toBe(0);
     expect(result.printed).toBe("Not merged: CI has not passed on 43d59a8.");
     expect(result.calls.some((call) => call.args[0] === "pr")).toBe(false);
