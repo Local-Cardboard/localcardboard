@@ -89,7 +89,7 @@ function priceSource(client: HttpClient) {
 }
 
 // MTGJSON's three files, downloaded.
-export interface PriceFilePaths {
+interface PriceFilePaths {
   prices: string;
   cardIdentifiers: string;
   tokenIdentifiers: string;
@@ -97,7 +97,7 @@ export interface PriceFilePaths {
 
 // Hands the downloaded ID lists and price file to `stage` as staging rows, through the
 // tally. Every price must carry the build's date.
-export async function stagePriceFiles(
+async function stagePriceFiles(
   stage: Stager,
   paths: PriceFilePaths,
   meta: MtgjsonMeta,
@@ -116,7 +116,7 @@ export async function stagePriceFiles(
 }
 
 // What a run read, for its save: MTGJSON's build, the price file and the tally.
-export interface PriceSnapshot {
+interface PriceSnapshot {
   meta: MtgjsonMeta;
   fileUri: string;
   tally: MtgjsonTally;
@@ -124,7 +124,7 @@ export interface PriceSnapshot {
 
 // Saves the staged prices in the run's transaction: stops a file with far fewer TCGplayer
 // prices than the last successful run's (decision 45), then applies them.
-export async function savePrices(
+async function savePrices(
   tx: Db,
   { meta, fileUri, tally }: PriceSnapshot,
   { allowMissing }: { allowMissing: boolean },
