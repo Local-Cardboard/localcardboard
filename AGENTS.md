@@ -23,12 +23,12 @@ Before design or data-model work, read the ADRs your task cites (decision 49 is 
 
 Settings come from environment variables; `.env.example` lists them.
 
-Before opening a PR, `npm run lint`, `npm run typecheck` and `npm test` pass: a builder runs its ticket's test files, the tester the full suite (`docs/agents/models.md`). CI runs on every push to a PR and to `main`, on Blacksmith's runners (decision 21); push work in progress without a PR so it costs no CI minutes.
+Before opening a PR, `npm run lint`, `npm run typecheck` and `npm test` pass: a builder runs its ticket's test files, the tester the full suite (`docs/agents/workflow.md`). CI runs on every push to a PR and to `main`, on Blacksmith's runners (decision 21); push work in progress without a PR so it costs no CI minutes.
 
 ## Worktrees
 
 - The shared folder stays on `main`; switch it only when Ronny names a branch. Build every ticket in its own git worktree.
-- In a fresh worktree, run `npm ci` first: the commit hook needs it. A failing commit hook is fixed by installing, never bypassed.
+- Set up a fresh worktree before your first commit or graph lookup, as `docs/agents/builder-brief.md`, "Start", step 2, says: get onto your branch, `npm ci` (the commit hook needs it), copy the saved reading of the docs, build the graph.
 
 ## Hard rules
 
@@ -56,7 +56,7 @@ Before opening a PR, `npm run lint`, `npm run typecheck` and `npm test` pass: a 
 - Use plain search (`rg`) for exact text, constants, CSS and SQL.
 - After one graph miss, search directly.
 - Its limits: SQL migration files add nothing to it, some code files yield no symbols, and questions match on words, not meaning. A graph that finds nothing affected is never proof that nothing is.
-- A fresh worktree has no graph: run `graphify update .` before the first lookup, and again after changing code.
+- A fresh worktree has no graph until it is set up ("Worktrees"). After changing code, run `graphify update .`.
 
 ## Code review
 

@@ -15,7 +15,7 @@ describe("decision citations", () => {
   }
 
   const files = [
-    ...["src", "test", "docs", "drizzle"].flatMap(filesUnder),
+    ...["src", "test", "docs", "drizzle", ".agents"].flatMap(filesUnder),
     ...readdirSync(".").filter((name) => name.endsWith(".md")),
   ].filter((path) => /\.(ts|tsx|md|sql)$/.test(path));
 
