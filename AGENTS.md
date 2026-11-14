@@ -28,7 +28,7 @@ Before opening a PR, `npm run lint`, `npm run typecheck` and `npm test` pass: a 
 ## Worktrees
 
 - The shared folder stays on `main`; switch it only when Ronny names a branch. Build every ticket in its own git worktree.
-- Set up a fresh worktree before your first commit or graph lookup, as `docs/agents/builder-brief.md`, "Start", step 2, says: get onto your branch, `npm ci` (the commit hook needs it), copy the saved reading of the docs, build the graph.
+- Set up a fresh worktree before your first commit or graph lookup, as `docs/agents/builder-brief.md`, "Start", step 2, says: build the graph from the saved reading of the docs, get onto your branch, `npm ci` (the commit hook needs it), refresh the graph.
 
 ## Hard rules
 
@@ -50,7 +50,7 @@ Before opening a PR, `npm run lint`, `npm run typecheck` and `npm test` pass: a 
 
 ## The code graph
 
-`graphify-out/` holds a graph of the code, with the docs' headings and links. Each checkout builds its own; git ignores it.
+`graphify-out/` holds a graph of the code and the docs: their headings and links, and a model's reading of them, made once in the main checkout and copied into each worktree. Each checkout builds its own; git ignores it.
 
 - Use the graph for code structure and for relationships you don't know yet. Ask it for a few code names (a function, a file, a type), not the task's question: `graphify query "<names>"`, `graphify explain "<name>"`, `graphify path "<A>" "<B>"`.
 - Use plain search (`rg`) for exact text, constants, CSS and SQL.
