@@ -37,7 +37,7 @@ Run every command in the foreground and wait for it, a long one for up to 10 min
 - Commit on your branch. Messages follow `git log`: a sentence saying what now works, then `(#<n>)`.
 - The other vendor reviews your work once you report; the orchestrator brings you what it finds, in this thread.
 - `git fetch origin <branch>`, then `git merge origin/<branch>` (the branch you started from), resolve any conflict keeping both sides, and rerun the checks.
-- On Codex, run `graphify update .` after your last commit, so the reviewer's lookups in your worktree see your code. Claude's end-of-turn hook does it.
+- Run `graphify update .` after your last commit and report its exit code, so the reviewer's lookups in your worktree see your code. The end-of-turn hook runs it too, but hides a failure.
 - Leave pushing, the PR and the ticket to the orchestrator.
 - A choice that changes what a decision or the spec says: edit the ADR in your commit, and quote the spec line to change in your report; the orchestrator edits the spec issue.
 - **Report, short:** branch and worktree path; commits; check results and any rerun; what a reader sees before and after, for the PR's Evidence; anything Ronny must decide (a feature, a cost or an outside rule the ticket didn't settle); and each technical choice the ticket didn't make, as decided.

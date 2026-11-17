@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --path-format=absolute --git-common-dir)/../.claude/hooks/graph-update.mjs\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

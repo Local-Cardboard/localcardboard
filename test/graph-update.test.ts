@@ -18,6 +18,23 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // The hook run as Claude Code runs a Stop hook (the session's details as JSON on
 // stdin), against a temporary repository of its own, with a stand-in for graphify
 // that records each call and the folder it ran in.
+// Codex reads a repo's hooks only from `.codex/hooks.json`, and with none a Codex
+// builder's graph went stale unless it remembered the update (#446).
+describe("the graph-update hook's registration", () => {
+  const stopCommands = (file: string): string[] =>
+    (JSON.parse(readFileSync(file, "utf8")).hooks.Stop as { hooks: { command: string }[] }[])
+      .flatMap((group) => group.hooks)
+      .map((hook) => hook.command);
+
+  it("runs at the end of a turn for Claude and for Codex", () => {
+    for (const file of [".claude/settings.json", ".codex/hooks.json"]) {
+      expect(
+        stopCommands(file).filter((command) => command.includes("graph-update.mjs")),
+      ).toHaveLength(1);
+    }
+  });
+});
+
 describe("the graph-update hook", () => {
   const hook = resolve(".claude/hooks/graph-update.mjs");
   let home: string;
