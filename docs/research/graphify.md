@@ -15,6 +15,7 @@ Every installed source file cited below has the same SHA-1 as the `v0.9.108` tag
 
 - **Worktrees copy the finished graph.** A fresh worktree no longer runs `graphify extract` with a placeholder key: that step ended in an error for 11 builders whenever a doc's saved reading was marked partial. It copies the main checkout's `graphify-out/` and runs `graphify update .` (`docs/agents/code-graph.md`).
 - **Codex has an end-of-turn hook.** `.codex/hooks.json` registers our own `graph-update.mjs` as a Stop hook. Codex 0.169.0 runs it once the project is trusted and the hook approved in `~/.codex/config.toml`; a worker started from T3 Code ran it. Graphify's own Codex hook is still a no-op.
+- **Claude's three hint hooks are gone.** In two trials the one hint a Claude builder got told it to ask the graph a question while it searched for a constant, against `docs/agents/code-graph.md`; 636 hints since Nov 12 went with a lookup in 28 of 257 Claude sessions; and Codex never had them. Both vendors now get the same guidance, from the doc.
 - **The skill loads only when typed.** Both user-level copies were set so (`disable-model-invocation: true` for Claude, `agents/openai.yaml` with `allow_implicit_invocation: false` for Codex), and their `.graphify_version` stamps deleted so a Graphify upgrade doesn't put the old copies back.
 
 ## Summary for Ronny

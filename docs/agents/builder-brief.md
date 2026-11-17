@@ -10,7 +10,7 @@ Build the ticket yourself: start no workers of your own. Your thread stays open 
 
 1. Read the ticket and its comments: `gh issue view <n> --json title,body,comments`. A comment can change what the ticket asks for. Read the spec sections it cites (`docs/agents/issue-tracker.md`, "Read one spec section"). `AGENTS.md` in your worktree and `CLAUDE.local.md` in the main checkout (/home/lcb-claude/localcardboard) bind you; worktrees don't have the second.
 2. Set up your fresh worktree, in this order:
-   1. Start your own branch from the one your brief names: `git fetch origin <branch>`, then `git checkout -b <your branch> origin/<branch>`. Don't check out the named branch itself: another worktree may hold it.
+   1. Start your own branch from the one your brief names: `git fetch origin <branch>`, then `git checkout --no-track -b <your branch> origin/<branch>`. Don't check out the named branch itself: another worktree may hold it.
    2. `npm ci`. The commit hook needs it: a failing commit hook is fixed by installing, never bypassed.
    3. The graph: `cp -r /home/lcb-claude/localcardboard/graphify-out . && graphify update .` copies the main checkout's graph, with its reading of the docs, and brings it up to your branch in about 5 seconds with no model call (`docs/agents/code-graph.md`). A doc the branch changed keeps the old reading of it until the spec merges.
 3. Read what your kind of ticket adds:
