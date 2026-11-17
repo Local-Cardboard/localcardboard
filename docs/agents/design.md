@@ -24,7 +24,7 @@ What Paper does differently from a browser. A brief for a board's builder or rev
 
 ## Reading a board
 
-`get_guide` takes only `topic`; every other Paper call takes the `fileId` as well. A brief that says "`fileId` on every call" makes the first call fail: Sol's did in four council rounds (Nov 17, 2026).
+`get_guide` takes only `topic`, and `list_resources`, which finds a file, takes none; a call that reads or changes a file takes its `fileId`. A brief that says "`fileId` on every call" makes the first call fail: Sol's did in four council rounds (Nov 17, 2026).
 
 Start with the board's outline (`get_tree_summary`), then read one cell at a time (`get_jsx`, `get_computed_styles`, a screenshot of that cell). Two reads are far larger than what they are usually wanted for: `get_basic_info` returns every token in the file with the list of boards (about 55 KB with 436 colour tokens), and `get_jsx` on a whole board returned 130 KB for Typography.
 
