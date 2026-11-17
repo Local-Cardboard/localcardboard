@@ -28,7 +28,7 @@ Find a card: home screen → results → card view → shop page, all the way th
 
 The look itself is open and is built up one component at a time. These rules stand meanwhile:
 
-- **Colour** is in from Nov 9, 2026, starting with the search bar. The palette is the five colours Ronny finalised with his designer on Nov 11 (§ Systems, Color). A component takes colour as it is designed. Every colour is a palette variable, never a new hex, inside the contrast limits listed there. Before Nov 9 the look was grayscale.
+- **Colour** is being redone from scratch (Ronny, Nov 16, 2026): there is no palette and no colour rules until a new one is chosen (§ Systems, Color). The contrast floors in the failure checklist still hold.
 - **Dark only** at launch.
 - **Sev's logo is never textured:** it stays as Sev made it.
 - **Wording** is plain, short and friendly. On screen it's always "shop", never "store" or "LGS", and data never gets exclamation marks. Card words players use (NM, foil) need no explanation. The full voice comes from the "Voice and wording" ticket.
@@ -177,9 +177,9 @@ Approved by Ronny on Nov 14, 2026 (#436; the rounds are on #235 and in the decis
 - **States**, each a frame on `/preview`: empty; typing; typing with a match; typed with nothing found; searching; found; round button pressed; the longest card name; one, five and fifteen filters; ledger open; a long ledger, which scrolls inside its panel; filters cleared. It has no loading, empty or error state of its own: those belong to autocomplete and the status panel.
 - **Sizes:** the bar and the round button are 48px tall, the bar's ends fully round; the field, the clear button, the summary line and the notice are 44px tall; bar and button sit 8px apart; the ledger's text scrolls past 300px; "Clear filters" and Undo are 36px tall with a 44px tap area.
 - **Type:** 16px for what the player types and for "Search cards"; 14px for the line, the ledger and the notice; 12px at weight 600 for AND / OR / NOT and the filter count.
-- **Colour:** a gray surface, never a fill. Green is on the caret and the filter count only, Amber on the found card, and every focus outline is neutral. The role of each part is listed at the top of `search-bar.module.css`.
+- **Colour:** waits for the new palette (§ Systems, Color). Until then the built bar keeps the colours it has in code.
 - **Icons**, all made by Ronny and Claude:
-  - **Search** (28px, drawn on a 24px grid): a magnifier at rest, three cards once the bar is tapped. The cards shuffle while text is added and while a search runs, and the centre card lifts in Amber when the search is found.
+  - **Search** (28px, drawn on a 24px grid): a magnifier at rest, three cards once the bar is tapped. The cards shuffle while text is added and while a search runs, and the centre card lifts when the search is found.
   - **Clear** (in a 44px button): a ×.
   - **Advanced search** (Bars): three tracks, each cut by a short upright bar; the bars slide when filters go on. Still, it looks the same on and off apart from where the bars sit: the count shows that filters are on (Ronny, Nov 14).
   - **Open arrow** (Turn): a chevron that turns over while the ledger is open.
@@ -199,58 +199,7 @@ Filled in as components are designed.
 ### Spacing and sizing
 ### Color
 
-The palette was replaced on Nov 11, 2026: five colours Ronny finalised with his designer, which replace every colour before them (Sev's first palette and Leaf). Dark mode only; light mode comes later and remaps the same roles. The palette is `src/app/palette.css`, in OKLCH, checked against `docs/brand/palette.md`. Components never use it directly: they use the **roles** in `src/app/tokens.css`.
-
-**The look (Ronny, Nov 9, kept with the new colours Nov 11):** a native dark mode that doesn't throw colour in your face. Green is the site's signature, used the way Apple's dark mode uses a tint colour: confident in the right places, never the background.
-
-1. **Near-black grays with a warm hint.** Ground, surfaces and edges carry a whisper of Brown's hue, just enough to sit with the cream and amber. The screen must not read as brown, or as any colour, before an accent appears.
-2. **Green marks a state, in few places.** It shows where you are typing, what is selected and what is counted: on the search bar, the caret and the filter count. A focus outline is never green: the outline while typing, and around any focused control, is a neutral gray (Ronny, Nov 9). Ordinary actions ("+4 more", "Clear filters") are cream, like reading text. The dark-mode apps on Mobbin (Letterboxd, alias, WHOOP, Suno, Spotify) all keep the search bar gray and put their colour in one or two small spots.
-3. **One bold green moment per screen.** The single most important thing may carry `primary` (Green, `#007F51`) as a real fill. That is never the search bar, which stays a gray surface (Ronny, Nov 9); which thing it is on the search screen is still open.
-4. **Amber, Blue and Brown are small accents** (Ronny, Nov 11): each in a few small places, never large areas, and each one's exact job is decided as components are designed. Reading text is Cream.
-
-| Colour | Hex | OKLCH | In the ramps |
-| --- | --- | --- | --- |
-| Cream | `#FFE7C5` | `oklch(0.9389 0.0516 76.557)` | no ramp |
-| Green | `#007F51` | `oklch(0.526 0.1201 159.401)` | Green 600 |
-| Amber | `#FBB040` | `oklch(0.81 0.15 72.989)` | Amber 200 |
-| Blue | `#08486E` | `oklch(0.385 0.087 242.271)` | Blue 800 |
-| Brown | `#542403` | `oklch(0.323 0.083 49.42)` | no ramp |
-
-The designer gave the colours no names; these are ours, and Ronny said to go with them (Nov 11).
-
-- **Ramps:** Green, Amber and Blue, 11 steps each (50 to 950). A ramp keeps one hue, and a step number means the same lightness in every ramp (50 is 0.97, 950 is 0.22, even steps between), except the step that is the palette's colour itself: it stays unchanged, at its own lightness (Green 600 is 0.526, Amber 200 is 0.81, Blue 800 is 0.385). Darker steps keep its share of the most chroma sRGB allows; lighter steps fade its chroma towards white, so a light green reads quiet, not mint or neon.
-- **Neutral:** the grays, with a whisper of Brown's hue (chroma 0.002 to 0.005). Neutral 1000 (`oklch(0.165 0.005 49.42)`) is the ground, darker than every ramp. The gray system picks its grays from this ramp.
-- **No ramp for Cream or Brown:** Cream is already near white, and Brown brightened turns orange, which Amber already is.
-- **Dark on dark:** Blue (1.98:1) and Brown (1.49:1) barely stand off the ground, so they work only as a fill carrying cream text, never as text, an icon or an edge on their own. Green itself is 3.81:1 on the ground and 3.43:1 on a surface: enough for a fill or a small mark (the caret, the filter count), never for text. A lighter green for the marks was tried and turned down (Ronny, Nov 11).
-- **Not in the palette:** a red for errors, added when a component first needs to show an error (Ronny, Nov 11), and a separate green for "in stock". Amber could carry warnings.
-- A new colour is written as `oklch()`, never hex, and comes from a ramp.
-
-**Roles** (`--color-…` in `tokens.css`). The contrast is against the surface each one sits on; the limits are 4.5:1 for text and 3:1 for large text, icons and focus rings.
-
-| Role | Palette colour | What it's for | Contrast |
-| --- | --- | --- | --- |
-| `bg` | Neutral 1000 | the page | |
-| `surface` | Neutral 950 | bars, buttons, cards | |
-| `surface-raised` | Neutral 900 | panels and sheets; a pressed surface | |
-| `border` | Neutral 800 | the edge of a raised surface | |
-| `border-strong` | Neutral 600 | an edge that must be seen | 3.50:1 on the page |
-| `text` | Cream | all reading text | 16.06:1 on the page, 14.43:1 on a surface, 11.57:1 raised |
-| `text-muted` | Neutral 300 | placeholders, labels, resting icons | 8.50:1, 7.64:1, 6.13:1; not on a primary fill (2.23:1) |
-| `primary` | Green | the one bold fill on a screen | |
-| `primary-pressed` | Green 700 | a pressed primary fill | |
-| `on-primary` | Amber 50 | text on a primary fill (Cream is 4.21:1 there, so the near-white of Amber's ramp, close to Cream's hue) | 4.63:1 (6.61:1 pressed) |
-| `primary-bright` | Green | the green of a small mark: a caret, a count; never text | 3.81:1 on the page, 3.43:1 on a surface; not on a raised surface (2.75:1), except the filter count over its pressed button, where the dot reads by its number |
-| `on-primary-bright` | Amber 50 | a number on a green dot | 4.63:1 |
-| `focus` | Neutral 300 | the outline of what has focus | 8.50:1 on the page, 7.64:1 on a surface, 6.13:1 raised |
-| `accent` | Amber | a highlight: the found card | 10.44:1 on the page, 9.38:1 on a surface, 7.52:1 raised |
-| `on-accent` | Blue | text on an Amber fill, the designer's pairing | 5.26:1 |
-| `accent-blue` | Blue | Blue as a small fill | |
-| `on-accent-blue` | Cream | text on a Blue fill | 8.10:1 |
-| `accent-brown` | Brown | Brown as a small fill | |
-| `on-accent-brown` | Cream | text on a Brown fill | 10.75:1 |
-| `shadow` | Neutral 1000, see-through | under a raised surface | |
-
-A component lists which role each of its parts uses at the top of its stylesheet (`src/components/search-bar/search-bar.module.css`), and `/preview` shows the same list with swatches.
+Reset on Nov 16, 2026 (Ronny): the palette, the roles and the rules for using them are gone, and colour starts again from references. Until a new palette is chosen, nothing here is a rule. The site's current colours stay in code (`src/app/palette.css`, `src/app/tokens.css`) so the built pages still render; they are not the look. Paper has no colour tokens.
 
 ### Depth
 ### Shape
@@ -303,3 +252,4 @@ A component lists which role each of its parts uses at the top of its stylesheet
 - Nov 13, 2026, night: the open arrow is **Turn** (Ronny, from `/prototypes/open-arrow`, now deleted), the last of the search bar's placeholder icons. A plain chevron, 8px across and 4px tall in 1.5px round-ended lines (the clear icon's ×), in the line's label gray at the end of the line under the bar. It points down at the ledger and turns over to point up while the ledger is open, on the panel's clock: 180ms on the strong ease-out opening, the bar's 120ms closing, so the two start and end together. With reduced motion it changes at once, and so it does when the keyboard opens or closes the ledger (Enter, Space, Escape): Emil's standards give keyboard actions no animation. It holds still while the line fades out after "Clear filters" (and turns at once if Undo brings the line back before it has gone), and its centre sits under the round button's (the line's right padding is 12px). From the council (Opus 8.5, Sol 8, Argon 9). The others were Fold (the arms swing through flat, so the arrow never turns upside down) and Disc (the chevron cut out of the clear button's half-strength disc).
 - Nov 14, 2026: **the search bar is approved** (Ronny, on `/preview`, #436), the first component. Its entry is under Components. The advanced-search icon keeps one still drawing for off and on: the count shows that filters are on (Ronny, over the council's other two views on #235). The try-out page `/prototypes/search-bar` is deleted; the six rounds and the twelve fonts it listed are in the Nov 9 lines above and in git history (`src/app/prototypes/search-bar/Harness.tsx`). The launch map (#205) and its open tickets were closed the same day, so later components are plain issues (`docs/agents/design.md`).
 - Nov 14, 2026, after the approval: **a ledger that starts open takes the site's font.** While copying the approved states into Paper, the two pinned ledger frames on `/preview` turned out to draw their ledger in the phone's own font, not Bricolage: a ledger open from the first render was put on the page's body, outside its bar, because the bar hadn't given it a place yet. A ledger opened by a tap was always right. `SearchBar.tsx` now keeps that place in state, and `preview-ledger` checks that every ledger on `/preview` sits inside its own bar. Ronny approved before this fix, so the two pinned frames look slightly different from what he saw.
+- Nov 16, 2026: **colour is reset** (Ronny). The Nov 11 palette (Cream, Green, Amber, Blue, Brown), its ramps, the colour roles and § Color's four rules no longer describe his vision: they are removed from this file and from `docs/agents/design.md`, and every colour token is deleted in Paper (Paper keeps each deleted token's value on the layers that used it, so nothing changed on screen). Design moves to a fresh Paper file, "Local Cardboard – Fresh start", holding only the search screen and its type and spacing sheet. The code keeps its colours until a new palette replaces them. The entries above are history.
