@@ -28,10 +28,6 @@ Issues live in GitHub Issues on `Local-Cardboard/localcardboard`, via the `gh` w
 
 Default five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
-### Design
-
-Screen design with Ronny (component-first, Paper): `docs/agents/design.md`.
-
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` at the repo root. Decisions are numbered ADRs in `docs/adr/`, one file each. See `docs/agents/domain.md`.
