@@ -7,9 +7,11 @@
 //   - a git commit run there while it is on main, and a switch from there to
 //     another branch, unless LCB_RONNY_NAMED_BRANCH=1 is in front of it;
 //   - a git push whose target is main, from any folder.
-// The main checkout is the first entry of `git worktree list`.
+// The main checkout is the first entry of `git worktree list`. A worktree that
+// the same command line makes with `git worktree add` counts as a worktree,
+// though its folder doesn't exist yet when the guard reads the line.
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { commandsOf, readCall } from "./call.mjs";
@@ -134,8 +136,37 @@ function pushesMain({ args, dir }) {
   });
 }
 
+// Whether a path is free for a new worktree: not there yet, or an empty folder.
+function free(path) {
+  try {
+    return !existsSync(path) || readdirSync(path).length === 0;
+  } catch {
+    return false;
+  }
+}
+
+// The folder a `git worktree add` will make: its first word that isn't an option
+// or an option's value (`-b x`, and grouped as in `-qb x`). Null when the line
+// doesn't show it (a quoted or variable path), or when it is a file or a folder
+// with files in it, which git refuses to add: the guard then judges as before.
+function worktreeMade({ args, dir }) {
+  if (args[0] !== "add" || dir === null) return null;
+  for (let i = 1; i < args.length; i++) {
+    if (/^(-[a-zA-Z]*[bB]|--reason)$/.test(args[i])) i++;
+    else if (!args[i].startsWith("-")) {
+      const path = into(dir, args[i]);
+      return path !== null && free(path) ? path : null;
+    }
+  }
+  return null;
+}
+
 if (call.tool_name === "Bash" && typeof call.cwd === "string") {
   let cwd = call.cwd;
+  // Worktrees this command line makes before it uses them. Their folders don't
+  // exist yet, so `existing` would take them for the shared folder they sit in.
+  const made = [];
+  const inMade = (dir) => made.some((path) => dir === path || dir.startsWith(path + "/"));
   for (const command of commandsOf(call.tool_input?.command)) {
     const cd = /^cd(?:\s+(\S+))?$/.exec(command);
     if (cd) {
@@ -144,7 +175,12 @@ if (call.tool_name === "Bash" && typeof call.cwd === "string") {
     }
     const found = gitCommand(command, cwd);
     if (found?.sub === "push" && pushesMain(found)) stop(say.push);
+    if (found?.sub === "worktree") {
+      const path = worktreeMade(found);
+      if (path) made.push(path);
+    }
     if (!found?.dir || !["commit", "switch", "checkout"].includes(found.sub)) continue;
+    if (inMade(found.dir)) continue;
     const there = shared(existing(found.dir));
     if (!there) continue;
     if (found.sub === "commit" && there.branch === "main") stop(say.commit);

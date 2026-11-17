@@ -98,6 +98,50 @@ describe("the main-guard hook", () => {
     }
   });
 
+  it("lets one command make a worktree and then branch or commit inside it", () => {
+    const bash = (command: string) =>
+      run({ tool_name: "Bash", cwd: shared, tool_input: { command } });
+    // The worktree's folder doesn't exist yet when the guard reads the command.
+    const made = ".claude/worktrees/t2";
+    expect(
+      bash(`git worktree add --detach ${made} HEAD && cd ${made} && git checkout -b t2`),
+    ).toEqual(passes);
+    expect(
+      bash(`git worktree add ${made} -b t2 origin/main && git -C ${made} commit -m x`),
+    ).toEqual(passes);
+    expect(bash(`git worktree add ${made} -b t2 && cd ${made}/src && git switch -c t3`)).toEqual(
+      passes,
+    );
+    // A quoted path isn't shown to the guard, so it makes no exception: as before.
+    const named = /LCB_RONNY_NAMED_BRANCH=1 git switch <branch>\n$/;
+    expect(bash(`git worktree add "${made}" -b t2 && cd ${made} && git switch -c t3`)).toEqual(
+      stopped(named),
+    );
+    expect(bash(`git worktree add "${made}" -b t2; cd missing; git commit -m x`)).toEqual(
+      stopped(/^Commit in your worktree.*\n$/),
+    );
+    // A file as the path is no new worktree, and the guard still reads the rest.
+    expect(bash("git worktree add README.md -b t2 && git commit -m x")).toEqual(
+      stopped(/^Commit in your worktree.*\n$/),
+    );
+    // `-qb src` names a branch, and src/ is the shared folder's own.
+    const inWorktreeCommit = /^Commit in your worktree.*\n$/;
+    expect(bash(`git worktree add -qb src ${made} && git -C src commit -m x`)).toEqual(
+      stopped(inWorktreeCommit),
+    );
+    // A folder already there with files in it is no new worktree.
+    expect(bash("git worktree add .claude -b t2 && git -C .claude commit -m x")).toEqual(
+      stopped(inWorktreeCommit),
+    );
+    expect(bash(`git worktree add "${made}" -b t2 && git -C .claude commit -m x`)).toEqual(
+      stopped(inWorktreeCommit),
+    );
+    // A folder that is merely missing is still the shared folder it sits in.
+    expect(bash("cd .claude/worktrees/none && git checkout -b t2")).toEqual(
+      stopped(/LCB_RONNY_NAMED_BRANCH=1 git switch <branch>\n$/),
+    );
+  });
+
   it("stops a push to main from any folder, and lets a branch's own push through", () => {
     const push = (command: string, cwd = worktree) =>
       run({ tool_name: "Bash", cwd, tool_input: { command } });
