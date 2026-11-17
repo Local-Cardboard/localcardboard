@@ -33,4 +33,4 @@ The council's own rules are the `council` skill; this is what a board adds.
 - **Reviewers read the live board**, read-only, through their own Paper MCP: every provider's workers have it (`CLAUDE.local.md`, "Other agents").
 - **They score the design.** A way to build it in code is a note for the build and never lowers a score.
 - **From round 2, the brief lists what the round before found and what changed**, and says what a must-change is: something false, self-contradictory, or sure to break on the site, with evidence. Fresh reviewers given neither find new small points every round: the Typography council went 10, then 9.5, from one reviewer on an unchanged scale.
-- **Two rounds running whose findings are all things Paper can't test:** stop and tell Ronny.
+- **Two rounds running whose findings are all things Paper can't test:** pause the council and take those findings to Ronny for a decision.

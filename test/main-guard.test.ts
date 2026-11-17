@@ -112,6 +112,20 @@ describe("the main-guard hook", () => {
     expect(bash(`git worktree add ${made} -b t2 && cd ${made}/src && git switch -c t3`)).toEqual(
       passes,
     );
+    // A quoted path isn't shown to the guard: it stands for a folder not there yet.
+    expect(bash(`git worktree add "${made}" -b t2 && git -C ${made} commit -m x`)).toEqual(passes);
+    // `-qb src` names a branch, and src/ is the shared folder's own.
+    const inWorktreeCommit = /^Commit in your worktree.*\n$/;
+    expect(bash(`git worktree add -qb src ${made} && git -C src commit -m x`)).toEqual(
+      stopped(inWorktreeCommit),
+    );
+    // A folder already there with files in it is no new worktree.
+    expect(bash("git worktree add .claude -b t2 && git -C .claude commit -m x")).toEqual(
+      stopped(inWorktreeCommit),
+    );
+    expect(bash(`git worktree add "${made}" -b t2 && git -C .claude commit -m x`)).toEqual(
+      stopped(inWorktreeCommit),
+    );
     // A folder that is merely missing is still the shared folder it sits in.
     expect(bash("cd .claude/worktrees/none && git checkout -b t2")).toEqual(
       stopped(/LCB_RONNY_NAMED_BRANCH=1 git switch <branch>\n$/),

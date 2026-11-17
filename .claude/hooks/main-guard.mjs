@@ -11,7 +11,7 @@
 // the same command line makes with `git worktree add` counts as a worktree,
 // though its folder doesn't exist yet when the guard reads the line.
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { commandsOf, readCall } from "./call.mjs";
@@ -136,23 +136,33 @@ function pushesMain({ args, dir }) {
   });
 }
 
-// The folder a `git worktree add` makes: its first word that isn't an option or
-// an option's value, or null when it can't be known.
+// The folder a `git worktree add` will make: its first word that isn't an option
+// or an option's value (`-b x`, and grouped as in `-qb x`). `unknown` when the
+// line doesn't show it (a quoted or variable path); nothing for a folder that is
+// already there with files in it, which git refuses to add and the guard still covers.
 function worktreeMade({ args, dir }) {
-  if (args[0] !== "add" || dir === null) return null;
+  if (args[0] !== "add") return {};
   for (let i = 1; i < args.length; i++) {
-    if (/^(-b|-B|--reason)$/.test(args[i])) i++;
-    else if (!args[i].startsWith("-")) return into(dir, args[i]);
+    if (/^(-[a-zA-Z]*[bB]|--reason)$/.test(args[i])) i++;
+    else if (!args[i].startsWith("-")) {
+      const path = dir === null ? null : into(dir, args[i]);
+      if (path === null) return { unknown: true };
+      return existsSync(path) && readdirSync(path).length ? {} : { path };
+    }
   }
-  return null;
+  return {};
 }
 
 if (call.tool_name === "Bash" && typeof call.cwd === "string") {
   let cwd = call.cwd;
   // Worktrees this command line makes before it uses them. Their folders don't
   // exist yet, so `existing` would take them for the shared folder they sit in.
+  // One whose path the line doesn't show stands for any folder that isn't there yet.
   const made = [];
-  const inMade = (dir) => made.some((path) => dir === path || dir.startsWith(path + "/"));
+  let madeUnknown = false;
+  const inMade = (dir) =>
+    made.some((path) => dir === path || dir.startsWith(path + "/")) ||
+    (madeUnknown && !existsSync(dir));
   for (const command of commandsOf(call.tool_input?.command)) {
     const cd = /^cd(?:\s+(\S+))?$/.exec(command);
     if (cd) {
@@ -162,8 +172,9 @@ if (call.tool_name === "Bash" && typeof call.cwd === "string") {
     const found = gitCommand(command, cwd);
     if (found?.sub === "push" && pushesMain(found)) stop(say.push);
     if (found?.sub === "worktree") {
-      const path = worktreeMade(found);
+      const { path, unknown } = worktreeMade(found);
       if (path) made.push(path);
+      if (unknown) madeUnknown = true;
     }
     if (!found?.dir || !["commit", "switch", "checkout"].includes(found.sub)) continue;
     if (inMade(found.dir)) continue;
