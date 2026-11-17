@@ -112,8 +112,18 @@ describe("the main-guard hook", () => {
     expect(bash(`git worktree add ${made} -b t2 && cd ${made}/src && git switch -c t3`)).toEqual(
       passes,
     );
-    // A quoted path isn't shown to the guard: it stands for a folder not there yet.
-    expect(bash(`git worktree add "${made}" -b t2 && git -C ${made} commit -m x`)).toEqual(passes);
+    // A quoted path isn't shown to the guard, so it makes no exception: as before.
+    const named = /LCB_RONNY_NAMED_BRANCH=1 git switch <branch>\n$/;
+    expect(bash(`git worktree add "${made}" -b t2 && cd ${made} && git switch -c t3`)).toEqual(
+      stopped(named),
+    );
+    expect(bash(`git worktree add "${made}" -b t2; cd missing; git commit -m x`)).toEqual(
+      stopped(/^Commit in your worktree.*\n$/),
+    );
+    // A file as the path is no new worktree, and the guard still reads the rest.
+    expect(bash("git worktree add README.md -b t2 && git commit -m x")).toEqual(
+      stopped(/^Commit in your worktree.*\n$/),
+    );
     // `-qb src` names a branch, and src/ is the shared folder's own.
     const inWorktreeCommit = /^Commit in your worktree.*\n$/;
     expect(bash(`git worktree add -qb src ${made} && git -C src commit -m x`)).toEqual(
