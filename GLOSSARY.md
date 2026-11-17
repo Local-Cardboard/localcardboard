@@ -292,4 +292,4 @@ _Avoid_: task, story
 The spec, its tickets and its PR, grouped under one number that never changes.
 
 **Council**:
-Opus and Astra working toward a written target until both agree, only on Ronny's word. Its rules are the `council` skill.
+Three delegates, one from each of three providers, reviewing until all are satisfied, only on Ronny's word. Its rules are the `council` skill, tstack's copy as published.

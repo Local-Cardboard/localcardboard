@@ -3,61 +3,37 @@ name: council
 description: Trigger this if the user says 'council'.
 ---
 
-<!-- Our copy of tstack's council skill (t3dotgg/tstack, skills/council/SKILL.md, Nov 13, 2026), changed as Ronny set it in plan #402 and spec #404: only on his word, two seats, a written target, no limit on rounds, a line to him after each round. Keep tstack's wording elsewhere, so a new tstack version can be compared. -->
-
 # Council
-
-A council runs only when Ronny asks for one. Never
-start one on your own.
 
 Before an audit, address outstanding PR comments, fix known issues, and run
 relevant checks. Give council the updated implementation; do not defer known
 fixes until reviews return. If the user wants to discard the implementation
 and explore new ideas, skip fixes to code being replaced.
 
-Bring in two delegates to help with the user's request, usually for review
-or feedback: Claude Opus 5.5 and GPT Astra (`gpt-6-astra`), each at high
-reasoning effort. If the user's instructions name other council members, use
-those.
+Bring in three delegates to help with the user's request, usually for review
+or feedback. Use one strong model from each of three different providers, at
+high reasoning effort. If the user's instructions name council members, use
+those. Otherwise pick the latest flagship model from each provider, for
+example Claude Opus, GPT Sol, and Gemini Pro.
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 `delegate_task` to start one delegate per model in parallel. Elsewhere, use
-the harness's subagent tools. If a member is unavailable, report it instead of
-substituting. A delegate that fails (an error, a timeout, a model out of
-quota) is reported to Ronny once and not relaunched
-(`docs/agents/workflow.md`, "Calls made without asking"); ask him whether to
-go on with the other.
+the harness's subagent tools. If you cannot reach three providers, or a named
+member is unavailable, report it instead of substituting.
 
 Give each delegate the request and relevant context. For review or feedback,
-keep their work read-only. Write the whole brief into each delegate's task:
-delegates from other providers can read only the project folder and
-`~/.t3/userdata/attachments`, not your scratchpad or `~/.claude`, so put any
-file they need in one of those two. Collect their responses and summarize the
-useful findings, disagreements, and recommended next steps.
-
-## The target
-
-Every brief states the written target the delegates judge against. A finding
-outside it is out of scope: list it as a follow-up for Ronny, and do not fix
-it in the council.
-
-- **Code:** the ticket or the spec. Fill in `docs/agents/review-brief.md` for
-  each delegate, but not its "Stopping" section, which ends a ticket's review:
-  a council stops only when both delegates agree.
-
-## Rounds
+keep their work read-only. Collect their responses and summarize the useful
+findings, disagreements, and recommended next steps.
 
 Do not wait idle. When a result arrives, check its findings against the code
-at once and decide what to fix while the other delegate runs. Do not edit
+at once and decide what to fix while the other delegates run. Do not edit
 files while a delegate still reviews the same checkout. If the user's
 instructions mark a delegate as non-blocking, do not wait for it; treat a
 late result as feedback and do not record its score.
 
-Ask each delegate for a score out of 10.
+For a code review, ask each delegate for a score out of 10.
 Count each full review pass as one round.
 A fresh review after fixes starts a new round.
-There is no limit on rounds. After each round, send Ronny one line saying what
-is still open.
 
 If the work ends in a pull request, put the results in the PR description.
 Put this section before the model and harness line at the end:
@@ -70,7 +46,8 @@ Rounds: 2
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
 | Claude Opus | 7/10 | 9/10 |
-| GPT Astra | 8/10 | 10/10 |
+| GPT Sol | 8/10 | 10/10 |
+| Gemini Pro | 7/10 | 9/10 |
 ```
 
 If a delegate gives no score, write `no score`. Do not invent one.
@@ -78,8 +55,8 @@ If the PR is open, edit the description. Do not post a comment for this.
 If there is no PR, put the same results in the final reply only.
 
 If you agree with their recommendations, make the changes and request a fresh
-review after. Continue this process until both delegates agree the target is
-met: both say APPROVE with no blocker or should open.
+review after. Continue this process until all delegates are satisfied with the
+outcome.
 
 Do not let repeated reviews result in scope creep. It is your job to fight to
 keep scope limited.
