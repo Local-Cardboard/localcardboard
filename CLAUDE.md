@@ -16,7 +16,7 @@ The shared rules are in `AGENTS.md`, above. What follows is Claude's alone.
 ## Tools
 
 - Read library and framework docs through the Context7 tools, except Next.js's, which ship with it (`AGENTS.md`, "Read first"); use web search only for what Context7 doesn't cover.
-- The code graph: a `Stop` hook (`.claude/hooks/graph-update.mjs`) runs `graphify update .` at the end of a turn with changed code, so Claude doesn't run `AGENTS.md`'s "after changing code" step by hand: the hook does it.
+- The code graph: a `Stop` hook (`.claude/hooks/graph-update.mjs`) runs `graphify update .` at the end of a turn with changed code, so Claude doesn't run `AGENTS.md`'s "after changing code" step by hand after every edit: the hook does it. A builder still runs it once after its last commit and reports the exit code (`docs/agents/builder-brief.md`, "Finish"), because the hook hides a failure.
 
 ## Agent skills
 
