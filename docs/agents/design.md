@@ -24,6 +24,8 @@ What Paper does differently from a browser. A brief for a board's builder or rev
 
 ## Reading a board
 
+`get_guide` takes only `topic`; every other Paper call takes the `fileId` as well. A brief that says "`fileId` on every call" makes the first call fail: Sol's did in four council rounds (Nov 17, 2026).
+
 Start with the board's outline (`get_tree_summary`), then read one cell at a time (`get_jsx`, `get_computed_styles`, a screenshot of that cell). Two reads are far larger than what they are usually wanted for: `get_basic_info` returns every token in the file with the list of boards (about 55 KB with 436 colour tokens), and `get_jsx` on a whole board returned 130 KB for Typography.
 
 ## A council on a board
@@ -32,5 +34,6 @@ The council's own rules are the `council` skill; this is what a board adds.
 
 - **Reviewers read the live board**, read-only, through their own Paper MCP: every provider's workers have it (`CLAUDE.local.md`, "Other agents").
 - **They score the design.** A way to build it in code is a note for the build and never lowers a score.
+- **Sample cards, sets and prices are placeholders.** Nobody checks them against the card database or Scryfall: being right there is for the built site (Ronny, Nov 17, 2026).
 - **From round 2, the brief lists what the round before found and what changed**, and says what a must-change is: something false, self-contradictory, or sure to break on the site, with evidence. Fresh reviewers given neither find new small points every round: the Typography council went 10, then 9.5, from one reviewer on an unchanged scale.
 - **Two rounds running whose findings are all things Paper can't test:** pause the council and take those findings to Ronny for a decision.
