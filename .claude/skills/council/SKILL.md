@@ -7,7 +7,7 @@ description: Trigger this if the user says 'council'.
 
 # Council
 
-A council runs only when Ronny asks for one, for code and design alike. Never
+A council runs only when Ronny asks for one. Never
 start one on your own.
 
 Before an audit, address outstanding PR comments, fix known issues, and run
@@ -44,18 +44,6 @@ it in the council.
 - **Code:** the ticket or the spec. Fill in `docs/agents/review-brief.md` for
   each delegate, but not its "Stopping" section, which ends a ticket's review:
   a council stops only when both delegates agree.
-- **Design:** only after Ronny has seen the look. The target is the behaviour
-  list he agreed (`docs/agents/design.md`, "Designing a component") plus
-  Emil's standards. The look itself is his: a delegate does not judge it, and
-  a finding about it goes to Ronny.
-
-A design brief asks the delegate to run Emil's skill, never to read a copy of
-it: `review-animations` for motion, `ui-review` for anything else. Both come
-from Emil's plugin, installed for Claude and Codex. `review-animations` runs
-only when asked by name, so start the brief with the skill's command and put
-the question after it (`/emil:review-animations <question>` for Claude,
-`$emil:review-animations <question>` for Codex). A delegate that could not run the
-skill has failed.
 
 ## Rounds
 
@@ -65,9 +53,7 @@ files while a delegate still reviews the same checkout. If the user's
 instructions mark a delegate as non-blocking, do not wait for it; treat a
 late result as feedback and do not record its score.
 
-For a code review, ask each delegate for a score out of 10. For a design
-review, record the verdict Emil's skill gives (Block or Approve; Blocked,
-Approve with changes or Ship it).
+Ask each delegate for a score out of 10.
 Count each full review pass as one round.
 A fresh review after fixes starts a new round.
 There is no limit on rounds. After each round, send Ronny one line saying what
@@ -93,8 +79,7 @@ If there is no PR, put the same results in the final reply only.
 
 If you agree with their recommendations, make the changes and request a fresh
 review after. Continue this process until both delegates agree the target is
-met: for code, both say APPROVE with no blocker or should open; for design,
-both give the skill's passing verdict (Approve, or Ship it).
+met: both say APPROVE with no blocker or should open.
 
 Do not let repeated reviews result in scope creep. It is your job to fight to
 keep scope limited.

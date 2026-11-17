@@ -17,6 +17,5 @@ For any agent reviewing code, on either vendor: what counts as a finding, how se
 - `docs/adr/`: one numbered decision a file; code that departs from one cites its number
 - `docs/architecture.md`: the design those decisions add up to
 - `GLOSSARY.md`: the product's words, and the team's under "How we work"; flag a new word for a thing that has one, and in a changed doc a word it says to avoid (a nit)
-- `DESIGN.md`: the spec for anything on a screen
 
 Leave to the tools what they report (ESLint, Prettier, TypeScript, a failing test). Whether the tests cover the change is still yours to judge.
