@@ -22,6 +22,10 @@ What Paper does differently from a browser. A brief for a board's builder or rev
 - **No `text-wrap: balance` or `pretty`, and no line clamp.** A break the board needs is set by hand.
 - **A no-break space doesn't hold** in a frame that sets `overflow-wrap: anywhere`, as the Typography board's panels do. Set the line break by hand.
 
+## Reading a board
+
+Start with the board's outline (`get_tree_summary`), then read one cell at a time (`get_jsx`, `get_computed_styles`, a screenshot of that cell). Two reads are far larger than what they are usually wanted for: `get_basic_info` returns every token in the file with the list of boards (about 55 KB with 436 colour tokens), and `get_jsx` on a whole board returned 130 KB for Typography.
+
 ## A council on a board
 
 The council's own rules are the `council` skill; this is what a board adds.
