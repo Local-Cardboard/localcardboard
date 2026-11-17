@@ -7,7 +7,7 @@
    colour is: small and in few places, never a background.
    - Grays carry only a whisper of Brown's warmth.
    - Green marks a state: where you are typing, what is selected, what is
-     counted. Ordinary actions are cream.
+     counted. Ordinary actions are white, like reading text.
    - One bold green moment per screen: the most important thing may carry
      primary as a real fill. Never the search bar.
    - Amber, Blue and Brown are small accents in a few places. */
@@ -22,7 +22,8 @@
   --color-border-strong: var(--color-neutral-600); /* an edge that must be seen: 3:1 on the page */
 
   /* Text */
-  --color-text: var(--color-cream);
+  /* Reading text is white, not Cream (Ronny, Nov 16: Cream read as yellow). */
+  --color-text: var(--color-neutral-50);
   --color-text-muted: var(--color-neutral-300); /* placeholders, labels, resting icons */
 
   /* Primary: Green */
