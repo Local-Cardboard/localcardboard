@@ -29,13 +29,14 @@ Something missing: ask the orchestrator before you change anything.
 
 ## Check
 
-Your work is done when all five hold, each by measurement:
+Your work is done when all six hold, each by measurement:
 
 1. The audit in `docs/agents/design.md`, "Before a board is reviewed", holds for every example you touched.
 2. Every mark you made or changed follows "Showing measurements". Each layer of marks you made or changed, and no other, has been hidden once, the plain example seen whole, the layer shown again and its children re-measured ("Paper's limits").
 3. Every text, token and colour your changes retired is gone from the board: search it (`find_nodes`) for each one. Where you changed tokens, `get_tokens` reads back exactly the tokens your brief names, each with the value and the description it gives.
 4. The board lines up, by the measurements "A council on a board" lists, and in a scale-2 screenshot of each changed card and of the whole board nothing is clipped or overlapping, hand-set line breaks are where they were, and each section and the artboard fit their content.
-5. `finish_working_on_nodes` is called.
+5. Every rule you wrote or changed on the board is worked through for each example it covers: a value the rule computes (a nested radius, a line height) lands on the scale, and a colour you changed has its contrast worked out again in light and dark. The sums go in your report.
+6. `finish_working_on_nodes` is called.
 
 ## Report
 
