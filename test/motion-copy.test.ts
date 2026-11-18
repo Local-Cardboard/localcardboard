@@ -7,7 +7,7 @@ describe("motion:copy's command line", () => {
   it("reads steps and options", () => {
     expect(
       parseCopy([
-        "/preview",
+        "/motion-test",
         "click:input",
         "type:b",
         "press:Enter",
@@ -22,7 +22,7 @@ describe("motion:copy's command line", () => {
         "--density=1",
       ]),
     ).toEqual({
-      path: "/preview",
+      path: "/motion-test",
       steps: [
         { kind: "click", value: "input" },
         { kind: "type", value: "b" },
@@ -41,8 +41,8 @@ describe("motion:copy's command line", () => {
   });
 
   it("leaves the page's own choices when not asked", () => {
-    expect(parseCopy(["/preview"])).toEqual({
-      path: "/preview",
+    expect(parseCopy(["/motion-test"])).toEqual({
+      path: "/motion-test",
       steps: [],
       at: null,
       filter: null,

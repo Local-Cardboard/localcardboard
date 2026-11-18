@@ -1,8 +1,8 @@
-/* The search bar's icon (SearchIcon.tsx; Ronny and Claude, Nov 11, 2026): a
-   magnifier at rest, a fan of three cards when the bar is in use, a shuffling
-   stack while a search is in flight, and a lifted Amber card when it is done.
-   It reads its colours from the bar (--sb-icon, --sb-bar, --sb-found in
-   search-bar.module.css).
+/* The deck-search icon (SearchIcon.tsx; Ronny and Claude, Nov 11, 2026): a
+   magnifier at rest, a fan of three cards when a search field is in use, a
+   shuffling stack while a search is in flight, and a lifted Amber card when
+   it is done. It is drawn on a surface of its --ground colour: each card's
+   outline is that colour, so overlapping cards read apart.
 
    1. The box, the magnifier and a card.
    2. The fan: where the cards sit, and how they come from and go back to the
@@ -13,22 +13,23 @@
    The box is drawn at 28px: zoom lays the whole drawing out again at that
    size, so it stays sharp and every animation inside scales with it. Ronny
    picked 24 for the magnifier from 20, 24 and 28 on Nov 9 (at 20 the cards
-   blurred together), then 28 on Nov 13, once the clear disc sat at the
-   bar's other end and the stack looked small beside it. Typed text starts
-   48px into the bar: 12px, the icon, 8px. */
+   blurred together), then 28 on Nov 13, once it sat beside a 28px clear
+   button and the stack looked small. */
 .icon {
+  /* The colours it was approved in (Nov 11), from the retired palette. The
+     site's colour roles replace them when colour reaches code. */
+  --icon: oklch(0.745 0.003 49.42); /* the magnifier and the lightest card */
+  --ground: oklch(0.22 0.005 49.42); /* the surface under it; each card's outline */
+  --found: oklch(0.81 0.15 72.989); /* the found card: Amber */
   position: relative;
   display: block;
   flex: none;
   width: 24px;
   height: 24px;
   zoom: calc(28 / 24);
-  --icon: var(--sb-icon);
-  --bar: var(--sb-bar);
-  --in: var(--sb-ease-out); /* what comes, goes and settles */
-  /* House ease-in-out, as all movement on screen: the morph, and the bar's
-     words that come back with it. */
-  --morph: var(--sb-move);
+  --in: cubic-bezier(0.23, 1, 0.32, 1); /* ease-out: what comes, goes and settles */
+  /* House ease-in-out, as all movement on screen: the morph. */
+  --morph: cubic-bezier(0.77, 0, 0.175, 1);
   /* The shuffle's gentler ease-in-out (part 3 says why), also the gather. */
   --shuffle: cubic-bezier(0.45, 0, 0.55, 1);
 }
@@ -59,7 +60,7 @@
   rx: 1.2px;
   fill: var(--icon);
   fill-opacity: 1;
-  stroke: var(--bar);
+  stroke: var(--ground);
   stroke-width: 1.25px;
   opacity: 0;
   transition:
@@ -121,7 +122,7 @@
 }
 
 /* A card: 8 by 11 at (8, 5), in its own grey (--icon), with a 1.25px outline
-   in the bar's colour centred on its edge, so overlapping cards read apart.
+   in the ground's colour centred on its edge, so overlapping cards read apart.
    The box is the outline's outer edge; the grey fills inside the border. */
 .card {
   position: absolute;
@@ -130,13 +131,13 @@
   width: 9.25px;
   height: 12.25px;
   box-sizing: border-box;
-  border: 1.25px solid var(--bar);
+  border: 1.25px solid var(--ground);
   border-radius: 1.825px;
   background: var(--icon) padding-box;
 }
 
 .found {
-  background-color: var(--sb-found);
+  background-color: var(--found);
   opacity: 0;
   transition: opacity 120ms var(--in);
 }
@@ -169,7 +170,7 @@
 
 /* 2. The fan: three upright cards turning about the pivot (12, 22), below the
    cards. Places: left −22°, centre 0°, right 22°. The fan shows and hides as
-   one group, opens from closed as the bar is used, and the centre card lifts
+   one group, opens from closed as the field is used, and the centre card lifts
    3px and turns Amber when a search finds something. The shuffle is in part 3. */
 .deck,
 .cards,
@@ -238,7 +239,7 @@
   transition-delay: 40ms;
 }
 
-/* At rest the cards are closed: the fan opens as the bar is used. */
+/* At rest the cards are closed: the fan opens as the field is used. */
 .icon[data-state="rest"] .place {
   transform: rotate(0deg);
   transition: transform 200ms var(--morph);
@@ -352,8 +353,8 @@
    it is and the cards morph back into the magnifier (part 2).
    Reduced motion: nothing here plays. */
 .icon {
-  --t0: color-mix(in oklab, var(--icon) 42%, var(--bar));
-  --t1: color-mix(in oklab, var(--icon) 71%, var(--bar));
+  --t0: color-mix(in oklab, var(--icon) 42%, var(--ground));
+  --t1: color-mix(in oklab, var(--icon) 71%, var(--ground));
   --t2: var(--icon);
 }
 

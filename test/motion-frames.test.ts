@@ -11,7 +11,7 @@ import { freeze, layout, parseFrames } from "../src/tools/motion-frames";
 describe("motion:frames' command line", () => {
   it("reads steps and options", () => {
     const o = parseFrames([
-      "/preview",
+      "/motion-test",
       "click:input",
       "type:sol ring",
       "press:Enter",
@@ -26,7 +26,7 @@ describe("motion:frames' command line", () => {
       "--out=/tmp/x.png",
     ]);
     expect(o).toMatchObject({
-      path: "/preview",
+      path: "/motion-test",
       steps: [
         { kind: "click", value: "input" },
         { kind: "type", value: "sol ring" },
@@ -45,7 +45,7 @@ describe("motion:frames' command line", () => {
   });
 
   it("has defaults for everything but the page", () => {
-    expect(parseFrames(["/preview"])).toMatchObject({
+    expect(parseFrames(["/motion-test"])).toMatchObject({
       steps: [],
       at: [0, 100, 200, 300],
       selector: null,
@@ -151,13 +151,13 @@ try {
 }
 
 describe("motion:frames' --selector", () => {
-  // A built page renames CSS-module classes (.chevron is
-  // search-bar-module__BvPSCq__chevron), so a plain class can never match.
+  // A built page renames CSS-module classes (.card is
+  // search-icon-module__BvPSCq__card), so a plain class can never match.
   it.skipIf(!chromium)(
     "that matches nothing stops at once and says why",
     async () => {
       const server = createServer((_, res) =>
-        res.end('<button class="search-bar-module__BvPSCq__chevron">v</button>'),
+        res.end('<span class="search-icon-module__BvPSCq__card">v</span>'),
       );
       await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
       const { port } = server.address() as AddressInfo;
@@ -165,7 +165,7 @@ describe("motion:frames' --selector", () => {
       try {
         const run = spawn(
           "npx",
-          ["tsx", "src/tools/motion-frames.ts", "/", "--at=0,100", "--selector=.chevron"],
+          ["tsx", "src/tools/motion-frames.ts", "/", "--at=0,100", "--selector=.card"],
           { env: { ...process.env, MOTION_CHECK_URL: `http://127.0.0.1:${port}` } },
         );
         let said = "";
@@ -173,8 +173,8 @@ describe("motion:frames' --selector", () => {
         run.stdout.on("data", (d) => (said += d));
         const code = await new Promise((r) => run.on("close", r));
         expect(code).toBe(1);
-        expect(said).toContain("No element matches --selector=.chevron");
-        expect(said).toContain("[class*=chevron]");
+        expect(said).toContain("No element matches --selector=.card");
+        expect(said).toContain("[class*=card]");
       } finally {
         server.close();
       }

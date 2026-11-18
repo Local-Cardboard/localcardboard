@@ -3,7 +3,6 @@ import { useState } from "react";
 // A text-size change and a text-weight change, each a CSS transition (#268).
 // Chromium reports a transition on font-size, font-weight and font-variation-settings
 // as `0px → 0px`, `400 → 400` and `normal → normal` (README.md, "Font properties").
-// Not inside a `.section`: the checks count those.
 export function TextTransitions() {
   const [small, setSmall] = useState(false);
   return (

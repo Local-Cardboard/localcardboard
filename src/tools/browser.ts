@@ -48,7 +48,7 @@ function findWebKit() {
   const root = join(homedir(), ".cache", "ms-playwright");
   const builds = existsSync(root) ? readdirSync(root).filter((d) => /^webkit-\d+$/.test(d)) : [];
   builds.sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
-  if (!builds.length) throw new Error("No WebKit under ~/.cache/ms-playwright (CLAUDE.local.md).");
+  if (!builds.length) throw new Error("No WebKit under ~/.cache/ms-playwright (SERVER.local.md).");
   return join(root, builds[0]!, "pw_run.sh");
 }
 
@@ -61,9 +61,9 @@ export type Launched = {
 };
 
 /**
- * A browser with one page. Chromium takes the density as its own scale factor,
- * as the browser checks do (an emulated one doesn't show what a Retina screen
- * reports); WebKit can only emulate it.
+ * A browser with one page. Chromium takes the density as its own scale factor
+ * (an emulated one doesn't show what a Retina screen reports); WebKit can only
+ * emulate it.
  */
 export async function launch({
   engine = "chromium",

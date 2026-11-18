@@ -47,7 +47,7 @@ describe("the search icon's shuffle keyframes", () => {
     const durations = [...css.matchAll(/animation: cycle\w+ (\d+)ms/g)].map((m) => Number(m[1]));
     expect(durations).toHaveLength(12);
     expect(new Set(durations)).toEqual(new Set([RUNS * RUN_MS]));
-    const icon = readFileSync("src/components/search-bar/SearchIcon.tsx", "utf8");
+    const icon = readFileSync("src/components/search-icon/SearchIcon.tsx", "utf8");
     expect(icon).toContain(`const RUN_MS = ${RUN_MS};`);
     // SearchIcon.tsx waits for the swap before opening the fan over a run.
     expect(icon).toContain(`const SWAP_MS = ${SWAP_AT * RUN_MS};`);

@@ -16,7 +16,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 ## Ready and merge
 
 - CI skips a draft: mark the PR ready (`implement-spec`'s last step) once every ticket is in and reviewed.
-- **Ready** is a message to Ronny in the session: the dev-site link with the page's path (`CLAUDE.local.md`, "Network"), and a short list of what changed. Nothing merges until he has looked.
+- **Ready** is a message to Ronny in the session: the dev-site link with the page's path (`SERVER.local.md`, "Network"), and a short list of what changed. Nothing merges until he has looked.
 - **Merge** only after Ronny says "merge" in the session: `npm run pr:merge <n>`. It refuses unless CI passed on the PR's last commit, then squash-merges. A raw `gh pr merge` is denied in `.claude/settings.json`, because `main` has no branch protection (decision 8); a broken merge command gets fixed, never worked around.
 - **After a PR that changes docs merges,** refresh the saved reading of the docs in the main checkout, so the graph new worktrees copy is current. The key is Ronny's, kept in a file outside the repo; no builder is given it. The steps, in this order:
   1. **Read the changed docs again.** Pull `main` there, then `ANTHROPIC_API_KEY="$(cat ~/.config/localcardboard/anthropic-api-key)" graphify extract . --backend claude --model claude-sonnet-5-5 --token-budget 6000 --allow-dedup-shrink`. Only changed docs are read again. The last flag skips one refusal only, the one for merging duplicate entries; every run's output is still checked as in step 2. The budget gives the model less to read in one call: given many docs at once, it reads each into fewer entries, which is what the refusal in step 3 catches. A long doc is cut into pieces of 20,000 characters, and short docs can still share a call. When the budget splits the docs into more calls, each extra call repeats the paid instructions and can raise the total: Graphify's estimate for six docs in six calls on Nov 17, 2026 was $0.59, and all 120 docs would go out as 69 calls instead of 6. A small merge that fits one call either way costs the same.
@@ -39,11 +39,11 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 | Build screens, motion, SQL, search grammar, well-tested backend | Opus 5.5, high |
 | Build tools and scripts | Sol (Codex), high |
 | Build a hard or ambiguous ticket | Astra (Codex), starting on medium |
-| Test | Sonnet 5.5, medium; Opus 5.5, medium, for browser and motion checks |
+| Test | Sonnet 5.5, medium |
 
 - **Codex's share:** the first spec on these roles gives Codex one or two tickets; Ronny adjusts from his Codex usage page.
 - **Fable reads each worker's thread and work while it runs, and pushes back in a builder's thread** (`t3_thread_read`, `t3_thread_send`) when the work drifts from the ticket, the spec or the builder brief. Read the work in the worktree: `git -C <worktree> diff <base>`, plus `git -C <worktree> status --short` for files not yet added, which the diff leaves out.
-- **A worker keeps its thread**, so it doesn't learn the code again each time (Ronny, Nov 14). A builder keeps its thread until its ticket is accepted. A spec has one tester, kept until the spec's PR is ready; a spec with browser or motion checks has a second, on Opus. Reviews are the exception: each review and each re-check is a new thread, because T3 Code rules out any other way (`docs/research/t3-code.md`, §2.5).
+- **A worker keeps its thread**, so it doesn't learn the code again each time (Ronny, Nov 14). A builder keeps its thread until its ticket is accepted. A spec has one tester, kept until the spec's PR is ready. Reviews are the exception: each review and each re-check is a new thread, because T3 Code rules out any other way (`docs/research/t3-code.md`, §2.5).
 - **A worker that can't tell what the ticket or the spec means asks the orchestrator** and waits for the answer; its question wakes the session. Fable answers a technical one itself and takes a feature, a cost or an outside rule to Ronny. A small technical choice stays the worker's, to make and report.
 - **A ticket is done when the orchestrator accepts it**, not when its builder stops. Accept it once its review is settled and its tests pass; otherwise send it back in the builder's thread.
 - **The tester** didn't write the code. It runs the full suite once builders are idle, tries the ticket's own examples for real, reports what it saw, and never edits code. Each later ticket, and each re-run after a fix, goes into its thread (`t3_thread_send`) with the worktrees and examples for that run. Tickets built side by side are run merged together as well.
@@ -62,7 +62,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 
 ## Calls made without asking
 
-Exactly these: a builder per ticket, a tester per spec (two when it has browser or motion checks), the other vendor's review per ticket, the final review, and the second opinion on a stuck builder. Anything else (a council, another opinion, an extra reviewer) runs only on Ronny's word. A message into a worker's own thread is not a new call and needs no word.
+Exactly these: a builder per ticket, a tester per spec, the other vendor's review per ticket, the final review, and the second opinion on a stuck builder. Anything else (a council, another opinion, an extra reviewer) runs only on Ronny's word. A message into a worker's own thread is not a new call and needs no word.
 
 A failed call (an error, a timeout, a model out of quota) is reported to Ronny once and not relaunched. This replaces `sol-loop`'s restart on failure.
 

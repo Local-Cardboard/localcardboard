@@ -96,15 +96,23 @@ describe("npm run ci:times", () => {
     expect(lines.at(-1)).toBe("Median of 2: 85 s (80 to 90 s)");
   });
 
-  it("reads on past GitHub's first page of 100 runs when docs-only runs thinned it out", () => {
-    const { lines } = run(
-      [{ branch: "main", test: "skipped" }, ...Array(100).fill({ branch: "main", test: 80 })],
-      ["100"],
-    );
+  // This one starts the fake gh about a hundred times, which takes close to five
+  // seconds alone and longer beside a full run: it timed out twice at the default.
+  it(
+    "reads on past GitHub's first page of 100 runs when docs-only runs thinned it out",
+    {
+      timeout: 20_000,
+    },
+    () => {
+      const { lines } = run(
+        [{ branch: "main", test: "skipped" }, ...Array(100).fill({ branch: "main", test: 80 })],
+        ["100"],
+      );
 
-    expect(lines).toHaveLength(101);
-    expect(lines.at(-1)).toBe("Median of 100: 80 s (80 to 80 s)");
-  });
+      expect(lines).toHaveLength(101);
+      expect(lines.at(-1)).toBe("Median of 100: 80 s (80 to 80 s)");
+    },
+  );
 
   it("says so when no run ran the tests", () => {
     const { status, lines } = run([{ branch: "main", test: "skipped" }]);

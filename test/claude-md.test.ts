@@ -80,6 +80,15 @@ describe("what Claude and Codex load at the start of a session", () => {
     expect(saying(deleted)).toEqual([]);
   });
 
+  // The motion inspector's browser checks, the /preview page and the old palette
+  // files were removed on Nov 17, 2026 (#451): Ronny kept the inspector and dropped
+  // its checks as too much overhead. A brief that still names one sends a builder
+  // to run a command, or open a page, that isn't there.
+  it("names nothing removed with the old look", () => {
+    const removed = /motion:check|motion-checks|preview:check|palette\.css|tokens\.css|\/preview\b/;
+    expect(saying(removed)).toEqual([]);
+  });
+
   // A builder or reviewer on either vendor gets the same brief, so a brief names
   // the step or the skill ("the `tdd` skill"), not one harness's tool for it.
   it("gives the builder, the reviewer and the tester briefs that name no vendor's tools", () => {
@@ -103,7 +112,8 @@ describe("what the rule files point to", () => {
   // Backticked names in the rules that look like paths but aren't files here.
   const notFiles = new Map([
     ["Local-Cardboard/localcardboard", "the GitHub repository"],
-    ["CLAUDE.local.md", "this server's facts, kept in the main checkout only"],
+    ["SERVER.local.md", "this server's facts, kept in the main checkout only"],
+    ["CLAUDE.local.md", "Claude's own notes on this server, kept in the main checkout only"],
   ]);
 
   // A path has a slash or a file extension; slash commands, script names

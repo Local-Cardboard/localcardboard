@@ -2,18 +2,16 @@
 
 // The inspector's own test page (/motion-test, development only): eight kinds
 // of motion and a page-load intro, each one a case the inspector has to slow,
-// freeze, record and describe, and a section of things that are hard to pick. `npm run motion:check` drives it; its class
-// names and data attributes are that script's selectors. Copied from
-// ~/agentation-motion (README.md, "Where it came from").
+// freeze, record and describe, and the deck-search icon beside a field.
+// Copied from ~/agentation-motion (README.md, "Where it came from").
 
 import { useEffect, useRef, useState } from "react";
 import { AccountMenu } from "./AccountMenu";
 import { DismissNotice } from "./DismissNotice";
 import { FeedbackWidget } from "./FeedbackWidget";
 import { HoverCards } from "./HoverCards";
-import { PickingTargets } from "./PickingTargets";
-import { RadioChoice } from "./RadioChoice";
 import { RafBox } from "./RafBox";
+import { SearchIconDemo } from "./SearchIconDemo";
 import { SpringToggle } from "./SpringToggle";
 import { SyncBadge } from "./SyncBadge";
 import { TextTransitions } from "./TextTransitions";
@@ -124,7 +122,6 @@ export function MotionTestPage() {
             When slowed, the timer has to slow down too.
           </p>
           <DismissNotice />
-          <RadioChoice />
         </section>
 
         <section className="section">
@@ -145,17 +142,8 @@ export function MotionTestPage() {
           <FeedbackWidget />
         </section>
 
-        <section className="section">
-          <h2>9. Picking</h2>
-          <p>
-            No motion: things that are hard to point at. A thin-stroke icon, two tiny dots, a notice
-            caught mid-fade with clicks switched off, a covered element, and three that can&apos;t
-            be seen.
-          </p>
-          <PickingTargets />
-        </section>
-
         <TextTransitions />
+        <SearchIconDemo />
       </main>
     </>
   );

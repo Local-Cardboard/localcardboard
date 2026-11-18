@@ -2,12 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 // The motion inspector's test page (src/dev/motion-inspector/README.md): eight
-// kinds of motion for `npm run motion:check` to drive. A development tool, not
-// part of the site. It loads with require() inside the check, so production
+// kinds of motion to try the inspector on, and the deck-search icon. A
+// development tool, not part of the site. It loads with require() inside the check, so production
 // builds answer 404 and hold none of the page or the Motion library.
 
 export const metadata: Metadata = {
-  // The check picks this tab for video takes by its title.
   title: "Motion test page",
   robots: { index: false },
 };

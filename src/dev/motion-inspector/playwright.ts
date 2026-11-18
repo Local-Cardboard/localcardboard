@@ -1,6 +1,6 @@
 // Playwright adapter: drive the page's shared engine from a test or script.
 // The command set in commands.ts, run through page.evaluate. Used by
-// `npm run motion:check` (src/tools/motion-inspector-check.mjs).
+// `npm run motion:copy` (src/tools/motion-copy.ts).
 //
 //   import { motionInspector } from "../dev/motion-inspector/playwright.ts"; // from src/tools, run with tsx
 //   const mi = motionInspector(page);

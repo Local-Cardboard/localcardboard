@@ -39,7 +39,7 @@ const longestTmp = 107 - 45;
  * The environment to launch Chromium with: `env` with TMPDIR=/tmp when its temp
  * folder is too long for Chromium's socket, otherwise `env` as given. Only
  * Chromium's copy changes; the tool keeps its own. /tmp is RAM-backed here
- * (CLAUDE.local.md), and Playwright removes the profile when Chromium closes.
+ * (SERVER.local.md), and Playwright removes the profile when Chromium closes.
  */
 export function chromiumEnv(env = process.env) {
   // What Chromium reads, as os.tmpdir() does: TMPDIR without a trailing slash.

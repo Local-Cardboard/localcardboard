@@ -7,7 +7,7 @@ import { getSharedEngine } from "./engine";
 // this Next app that is after the clock is patched (its module loads with the
 // bar, in the app's bundle). It looks for this state on `window` first, so hand
 // it the real timers here, in the shape its getState() builds (agentation 3.1.2,
-// dist/index.mjs; `npm run motion:check` covers it).
+// dist/index.mjs).
 const w = window as unknown as { __agentation_freeze?: object };
 w.__agentation_freeze ??= {
   frozen: false,
