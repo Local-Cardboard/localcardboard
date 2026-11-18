@@ -23,6 +23,28 @@ const joinedInPlace = {
     "Name the list before joining it inside a template literal: build it as a const first (CODING_STANDARDS.md, Layout).",
 };
 
+// What Next reads from a page or layout besides its default export
+// (node_modules/next/dist/docs/01-app/03-api-reference: metadata, generate-viewport,
+// generate-static-params, route-segment-config). Knip leaves those files' exports
+// alone, so anything else exported there is unused and stays unreported.
+const NEXT_EXPORTS =
+  "metadata|generateMetadata|viewport|generateViewport|generateStaticParams|dynamic|dynamicParams|revalidate|fetchCache|runtime|preferredRegion|maxDuration|ensureStatic|prefetch|instant";
+const pageExports = [
+  "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > Identifier.id",
+  "ExportNamedDeclaration > FunctionDeclaration > Identifier.id",
+].map((path) => ({
+  selector: `${path}[name!=/^(${NEXT_EXPORTS})$/]`,
+  message:
+    "A page or layout exports only what Next reads; move anything else to a module of its own.",
+}));
+
+// Knip leaves a test file's exports alone too: a shared helper goes in a module the
+// tests import, where Knip checks it.
+const testExports = {
+  selector: "ExportNamedDeclaration, ExportDefaultDeclaration",
+  message: "A test file exports nothing; put a shared helper in a module of its own.",
+};
+
 export default defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -42,6 +64,14 @@ export default defineConfig([
       "react-hooks/refs": "off",
       "no-restricted-syntax": ["error", nestedSql],
     },
+  },
+  {
+    files: ["src/app/**/{page,layout,template,default}.tsx"],
+    rules: { "no-restricted-syntax": ["error", nestedSql, joinedInPlace, ...pageExports] },
+  },
+  {
+    files: ["test/**/*.test.ts"],
+    rules: { "no-restricted-syntax": ["error", nestedSql, joinedInPlace, testExports] },
   },
   {
     // #377: a test that checks only an exit code (eslint-local-rules.mjs).

@@ -3,8 +3,8 @@
   // The Claude hooks .claude/settings.json runs. Knip's plugins find the rest: Next's
   // pages, package.json's scripts, Vitest's tests.
   "entry": [".claude/hooks/{bash-guard,main-guard,workflow-ask,graph-update}.mjs"],
-  // The hooks' exports too. A page's or a test file's stay unchecked: Knip leaves the
-  // files its plugins find alone, and listing pages would flag Next's own exports.
+  // The hooks' exports too. Knip leaves the pages and test files its plugins find
+  // alone; ESLint keeps their exports to what Next reads, and none (eslint.config.mjs).
   "includeEntryExports": true,
   // simple-git-hooks' preserveUnused names git hooks, not commands.
   "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite"],
