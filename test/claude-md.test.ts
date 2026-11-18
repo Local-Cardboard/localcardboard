@@ -63,7 +63,7 @@ describe("what Claude and Codex load at the start of a session", () => {
         .map((line) => line.replace(/^\s*(?:[-*]|\d+\.)\s+/, "").replace(/[`*_]/g, ""))
         .filter((line) => !line.startsWith("#"))
         .flatMap((line) => line.split(/(?<=[.:;!?)])\s+/))
-        .map((rule) => rule.trim())
+        .map((rule) => rule.replace(/\s+/g, " ").trim())
         // A clause with no space in it is a path or a command, which pointers share.
         .filter((rule) => rule.length >= 25 && rule.includes(" "))
         .map((rule) => rule.toLowerCase().replace(/["'.,:;()]/g, ""));
