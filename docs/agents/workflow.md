@@ -52,6 +52,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
   - Codex built it: Opus 5.5 on high, in a fresh thread.
 
   Fable answers the findings: a small fix itself, anything larger back to the builder in its thread.
+- **A finding seen in an earlier PR is fixed at the source,** whoever raised it: an ESLint rule in `eslint.config.mjs` where one can express it, otherwise a line in `CODING_STANDARDS.md`. It goes in that PR, or a follow-up ticket when it's too big, and the PR body names it under "Decided". Earlier findings are in PR bodies' "Decided" lists and their threads: `gh pr list --state merged --search "<words> in:body,comments"` (Ronny, Nov 18, 2026; first #369, dropped with #413).
 - **A question about a finding goes to the reviewer that made it, in its thread** (`t3_thread_send`), before Fable decides on a finding it doesn't understand or disagrees with: the input that breaks it, or whether the reviewer still holds it given a stated reason. Ask as often as it takes; there is no limit (Ronny, Nov 14).
   - The thread answers with its review still in mind. The answer wakes the session that started the review, as a finished task does. In a thread another session started it doesn't: wait for it with `t3_thread_wait` and read it with `t3_thread_read` (`docs/research/t3-code.md`, §2.5).
   - Each question and its answer go in the review's ledger, so the next round sees them.
