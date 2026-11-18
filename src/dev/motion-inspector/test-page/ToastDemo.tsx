@@ -28,10 +28,16 @@ export function ToastDemo() {
           ],
           { duration: 180, easing: "ease-in", fill: "forwards" },
         );
-        exit.finished.then(() => {
-          setVisible(false);
-          busy.current = false;
-        });
+        // A cancelled exit rejects; the button works again either way.
+        exit.finished.then(
+          () => {
+            setVisible(false);
+            busy.current = false;
+          },
+          () => {
+            busy.current = false;
+          },
+        );
       }, 1600);
     });
   };

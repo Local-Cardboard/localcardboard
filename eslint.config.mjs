@@ -62,6 +62,25 @@ export default defineConfig([
     rules: { "no-restricted-syntax": ["error", nestedSql, joinedInPlace] },
   },
   {
+    // Rules that need TypeScript's types: a promise nobody awaits (postgres.js 4 rejects
+    // a statement sent after its transaction ends, #457), an async function where a
+    // plain callback goes, and a switch that misses a case. Not typescript-eslint's
+    // presets: tried Nov 18, 2026, their 164 findings were noise but for one.
+    files: ["**/*.{ts,tsx,mts}"],
+    languageOptions: {
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    rules: {
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/no-misused-promises": "error",
+      "@typescript-eslint/await-thenable": "error",
+      "@typescript-eslint/switch-exhaustiveness-check": [
+        "error",
+        { considerDefaultExhaustiveForUnions: true },
+      ],
+    },
+  },
+  {
     // The motion inspector's bar, copied from ~/agentation-motion. Its effects
     // keep React state in step with the inspector's engine; rewriting them for
     // these two rules is a change of its own, tried by hand on /motion-test
