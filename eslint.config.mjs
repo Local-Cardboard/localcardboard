@@ -32,11 +32,17 @@ const NEXT_EXPORTS =
 const pageExports = [
   "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > Identifier.id",
   "ExportNamedDeclaration > FunctionDeclaration > Identifier.id",
-].map((path) => ({
-  selector: `${path}[name!=/^(${NEXT_EXPORTS})$/]`,
-  message:
-    "A page or layout exports only what Next reads; move anything else to a module of its own.",
-}));
+  "ExportNamedDeclaration > ClassDeclaration > Identifier.id",
+  // export { name } and export { name } from "…"; `default` is the page itself.
+  "ExportNamedDeclaration > ExportSpecifier > Identifier.exported",
+]
+  .map((path) => `${path}[name!=/^(default|${NEXT_EXPORTS})$/]`)
+  .concat("ExportAllDeclaration")
+  .map((selector) => ({
+    selector,
+    message:
+      "A page or layout exports only what Next reads; move anything else to a module of its own.",
+  }));
 
 // Knip leaves a test file's exports alone too: a shared helper goes in a module the
 // tests import, where Knip checks it.
