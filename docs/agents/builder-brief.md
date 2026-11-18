@@ -8,7 +8,7 @@ Build the ticket yourself: start no workers of your own. Your thread stays open 
 
 ## Start
 
-1. Read the ticket and its comments: `gh issue view <n> --json title,body,comments`. A comment can change what the ticket asks for. Read the spec sections it cites (`docs/agents/issue-tracker.md`, "Read one spec section"). `AGENTS.md` in your worktree and `SERVER.local.md` in the main checkout (/home/lcb-claude/localcardboard) bind you; worktrees don't have the second.
+1. Read the ticket and its comments: `gh issue view <n> --json title,body,comments`. A comment can change what the ticket asks for. Read the spec sections it cites (`docs/agents/issue-tracker.md`, "Read one spec section"). `AGENTS.md` in your worktree and `SERVER.local.md` bind you; the second is in your context, or read it in the main checkout (/home/lcb-claude/localcardboard).
 2. Set up your fresh worktree, in this order:
    1. Start your own branch from the one your brief names: `git fetch origin <branch>`, then `git checkout --no-track -b <your branch> origin/<branch>`. Don't check out the named branch itself: another worktree may hold it.
    2. `npm ci`. The commit hook needs it: a failing commit hook is fixed by installing, never bypassed.
