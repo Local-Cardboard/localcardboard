@@ -17,7 +17,9 @@
 //                                          stored; an 11th fails that file's run. One
 //                                          file failing leaves the other file's run as
 //                                          it went; the command prints both, then exits 1
-//                                          naming the failed file
+//                                          naming the failed file. A second HTTP 429
+//                                          fails both: the file not yet started fails
+//                                          without asking Scryfall for anything
 //   npm run import:tags -- --check         finds, downloads and reads both files through
 //                                          the run's own reader, listing odd lines;
 //                                          touches no database
