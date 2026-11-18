@@ -31,13 +31,16 @@ const NEXT_EXPORTS =
   "metadata|generateMetadata|viewport|generateViewport|generateStaticParams|dynamic|dynamicParams|revalidate|fetchCache|runtime|preferredRegion|maxDuration|ensureStatic|prefetch|instant";
 const pageExports = [
   "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > Identifier.id",
-  "ExportNamedDeclaration > FunctionDeclaration > Identifier.id",
-  "ExportNamedDeclaration > ClassDeclaration > Identifier.id",
+  "ExportNamedDeclaration > :matches(FunctionDeclaration, ClassDeclaration, TSTypeAliasDeclaration, TSInterfaceDeclaration, TSEnumDeclaration) > Identifier.id",
   // export { name } and export { name } from "…"; `default` is the page itself.
   "ExportNamedDeclaration > ExportSpecifier > Identifier.exported",
 ]
   .map((path) => `${path}[name!=/^(default|${NEXT_EXPORTS})$/]`)
-  .concat("ExportAllDeclaration")
+  .concat(
+    // export const { a } = …, and export * from "…": names nothing can check.
+    "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > :matches(ObjectPattern, ArrayPattern).id",
+    "ExportAllDeclaration",
+  )
   .map((selector) => ({
     selector,
     message:
@@ -47,7 +50,7 @@ const pageExports = [
 // Knip leaves a test file's exports alone too: a shared helper goes in a module the
 // tests import, where Knip checks it.
 const testExports = {
-  selector: "ExportNamedDeclaration, ExportDefaultDeclaration",
+  selector: "ExportNamedDeclaration, ExportDefaultDeclaration, ExportAllDeclaration",
   message: "A test file exports nothing; put a shared helper in a module of its own.",
 };
 
