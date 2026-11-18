@@ -14,6 +14,14 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 - **A spec with a limit on test time** names CI's Test step as where it is measured, and its plan records the baseline before the first ticket: `npm run ci:times` prints the median. The branch has no CI time until its PR is ready (`docs/agents/commands.md`, "CI"), and the server's time is not CI's (M17's tests took 27 s longer on the server and 50 s longer on CI). A ticket that chooses between a full and a lighter version on timing needs CI's figure first: mark the PR ready after that ticket for one run, then put it back to draft (`gh pr ready <n> --undo`).
 - A milestone's last PR bumps the version when any of the milestone's PRs changed what runs in production (decision 36); otherwise its body says "no version bump: tools only".
 
+## Lanes
+
+How much checking a ticket gets follows what a mistake in it costs to undo. `to-tickets` gives each ticket a `Lane:` line with its reason; when both fit, the ticket is full.
+
+- **Contained:** the ticket changes only docs, tests, wording, or code that nothing outside the ticket imports. Its builder's checks and the tester's run cover it, and the final review reads it with the rest of the branch. It gets no review of its own.
+- **Full:** every other ticket, and always one that adds a migration, deletes a table, a column or stored data, or changes what an import or an inventory route writes. The other vendor reviews it ("Who builds and who reviews").
+- A contained ticket whose diff adds a migration, or changes a file other code imports, becomes full before it is merged.
+
 ## Ready and merge
 
 - Mark the PR ready (`implement-spec`'s last step) once every ticket is in and reviewed.
@@ -37,7 +45,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 | Job | Model, effort |
 | --- | --- |
 | Orchestrate | Fable, at the effort Ronny sets |
-| Build screens, motion, SQL, search grammar, well-tested backend | Opus 5.5, high |
+| Build screens, motion, SQL, search grammar, well-tested backend | Opus 5.5, medium |
 | Build tools and scripts | Sol (Codex), high |
 | Build a hard or ambiguous ticket | Astra (Codex), starting on medium |
 | Test | Sonnet 5.5, medium |
@@ -47,9 +55,10 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 - **A worker keeps its thread**, so it doesn't learn the code again each time (Ronny, Nov 14). A builder keeps its thread until its ticket is accepted. A spec has one tester, kept until the spec's PR is ready. Reviews are the exception: each review and each re-check is a new thread, because T3 Code rules out any other way (`docs/research/t3-code.md`, §2.5).
 - **A worker's question wakes the session** (`AGENTS.md`, "When a brief started you"). Fable answers a technical one itself and takes a feature, a cost or an outside rule to Ronny.
 - **A ticket is done when the orchestrator accepts it**, not when its builder stops. Accept it once its review is settled and its tests pass; otherwise send it back in the builder's thread.
-- **The tester** follows `docs/agents/tester-brief.md`, and runs once builders are idle. Each later ticket, and each re-run after a fix, goes into its thread (`t3_thread_send`) with the worktrees and examples for that run.
-- **The other vendor reviews each ticket**, with `docs/agents/review-brief.md` filled in. Leave what the code does out of the brief: a description of it in the task becomes something to hold the code to (a finding on #426 rested on one that overstated the code, Nov 14):
-  - Claude built it: Sol through `sol-loop`, on high, with its three-round budget.
+- **A ticket is merged into the spec's branch before it is accepted:** a full ticket once its review is settled, a contained one once its builder reports. A builder whose blockers are merged starts then, from the spec's branch, while their test run is still to come. A ticket that run fails is fixed in its builder's thread and merged again, and a builder that started from it picks the fix up when it merges the branch (`docs/agents/builder-brief.md`, "Finish").
+- **The tester** follows `docs/agents/tester-brief.md`, and runs once builders are idle, on every ticket merged since its last run. Each later ticket, and each re-run after a fix, goes into its thread (`t3_thread_send`) with the worktrees and examples for that run.
+- **The other vendor reviews each full ticket** ("Lanes"), with `docs/agents/review-brief.md` filled in. Leave what the code does out of the brief: a description of it in the task becomes something to hold the code to (a finding on #426 rested on one that overstated the code, Nov 14):
+  - Claude built it: Sol through `sol-loop`, on ultra, with its three-round budget.
   - Codex built it: Opus 5.5 on high, in a fresh thread.
 
   Fable answers the findings: a small fix itself, anything larger back to the builder in its thread.
@@ -65,7 +74,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 
 ## Calls made without asking
 
-Exactly these: a builder per ticket, a tester per spec, the other vendor's review per ticket, the final review, and the second opinion on a stuck builder. Anything else (a council, another opinion, an extra reviewer) runs only on Ronny's word. A message into a worker's own thread is not a new call and needs no word.
+Exactly these: a builder per ticket, a tester per spec, the other vendor's review per full ticket, the final review, and the second opinion on a stuck builder. Anything else (a council, another opinion, an extra reviewer) runs only on Ronny's word. A message into a worker's own thread is not a new call and needs no word.
 
 A failed call (an error, a timeout, a model out of quota) is reported to Ronny once and not relaunched. This replaces `sol-loop`'s restart on failure.
 
