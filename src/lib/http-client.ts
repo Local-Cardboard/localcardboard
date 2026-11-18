@@ -26,7 +26,7 @@ export interface HttpClientOptions {
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   // Retries after the first try, for 5xx, network errors and bad downloads. A 429
-  // gets one retry at most; the next one stops the run.
+  // gets one retry at most; the next one stops the job (decision 46).
   maxRetries?: number;
   // Requests to this host are kept at least `minIntervalMs` apart (an API's rate limit).
   spacedHost?: string;
@@ -49,12 +49,17 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const maxRetries = options.maxRetries ?? 3;
   const minIntervalMs = options.minIntervalMs ?? 0;
   let lastSpacedRequestAt = 0;
-  // A job makes one client per run, so a second 429 anywhere in the run stops it.
+  // A job makes one client, so a second 429 anywhere in the job stops it: that request
+  // fails, and every later one fails without being sent, so nothing reaches Scryfall in
+  // its lockout. The tag import's two runs share one (decision 46).
   let limitedEarlier = false;
+  let stoppedBy429: string | undefined;
 
   const backoff = (attempt: number) => 1000 * 2 ** attempt;
 
   async function request(url: string, accept: string): Promise<Response> {
+    if (stoppedBy429)
+      throw new Error(`${url}: not sent, an HTTP 429 stopped the job (${stoppedBy429})`);
     for (let attempt = 0; ; attempt++) {
       if (new URL(url).host === options.spacedHost && minIntervalMs > 0) {
         const wait = lastSpacedRequestAt + minIntervalMs - Date.now();
@@ -76,17 +81,20 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       const retryable = limited || response.status >= 500;
       await response.body?.cancel();
       if (!retryable) throw new Error(`${url}: HTTP ${response.status}`);
+      // Gives up on this request; a 429 that ends it ends the job's requests too.
+      const giveUp = (problem: string) => {
+        const error = failure(url, attempt, problem);
+        if (limited) stoppedBy429 = error.message;
+        return error;
+      };
       if (limited) {
-        if (limitedEarlier)
-          throw failure(url, attempt, "HTTP 429 again after waiting out the lockout");
+        if (limitedEarlier) throw giveUp("HTTP 429 again after waiting out the lockout");
         limitedEarlier = true;
       }
-      if (attempt >= maxRetries) throw failure(url, attempt, `HTTP ${response.status}`);
+      if (attempt >= maxRetries) throw giveUp(`HTTP ${response.status}`);
       const asked = retryAfterMs(response);
       if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
-        throw failure(
-          url,
-          attempt,
+        throw giveUp(
           `HTTP ${response.status}, asked to wait ${Math.ceil(asked / 1000)} seconds, ` +
             `more than the ${MAX_RETRY_AFTER_MS / 1000} we allow`,
         );

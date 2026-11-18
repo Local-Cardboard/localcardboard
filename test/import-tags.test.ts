@@ -1183,6 +1183,42 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
     expect(await statuses("art")).toEqual(["failed", "succeeded"]);
   });
 
+  it("a second 429 on the function file stops the art file too, before it sends a request (decision 46)", async () => {
+    const fake = fakeScryfallTags();
+    // Scryfall answers every download of the function file with a 429.
+    const limited = async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await fake.fetch(input, init);
+      return String(input) === fake.fileUri("oracle_tags")
+        ? new Response("Too Many Requests", { status: 429 })
+        : response;
+    };
+    const waits: number[] = [];
+    const client = createScryfallClient({
+      fetch: limited,
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      minApiIntervalMs: 0,
+    });
+
+    const results = await importTagFiles({ db: database.db, client });
+
+    expect(results.function).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/HTTP 429 again/),
+    });
+    expect(results.art).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/HTTP 429/),
+    });
+    // The function file's one wait through the lockout; nothing for Scryfall about the
+    // art file at all.
+    expect(waits).toEqual([30_000]);
+    expect(fake.requests.filter((request) => /art[-_]tags/.test(request.url))).toEqual([]);
+    expect(await stored()).toMatchObject({ art_tags: 0, art_taggings: 0 });
+    expect(await statuses("art")).toEqual(["failed"]);
+  });
+
   it("an art file's brake compares with the stored art tags and taggings only, and a removed art tag deletes only art data", async () => {
     const fake = fakeScryfallTags();
     await loadBoth(fake);
