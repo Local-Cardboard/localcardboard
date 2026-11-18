@@ -29,7 +29,7 @@
 //   --own-clock          put each animation at --at ms from its own start (its
 //                        rate not applied), which lines up loops that began at
 //                        different times
-//   --engine=chromium|webkit   WebKit is Playwright's Linux build (CLAUDE.local.md)
+//   --engine=chromium|webkit   WebKit is Playwright's Linux build (SERVER.local.md)
 //   --reduced-motion     the page sees prefers-reduced-motion: reduce
 //   --density=1|2|3      device pixels per CSS pixel (2, like Ronny's Mac)
 //   --width=<px>         the view's width (1200; 375 for a phone)

@@ -24,7 +24,7 @@
 //   --settle=<ms>       how long the take runs on after the last step (800; 1500 for
 //                       a page-load take)
 //   --reduced-motion    the page sees prefers-reduced-motion: reduce
-//   --engine=chromium|webkit   WebKit is Playwright's Linux build (CLAUDE.local.md)
+//   --engine=chromium|webkit   WebKit is Playwright's Linux build (SERVER.local.md)
 //   --density=1|2|3     device pixels per CSS pixel; the default is 2, a Retina
 //                       screen like Ronny's Mac
 //

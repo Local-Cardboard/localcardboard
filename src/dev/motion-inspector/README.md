@@ -32,7 +32,7 @@ This repo is private.
 - **⇧L:** the root layout puts `early.ts`'s script in `<head>` in development; it does nothing unless a page-load take was asked for.
   The flag it reads (`motion-inspector:page-load-take`) carries the time ⇧L set it; a flag older than 10s, or with no time, is cleared and no take starts.
   ⇧L on a page the clock wasn't patched for (the bar stays after a router move to one) reloads nothing and sets no flag: the bar says so.
-- **The address:** Ronny opens the design pages at the HTTPS tailnet address (`CLAUDE.local.md` § Network; `tailscale serve` forwards it to `127.0.0.1:3000`).
+- **The address:** Ronny opens the design pages at the HTTPS tailnet address (`SERVER.local.md`, "Network"; `tailscale serve` forwards it to `127.0.0.1:3000`).
   Copy and video takes need a secure page.
   `next.config.ts` allows that host in `allowedDevOrigins`.
 - **Moving between pages in the app (#274):** a router move leaves the engine and the bar in place.

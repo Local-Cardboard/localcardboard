@@ -37,4 +37,4 @@ Each line names a kind of work and the file to read before starting it.
 - **Reviewing code:** `docs/agents/code-review.md`.
 - **Scryfall** (its docs, a fact on scryfall.com, what its search answers): `docs/agents/scryfall.md`. Building a search word: `docs/agents/search-words.md`.
 - **Next.js code:** the relevant guide in `node_modules/next/dist/docs/`. It ships with the installed version, so it beats any other source; this Next.js has breaking changes from older versions.
-- **This server's facts** (tools, paths, what's missing): `CLAUDE.local.md`, which is only in `/home/lcb-claude/localcardboard`; worktrees don't have it.
+- **This server's facts** (tools, paths, what's missing): `/home/lcb-claude/localcardboard/SERVER.local.md`. Read it unless a section headed "This server" is already in your context; a worktree has no copy.

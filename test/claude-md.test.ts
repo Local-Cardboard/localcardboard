@@ -112,7 +112,8 @@ describe("what the rule files point to", () => {
   // Backticked names in the rules that look like paths but aren't files here.
   const notFiles = new Map([
     ["Local-Cardboard/localcardboard", "the GitHub repository"],
-    ["CLAUDE.local.md", "this server's facts, kept in the main checkout only"],
+    ["SERVER.local.md", "this server's facts, kept in the main checkout only"],
+    ["CLAUDE.local.md", "Claude's own notes on this server, kept in the main checkout only"],
   ]);
 
   // A path has a slash or a file extension; slash commands, script names

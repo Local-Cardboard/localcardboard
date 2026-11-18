@@ -15,7 +15,7 @@ Something missing: say so at the top of your report and test what you have.
 
 ## Start
 
-- Read `AGENTS.md` in the worktree, `CLAUDE.local.md` in the main checkout (/home/lcb-claude/localcardboard; this server's Postgres and memory limits) and `docs/agents/commands.md`.
+- Read `AGENTS.md` in the worktree, `SERVER.local.md` in the main checkout (/home/lcb-claude/localcardboard; this server's Postgres and memory limits) and `docs/agents/commands.md`.
 - **A builder's worktree is read-only for you**, because a reviewer may be reading and running tests in it. Run its checks there, but write nothing in it. Do everything that writes (a scratch test, a deliberate break, a merge of several tickets) in a worktree of your own: `git -C /home/lcb-claude/localcardboard worktree add --detach .claude/worktrees/tester-<n> <commit>`, then `npm ci` in it. It has no code graph: before asking the graph anything there, make one (`docs/agents/code-graph.md`).
 - **Scratch files and saved output** go in your own worktree or in a folder of your own in the home folder (`mktemp -d -p ~`); `/tmp` is memory. Nothing goes loose in the home folder.
 - Run every command in the foreground and wait for it, a long one for up to 10 minutes.
