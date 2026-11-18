@@ -23,7 +23,7 @@ Your thread stays open until the orchestrator accepts the ticket: the other vend
   - **A ticket that changes the motion inspector's copy:** read a real one before you report, `MOTION_CHECK_URL=… npm run motion:copy -- /motion-test 'click:[role=search] input' type:bolt`. Ronny's first paste of a real component showed four defects nothing else had caught (Nov 10).
 - **Side by side:** another builder may work on a different part at the same time. Keep scratch files in a folder named for your ticket (`t<n>/`), and give each addition to a shared file (a README paragraph, a `types.ts` block, a test group) a block of its own, so a merge keeps both sides.
 - **A test that times out or passes only on a rerun** gets fixed (a per-test timeout, say) or reported plainly with its rate.
-- **A claim no test covers** is run once before you report: a comment, a doc line or a config that says how the code, a tool or the browser behaves. Its command and output go in your report.
+- **What no test covers** is run once before you report: behaviour the ticket relies on that your tests leave out, and each comment, doc line or config that says how the code, a tool or the browser behaves. The steps and what you saw go in your report.
 - **A finding sent back to you** names the files its fix may touch. Fix it inside them, redo Finish, and put anything else you saw there in your report, unfixed.
 
 ## Finish
