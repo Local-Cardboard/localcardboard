@@ -2,8 +2,8 @@
 version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
-description: "Shows Magic players which local game shops have a card in stock, then sends them to the shop. Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type and spacing are designed; shapes, depth, icons, motion and every component are not decided yet."
-lastUpdated: "2026-11-17"
+description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type and spacing are designed; shapes, depth, icons, motion and every component are not decided yet."
+lastUpdated: "2026-11-18"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
 # leave it empty until Ronny decides it, and never fill it from a habit or from
@@ -166,13 +166,13 @@ The look of Local Cardboard, as far as it is decided. Ronny designs it in Paper,
 - **In Paper:** it is on a board and in the file's tokens, and this file copies it faithfully. Ronny may still adjust it. Use it, and say in your report that you did.
 - **Not decided:** nobody has chosen. Ask Ronny; never fill the gap from a habit, another design system, or the old code.
 
-**The source is Paper,** file "Local Cardboard – Fresh start", page "Design System". When this file and a board disagree, the board is right and this file gets fixed in the same PR.
+**The source is Paper** (the file and its boards: `docs/agents/design.md`, "The file"). A PR that records a changed board changes this file too; when the two disagree, the board is right.
 
 **None of this is in code yet.** The old look was removed from the code with the fresh start of Nov 16–17, 2026: its palette, its colour roles, its search bar and the `/preview` page. One piece of it is kept, the shuffle icon (see "Components").
 
 ## Overview
 
-Local Cardboard shows Magic players which local game shops have a card in stock, then sends them to the shop (pilot: Tulsa). It is designed for a phone first.
+Local Cardboard is designed for a phone first.
 
 What exists so far is three foundations and the brand marks:
 
@@ -196,9 +196,9 @@ What exists so far is three foundations and the brand marks:
 - **Closer means related.** Spacing alone says what belongs together.
 - **Texturina is for card names and headings only.** Everything else is Commissioner.
 - **Colour never carries a state alone.** A status has an icon or a label too.
-- **Foundations come before components.** Colour, spacing and typography are drawn, and spacing comes before typography: Typography was drawn first and had to be redone on the scale (Nov 17, 2026). Shapes, elevation, icons, motion and wide-screen layout are still to come; their order is not decided.
+- **Colour, spacing and typography are drawn.** Shapes, elevation, icons, motion and wide-screen layout are still to come; their order is not decided. The order boards are drawn in: `docs/agents/design.md`, "Order".
 
-**Rules from outside the design** that every screen obeys are `AGENTS.md`, "Hard rules": Scryfall images are never cropped or altered and keep artist and copyright visible; wherever prices appear, MTGJSON and TCGplayer are credited. The price credit appears once, in the site's footer, and is not repeated beside each price (Ronny, Nov 17, 2026).
+**Rules from outside the design** that every screen obeys are in `AGENTS.md`, "Hard rules": the one on Scryfall's images and the one on crediting prices. The price credit appears once, in the site's footer, and is not repeated beside each price (Ronny, Nov 17, 2026).
 
 ## Brand
 
@@ -306,18 +306,18 @@ Ten styles on seven sizes. From 16 up: 20, 24, 32. Nothing on the site uses a si
 | Caption          | Commissioner | 13 / 18     | 400              | 0        | Set and number, type line, distance, updated, price credit            |
 | Tag              | Commissioner | 12 / 16     | 600              | 0.06em   | Set code, condition, finish; capitals                                 |
 
-Paper tokens, one set per style because Paper has no saved text style: `--text-<style>`, `--leading-<style>`, plus `--font-display`, `--font-text`, `--font-weight-regular|medium|semibold` and `--tracking-tag`.
+Paper tokens, one set per style: `--text-<style>`, `--leading-<style>`, plus `--font-display`, `--font-text`, `--font-weight-regular|medium|semibold` and `--tracking-tag`.
 
 ### In code
 
 - **Units.** Sizes are rem (px ÷ 16: 0.75, 0.8125, 0.875, 1, 1.25, 1.5, 2rem). Line heights are unitless ratios, e.g. `line-height: calc(28 / 24)`. The px values above are what those give at the default 16px root.
-- **Font files.** Self-hosted woff2: Texturina, and Commissioner 1.012, the designer's own release. Google's copy of Commissioner has no equal-width digits, so prices in Paper do not line up and prices on the site must.
+- **Font files.** Self-hosted woff2: Texturina, and Commissioner 1.012, the designer's own release, which has the equal-width digits prices need.
 - **Set once for the whole site:** `font-synthesis: none`; `-webkit-font-smoothing: antialiased` and `-moz-osx-font-smoothing: grayscale` on the root; `font-optical-sizing: auto` (Texturina's size axis, 12–72).
 - **Prices** use `font-variant-numeric: tabular-nums` and never wrap.
 
 ### What the board states as behaviour
 
-Paper cannot show how text wraps, so the board states the behaviour and the browser test that proves it, and the CSS is chosen when the component is built (`docs/agents/design.md`, "A Paper board states behaviour"). For card names: a name breaks after " // " first, then at spaces. The test runs four names (Fable of the Mirror-Breaker // Reflection of Kiki-Jiki; Kiki-Jiki, Mirror Breaker; Eight-and-a-Half-Tails; Asmoranomardicadaistinaculdacar) at 320, 360, 375 and 390px wide, at 100% and 200% text size, in Chromium and WebKit.
+How text wraps is stated on the board in words, with its browser test (`docs/agents/design.md`, "A Paper board states behaviour"). For card names: a name breaks after " // " first, then at spaces. The test runs four names (Fable of the Mirror-Breaker // Reflection of Kiki-Jiki; Kiki-Jiki, Mirror Breaker; Eight-and-a-Half-Tails; Asmoranomardicadaistinaculdacar) at 320, 360, 375 and 390px wide, at 100% and 200% text size, in Chromium and WebKit.
 
 Each style's other rules (wrapping, clamping, placeholder, digits) are in its table on the Typography board. Read the cell before building with the style.
 
@@ -340,7 +340,7 @@ Seven steps. A token's name is its px ÷ 4. Every gap and padding on the site is
 | `--spacing-12` | 48  | 3    | Above and below a page's main block.                                                                                                                                                                  |
 
 - **Closer means related.** Lines of one row sit 4 apart; a heading 12 above its content; rows 12; groups 24; sections 32.
-- **Units.** Paper's tokens are px. In code each step is rem, so spacing grows with the reader's text size.
+- **Units.** In code each step is rem, so spacing grows with the reader's text size.
 - **A step exists only when a design uses it.** 2 and 64 were tried and dropped because nothing drawn used them. Larger steps join the scale when the first wide screen is designed.
 - **A row holding a name and a price** is baseline-aligned and exactly as tall as the name's line height; the price must not stretch it.
 
@@ -380,7 +380,7 @@ What colour already provides (**In Paper**): an `elevated` background for dialog
 
 The phones on the Typography and Spacing boards are **examples, not designs.** They show the type styles and the spacing steps on plausible content (search results, a card's page). The board says so: "Type only, in one text colour: this is not a screen design." Take the styles and the gaps from them; do not build their layout as a screen.
 
-Components are designed one at a time, in Paper first, starting from Ronny's sketch or marks.
+How a component gets designed: `docs/agents/design.md`, "Order".
 
 ## Known gaps
 

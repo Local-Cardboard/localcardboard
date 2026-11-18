@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -17,6 +18,20 @@ const ruleFiles = [
 const ruleText = new Map(ruleFiles.map((file) => [file, readFileSync(file, "utf8")]));
 const saying = (pattern: RegExp) => ruleFiles.filter((file) => pattern.test(ruleText.get(file)!));
 
+// Two more files state rules: what the boards hold (DESIGN.md), and this server's
+// facts (SERVER.local.md), which git ignores and only the main checkout has, so
+// it is read from there when a worktree runs the tests and left out in CI. They
+// record what was removed and what is missing, so the tests that look for a
+// retired name don't read them.
+const mainCheckout = dirname(
+  resolve(execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim()),
+);
+const everyRuleText = new Map(ruleText);
+everyRuleText.set("DESIGN.md", readFileSync("DESIGN.md", "utf8"));
+if (existsSync(join(mainCheckout, "SERVER.local.md"))) {
+  everyRuleText.set("SERVER.local.md", readFileSync(join(mainCheckout, "SERVER.local.md"), "utf8"));
+}
+
 // Codex loads AGENTS.md at the start of a session and Claude loads CLAUDE.md, so
 // the shared rules live in AGENTS.md and CLAUDE.md imports it ("@AGENTS.md" on a
 // line of its own; Claude reads the imported file first). A rule only one of
@@ -35,19 +50,36 @@ describe("what Claude and Codex load at the start of a session", () => {
     expect(claude.split("\n")[0]).toBe("@AGENTS.md");
   });
 
-  // Claude loads both files, so a rule in both is read twice and, once one copy
-  // changes, read two ways. A rule is a line of prose or a list item; headings and
-  // short labels repeat harmlessly.
-  it("states each rule in one of the two files", () => {
+  // An agent loads several of these files in one session, so a rule in two of them
+  // is read twice and, once one copy changes, read two ways. A rule is a sentence
+  // or a clause of one, compared without its markup; headings and short labels
+  // repeat harmlessly. The second file points to the first instead.
+  it("states each rule in one file", () => {
     const rules = (text: string) =>
       text
+        // A paragraph wrapped over several lines is one line.
+        .replace(/\n(?!\s*\n|\s*(?:[-*|>]|#+|\d+\.)\s)/g, " ")
         .split("\n")
-        .map((line) => line.replace(/^\s*[-*\d.]+\s+/, "").trim())
-        .filter((line) => line.length >= 40 && !line.startsWith("#"));
-    const shared = new Set(rules(agents));
+        .map((line) => line.replace(/^\s*(?:[-*]|\d+\.)\s+/, "").replace(/[`*_]/g, ""))
+        .filter((line) => !line.startsWith("#"))
+        .flatMap((line) => line.split(/(?<=[.:;!?)])\s+/))
+        .map((rule) => rule.replace(/\s+/g, " ").trim())
+        // A clause with no space in it is a path or a command, which pointers share.
+        .filter((rule) => rule.length >= 25 && rule.includes(" "))
+        .map((rule) => rule.toLowerCase().replace(/["'.,:;()]/g, ""));
+    const statedIn = new Map<string, string[]>();
+    for (const [file, text] of everyRuleText) {
+      for (const rule of new Set(rules(text))) {
+        statedIn.set(rule, [...(statedIn.get(rule) ?? []), file]);
+      }
+    }
+    const repeated = [...statedIn]
+      .filter(([, files]) => files.length > 1)
+      .map(([rule, files]) => `${files.join(" + ")}: ${rule}`);
 
+    expect(everyRuleText.has("DESIGN.md")).toBe(true);
     expect(rules(agents).length).toBeGreaterThan(20);
-    expect(rules(claude).filter((rule) => shared.has(rule))).toEqual([]);
+    expect(repeated).toEqual([]);
   });
 
   // The graph answers code structure and misses exact text, so a rule that sends
@@ -91,9 +123,10 @@ describe("what Claude and Codex load at the start of a session", () => {
 
   // A builder or reviewer on either vendor gets the same brief, so a brief names
   // the step or the skill ("the `tdd` skill"), not one harness's tool for it.
-  it("gives the builder, the reviewer and the tester briefs that name no vendor's tools", () => {
+  it("gives the builders, the reviewer and the tester briefs that name no vendor's tools", () => {
     const briefs = [
       "docs/agents/builder-brief.md",
+      "docs/agents/paper-builder-brief.md",
       "docs/agents/review-brief.md",
       "docs/agents/tester-brief.md",
     ];
@@ -148,11 +181,13 @@ describe("what the rule files point to", () => {
 
   // The way of working is one page, and a builder, a reviewer and a tester on either
   // vendor each get one brief (decision 83); the four pages it replaced are gone.
-  it("covers the way-of-working page and the three briefs", () => {
+  // A builder that changes a Paper board gets a brief of its own.
+  it("covers the way-of-working page and the four briefs", () => {
     expect(agentDocs).toEqual(
       expect.arrayContaining([
         "docs/agents/workflow.md",
         "docs/agents/builder-brief.md",
+        "docs/agents/paper-builder-brief.md",
         "docs/agents/review-brief.md",
         "docs/agents/tester-brief.md",
       ]),

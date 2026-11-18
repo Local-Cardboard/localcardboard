@@ -1,6 +1,6 @@
 # Designing with Ronny
 
-How a board is made, read and reviewed. What the boards hold, and what is and isn't decided, is `DESIGN.md`: read it before any design work, and update it in the same PR as the board it records.
+How a board is made, read, changed and reviewed. What the boards hold, and what is and isn't decided, is `DESIGN.md`: read it before any design work. A builder that changes a board follows `docs/agents/paper-builder-brief.md`.
 
 Cleared on Nov 17, 2026, and being rebuilt with Ronny one rule at a time.
 
@@ -20,11 +20,11 @@ Paper file "Local Cardboard – Fresh start", fileId `01M7M0ZZZG5YC3XRDTZ9DZA0SN
 
 ## Order
 
-Foundations come before components, and spacing before typography: Typography was drawn before spacing existed, and its examples had to be redone on the scale (Nov 17, 2026). A board's examples use only what earlier boards settled. Which foundation comes next is Ronny's call; `DESIGN.md`, "Overview", lists the ones not yet drawn.
+Foundations come before components, and spacing before typography: Typography was drawn before spacing existed, and its examples had to be redone on the scale (Nov 17, 2026). Components are designed one at a time, in Paper first, starting from Ronny's sketch or marks. A board's examples use only what earlier boards settled. Which foundation comes next is Ronny's call; `DESIGN.md`, "Overview", lists the ones not yet drawn.
 
-A board is drawn in dark first. The site ships in light and dark, designed one mode at a time (`DESIGN.md`, "Colors").
+Which mode a board is drawn in first: `DESIGN.md`, "Colors".
 
-The phone every board draws on is 375 wide with 16 a side (`DESIGN.md`, "The phone"). Take a size from `DESIGN.md`, never from a note on another board: a Typography note said 390, and the Spacing board was first built to it.
+Take every size from `DESIGN.md`, the phone's included ("The phone"), and none from a note on another board: a Typography note said 390, and the Spacing board was first built to it.
 
 ## A Paper board states behaviour
 
@@ -49,11 +49,16 @@ What Paper does differently from a browser. A brief for a board's builder or rev
 - **Two paddings set to a token in one call can stay raw px.** Set the left and the right padding in separate calls, then read them back.
 - **`set_tokens` deletes a token** as well as changing one. Deleting a token leaves any style bound to it holding the raw value, so search for uses first.
 
+## Changing a board
+
+- **Read a node's children before replacing or deleting it.** A slot that looks empty can hold Ronny's work: his logo was wiped from one (Nov 7, 2026).
+- **Change a node in place.** Replace one only when its structure differs too much to change.
+
 ## Reading a board
 
-`get_guide` takes only `topic`, and `list_resources`, which finds a file, takes none; a call that reads or changes a file takes its `fileId`. A brief that says "`fileId` on every call" makes the first call fail: Sol's did in four council rounds (Nov 17, 2026).
+Call `get_guide` once, with `topic: "paper-mcp-instructions"`, before any other Paper call. `get_guide` takes only `topic`, and `list_resources`, which finds a file, takes none; a call that reads or changes a file takes its `fileId`. A brief that says "`fileId` on every call" makes the first call fail: Sol's did in four council rounds (Nov 17, 2026).
 
-Start with the board's outline (`get_tree_summary`), then read one cell at a time (`get_jsx`, `get_computed_styles`, a screenshot of that cell). Two reads are far larger than what they are usually wanted for: `get_basic_info` returns every token in the file with the list of boards (about 55 KB with 436 colour tokens), and `get_jsx` on a whole board returned 130 KB for Typography.
+Start with the board's outline (`get_tree_summary`), then read one cell at a time (`get_jsx`, `get_computed_styles`, a screenshot of that cell). Two reads are far larger than what they are usually wanted for: `get_basic_info` returns every token in the file with the list of boards (about 55 KB with 436 colour tokens), and `get_jsx` on a whole board returned 130 KB for Typography. Read the tokens with `get_tokens` and a board cell by cell instead.
 
 ## Showing measurements
 

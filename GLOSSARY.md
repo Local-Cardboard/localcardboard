@@ -221,12 +221,15 @@ The session Ronny talks to. It owns the code and the outcome: it briefs each wor
 _Avoid_: senior, lead, foreman
 
 **Worker**:
-Any model the orchestrator starts to do a job: a builder, a tester or a reviewer. Together they are the team.
+Any model the orchestrator starts to do a job: a builder, a Paper builder, a tester or a reviewer. Together they are the team.
 _Avoid_: helper, child, subagent, agent
 
 **Builder**:
 A worker that writes one ticket's code and tests, in its own worktree, and fixes what the orchestrator sends back. It never reviews, pushes or opens a PR.
 _Avoid_: implementer, coder
+
+**Paper builder**:
+A worker that changes one board in Paper and nothing in the repo.
 
 **Tester**:
 A worker that runs built work it didn't write: the full test suite and the ticket's examples for real. It reports what it saw and never changes code.
@@ -255,7 +258,7 @@ One worker's conversation with the orchestrator, started by the orchestrator dur
 _Avoid_: chat, context
 
 **Brief**:
-What a worker is started with: its role's standing page (the builder brief, the tester brief or the review brief) plus this job's particulars. A worker knows nothing the brief doesn't give it.
+What a worker is started with: its role's standing page (the builder brief, the Paper builder brief, the tester brief or the review brief) plus this job's particulars. A worker knows nothing the brief doesn't give it.
 _Avoid_: prompt, task
 
 **Question**:
