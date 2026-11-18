@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { afterToastExit } from "./toast-exit";
 
 // Web Animations API: enter, hold (setTimeout), exit, then unmount on `finished`.
 export function ToastDemo() {
@@ -28,10 +29,13 @@ export function ToastDemo() {
           ],
           { duration: 180, easing: "ease-in", fill: "forwards" },
         );
-        exit.finished.then(() => {
-          setVisible(false);
-          busy.current = false;
-        });
+        void afterToastExit(
+          exit.finished,
+          () => setVisible(false),
+          () => {
+            busy.current = false;
+          },
+        );
       }, 1600);
     });
   };

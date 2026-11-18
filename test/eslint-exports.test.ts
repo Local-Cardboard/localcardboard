@@ -3,15 +3,30 @@ import { describe, expect, it } from "vitest";
 
 // Knip leaves the exports of pages and test files alone, so eslint.config.mjs holds a
 // page or layout to the names Next reads, and a test file to none (Greptile on #459).
-const eslint = new ESLint();
+// Without the type-aware rules: building TypeScript's program for them took over 5 s
+// on CI's runner (#460), and these rules don't need it.
+const eslint = new ESLint({
+  overrideConfig: {
+    languageOptions: { parserOptions: { projectService: false } },
+    rules: {
+      "@typescript-eslint/no-floating-promises": "off",
+      "@typescript-eslint/no-misused-promises": "off",
+      "@typescript-eslint/await-thenable": "off",
+      "@typescript-eslint/switch-exhaustiveness-check": "off",
+    },
+  },
+});
 
+// The text is linted as if it were that file's.
 async function refused(filePath: string, code: string): Promise<boolean> {
   const [result] = await eslint.lintText(code, { filePath });
+  const fatal = result!.messages.find((message) => message.fatal);
+  if (fatal) throw new Error(`${filePath} didn't parse: ${fatal.message}`);
   return result!.messages.some((message) => message.ruleId === "no-restricted-syntax");
 }
 
-const PAGE = "src/app/example/page.tsx";
-const TEST = "test/example.test.ts";
+const PAGE = "src/app/page.tsx";
+const TEST = "test/stock.test.ts";
 
 describe("exports from a page or layout", () => {
   it.each([
@@ -55,6 +70,6 @@ describe("exports from a test file", () => {
   });
 
   it("lets an ordinary test module export a shared helper", async () => {
-    expect(await refused("test/example-fixtures.ts", "export const probe = 1;")).toBe(false);
+    expect(await refused("test/db.ts", "export const probe = 1;")).toBe(false);
   });
 });

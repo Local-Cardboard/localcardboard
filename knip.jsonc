@@ -9,7 +9,8 @@
   // simple-git-hooks' preserveUnused names git hooks, not commands.
   "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite"],
   "ignoreIssues": {
-    // The types for chromium.mjs, which TypeScript finds by its name.
-    "src/tools/chromium.d.mts": ["files"],
+    // The types for chromium.mjs, which TypeScript finds by its name: its callers
+    // import chromium.mjs, so Knip sees neither the file nor its exports used.
+    "src/tools/chromium.d.mts": ["files", "exports"],
   },
 }
