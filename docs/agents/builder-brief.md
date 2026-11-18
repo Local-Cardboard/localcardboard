@@ -2,7 +2,7 @@
 
 For a builder, on either vendor, that builds one ticket in its own worktree. The orchestrator's brief names the ticket, the branch to start from, what any other builder is doing at the same time, and, for a ticket that looks at a page, your dev server's port.
 
-Your thread stays open until the orchestrator accepts the ticket: once you report, the tester runs your work and, for a full ticket (`docs/agents/workflow.md`, "Lanes"), the other vendor reviews it. What they find comes back here.
+Your thread stays open until the orchestrator accepts the ticket: what the tester and any reviewer find comes back here.
 
 ## Start
 
