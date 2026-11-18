@@ -46,7 +46,7 @@ What Paper does differently from a browser. A brief for a board's builder or rev
 - **`font-variant-numeric` isn't kept.** Paper turns `tabular-nums` back into the raw `"tnum"` feature tag; the board states the property in its table.
 - **No `text-wrap: balance` or `pretty`, and no line clamp.** A break the board needs is set by hand.
 - **A no-break space doesn't hold** in a frame that sets `overflow-wrap: anywhere`, as the Typography board's panels do. Set the line break by hand.
-- **A radius can be the sum of two tokens.** Paper keeps `calc(var(--radius-base) + var(--spacing-4))`, so the outer corner of a nested pair is bound, not raw px.
+- **A radius can be worked out from two tokens.** Paper keeps `calc(var(--radius-large) - var(--spacing-1))` and `max(0px, calc(…))`, so the worked-out corner of a nested pair is bound, not raw px.
 - **A border adds to the padding.** Where the distance to the inner shape must be exactly a step, draw the border as a 1px `outline` with `outline-offset: -1px`.
 - **Hiding and re-showing a layer can unpin its children.** Absolutely placed children lose their fixed positions and slide. After toggling a layer, re-measure its children and set them back.
 - **Two paddings set to a token in one call can stay raw px.** Set the left and the right padding in separate calls, then read them back.
@@ -81,7 +81,7 @@ The builder audits by measurement and reports the result. The audit is done when
 - every label on the board equals the value it labels;
 - every role the board states is shown in an example, and no example contradicts one;
 - a token no example uses is dropped, or the board says why it stays;
-- every rounded shape drawn inside another is concentric with it (`DESIGN.md`, "Nested corners"): read both radii and the padding, and outer = inner + padding.
+- every rounded shape drawn inside another is concentric with it (`DESIGN.md`, "Nested corners"): read both radii and the padding, and inner = outer − padding, or 0; past a padding of 24 each shape has a step of its own.
 
 The Spacing board went to its first council without this, and scored 6, 8 and 6 on faults a measurement finds: roles its examples contradicted, gaps with no mark, a 36px gap off the scale.
 

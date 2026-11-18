@@ -195,12 +195,12 @@ What exists so far is four foundations and the brand marks:
 
 **Key characteristics:**
 
-- **Everything is on a scale.** Ten type styles on seven sizes, seven spacing steps, four corner radii, one palette. A value that is not listed here is not used; if a design needs one, the scale changes on its board first. The one exception is the outer corner of a nested pair, which is worked out ("Shapes").
+- **Everything is on a scale.** Ten type styles on seven sizes, seven spacing steps, four corner radii, one palette. A value that is not listed here is not used; if a design needs one, the scale changes on its board first. The one exception is the inner corner of a nested pair, which is worked out ("Shapes").
 - **It lines up.** Shared edges, shared baselines, and the same gap for the same job.
 - **Closer means related.** Spacing alone says what belongs together.
 - **Texturina is for card names and headings only.** Everything else is Commissioner.
 - **Colour never carries a state alone.** A status has an icon or a label too.
-- **Nested corners share one centre.** The outer radius is the inner radius plus the padding between them ("Shapes").
+- **Nested corners share one centre.** The inner radius is the container's radius minus the padding between them ("Shapes").
 - **Colour, spacing, typography and shapes are drawn.** Elevation, icons, motion and wide-screen layout are still to come; their order is not decided. The order boards are drawn in: `docs/agents/design.md`, "Order".
 
 **Rules from outside the design** that every screen obeys are in `AGENTS.md`, "Hard rules": the one on Scryfall's images and the one on crediting prices. The price credit appears once, in the site's footer, and is not repeated beside each price (Ronny, Nov 17, 2026).
@@ -394,16 +394,28 @@ What colour already provides (**In Paper**): an `elevated` background for dialog
 
 **Decided (Ronny, Nov 18, 2026): nested radius is concentric.** When a rounded shape sits inside another, padded from its edge, the two corners share one centre:
 
-**outer radius = inner radius + the padding between them.**
+**inner radius = outer radius − the padding between them.**
 
-- **The outer radius is worked out, never picked.** It is the one radius that need not be a step: a Base shape padded by 12 sits in a corner of 20. In code it is the sum of the two tokens, so it holds at every text size.
+- **The container takes a step; the inner corner is worked out, never copied.** It is the one radius that need not be a step: inside a Large container padded by 4, the corner is 12. In code it is the difference of the two tokens, so it holds at every text size.
+- **Never below zero.** Once the padding is as large as the container's radius, the inner corner is square.
+- **Past a padding of 24 the rule stops.** The two shapes read as separate, and each takes a step of its own.
 - **Full inside Full stays Full.**
-- The board shows a Base shape inside a container at each of the seven spacing steps, and states the browser test that proves it.
+
+Inside a Large container, as the board draws it:
+
+| Padding | Inner corner              |
+| ------- | ------------------------- |
+| 4       | 12                        |
+| 8       | 8                         |
+| 12      | 4                         |
+| 16, 24  | 0                         |
+| 32, 48  | separate: its own step    |
+
+The board also states the browser test that proves it.
 
 ### Not decided
 
-- **Which shape leads.** The board fixes the inner shape and works out the outer. Whether a component's container instead takes a step, with the inner worked back from it (outer − padding, square once the padding reaches the outer radius), is decided with the first component that nests.
-- **A shape whose corner holds nothing rounded** (a card of text): which step it takes.
+- **Which step a container takes,** and the step of a shape that is not nested: with each component.
 
 The radii of the boards' own chrome (panels, note cards, the phone frame) are the boards' drawing, not the site's, and are not held to the rule.
 
@@ -423,7 +435,7 @@ Everything marked **Not decided** above, gathered so a builder can see what to a
 
 - **Mode:** which of light and dark a visitor sees first, and how they switch. Light versions of everything drawn dark-first.
 - **Brand marks:** how the wordmark and mascot are used on the site.
-- **Shapes:** which step each component takes; which shape of a nested pair leads.
+- **Shapes:** which step each component takes.
 - **Elevation:** shadows, and what the three utility colours are for.
 - **Icons:** the set, sizes and stroke.
 - **Motion:** durations, easing, what animates.
