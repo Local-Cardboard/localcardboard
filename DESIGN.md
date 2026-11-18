@@ -163,7 +163,7 @@ The look of Local Cardboard, as far as it is decided. Ronny designs it in Paper,
 **Read the status of a thing before you use it.** Three words, used the same way throughout:
 
 - **Decided:** Ronny agreed to it. Build with it.
-- **In Paper:** it is on a board and in the file's tokens, and this file copies it faithfully, but the repo holds no record of Ronny signing it off. Use it, and say in your report that you did.
+- **In Paper:** it is on a board and in the file's tokens, and this file copies it faithfully. Ronny may still adjust it. Use it, and say in your report that you did.
 - **Not decided:** nobody has chosen. Ask Ronny; never fill the gap from a habit, another design system, or the old code.
 
 **The source is Paper,** file "Local Cardboard – Fresh start", page "Design System". When this file and a board disagree, the board is right and this file gets fixed in the same PR.
@@ -325,7 +325,7 @@ Each style's other rules (wrapping, clamping, placeholder, digits) are in its ta
 
 ### Spacing system
 
-**In Paper (Nov 17, 2026).** Claude chose the steps and their roles; three review rounds and an alignment review checked them against the examples. Ronny has seen the board and directed how it is drawn, and has not yet said yes or no to the steps themselves.
+**In Paper (Nov 17, 2026).** Claude chose the steps and their roles; three review rounds and an alignment review checked them against the examples. Ronny has seen the board and directed how it is drawn; the steps may still be adjusted.
 
 Seven steps. A token's name is its px ÷ 4. Every gap and padding on the site is one of these.
 
@@ -394,5 +394,5 @@ Everything marked **Not decided** above, gathered so a builder can see what to a
 - **Motion:** durations, easing, what animates.
 - **Layout:** wide screens and breakpoints; touch targets; whether the gutter grows with text; the bottom padding of a short page.
 - **Components and screens:** all of them.
-- **Sign-off:** the colour boards and the seven spacing steps are in Paper and complete, but the repo holds no record of Ronny approving them.
+- **May still be adjusted:** everything marked In Paper: the brand marks, the colour boards and the seven spacing steps.
 - **Code:** none of these tokens is in the site's code.
