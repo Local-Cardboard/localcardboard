@@ -107,7 +107,7 @@ export interface FakeMtgjsonState {
   badPriceChecksum?: boolean;
 }
 
-export interface FakeRequest {
+interface FakeRequest {
   url: string;
   userAgent: string | null;
   accept: string | null;

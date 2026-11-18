@@ -146,7 +146,7 @@ const NON_TEXT_INPUTS = new Set([
 ]);
 
 /** A field that brings up the software keyboard. */
-export function isTextEntry(el: Element | null): boolean {
+function isTextEntry(el: Element | null): boolean {
   if (!el) return false;
   if (el instanceof HTMLTextAreaElement) return !el.readOnly;
   if (el instanceof HTMLInputElement) return !el.readOnly && !NON_TEXT_INPUTS.has(el.type);

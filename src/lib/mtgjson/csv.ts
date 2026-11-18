@@ -10,7 +10,7 @@ export const CURRENCY = "USD";
 
 // The highest price we believe. Today's highest real price is $24,500; MTGJSON
 // has published a bogus $22 million before.
-export const MAX_PRICE_CENTS = 100_000_00;
+const MAX_PRICE_CENTS = 100_000_00;
 
 // MTGJSON's finish words → Scryfall's, which our printings use.
 const FINISHES: Record<string, Finish> = { normal: "nonfoil", foil: "foil", etched: "etched" };

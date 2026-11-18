@@ -322,6 +322,5 @@ export const symbolShape = z.looseObject({
 
 export type BulkListing = z.infer<ReturnType<typeof bulkListingShape>>;
 export type ListPage = z.infer<typeof listPageShape>;
-export type ScryfallPrinting = z.infer<typeof printingShape>;
 export type ScryfallSet = z.infer<typeof setShape>;
 export type ScryfallSymbol = z.infer<typeof symbolShape>;

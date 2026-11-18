@@ -1,10 +1,10 @@
 // Every search word in Scryfall's search syntax, with its aliases (research note
 // docs/research/scryfall-search.md, §1 and §4), plus our own (decisions 68 and 73),
 // and how search treats each today. A word our data can't answer is ignored with
-// its reason, and the rest of the search runs (decision 56). Every other word is
-// ignored as "not built yet", and names the M8 ticket that builds it (`ticket: 42`), so
-// a ticket finds its own words with one search. Building a word replaces its ticket
-// with `built`; docs/agents/search-words.md has the steps and the pieces to reuse.
+// its reason, and the rest of the search runs (decision 56). A word not built yet is
+// ignored as "not built yet" and names the ticket that builds it (`ticket: 42`); since
+// M8 every word is built or has no data. Building a word marks it `built`;
+// docs/agents/search-words.md has the steps and the pieces to reuse.
 import { readColours, readProducedMana } from "./colours";
 import { readDate } from "./dates";
 import { readLanguage } from "./languages";
@@ -16,7 +16,7 @@ import type { Comparison, Term } from "./reader";
 // What a search word is: a test of the printing or of a copy a shop has, or a display
 // option, which changes how results are shown. A copy word (the fitting copy rule, decisions 65 and 68)
 // is known by its word group's copy conditions (src/db/search/word-group.ts).
-export type WordKind = "printing" | "display-option";
+type WordKind = "printing" | "display-option";
 
 // "invalid" is a pattern PostgreSQL can't read, which only search can find out.
 // "replaced" is a display option a later one of the same word replaces (prefer:).

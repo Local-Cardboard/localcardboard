@@ -15,11 +15,11 @@ import {
 } from "playwright-core";
 import { chromiumEnv, findChromium } from "./chromium.mjs";
 
-export const BASE = process.env.MOTION_CHECK_URL ?? "http://127.0.0.1:3000";
+const BASE = process.env.MOTION_CHECK_URL ?? "http://127.0.0.1:3000";
 
 export type Engine = "chromium" | "webkit";
 export type Step = { kind: "click" | "hover" | "type" | "press" | "wait"; value: string };
-export const STEP_KINDS: Step["kind"][] = ["click", "hover", "type", "press", "wait"];
+const STEP_KINDS: Step["kind"][] = ["click", "hover", "type", "press", "wait"];
 
 /** A `kind:value` step, or null when the word isn't one. */
 export function parseStep(arg: string): Step | null {

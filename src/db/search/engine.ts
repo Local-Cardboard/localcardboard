@@ -131,16 +131,12 @@ export interface SearchWarning {
   span: Span;
 }
 
-export type { KeptTermWarning };
-
 // Whether the warning is about a term search kept, not one it left out.
 export function isKeptWarning({ kind }: SearchWarning): boolean {
   return KEPT_TERM_WARNINGS.some((kept) => kept === kind);
 }
 
-export type { DidYouMean };
-
-export type Refusal = "too-long" | "empty" | "all-ignored" | "option-in-brackets" | "timed-out";
+type Refusal = "too-long" | "empty" | "all-ignored" | "option-in-brackets" | "timed-out";
 
 export type SearchResult =
   | {
@@ -162,7 +158,7 @@ export type SearchResult =
   | { ok: false; refusal: Refusal; message: string; warnings: SearchWarning[] };
 
 // Scryfall's page size, until M5 picks its own.
-export const DEFAULT_PAGE_SIZE = 175;
+const DEFAULT_PAGE_SIZE = 175;
 
 // A search still running after this is stopped, so one search can't slow the shared
 // server (decision 71).

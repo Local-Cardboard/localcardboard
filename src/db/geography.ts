@@ -13,7 +13,7 @@ export const geographyPoint = customType<{ data: LatLng; driverData: string }>({
   fromDriver: (value) => parseEwkbPoint(value),
 });
 
-export const METRES_PER_MILE = 1609.344;
+const METRES_PER_MILE = 1609.344;
 
 // A place and a straight-line distance in miles around it.
 export interface Area {
@@ -31,12 +31,12 @@ export function inArea(column: unknown, { place, miles }: Area): SQL {
   return sql`ST_DWithin(${column}, ${pointSql(place)}, ${miles * METRES_PER_MILE}::double precision)`;
 }
 
-export function pointSql({ lat, lng }: LatLng) {
+function pointSql({ lat, lng }: LatLng) {
   return sql`ST_SetSRID(ST_MakePoint(${lng}::double precision, ${lat}::double precision), 4326)::geography`;
 }
 
 // Postgres returns geography as hex EWKB: byte order, type (with an SRID flag), optional SRID, then x and y.
-export function parseEwkbPoint(hex: string): LatLng {
+function parseEwkbPoint(hex: string): LatLng {
   const bytes = Buffer.from(hex, "hex");
   const littleEndian = bytes.readUInt8(0) === 1;
   const type = littleEndian ? bytes.readUInt32LE(1) : bytes.readUInt32BE(1);

@@ -116,7 +116,7 @@ const TRACKED_ATTR = /^(class|open|hidden|checked|disabled|aria-.+|data-.+)$/;
  * Short name for an element: aria-label, else its stable hook, else tag.class
  * with its text in quotes (a badge is `span.badge "5"`, never `5`).
  */
-export function shortName(el: Element): string {
+function shortName(el: Element): string {
   const aria = el.getAttribute("aria-label");
   if (aria) return aria.trim();
   const hook = stableAttribute(el);

@@ -17,6 +17,7 @@ const never = () => () => {};
  * Nothing on the server or while hydrating, and nothing on a page whose clock
  * src/instrumentation-client.ts left alone; the bar on a page it patched.
  */
+// @public: src/app/layout.tsx loads it with require(), which Knip can't follow.
 export function MotionInspectorBar() {
   const installed = useSyncExternalStore(
     never,

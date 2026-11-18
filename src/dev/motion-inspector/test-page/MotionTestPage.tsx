@@ -60,6 +60,7 @@ function BootBar() {
   );
 }
 
+// @public: src/app/motion-test/page.tsx loads it with require(), which Knip can't follow.
 export function MotionTestPage() {
   return (
     <>

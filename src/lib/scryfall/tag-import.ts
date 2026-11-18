@@ -98,7 +98,7 @@ export async function importTagFiles(
   return outcomes as Record<TagKind, TagFileOutcome>;
 }
 
-export interface TagFileReport {
+interface TagFileReport {
   fileUri: string;
   fileUpdatedAt: string;
   compressedBytes: number;

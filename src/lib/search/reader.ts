@@ -9,7 +9,7 @@ import { canonicalWord, splitsAtNumber, treatTerm, type Treatment } from "./word
 export type Comparison = ":" | "=" | "!=" | "<" | "<=" | ">" | ">=";
 
 // How a value was written: as it is, in quotes, or as a pattern between slashes.
-export type ValueForm = "plain" | "quoted" | "regex";
+type ValueForm = "plain" | "quoted" | "regex";
 
 // A stretch of the search text, from `start` up to but not including `end`.
 export interface Span {
@@ -48,7 +48,7 @@ export interface Group {
 export type Part = Term | Group;
 
 // A stretch the reader couldn't make sense of, such as a stray bracket, and why.
-export interface Skipped {
+interface Skipped {
   text: string;
   span: Span;
   reason: string;
@@ -77,7 +77,7 @@ export interface TooLong {
 }
 
 // Scryfall's limit for a search (decision 71), in characters.
-export const MAX_SEARCH_CHARACTERS = 1000;
+const MAX_SEARCH_CHARACTERS = 1000;
 
 export function readSearch(text: string): SearchReading | TooLong {
   const characters = [...text].length;

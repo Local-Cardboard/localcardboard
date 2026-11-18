@@ -31,7 +31,7 @@ const SHIELD_CLASS = "shield"; // panel/Panel.tsx: covers a frozen or scrubbed p
 /** How far a near miss may be from a small or thin element, in px. Starting values: Ronny tunes them. */
 export const FORGIVENESS = { mouse: 4, touch: 12 } as const;
 /** Small or thin: under this many px on a side. */
-export const SMALL_SIDE = 16;
+const SMALL_SIDE = 16;
 
 export type Pointer = keyof typeof FORGIVENESS;
 

@@ -65,7 +65,7 @@ function rectContains(el: Element, p: { x: number; y: number }): boolean {
   );
 }
 
-export function snapElement(el: Element, relation: Relation, anims: AnimInfo[]): ElementSnap {
+function snapElement(el: Element, relation: Relation, anims: AnimInfo[]): ElementSnap {
   const r = el.getBoundingClientRect();
   const parts = labelParts(el);
   return {

@@ -38,7 +38,7 @@ export function costLabel(property: string, jsDriven: boolean): string {
   return jsDriven ? `${base}, JS-driven on the main thread` : base;
 }
 
-export interface LongFrame {
+interface LongFrame {
   /** Frame-relative ms (recording time, or ms from the frame origin). */
   at: number;
   duration: number;

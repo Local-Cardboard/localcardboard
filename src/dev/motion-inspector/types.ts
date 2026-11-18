@@ -123,12 +123,6 @@ export interface AnnotationCapture {
   snapshot: FrameSnapshot;
 }
 
-export interface EngineState {
-  speed: number;
-  frozen: boolean;
-  detail: DetailLevel;
-}
-
 // ---- the stylesheet rule behind a motion (#260) ----
 
 /** The stylesheet rule that sets a CSS transition or animation (rule.ts). */
