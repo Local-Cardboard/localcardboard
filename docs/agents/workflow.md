@@ -5,7 +5,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 ## The flow
 
 - Anything bigger than one sitting gets a spec first: grill, `to-spec`, `to-tickets`, then `implement-spec`.
-- Small work with no spec (a bug fix, upkeep, one design component) is its own small PR from its own branch, built with `implement` and reviewed by the other vendor, as a ticket is.
+- Small work with no spec (a bug fix, upkeep, one design component) is its own small PR from its own branch, built with `implement` and reviewed by the other vendor, as a full ticket is ("Lanes").
 - A ticket is one thing you could see or use.
 - **Before `to-tickets`, read `docs/agents/ticket-lessons.md`:** what earlier specs showed about how to cut one. Add a line there when a ticket, accepted or sent back, shows something about the cut. A lesson about the code goes to lint or `CODING_STANDARDS.md` instead ("Who builds and who reviews").
 - **A ticket older than the latest change to how we work** (a dated Changes line on decision 83, or a decision that replaces it) is re-agreed with Ronny before it is built: say what in it no longer holds, and grill what that leaves open. #395 named three retired pages and a retired reviewer, and was still marked ready (Nov 14).
@@ -14,9 +14,17 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 - **A spec with a limit on test time** names CI's Test step as where it is measured, and its plan records the baseline before the first ticket: `npm run ci:times` prints the median. The branch has no CI time until its PR is ready (`docs/agents/commands.md`, "CI"), and the server's time is not CI's (M17's tests took 27 s longer on the server and 50 s longer on CI). A ticket that chooses between a full and a lighter version on timing needs CI's figure first: mark the PR ready after that ticket for one run, then put it back to draft (`gh pr ready <n> --undo`).
 - A milestone's last PR bumps the version when any of the milestone's PRs changed what runs in production (decision 36); otherwise its body says "no version bump: tools only".
 
+## Lanes
+
+How much checking a ticket gets follows what a mistake in it costs to undo. `to-tickets` gives each ticket a `Lane:` line with its reason; when both fit, the ticket is full.
+
+- **Contained:** the ticket changes only docs, tests, wording, or code that nothing outside the ticket imports. Its builder's checks and the tester's run cover it, and the final review reads it with the rest of the branch. It gets no review of its own.
+- **Full:** every other ticket, and always one that adds a migration, deletes a table, a column or stored data, or changes what an import or an inventory route writes. The other vendor reviews it ("Who builds and who reviews").
+- Before a contained ticket is merged, read its diff against the two lines above. One that does anything on the full line, or changes code something outside the ticket imports, is full, and is reviewed first.
+
 ## Ready and merge
 
-- Mark the PR ready (`implement-spec`'s last step) once every ticket is in and reviewed.
+- Mark the PR ready (`implement-spec`'s last step) once every ticket is accepted and the final review is settled.
 - **Ready** is a message to Ronny in the session: the dev-site link with the page's path (`SERVER.local.md`, "Network"), a short list of what changed, and the commit each check last read (CI, the tests, each review), naming any commit pushed after it and who checked that one (Ronny, Nov 18, 2026). Nothing merges until he has looked.
 - **Merge** only after Ronny says "merge" in the session: `npm run pr:merge <n>`. It refuses unless CI passed on the PR's last commit, then squash-merges. A raw `gh pr merge` is denied in `.claude/settings.json`; a broken merge command gets fixed, never worked around.
 - **After a PR that changes docs merges,** refresh the saved reading of the docs in the main checkout, so the graph new worktrees copy is current. The key is Ronny's, kept in a file outside the repo; no builder is given it. The steps, in this order:
@@ -37,7 +45,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 | Job | Model, effort |
 | --- | --- |
 | Orchestrate | Fable, at the effort Ronny sets |
-| Build screens, motion, SQL, search grammar, well-tested backend | Opus 5.5, high |
+| Build screens, motion, SQL, search grammar, well-tested backend | Opus 5.5, medium |
 | Build tools and scripts | Sol (Codex), high |
 | Build a hard or ambiguous ticket | Astra (Codex), starting on medium |
 | Test | Sonnet 5.5, medium |
@@ -46,11 +54,14 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 - **Fable reads each worker's thread and work while it runs, and pushes back in a builder's thread** (`t3_thread_read`, `t3_thread_send`) when the work drifts from the ticket, the spec or the builder brief. Read the work in the worktree: `git -C <worktree> diff <base>`, plus `git -C <worktree> status --short` for files not yet added, which the diff leaves out.
 - **A worker keeps its thread**, so it doesn't learn the code again each time (Ronny, Nov 14). A builder keeps its thread until its ticket is accepted. A spec has one tester, kept until the spec's PR is ready. Reviews are the exception: each review and each re-check is a new thread, because T3 Code rules out any other way (`docs/research/t3-code.md`, §2.5).
 - **A worker's question wakes the session** (`AGENTS.md`, "When a brief started you"). Fable answers a technical one itself and takes a feature, a cost or an outside rule to Ronny.
-- **A ticket is done when the orchestrator accepts it**, not when its builder stops. Accept it once its review is settled and its tests pass; otherwise send it back in the builder's thread.
-- **The tester** follows `docs/agents/tester-brief.md`, and runs once builders are idle. Each later ticket, and each re-run after a fix, goes into its thread (`t3_thread_send`) with the worktrees and examples for that run.
-- **The other vendor reviews each ticket**, with `docs/agents/review-brief.md` filled in. Leave what the code does out of the brief: a description of it in the task becomes something to hold the code to (a finding on #426 rested on one that overstated the code, Nov 14):
-  - Claude built it: Sol through `sol-loop`, on high, with its three-round budget.
-  - Codex built it: Opus 5.5 on high, in a fresh thread.
+- **A ticket is done when the orchestrator accepts it**, not when its builder stops. Accept it once its tests pass and the review its lane asks for is settled; otherwise send it back in the builder's thread.
+- **A ticket is merged into the spec's branch before it is accepted:** a full ticket once its review is settled, a contained one once its builder reports. A builder whose blockers are merged starts then, from the spec's branch, while their test run is still to come; a start that falls inside the tester's PGlite run waits for that run to end (`docs/agents/commands.md`, `test`). A ticket the test run fails is fixed in its builder's thread and merged again. A builder still at work on a ticket that started from it picks the fix up when it merges the branch (`docs/agents/builder-brief.md`, "Finish"); one that has already reported has its ticket tested again on the spec's branch with the fix, and gets it back in its thread if that fails.
+- **The tester** follows `docs/agents/tester-brief.md`, and runs once builders are idle, on every ticket merged since its last run. Each later ticket, and each re-run after a fix, goes into its thread (`t3_thread_send`) with the worktrees and examples for that run.
+- **The other vendor reviews each full ticket** ("Lanes"), with `docs/agents/review-brief.md` filled in. Leave what the code does out of the brief: a description of it in the task becomes something to hold the code to (a finding on #426 rested on one that overstated the code, Nov 14):
+  - Claude built it: Sol through `sol-loop`, with its three-round budget.
+  - Codex built it: Opus 5.5, in a fresh thread.
+
+  Sol reviews on ultra and Opus on high, a ticket and the final review alike.
 
   Fable answers the findings: a small fix itself, anything larger back to the builder in its thread.
 - **A finding sent back carries its scope:** its id, the file and line, the evidence, and the files its fix may touch. A note the builder reports beside its fix (`docs/agents/builder-brief.md`, "Build") becomes a finding or a ticket of its own.
@@ -65,7 +76,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 
 ## Calls made without asking
 
-Exactly these: a builder per ticket, a tester per spec, the other vendor's review per ticket, the final review, and the second opinion on a stuck builder. Anything else (a council, another opinion, an extra reviewer) runs only on Ronny's word. A message into a worker's own thread is not a new call and needs no word.
+Exactly these: a builder per ticket, a tester per spec, the other vendor's review per full ticket, the final review, and the second opinion on a stuck builder. Anything else (a council, another opinion, an extra reviewer) runs only on Ronny's word. A message into a worker's own thread is not a new call and needs no word.
 
 A failed call (an error, a timeout, a model out of quota) is reported to Ronny once and not relaunched. This replaces `sol-loop`'s restart on failure.
 
