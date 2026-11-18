@@ -1,13 +1,12 @@
 // The motion inspector's copy, for an agent: records a take of a scripted
 // interaction on a page that has the inspector, and prints the text ⇧C would put
-// on the clipboard (src/dev/motion-inspector/README.md, "The copy"). The browser
-// checks cover the test page only; this shows the copy of a real component, the
-// text Ronny pastes. Read it before handing a change to the copy over to him.
+// on the clipboard (src/dev/motion-inspector/README.md, "The copy"): the text
+// Ronny pastes. Read a real one before handing a change to the copy over to him.
 //
-//   npm run motion:copy -- /preview click:input type:bolt
-//   npm run motion:copy -- /preview click:input type:bolt --trim=200-900 --detail=detailed
-//   npm run motion:copy -- /preview click:input type:b press:Enter wait:600 --at=900 --filter=all
-//   npm run motion:copy -- /preview                     (no steps: a page-load take, ⇧L)
+//   npm run motion:copy -- /motion-test 'click:[role=search] input' type:bolt
+//   npm run motion:copy -- /motion-test 'click:[role=search] input' type:bolt --trim=200-900 --detail=detailed
+//   npm run motion:copy -- /motion-test 'click:[role=search] input' type:b press:Enter wait:600 --at=900 --filter=all
+//   npm run motion:copy -- /motion-test                 (no steps: a page-load take, ⇧L)
 //
 // Steps run in order inside one take, each `kind:value`:
 //   click:<selector>  hover:<selector>  type:<text>  press:<key>  wait:<ms>
@@ -31,7 +30,7 @@
 //
 // It uses the dev server on 127.0.0.1:3000 (start one first; MOTION_CHECK_URL points
 // elsewhere), launched as motion:frames is (src/tools/browser.ts). It has no
-// annotations: those need a person's click, or the check script's own steps.
+// annotations: those need a person's click.
 
 import { motionInspector } from "../dev/motion-inspector/playwright";
 import {
@@ -61,7 +60,7 @@ const USAGE =
 /** The options a command line asks for, or a message saying what's wrong with it. */
 export function parseCopy(argv: string[]): CopyOptions | string {
   const [path, ...rest] = argv;
-  if (!path?.startsWith("/")) return "The first argument is the page's path, such as /preview.";
+  if (!path?.startsWith("/")) return "The first argument is the page's path, such as /motion-test.";
   const o: CopyOptions = {
     path,
     steps: [],

@@ -4,7 +4,7 @@ import styles from "./search-icon.module.css";
 /**
  * What the icon is doing:
  * - `rest`: the magnifier players expect;
- * - `deck`: a fan of three cards (the bar is in use, and empty);
+ * - `deck`: a fan of three cards (the field is in use, and empty);
  * - `stack`: the cards as a tight stack, still (something is typed, and
  *   nothing was found for it);
  * - `load`: the cards gather into the stack and shuffle, for as long as the
@@ -84,7 +84,7 @@ function useDrawnState(state: SearchIconState) {
     const clock = run.current?.getAnimations().find((a) => "animationName" in a);
     began.current = Math.round(Number(clock?.currentTime ?? 0) / RUN_MS) * RUN_MS;
   }, [loading]);
-  // The bar was emptied mid-run: the fan opens while the run plays out under
+  // The field was emptied mid-run: the fan opens while the run plays out under
   // it (`tail` keeps the shuffle going to the run's end).
   const [tail, setTail] = useState(false);
   const tailOver = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -93,7 +93,7 @@ function useDrawnState(state: SearchIconState) {
     clearTimeout(tailOver.current);
     cancelAnimationFrame(tailFrame.current);
   }, []);
-  // A search in flight, or an emptied bar's last run, is held while it
+  // A search in flight, or an emptied field's last run, is held while it
   // leaves (data-out: the cards stop where they are and draw in); anything
   // else is drawn at once.
   const holding = loading || (tail && state === "rest");
@@ -107,7 +107,7 @@ function useDrawnState(state: SearchIconState) {
   // time, or late on a busy phone), it ends there and settle() puts the cards
   // back: under the open fan the swap would show, so a whole extra run is the
   // worse fault (the council, Nov 13). Caught early, or past that swap, it
-  // looks again at the next end. While the clock is paused (the bar being
+  // looks again at the next end. While the clock is paused (the field being
   // left), it waits; the leave ends the tail itself. The clock is read in a
   // frame, not in the timer: after a long task Chromium's clock, read from a
   // timer, still says the last frame before it, which once let a whole extra
@@ -136,7 +136,7 @@ function useDrawnState(state: SearchIconState) {
       const clock = run.current?.getAnimations().find((a) => "animationName" in a);
       const moves = clock && !reducedMotion().matches;
       if (state === "rest" || !moves) {
-        // Once the leave is over, out of sight, an emptied bar's last run
+        // Once the leave is over, out of sight, an emptied field's last run
         // ends too: left on, it would play on the next tap (the council).
         if (state === "rest") endTail();
         return setDrawn(state);
@@ -183,8 +183,8 @@ function useDrawnState(state: SearchIconState) {
     timer = setTimeout(draw, state === "rest" ? LEAVE_MS : 0);
     return () => clearTimeout(timer);
   }, [state, drawn, endTail, endTailOnRunEnd, stopTailTimers]);
-  // Leaving the bar ends a search early: the cards hold where they are and
-  // draw in, also when an emptied bar's last run is still playing out.
+  // Leaving the field ends a search early: the cards hold where they are and
+  // draw in, also when an emptied field's last run is still playing out.
   return { drawn, run, tail, endTail, leaving: (loading || tail) && state === "rest" };
 }
 
@@ -207,7 +207,7 @@ function Card({ found = false }: { found?: boolean }) {
 }
 
 /**
- * The search bar's icon, made by Ronny and Claude (Nov 9 to 11, 2026) from
+ * The deck-search icon, made by Ronny and Claude (Nov 9 to 11, 2026) from
  * Ronny's deck-search icon and his video of a mash shuffle.
  *
  * Three cards in three greys. While a search is in flight the top card is cut
@@ -231,7 +231,7 @@ export function SearchIcon({ state }: { state: SearchIconState }) {
   // on the stack, the greys exactly between two swaps.
   const [gathered, setGathered] = useState(false);
   if (!loading && gathered) setGathered(false);
-  // Typing again while an emptied bar's last run plays out: the shuffle is
+  // Typing again while an emptied field's last run plays out: the shuffle is
   // already going, so it simply goes on.
   if (loading && tail && !gathered) setGathered(true);
   const go = (loading && gathered) || tail;
@@ -256,7 +256,7 @@ export function SearchIcon({ state }: { state: SearchIconState }) {
   useEffect(
     () =>
       onReducedMotion(() => {
-        // Whatever was playing stops here, an emptied bar's last run too:
+        // Whatever was playing stops here, an emptied field's last run too:
         // left going, it would play on under the open fan once motion is
         // back, and show the run's hidden swap (the council, Nov 13).
         endTail();
@@ -284,7 +284,7 @@ export function SearchIcon({ state }: { state: SearchIconState }) {
     // 200ms and then blinked (the council, Nov 13).
     const css = getComputedStyle(el);
     const ease = css.getPropertyValue("--shuffle").trim() || "ease-in-out";
-    const settleEase = css.getPropertyValue("--sb-ease-out").trim() || "ease-out";
+    const settleEase = css.getPropertyValue("--in").trim() || "ease-out";
     const pulse = el.animate(
       [{ opacity: 1, easing: ease }, { opacity: 0.7, easing: ease }, { opacity: 1 }],
       { duration: RUN_MS, iterations: Infinity },

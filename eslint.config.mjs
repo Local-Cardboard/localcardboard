@@ -2,7 +2,6 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import prettier from "eslint-config-prettier/flat";
-import globals from "globals";
 import local from "./eslint-local-rules.mjs";
 
 // CODING_STANDARDS.md, Layout: a call nested inside a call inside a sql`…`
@@ -34,7 +33,7 @@ export default defineConfig([
   {
     // The motion inspector's bar, copied from ~/agentation-motion. Its effects
     // keep React state in step with the inspector's engine; rewriting them for
-    // these two rules is a change of its own, checked with `npm run motion:check`
+    // these two rules is a change of its own, tried by hand on /motion-test
     // (src/dev/motion-inspector/README.md).
     // #377: the same goes for joinedInPlace, which it breaks in 7 places.
     files: ["src/dev/motion-inspector/**"],
@@ -43,19 +42,6 @@ export default defineConfig([
       "react-hooks/refs": "off",
       "no-restricted-syntax": ["error", nestedSql],
     },
-  },
-  {
-    // The browser checks are plain JavaScript (the motion inspector's are one
-    // file per section, each importing its helpers from harness.mjs). Nothing
-    // type-checks them, so a name used but not imported is caught here.
-    files: [
-      "src/tools/motion-inspector-check.mjs",
-      "src/tools/motion-checks/**",
-      "src/tools/preview-check.mjs",
-      "src/tools/dev-server.mjs",
-    ],
-    languageOptions: { globals: { ...globals.node, ...globals.browser } },
-    rules: { "no-undef": "error" },
   },
   {
     // #377: a test that checks only an exit code (eslint-local-rules.mjs).

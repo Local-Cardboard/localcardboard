@@ -61,9 +61,9 @@ export type Launched = {
 };
 
 /**
- * A browser with one page. Chromium takes the density as its own scale factor,
- * as the browser checks do (an emulated one doesn't show what a Retina screen
- * reports); WebKit can only emulate it.
+ * A browser with one page. Chromium takes the density as its own scale factor
+ * (an emulated one doesn't show what a Retina screen reports); WebKit can only
+ * emulate it.
  */
 export async function launch({
   engine = "chromium",

@@ -8,7 +8,7 @@ How Ronny uses it: `docs/agents/design.md` § Designing a component.
 Built on Nov 9, 2026 in `~/agentation-motion`, a private Vite test repo on the server (session "Agentation Animation Test Page Setup"), modelled on Lapse's inspector.
 Brought here the same day ("Motion inspector on the design pages", #240).
 **Changes happen here from now on** (Ronny, Nov 9).
-Its test page and browser checks came over on Nov 9 too (#241), so a change is checked here: `npm run motion:check`.
+Its test page came over on Nov 9 too (#241), with browser checks that were dropped on Nov 17, 2026 (Ronny: "a lot of overhead"): a change is tried by hand on `/motion-test`.
 `~/agentation-motion` stays as the reference copy.
 Its `notes/` and the memory folder `~/.claude/projects/-home-lcb-claude-agentation-motion/memory/` hold the verified Agentation internals and browser gotchas.
 
@@ -19,7 +19,7 @@ This repo is private.
 
 - **Development only.** `src/instrumentation-client.ts` (Next runs it before the app's code) loads the clock with `require()` inside `process.env.NODE_ENV === "development"`, and the root layout loads the bar the same way, so production builds drop both.
   Check a build with `grep -rl agentation .next/static`: nothing.
-- **Which pages:** `/prototypes/*`, `/preview`, the test page `/motion-test`, or any page opened with `?motion` (`wants.ts`).
+- **Which pages:** `/prototypes/*`, the test page `/motion-test`, or any page opened with `?motion` (`wants.ts`).
   Elsewhere the clock is never patched.
 - **Order:** `install.ts` runs before the app: it hands Agentation the real timers, then creates the engine, which patches the clock.
   The app and any animation library get the virtual clock; Agentation's toolbar keeps real time.
@@ -43,17 +43,9 @@ This repo is private.
   `!` marks were added for our `noUncheckedIndexedAccess`.
   Until M11 nothing else differed from the original apart from the start-up files; M11 (#246, from Nov 10, 2026) changes the inspector itself here, and `density.ts` and `picker.ts` exist only here.
 - **Tests:** the unit tests are in `test/dev/motion-inspector/` (part of `npm test`).
-  `npm run motion:check:webkit` runs two scripts in real WebKit: the pinch-zoom placement at a real pinch scale (`motion-inspector-webkit-check.py`, a view with no touch device), then the touch behaviour as an iPhone with no zoom (`motion-inspector-webkit-touch-check.mjs`: the slim bar, the bar away under two fingers and eased back, a pick-tap that leaves the search field alone, Agentation's toolbar never showing).
-  Run it after a change to placement, the overlays or touch handling.
-  `npm run motion:check` (`src/tools/motion-inspector-check.mjs`, usage at its top) is in named sections, one file each in `src/tools/motion-checks/sections/`, each run from a fresh load of the test page: `MOTION_CHECK_ONLY=touch,zoom` runs just those, in seconds, while working on one part; run the whole thing once before committing.
-  It runs the browser checks in headless Chromium against the test page: which pages get the inspector, then speed, freeze, annotations, copy, record and scrub, true distances, text sizes and weights, held hovers, picking, scope, page-load takes, moving between pages, the touch bar at 375px, video takes, the Playwright adapter and pinch zoom (the page scale set through the browser's debug protocol, `Emulation.setPageScaleFactor`; the mouse wheel then pans).
-  Every check runs twice, side by side: at screen density 1 and at a real density of 2 (see Density).
-  Run it after any change here; it is no part of `npm test` or CI.
-  A full run prints how long it took (about 13 minutes one density at a time, Nov 11, 2026), and fails if the code under `src/` changed while it ran.
-  `MOTION_CHECK_REPEAT=20` prints how often each check failed, for one that fails now and then; `MOTION_CHECK_SERIAL=1` runs one density at a time, for a busy machine.
-  `npm run motion:copy -- /preview click:input type:bolt` (`src/tools/motion-copy.ts`, usage at its top) records a scripted take on any page with the inspector and prints its copy: the checks cover the test page only, so read a real component's copy before handing a change to the copy over to Ronny.
-- **The test page:** `/motion-test` (`test-page/`, development only): eight kinds of motion and a page-load intro; its hover section also has a button that lifts on keyboard focus, a radio group (`RadioChoice.tsx`, for the exit checks), and a last section holds things that are hard to pick (a thin-stroke icon, two tiny dots, a fading notice with clicks off, a covered element, three invisible ones), each marked `data-pick`.
-  Its class names and data attributes are the check's selectors.
+  `npm run motion:copy -- /motion-test 'click:[role=search] input' type:bolt` (`src/tools/motion-copy.ts`, usage at its top) records a scripted take on any page with the inspector and prints its copy: read a real component's copy before handing a change to the copy over to Ronny.
+  `npm run motion:frames` (`src/tools/motion-frames.ts`) pictures an animation at chosen times, side by side in one PNG.
+- **The test page:** `/motion-test` (`test-page/`, development only): eight kinds of motion and a page-load intro; its hover section also has a button that lifts on keyboard focus, a text-size and weight change, and the deck-search icon (`src/components/search-icon/`) beside a field that drives all its states.
 - **After changing the engine,** reload the page: the engine lives on `window`, so hot reload keeps the old one.
 
 ## Not brought over yet
@@ -85,7 +77,7 @@ and `Date.now` called while frozen adds 1ms per call to stay unique; on unfreeze
 An animation runs in the browser at the page's rate × our speed, and the page sees only its own rate (#271).
 `playbackRate = 2` and `updatePlaybackRate(2)` on a page animation keep 2 as its base (`baseRate`) and give the browser 2 × speed; reading `playbackRate` gives 2 back, at any speed, and `reverse()` shows as -2.
 An animation the page pauses or plays while frozen leaves the list the freeze keeps, so unfreezing doesn't restart what the page stopped.
-Inspector code that needs the browser's rate (`registry.ts`, `capture.ts`, and the checks) reads it through `rawPlaybackRate`, since `anim.playbackRate` is the page's.
+Inspector code that needs the browser's rate (`registry.ts`, `capture.ts`) reads it through `rawPlaybackRate`, since `anim.playbackRate` is the page's.
 Replay's ghost animations and the inspector's own UI animations are left alone.
 
 ### Recording and replay
@@ -159,8 +151,7 @@ A held value is not listed as running: the copy and the inspect card follow the 
 
 To see the density bug, the density has to be real.
 Playwright's `deviceScaleFactor` context option does not show it: launch with `chromium.launch({ args: ["--force-device-scale-factor=2"] })` and `browser.newContext({ viewport: null })`, start a transition on `transform` with a pixel distance, and read `animation.effect.getKeyframes()`.
-`npm run motion:check` does this for its density-2 run.
-⌘+ browser zoom can't be set in headless Chromium and is not checked; CSS zoom multiplies the same way and is.
+⌘+ browser zoom can't be set in headless Chromium; CSS zoom multiplies the same way and can.
 
 ### Frames and export
 
@@ -357,9 +348,7 @@ A note made on the timeline on an element the live page has since replaced (the 
   On Ronny's iPhone (Nov 10, 2026) that put the bar below the screen when pinched in and the Inspect outline 60px above its element after the keyboard.
   `viewport.ts` now reads where the window's corner is from a fixed probe at it (`layoutOrigin`), the bar is placed from that corner, and the overlays layer is moved by the difference, so neither convention is assumed.
   This is WebKit's behaviour everywhere, in its shared code (WebKit bug 170981, open since 2017; `docs/research/webkit-linux-ports-vs-ios-safari.md`).
-  Two checks cover it.
-  `npm run motion:check:webkit` (`src/tools/motion-inspector-webkit-check.py`, usage at its top) loads the test page in real WebKit, the WPE build Playwright installs, sets a real pinch scale with WebKit's own `webkit_web_view_set_magnification`, pans, and reads where the bar, the outline and the card are; with `layoutOrigin` switched off it shows the bar 848px below the screen, as the phone did.
-  `npm run motion:check` also fakes WebKit's way inside Chromium (boxes and point lookups moved by the visible area's offset), for machines without that WebKit.
+  Real WebKit with a real pinch scale (`docs/research/webkit-linux-ports-vs-ios-safari.md` has the harness) showed the bar 848px below the screen with `layoutOrigin` switched off, as the phone did.
   WebKit also shrinks `innerWidth` and `innerHeight` while zoomed (Chromium doesn't), so sizes come from `layoutSize()`.
   WebKit on Linux cannot show what iOS adds: Safari's late reports during a pinch, its bounce, its toolbar and the keyboard.
   Ronny's second recording that day showed the bar staying on screen through a pinch on the iPhone.
@@ -369,7 +358,7 @@ A note made on the timeline on an element the live page has since replaced (the 
   So, in `Panel.tsx`'s placement effect: the bar goes the moment a pinch is known (two fingers down, a finger moving while zoomed, or Safari's `gesturestart` on touch (desktop Safari sends it for a trackpad pinch too, where the bar follows instead); a change of placement with no touch seen is the fallback), at once, with no fade (`data-moving`); while it is away its placement is not written, so nothing moves mid-exit; it returns only when every finger is up, the placement has been the same for `STILL_FRAMES` (6) frames in a row and the zoom is not below 1 (Safari's bounce at the end of a zoom-out), or `RETURN_CAP_MS` (1200ms) after the last finger lifts; and it returns in place, one frame after being placed (after the cap, where the view is on the frame it returns).
   A touch whose element leaves the page before the fingers lift sends its end only to that element, so the touched elements are listened to until the last finger lifts.
   Ronny then found the return harsh and the bar "jumping up and down" after it (Nov 10, 2026; held to `emil:improve-animations`): the return was a bare fade on the strong curve (41% visible on its first frame), and Safari goes on resizing its toolbar after the fingers lift, which hid and re-showed the bar.
-  So the return now fades and grows in from `scale(0.96)` toward its pinned edge over 240ms on the design guide's ease-out (`--ease-out`, the same curve as the search bar's `--sb-ease-out`; `data-returning`; reduced motion keeps the fade and drops the growth).
+  So the return now fades and grows in from `scale(0.96)` toward its pinned edge over 240ms on the design guide's ease-out (`--ease-out`, the same curve as the search icon's `--in`; `data-returning`; reduced motion keeps the fade and drops the growth).
   Emil's audit had picked a gentler curve; Ronny chose the guide's (Nov 10, 2026); the Safari toolbar lift is sampled just before, so it can't arrive after the bar and move it; and once the bar is back, a change of place with no touch and the same zoom eases there over 240ms (`--lift-ms`, on `translate` and `scale`) instead of hiding it.
   A touch that starts on the bar never hides it.
   Not confirmed on the phone: whether Safari updates `visualViewport` during its bounce.
@@ -446,7 +435,7 @@ A note made on the timeline on an element the live page has since replaced (the 
     Each is matched to the last click before its note box opened (measured Nov 10, 2026), and prints a block of its own in the copy.
   - Agentation is pinned at 3.1.2, and none of its code is copied here.
     Its original sources are in `node_modules/agentation/dist/index.mjs.map` (`src/utils/hit-testing.ts`, `src/components/page-toolbar-css/index.tsx`).
-    The checks in `npm run motion:check` are what catch a change in these internals.
+    A new Agentation version needs these tried by hand on `/motion-test`.
 - **The copy** (⇧C, the copy button): Markdown for Claude, at the detail level (⇧D).
   A header with the page, viewport and density, then one block per annotation (see The copy and Agentation), the interaction state and Performance, then, in a take, the Sequence (see The Sequence): everything that moved in the trim range, in order, under the input that set it off, script-driven motion measured; a live or frozen frame has its Triggers section instead.
   Then the element sections and the ambient summary.
@@ -460,8 +449,8 @@ A note made on the timeline on an element the live page has since replaced (the 
   Chrome reports a click at whole pixels and pointer events at fractions, hence the pixel, and a click fired by Enter, Space or code at (0, 0), so such a click carries no position.
   A wheel or trackpad scroll moves the page under the pointer as a move would: a hover after one, until the next click, key or press, counts (a card scrolled under the pointer lifts on "hover on …").
   The wheel marks it, not the scroll event, because Chrome sends that hover before the frame's scroll event; a scroll a click's handler makes stays the click's.
-  Before Nov 10, 2026 such a hover could take the click's place: one click was blamed on three inputs in Ronny's paste of Nov 9, and the check "recorded triggers: click on Feedback → data-stage change → morph" failed about once in ten runs.
-  The `one-trigger` checks reproduce that every time by recording at 0.1×.
+  Before Nov 10, 2026 such a hover could take the click's place: one click was blamed on three inputs in Ronny's paste of Nov 9, and a browser check of the Feedback click failed about once in ten runs.
+  Recording at 0.1× reproduced it every time.
 
 **Video takes:** the DOM recorder runs underneath, so markers, export ("(video take)" in the header), pins and inspect work as usual.
 The video plays in a click-through layer (z 99989, below the shield and Agentation) seeked with the playhead.
