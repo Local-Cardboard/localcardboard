@@ -2,7 +2,7 @@
 version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
-description: "Shows Magic players which local game shops have a card in stock, then sends them to the shop. Phone first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type and spacing are designed; shapes, depth, icons, motion and every component are not decided yet."
+description: "Shows Magic players which local game shops have a card in stock, then sends them to the shop. Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type and spacing are designed; shapes, depth, icons, motion and every component are not decided yet."
 lastUpdated: "2026-11-17"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
@@ -168,7 +168,7 @@ The look of Local Cardboard, as far as it is decided. Ronny designs it in Paper,
 
 **The source is Paper,** file "Local Cardboard – Fresh start", page "Design System". When this file and a board disagree, the board is right and this file gets fixed in the same PR.
 
-**The old code is not the design.** `src/app/palette.css`, `src/app/tokens.css`, `src/components/search-bar/` and `/preview` predate the fresh start of Nov 16–17, 2026. Nothing in them is a decision, and none of the tokens below is in code yet.
+**None of this is in code yet.** The old look was removed from the code with the fresh start of Nov 16–17, 2026: its palette, its colour roles, its search bar and the `/preview` page. One piece of it is kept, the shuffle icon (see "Components").
 
 ## Overview
 
@@ -192,13 +192,13 @@ What exists so far is three foundations and the brand marks:
 **Key characteristics:**
 
 - **Everything is on a scale.** Ten type styles on seven sizes, seven spacing steps, one palette. A value that is not listed here is not used; if a design needs one, the scale changes on its board first.
-- **It all lines up.** Shared edges, shared baselines, the same gap for the same job. Ronny: "that is very important to a well formed design."
+- **It lines up.** Shared edges, shared baselines, and the same gap for the same job.
 - **Closer means related.** Spacing alone says what belongs together.
 - **Texturina is for card names and headings only.** Everything else is Commissioner.
 - **Colour never carries a state alone.** A status has an icon or a label too.
-- **Foundations are built in this order:** colour, spacing, typography, then components. Typography was drawn before spacing existed and had to be redone on the scale (Nov 17, 2026).
+- **Foundations come before components.** Colour, spacing and typography are drawn, and spacing comes before typography: Typography was drawn first and had to be redone on the scale (Nov 17, 2026). Shapes, elevation, icons, motion and wide-screen layout are still to come; their order is not decided.
 
-**Rules from outside the design** that every screen obeys are `AGENTS.md`, "Hard rules": Scryfall images are never cropped or altered and keep artist and copyright visible; wherever prices appear, MTGJSON and TCGplayer are credited. **Decided (Nov 17, 2026):** that credit sits once in the site's footer, not beside every price.
+**Rules from outside the design** that every screen obeys are `AGENTS.md`, "Hard rules": Scryfall images are never cropped or altered and keep artist and copyright visible; wherever prices appear, MTGJSON and TCGplayer are credited. The price credit appears once, in the site's footer, and is not repeated beside each price (Ronny, Nov 17, 2026).
 
 ## Brand
 
@@ -210,7 +210,9 @@ What exists so far is three foundations and the brand marks:
 
 **In Paper.** The palette is on "Color / Shades"; what each colour is for is on "Color / Light" and "Color / Dark", and those roles are the file's 436 colour tokens.
 
-**Not decided:** whether the site ships light, dark, or both, and which a visitor sees first. Both are fully drawn. The Typography and Spacing boards draw their examples in dark.
+**Decided (Ronny, Nov 17, 2026):** the site ships in both light and dark. It is designed one mode at a time, dark first: boards and components are drawn in dark, and light follows once dark is done.
+
+**Not decided:** which mode a visitor sees first, and how they switch.
 
 ### Palette
 
@@ -372,7 +374,9 @@ What colour already provides (**In Paper**): an `elevated` background for dialog
 
 ## Components
 
-**Not decided.** No component and no screen is designed. That includes the search bar: the one in `src/components/search-bar/` was approved on Nov 14, 2026, before the fresh start, and Ronny has since said, "there is no current search bar. I haven't decided that."
+**Not decided.** No component and no screen is designed, the search bar included: the one approved on Nov 14, 2026, predates the fresh start and is removed from the code.
+
+**Kept from it (Ronny, Nov 17, 2026): the shuffle icon animation.** The deck-search icon, three cards that shuffle and then find one, is in `src/components/search-icon/` and shows on `/motion-test`. Where it goes on the site is not decided.
 
 The phones on the Typography and Spacing boards are **examples, not designs.** They show the type styles and the spacing steps on plausible content (search results, a card's page). The board says so: "Type only, in one text colour: this is not a screen design." Take the styles and the gaps from them; do not build their layout as a screen.
 
@@ -382,7 +386,7 @@ Components are designed one at a time, in Paper first, starting from Ronny's ske
 
 Everything marked **Not decided** above, gathered so a builder can see what to ask before starting:
 
-- **Mode:** light, dark or both, and the default.
+- **Mode:** which of light and dark a visitor sees first, and how they switch. Light versions of everything drawn dark-first.
 - **Brand marks:** how the wordmark and mascot are used on the site.
 - **Shapes:** corner radius.
 - **Elevation:** shadows, and what the three utility colours are for.
@@ -391,4 +395,4 @@ Everything marked **Not decided** above, gathered so a builder can see what to a
 - **Layout:** wide screens and breakpoints; touch targets; whether the gutter grows with text; the bottom padding of a short page.
 - **Components and screens:** all of them.
 - **Sign-off:** the colour boards and the seven spacing steps are in Paper and complete, but the repo holds no record of Ronny approving them.
-- **Code:** none of these tokens is in the site's code. `src/app/palette.css` and `src/app/tokens.css` still hold the retired Nov 11 palette.
+- **Code:** none of these tokens is in the site's code.
