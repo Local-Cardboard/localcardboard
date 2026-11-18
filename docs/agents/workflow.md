@@ -39,11 +39,11 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 | Build screens, motion, SQL, search grammar, well-tested backend | Opus 5.5, high |
 | Build tools and scripts | Sol (Codex), high |
 | Build a hard or ambiguous ticket | Astra (Codex), starting on medium |
-| Test | Sonnet 5.5, medium; Opus 5.5, medium, for browser and motion checks |
+| Test | Sonnet 5.5, medium |
 
 - **Codex's share:** the first spec on these roles gives Codex one or two tickets; Ronny adjusts from his Codex usage page.
 - **Fable reads each worker's thread and work while it runs, and pushes back in a builder's thread** (`t3_thread_read`, `t3_thread_send`) when the work drifts from the ticket, the spec or the builder brief. Read the work in the worktree: `git -C <worktree> diff <base>`, plus `git -C <worktree> status --short` for files not yet added, which the diff leaves out.
-- **A worker keeps its thread**, so it doesn't learn the code again each time (Ronny, Nov 14). A builder keeps its thread until its ticket is accepted. A spec has one tester, kept until the spec's PR is ready; a spec with browser or motion checks has a second, on Opus. Reviews are the exception: each review and each re-check is a new thread, because T3 Code rules out any other way (`docs/research/t3-code.md`, §2.5).
+- **A worker keeps its thread**, so it doesn't learn the code again each time (Ronny, Nov 14). A builder keeps its thread until its ticket is accepted. A spec has one tester, kept until the spec's PR is ready. Reviews are the exception: each review and each re-check is a new thread, because T3 Code rules out any other way (`docs/research/t3-code.md`, §2.5).
 - **A worker that can't tell what the ticket or the spec means asks the orchestrator** and waits for the answer; its question wakes the session. Fable answers a technical one itself and takes a feature, a cost or an outside rule to Ronny. A small technical choice stays the worker's, to make and report.
 - **A ticket is done when the orchestrator accepts it**, not when its builder stops. Accept it once its review is settled and its tests pass; otherwise send it back in the builder's thread.
 - **The tester** didn't write the code. It runs the full suite once builders are idle, tries the ticket's own examples for real, reports what it saw, and never edits code. Each later ticket, and each re-run after a fix, goes into its thread (`t3_thread_send`) with the worktrees and examples for that run. Tickets built side by side are run merged together as well.
@@ -62,7 +62,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 
 ## Calls made without asking
 
-Exactly these: a builder per ticket, a tester per spec (two when it has browser or motion checks), the other vendor's review per ticket, the final review, and the second opinion on a stuck builder. Anything else (a council, another opinion, an extra reviewer) runs only on Ronny's word. A message into a worker's own thread is not a new call and needs no word.
+Exactly these: a builder per ticket, a tester per spec, the other vendor's review per ticket, the final review, and the second opinion on a stuck builder. Anything else (a council, another opinion, an extra reviewer) runs only on Ronny's word. A message into a worker's own thread is not a new call and needs no word.
 
 A failed call (an error, a timeout, a model out of quota) is reported to Ronny once and not relaunched. This replaces `sol-loop`'s restart on failure.
 
