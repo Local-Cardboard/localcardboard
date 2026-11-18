@@ -7,6 +7,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 - Anything bigger than one sitting gets a spec first: grill, `to-spec`, `to-tickets`, then `implement-spec`.
 - Small work with no spec (a bug fix, upkeep, one design component) is its own small PR from its own branch, built with `implement` and reviewed by the other vendor, as a ticket is.
 - A ticket is one thing you could see or use.
+- **Before `to-tickets`, read `docs/agents/ticket-lessons.md`:** what earlier specs showed about how to cut one. Add a line there when a ticket, accepted or sent back, shows something about the cut. A lesson about the code goes to lint or `CODING_STANDARDS.md` instead ("Who builds and who reviews").
 - **A ticket older than the latest change to how we work** (a dated Changes line on decision 83, or a decision that replaces it) is re-agreed with Ronny before it is built: say what in it no longer holds, and grill what that leaves open. #395 named three retired pages and a retired reviewer, and was still marked ready (Nov 14).
 - **One PR per spec**, from one branch. `implement-spec`'s integration branch is the spec's branch, and its draft PR is the spec's PR: it opens as a draft once the first ticket is merged into the branch.
 - The PR body is Matt's `pr` skill unchanged, then one line that closes the spec, each ticket and the plan issue: `Closes #<spec>, closes #<ticket>, closes #<plan>`. GitHub needs the word before each number.
@@ -52,6 +53,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
   - Codex built it: Opus 5.5 on high, in a fresh thread.
 
   Fable answers the findings: a small fix itself, anything larger back to the builder in its thread.
+- **A finding sent back carries its scope:** its id, the file and line, the evidence, and the files its fix may touch. A note the builder reports beside its fix (`docs/agents/builder-brief.md`, "Build") becomes a finding or a ticket of its own.
 - **A finding seen in an earlier PR is fixed at the source,** whoever raised it: an ESLint rule in `eslint.config.mjs` where one can express it, otherwise a line in `CODING_STANDARDS.md`. It goes in that PR, or a follow-up ticket when it's too big, and the PR body names it under "Decided". Earlier findings are in PR bodies' "Decided" lists and their threads: `gh pr list --state merged --search "<words> in:body,comments"` (Ronny, Nov 18, 2026; first #369, dropped with #413).
 - **A question about a finding goes to the reviewer that made it, in its thread** (`t3_thread_send`), before Fable decides on a finding it doesn't understand or disagrees with: the input that breaks it, or whether the reviewer still holds it given a stated reason. Ask as often as it takes; there is no limit (Ronny, Nov 14).
   - The thread answers with its review still in mind. The answer wakes the session that started the review, as a finished task does. In a thread another session started it doesn't: wait for it with `t3_thread_wait` and read it with `t3_thread_read` (`docs/research/t3-code.md`, §2.5).

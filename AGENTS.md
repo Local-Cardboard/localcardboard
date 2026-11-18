@@ -8,7 +8,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 
 ## Hosting
 
-- Production: one Vultr server in Dallas runs the site, database and nightly imports; Cloudflare in front
+- Production, once it is built: one Vultr server in Dallas for the site, database and nightly imports; Cloudflare in front
 
 ## Hard rules
 
