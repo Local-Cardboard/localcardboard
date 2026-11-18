@@ -3,14 +3,13 @@
   // The Claude hooks .claude/settings.json runs. Knip's plugins find the rest: Next's
   // pages, package.json's scripts, Vitest's tests.
   "entry": [".claude/hooks/{bash-guard,main-guard,workflow-ask,graph-update}.mjs"],
+  // The hooks' exports too. A page's or a test file's stay unchecked: Knip leaves the
+  // files its plugins find alone, and listing pages would flag Next's own exports.
+  "includeEntryExports": true,
   // simple-git-hooks' preserveUnused names git hooks, not commands.
   "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite"],
   "ignoreIssues": {
     // The types for chromium.mjs, which TypeScript finds by its name.
     "src/tools/chromium.d.mts": ["files"],
-    // Loaded with require() in development only, so production builds drop them; Knip
-    // can't follow a require() cast to its module's type.
-    "src/dev/motion-inspector/boot.tsx": ["exports"],
-    "src/dev/motion-inspector/test-page/MotionTestPage.tsx": ["exports"],
   },
 }

@@ -52,6 +52,7 @@ function BootBar() {
     <div
       ref={bar}
       className="boot-bar"
+      data-boot-bar
       onAnimationEnd={(e) => {
         if (e.animationName === "boot-out") setGone(true);
       }}
@@ -59,6 +60,7 @@ function BootBar() {
   );
 }
 
+// @public: src/app/motion-test/page.tsx loads it with require(), which Knip can't follow.
 export function MotionTestPage() {
   return (
     <>
