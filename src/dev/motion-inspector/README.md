@@ -233,7 +233,7 @@ Each input line carries its take time and evidence grade, and each motion line i
 
 The test page's Feedback click lists Motion's morph of the box beside its fades: `46–499ms div.feedback: border-radius 11.76% / 29.63% → 12px; transform scale(0.34, 0.31) → none (453ms, measured)`; its rAF box reads `162–1145ms div.raf-box: transform translateX(5.53px) → translateX(200px) (984ms, measured)` (Nov 10, 2026).
 
-A stagger prints the label its siblings share, without their text, and how far apart they start, or `together` (the test page's page-load intro reads `5 × section.section, 44ms apart`, then `4 × section.section, together`: its stylesheet starts sections 1–4 40ms apart and 5–9 with the fifth, and each start can be a frame off).
+A stagger prints the label its siblings share, without their text, and how far apart they start, or `together` (the test page's page-load intro reads `5 × section.section, 40ms apart`, then `3 × section.section, together`: its stylesheet starts sections 1–4 40ms apart and 5–8 with the fifth; retaken with `npm run motion:copy -- /motion-test` on Nov 17, 2026. Each start can be a frame off, which now and then splits the first run in two).
 Dragged trim handles show in the heading (`## Sequence, trimmed to 400–1200ms`); a range where nothing moved says `- nothing moved`.
 Brief prints no Sequence.
 A live or frozen frame with no take prints as before, with its Triggers section and no Sequence.
@@ -415,7 +415,7 @@ A note made on the timeline on an element the live page has since replaced (the 
 - **Inspect:** hover outlines the picked element and shows a card with its state at this frame.
   On touch, a tap locks onto the element (first tap inspects, second clicks; while annotating, taps go through).
   A tap that only picks (the first while inspecting, any while annotating) is kept from the page as a press too: the mouse-down and mouse-up the browser makes from it are stopped (`Overlays.tsx`), so nothing takes focus and the keyboard stays down.
-  The search bar focuses its field on a press on its icon, which brought the keyboard up over what Ronny was picking on his iPhone (Nov 10, 2026).
+  The search bar of the time focused its field on a press on its icon, which brought the keyboard up over what Ronny was picking on his iPhone (Nov 10, 2026); the test page's deck-search field does the same.
   The click still reaches Agentation; a mouse's presses still reach the page.
   Starting a take turns inspect off; it toggles on the timeline too.
   The outline is placed directly (not via React) and re-placed after the page's rAF callbacks (`clock.onAfterFrame`), so it tracks JS-driven motion without a frame of lag.

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { SearchIcon, type SearchIconState } from "@/components/search-icon/SearchIcon";
+import { addsText } from "./adds-text";
 
 // The deck-search icon (src/components/search-icon/) beside a field, so it can
 // be seen and tried now that it has no page of its own. Not the site's search
@@ -71,10 +72,15 @@ export function SearchIconDemo() {
           placeholder="Search cards"
           value={value}
           onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            // Leaving the field ends any typing in progress, as the search bar's did.
+            clearTimeout(timers.current.typing);
+            setTyping(false);
+            setFocused(false);
+          }}
           onChange={(e) => {
             const next = e.target.value;
-            const adding = next !== "" && next.length > value.length;
+            const adding = addsText(next, (e.nativeEvent as InputEvent).inputType);
             clearTimeout(timers.current.typing);
             setTyping(adding);
             if (adding) timers.current.typing = setTimeout(() => setTyping(false), TYPING_MS);
