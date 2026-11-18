@@ -26,7 +26,7 @@ export interface HttpClientOptions {
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   // Retries after the first try, for 5xx, network errors and bad downloads. A 429
-  // gets one retry at most; the next one stops the run.
+  // gets one retry at most; the next one stops the job (decision 46).
   maxRetries?: number;
   // Requests to this host are kept at least `minIntervalMs` apart (an API's rate limit).
   spacedHost?: string;
