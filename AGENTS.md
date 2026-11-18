@@ -31,6 +31,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 Each line names a kind of work and the file to read before starting it.
 
 - **Design or data-model work:** the ADRs your task cites (decision 49 is `docs/adr/0049-*.md`) and the `docs/architecture.md` sections they name; the whole of `docs/architecture.md` only for new design. It holds the design, the trade-offs and the open questions. Ask Ronny before re-deciding an ADR about a feature, a cost or an outside rule; re-decide a technical one yourself, saying why in it. Update the ADR in the same PR whenever a decision changes.
+- **Anything a player or shop sees** (a colour, a type size, a gap, a component, a Paper board): `DESIGN.md` for what is decided and what is not; `docs/agents/design.md` before working in Paper.
 - **Running or changing a test, a migration, an import, a one-off script or CI:** `docs/agents/commands.md`.
 - **Finding where code lives or what depends on it:** `docs/agents/code-graph.md`.
 - **Reviewing code:** `docs/agents/code-review.md`.
