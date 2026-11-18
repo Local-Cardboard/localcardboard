@@ -11,7 +11,7 @@ const KEYWORDS: Record<string, [number, number, number, number]> = {
   "ease-in-out": [0.42, 0, 0.58, 1],
 };
 
-export function cubicBezier(x1: number, y1: number, x2: number, y2: number): EasingFn {
+function cubicBezier(x1: number, y1: number, x2: number, y2: number): EasingFn {
   const bx = (t: number) => 3 * (1 - t) ** 2 * t * x1 + 3 * (1 - t) * t * t * x2 + t ** 3;
   const by = (t: number) => 3 * (1 - t) ** 2 * t * y1 + 3 * (1 - t) * t * t * y2 + t ** 3;
   return (x) => {

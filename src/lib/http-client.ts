@@ -34,7 +34,7 @@ export interface HttpClientOptions {
 }
 
 // How a download is checked: by its exact size, or by a published SHA-256.
-export type ExpectedFile = { bytes: number } | { sha256: string };
+type ExpectedFile = { bytes: number } | { sha256: string };
 
 export interface HttpClient {
   getJson(url: string): Promise<unknown>;

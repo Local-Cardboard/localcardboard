@@ -106,12 +106,12 @@ function tagLineShape(kind: TagKind) {
 
 const tagLineShapes = { function: tagLineShape("function"), art: tagLineShape("art") };
 
-export type TagLineResult = { tag: TagRead } | { odd: Omit<OddRecord, "file"> };
+type TagLineResult = { tag: TagRead } | { odd: Omit<OddRecord, "file"> };
 
 // One line of a tag file: one tag, with its taggings, through the shape check. A
 // line that fails it is an odd record (decision 39), carrying the tag's ID when it
 // shows one.
-export function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLineResult {
+function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLineResult {
   let value: unknown;
   try {
     value = JSON.parse(line);

@@ -1,13 +1,13 @@
 # Building a search word
 
-For an M8 ticket that builds Scryfall search words. The ticket says which words; `ticket: <n>` in `src/lib/search/words.ts` finds them.
+For a ticket that builds Scryfall search words. The ticket says which words or values; each has its entry in `searchWords` in `src/lib/search/words.ts`, under the word. Since M8 none still carries a `ticket: <n>`: every word is built or ignored for lack of data.
 
 ## Steps
 
 1. **Measure on Scryfall** with `npm run scryfall:search` (usage comment in `src/tools/scryfall-search.ts`). Measure each comparison, a bad value, a pattern (`/…/`), negation, and every value the ticket names. A rule that drops or folds characters (a set name squashed) is measured for every kind of character the data holds, not just the examples' (#167 dropped every mark, though Scryfall keeps brackets; the review caught it). Look up each card you name in the `localcardboard` database first.
 2. **Record the measurements** in `docs/research/scryfall-search.md` §2, as a bold-titled block with the date (see "Rarity and EDHREC rank" there). Write what we do differently under "What we do" or "Not followed", with the reason. A value or comparison Scryfall silently answers with nothing (`s!=`, `lang!=ja`, `usd>abc`) is ignored here with a warning, and goes under "Not followed" (Ronny, Nov 1, 2026).
 3. **Write the tests first**, in the test file for the word group (`test/search-<group>.test.ts`), with fixtures from `test/search-fixtures.ts`.
-4. **Mark the words `built`** in `src/lib/search/words.ts`, and remove their entry from `ticketWords` in `test/search-words.ts`. `test/search-word-tickets.test.ts` fails until every built word has a condition.
+4. **Mark the words `built`** in `src/lib/search/words.ts`, removing any `ticket: <n>` they carry and, if the ticket has one, its entry in `ticketWords` in `test/search-words.ts`. `test/search-word-tickets.test.ts` fails until every built word has a condition.
 5. **Add the condition** in the word group's file in `src/db/search/` (see "One file per word group").
 6. **Show it on the full card database** with `npm run search`, every search you measured in one `--each` call (usage comment in `src/db/search/command.ts`). When the change touches what every search runs (`engine.ts`, `extras.ts`, `stock.ts` and `copies.ts` in `src/db/search/`, or the stock, shops and shown printings modules in `src/db/`), also run `npm run search -- --every-word`: it must end with 0 slow and 0 refused. Compare counts like for like: ours with `include:unstocked` (and `include:extras` when Scryfall's side has `--extras`), Scryfall's with `game:paper` (`npm run scryfall:search` adds it unless you pass `--all-games`), since our database holds paper printings and no real stock yet. A research-note block can say "counts compared as in `docs/agents/search-words.md`" instead of spelling this out.
 

@@ -1,7 +1,7 @@
 # Motion inspector
 
 A dev-only tool for reviewing a prototype's animation: slow it down, freeze it, record and scrub an interaction on the real page, inspect elements mid-move, annotate through [Agentation](https://www.npmjs.com/package/agentation), and copy (⇧C) the animation state as text for Claude.
-How Ronny uses it: `docs/agents/design.md` § Designing a component.
+Which pages it runs on and how it loads: "Wiring in this repo" below; a builder's scripted take: `docs/agents/builder-brief.md`, "Build".
 
 ## Where it came from
 

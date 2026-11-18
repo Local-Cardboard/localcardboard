@@ -4,7 +4,7 @@ import { parseOrThrow } from "@/lib/parse";
 
 const BASE = "https://mtgjson.com/api/v5";
 
-export const META_URL = `${BASE}/Meta.json`;
+const META_URL = `${BASE}/Meta.json`;
 
 // MTGJSON's csv/ folder: built every night, though not listed on its downloads
 // page. Its listed ID file is 622 MB unpacked, too big to read the simple way.

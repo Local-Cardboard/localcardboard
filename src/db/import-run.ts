@@ -14,7 +14,7 @@ import {
 // The date of the newest file any successful run of `source` loaded, so a file no
 // newer is skipped. Unlike the last run's, it can't slip back when a stale or
 // forced older file comes along.
-export async function newestLoadedFileDate(db: Db, source: string): Promise<Date | null> {
+async function newestLoadedFileDate(db: Db, source: string): Promise<Date | null> {
   const [newest] = await db
     .select({ fileUpdatedAt: max(importRun.fileUpdatedAt) })
     .from(importRun)

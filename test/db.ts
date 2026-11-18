@@ -59,11 +59,6 @@ export async function resetShops(database: TestDatabase): Promise<void> {
   await database.rows(sql`TRUNCATE stock_line, shop_weekly_event, shop RESTART IDENTITY`);
 }
 
-// Empties the stock table.
-export async function resetStock(database: TestDatabase): Promise<void> {
-  await database.rows(sql`TRUNCATE stock_line`);
-}
-
 // Empties the Scryfall tables, the prices and stock that point at them, and the run log.
 export async function resetScryfall(database: TestDatabase): Promise<void> {
   await database.rows(

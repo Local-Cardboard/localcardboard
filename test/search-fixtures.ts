@@ -718,7 +718,7 @@ export interface TestTag {
 }
 
 // An oracle ID no printing in the fixtures has.
-export const UNHELD_ORACLE_ID = "11111111-1111-4111-8111-111111111111";
+const UNHELD_ORACLE_ID = "11111111-1111-4111-8111-111111111111";
 
 export const testTags: TestTag[] = [
   // Function tags. A three-level chain, each level tagged: removal > burn > flashback-burn.

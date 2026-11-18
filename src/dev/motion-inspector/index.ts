@@ -6,9 +6,6 @@ import { getSharedEngine, type Engine } from "./engine";
 import { mountPanel } from "./panel/mount";
 import { installShortcuts } from "./shortcuts";
 
-export { getSharedEngine } from "./engine";
-export type { Engine } from "./engine";
-
 const bridges = new WeakMap<Engine, AgentationBridge>();
 
 /** One bridge per engine: its window listeners must not double up under StrictMode. */

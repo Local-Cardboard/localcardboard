@@ -52,7 +52,6 @@ function BootBar() {
     <div
       ref={bar}
       className="boot-bar"
-      data-boot-bar
       onAnimationEnd={(e) => {
         if (e.animationName === "boot-out") setGone(true);
       }}

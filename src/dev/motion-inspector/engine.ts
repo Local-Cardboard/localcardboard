@@ -71,7 +71,7 @@ import {
 
 export const SPEEDS = [1, 0.5, 0.25, 0.1, 2] as const;
 
-export type Mode = "idle" | "recording" | "replay";
+type Mode = "idle" | "recording" | "replay";
 
 export interface ReplayState {
   /** Playhead, ms into the recording. */
@@ -99,7 +99,7 @@ export interface InspectInfo {
 }
 
 /** A video take (⇧V): recording, the clip being finalized, or ready to scrub. */
-export interface VideoState {
+interface VideoState {
   status: "recording" | "processing" | "ready";
   /** The clip's object URL, once ready. */
   url: string | null;

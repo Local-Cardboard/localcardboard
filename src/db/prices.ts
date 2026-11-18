@@ -21,7 +21,7 @@ export const PRICE_STAGING = {
 } as const satisfies Record<string, StagingTable>;
 
 // What the reading step found, before anything is linked to printings.
-export type ReadingCounts = ReturnType<MtgjsonTally["summary"]> & {
+type ReadingCounts = ReturnType<MtgjsonTally["summary"]> & {
   mtgjsonVersion: string;
   // Set when --allow-missing let a large drop through.
   brakeOverridden?: BrakeShare[];

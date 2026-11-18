@@ -16,7 +16,7 @@ import type {
   StyleRule,
 } from "./types";
 
-export interface ExportAnnotation {
+interface ExportAnnotation {
   /** Its place in Agentation's own order (its markers carry the same number). */
   number: number;
   comment: string;
@@ -26,7 +26,7 @@ export interface ExportAnnotation {
 }
 
 /** What Ronny was looking at when he copied: the layout viewport in CSS pixels, and devicePixelRatio. */
-export interface ExportPage {
+interface ExportPage {
   path: string;
   width: number;
   height: number;
@@ -50,7 +50,7 @@ const atLeast = (detail: DetailLevel, level: DetailLevel) =>
 
 // ---- small formatters ----
 
-export function ms(n: number): string {
+function ms(n: number): string {
   return `${Math.round(n)}ms`;
 }
 
@@ -111,12 +111,12 @@ export function valueText(value: string, digits: number): string {
   return parts.join(" ") || "none";
 }
 
-export function speedLabel(speed: number): string {
+function speedLabel(speed: number): string {
   return `${speed}×`;
 }
 
 /** "1×", "1× and 0.1×", "1×, 0.1× and 2×": every speed a take was recorded at. */
-export function speedsLabel(speeds: readonly number[]): string {
+function speedsLabel(speeds: readonly number[]): string {
   const labels = speeds.map(speedLabel);
   if (labels.length < 2) return labels[0] ?? "";
   return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;

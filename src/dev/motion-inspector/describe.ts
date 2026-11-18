@@ -42,7 +42,7 @@ function nameOf(anim: Animation, kind: AnimInfo["kind"], props: string[]): strin
 }
 
 /** Find the @keyframes rule text for a CSS animation name. */
-export function findKeyframesSource(name: string): string | null {
+function findKeyframesSource(name: string): string | null {
   let found: string | null = null;
   const visit = (rules: CSSRuleList) => {
     for (const rule of Array.from(rules)) {

@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "./geography";
-import { type Db, rows } from "./query";
+import { countChanged, type Db, rows } from "./query";
 import {
   cardPrinting,
   type Condition,
@@ -94,10 +94,9 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
     // text unchanged (a jsonb parameter differs between them).
     const arrivedAt = stock.arrivedAt.toISOString();
     const linesJson = JSON.stringify(lines);
-    const [written] = await rows<{ n: number | string }>(
+    return countChanged(
       tx,
-      sql`WITH written AS (
-        INSERT INTO ${stockLine} (shop_id, scryfall_id, finish, condition, lang, quantity,
+      sql`INSERT INTO ${stockLine} (shop_id, scryfall_id, finish, condition, lang, quantity,
           in_stock, shop_price, source, updated_at)
         SELECT ${found.id}, line.scryfall_id, line.finish, line.condition, line.lang,
           line.quantity, line.in_stock, line.shop_price, ${stock.source},
@@ -110,11 +109,8 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
           quantity = excluded.quantity, in_stock = excluded.in_stock,
           shop_price = excluded.shop_price, source = excluded.source,
           updated_at = excluded.updated_at
-        RETURNING 1
-      )
-      SELECT count(*) AS n FROM written`,
+        RETURNING 1`,
     );
-    return Number(written?.n ?? 0);
   });
 }
 
