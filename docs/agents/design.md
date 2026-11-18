@@ -17,6 +17,7 @@ Paper file "Local Cardboard – Fresh start", fileId `01M7M0ZZZG5YC3XRDTZ9DZA0SN
 | Color / Dark      | `LXH-0` |
 | Typography        | `N17-0` |
 | Spacing           | `Q39-0` |
+| Shapes            | `R08-0` |
 
 ## Order
 
@@ -45,6 +46,8 @@ What Paper does differently from a browser. A brief for a board's builder or rev
 - **`font-variant-numeric` isn't kept.** Paper turns `tabular-nums` back into the raw `"tnum"` feature tag; the board states the property in its table.
 - **No `text-wrap: balance` or `pretty`, and no line clamp.** A break the board needs is set by hand.
 - **A no-break space doesn't hold** in a frame that sets `overflow-wrap: anywhere`, as the Typography board's panels do. Set the line break by hand.
+- **A radius can be the sum of two tokens.** Paper keeps `calc(var(--radius-base) + var(--spacing-4))`, so the outer corner of a nested pair is bound, not raw px.
+- **A border adds to the padding.** Where the distance to the inner shape must be exactly a step, draw the border as a 1px `outline` with `outline-offset: -1px`.
 - **Hiding and re-showing a layer can unpin its children.** Absolutely placed children lose their fixed positions and slide. After toggling a layer, re-measure its children and set them back.
 - **Two paddings set to a token in one call can stay raw px.** Set the left and the right padding in separate calls, then read them back.
 - **`set_tokens` deletes a token** as well as changing one. Deleting a token leaves any style bound to it holding the raw value, so search for uses first.
@@ -64,7 +67,7 @@ Start with the board's outline (`get_tree_summary`), then read one cell at a tim
 
 A board that teaches sizes shows them the way Ronny's reference does (Nov 17, 2026); thin ticks, and labels written on the design, were both unreadable.
 
-- **A gap is a band:** a see-through fill exactly the gap's size, the full width of the example, with a dashed outline.
+- **A gap is a band:** a see-through fill exactly the gap's size, the full width of the example, with a dashed outline. Padding around a rounded shape is banded along its straight edges only, so the corners stay in view (the Shapes board).
 - **Numbers sit outside the example,** in the margin beside an I-shaped tick exactly as tall as the gap, at the same distance from the example on every side and every example. Only a gap inside a row carries its number on the example, on a patch of the surface colour, clear of the text.
 - **One mark colour that isn't in the design** (the Spacing board's is `#C7368F`, lighter on dark). It means one thing: this is a step on the scale. Anything else measured (a device's own areas) is neutral gray.
 - **Marks live in one layer named "Measures"** above each example, so the plain example is one click away.
@@ -72,12 +75,13 @@ A board that teaches sizes shows them the way Ronny's reference does (Nov 17, 20
 
 ## Before a board is reviewed
 
-The builder audits by measurement and reports the result. The audit is done when all four hold, read from `get_jsx` and `get_node_info`, never from a screenshot:
+The builder audits by measurement and reports the result. The audit is done when all five hold, read from `get_jsx` and `get_node_info`, never from a screenshot:
 
 - every gap, padding and size inside an example is bound to a token;
 - every label on the board equals the value it labels;
 - every role the board states is shown in an example, and no example contradicts one;
-- a token no example uses is dropped, or the board says why it stays.
+- a token no example uses is dropped, or the board says why it stays;
+- every rounded shape drawn inside another is concentric with it (`DESIGN.md`, "Nested corners"): read both radii and the padding, and outer = inner + padding.
 
 The Spacing board went to its first council without this, and scored 6, 8 and 6 on faults a measurement finds: roles its examples contradicted, gaps with no mark, a 36px gap off the scale.
 
