@@ -6,7 +6,7 @@ For a reviewer, on either vendor, that reads one ticket's work, or at the end of
 
 - **Base and head:** two full commit hashes. Review `git diff <base>...<head>` and nothing newer, even if the branch moves while you read.
 - **Who built it:** the model and its vendor.
-- **The ticket**, or at the end the spec, and the spec sections it cites. Read the ticket with `gh issue view <n> --json title,body,comments`: a comment can change what it asks for.
+- **The ticket**, or at the end the spec, and the spec sections it cites.
 - **The intent,** in a sentence or two: what the ticket is for and what is out of scope. What the code does is in the diff; where the brief describes the code and the diff differs, the diff is right and the difference is no finding.
 - **The acceptance cases:** the ticket's criteria. Each one gets checked.
 - **The test evidence:** the commands the builder and the tester ran, and what they printed.
@@ -18,9 +18,9 @@ Something missing: say so at the top of your report and review what you have.
 ## The review
 
 - `AGENTS.md` holds the hard rules; read it if it isn't already in your context. `docs/agents/code-review.md` holds what a real finding is, the severities and where our standards are written: read it. Run `git status --short` in the worktree once.
-- **A ticket:** read the diff against the acceptance cases and the code around it. Look for a case done wrong or left out, bugs a caller here will hit, broken callers, and code the ticket doesn't need. Run the tests the diff touches when that settles a doubt. Start no workers of your own.
-- **The whole branch (the final review):** run the `code-review` skill, with the base as its fixed point and the spec as its source. Run it as it is written: it starts two sub-agents of its own, one for standards and one for the spec, and those two are the only ones you start.
-- `graphify affected "<exported function>"` lists what may depend on a changed exported function. It is optional, and its answer is never proof: a graph that finds nothing affected is missing whatever it doesn't hold (`docs/agents/code-graph.md`).
+- **A ticket:** read the diff against the acceptance cases and the code around it. Look for a case done wrong or left out, bugs a caller here will hit, broken callers, and code the ticket doesn't need. Run the tests the diff touches when that settles a doubt.
+- **The whole branch (the final review):** run the `code-review` skill, with the base as its fixed point and the spec as its source. Run it as it is written: it starts two sub-agents of its own, one for standards and one for the spec, and those two are the workers your brief names.
+- `graphify affected "<exported function>"` lists what may depend on a changed exported function. It is optional, and its answer has the graph's limits (`docs/agents/code-graph.md`).
 
 ## Report
 

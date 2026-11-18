@@ -24,7 +24,16 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 
 - The shared folder stays on `main`; switch it only when Ronny names a branch. Build every ticket in its own git worktree, set up before your first commit or graph lookup as `docs/agents/builder-brief.md`, "Start", step 2, says.
 - Before a PR is marked ready, `npm run lint`, `npm run typecheck` and `npm test` pass: a builder runs its ticket's test files, the tester the full suite (`docs/agents/workflow.md`).
-- After changing code, run `graphify update .`.
+- After changing code, bring the graph up to date: `docs/agents/code-graph.md`, "After changing code".
+
+## When a brief started you
+
+For a builder, a tester or a reviewer that an orchestrator started with a brief.
+
+- When you can't tell what the ticket, the spec or your brief means, ask the orchestrator and wait for the answer; your question reaches it. A small technical choice nobody made is yours: make it and report it.
+- Read a ticket with its comments (`gh issue view <n> --json title,body,comments`): a comment can change what it asks for.
+- Run every command in the foreground and wait for it, a long one for up to 10 minutes: a command left in the background can end your work before your report.
+- Do the work yourself. Your brief names any worker you may start.
 
 ## Read first
 
