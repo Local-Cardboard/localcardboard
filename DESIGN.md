@@ -198,7 +198,7 @@ What exists so far is three foundations and the brand marks:
 - **Colour never carries a state alone.** A status has an icon or a label too.
 - **Colour, spacing and typography are drawn.** Shapes, elevation, icons, motion and wide-screen layout are still to come; their order is not decided. The order boards are drawn in: `docs/agents/design.md`, "Order".
 
-**Rules from outside the design** that every screen obeys are in `AGENTS.md`, "Hard rules": the one on Scryfall's images and the one on crediting prices. The price credit appears once, in the site's footer, and is not repeated beside each price (Ronny, Nov 17, 2026).
+**Rules from outside the design** that every screen obeys: Scryfall's images are never cropped, altered, blurred or watermarked, and keep artist and copyright visible (`AGENTS.md`, "Hard rules"). The site credits MTGJSON and TCGplayer in a visible place: once, in the footer, and not beside each price (the MTGJSON developer's condition for using its prices; Ronny, Nov 17, 2026). Use [MTGJSON's brand assets](https://mtgjson.com/brand-assets/) unaltered.
 
 ## Brand
 

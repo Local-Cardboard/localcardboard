@@ -27,7 +27,7 @@ export async function readCall() {
  * `commandsOf("cd x && git commit -m 'gh issue view'")` is
  * `["cd x", "git commit -m ''"]`.
  * `preserveAssignments` names assignments whose quoted values must be kept;
- * quoted arguments still become empty quotes, as they do for main-guard.
+ * quoted arguments still become empty quotes, as they do for every hook that reads a command.
  */
 export function commandsOf(line, { preserveAssignments = [] } = {}) {
   return typeof line === "string" ? scan(line, 0, false, preserveAssignments).commands : [];

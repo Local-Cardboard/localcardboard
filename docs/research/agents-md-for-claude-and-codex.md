@@ -2,7 +2,7 @@
 
 Researched on Nov 13, 2026 by Astra (Codex, `gpt-6-astra`), a helper of the session that planned #402, against OpenAI's and Anthropic's own docs, linked below, and this repo's rule files as they stood on `main` at `dd8fb1a`. Kept as Astra reported it; only its file links are made relative to the repo, and the two pages since replaced link to that commit. Nothing here is a decision.
 
-**Since then:** Ronny gave tools, scripts and well-tested backend to Sol on high, and Astra only hard or ambiguous tickets, starting on medium (spec #404; [decision 83](../adr/0083-matts-workflow-one-pr-per-spec.md)). `AGENTS.md` holds only the shared rules; the roles are in [`docs/agents/workflow.md`](../agents/workflow.md), and Codex runs Matt's skills from his installed plugin rather than repo copies. Where the two differ, decision 83 wins.
+**Since then:** Ronny gave tools, scripts and well-tested backend to Sol on high, and Astra only hard or ambiguous tickets, starting on medium (spec #404; ADR 83 (removed Nov 18, 2026)). `AGENTS.md` holds only the shared rules; the roles are in [`docs/agents/workflow.md`](../agents/workflow.md), and Codex runs Matt's skills from his installed plugin rather than repo copies. Where the two differ, ADR 83 (removed Nov 18, 2026) wins.
 
 ## Findings
 

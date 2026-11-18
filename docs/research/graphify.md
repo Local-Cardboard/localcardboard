@@ -40,7 +40,7 @@ Graphify draws a map of the code: every function, type and file, and which calls
 
 ## What was decided
 
-From [#402's Graphify comment](https://github.com/Local-Cardboard/localcardboard/issues/402#issuecomment-6870911659), changed by [the next comment](https://github.com/Local-Cardboard/localcardboard/issues/402#issuecomment-6871031632), and written into spec #404's "The graph" section. Decision 83 records the way of working these sit in.
+From [#402's Graphify comment](https://github.com/Local-Cardboard/localcardboard/issues/402#issuecomment-6870911659), changed by [the next comment](https://github.com/Local-Cardboard/localcardboard/issues/402#issuecomment-6871031632), and written into spec #404's "The graph" section. ADR 83 (removed Nov 18, 2026) records the way of working these sit in.
 
 **Ronny's decisions:**
 
@@ -245,7 +245,7 @@ Both ran lookups in a fresh worktree's graph (3,869 nodes). Their methods differ
 | E4 | query "Filters cleared" | `SearchBar.tsx` | **Partly**: `filters.ts` in the same folder; the file at line 8 | 16,285 | 4 files, 5,077 B |
 | E5 | query "Beledros" | `docs/research/scryfall-search.md` | **Worktree: hit**, line 2 (a heading). **Main: "No matching nodes found."**, exit 4 | 5,109 / 25 | 3 files, 2,939 B |
 | D1 | query "which ADR decided Scryfall search syntax at launch" | [ADR 55](../adr/0055-scryfall-search-syntax-at-launch.md) | **Worktree: hit**, line 6. **Main: miss** | 6,670 | 1 file, 111 B |
-| D2 | query "Greptile review decision docs" | [ADR 78](../adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md) or the Greptile note | **Worktree: hit**, ADR 78 at line 6. **Main: miss** | 6,572 | 42 files, 41,047 B |
+| D2 | query "Greptile review decision docs" | ADR 78 (removed Nov 18, 2026) or the Greptile note | **Worktree: hit**, ADR 78 at line 6. **Main: miss** | 6,572 | 42 files, 41,047 B |
 
 **Opus's tally.** Plain words, "where is it": 6 hits, 1 partial, 1 miss of 8, the same in both graphs. Named-symbol structure: 4 hits, 1 partial, 1 miss of 6. Exact text in code: 0 hits, 1 partial, 3 misses of 4; the doc phrase (E5) was found only with headings. Doc questions: found only in the graph with headings.
 
