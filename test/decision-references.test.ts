@@ -24,7 +24,7 @@ describe("decision citations", () => {
     expect(new Set(adrNumbers).size).toBe(adrNumbers.length);
   });
 
-  // The layout docs/agents/domain.md describes, so a hand-written ADR keeps it.
+  // One layout for every ADR, so a hand-written one keeps it.
   it("lays every ADR out the same way", () => {
     const layout = new RegExp(
       [

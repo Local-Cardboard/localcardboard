@@ -26,7 +26,6 @@
     "dev-stock": "tsx src/db/search/dev-stock.ts",
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
-    "pr:merge": "tsx src/tools/pr-merge.ts",
     "ci:times": "tsx src/tools/ci-times.ts",
     "motion:copy": "tsx src/tools/motion-copy.ts",
     "motion:frames": "tsx src/tools/motion-frames.ts",
@@ -72,12 +71,12 @@
       "post-merge",
       "post-rewrite"
     ],
-    "pre-commit": "npx lint-staged && if git diff --cached --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/claude-md.test.ts test/decision-references.test.ts; fi"
+    "pre-commit": "npx lint-staged && if git diff --cached --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/decision-references.test.ts; fi"
   },
   "lint-staged": {
     "*": "prettier --check --ignore-unknown",
     "*.{ts,tsx,js,mjs}": "eslint --max-warnings 0 --no-warn-ignored",
-    "*.md": "vitest run test/claude-md.test.ts test/decision-references.test.ts"
+    "*.md": "vitest run test/decision-references.test.ts"
   },
   "overrides": {
     "minimatch@^10.0.0": "^11.0.1"

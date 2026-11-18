@@ -2,7 +2,7 @@
 
 Researched on Nov 13, 2026 by Opus (Claude Opus 5.5), a helper of the session that planned #402, against the vendors' pages, named benchmarks and studies linked below, and this repo's PRs #343–#403. Kept as Opus reported it. Nothing here is a decision.
 
-**Since then:** Ronny gave tools and scripts to Sol on high, not Astra, and gave Astra only hard or ambiguous tickets and the one stuck opinion, starting on medium (spec #404; [decision 83](../adr/0083-matts-workflow-one-pr-per-spec.md)). Where the two differ, decision 83 wins.
+**Since then:** Ronny gave tools and scripts to Sol on high, not Astra, and gave Astra only hard or ambiguous tickets and the one stuck opinion, starting on medium (spec #404; ADR 83 (removed Nov 18, 2026)). Where the two differ, ADR 83 (removed Nov 18, 2026) wins.
 
 I've finished the research. There is little primary evidence for most of the routing choices. OpenAI's Astra announcement and its help centre both refused the fetcher (HTTP 403), and the Codex models page came back only as a summary, not word for word. Neither vendor documents per-model meter rates on the subscription plans. Tags: **[doc]** documented by the vendor, **[bench]** a named third-party benchmark, **[inf]** my inference.
 

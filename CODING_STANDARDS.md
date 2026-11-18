@@ -1,6 +1,6 @@
 # Coding standards
 
-For the Standards reviewer in `/code-review`, at review time. Each rule is a judgement call; a rule a tool can check belongs in ESLint or a test instead. Each rule says where it was agreed.
+For anyone writing or reviewing code here. Each rule is a judgement call; a rule a tool can check belongs in ESLint or a test instead. Each rule says where it was agreed.
 
 ## Imports
 
@@ -34,7 +34,7 @@ Three mistakes Greptile caught in M11's slice 3 after our own reviews had passed
 
 ## Names
 
-- **Code speaks the glossary.** `docs/agents/domain.md` asks every output to use `GLOSSARY.md`'s terms, and that includes names in code, tests and comments. Flag a new name that uses a word the glossary lists under _Avoid_, such as "card" for one printing (issues #21 and #30 renamed the old ones). Scryfall's and MTGJSON's own field names stay as they are, and so does the `card_` at the front of the catalogue tables (`card_printing`, `card_set`, `card_symbol`, `card_price`), which reads as "a card's" (agreed Oct 29, 2026; PR #34).
+- **Code speaks the glossary.** Names in code, tests and comments use `GLOSSARY.md`'s terms. Flag a new name that uses a word the glossary lists under _Avoid_, such as "card" for one printing (issues #21 and #30 renamed the old ones). Scryfall's and MTGJSON's own field names stay as they are, and so does the `card_` at the front of the catalogue tables (`card_printing`, `card_set`, `card_symbol`, `card_price`), which reads as "a card's" (agreed Oct 29, 2026; PR #34).
 
 ## Layout
 

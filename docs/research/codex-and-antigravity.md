@@ -1,6 +1,6 @@
 # Codex and Antigravity on their $20 plans: what they give and what each is for
 
-**Antigravity is no longer in use:** Ronny uninstalled it on Nov 13, 2026 (#402; [decision 83](../adr/0083-matts-workflow-one-pr-per-spec.md)). Its half of this note is a record of the research. Codex is now on the $100 plan, so the limits given here for it are the $20 plan's.
+**Antigravity is no longer in use:** Ronny uninstalled it on Nov 13, 2026 (#402; ADR 83 (removed Nov 18, 2026)). Its half of this note is a record of the research. Codex is now on the $100 plan, so the limits given here for it are the $20 plan's.
 
 Checked on Nov 12, 2026 (about 00:40–01:15 Chicago time) against OpenAI's and Google's own pages, read with WebFetch (which returns a summary of the page rather than the raw text, so quotes are as that tool gave them) and WebSearch to find the pages. Context7 was loaded first but covers library docs, not these products' pricing or help pages, so it was not used. OpenAI's `developers.openai.com/codex/*` pages now redirect to `learn.chatgpt.com/docs/*`; the links below are the final addresses. OpenAI's help centre (`help.openai.com`) answered HTTP 403 to both WebFetch and `curl`, so its articles are cited only through search-result snippets, marked as such. Local facts come from read-only looks at `~/.t3/userdata/` (no auth, token or credential file was opened). Nothing was installed or signed up for. Nothing here is a decision. Plans and limits at both companies change often; pages dated below should be re-read before relying on a number.
 
