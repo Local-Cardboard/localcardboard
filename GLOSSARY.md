@@ -229,7 +229,7 @@ A worker that writes one ticket's code and tests, in its own worktree, and fixes
 _Avoid_: implementer, coder
 
 **Paper builder**:
-A worker that changes one board in Paper and nothing in the repo. It runs only on Ronny's word.
+A worker that changes one board in Paper and nothing in the repo.
 
 **Tester**:
 A worker that runs built work it didn't write: the full test suite and the ticket's examples for real. It reports what it saw and never changes code.

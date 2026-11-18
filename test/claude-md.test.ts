@@ -57,17 +57,16 @@ describe("what Claude and Codex load at the start of a session", () => {
   it("states each rule in one file", () => {
     const rules = (text: string) =>
       text
+        // A paragraph wrapped over several lines is one line.
+        .replace(/\n(?!\s*\n|\s*(?:[-*|>]|#+|\d+\.)\s)/g, " ")
         .split("\n")
-        .map((line) => line.replace(/^\s*[-*\d.]+\s+/, "").trim())
+        .map((line) => line.replace(/^\s*(?:[-*]|\d+\.)\s+/, "").replace(/[`*_]/g, ""))
         .filter((line) => !line.startsWith("#"))
         .flatMap((line) => line.split(/(?<=[.:;!?)])\s+/))
-        .map((rule) =>
-          rule
-            .toLowerCase()
-            .replace(/[`*"'.,:;()]/g, "")
-            .trim(),
-        )
-        .filter((rule) => rule.length >= 25);
+        .map((rule) => rule.trim())
+        // A clause with no space in it is a path or a command, which pointers share.
+        .filter((rule) => rule.length >= 25 && rule.includes(" "))
+        .map((rule) => rule.toLowerCase().replace(/["'.,:;()]/g, ""));
     const statedIn = new Map<string, string[]>();
     for (const [file, text] of everyRuleText) {
       for (const rule of new Set(rules(text))) {

@@ -13,7 +13,7 @@ Your thread stays open until the orchestrator accepts the ticket: the other vend
    3. The graph: make your worktree's copy (`docs/agents/code-graph.md`, "A worktree's graph").
 3. Read what your kind of ticket adds:
    - **A search word:** `docs/agents/builder-search.md`.
-   - **The motion inspector:** `src/dev/motion-inspector/README.md`. Its headings are the map (`grep -n '^#'`): read the sections your ticket names and "Tests", not the whole file.
+   - **The motion inspector:** `src/dev/motion-inspector/README.md`. Its headings are the map (`grep -n '^#'`): read the sections your ticket names, not the whole file.
 
 ## Build
 
@@ -26,9 +26,9 @@ Your thread stays open until the orchestrator accepts the ticket: the other vend
 
 ## Finish
 
-1. Commit on your branch. Run `npx prettier --write` on the files you changed first: the commit hook refuses staged files Prettier would change. Messages follow `git log`: a sentence saying what now works, then `(#<n>)`.
+1. Once the builder's checks in `AGENTS.md`, "Every change", pass, commit on your branch. Run `npx prettier --write` on the files you changed first: the commit hook refuses staged files Prettier would change. Messages follow `git log`: a sentence saying what now works, then `(#<n>)`.
 2. `git fetch origin <branch>`, then `git merge origin/<branch>` (the branch you started from), and resolve any conflict keeping both sides.
-3. The builder's checks in `AGENTS.md`, "Every change", pass on the merged result.
+3. Rerun those checks on the merged result.
 4. Run `graphify update .` after your last commit and note its exit code: the reviewer's lookups in your worktree read that graph.
 5. **Report, short:** branch and worktree path; commits; check results and any rerun; the graph update's exit code; what a reader sees before and after, for the PR's Evidence; anything Ronny must decide (a feature, a cost or an outside rule the ticket didn't settle); and each technical choice the ticket didn't make, as decided.
 

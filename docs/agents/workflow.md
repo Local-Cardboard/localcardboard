@@ -15,7 +15,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 
 ## Ready and merge
 
-- Mark the PR ready (`implement-spec`'s last step) once every ticket is in and reviewed: CI runs from then on.
+- Mark the PR ready (`implement-spec`'s last step) once every ticket is in and reviewed.
 - **Ready** is a message to Ronny in the session: the dev-site link with the page's path (`SERVER.local.md`, "Network"), and a short list of what changed. Nothing merges until he has looked.
 - **Merge** only after Ronny says "merge" in the session: `npm run pr:merge <n>`. It refuses unless CI passed on the PR's last commit, then squash-merges. A raw `gh pr merge` is denied in `.claude/settings.json`; a broken merge command gets fixed, never worked around.
 - **After a PR that changes docs merges,** refresh the saved reading of the docs in the main checkout, so the graph new worktrees copy is current. The key is Ronny's, kept in a file outside the repo; no builder is given it. The steps, in this order:
@@ -46,7 +46,7 @@ For the session that orchestrates: Fable, in T3 Code. Agreed with Ronny on Nov 1
 - **A worker keeps its thread**, so it doesn't learn the code again each time (Ronny, Nov 14). A builder keeps its thread until its ticket is accepted. A spec has one tester, kept until the spec's PR is ready. Reviews are the exception: each review and each re-check is a new thread, because T3 Code rules out any other way (`docs/research/t3-code.md`, §2.5).
 - **A worker's question wakes the session** (`AGENTS.md`, "When a brief started you"). Fable answers a technical one itself and takes a feature, a cost or an outside rule to Ronny.
 - **A ticket is done when the orchestrator accepts it**, not when its builder stops. Accept it once its review is settled and its tests pass; otherwise send it back in the builder's thread.
-- **The tester** follows `docs/agents/tester-brief.md`, and runs once builders are idle. Each later ticket, and each re-run after a fix, goes into its thread (`t3_thread_send`) with the worktrees and examples for that run. Tickets built side by side are run merged together as well.
+- **The tester** follows `docs/agents/tester-brief.md`, and runs once builders are idle. Each later ticket, and each re-run after a fix, goes into its thread (`t3_thread_send`) with the worktrees and examples for that run.
 - **The other vendor reviews each ticket**, with `docs/agents/review-brief.md` filled in. Leave what the code does out of the brief: a description of it in the task becomes something to hold the code to (a finding on #426 rested on one that overstated the code, Nov 14):
   - Claude built it: Sol through `sol-loop`, on high, with its three-round budget.
   - Codex built it: Opus 5.5 on high, in a fresh thread.

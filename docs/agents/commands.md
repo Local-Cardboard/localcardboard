@@ -5,7 +5,7 @@ For any agent about to run or change a test, a migration, an import, a one-off s
 ## Commands
 
 - `build`: runs in GitHub Actions, not on the server. Needs no database.
-- `test`: database tests use real Postgres when `DATABASE_URL` is set (CI, or a local Postgres) and an in-process PGlite with PostGIS and `pg_trgm` otherwise. Which database to point it at: `SERVER.local.md`, "Postgres details". A full PGlite run takes about 12 GB of memory, so it runs alone, one at a time: the tester's, once builders are idle. CI is the source of truth; gate postgres.js-only tests (e.g. `COPY`) on `hasRealPostgres` from `test/db.ts`.
+- `test`: database tests use real Postgres when `DATABASE_URL` is set (CI, or a local Postgres) and an in-process PGlite with PostGIS and `pg_trgm` otherwise. Tests reset the tables they touch, so point `DATABASE_URL` only at a throwaway database; this server's databases and the variables are in `SERVER.local.md`, "Postgres details". A full PGlite run takes about 12 GB of memory, so it runs alone, one at a time: the tester's, once builders are idle. CI is the source of truth; gate postgres.js-only tests (e.g. `COPY`) on `hasRealPostgres` from `test/db.ts`.
 - `db:generate`: extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
 - `ci:times`: how long CI's Test step took on recent runs, and the median; usage at the top of `src/tools/ci-times.ts`.
 - `import:*`: before running or changing an import, read the usage comment at the top of its `src/imports/<name>.ts`.
