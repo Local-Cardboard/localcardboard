@@ -5,13 +5,17 @@ import { describe, expect, it } from "vitest";
 // page or layout to the names Next reads, and a test file to none (Greptile on #459).
 const eslint = new ESLint();
 
+// The text is linted as if it were that file's. A real path: the type-aware rules
+// parse only files in the TypeScript project.
 async function refused(filePath: string, code: string): Promise<boolean> {
   const [result] = await eslint.lintText(code, { filePath });
+  const fatal = result!.messages.find((message) => message.fatal);
+  if (fatal) throw new Error(`${filePath} didn't parse: ${fatal.message}`);
   return result!.messages.some((message) => message.ruleId === "no-restricted-syntax");
 }
 
-const PAGE = "src/app/example/page.tsx";
-const TEST = "test/example.test.ts";
+const PAGE = "src/app/page.tsx";
+const TEST = "test/stock.test.ts";
 
 describe("exports from a page or layout", () => {
   it.each([
@@ -55,6 +59,6 @@ describe("exports from a test file", () => {
   });
 
   it("lets an ordinary test module export a shared helper", async () => {
-    expect(await refused("test/example-fixtures.ts", "export const probe = 1;")).toBe(false);
+    expect(await refused("test/db.ts", "export const probe = 1;")).toBe(false);
   });
 });
