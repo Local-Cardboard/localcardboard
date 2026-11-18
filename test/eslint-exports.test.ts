@@ -3,10 +3,21 @@ import { describe, expect, it } from "vitest";
 
 // Knip leaves the exports of pages and test files alone, so eslint.config.mjs holds a
 // page or layout to the names Next reads, and a test file to none (Greptile on #459).
-const eslint = new ESLint();
+// Without the type-aware rules: building TypeScript's program for them took over 5 s
+// on CI's runner (#460), and these rules don't need it.
+const eslint = new ESLint({
+  overrideConfig: {
+    languageOptions: { parserOptions: { projectService: false } },
+    rules: {
+      "@typescript-eslint/no-floating-promises": "off",
+      "@typescript-eslint/no-misused-promises": "off",
+      "@typescript-eslint/await-thenable": "off",
+      "@typescript-eslint/switch-exhaustiveness-check": "off",
+    },
+  },
+});
 
-// The text is linted as if it were that file's. A real path: the type-aware rules
-// parse only files in the TypeScript project.
+// The text is linted as if it were that file's.
 async function refused(filePath: string, code: string): Promise<boolean> {
   const [result] = await eslint.lintText(code, { filePath });
   const fatal = result!.messages.find((message) => message.fatal);
