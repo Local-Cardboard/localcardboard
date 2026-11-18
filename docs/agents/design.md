@@ -20,7 +20,9 @@ Paper file "Local Cardboard – Fresh start", fileId `01M7M0ZZZG5YC3XRDTZ9DZA0SN
 
 ## Order
 
-Foundations are built in this order: colour, spacing, typography, then components. A board's examples use only what the boards before it settled. Typography was drawn before spacing existed, and its examples had to be redone on the scale (Nov 17, 2026).
+Foundations come before components, and spacing before typography: Typography was drawn before spacing existed, and its examples had to be redone on the scale (Nov 17, 2026). A board's examples use only what earlier boards settled. Which foundation comes next is Ronny's call; `DESIGN.md`, "Overview", lists the ones not yet drawn.
+
+A board is drawn in dark first. The site ships in light and dark, designed one mode at a time (`DESIGN.md`, "Colors").
 
 The phone every board draws on is 375 wide with 16 a side (`DESIGN.md`, "The phone"). Take a size from `DESIGN.md`, never from a note on another board: a Typography note said 390, and the Spacing board was first built to it.
 
