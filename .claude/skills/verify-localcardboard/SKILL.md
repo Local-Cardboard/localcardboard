@@ -1,0 +1,99 @@
+---
+name: verify-localcardboard
+description: Drive the real Local Cardboard app to prove a change works, the way a player or Ronny would use it. Covers the search command (card search, stock, search area), the imports, and the site's pages, each against a throwaway copy of the card database, with every command's output kept as evidence. Use after changing search, stock, shops, an import, a migration or a page, when asked to verify, prove or show that something works in the real app and not only in tests.
+---
+
+# Verify Local Cardboard
+
+What a user touches today:
+
+- **The search command**, `npm run search`. It is the product's search until there is a search screen (decision 61), and the primary surface.
+- **The imports**, `npm run import:*`, and the made-up stock seeder, `npm run dev-stock`.
+- **The site**, `next dev`: the home screen `/` and the development-only `/motion-test`.
+
+Everything goes through one helper, `.claude/skills/verify-localcardboard/scripts/lcb-verify.sh` (`$V` below). It gives each checkout one run: a throwaway database named for the checkout, a dev site on a port of its own, and an evidence folder outside the repository.
+
+```sh
+V=.claude/skills/verify-localcardboard/scripts/lcb-verify.sh
+```
+
+Read [`features/README.md`](features/README.md) before driving, then the feature's own file for its recipe.
+
+## Launch
+
+```sh
+$V launch          # the database only: enough for search, stock and imports
+$V launch --web    # the database and the dev site
+```
+
+- The database is `lcb_verify_<checkout folder>`, a copy of the development database `localcardboard` (about 110,000 printings, 16 shops, made-up stock at each). The copy takes about 20 seconds. `LCB_VERIFY_SOURCE_DB` names another database to copy.
+- Launch then runs this checkout's `db:migrate`, so a migration under test is applied to the copy and never to `localcardboard`.
+- `--empty` starts instead from an empty database with this checkout's migrations and the shop file loaded: no cards, no stock. Use it for an import's first run.
+- `--fresh` builds everything from nothing on a machine with no development database: migrations, `import:shops`, `import:scryfall`, `import:prices`, `import:tags`, `dev-stock`. It downloads Scryfall's and MTGJSON's files (about 150 MB) and takes about three and a half minutes. Don't use it where a development database exists.
+- `--web` starts `next dev` on the first free port from 3100 to 3199, bound to 127.0.0.1. It never uses port 3000, which is the dev site Ronny looks at.
+- Ready is the last block launch prints, which is `doctor`'s: migrations `N applied of N`, row counts above 0 for what the journey needs, and for the site a `dev site http://127.0.0.1:<port>` line. Launch waits for the home screen to answer 200 before it prints that.
+- Running launch again keeps the database and applies any new migration. Run it again after adding one.
+
+Teardown is `$V cleanup` (below).
+
+## Doctor
+
+```sh
+$V doctor
+```
+
+Read-only. Run it first whenever anything looks off. It prints the checkout, the run folder, the database with its applied and expected migration counts, the row counts, whether the commit moved since launch, and whether the dev site is this run's own and answering. It exits 1 when the database is missing or behind on migrations, or the site is down.
+
+## Drive
+
+Each command runs in this checkout with `DATABASE_URL` and `PGHOST` pointed at the run's database, prints what the command printed, and keeps a numbered evidence file.
+
+```sh
+$V search '!"Lightning Bolt"'                                # npm run search -- …
+$V search --place 36.154,-95.9928 --miles 10 'bolt'          # with a search area
+LCB_VERIFY_LABEL=bolt-area $V search --page 2 bolt           # names the evidence file
+$V run shops -- npm run -s import:shops                      # any command
+$V sql shop-rows 'SELECT slug, listed FROM shop ORDER BY slug'   # what is stored
+$V page / home                                               # status, HTML and a picture
+```
+
+- `search` takes exactly what `npm run search --` takes. Its usage is the comment at the top of `src/db/search/command.ts`. Quote the search so the shell passes it whole.
+- `run <label> -- <command…>` is for every other command: an import, `dev-stock`, `side-by-side -- --ours`. The exit code is the command's own.
+- `sql <label> '<statement>'` is the read-only second view after a command that writes: read the rows it should have changed.
+- `page <path> [label]` needs `launch --web`. It saves the HTML and, through `npm run motion:frames`, a picture, and exits 1 unless the page answered 200. For clicks and typing use `MOTION_CHECK_URL=http://127.0.0.1:<port> npm run motion:frames -- <path> <steps>` (steps and selectors are documented at the top of `src/tools/motion-frames.ts`); select by role, attribute or `[class*=…]`, never by a CSS-module class name.
+- `eval "$($V env)"` sets the two variables in your own shell, for a command the helper can't wrap.
+
+Never run `npm test` against the run's database or `localcardboard`: tests reset the tables they touch (`docs/agents/commands.md`).
+
+## Evidence
+
+Evidence goes to `~/lcb-verify/<checkout folder>/evidence/` (`LCB_VERIFY_HOME` moves `~/lcb-verify`), one numbered file a step: `03-search.txt` holds the command, the database, the commit, the time, the exit code, stdout and stderr; a page gives `04-home.html` and `04-home.png`. Look at each picture before citing it.
+
+A proof meets these standards:
+
+- It drives the user's path: the search command, an import command, a page. Calling `search()` or a module's function from a script proves the function, not the feature.
+- It shows the action and the resulting state. After a command that writes, add a `sql` step that reads the rows back, and a `search` step that shows a player would see the change.
+- It covers every entry point the feature's file lists. An entry point left out is reported as not verified, with the reason.
+- It uses the real database engine and real card data. The made-up stock is the one stand-in: real stock arrives in M4, and `dev-stock` writes through the same stock module real stock will.
+- A nightly import's `--check` reads the real files and touches no database. That is all it proves: nothing about what a run would store. To prove a load, run the import on an `--empty` or copied database and read the rows and the `import_run` row back.
+- When a journey can't run because the data lacks something it needs, report the failure and add the reason to the feature's `Gotchas`. Never weaken the journey to make it pass.
+
+Report with the evidence file paths, and say which commit and database they came from (each file records both).
+
+## Cleanup
+
+```sh
+$V cleanup
+```
+
+Stops the dev site this run started, by its own process group, drops the run's database, and removes the run's state and logs. It never touches `localcardboard`, port 3000, or a process it didn't start. The evidence folder stays; delete it yourself once the proof has been reported and nobody needs it.
+
+Run cleanup after a failed attempt too. Then check: `$V doctor` says the database is missing, and the evidence files are still there.
+
+## Limits
+
+- One run per checkout. Two agents in one checkout would share the database; work in separate worktrees.
+- Postgres allows 20 connections here. Don't run several searches at once from one run alongside tests in another.
+- `side-by-side` without `--ours`, `scryfall:search`, and the nightly imports call Scryfall or MTGJSON. Read `docs/agents/scryfall.md` first, and run each at most once per proof.
+- There is no search, card or shop screen yet. When one is added, add its feature file and drive it with `page` and `motion:frames`.
+- Keep this skill and the feature map current with `/maintain-verification-skill`.
