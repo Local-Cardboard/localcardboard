@@ -165,8 +165,7 @@ function without(part: Part | null, word: string, value: string | undefined): st
 
 // The display options in effect that the option set or cleared doesn't own.
 function optionsBesides(reading: SearchReading, word: string, value: string | undefined): string {
-  const all = displayOptionsOf(reading);
-  const options: Partial<DisplayOptions> = { ...all };
+  const { replaced, bracketed, ...options } = displayOptionsOf(reading);
   // Without each term's own minus sign: the reader moves one from before the brackets onto
   // a term left alone in them (`-(x)` is `-x`), and what a minus sign means for a display
   // option is already in the options in effect.
@@ -174,19 +173,19 @@ function optionsBesides(reading: SearchReading, word: string, value: string | un
     terms
       .filter((term) => !isFor(term, word, value))
       .map((term) => termKey({ ...term, negated: false }));
-  const replaced = others(all.replaced);
-  const bracketed = others(all.bracketed);
-  delete options.replaced;
-  delete options.bracketed;
-  if (word === "order") delete options.order;
-  // Without a direction: term, the direction is the sort's own.
-  if (word === "order" || word === "direction") delete options.direction;
-  if (word === "prefer") delete options.prefer;
-  if (word === "unique") delete options.unique;
-  // unique:art shows extras, as include:extras does.
-  if (word === "unique" || value === "extras") delete options.extrasShown;
-  if (value === "unstocked") delete options.unstockedShown;
-  return JSON.stringify({ ...options, replaced, bracketed });
+  return JSON.stringify({
+    ...options,
+    order: word === "order" ? undefined : options.order,
+    // Without a direction: term, the direction is the sort's own.
+    direction: word === "order" || word === "direction" ? undefined : options.direction,
+    prefer: word === "prefer" ? undefined : options.prefer,
+    unique: word === "unique" ? undefined : options.unique,
+    unstockedShown: value === "unstocked" ? undefined : options.unstockedShown,
+    // unique:art shows extras, as include:extras does.
+    extrasShown: word === "unique" || value === "extras" ? undefined : options.extrasShown,
+    replaced: others(replaced),
+    bracketed: others(bracketed),
+  });
 }
 
 function inEffect(options: DisplayOptions, word: string, value: string): boolean {
