@@ -1,4 +1,4 @@
-// Tries a search on the database DATABASE_URL names, until there's a search page
+// Tries a search on the database DATABASE_URL names, until there is a search screen
 // (decision 61), and prints the cards with their shops, the counts, any "did you mean"
 // name, anything search ignored, and any shop: that matches nothing.
 //
