@@ -2,6 +2,7 @@
   "name": "localcardboard",
   "version": "0.5.1",
   "private": true,
+  "packageManager": "bun@1.4.4",
   "type": "module",
   "engines": {
     "node": ">=24 <25"
@@ -68,10 +69,7 @@
     "typescript": "6.0.3",
     "vitest": "5.0.5"
   },
-  "allowScripts": {
-    "esbuild": false,
-    "unrs-resolver": false
-  },
+  "trustedDependencies": [],
   "simple-git-hooks": {
     "preserveUnused": [
       "post-commit",

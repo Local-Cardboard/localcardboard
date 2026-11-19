@@ -18,7 +18,7 @@ Shows Magic players which local game shops have a card in stock, then sends them
 - **The design, the data model and their trade-offs:** `docs/architecture.md`; each decision with its reasons is one file in `docs/adr/` (decision 49 is `docs/adr/0049-*.md`).
 - **Anything a player or shop sees** (a colour, a type size, a gap, a component, a Paper board): `DESIGN.md` for what is decided and what is not; `docs/agents/design.md` for working in Paper. Which of Emil Kowalski's design skills to load for a design step: the `design-router` skill (`.claude/skills/design-router/SKILL.md`). A three-vendor review with scores: the `council` skill (`.claude/skills/council/SKILL.md`).
 - **The product's words** (player, shop, printing, stock line, and the words to avoid): `GLOSSARY.md`. Adding a term or recording a decision: `docs/agents/domain.md`.
-- **Tests, migrations, imports, one-off scripts and CI:** `docs/agents/commands.md`.
+- **Installing dependencies, tests, migrations, imports, one-off scripts and CI:** `docs/agents/commands.md`.
 - **Where code lives and what depends on it:** `docs/agents/code-graph.md`.
 - **Scryfall** (its docs, a fact on scryfall.com, what its search answers): `docs/agents/scryfall.md`. Building a search word: `docs/agents/search-words.md`.
 - **Next.js:** the guides in `node_modules/next/dist/docs/`. They ship with the installed version, which has breaking changes from older ones.
