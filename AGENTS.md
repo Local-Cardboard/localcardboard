@@ -40,4 +40,4 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | Code, tests, comments and `docs/agents` use `GLOSSARY.md`'s words | `test/glossary.test.ts`; reviewer for the words its `UNCHECKED` lists |
 | A term settled with Ronny goes into `GLOSSARY.md`, and a decision with a real trade-off into `docs/adr/`, in the same PR (`docs/agents/domain.md`) | reviewer; `test/decision-references.test.ts` for an ADR's layout and citations |
 | Motion inspector code avoids the four mistakes in `src/dev/motion-inspector/README.md` | reviewer |
-| A PR that changes `src/db`, `src/lib`, `src/imports` or `drizzle` gets one Greptile review when it is ready: comment `@greptileai review` on it. Docs-only and dev-tooling PRs are not sent (decision 84) | reviewer |
+| A PR that changes product code (`drizzle`, or `src` outside `src/dev` and `src/tools`) gets one Greptile review when it is ready: comment `@greptileai review` on it. Docs-only and dev-tooling PRs are not sent (decision 84) | reviewer |
