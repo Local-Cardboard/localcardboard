@@ -19,6 +19,13 @@ Paper file "Local Cardboard – Fresh start", fileId `01M7M0ZZZG5YC3XRDTZ9DZA0SN
 | Spacing           | `Q39-0` |
 | Shapes            | `R08-0` |
 | Icons             | `RCI-1` |
+| Color / Words     | `Y67-1` |
+| Color / Light page | `YOD-1` |
+| Button            | `XI5-1` |
+| Typography · Light | `Z75-1` |
+| Spacing · Light   | `ZP1-1` |
+| Shapes · Light    | `1019-1` |
+| Button · Light    | `109E-1` |
 
 ## Order
 
@@ -40,7 +47,7 @@ What is settled next, in order (Ronny, Nov 18, 2026). An item waits until the fi
 ## Who does what
 
 - **Ronny leads.** Each component starts from the frame he brings into Paper, and he picks and approves.
-- **One builder per board, and it is Claude.** Paper is one shared file with no branches, so two builders on one board overwrite each other.
+- **Several builders can share a board, one node each.** Tested Nov 19, 2026: two agents each wrote eight rows into one frame at the same moment, and all sixteen landed, none lost or doubled, each builder's rows in its own order; their edits to different nodes both held. When two builders change the same node, the later write wins with no warning. Give each builder its own cards or frames, and never two builders the same node.
 - **Three reviewers, one per vendor.** Before a board goes to Ronny the builder runs the `council` skill (`.claude/skills/council/SKILL.md`): Claude Opus, GPT Sol and Gemini Neon each read the board, back every finding with a read from Paper, and score it out of 10. All three reach Paper and the repo's skills (checked Nov 18, 2026).
 - **Which of Emil Kowalski's skills applies** to the step in hand: the `design-router` skill (`.claude/skills/design-router/SKILL.md`). Builder and reviewers load the same row.
 - **Versions side by side** are drawn only when Ronny asks, each on a board of its own.
@@ -68,6 +75,7 @@ What Paper does differently from a browser.
 - **A border adds to the padding.** Where the distance to the inner shape must be exactly a step, draw the border as a 1px `outline` with `outline-offset: -1px`.
 - **Hiding and re-showing a layer can unpin its children.** Absolutely placed children lose their fixed positions and slide. After toggling a layer, re-measure its children and set them back.
 - **Two paddings set to a token in one call can stay raw px.** Set the left and the right padding in separate calls, then read them back.
+- **`find_nodes` doesn't see a colour set on an SVG's paths,** and the path's colour wins over any style on the `<svg>`. To recolour or reshape an icon, replace the `<svg>` with `write_html` in `replace` mode; its `viewBox` and `width` are kept as written, which is how an icon's box is cropped to its drawing.
 - **`set_tokens` deletes a token** as well as changing one. Deleting a token leaves any style bound to it holding the raw value, so search for uses first.
 
 ## Changing a board
@@ -87,7 +95,7 @@ A board that teaches sizes shows them the way Ronny's reference does (Nov 17, 20
 
 - **A gap is a band:** a see-through fill exactly the gap's size, the full width of the example, with a dashed outline. Padding around a rounded shape is banded along its straight edges only, so the corners stay in view (the Shapes board).
 - **Numbers sit outside the example,** in the margin beside an I-shaped tick exactly as tall as the gap, at the same distance from the example on every side and every example. Only a gap inside a row carries its number on the example, on a patch of the surface colour, clear of the text.
-- **One mark colour that isn't in the design** (the Spacing board's is `#C7368F`, lighter on dark). It means one thing: this is a step on the scale. Anything else measured (a device's own areas) is neutral gray.
+- **One mark colour that isn't in the design** (the Spacing board's is `#C7368F`, lighter on dark). It means one thing: this is a step on the scale. Anything else measured (a device's own areas) is neutral gray. Its numbers are text and pass 4.5:1: on a light board they are a darker `#B42F80` (5.27:1 on the light page), since `#C7368F` is 4.43:1 there.
 - **Marks live in one layer named "Measures"** above each example, so the plain example is one click away.
 - **Show a roomy example first,** each step once, then the real rows.
 
@@ -95,7 +103,7 @@ A board that teaches sizes shows them the way Ronny's reference does (Nov 17, 20
 
 A board is sound when all six hold, read from `get_jsx` and `get_node_info`, never from a screenshot:
 
-- every gap, padding and size inside an example is bound to a token;
+- every gap, padding and size inside an example is bound to a token, except an icon's cropped width, which `npm run icon:balance` checks instead;
 - every label on the board equals the value it labels;
 - every role the board states is shown in an example, and no example contradicts one;
 - a token no example uses is dropped, or the board says why it stays;
