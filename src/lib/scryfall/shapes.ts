@@ -112,6 +112,7 @@ export const printingShape = z
     lang: z.string().min(1),
     released_at: date,
     rarity: z.string().min(1),
+    // PostgreSQL casts this JSON field to integer in the rank lookup column.
     edhrec_rank: z.int32().nullish(),
     // The penny rank and preview date lookup columns read these as an integer and as a
     // day (#146).

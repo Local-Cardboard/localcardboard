@@ -12,7 +12,7 @@ import { createScryfallClient } from "./client";
 // Scryfall limits searches to 2 a second.
 const SEARCH_GAP_MS = 500;
 
-// Separate command runs share a timestamp and leave extra time between searches.
+// Leave room for a second search process that claims the same timestamp.
 export const GAP_BETWEEN_RUNS_MS = 1000;
 export const SEARCH_STAMP = join(homedir(), ".cache", "localcardboard", "scryfall-last-search");
 

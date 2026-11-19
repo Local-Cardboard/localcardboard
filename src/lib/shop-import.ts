@@ -28,7 +28,7 @@ function shopFileSource(path: string) {
   return source;
 }
 
-// Validation failures return a failed run. The undated shop file is always loaded.
+// A failed save rolls back all shop updates. The undated file is loaded on every run.
 export async function importShopFile(
   db: ImportDb,
   path: string,
