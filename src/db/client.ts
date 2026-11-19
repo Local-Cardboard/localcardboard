@@ -1,7 +1,10 @@
+import { DrizzleQueryError } from "drizzle-orm";
+import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import { Client } from "pg";
 import postgres, { type Sql } from "postgres";
 import { getDatabaseUrl } from "@/lib/env";
-import { copyRows, withStager, type ImportDb } from "./staging";
+import { copyRows, type ImportDb } from "./staging";
 
 // $client lets a one-off job close the connection when it's done.
 type Db = PostgresJsDatabase & { $client: Sql };
@@ -14,8 +17,26 @@ export function getDb(): Db {
   return db;
 }
 
-// For import jobs: their one connection, staging rows with COPY.
-export function connectForImport(): Db & ImportDb {
-  const client = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
-  return withStager(drizzle({ client }), copyRows(client));
+export function connectForImport(): ImportDb {
+  const connectionString = getDatabaseUrl();
+  return {
+    async withSession(work) {
+      // A paused save stays on the backend that took the source lock (decision 85).
+      const client = new Client({ connectionString });
+      // A disconnect between queries emits 'error', sometimes more than once.
+      let disconnect: Error | undefined;
+      client.on("error", (error) => {
+        disconnect ??= error;
+      });
+      try {
+        await client.connect();
+        return await work(drizzlePg({ client }), copyRows(client));
+      } catch (error) {
+        if (disconnect && error instanceof DrizzleQueryError) throw disconnect;
+        throw error;
+      } finally {
+        await client.end();
+      }
+    },
+  };
 }

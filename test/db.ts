@@ -7,7 +7,9 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
-import { copyRows, insertRows, withStager, type ImportDb } from "@/db/staging";
+import { connectForImport } from "@/db/client";
+import { rows, type Db } from "@/db/query";
+import { insertRows, type ImportDb } from "@/db/staging";
 import { TAG_FILES } from "@/lib/scryfall/tags";
 
 const migrationsFolder = "./drizzle";
@@ -15,7 +17,7 @@ const migrationsFolder = "./drizzle";
 export interface TestDatabase {
   backend: "postgres" | "pglite";
   // Stages rows as the imports do: COPY on real Postgres, inserts on PGlite.
-  db: ImportDb;
+  db: Db & ImportDb;
   rows<T>(query: SQL): Promise<T[]>;
   close(): Promise<void>;
 }
@@ -26,32 +28,39 @@ export async function openTestDatabase(): Promise<TestDatabase> {
   const url = process.env.DATABASE_URL;
 
   if (url) {
-    // One connection, like the import jobs, so temporary staging tables stay visible.
-    const client = postgres(url, { onnotice: () => {}, max: 1 });
-    const db = withStager(drizzlePostgres({ client }), copyRows(client));
+    const client = postgres(url, { max: 1, max_lifetime: 0, onnotice: () => {} });
+    const db = drizzlePostgres({ client });
     await migratePostgres(db, { migrationsFolder });
     return {
       backend: "postgres",
-      db,
-      rows: async <T>(query: SQL) => (await db.execute(query)) as unknown as T[],
+      db: Object.assign(db, connectForImport()),
+      rows: (query) => rows(db, query),
       close: () => client.end(),
     };
   }
 
   const client = new PGlite({ extensions: { postgis, pg_trgm } });
-  // PGlite has no COPY from a stream.
-  const plain = drizzlePglite({ client });
-  const db = withStager(plain, (table, rows) => insertRows(plain, table, rows));
+  const db = drizzlePglite({ client });
+  // PGlite has one physical session. Reset its locks and temporary tables
+  // where a real import would close its connection.
+  const connection: ImportDb = {
+    async withSession(work) {
+      try {
+        return await work(db, (table, rows) => insertRows(db, table, rows));
+      } finally {
+        await db.execute(sql`DISCARD ALL`);
+      }
+    },
+  };
   await migratePglite(db, { migrationsFolder });
   return {
     backend: "pglite",
-    db,
-    rows: async <T>(query: SQL) => (await db.execute(query)).rows as T[],
+    db: Object.assign(db, connection),
+    rows: (query) => rows(db, query),
     close: () => client.close(),
   };
 }
 
-// For tests that need postgres.js-only features such as COPY.
 export const hasRealPostgres = Boolean(process.env.DATABASE_URL);
 
 // Empties the shop tables, for tests that load their own shops.

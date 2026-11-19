@@ -7,7 +7,7 @@ import {
 
 export type Db = PgAsyncDatabase<PgQueryResultHKT>;
 
-// postgres.js returns rows as an array; PGlite (used by local tests) wraps them.
+// postgres.js returns rows as an array. node-postgres and PGlite return { rows }.
 export async function rows<T>(db: Db, query: SQL): Promise<T[]> {
   const result = (await db.execute(query)) as unknown;
   return Array.isArray(result) ? (result as T[]) : (result as { rows: T[] }).rows;
