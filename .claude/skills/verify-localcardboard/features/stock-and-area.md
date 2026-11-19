@@ -29,7 +29,7 @@ Preconditions:
 - **Area needs both.** Run `$V search --place 36.154,-95.9928 bolt`. Exit code 1 and `search: --place needs --miles`.
 - **One shop.** Read a slug with `$V sql shops 'SELECT slug, name FROM shop ORDER BY slug'`, then run `$V search 'shop:<slug> bolt'`. Every card line lists that shop and no other.
 - **Made-up stock.** Run `$V run dev-stock -- npm run -s dev-stock`. It prints `dev-stock: N made-up stock lines written`. Then `$V sql stock-count "SELECT count(*), count(DISTINCT shop_id) FROM stock_line WHERE source = 'made-up'"` gives N and 16, and `$V search bolt` still lists shops.
-- **Refuses another database.** Take the label off the run's database: `$V sql unlabel "COMMENT ON DATABASE lcb_verify_<checkout folder> IS NULL"`. Run `$V run dev-stock-refused -- npm run -s dev-stock`. Exit code 1, a message that the database isn't labelled a development one, and `$V sql stock-after 'SELECT count(*) FROM stock_line'` is unchanged. Put the label back with `COMMENT ON DATABASE … IS 'development'`.
+- **Refuses another database.** Take the label off the run's database: `$V sql unlabel "COMMENT ON DATABASE <database> IS NULL"`, with the database name `$V doctor` prints (`lcb_verify_…`). Run `$V run dev-stock-refused -- npm run -s dev-stock`. Exit code 1, a message that the database isn't labelled a development one, and `$V sql stock-after 'SELECT count(*) FROM stock_line'` is unchanged. Put the label back with `$V sql relabel "COMMENT ON DATABASE <database> IS 'development'"`.
 
 ## Gotchas
 
