@@ -12,7 +12,6 @@ RUN_DIR="${LCB_VERIFY_HOME:-$HOME/lcb-verify}/$NAME"
 EVIDENCE="$RUN_DIR/evidence"
 STATE="$RUN_DIR/state"
 SOURCE_DB="${LCB_VERIFY_SOURCE_DB:-localcardboard}"
-# postgres.js and drizzle-kit ignore ?host= in the URL, so the socket goes in PGHOST.
 export PGHOST="${PGHOST:-/var/run/postgresql}"
 URL="postgresql:///$DB"
 
