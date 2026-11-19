@@ -1,10 +1,10 @@
 import { asc, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { runImport, type ImportSource } from "@/db/import-run";
-import { rows } from "@/db/query";
+import { rows, type Db } from "@/db/query";
 import { importRun } from "@/db/schema";
 import { BrakeError } from "@/lib/safety-brake";
-import { openTestDatabase, type TestDatabase } from "./db";
+import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
 
 const SOURCE = "stand-in";
 
@@ -171,6 +171,69 @@ describe("runImport", () => {
     });
   });
 
+  it.runIf(hasRealPostgres).for([
+    { first: "newer", force: false, snapshot: "newer", status: "unchanged" },
+    { first: "older", force: false, snapshot: "newer", status: "succeeded" },
+    { first: "newer", force: true, snapshot: "older", status: "succeeded" },
+  ])(
+    "waits for an overlapping run of the same source with the $first file first (force=$force), then logs $status",
+    { timeout: 15_000 },
+    async ({ first, force, snapshot, status }, { onTestFinished }) => {
+      const other = await openTestDatabase();
+      onTestFinished(() => other.close());
+      await database.rows(sql`CREATE TABLE stand_in_snapshot AS SELECT 'initial'::text AS line`);
+      onTestFinished(async () => {
+        await database.rows(sql`DROP TABLE stand_in_snapshot`);
+      });
+
+      const newerFile = file({ lines: ["newer"] });
+      const olderFile = file({
+        uri: "https://example.com/stand-in-20261027.txt",
+        updatedAt: new Date("2026-10-27T21:00:41Z"),
+        lines: ["older"],
+      });
+      async function saveSnapshot(tx: Db) {
+        await tx.execute(
+          sql`UPDATE stand_in_snapshot SET line = (SELECT line FROM stand_in_staging)`,
+        );
+        return { saved: 1 };
+      }
+      const [firstFile, waitingFile] =
+        first === "newer" ? [newerFile, olderFile] : [olderFile, newerFile];
+      const waiting = standIn(waitingFile);
+      const [backend] = await other.rows<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`);
+      const blockedByFirst = sql`SELECT 1 WHERE pg_backend_pid() = ANY(pg_blocking_pids(${backend!.pid}))`;
+
+      let waitingRun: ReturnType<typeof runImport> | undefined;
+      let readsBeforeCommit: number | undefined;
+      const firstOutcome = await runImport(database.db, {
+        ...standIn(firstFile).source,
+        async save(tx) {
+          const counts = await saveSnapshot(tx);
+          waitingRun = runImport(other.db, { ...waiting.source, save: saveSnapshot }, { force });
+          // Hold the first commit until PostgreSQL sees the second run waiting on this connection.
+          // Without source locking, it gets as far as updating the same snapshot row.
+          await expect.poll(() => rows(tx, blockedByFirst), { timeout: 10_000 }).toHaveLength(1);
+          readsBeforeCommit = waiting.calls.read;
+          return counts;
+        },
+      });
+      const waitingOutcome = await waitingRun;
+
+      expect(firstOutcome).toMatchObject({ status: "succeeded" });
+      expect
+        .soft(await database.rows(sql`SELECT line FROM stand_in_snapshot`))
+        .toEqual([{ line: snapshot }]);
+      expect.soft(waitingOutcome).toMatchObject({ status, fileUri: waitingFile.uri });
+      expect.soft(readsBeforeCommit).toBe(0);
+      expect.soft(waiting.calls.read).toBe(status === "succeeded" ? 1 : 0);
+      expect(await runs()).toMatchObject([
+        { status: "succeeded", fileUpdatedAt: firstFile.updatedAt, fileUri: firstFile.uri },
+        { status, fileUpdatedAt: waitingFile.updatedAt, fileUri: waitingFile.uri },
+      ]);
+    },
+  );
+
   it("saves what a source refreshes from an unchanged file, without reading it, in one transaction with the unchanged row", async () => {
     await runImport(database.db, standIn(file()).source);
     const refreshing = (failSaving?: Error) => {
@@ -266,6 +329,28 @@ describe("runImport", () => {
       ]);
       expect(await staged()).toBeNull();
     });
+
+    it.runIf(hasRealPostgres)(
+      "when the connection holding the source lock is lost before a save that needs no staging",
+      async ({ onTestFinished }) => {
+        const other = await openTestDatabase();
+        onTestFinished(() => other.close());
+        const [backend] = await other.rows<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`);
+        const save = vi.fn(async () => ({ saved: 1 }));
+        const outcome = await runImport(other.db, {
+          ...standIn(file()).source,
+          staging: {},
+          read: async () => {
+            await database.rows(sql`SELECT pg_terminate_backend(${backend!.pid}, 3000)`);
+          },
+          save,
+        });
+
+        expect(outcome).toMatchObject({ status: "failed", error: expect.any(String) });
+        expect(save).not.toHaveBeenCalled();
+        expect(await runs()).toMatchObject([{ status: "failed", fileUpdatedAt: oct28 }]);
+      },
+    );
 
     it("when a safety brake stops it, logging what the brake would have removed", async () => {
       const share = { what: "lines", wouldGo: 2, outOf: 3 };
