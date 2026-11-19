@@ -218,6 +218,17 @@ function oracleIdProblem(value: string): string | undefined {
   return ORACLE_ID.test(value) ? undefined : `"${value}" isn't an oracle ID`;
 }
 
+// Kinds of promo (#91, part of #43): research note §2, "Kinds of promo". Scryfall
+// also takes each without its underscore (is:judgegift, Oct 30, 2026).
+export const promoKinds = listed(
+  `prerelease release buyabox giftbox gameday fnm judge_gift/judgegift league
+   arena_league/arenaleague player_rewards/playerrewards media_insert/mediainsert instore
+   convention set_promo/setpromo intro_pack/intropack
+   planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
+   datestamped stamped playtest`,
+  { built: true },
+);
+
 // The is:, has: and not: words (the research note's §4 tables), grouped by the
 // ticket that builds them.
 const isValues: Record<string, ValueSpec> = {
@@ -258,16 +269,7 @@ const isValues: Record<string, ValueSpec> = {
   // Lists and flags (#89, part of #43): research note §2, "Lists and flags". Scryfall
   // ignores is:online: "Checking if cards are “online” is not supported" (Oct 30, 2026).
   ...listed("gamechanger reserved booster promo spotlight/story digital", { built: true }),
-  // Kinds of promo (#91, part of #43): research note §2, "Kinds of promo". Scryfall
-  // also takes each without its underscore (is:judgegift, Oct 30, 2026).
-  ...listed(
-    `prerelease release buyabox giftbox gameday fnm judge_gift/judgegift league
-     arena_league/arenaleague player_rewards/playerrewards media_insert/mediainsert instore
-     convention set_promo/setpromo intro_pack/intropack
-     planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
-     datestamped stamped playtest`,
-    { built: true },
-  ),
+  ...promoKinds,
   // Universes Beyond and the special foils (#92, part of #43): research note §2,
   // "Universes Beyond and special foils". Scryfall takes is:ub and is:notub too (Oct
   // 30, 2026), as prefer: does.

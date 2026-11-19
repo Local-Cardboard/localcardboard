@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-Confirmed against the code as PR #468 left it (Nov 18, 2026).
+Confirmed for PR #479 (Nov 19, 2026). It shares the existing promo words with their SQL group. The proof checked all eight properties on 168,421 texts.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ See the newest change to the covered code:
 git log --oneline -3 -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
 ```
 
-If the top line is not PR #468's commit (its title ends `(#468)`), the code changed after the check was last confirmed and the check may no longer describe it: follow "When the code changes" before trusting a pass. Then name that PR here in place of #468, in the same PR as the change. A PR is named, not a commit, because a squash merge gives the change a new commit.
+If the top line is not PR #479's commit (its title ends `(#479)`), the code changed after the check was last confirmed and the check may no longer describe it: follow "When the code changes" before trusting a pass. Then name that PR here in place of #479, in the same PR as the change. A PR is named, not a commit, because a squash merge gives the change a new commit.
 
 ## Run it
 
