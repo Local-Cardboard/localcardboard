@@ -212,7 +212,7 @@ search() {
 }
 
 # One SQL statement against the run's database, kept like any other step: the
-# read-only second view of what a command stored.
+# second view of what a command stored. It runs whatever statement it is given.
 sql() {
   [ $# -eq 2 ] || die "sql takes a label and one statement"
   run "$1" -- psql -X -d "$DB" -v ON_ERROR_STOP=1 -c "$2"

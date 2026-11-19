@@ -26,7 +26,7 @@ $V launch          # the database only: enough for search, stock and imports
 $V launch --web    # the database and the dev site
 ```
 
-- The database is `lcb_verify_<checkout folder>`, a copy of the development database `localcardboard` (about 110,000 printings, 16 shops, made-up stock at each). The copy takes about 20 seconds. `LCB_VERIFY_SOURCE_DB` names another database to copy.
+- The database is `lcb_verify_<name>`, where the name is the checkout folder's in lower case with every other character turned into `_` (`doctor` prints it), a copy of the development database `localcardboard` (about 110,000 printings, 16 shops, made-up stock at each). The copy takes 8 to 20 seconds. `LCB_VERIFY_SOURCE_DB` names another database to copy.
 - Launch then runs this checkout's `db:migrate`, so a migration under test is applied to the copy and never to `localcardboard`.
 - `--empty` starts instead from an empty database with this checkout's migrations and the shop file loaded: no cards, no stock. Use it for an import's first run.
 - `--fresh` builds everything from nothing on a machine with no development database: migrations, `import:shops`, `import:scryfall`, `import:prices`, `import:tags`, `dev-stock`. It downloads Scryfall's and MTGJSON's files (about 150 MB) and takes about three and a half minutes. Don't use it where a development database exists.
@@ -59,7 +59,7 @@ $V page / home                                               # status, HTML and 
 
 - `search` takes exactly what `npm run search --` takes. Its usage is the comment at the top of `src/db/search/command.ts`. Quote the search so the shell passes it whole.
 - `run <label> -- <command…>` is for every other command: an import, `dev-stock`, `side-by-side -- --ours`. The exit code is the command's own.
-- `sql <label> '<statement>'` is the read-only second view after a command that writes: read the rows it should have changed.
+- `sql <label> '<statement>'` is the second view after a command that writes: read the rows it should have changed. It runs any one statement, so it can also write; a recipe that uses it to write says how to put the baseline back.
 - `page <path> [label]` needs `launch --web`. It saves the HTML and, through `npm run motion:frames`, a picture, and exits 1 unless the page answered 200. For clicks and typing use `MOTION_CHECK_URL=http://127.0.0.1:<port> npm run motion:frames -- <path> <steps>` (steps and selectors are documented at the top of `src/tools/motion-frames.ts`); select by role, attribute or `[class*=…]`, never by a CSS-module class name.
 - `eval "$($V env)"` sets the two variables in your own shell, for a command the helper can't wrap.
 
@@ -67,7 +67,7 @@ Never run `npm test` against the run's database or `localcardboard`: tests reset
 
 ## Evidence
 
-Evidence goes to `~/lcb-verify/<checkout folder>/evidence/` (`LCB_VERIFY_HOME` moves `~/lcb-verify`), one numbered file a step: `03-search.txt` holds the command, the database, the commit, the time, the exit code, stdout and stderr; a page gives `04-home.html` and `04-home.png`. Look at each picture before citing it.
+Evidence goes to the run folder `doctor` prints, `~/lcb-verify/<name>/evidence/` (`LCB_VERIFY_HOME` moves `~/lcb-verify`), one numbered file a step: `03-search.txt` holds the command, the database, the commit, the time, the exit code, stdout and stderr; a page gives `04-home.html` and `04-home.png`. Look at each picture before citing it.
 
 A proof meets these standards:
 

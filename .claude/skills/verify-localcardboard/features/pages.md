@@ -22,7 +22,7 @@ Preconditions:
 
 - **Home screen.** Run `$V page / home`. It prints `GET … -> 200`, and exits 0. The saved HTML contains `<h1>Local Cardboard</h1>` and `Coming soon to Tulsa`; the picture shows the heading and that line.
 - **Motion test page.** Run `$V page /motion-test motion`. It prints `-> 200`. The saved HTML has the title `Motion test page`; the picture shows the test page's demos.
-- **Search icon.** Run `MOTION_CHECK_URL=http://127.0.0.1:<port> npm run motion:frames -- /motion-test 'click:[role=search] input' --at=0,200,400 --out=$HOME/lcb-verify/<checkout folder>/evidence/icon.png`. The strip has three frames: the search field shows a magnifier at 0 ms and a fan of cards at 200 and 400 ms.
+- **Search icon.** Run `MOTION_CHECK_URL=http://127.0.0.1:<port> npm run motion:frames -- /motion-test 'click:[role=search] input' --at=0,200,400 --out=<run folder>/evidence/icon.png`, with the port and the run folder `$V doctor` prints. The strip has three frames: the search field shows a magnifier at 0 ms and a fan of cards at 200 and 400 ms.
 - **Missing page.** Run `$V page /no-such-page missing`. It prints `-> 404` and `no picture: the page didn't load`, and exits 1, which is the expected result here.
 
 ## Gotchas

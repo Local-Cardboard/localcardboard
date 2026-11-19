@@ -241,6 +241,16 @@ describe("writing search text", () => {
       expect(withoutSpans(read(writeSearch(first)).root), text).toEqual(withoutSpans(first));
     }
   });
+
+  it("writes a term whose minus sign a minus sign before its brackets undid so it reads back", () => {
+    // Read after a minus sign, these are a name word or, a name word -a, collector
+    // number 8a: bare they would be a connector, "not a", and cn:8 then a.
+    const texts = ["-(-or)", "-(-AND)", "-((-or", "-(--a)", "-(--)", "-(-cn:8a)", "a -(-or) b"];
+    for (const text of texts) {
+      const first = read(text).root;
+      expect(withoutSpans(read(writeSearch(first)).root), text).toEqual(withoutSpans(first));
+    }
+  });
 });
 
 describe("search words", () => {

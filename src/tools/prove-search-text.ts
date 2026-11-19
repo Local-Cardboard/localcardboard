@@ -49,8 +49,7 @@ const PIECES = [
   "include:extras",
   "++", // unique:prints, by its shorthand
   // A display option alone in brackets: with no space on either side, taking it out
-  // joins its neighbours (the known break GLUED, below), which separate pieces reach
-  // only with --deep.
+  // brings its neighbours together, which separate pieces reach only with --deep.
   "(order:cmc)",
 ];
 // --deep checks one piece more.
@@ -96,26 +95,7 @@ type Property = keyof typeof PROPERTIES;
 // a run pass: add one only after the break is reported to Ronny, with the date, and
 // remove it in the PR that fixes the code (the skill, "Known breaks").
 
-// Nov 18, 2026: a term whose minus sign a minus sign before its brackets undoes is
-// written bare, and read back as something else: `-(-or)` as `or`, a connector;
-// `-(--a)` as `-a`, the opposite; `-(-cn:8a)` as `cn:8a`, which is `cn:8 a`.
-const UNDONE_MINUS = /-\([\s(]*-(or|and|-|cn:8[^\s()])/;
-// Nov 18, 2026: a bracketed part that goes entirely (every term in it is the display
-// option's) with no space on either side is cut out brackets and all, joining its
-// neighbours: clearing order: in `a(order:cmc)b` gives `ab`. What the joined text
-// reads as differs case by case, so it shows under every set and clear property. The
-// pattern is any bracket touching a neighbour outside it, so until the code is fixed
-// such texts are in effect unchecked for set and clear.
-const GLUED = /[^\s(]\(|\)[^\s)]/;
-const KNOWN: Partial<Record<Property, RegExp>> = {
-  "writes-back-the-same": UNDONE_MINUS,
-  "set-takes-effect": GLUED,
-  "set-keeps-the-search": GLUED,
-  "set-twice-is-once": GLUED,
-  "clear-removes": GLUED,
-  "clear-keeps-the-search": GLUED,
-  "clear-twice-is-once": GLUED,
-};
+const KNOWN: Partial<Record<Property, RegExp>> = {};
 
 interface Break {
   text: string;
@@ -184,7 +164,13 @@ function without(part: Part | null, word: string, value: string | undefined): st
 function optionsBesides(reading: SearchReading, word: string, value: string | undefined): string {
   const all = displayOptionsOf(reading);
   const options: Partial<DisplayOptions> = { ...all };
-  const others = (terms: Term[]) => terms.filter((term) => !isFor(term, word, value)).map(termKey);
+  // Without each term's own minus sign: the reader moves one from before the brackets onto
+  // a term left alone in them (`-(x)` is `-x`), and what a minus sign means for a display
+  // option is already in the options in effect.
+  const others = (terms: Term[]) =>
+    terms
+      .filter((term) => !isFor(term, word, value))
+      .map((term) => termKey({ ...term, negated: false }));
   const replaced = others(all.replaced);
   const bracketed = others(all.bracketed);
   delete options.replaced;
