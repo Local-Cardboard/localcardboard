@@ -16,6 +16,11 @@ it.each([
     expected: { code: "true", search_text: "true" },
   },
   {
+    source: "docs/proof.mjs",
+    target: "src/tools/prove-search-text.mjs",
+    expected: { code: "true", search_text: "true" },
+  },
+  {
     source: "docs/old.md",
     target: "docs/new.md",
     expected: { code: "false", search_text: "false" },

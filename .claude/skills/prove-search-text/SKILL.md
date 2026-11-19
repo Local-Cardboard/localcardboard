@@ -55,6 +55,8 @@ npm run prove:search-text -- --deep            # up to 5 pieces, 5,399,043 gener
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 ```
 
+The usual and deep scopes use up to four available CPUs. `--text` checks one text directly.
+
 Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. It is not part of `npm test`. CI runs the usual scope when a change touches `src/lib/search/`, `src/lib/scryfall/languages.ts` or this tool, and fails on a `BROKEN` line; a pass there doesn't replace `--deep`.
 
 Each property prints as `holds`, `known` or `BROKEN`. The run exits 1 when any property is `BROKEN`. The expected result is all eight holding, exit 0.
