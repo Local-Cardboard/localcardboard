@@ -1,3 +1,10 @@
+/* ui-sdk's default look sits in the components layer: above Tailwind's base styles, so
+   they don't reset it, and below its utilities, so a class still wins. The ui-sdk layer
+   is declared above both (node_modules/@ui-sdk/react/docs/installation.md). */
+@layer ui-sdk;
+@import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
+
 :root {
   color-scheme: light dark;
   font-family: system-ui, sans-serif;

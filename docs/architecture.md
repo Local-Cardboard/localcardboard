@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [Local-Cardboard/localcardboard](https://github.com/Local-Cardboard/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) and M8 (search, spec #35) are merged, with search deepening (#173). M10 (deepening, spec #187) is built, as version 0.5.0, in its build PR (#188). GitHub Issues and milestones track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Nov 19, 2026 (Bun installs dependencies) |
+| **Last updated** | Nov 19, 2026 (Tailwind styles the site, decision 88) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -178,7 +178,6 @@ Each decision is an ADR in [`adr/`](adr/), one file per decision: decision 4 is 
 | How the business makes money (a small shop fee after the pilot is under consideration; must fit Wizards' Fan Content Policy and keep card data free; MTGJSON's developer sees no restriction on fees, and Moxfield accepts a shop listing fee if players never pay, see §6) and whether to support MTGJSON on Patreon | Nothing in the pilot build | After pilot | Ronny |
 | Analytics: whether to run any, and which tool | Privacy section; Cloudflare config | Before launch | Ronny |
 | Uptime monitoring and import-failure alerts | Observability section | Before launch | Ronny + Claude |
-| Styling approach (e.g. Tailwind or plain CSS) | First UI milestone | Once Paper designs exist | Ronny + Claude |
 | Move to TypeScript 7 | Nothing; TS 6 works | Once typescript-eslint supports it (expected with TS 7.1) | Claude |
 | Move to Drizzle 1.0 final, and check whether drizzle-kit still drops NOT NULL from a generated column it adds or changes ([decision 52](adr/0052-generated-lookup-columns.md)). If that's fixed, the restoring migrations stop; the schema test stays | Nothing; RC pinned | Once released, in its own small PR | Claude |
 | How shop details stay current at scale (confirmation emails, hours from inventory systems, shop self-service) | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny + Claude |
