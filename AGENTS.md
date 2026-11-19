@@ -42,4 +42,5 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | Motion inspector code avoids the four mistakes in `src/dev/motion-inspector/README.md` | reviewer |
 | Where a design skill the `design-router` names and `DESIGN.md` disagree, the skill wins and `DESIGN.md` changes to match | reviewer; every Paper builder and council reviewer loads the router |
 | An icon beside a label is cropped to its drawing and its side padded one step less (`DESIGN.md`, "Icons") | `test/icon-balance.test.ts` for the check; `npm run icon:balance` on each Paper button, in the board audit (`docs/agents/design.md`) |
+| CI considers both paths of a renamed file when choosing checks | `test/ci-change-detection.test.ts` |
 | A PR that changes product code (`drizzle`, or `src` outside `src/dev` and `src/tools`) gets one Greptile review when it is ready: comment `@greptileai review this at plus` on it. Docs-only and dev-tooling PRs are not sent (decision 84) | reviewer |
