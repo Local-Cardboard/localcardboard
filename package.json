@@ -11,7 +11,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint . --max-warnings 0 && prettier --check . && knip --no-progress",
+    "lint": "eslint . --max-warnings 0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ && prettier --check . && knip --no-progress",
     "format": "prettier --write .",
     "prepare": "simple-git-hooks",
     "typecheck": "next typegen && tsc --noEmit",
