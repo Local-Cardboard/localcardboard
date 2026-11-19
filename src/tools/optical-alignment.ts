@@ -6,7 +6,7 @@
 //
 //   npm run optical:align -- rule --mark chevron --trait pointed,thin-short --setting after-label --axis y
 //   npm run optical:align -- picks
-//   npm run optical:align -- rows snippet.html --selector '#icon' --axis y [--steps=-2..2] [--half]
+//   npm run optical:align -- rows snippet.html --selector '#icon' --axis y [--steps=-2..2] [--half] [--out <file.png>]
 //   npm run optical:align -- measure snippet.html --selector '#icon'
 //
 // rule     prints the matching rule, its move and the picks behind it, or "no rule: ask
@@ -582,6 +582,7 @@ async function rowsCommand(
   axis: "x" | "y",
   range: string,
   half: boolean,
+  out = join(tmpdir(), `optical-rows-${Date.now()}.png`),
 ) {
   const bounds = /^(-?\d+)\.\.(-?\d+)$/.exec(range);
   if (!bounds || Number(bounds[1]) > Number(bounds[2]))
@@ -621,7 +622,6 @@ async function rowsCommand(
     await page.setContent(`<!doctype html><style>${PAGE_STYLE}
 body{display:flex;gap:24px;width:max-content;align-items:flex-start}figure{margin:0}img{display:block;outline:1px solid #333}
 figcaption{margin-top:8px;font:500 32px/40px Commissioner;color:#ccc}b{color:#fff;margin-right:8px}</style>${cells}`);
-    const out = join(tmpdir(), `optical-rows-${Date.now()}.png`);
     writeFileSync(out, await page.locator("body").screenshot({ scale: "css" }));
     console.log(out);
     console.log(
@@ -639,7 +639,7 @@ figcaption{margin-top:8px;font:500 32px/40px Commissioner;color:#ccc}b{color:#ff
 const USAGE = `Usage:
   npm run optical:align -- rule [--mark <mark>] --trait <trait,...> --setting <setting> --axis x|y|size|padding
   npm run optical:align -- picks
-  npm run optical:align -- rows <file.html> --selector <css> --axis x|y [--steps=-2..2] [--half]
+  npm run optical:align -- rows <file.html> --selector <css> --axis x|y [--steps=-2..2] [--half] [--out <file.png>]
   npm run optical:align -- measure <file.html> --selector <css>`;
 
 async function main() {
@@ -653,6 +653,7 @@ async function main() {
       selector: { type: "string" },
       steps: { type: "string", default: "-2..2" },
       half: { type: "boolean", default: false },
+      out: { type: "string" },
     },
   });
   const [command, path] = positionals;
@@ -663,7 +664,14 @@ async function main() {
     if (command === "measure") return measureCommand(path, values.selector).then(() => 0);
     if (values.axis !== "x" && values.axis !== "y")
       throw new Error("rows takes --axis x or --axis y.");
-    return rowsCommand(path, values.selector, values.axis, values.steps, values.half).then(() => 0);
+    return rowsCommand(
+      path,
+      values.selector,
+      values.axis,
+      values.steps,
+      values.half,
+      values.out,
+    ).then(() => 0);
   }
   console.error(USAGE);
   return 2;

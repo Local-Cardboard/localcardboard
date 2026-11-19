@@ -20,8 +20,10 @@ Describe the item with the words in `picks.json`, `features`: its `mark`, its `t
 npm run optical:align -- rule --mark chevron --trait pointed,thin-short --setting after-label --axis y
 ```
 
-- **A rule matches:** apply its move (plus is down or right) from where plain centring puts the item. The output names the picks behind it. A rule with one pick behind it is one opinion about one case: apply it only to a case that is plainly the same, and treat anything else as no rule.
-- **"no rule: ask Ronny", or a tie:** go to step 2. Do not apply a "nearest" rule.
+Run the lookup; do not read `picks.json` and reason from it. Its answer is final:
+
+- **A rule matches:** apply its move (plus is down or right) from where plain centring puts the item. The output names the picks behind it.
+- **"no rule: ask Ronny", or a tie:** go to step 2. The item stays at plain centring, with no offset, until Ronny picks. A case that is almost one he judged is still no rule: a one-digit pill that measures nearly a circle is a pill, and his pick for a digit in a circle does not carry over. A move made on your own judgment is wrong even when you say so.
 - **A word is missing from the list:** that is a new case. Go to step 2.
 
 Moves are whole pixels. Ronny's best for the close mark after a chip label was 0.5px, with 1px as the whole-pixel answer; use a half pixel only where he picked one.
@@ -31,10 +33,12 @@ Moves are whole pixels. Ronny's best for the close mark after a chip label was 0
 Make the versions with the tool, so the steps are exact:
 
 ```
-npm run optical:align -- rows snippet.html --selector '#icon' --axis y
+npm run optical:align -- rows snippet.html --selector '#icon' --axis y --out rows-y.png
 ```
 
-The snippet is the item in its real container, with the real font, size and padding. The output is one PNG and each version's measured distances.
+The snippet is the item in its real container, with the real font, size and padding. The output is one PNG and each version's measured distances. Keep the default steps, so the plain-centring version sits in the middle.
+
+Give Ronny the image and the letters, and nothing that leans on him: no "C puts the ink in the middle", no guess at which he will pick. Where the ink's centre falls has not predicted his picks.
 
 Ronny judges on the "Optical alignment tests" page in Paper (`docs/agents/design.md`). Every row there follows the same layout, and he asked for it after a mixed one confused him:
 
@@ -66,7 +70,7 @@ After applying a move in code, measure it:
 npm run optical:align -- measure snippet.html --selector '#icon'
 ```
 
-Compare the edge-to-ink distances with the plain-centring ones: they should differ by the move, and by nothing else. On a Paper board, read the offset back from `get_jsx`.
+Compare the edge-to-ink distances with the plain-centring ones: they should differ by the move, and by nothing else. Put both sets of numbers in the reply to Ronny. On a Paper board, read the offset back from `get_jsx`.
 
 ## What this skill does not cover
 
