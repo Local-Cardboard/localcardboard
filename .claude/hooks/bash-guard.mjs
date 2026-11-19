@@ -34,7 +34,7 @@ if (
   testsCardDatabase(commandsOf(call.tool_input?.command, { preserveAssignments: ["DATABASE_URL"] }))
 ) {
   process.stderr.write(
-    "Tests reset the tables they touch: point DATABASE_URL at localcardboard_test or a throwaway database (createdb <worktree name>), never localcardboard\n",
+    "Tests reset the tables they touch: never point DATABASE_URL at localcardboard. Leave it unset and `npm test` makes a database of its own\n",
   );
   process.exit(2);
 }
