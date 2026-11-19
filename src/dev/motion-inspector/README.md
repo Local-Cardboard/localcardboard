@@ -54,6 +54,19 @@ This repo is private.
   A Next route handler plus a page connection would replace it; `commands.ts` already holds the command set.
   Copy `rpc-client.ts`, `vite-plugin.ts` (`pickPage`) and `scripts/motion-mcp.mjs` from the original as the starting point, and its eight checks from the end of the original's `scripts/smoke.mjs`.
 
+## Four mistakes to flag
+
+Greptile caught three of these in M11's slice 3 after our own reviews had passed, and most of its eleven real findings were one of them (#267); the fourth came from slice 4. Flag code in this folder that makes one:
+
+- **Read it when it happened.** A take's copy says what an element was called and what a value was at the moment of the input or motion it describes.
+  Flag a label, text or value read from the page at copy time or at the playhead for something earlier in the take: a button that read "Show" when clicked has become "Hide".
+- **The element may be gone.** An element in a take or a saved capture may have left the page, or belong to an earlier page load.
+  Flag a read that takes it for attached (its root's style sheets, its place among its siblings, the same object after a reload) and has no answer for one that isn't.
+- **A command that fails changes nothing.** A command or shortcut that turns its input down (a selector that matches nothing, a bad time, a refused prompt) leaves the take, the playhead, playback and the scope as they were.
+  Flag one that stops playback, leaves the timeline or clears something before its last check, and a catch that puts back only part of what it changed (findings 13 to 17 of #266, then the same mistake in the fix for one of Greptile's comments).
+- **Not every click has a pointer.** A click fired by Enter, Space or a script reports the pointer at (0, 0) and has no press before it.
+  Flag pointer logic (comparing positions, pairing a click with a press) that treats every click as the pointer's.
+
 ## Architecture
 
 One shared engine; the panel, shortcuts and Agentation bridge are thin clients.
