@@ -92,6 +92,8 @@ export default defineConfig([
     files: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
     ignores: ["src/dev/**"],
     plugins: { shadcn },
+    // ui-sdk's components count as the design system's, so their className is checked.
+    settings: { shadcn: { componentImports: ["^@ui-sdk/react/"] } },
     rules: {
       "shadcn/no-raw-colors": "error",
       "shadcn/no-arbitrary-values": "error",
