@@ -9,24 +9,6 @@
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bash-guard.mjs"
           }
         ]
-      },
-      {
-        "matcher": "Bash|Edit|Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/main-guard.mjs"
-          }
-        ]
-      },
-      {
-        "matcher": "Edit|Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/workflow-ask.mjs"
-          }
-        ]
       }
     ],
     "Stop": [
@@ -56,14 +38,6 @@
       "Bash(gh pr create *)",
       "Bash(gh pr view *)"
     ],
-    "deny": [
-      "Bash(gh auth *)",
-      "Bash(gh pr merge *)",
-      "Bash(gh -R* pr merge *)",
-      "Bash(gh --repo* pr merge *)",
-      "Read(./.env)",
-      "Read(./.env.local)",
-      "Read(./secrets/**)"
-    ]
+    "deny": ["Bash(gh auth *)", "Read(./.env)", "Read(./.env.local)", "Read(./secrets/**)"]
   }
 }

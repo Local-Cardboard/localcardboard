@@ -73,7 +73,7 @@ colors:
   cream-200: "#F4DAB2"
   cream-300: "#E9CCA1"
   brown-900: "#542404" # Sev
-  # Roles: 436 Paper tokens, `--color-<light|dark>-<kind>-<family>-<level>`.
+  # Roles: 364 Paper tokens, `--color-<light|dark>-<kind>-<family>-<level>`.
   # The ones every screen uses are in "Colors" below; Paper holds the rest.
 
 typography:
@@ -203,7 +203,7 @@ What exists so far is four foundations and the brand marks:
 - **Nested corners share one centre.** The inner radius is the container's radius minus the padding between them ("Shapes").
 - **Colour, spacing, typography and shapes are drawn.** Elevation, icons, motion and wide-screen layout are still to come; their order is not decided. The order boards are drawn in: `docs/agents/design.md`, "Order".
 
-**Rules from outside the design** that every screen obeys are in `AGENTS.md`, "Hard rules": the one on Scryfall's images and the one on crediting prices. The price credit appears once, in the site's footer, and is not repeated beside each price (Ronny, Nov 17, 2026).
+**Rules from outside the design** that every screen obeys: Scryfall's images are never cropped, altered, blurred or watermarked, and keep artist and copyright visible (`AGENTS.md`, "Hard rules"). The site credits MTGJSON and TCGplayer in a visible place: once, in the footer, and not beside each price (the MTGJSON developer's condition for using its prices; Ronny, Nov 17, 2026). Use [MTGJSON's brand assets](https://mtgjson.com/brand-assets/) unaltered.
 
 ## Brand
 
@@ -213,7 +213,7 @@ What exists so far is four foundations and the brand marks:
 
 ## Colors
 
-**In Paper.** The palette is on "Color / Shades"; what each colour is for is on "Color / Light" and "Color / Dark", and those roles are the file's 436 colour tokens.
+**In Paper.** The palette is on "Color / Shades"; what each colour is for is on "Color / Light" and "Color / Dark", and those roles are the file's 364 colour tokens.
 
 **Decided (Ronny, Nov 17, 2026):** the site ships in both light and dark. It is designed one mode at a time, dark first: boards and components are drawn in dark, and light follows once dark is done.
 

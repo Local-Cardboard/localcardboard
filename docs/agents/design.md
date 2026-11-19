@@ -1,6 +1,6 @@
 # Designing with Ronny
 
-How a board is made, read, changed and reviewed. What the boards hold, and what is and isn't decided, is `DESIGN.md`: read it before any design work. A builder that changes a board follows `docs/agents/paper-builder-brief.md`.
+How a board is made, read, changed and reviewed. What the boards hold, and what is and isn't decided, is `DESIGN.md`: read it before any design work.
 
 Cleared on Nov 17, 2026, and being rebuilt with Ronny one rule at a time.
 
@@ -34,11 +34,11 @@ Where the site must do something Paper can't show (how a long card name breaks, 
 - the behaviour the site must show, in words;
 - the browser test that proves it: which samples, at which widths and text sizes, in which engines.
 
-The CSS and markup are chosen when the component is built, where they can be run. The Typography board named three ways to keep a card name whole in three council rounds, and a reviewer broke each one in Chromium and WebKit (Nov 17, 2026).
+The CSS and markup are chosen when the component is built, where they can be run. The Typography board named three ways to keep a card name whole, and each one broke in Chromium and WebKit (Nov 17, 2026).
 
 ## Paper's limits
 
-What Paper does differently from a browser. A brief for a board's builder or reviewer names the ones that bear on it, so nobody finds them again by hitting them.
+What Paper does differently from a browser.
 
 - **Tokens are px.** Sizes and line heights can't be rem or unitless; the board states the code units in words.
 - **No saved text style.** Size, line height and letter spacing can't be bundled, so each style is a set of separate tokens.
@@ -59,9 +59,9 @@ What Paper does differently from a browser. A brief for a board's builder or rev
 
 ## Reading a board
 
-Call `get_guide` once, with `topic: "paper-mcp-instructions"`, before any other Paper call. `get_guide` takes only `topic`, and `list_resources`, which finds a file, takes none; a call that reads or changes a file takes its `fileId`. A brief that says "`fileId` on every call" makes the first call fail: Sol's did in four council rounds (Nov 17, 2026).
+Call `get_guide` once, with `topic: "paper-mcp-instructions"`, before any other Paper call. `get_guide` takes only `topic`, and `list_resources`, which finds a file, takes none; a call that reads or changes a file takes its `fileId`. Passing `fileId` to either of those two makes the call fail.
 
-Start with the board's outline (`get_tree_summary`), then read one cell at a time (`get_jsx`, `get_computed_styles`, a screenshot of that cell). Two reads are far larger than what they are usually wanted for: `get_basic_info` returns every token in the file with the list of boards (about 55 KB with 436 colour tokens), and `get_jsx` on a whole board returned 130 KB for Typography. Read the tokens with `get_tokens` and a board cell by cell instead.
+Start with the board's outline (`get_tree_summary`), then read one cell at a time (`get_jsx`, `get_computed_styles`, a screenshot of that cell). Two reads are far larger than what they are usually wanted for: `get_basic_info` returns every token in the file with the list of boards (about 55 KB with 364 colour tokens), and `get_jsx` on a whole board returned 130 KB for Typography. Read the tokens with `get_tokens` and a board cell by cell instead.
 
 ## Showing measurements
 
@@ -73,9 +73,9 @@ A board that teaches sizes shows them the way Ronny's reference does (Nov 17, 20
 - **Marks live in one layer named "Measures"** above each example, so the plain example is one click away.
 - **Show a roomy example first,** each step once, then the real rows.
 
-## Before a board is reviewed
+## Auditing a board by measurement
 
-The builder audits by measurement and reports the result. The audit is done when all five hold, read from `get_jsx` and `get_node_info`, never from a screenshot:
+A board is sound when all five hold, read from `get_jsx` and `get_node_info`, never from a screenshot:
 
 - every gap, padding and size inside an example is bound to a token;
 - every label on the board equals the value it labels;
@@ -83,15 +83,6 @@ The builder audits by measurement and reports the result. The audit is done when
 - a token no example uses is dropped, or the board says why it stays;
 - every rounded shape drawn inside another is concentric with it (`DESIGN.md`, "Nested corners"): read both radii and the padding, and inner = outer − padding, or 0; past a padding of 24 each shape has a step of its own.
 
-The Spacing board went to its first council without this, and scored 6, 8 and 6 on faults a measurement finds: roles its examples contradicted, gaps with no mark, a 36px gap off the scale.
+It also lines up: shared left edges and baselines, table columns at the same x across tables, marks at equal distances on both sides, the same job given the same gap, and the same chrome values as the sibling boards.
 
-## A council on a board
-
-The council's own rules are the `council` skill; this is what a board adds.
-
-- **Reviewers read the live board**, read-only, through their own Paper MCP: every provider's workers have it (`CLAUDE.local.md`, "Other agents").
-- **They score the design.** A way to build it in code is a note for the build and never lowers a score.
-- **They check that it lines up, by measurement:** shared left edges and baselines, table columns at the same x across tables, marks at equal distances on both sides, the same job given the same gap, and the same chrome values as the sibling boards. Three rounds that asked only whether the Spacing board was true ended at 9.5, 10 and 9.5; a reviewer then asked only this found fifteen things a pixel or two off.
-- **Sample cards, sets and prices are placeholders.** Nobody checks them against the card database or Scryfall: being right there is for the built site (Ronny, Nov 17, 2026).
-- **From round 2, the brief lists what the round before found and what changed**, and says what a must-change is: something false, self-contradictory, or sure to break on the site, with evidence. Fresh reviewers given neither find new small points every round: the Typography council went 10, then 9.5, from one reviewer on an unchanged scale.
-- **Two rounds running whose findings are all things Paper can't test:** pause the council and take those findings to Ronny for a decision.
+**Sample cards, sets and prices are placeholders.** Nobody checks them against the card database or Scryfall: being right there is for the built site (Ronny, Nov 17, 2026).

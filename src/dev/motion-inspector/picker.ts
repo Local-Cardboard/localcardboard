@@ -42,8 +42,8 @@ export function pointerOf(e: Event): Pointer {
 
 /**
  * Whether a click came from a pointer. One fired by Enter, Space or a script reports
- * the pointer at (0, 0) and a `detail` of 0 (CODING_STANDARDS.md, "Not every click
- * has a pointer").
+ * the pointer at (0, 0) and a `detail` of 0 (README.md, "Not every click has a
+ * pointer").
  */
 export function hasPointer(e: MouseEvent): boolean {
   return e.type !== "click" || e.detail !== 0;

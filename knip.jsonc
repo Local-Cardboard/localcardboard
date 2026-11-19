@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   // The Claude hooks .claude/settings.json runs. Knip's plugins find the rest: Next's
   // pages, package.json's scripts, Vitest's tests.
-  "entry": [".claude/hooks/{bash-guard,main-guard,workflow-ask,graph-update}.mjs"],
+  "entry": [".claude/hooks/{bash-guard,graph-update}.mjs"],
   // The hooks' exports too. Knip leaves the pages and test files its plugins find
   // alone; ESLint keeps their exports to what Next reads, and none (eslint.config.mjs).
   "includeEntryExports": true,

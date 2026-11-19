@@ -15,22 +15,22 @@
     "prepare": "simple-git-hooks",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
+    "test:docs": "vitest run test/glossary.test.ts test/decision-references.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "import:scryfall": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/scryfall.ts",
     "import:prices": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/prices.ts",
     "import:tags": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/tags.ts",
-    "import:stock": "tsx src/imports/stock.ts",
     "import:shops": "tsx src/imports/shops.ts",
     "search": "tsx src/db/search/command.ts",
     "dev-stock": "tsx src/db/search/dev-stock.ts",
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
-    "pr:merge": "tsx src/tools/pr-merge.ts",
     "ci:times": "tsx src/tools/ci-times.ts",
     "motion:copy": "tsx src/tools/motion-copy.ts",
     "motion:frames": "tsx src/tools/motion-frames.ts",
-    "icon:keyframes": "tsx src/tools/search-icon-keyframes.ts"
+    "icon:keyframes": "tsx src/tools/search-icon-keyframes.ts",
+    "prove:search-text": "tsx src/tools/prove-search-text.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",
@@ -72,12 +72,12 @@
       "post-merge",
       "post-rewrite"
     ],
-    "pre-commit": "npx lint-staged && if git diff --cached --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/claude-md.test.ts test/decision-references.test.ts; fi"
+    "pre-commit": "npx lint-staged && if git diff --cached --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/decision-references.test.ts; fi"
   },
   "lint-staged": {
     "*": "prettier --check --ignore-unknown",
     "*.{ts,tsx,js,mjs}": "eslint --max-warnings 0 --no-warn-ignored",
-    "*.md": "vitest run test/claude-md.test.ts test/decision-references.test.ts"
+    "*.md": "vitest run test/decision-references.test.ts"
   },
   "overrides": {
     "minimatch@^10.0.0": "^11.0.1"

@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [Local-Cardboard/localcardboard](https://github.com/Local-Cardboard/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) and M8 (search, spec #35) are merged, with search deepening (#173). M10 (deepening, spec #187) is built, as version 0.5.0, in its build PR (#188). GitHub Issues and milestones track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Nov 13, 2026 (M16, #407: one PR per spec, merged when Ronny says "merge"; how we work is in `docs/agents/workflow.md`) |
+| **Last updated** | Nov 18, 2026 (how-we-work rules removed; see `AGENTS.md`) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -159,7 +159,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 
 **Delivery**
 
-- Private GitHub repository in the `Local-Cardboard` organization. Each spec is built on one branch and goes into `main` through one PR, opened as a draft with its first ticket; small work with no spec is its own small PR ([decision 83](adr/0083-matts-workflow-one-pr-per-spec.md)). Each ticket is reviewed by the other vendor's model, and Greptile reads the spec's PR twice, when asked. Claude merges with `npm run pr:merge`, which refuses unless CI passed on the PR's last commit, only after Ronny says "merge" (`docs/agents/workflow.md`).
+- Private GitHub repository in the `Local-Cardboard` organization. Work reaches `main` through pull requests.
 - GitHub Actions runs tests, builds the site, and deploys to Vultr, keeping memory-heavy Next.js builds off the 4 GB server.
 
 ## 7. Alternatives considered

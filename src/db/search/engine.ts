@@ -125,7 +125,7 @@ export interface SearchWarning {
   text: string;
   kind: Exclude<Treatment["kind"], "searched"> | "skipped" | KeptTermWarning;
   reason: string;
-  // Where the stretch sits in the search text, so the search page can mark it (#179). A
+  // Where the stretch sits in the search text, so the search bar can mark it (#179). A
   // term's takes in its minus sign, and the brackets of a term alone in them, which
   // search leaves out with it (`-(kw:fly)`).
   span: Span;

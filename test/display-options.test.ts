@@ -41,6 +41,15 @@ describe("include:unstocked", () => {
     expect(readDisplayOptions("shock or firebolt -include:unstocked").unstockedShown).toBe(false);
   });
 
+  it("is off inside brackets with a minus sign before them, alone there or not", () => {
+    // The reader reads -(x) as -x, so the two must agree: taking order: out of the
+    // second leaves the first.
+    for (const text of ["shock -(include:unstocked)", "shock -(include:unstocked order:cmc)"]) {
+      expect(readDisplayOptions(text).unstockedShown, text).toBe(false);
+    }
+    expect(readDisplayOptions("shock -(-include:unstocked order:cmc)").unstockedShown).toBe(true);
+  });
+
   it("isn't include:extras", () => {
     expect(readDisplayOptions("shock include:extras").unstockedShown).toBe(false);
   });
@@ -423,6 +432,33 @@ describe("setting the sort", () => {
 describe("going back to name order", () => {
   it("removes every term for the word", () => {
     expect(clearDisplayOption("bolt order:usd t:goblin sort:cmc", "order")).toBe("bolt t:goblin");
+  });
+});
+
+describe("taking out a display option in brackets with nothing on one side", () => {
+  // The name words left, in the order of the text.
+  const names = (text: string) => readAnyLength(text).terms.map((term) => term.value);
+
+  it("leaves a space between neighbours it would otherwise join", () => {
+    expect(clearDisplayOption("a(order:cmc)b", "order")).toBe("a b");
+    expect(names(clearDisplayOption("a(order:cmc)b", "order"))).toEqual(["a", "b"]);
+    expect(clearDisplayOption("a (order:cmc)b", "order")).toBe("a b");
+    expect(clearDisplayOption("a(include:unstocked)b", "include", "unstocked")).toBe("a b");
+    expect(clearDisplayOption('a(order:cmc)"b c"', "order")).toBe('a "b c"');
+    expect(clearDisplayOption("!(order:cmc)b", "order")).toBe("! b");
+    expect(clearDisplayOption("a or(order:cmc)b", "order")).toBe("a or b");
+  });
+
+  it("leaves one beside the rewritten term, or before the one written at the end", () => {
+    expect(setDisplayOption("a(order:cmc)order:cmc", "order", "usd")).toBe("a order:usd");
+    expect(setDisplayOption("a(order:cmc)b", "order", "usd")).toBe("a b order:usd");
+    expect(names(setDisplayOption("a(order:cmc)b", "order", "usd"))).toEqual(["a", "b", "usd"]);
+  });
+
+  it("adds no space next to a bracket, or where one is left", () => {
+    expect(clearDisplayOption("(a(order:cmc))b", "order")).toBe("(a)b");
+    expect(clearDisplayOption("((order:cmc)b)", "order")).toBe("(b)");
+    expect(clearDisplayOption("a(order:cmc) b", "order")).toBe("a b");
   });
 });
 

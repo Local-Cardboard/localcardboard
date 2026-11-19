@@ -10,7 +10,7 @@ import { canonicalValue, isDisplayOption, isSwitchOption } from "./words";
 
 // The display options in a search text (spec #174): the search words that change how
 // results are shown, not which cards match (GLOSSARY.md, "Display option"). Beside the
-// reader and writer, and like them with no database, so the search page's controls
+// reader and writer, and like them with no database, so the search screens' controls
 // (M5) read and write them in the browser as the search engine reads them on the server.
 
 export type Direction = "asc" | "desc";
@@ -26,7 +26,8 @@ export interface DisplayOptions {
   // unique:'s value, canonical: one result per card without one.
   unique: string;
   // Whether cards no shop has are shown (decision 60): by include:unstocked, wherever
-  // it sits, after an `or` too. -include:unstocked is off.
+  // it sits, after an `or` too. -include:unstocked is off, and so is one inside
+  // brackets with a minus sign before them.
   unstockedShown: boolean;
   // Whether extras are shown (decision 59): by include:extras, wherever it sits, or by
   // unique:art, as Scryfall's are (Nov 2, 2026, #139), even one a later unique:
@@ -93,6 +94,7 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     return term && canonicalValue(word, term.value);
   };
   const order = value("order") ?? "name";
+  const undone = termsUnderMinus(reading.root);
   const uniqueArt = reading.terms.some(
     (term) =>
       lastOneCounts(term) &&
@@ -104,7 +106,9 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     direction: (value("direction") as Direction | undefined) ?? defaultDirection(order),
     prefer: value("prefer"),
     unique: value("unique") ?? "cards",
-    unstockedShown: includes(reading, "unstocked").some((term) => !term.negated),
+    unstockedShown: includes(reading, "unstocked").some(
+      (term) => term.negated === undone.has(term),
+    ),
     extrasShown: includes(reading, "extras").length > 0 || uniqueArt,
     replaced: reading.terms.filter(
       (term) => lastOneCounts(term) && counted.get(term.word) !== term,
@@ -134,6 +138,24 @@ export function withoutDisplayOptions(part: Part | null): Part | null {
   return parts.length > 0 ? { ...part, parts } : null;
 }
 
+// The terms inside brackets with a minus sign before them, counting an even number of
+// such brackets as none: each has its own minus sign undone, or gains one. The reader
+// puts the minus sign on a lone bracketed term itself (`-(x)` is `-x`), so a term reads
+// the same whether or not it shares its brackets: -(include:unstocked order:cmc) is off,
+// as -(include:unstocked) is.
+function termsUnderMinus(root: Part | null): Set<Term> {
+  const under = new Set<Term>();
+  const visit = (part: Part, negated: boolean) => {
+    if (part.type === "term") {
+      if (negated) under.add(part);
+      return;
+    }
+    for (const child of part.parts) visit(child, negated !== part.negated);
+  };
+  if (root) visit(root, false);
+  return under;
+}
+
 // The search's include: terms with the value, by any of its spellings, with a minus
 // sign or without.
 function includes(reading: SearchReading, value: string): Term[] {
@@ -158,8 +180,9 @@ function isBracketed(reading: SearchReading, term: Term): boolean {
 // value canonical; its other terms go, negated or inside brackets too. Without such a
 // term, the new one is written at the end, after closing whatever the text leaves open.
 // The terms for include: are those with the value, so include:extras stays when the
-// switch turns on. Everything else stays as typed, spacing too; the search area is never
-// written (decision 74).
+// switch turns on. Everything else stays as typed, spacing too, but for a space left
+// where taking a term out would join its neighbours; the search area is never written
+// (decision 74).
 export function setDisplayOption(text: string, word: string, value: string): string {
   const canonical = listedValue(word, value);
   const reading = readAnyLength(text);
@@ -176,7 +199,8 @@ export function setDisplayOption(text: string, word: string, value: string): str
 
 // Clears a display option: every term for `word`, or for include: every term with
 // `value` (the switch turned off), with a minus sign or without, along with the "or" or
-// spaces that joined each to its neighbours. Everything else stays as typed.
+// spaces that joined each to its neighbours, leaving a space where they would touch.
+// Everything else stays as typed.
 export function clearDisplayOption(text: string, word: string, value?: string): string {
   if (isSwitchOption(word) && value === undefined) {
     throw new Error(`clearing ${word}: needs the value to clear`);
@@ -252,7 +276,10 @@ function deletions(reading: SearchReading, doomed: Set<Term>): Edit[] {
   return spans.map((span) => ({ span, text: "" }));
 }
 
-// Applies replacements of stretches of `text`, merging deletions that overlap.
+// Applies replacements of stretches of `text`, merging deletions that overlap. A
+// deletion that would bring two characters together leaves a space between them, as
+// `a(order:cmc)b` would read as the one word `ab`; not beside a bracket that stays,
+// which needs none.
 function edit(text: string, edits: Edit[]): string {
   const merged: Edit[] = [];
   for (const next of [...edits].sort((a, b) => a.span.start - b.span.start)) {
@@ -263,9 +290,17 @@ function edit(text: string, edits: Edit[]): string {
       merged.push({ span: { ...next.span }, text: next.text });
     }
   }
-  return merged.reduceRight(
-    (result, { span, text: replacement }) =>
-      result.slice(0, span.start) + replacement + result.slice(span.end),
-    text,
-  );
+  return merged.reduceRight((result, { span, text: replacement }) => {
+    const joined = replacement === "" && joins(result[span.start - 1], result[span.end]);
+    return result.slice(0, span.start) + (joined ? " " : replacement) + result.slice(span.end);
+  }, text);
 }
+
+function joins(before: string | undefined, after: string | undefined): boolean {
+  if (before === undefined || after === undefined || before === "(" || after === ")") {
+    return false;
+  }
+  return !SPACE.test(before) && !SPACE.test(after);
+}
+
+const SPACE = /\s/;

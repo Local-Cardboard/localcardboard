@@ -31,6 +31,9 @@ export interface HttpClientOptions {
   // Requests to this host are kept at least `minIntervalMs` apart (an API's rate limit).
   spacedHost?: string;
   minIntervalMs?: number;
+  // Statuses whose body is the answer rather than a failure, as Scryfall's search
+  // answers a search that finds nothing with 404 and one it refuses with 400.
+  answerStatuses?: readonly number[];
 }
 
 // How a download is checked: by its exact size, or by a published SHA-256.
@@ -76,7 +79,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         continue;
       }
 
-      if (response.ok) return response;
+      if (response.ok || options.answerStatuses?.includes(response.status)) return response;
       const limited = response.status === 429;
       const retryable = limited || response.status >= 500;
       await response.body?.cancel();

@@ -1,30 +1,26 @@
-# Domain Docs
+# Terms and decisions
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+For any agent whose work settles what something is called or how something is decided. `GLOSSARY.md` holds the product's terms and `docs/adr/` its decisions. Both are kept current in the PR that changes them, whichever skill or playbook the work runs under.
 
-## Before exploring, read these
+## Before design work
 
-- **`GLOSSARY.md`** at the repo root: the domain vocabulary. This is a single-context repo, with one glossary.
-- **The ADRs** in `docs/adr/`: read the ones that touch the area you're about to work in. Decision 4 is `docs/adr/0004-<name>.md`, and code and docs cite it as "decision N".
+- Read `GLOSSARY.md`, and the ADRs that touch the area: decision 4 is `docs/adr/0004-<name>.md`, and code and docs cite it as "decision 4".
+- Work that contradicts an ADR says so before it goes ahead, naming the decision and why it is worth reopening. Ronny re-decides features, costs and outside rules; a technical decision is changed with its reason recorded.
 
-## Recording terms and decisions
+## A term
 
-The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) records as it goes:
+- Add or change a term in `GLOSSARY.md` as soon as a conversation with Ronny settles it, in the same PR as the code that uses it.
+- An entry is one paragraph under its section's heading: `**Term**:` on the first line, its meaning on the next, then, where other words were in use for it, `_Avoid_: word, word (why)`.
+- Code, tests, comments, docs and what you write to Ronny use the glossary's term. Needing a word the glossary doesn't have is a sign: either the project already has a term for it, or there is a gap to settle with Ronny.
+- `test/glossary.test.ts` reads the `_Avoid_` lines and fails on an avoided word in code, tests and agent docs. A new avoided word is checked from then on; one too ordinary to check goes in the test's `UNCHECKED` with its reason.
+- Renaming a term renames it in code and docs in the same PR, and lists the old word under `_Avoid_`.
 
-- A resolved term goes into `GLOSSARY.md` straight away.
-- A decision becomes a new ADR in `docs/adr/`, numbered one past the highest there, laid out like the existing ones: `status` and `date` frontmatter, a short title, the decision, then **Why:** with the reason and a link to where it was agreed, and **Considered options** when alternatives were weighed.
-- A changed decision keeps its file: edit the decision and add a dated line under **Changes**, e.g. "Oct 29, 2026, widened: …". A withdrawn one gets `status: withdrawn`, a replaced one `status: superseded by 00NN`, each with a dated Changes line.
-- A Hard rule in `AGENTS.md` that restates a changed decision changes with it, in the same PR.
-- When a PR changes `docs/architecture.md`, its "Last updated" line changes in the same PR.
+## A decision
 
-## Use the glossary's vocabulary
+Record a decision when a choice had a real alternative and someone would later ask why: a trade-off, a rule from outside (Scryfall, MTGJSON, a shop), or something measured. A choice the code makes obvious needs none.
 
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids.
-
-If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
-
-## Flag decision conflicts
-
-If your output contradicts an ADR, surface it explicitly; who re-decides it is in `AGENTS.md`, "Read first":
-
-> _Contradicts decision 33 (printings are never deleted), but worth reopening because…_
+- **New:** the next number, `docs/adr/00NN-<short-name>.md`, laid out like the others: `status: accepted` and `date` front matter, a `#` title that states the decision, the decision in one paragraph, then `**Why:**` with the reason and where it was agreed or measured, and `**Considered options:**` when alternatives were weighed.
+- **Changed:** the file stays. Edit the decision and add a dated line under `**Changes:**`, such as "Nov 4, 2026, widened: …".
+- **Withdrawn or replaced:** `status: withdrawn`, or `status: superseded by 00NN`, with a dated `**Changes:**` line.
+- A hard rule in `AGENTS.md`, or a passage of `docs/architecture.md`, that restates a changed decision changes in the same PR, and `docs/architecture.md`'s "Last updated" line with it.
+- `test/decision-references.test.ts` checks the layout, and that every decision cited anywhere has its file.

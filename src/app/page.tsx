@@ -1,4 +1,4 @@
-export default function HomePage() {
+export default function HomeScreen() {
   return (
     <main>
       <h1>Local Cardboard</h1>

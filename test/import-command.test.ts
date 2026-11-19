@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The command's one database connection, as a stand-in that counts its openings.
@@ -9,7 +10,7 @@ vi.mock("@/db/client", () => ({
   },
 }));
 
-const { runImportCommand } = await import("@/imports/command");
+const { NIGHTLY_FLAGS, runImportCommand } = await import("@/imports/command");
 
 // What the command printed, in order, each line marked with its stream, and how it exited.
 let printed: string[];
@@ -141,5 +142,34 @@ describe("a nightly import's outcome", () => {
     await runImportCommand("import:prices", nightly(succeeded()));
     expect(printed).toEqual(["checked"]);
     expect(connections.opened).toBe(0);
+  });
+});
+
+// Each src/imports/<name>.ts opens with a comment saying what it loads, when it runs, and
+// each flag with when a person uses it; docs/agents/commands.md sends agents there.
+describe("each import's usage comment", () => {
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
+    scripts: Record<string, string>;
+  };
+  const flags = Object.keys(NIGHTLY_FLAGS).map((flag) => `--${flag}`);
+  const imports = Object.keys(scripts).filter((script) => script.startsWith("import:"));
+
+  it.each(imports)("%s opens with one that names its script and the flags it takes", (script) => {
+    const path = `src/imports/${script.slice("import:".length)}.ts`;
+    expect(scripts[script]).toContain(path);
+    const lines = readFileSync(path, "utf8").split("\n");
+    const usage = lines
+      .slice(
+        0,
+        lines.findIndex((line) => !line.startsWith("//")),
+      )
+      .join("\n");
+    expect(usage, `${path} opens with a usage comment`).toContain(`npm run ${script}`);
+    // A file loaded by hand takes no flags, so its comment names none.
+    const nightly = !readFileSync(path, "utf8").includes("defaultFile:");
+    for (const flag of flags) {
+      if (nightly) expect(usage, `${path} names ${flag}`).toContain(`${script} -- ${flag}`);
+      else expect(usage, `${path} names ${flag}, which it doesn't take`).not.toContain(flag);
+    }
   });
 });
