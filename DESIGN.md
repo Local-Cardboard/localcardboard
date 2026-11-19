@@ -2,7 +2,7 @@
 version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
-description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type and spacing are designed; shapes, depth, icons, motion and every component are not decided yet."
+description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type, spacing and corner radius are designed; depth, icons, motion and every component are not decided yet."
 lastUpdated: "2026-11-18"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
@@ -73,7 +73,7 @@ colors:
   cream-200: "#F4DAB2"
   cream-300: "#E9CCA1"
   brown-900: "#542404" # Sev
-  # Roles: 436 Paper tokens, `--color-<light|dark>-<kind>-<family>-<level>`.
+  # Roles: 364 Paper tokens, `--color-<light|dark>-<kind>-<family>-<level>`.
   # The ones every screen uses are in "Colors" below; Paper holds the rest.
 
 typography:
@@ -151,7 +151,11 @@ containers:
   phone: "375px"
   text: "640px"
 
-rounded: {} # Not decided.
+rounded:
+  small: "4px"
+  base: "8px"
+  large: "16px"
+  full: "9999px"
 
 components: {} # Not decided: no component is designed.
 ---
@@ -174,7 +178,7 @@ The look of Local Cardboard, as far as it is decided. Ronny designs it in Paper,
 
 Local Cardboard is designed for a phone first.
 
-What exists so far is three foundations and the brand marks:
+What exists so far is four foundations and the brand marks:
 
 | Part                                          | Status                                         | Paper board                                    |
 | --------------------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
@@ -182,7 +186,7 @@ What exists so far is three foundations and the brand marks:
 | Colour: palette and roles, light and dark     | In Paper                                       | Color / Shades, Color / Light, Color / Dark    |
 | Typography: two families, ten styles          | Decided (Nov 17, 2026)                         | Typography                                     |
 | Spacing: seven steps; phone and reading width | The phone is decided; the steps are In Paper   | Spacing                                        |
-| Shapes (corner radius)                        | Not decided                                    | none                                           |
+| Shapes: four corner radii; nested corners     | The nested rule is decided; the steps In Paper | Shapes                                         |
 | Elevation and shadows                         | Not decided                                    | none                                           |
 | Icons                                         | Not decided                                    | none                                           |
 | Motion                                        | Not decided                                    | none                                           |
@@ -191,12 +195,13 @@ What exists so far is three foundations and the brand marks:
 
 **Key characteristics:**
 
-- **Everything is on a scale.** Ten type styles on seven sizes, seven spacing steps, one palette. A value that is not listed here is not used; if a design needs one, the scale changes on its board first.
+- **Everything is on a scale.** Ten type styles on seven sizes, seven spacing steps, four corner radii, one palette. A value that is not listed here is not used; if a design needs one, the scale changes on its board first. The one exception is the inner corner of a nested pair, which is worked out ("Shapes").
 - **It lines up.** Shared edges, shared baselines, and the same gap for the same job.
 - **Closer means related.** Spacing alone says what belongs together.
 - **Texturina is for card names and headings only.** Everything else is Commissioner.
 - **Colour never carries a state alone.** A status has an icon or a label too.
-- **Colour, spacing and typography are drawn.** Shapes, elevation, icons, motion and wide-screen layout are still to come; their order is not decided. The order boards are drawn in: `docs/agents/design.md`, "Order".
+- **Nested corners share one centre.** The inner radius is the container's radius minus the padding between them ("Shapes").
+- **Colour, spacing, typography and shapes are drawn.** Elevation, icons, motion and wide-screen layout are still to come; their order is not decided. The order boards are drawn in: `docs/agents/design.md`, "Order".
 
 **Rules from outside the design** that every screen obeys: Scryfall's images are never cropped, altered, blurred or watermarked, and keep artist and copyright visible (`AGENTS.md`, "Hard rules"). The site credits MTGJSON and TCGplayer in a visible place: once, in the footer, and not beside each price (the MTGJSON developer's condition for using its prices; Ronny, Nov 17, 2026). Use [MTGJSON's brand assets](https://mtgjson.com/brand-assets/) unaltered.
 
@@ -208,7 +213,7 @@ What exists so far is three foundations and the brand marks:
 
 ## Colors
 
-**In Paper.** The palette is on "Color / Shades"; what each colour is for is on "Color / Light" and "Color / Dark", and those roles are the file's 436 colour tokens.
+**In Paper.** The palette is on "Color / Shades"; what each colour is for is on "Color / Light" and "Color / Dark", and those roles are the file's 364 colour tokens.
 
 **Decided (Ronny, Nov 17, 2026):** the site ships in both light and dark. It is designed one mode at a time, dark first: boards and components are drawn in dark, and light follows once dark is done.
 
@@ -370,7 +375,49 @@ What colour already provides (**In Paper**): an `elevated` background for dialog
 
 ## Shapes
 
-**Not decided.** There is no corner-radius scale and no radius token. The radii on the boards (cards, swatches, the phone frame) are the boards' own drawing, not the site's.
+### Radius steps
+
+**In Paper (Ronny, Nov 18, 2026).** Four steps, the ones on the reference Ronny brought in. He may still adjust them once buttons and cards are drawn.
+
+| Token            | px   | rem  |
+| ---------------- | ---- | ---- |
+| `--radius-small` | 4    | 0.25 |
+| `--radius-base`  | 8    | 0.5  |
+| `--radius-large` | 16   | 1    |
+| `--radius-full`  | 9999 | n/a  |
+
+- **Full** is a circle or a pill: the corner is as round as the shape allows.
+- **Units.** In code Small, Base and Large are rem, like spacing, so a corner grows with the reader's text size.
+- **Which step a component takes** is decided when the component is drawn.
+
+### Nested corners
+
+**Decided (Ronny, Nov 18, 2026): nested radius is concentric.** When a rounded shape sits inside another, padded from its edge, the two corners share one centre:
+
+**inner radius = outer radius − the padding between them.**
+
+- **The container takes a step; the inner corner is worked out, never copied.** It is the one radius that need not be a step: inside a Large container padded by 4, the corner is 12. In code it is the difference of the two tokens, so it holds at every text size.
+- **Never below zero.** Once the padding is as large as the container's radius, the inner corner is square.
+- **Past a padding of 24 the rule stops.** The two shapes read as separate, and each takes a step of its own.
+- **Full inside Full stays Full.**
+
+Inside a Large container, as the board draws it:
+
+| Padding | Inner corner              |
+| ------- | ------------------------- |
+| 4       | 12                        |
+| 8       | 8                         |
+| 12      | 4                         |
+| 16, 24  | 0                         |
+| 32, 48  | separate: its own step    |
+
+The board also states the browser test that proves it.
+
+### Not decided
+
+- **Which step a container takes,** and the step of a shape that is not nested: with each component.
+
+The radii of the boards' own chrome (panels, note cards, the phone frame) are the boards' drawing, not the site's, and are not held to the rule.
 
 ## Components
 
@@ -388,11 +435,11 @@ Everything marked **Not decided** above, gathered so a builder can see what to a
 
 - **Mode:** which of light and dark a visitor sees first, and how they switch. Light versions of everything drawn dark-first.
 - **Brand marks:** how the wordmark and mascot are used on the site.
-- **Shapes:** corner radius.
+- **Shapes:** which step each component takes.
 - **Elevation:** shadows, and what the three utility colours are for.
 - **Icons:** the set, sizes and stroke.
 - **Motion:** durations, easing, what animates.
 - **Layout:** wide screens and breakpoints; touch targets; whether the gutter grows with text; the bottom padding of a short page.
 - **Components and screens:** all of them.
-- **May still be adjusted:** everything marked In Paper: the brand marks, the colour boards and the seven spacing steps.
+- **May still be adjusted:** everything marked In Paper: the brand marks, the colour boards, the seven spacing steps and the four radius steps.
 - **Code:** none of these tokens is in the site's code.
