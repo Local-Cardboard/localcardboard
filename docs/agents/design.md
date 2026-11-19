@@ -25,6 +25,14 @@ Foundations come before components, and spacing before typography: Typography wa
 
 Which mode a board is drawn in first: `DESIGN.md`, "Colors".
 
+## Who does what
+
+- **Ronny leads.** Each component starts from the frame he brings into Paper, and he picks and approves.
+- **One builder per board, and it is Claude.** Paper is one shared file with no branches, so two builders on one board overwrite each other.
+- **Three reviewers, one per vendor.** Before a board goes to Ronny the builder runs the `council` skill (`.claude/skills/council/SKILL.md`): Claude Opus, GPT Sol and Gemini Neon each read the board, back every finding with a read from Paper, and score it out of 10. All three reach Paper and the repo's skills (checked Nov 18, 2026).
+- **Which of Emil Kowalski's skills applies** to the step in hand: the `design-router` skill (`.claude/skills/design-router/SKILL.md`). Builder and reviewers load the same row.
+- **Versions side by side** are drawn only when Ronny asks, each on a board of its own.
+
 Take every size from `DESIGN.md`, the phone's included ("The phone"), and none from a note on another board: a Typography note said 390, and the Spacing board was first built to it.
 
 ## A Paper board states behaviour
