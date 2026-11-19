@@ -64,14 +64,15 @@ export async function runImportCommand<O extends Outcome>(
   }
 }
 
+// The flags every nightly import takes, which its usage comment names.
+export const NIGHTLY_FLAGS = {
+  force: { type: "boolean", default: false },
+  "allow-missing": { type: "boolean", default: false },
+  check: { type: "boolean", default: false },
+} as const;
+
 async function runNightly<O extends Outcome>(steps: NightlySteps<O>) {
-  const { values } = parseArgs({
-    options: {
-      force: { type: "boolean", default: false },
-      "allow-missing": { type: "boolean", default: false },
-      check: { type: "boolean", default: false },
-    },
-  });
+  const { values } = parseArgs({ options: NIGHTLY_FLAGS });
   if (values.check) {
     await steps.check();
     return undefined;

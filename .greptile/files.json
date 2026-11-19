@@ -5,10 +5,6 @@
       "description": "Project rules; its Hard rules section is what the code must obey"
     },
     {
-      "path": "CODING_STANDARDS.md",
-      "description": "Judgement rules for code in this repo, agreed after past reviews"
-    },
-    {
       "path": "GLOSSARY.md",
       "description": "Domain vocabulary: the words code, tests and docs should use"
     },
