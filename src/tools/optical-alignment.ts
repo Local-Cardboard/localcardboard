@@ -71,7 +71,6 @@ const pickSchema = z.strictObject({
   features: featuresSchema.required({ mark: true, setting: true }),
   axis: axisSchema,
   pick: z.number(),
-  wholePixelPick: z.number().optional(),
   given: givenSchema.optional(),
   source: z.enum(["pin", "chat", "reply"]),
   note: z.string().optional(),
@@ -495,9 +494,7 @@ async function picksCommand(file: PicksFile) {
     for (const pick of file.picks) {
       const found = findRule(file, pick.features, pick.axis);
       const head =
-        `${pick.id.padEnd(4)} ${pick.axis.padEnd(8)} ${String(pick.pick).padStart(3)}${pick.wholePixelPick === undefined ? "" : ` (${pick.wholePixelPick} whole px)`}`.padEnd(
-          30,
-        );
+        `${pick.id.padEnd(4)} ${pick.axis.padEnd(8)} ${String(pick.pick).padStart(3)}`.padEnd(30);
       if (found.kind !== "rule") {
         failed++;
         console.log(
@@ -509,8 +506,7 @@ async function picksCommand(file: PicksFile) {
       const says = resultOf(rule, pick.given);
       const plain = plainOf(rule, pick.given);
       const problems: string[] = [];
-      // Rules move whole pixels; a pick judged between them is held to its whole-pixel pick.
-      if (says !== (pick.wholePixelPick ?? pick.pick)) problems.push(`rule says ${says}`);
+      if (says !== pick.pick) problems.push(`rule says ${says}`);
       const specimen = SPECIMENS[pick.id];
       let moved = "no specimen";
       if (specimen === undefined) problems.push(`add pick ${pick.id}'s specimen to SPECIMENS`);

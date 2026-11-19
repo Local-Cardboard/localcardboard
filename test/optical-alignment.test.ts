@@ -11,7 +11,7 @@ describe("Ronny's optical alignment picks", () => {
       expect(found.kind).toBe("rule");
       if (found.kind !== "rule") return;
       // Rules give whole pixels; a pick judged between two is held to its whole-pixel pick.
-      expect(resultOf(found.rule, pick.given)).toBe(pick.wholePixelPick ?? pick.pick);
+      expect(resultOf(found.rule, pick.given)).toBe(pick.pick);
     },
   );
 });

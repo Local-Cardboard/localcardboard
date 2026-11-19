@@ -37,7 +37,7 @@
       "when": { "trait": "thin-short", "setting": "after-label" },
       "axis": "y",
       "move": 1,
-      "note": "A thin stroke mark shorter than the label drops. Row 10's close mark looked best at 0.5px by eye; Ronny chose 1px for it, to keep whole pixels."
+      "note": "A thin stroke mark shorter than the label drops."
     },
     {
       "id": "tall-or-solid-stays-beside-label",
@@ -261,10 +261,9 @@
       "case": "Close mark (16px, stroke 2.25 of 24) after a chip label",
       "features": { "mark": "close", "traits": ["thin-short"], "setting": "after-label" },
       "axis": "y",
-      "pick": 0.5,
-      "wholePixelPick": 1,
+      "pick": 1,
       "source": "reply",
-      "note": "0.5px looked perfect by eye. Ronny then chose 1px as the answer to apply (Nov 19, 2026), so no move is a half pixel."
+      "note": "Ronny first thought the answer lay between 0 and 1px. On a second look 1px is right by eye; 0.5px is not (Nov 19, 2026). He said it depends on distance: from far away 0 looks fine, up close 1px does."
     },
     {
       "id": "11",
