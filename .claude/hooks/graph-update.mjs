@@ -1,23 +1,7 @@
 #!/usr/bin/env node
-// Stop hook for Claude (.claude/settings.json) and Codex (.codex/hooks.json, which
-// runs the main checkout's copy of this file): when a turn ends with the code graph older
-// than the code, runs `graphify update .` at the top of the checkout the session
-// is in. AGENTS.md, "Every change": run `graphify update .` after changing code;
-// Graphify's own git hooks skip linked worktrees, where every ticket is built.
-//
-// After an update that worked, the hook remembers the checkout it covered in
-// graphify-out/graph-update.state: the commit HEAD is at and what `git status`
-// lists, both read before the update ran. The file's date is the time that update
-// started, so a file edited while it ran is still newer than it.
-// The graph is older than the code when graphify-out/graph.json is missing, the
-// remembered checkout is missing or differs from this one (an edit discarded, a
-// file moved, another commit checked out), or a file git lists as changed or new
-// is newer than the remembered checkout. graph.json's own date is left alone.
-// It never keeps a turn from ending and never prints: it exits 0 whatever
-// happens, and an update that can't run or fails is left alone.
-// An update still running after 50 seconds is killed, whatever signals it handles.
-// LCB_GRAPHIFY names another graphify binary and LCB_GRAPHIFY_CUTOFF_MS another
-// cutoff (the tests' stand-ins).
+// Graphify's git hooks skip linked worktrees. At turn end, refresh the session's checkout
+// if its graph is stale. Codex runs this hook from the main checkout.
+// A failed or timed-out update lets the turn end silently and leaves the state for a retry.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,7 +9,6 @@ import { readCall } from "./call.mjs";
 
 const graphify = process.env.LCB_GRAPHIFY || "/home/lcb-claude/.local/bin/graphify";
 
-// Git's errors stay out of the turn, as everything else here does.
 const quietly = { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] };
 
 /** The file's modified time in milliseconds, or undefined when it isn't there. */

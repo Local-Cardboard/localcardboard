@@ -14,7 +14,6 @@ import { runImportCommand } from "./command";
 await runImportCommand("import:shops", {
   defaultFile: "data/shops.json",
   run: (db, path) => importShopFile(db, path),
-  // The run's file is the shop file's path.
   print: ({ counts, fileUri: path }) => {
     console.log(
       `import:shops: ${counts.added.length} added, ${counts.updated.length} updated, ` +

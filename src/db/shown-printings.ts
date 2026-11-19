@@ -20,7 +20,6 @@ export function cardKeyOf(oracleId: SQLWrapper, printingId: SQLWrapper): SQL {
   return sql`COALESCE(${oracleId}, ${printingId})`;
 }
 
-// The card a printing stands for, read through cardPrinting.
 export const cardKey = cardKeyOf(cardPrinting.oracleId, cardPrinting.scryfallId);
 
 // Whether a printing is one of the card with this key (cardKey), read through
@@ -31,12 +30,8 @@ export function isOfCard(key: string): SQL {
     OR (${cardPrinting.oracleId} IS NULL AND ${cardPrinting.scryfallId} = ${key}::uuid))`;
 }
 
-// What a shown printing carries: a search result's display fields (spec #174, "Search
-// results"), beside what search works out for it (whether it's in stock, its shops).
-// Each field's lookup sits beside its place, here and nowhere else: adding one (M5 picks
-// which, #12) is its type in ShownPrinting and its lookup in SHOWN_FIELDS. Search looks
-// them up by printing ID for the shown page's results only, in the last step of its one
-// statement, so the time limit covers them too (decision 71).
+// Search fetches display fields only for the shown page, in the final step of the
+// time-limited statement (decision 71). Add fields to ShownPrinting and SHOWN_FIELDS.
 export interface ShownPrinting {
   // The card's key (cardKey): what a result links to its card by.
   cardKey: string;
@@ -61,7 +56,6 @@ const SHOWN_FIELDS: Lookups<ShownPrinting> = {
   },
 };
 
-// Every shown field of the printing as one JSON object.
 const shownFieldsJson = jsonObject(SHOWN_FIELDS);
 
 // The shown printing with this ID as JSON text, for readShownPrinting; null when there's

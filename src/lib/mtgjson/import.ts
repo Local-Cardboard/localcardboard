@@ -37,9 +37,7 @@ interface PriceFile {
   meta: MtgjsonMeta;
 }
 
-// MTGJSON's price reader, the one place that reads MTGJSON's files, for the run and
-// `--check` alike. `find` fetches Meta.json; `read` downloads the ID lists and the price
-// file and hands their rows, streamed through the tally, to `stage`.
+// The import and --check share the same file reader.
 function priceReader(client: HttpClient) {
   const tally = new MtgjsonTally();
   return {
@@ -88,7 +86,6 @@ function priceSource(client: HttpClient) {
   return { source, build: () => meta };
 }
 
-// MTGJSON's three files, downloaded.
 interface PriceFilePaths {
   prices: string;
   cardIdentifiers: string;
@@ -115,7 +112,6 @@ async function stagePriceFiles(
   );
 }
 
-// What a run read, for its save: MTGJSON's build, the price file and the tally.
 interface PriceSnapshot {
   meta: MtgjsonMeta;
   fileUri: string;

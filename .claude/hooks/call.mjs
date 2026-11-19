@@ -1,13 +1,4 @@
-// What every hook in .claude/hooks/ needs to read the tool call it was given.
-//
-//   import { readCall, commandsOf } from "./call.mjs";
-//   const call = await readCall();            // the call's JSON from stdin
-//   for (const command of commandsOf(call.tool_input?.command)) { ... }
-//
-// readCall() ends the hook with exit 0 and no message when stdin isn't JSON:
-// a guard that can't read its call lets the call through (plan #382, "Decided").
-
-/** The tool call Claude Code sent on stdin, parsed; exits 0 silently if it can't be read. */
+/** Reads the tool call from stdin. Unreadable input lets the call through (plan #382). */
 export async function readCall() {
   try {
     let text = "";

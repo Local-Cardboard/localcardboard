@@ -112,7 +112,6 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
            ${parentIds} AS parent_ids, ${childIds} AS child_ids
     FROM ${staging} s`);
 
-  // The staged taggings, one row each.
   await tx.execute(sql`
     CREATE TEMPORARY TABLE scryfall_tagging_staged ON COMMIT DROP AS
     SELECT s.id AS tag_id, x::uuid AS tagged

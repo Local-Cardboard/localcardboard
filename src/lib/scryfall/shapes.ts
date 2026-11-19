@@ -111,8 +111,8 @@ export const printingShape = z
     collector_number: z.string().min(1),
     lang: z.string().min(1),
     released_at: date,
-    // The rarity and EDHREC rank lookup columns read these as text and as an integer.
     rarity: z.string().min(1),
+    // PostgreSQL casts this JSON field to integer in the rank lookup column.
     edhrec_rank: z.int32().nullish(),
     // The penny rank and preview date lookup columns read these as an integer and as a
     // day (#146).
@@ -135,9 +135,7 @@ export const printingShape = z
     // has, and test the frame effects list for a name.
     frame: z.string().min(1),
     frame_effects: z.array(z.string()).nullish(),
-    // The meld role column reads the component of the printing's own entry in its
-    // related cards, found by its name. The flag columns read true or false, and the
-    // promo types column keeps the list of names.
+    // The meld lookup finds the printing's own related-card entry by name.
     all_parts: z
       .array(z.looseObject({ id: scryfallId, name: z.string(), component: z.string() }))
       .nullish(),
@@ -148,7 +146,6 @@ export const printingShape = z
     story_spotlight: z.boolean().nullish(),
     reprint: z.boolean().nullish(),
     promo_types: z.array(z.string()).nullish(),
-    // The picture flag columns read these as true or false.
     full_art: z.boolean().nullish(),
     highres_image: z.boolean().nullish(),
     textless: z.boolean().nullish(),
@@ -176,7 +173,6 @@ export const printingShape = z
     digital: z.boolean(),
     tcgplayer_id: tcgplayerId,
     tcgplayer_etched_id: tcgplayerId,
-    // The content-warning lookup column reads it as true or false.
     content_warning: z.boolean().nullish(),
     // The colour lookup columns read these lists as colour letters (decision 52);
     // a card without its own colours has them on each of its two faces instead. The
@@ -192,7 +188,6 @@ export const printingShape = z
     ...stats,
     // The rules text columns read it from the card, or from each face (decision 52).
     oracle_text: z.string().nullish(),
-    // And the flavour text column, which not every card or face has.
     flavor_text: z.string().nullish(),
     keywords: z.array(keyword),
     // A reversible card has its oracle ID on each side instead (decision 47).
@@ -210,16 +205,13 @@ export const printingShape = z
           type_line: z.string().nullish(),
           oracle_text: z.string().nullish(),
           flavor_text: z.string().nullish(),
-          // And the watermark column, which reads each face's too.
           watermark: z.string().nullish(),
-          // And the present-fields column, for those Scryfall puts on a face.
           color_indicator: colours.nullish(),
           illustration_id: scryfallId.nullish(),
           artist: z.string().nullish(),
           flavor_name: z.string().nullish(),
           printed_name: z.string().nullish(),
           printed_text: z.string().nullish(),
-          // And a two-picture card's picture links.
           image_uris: pictureLinks.nullish(),
           ...stats,
         }),

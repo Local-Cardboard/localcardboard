@@ -55,7 +55,6 @@ await runImportCommand("import:tags", {
     }
     console.log(`  peak memory ${report.peakMemoryMb} MB`);
   },
-  // Each file is its own run, printed under its name.
   run: async (db, flags) => {
     const outcomes = await importTagFiles({ db, client, ...flags });
     return TAG_KINDS.map((kind) => ({ name: TAG_FILES[kind].name, outcome: outcomes[kind] }));

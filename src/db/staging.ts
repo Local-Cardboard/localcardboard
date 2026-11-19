@@ -57,7 +57,6 @@ export const drainRows: Stager = async (_table, rows) => {
   for await (const row of rows) void row;
 };
 
-// Gives `db` its way to stage rows.
 export function withStager<T extends Db>(
   db: T,
   stageRows: Stager,
@@ -120,7 +119,6 @@ export async function insertRows(db: Db, table: StagingTable, rows: StagingRows)
   await flush();
 }
 
-// Turns each item into a staging row as it streams past.
 export async function* toRows<T>(
   items: AsyncIterable<T>,
   toRow: (item: T) => StagingRow,

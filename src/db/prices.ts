@@ -45,7 +45,6 @@ export interface ApplyPricesOptions {
   date: string;
   // The price file, which odd records name.
   fileUri: string;
-  // What the run read from the files.
   reading: ReadingCounts;
   // The reading's odd records: faces that disagree on a price are added to them.
   odd: OddRecordList;

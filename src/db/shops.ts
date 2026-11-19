@@ -44,7 +44,6 @@ function foundShopFields(distance: SQL): Record<keyof FoundShop, SQL> {
 // area.
 export type FoundShopJson = Omit<FoundShop, "distanceMiles"> & { distanceMiles: number | null };
 
-// The found shop, with a distance only when there's an area.
 export function readFoundShop({ distanceMiles, ...found }: FoundShopJson): FoundShop {
   return distanceMiles === null ? found : { ...found, distanceMiles };
 }
@@ -151,7 +150,6 @@ export async function loadShops(db: Db, entries: ShopEntry[]): Promise<LoadSumma
       eventsWritten: 0,
     };
     const current = new Map((await tx.select().from(shop)).map((row) => [row.slug, row]));
-    // Each shop's stored weekly events, in order.
     const currentEvents = new Map<number, StoredWeeklyEvent[]>();
     const eventRows = await tx
       .select({ shopId: shopWeeklyEvent.shopId, event: storedEventFields })
@@ -204,7 +202,6 @@ export async function loadShops(db: Db, entries: ShopEntry[]): Promise<LoadSumma
   });
 }
 
-// The shop's row, with its schedule's time zone and hours in the stored form.
 function shopValues(entry: ShopEntry, { timeZone, hours }: StoredSchedule) {
   return {
     slug: entry.slug,

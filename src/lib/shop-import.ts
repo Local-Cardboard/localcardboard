@@ -4,11 +4,9 @@ import { loadShops, type LoadSummary } from "@/db/shops";
 import type { ImportDb } from "@/db/staging";
 import { parseShopFile, type ShopEntry } from "./shop-file";
 
-// The run log's name for the shop file.
 export const SHOP_FILE_SOURCE = "shops";
 
 export type ShopFileCounts = LoadSummary & {
-  // Shops in the file.
   shops: number;
 };
 
@@ -30,10 +28,7 @@ function shopFileSource(path: string) {
   return source;
 }
 
-// One run of `npm run import:shops`, through the import run: the file is loaded all
-// or nothing, and every run is logged with its counts and peak memory. A file that
-// fails its check changes nothing and logs a failed run. A failure is returned, not
-// thrown. Never unchanged: with no file date, nothing is skipped.
+// A failed save rolls back all shop updates. The undated file is loaded on every run.
 export async function importShopFile(
   db: ImportDb,
   path: string,
