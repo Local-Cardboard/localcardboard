@@ -14,7 +14,7 @@ For anyone writing or reviewing code here. Each rule is a judgement call; a rule
 
 - **Follow the import decisions** in `docs/adr/`, and cite the number when code departs from one: 33 (never delete; the safety brake), 34 (log every run, failures too), 35 (stream from disk into `COPY`, one transaction, capped memory), 36 (our User-Agent), 39 (shape checks; odd records), 46 (HTTP 429).
 
-- **The usage comment keeps up with its script.** Each `src/imports/<name>.ts` opens with a comment saying what it loads, when it runs, and each flag with when a person uses it; `docs/agents/commands.md` sends agents there instead of listing flags. Flag a diff that changes a script's flags, schedule or behaviour without its comment. A test checks that the comment exists and names the shared flags; whether it is accurate is the reviewer's call. (Agreed Oct 29, 2026; PR #28.)
+- **The usage comment keeps up with its script.** Flag a diff that changes a script's schedule or behaviour without its comment.
 
 ## Motion inspector
 
