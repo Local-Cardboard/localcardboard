@@ -1,5 +1,7 @@
+import fc from "fast-check";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchWarning } from "@/db/search/engine";
+import { readSearch } from "@/lib/search/reader";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { expectPlaced } from "./search-data";
 import { loadPrintings, searchLines } from "./search-fixtures";
@@ -32,6 +34,74 @@ async function warnings(text: string): Promise<SearchWarning[]> {
 }
 
 describe("a warning's place in the search text", () => {
+  it("keeps both cards and marks each warning in a generated search up to 1,000 characters", async () => {
+    const skipped = (text: string) => ({ kind: "skipped" as const, text });
+    const malformed = fc.oneof(
+      fc.constantFrom(")", "()", "-()", "-", "!", '""', "mv>=").map(skipped),
+      fc.constant({ kind: "invalid" as const, text: "t:/(/" }),
+    );
+    const connector = fc.option(fc.constantFrom("and", "or"));
+    const queries = fc.record({
+      left: fc.constantFrom("Shock", "Aether Vial", "Lim-Dûl's Hex"),
+      right: fc.constantFrom("Firebolt", "Azorius Signet", "Wasteland"),
+      malformed: fc.array(malformed, { minLength: 1, maxLength: 3 }),
+      unknownFirst: fc.boolean(),
+      leading: connector,
+      trailing: connector,
+      ending: fc.constantFrom("closed", "open quote", "open bracket"),
+      fill: fc.constantFrom("x", "û", "🔥"),
+      codePoints: fc.constantFrom(null, 999, 1000, 1001),
+    });
+    await fc.assert(
+      fc.asyncProperty(queries, async (query) => {
+        const { left, right, leading, trailing, ending, codePoints } = query;
+        const unknown = { kind: "unknown" as const, text: "unknown:🃏" };
+        const warnings = query.unknownFirst
+          ? [unknown, ...query.malformed]
+          : [...query.malformed, unknown];
+        const openBracket = ending === "open bracket" ? "(" : "";
+        const closeQuote = ending === "open quote" ? "" : '"';
+        const tokens: { text: string; kind?: SearchWarning["kind"] }[] = [
+          ...(leading ? [skipped(leading)] : []),
+          { text: `include:unstocked !"${left}"` },
+          ...warnings,
+          { text: `or ${openBracket}!"${right}${closeQuote}` },
+          ...(trailing && ending !== "open quote" ? [skipped(trailing)] : []),
+        ];
+        const shortLength = tokens.reduce(
+          (length, token) => length + [...token.text].length,
+          tokens.length - 1,
+        );
+        if (codePoints !== null) unknown.text += query.fill.repeat(codePoints - shortLength);
+
+        const text = tokens.map((token) => token.text).join(" ");
+        const result = await search(database.db, { text });
+        if (codePoints !== null && codePoints > 1000) {
+          expect(result).toMatchObject({ ok: false, refusal: "too-long", warnings: [] });
+          return;
+        }
+        if (!result.ok) throw new Error(result.message);
+        const expected = [];
+        let start = 0;
+        for (const { kind, text } of tokens) {
+          const end = start + text.length;
+          if (kind) expected.push({ kind, text, span: { start, end } });
+          start = end + 1;
+        }
+        expect(result.warnings).toMatchObject(expected);
+        expect(result.cards.map((card) => card.name).sort()).toEqual([left, right].sort());
+
+        const reading = readSearch(text);
+        if (!reading.ok) throw new Error(reading.message);
+        const skippedTokens = expected
+          .filter(({ kind }) => kind === "skipped")
+          .map(({ span, text }) => ({ span, text }));
+        expect(reading.skipped).toMatchObject(skippedTokens);
+      }),
+      { seed: 45603, numRuns: 32 },
+    );
+  });
+
   it("is its ignored term's", async () => {
     expect(await warnings("t:goblin kw:fly")).toEqual([
       {
