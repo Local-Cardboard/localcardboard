@@ -9,7 +9,7 @@ For any agent about to run or change a test, a migration, an import, a one-off s
 - `test`: database tests use real Postgres when `DATABASE_URL` is set (CI, or a local Postgres) and an in-process PGlite with PostGIS and `pg_trgm` otherwise. Tests reset the tables they touch, so point `DATABASE_URL` only at a throwaway database; this server's databases and the variables are in `SERVER.local.md`, "Postgres details". A full PGlite run takes about 12 GB of memory, so it runs alone, one at a time. CI is the source of truth; gate postgres.js-only tests (e.g. `COPY`) on `hasRealPostgres` from `test/db.ts`.
 - `db:generate`: extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
 - `ci:times`: how long CI's Test step took on recent runs, and the median; usage at the top of `src/tools/ci-times.ts`.
-- `prove:search-text`: checks the search text code (reader, writer, setting and clearing a display option) on every text in a bound, about 45 seconds, with no database. Not part of `test` or CI; the `prove-search-text` skill (`.claude/skills/prove-search-text/SKILL.md`) says when to run it and how to read it.
+- `prove:search-text`: checks the search text code (reader, writer, setting and clearing a display option) on every text in a bound, about 50 seconds on one core, with no database. Not part of `test`; CI runs it when a change touches the code it loads (see CI). The `prove-search-text` skill (`.claude/skills/prove-search-text/SKILL.md`) says when to run it and how to read it.
 - `import:*`: before running or changing an import, read the usage comment at the top of its `src/imports/<name>.ts`.
 
 ## One-off scripts
@@ -19,4 +19,7 @@ For any agent about to run or change a test, a migration, an import, a one-off s
 ## CI
 
 - CI runs on Blacksmith's runners (decision 21), on every push to `main` and to a PR that is marked ready. It skips a draft PR and a branch with no PR, so work in progress costs no CI minutes.
-- Keep CI to one workflow and one job. Ask Ronny before adding workflows, jobs, scheduled runs, Docker builds or bots: an earlier attempt at this project spent about $48 of Actions minutes in a month. The budget now is Blacksmith's 3,000 free minutes a month on the 2-CPU runner (decision 21).
+- The bar (decision 21): a PR's CI answers in under 5 minutes at p90, and a month stays inside Blacksmith's 3,000 free minutes, which are counted in 2-CPU minutes. Measure a change to CI against it. Nov 12 to 18, 2026 used 694 minutes over 246 jobs (23% of the month's in seven days), and the job's p90 was 254 s.
+- It stays one job. Each job is billed rounded up to a whole minute, so a second job for lint, typecheck and build would save about 30 s of wall time and add about a minute of billed time a run.
+- It runs on the 2-CPU runner. A bigger one buys nothing while test files take turns on one database (0.78 cores busy); once they run in parallel it is worth one trial.
+- No path filter on the workflow: a required check that a filter skips never reports. The detect step chooses steps from the changed files instead. A change to only `*.md` or `docs/` runs `npm run test:docs`, the tests that read Markdown and `docs/` (`test/glossary.test.ts`, `test/decision-references.test.ts`); a new test that reads them goes in that script. A change to `src/lib/search/`, `src/lib/scryfall/languages.ts` or `src/tools/prove-search-text.ts`, the code `prove:search-text` loads, also runs the prover.

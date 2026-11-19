@@ -1,8 +1,10 @@
 name: CI
 
-# One workflow, one job, kept small on purpose: an earlier attempt at this
-# project spent about 11,500 Actions minutes in a month. Ask Ronny before
-# adding workflows, jobs, schedules, Docker builds or bots, or a bigger runner.
+# The bar (decision 21): a PR's CI answers in under 5 minutes at p90, and a
+# month stays inside Blacksmith's 3,000 free minutes. It stays one job: each job
+# is billed rounded up to a whole minute, and splitting lint, typecheck and build
+# into a second job would save about 30 s of wall time for about a minute more
+# billed time a run.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -22,7 +24,10 @@ jobs:
     # Drafts are work in progress; CI runs once the PR is marked ready.
     if: github.event_name == 'push' || !github.event.pull_request.draft
     # Blacksmith's smallest runner: its free 3,000 minutes a month are counted
-    # in 2-CPU minutes, so a bigger runner spends them faster (decision 21).
+    # in 2-CPU minutes, so a bigger runner spends them faster (decision 21). A
+    # bigger one buys nothing while test files take turns on one database (0.78
+    # cores busy, measured Nov 18, 2026); once they run in parallel it is worth
+    # one trial.
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     env:
@@ -51,33 +56,52 @@ jobs:
           fetch-depth: 0
 
       # No path filter on the workflow: a required check that a filter skips
-      # never reports, and the PR can't merge. Docs-only changes pass here.
-      - name: Detect docs-only change
+      # never reports, and the PR can't merge. The steps choose what to run from
+      # the files the change touches.
+      - name: Detect what changed
         id: changes
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+          # A new branch has an all-zero base; after a force-push the old head
+          # may not be in the clone.
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "No base to compare with; running every step."
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "search_text=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only "$BASE" "$GITHUB_SHA" | grep -vqE '(\.md$|^docs/)'; then
+          changed="$RUNNER_TEMP/changed"
+          git diff --name-only "$BASE" "$GITHUB_SHA" > "$changed"
+          if grep -vqE '(\.md$|^docs/)' "$changed"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Only Markdown or docs/ changed; skipping the remaining steps."
+            echo "Only Markdown or docs/ changed; running only the tests that read them."
             echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          # What the search text prover loads: src/lib/search/ (reader.ts,
+          # writer.ts, display-options.ts, words.ts and what words.ts imports),
+          # the Scryfall language list, and the tool itself.
+          if grep -qE '^(src/lib/search/|src/lib/scryfall/languages\.ts$|src/tools/prove-search-text\.ts$)' "$changed"; then
+            echo "search_text=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "search_text=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up Node.js
-        if: steps.changes.outputs.code == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           cache: npm
 
       - name: Install dependencies
-        if: steps.changes.outputs.code == 'true'
         run: npm ci --no-audit --no-fund
+
+      # A docs-only change still runs the tests that read Markdown and docs/.
+      # Prettier ignores *.md, so lint has nothing to check there.
+      - name: Test docs
+        if: steps.changes.outputs.code == 'false'
+        run: npm run test:docs
 
       - name: Lint
         if: steps.changes.outputs.code == 'true'
@@ -87,6 +111,13 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: npm run typecheck
 
+      # Every search text in a bound, through the reader, the writer and the
+      # display options' set and clear: about 50 s on one core, so it runs only
+      # when the code it loads changes (prove-search-text skill).
+      - name: Prove search text
+        if: steps.changes.outputs.search_text == 'true'
+        run: npm run prove:search-text
+
       # Applies every migration to a fresh database, as the server will.
       - name: Migrate database
         if: steps.changes.outputs.code == 'true'
@@ -95,14 +126,6 @@ jobs:
       - name: Test
         if: steps.changes.outputs.code == 'true'
         run: npm test
-
-      - name: Restore Next.js build cache
-        if: steps.changes.outputs.code == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .next/cache
-          key: next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**') }}
-          restore-keys: next-${{ hashFiles('package-lock.json') }}-
 
       # Empty DATABASE_URL proves the site builds without a database.
       - name: Build
