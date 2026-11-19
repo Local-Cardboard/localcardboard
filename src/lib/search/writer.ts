@@ -45,7 +45,6 @@ function writeBare(term: Term): string {
   return head + writeValue(term.value, term.form);
 }
 
-// Whether the text, alone, reads as the term: its stretch aside, the same in every field.
 function readsBackAs(text: string, term: Term): boolean {
   const { root } = readAnyLength(text);
   return root?.type === "term" && TERM_FIELDS.every((field) => root[field] === term[field]);

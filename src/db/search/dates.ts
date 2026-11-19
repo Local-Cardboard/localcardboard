@@ -61,8 +61,6 @@ function setReleaseDate(term: Term): SQL {
   return sql`(SELECT ${cardSet.releasedAt} FROM ${cardSet} WHERE ${cardSet.code} = lower(${term.value}))`;
 }
 
-// A period is from its first day to its last: before it is before its first day, and
-// after it after its last.
 function periodCondition(first: SQL, last: SQL, term: Term): SQL {
   const released = cardPrinting.releasedAt;
   const { comparison } = term;

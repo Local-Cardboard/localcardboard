@@ -29,10 +29,8 @@ export const printingNicknameWords: WordGroup = {
     scryfallpreview: () =>
       sql`COALESCE(${cardPrinting.previewedAt} IS NOT NULL AND ${previewSource} = 'Scryfall'
         AND ${previewLink} LIKE 'https://scryfall.com/card/%', false)`,
-    // From Final Fantasy: a promo type naming one of its games.
     ff: () => sql`EXISTS (SELECT FROM jsonb_array_elements_text(${cardPrinting.promoTypes})
       AS promo_type (value) WHERE promo_type.value ~ ${FINAL_FANTASY_GAME})`,
-    // Foreign black border: a printing of one of those sets.
     fbb: () => sql`${cardPrinting.setCode} IN (${FOREIGN_BLACK_BORDER_SETS})`,
     // One of Scryfall's extras, hidden unless the search names them (extras.ts).
     extra: () => extraPrinting,

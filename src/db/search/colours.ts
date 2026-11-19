@@ -9,7 +9,7 @@ import type { WordGroup } from "./word-group";
 // The colour words, as Scryfall matches them (research note §1.1, §1.2 and §7):
 // `c:` tests the card's colours, from either face, so `!"Ulvenwald Captive" c:c`
 // matches its colourless back; `id:` its colour identity; `produces:` the mana it
-// can make. The words module has already turned away any value these can't read.
+// can make.
 export const colourWords: WordGroup = {
   conditions: { c: colourCondition, id: colourCondition, produces: colourCondition },
 };

@@ -150,7 +150,6 @@ export const SET_NICKNAMES: Record<string, string[]> = {
   wth: ["wl"],
 };
 
-// The set each nickname names.
 const SET_OF_NICKNAME = new Map(
   Object.entries(SET_NICKNAMES).flatMap(([code, nicknames]) =>
     nicknames.map((nickname) => [nickname, code] as const),

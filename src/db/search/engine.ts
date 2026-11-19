@@ -103,12 +103,8 @@ export interface SearchRequest {
 // Its display fields are those of the shown printing it is shown by (shown-printings.ts),
 // its card's key among them.
 export interface SearchCard extends ShownPrinting {
-  // The representative printing (decision 69, representative.ts): of the card's matching
-  // printings, those a shop has a fitting copy of when there are any; of those, the
-  // newest released is:default one, else the newest released; English first; an
-  // unreleased preview only when nothing else matches; or as prefer: says. With
-  // unique:prints, the result's own printing; with unique:art, picked so among the
-  // artwork's matching printings.
+  // Only matching printings with a fitting copy are eligible when the result has any.
+  // representative.ts applies prefer: or the default from decision 69.
   printing: ShownPrinting["printing"];
   // False only for a result shown by include:unstocked.
   inStock: boolean;
@@ -131,7 +127,6 @@ export interface SearchWarning {
   span: Span;
 }
 
-// Whether the warning is about a term search kept, not one it left out.
 export function isKeptWarning({ kind }: SearchWarning): boolean {
   return KEPT_TERM_WARNINGS.some((kept) => kept === kind);
 }
@@ -304,10 +299,8 @@ function withReplaced(reading: SearchReading, replaced: Term[]): SearchReading {
   return withTreatments(reading, treatments);
 }
 
-// How a term search leaves out is treated.
 type IgnoredTreatment = Exclude<Treatment, { kind: "searched" }>;
 
-// The reading with these terms treated another way.
 function withTreatments(
   reading: SearchReading,
   treatments: Map<Term, IgnoredTreatment>,
@@ -395,14 +388,12 @@ function withoutIgnored(part: Part | null): Part | null {
 // never met, where a word that needs a copy decides it (NEEDS_A_COPY, word-group.ts).
 type Side = keyof CopyCondition;
 
-// Whether a pair, or a printing, matches the part.
 function condition(part: Part, side: Side, context: SearchContext): SQL {
   const test =
     part.type === "term" ? termCondition(part, side, context) : groupCondition(part, side, context);
   return part.negated ? sql`NOT (${test})` : test;
 }
 
-// Whether a pair, or a printing, matches every part of a group, or any one for `or`.
 function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
   const tests = group.parts.map((part) => condition(part, side, context));
   const join = group.join === "or" ? sql` OR ` : sql` AND `;
@@ -413,45 +404,43 @@ function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
 // The word groups, each in a file of its own (docs/agents/search-words.md). A new
 // group adds its file and one line here.
 export const WORD_GROUPS: WordGroup[] = [
-  nameWords, // Names: plain words, quoted phrases, ! and name:
-  textWords, // Types and text: t:, o:, fo:, kw: and ft: (#39, built as #63 to #68)
-  colourWords, // Colours: c:, id: and produces:
-  manaWords, // Mana costs: m:
-  devotionWords, // Devotion: devotion:
-  statWords, // Mana value and stats: mv, pow, tou, pt and loy
-  setWords, // Sets, collector numbers, set types and oracle IDs (#70)
-  blockWords, // Blocks and set groups (#71)
-  rarityWords, // Rarity and EDHREC rank (#72)
-  formatWords, // Formats and games (#73)
-  dateWords, // Dates (#74)
-  lookWords, // How a printing looks: artists (#78), wm, border and stamp (#79), frame (#80),
-  // and the frame and border is: words (#94)
-  contentWarningWords, // is:contentwarning (#81)
-  layoutWords, // Layouts: is:split, is:token, … (#85); faces: is:dfc, is:meldpart, … (#86)
-  typeRuleWords, // is:spell, permanent, historic, party and outlaw (#87)
-  statManaRuleWords, // is:bear, vanilla, hybrid and phyrexian (#88)
-  setKindWords, // Kinds of set: is:alchemy, masterpiece, memorabilia and funny (#90)
-  flagWords, // Lists and flags: is:gamechanger, reserved, booster, promo, … (#89)
-  promoKindWords, // Kinds of promo: is:prerelease, fnm, judge_gift, … (#91)
-  pictureWords, // The picture: is:full, hires, textless, oversized and variation (#93)
-  specialFoilWords, // Universes Beyond and the special foils: is:surgefoil, … (#92)
-  fieldWords, // has: words for ID numbers and pictures: has:indicator, … (#96); text and
-  // parts: has:artist, flavor, related, back, … (#97)
-  defaultWords, // Default and atypical printings: is:default and is:atypical (#95)
-  finishWords, // Copy words: the finishes, is:foil, nonfoil and etched (#107)
-  languageWords, // Copy words: lang: (#108)
-  priceWords, // Copy words: the prices, usd and shopprice (#109)
-  shopWords, // Copy words: our own shop: (#110)
-  tagWords, // Tags: otag: (#117), art: (#118), names, child and hidden tags (#119–#122)
-  printCountWords, // A card's printing history: prints, sets, illustrations, … (#123)
-  printedInWords, // A card's printing history: in: (#124)
-  reprintWords, // A card's printing history: is:reprint, firstprint, unique and paperart (#125)
-  newPrintingWords, // A card's printing history: new:rarity, art, artist, flavor and frame (#126)
-  cheapestWords, // A card's cheapest printing: cheapest:usd (#144)
-  landListWords, // Land nicknames, lists of card names: is:fetchland, dual, shockland, … (#127)
-  commanderRoleWords, // Commander roles: is:commander, brawler, duelcommander, … (#130)
-  cardShapeWords, // Card shapes: is:frenchvanilla, modal, etb and companion (#131)
-  printingNicknameWords, // Printing nicknames: is:scryfallpreview, ff, fbb and extra (#132)
+  nameWords,
+  textWords,
+  colourWords,
+  manaWords,
+  devotionWords,
+  statWords,
+  setWords,
+  blockWords,
+  rarityWords,
+  formatWords,
+  dateWords,
+  lookWords,
+  contentWarningWords,
+  layoutWords,
+  typeRuleWords,
+  statManaRuleWords,
+  setKindWords,
+  flagWords,
+  promoKindWords,
+  pictureWords,
+  specialFoilWords,
+  fieldWords,
+  defaultWords,
+  finishWords,
+  languageWords,
+  priceWords,
+  shopWords,
+  tagWords,
+  printCountWords,
+  printedInWords,
+  reprintWords,
+  newPrintingWords,
+  cheapestWords,
+  landListWords,
+  commanderRoleWords,
+  cardShapeWords,
+  printingNicknameWords,
 ];
 
 // Every group's entries of one kind in one list. A test checks that no two groups list
@@ -481,7 +470,6 @@ function groupEntry<T>(
   return value === undefined ? undefined : byIsValue[value];
 }
 
-// What makes the copy word's conditions, when the term is one.
 function copyConditionMaker(term: Term): ((term: Term) => CopyCondition) | undefined {
   return groupEntry(term, groupCopyConditions, groupCopyIsWords);
 }

@@ -32,7 +32,6 @@ const LANGUAGE_SPELLINGS: Record<ScryfallLanguage, string[]> = {
 // Every language: lang:any, or lang:all, as on Scryfall.
 export const ANY_LANGUAGE = "any";
 
-// What a lang: value names: one language, or every one.
 type LanguageValue = ScryfallLanguage | typeof ANY_LANGUAGE;
 
 const languageOf = new Map<string, LanguageValue>([

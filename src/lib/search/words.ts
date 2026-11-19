@@ -39,7 +39,6 @@ interface WordSpec extends ValueSpec {
   // unless the word also takes values from outside the list.
   values?: Record<string, ValueSpec>;
   otherValues?: boolean;
-  // The comparisons it takes, when it doesn't take them all.
   comparisons?: Comparison[];
   // Whether it takes a pattern between slashes. A word that doesn't, built or not,
   // ignores one, as Scryfall does: "Unknown regular expression keyword “cn”", and
@@ -56,18 +55,15 @@ interface WordSpec extends ValueSpec {
   // Whether a display option's values are switches that each count, wherever they sit,
   // with a minus sign or without (include:), rather than the last term counting.
   switches?: boolean;
-  // What's wrong with a value it can't take, when its values follow a rule.
   valueProblem?: (value: string, comparison: Comparison) => string | undefined;
 }
 
-// What's wrong with a value, by how a word reads its values.
 function valueProblemOf(
   reader: (value: string, comparison: Comparison) => Read<unknown>,
 ): WordSpec["valueProblem"] {
   return (value, comparison) => problemOf(reader(value, comparison));
 }
 
-// The comparisons of a word that takes only : and =.
 const EQUALS: Comparison[] = [":", "="];
 
 const statWords = Object.fromEntries(
@@ -336,7 +332,6 @@ const isValues: Record<string, ValueSpec> = {
 export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Plain words, quoted phrases and `!` exact names are name words too.
   name: { built: true, comparisons: [":"], patterns: true },
-  // Colours, mana and stats (#38, built in three parts: #55, #56 and #57)
   c: { aliases: ["color", "colors"], built: true, valueProblem: valueProblemOf(readColours) },
   id: { aliases: ["identity"], built: true, valueProblem: valueProblemOf(readColours) },
   m: { aliases: ["mana"], built: true, valueProblem: valueProblemOf(readManaCost) },
@@ -348,9 +343,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   },
   devotion: { built: true, valueProblem: valueProblemOf(readDevotion) },
   produces: { built: true, valueProblem: valueProblemOf(readProducedMana) },
-  // pow, tou, pt and loy
   ...statWords,
-  // Types and text (#39, built in six parts: #63 to #68): t, o, fo, kw and ft
   ...textWords,
   // Sets, rarity, formats and dates (#40, built in five parts: #70 to #74), one
   // part at a time. Sets, collector numbers, set types and oracle IDs (#70): Scryfall
@@ -365,7 +358,6 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   b: { aliases: ["block"], built: true, comparisons: EQUALS },
   g: { aliases: ["group"], built: true, comparisons: EQUALS },
 
-  // Rarity and EDHREC rank (#72)
   r: { aliases: ["rarity"], values: rarities, built: true },
   edhrec: {
     aliases: ["edhrecrank"],
@@ -381,7 +373,6 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   restricted: { values: formats, built: true, comparisons: EQUALS },
   game: { values: games, built: true, comparisons: EQUALS },
 
-  // Dates (#74)
   year: { built: true, comparesNumbers: true },
   date: { built: true, valueProblem: dateProblem },
 
@@ -451,7 +442,6 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Shops (#110): our own, a shop's slug or part of its name, as `shop:okc` or
   // `shop:"gaming hoard"`.
   shop: { built: true, comparisons: EQUALS },
-  // No data for these
   cube: { noData: "Scryfall doesn't publish its cube lists" },
   eur: { noData: NO_EUROS, comparesNumbers: true },
   tix: { noData: NO_TIX, comparesNumbers: true },
@@ -596,7 +586,6 @@ function treatment(spec: ValueSpec): Treatment {
   return spec.built ? SEARCHED : NOT_BUILT;
 }
 
-// Whether the canonical word is a display option: one of the display-option kind.
 export function isDisplayOption(word: string): boolean {
   return wordSpec(word)?.kind === "display-option";
 }

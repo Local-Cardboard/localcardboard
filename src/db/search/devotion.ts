@@ -9,8 +9,7 @@ import type { WordGroup } from "./word-group";
 // The devotion word, as Scryfall matches it (research note §1.2): a permanent's
 // devotion to colours is how many symbols of those colours its mana cost has. Each
 // face that is a permanent counts on its own; a card with none has devotion 0. `:`
-// means at least that much. The words module has already turned away any value this
-// can't read.
+// means at least that much.
 export const devotionWords: WordGroup = {
   conditions: { devotion: devotionCondition },
 };

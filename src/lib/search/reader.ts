@@ -8,7 +8,6 @@ import { canonicalWord, splitsAtNumber, treatTerm, type Treatment } from "./word
 
 export type Comparison = ":" | "=" | "!=" | "<" | "<=" | ">" | ">=";
 
-// How a value was written: as it is, in quotes, or as a pattern between slashes.
 type ValueForm = "plain" | "quoted" | "regex";
 
 // A stretch of the search text, from `start` up to but not including `end`.
@@ -112,7 +111,7 @@ export function readAnyLength(text: string): SearchReading {
   };
 }
 
-// A search word and its comparison, e.g. `usd>=`. Search words are letters only.
+// A search word and its comparison, e.g. `usd>=`.
 const SEARCH_WORD = /^([A-Za-z_]+)(!=|<=|>=|:|=|<|>)/;
 // "or" and "and" as words of their own, not the start of a longer word.
 const CONNECTOR = /^(or|and)(?=[\s()]|$)/i;
@@ -203,7 +202,6 @@ class Reader {
     );
   }
 
-  // A part, with the minus sign before it.
   private unary(depth: number): Part | null {
     const start = this.pos;
     let negated = false;
@@ -290,7 +288,6 @@ class Reader {
       // "Sets, collector numbers, set types and oracle IDs").
       const number = LEADING_NUMBER.exec(read.value)?.[0];
       const splits = form === "plain" && !negated && splitsAtNumber(word) && number;
-      // Step back to where the number ends, so the rest is read as the next part.
       if (splits) this.pos -= read.value.length - number.length;
       const value = splits ? number : read.value;
       const flipped = isNegatingWord(typed) ? !negated : negated;

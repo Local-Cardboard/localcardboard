@@ -77,16 +77,13 @@ function borderCondition(term: Term): SQL {
   return sql`${cardPrinting.borderColor} = lower(${term.value})`;
 }
 
-// `stamp:oval` matches the printing's security stamp, which the words module has
-// already checked is one Scryfall knows. A printing with none matches no stamp, so
-// -stamp:oval finds it, as Scryfall's t:pest -stamp:oval does (Oct 30, 2026).
+// A missing stamp still matches -stamp:oval on Scryfall (t:pest -stamp:oval, Oct 30, 2026).
 function stampCondition(term: Term): SQL {
   return sql`coalesce(${cardPrinting.securityStamp} = lower(${term.value}), false)`;
 }
 
 // `frame:2015` matches the printing's frame edition, `frame:old` either old one, and
-// `frame:legendary` one of its frame effects, by any name Scryfall takes for it; the
-// words module has already checked the value is one Scryfall knows.
+// `frame:legendary` one of its frame effects, by any name Scryfall takes for it.
 function frameCondition(term: Term): SQL {
   const editions = frameEditionsOf(term.value);
   if (editions) return inFrames(editions);

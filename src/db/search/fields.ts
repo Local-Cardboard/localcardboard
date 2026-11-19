@@ -24,7 +24,6 @@ export const fieldWords: WordGroup = {
     tcgplayer: () => hasField("tcgplayer_id"),
     cardmarket: () => hasField("cardmarket_id"),
     illustration: () => hasField("illustration_id"),
-    // Text and parts (#97).
     artist: () => hasField("artist"),
     flavor: () => hasField("flavor_text"),
     flavorname: () => hasField("flavor_name"),

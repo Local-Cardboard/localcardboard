@@ -7,7 +7,6 @@ import type { WordGroup } from "./word-group";
 
 // The mana cost word, as Scryfall matches it (research note §1.2 and §7): `m:` tests
 // each face's mana cost, so a negated mana word rejects a card when any face matches.
-// The words module has already turned away any value these can't read.
 export const manaWords: WordGroup = {
   conditions: { m: manaCondition },
 };
@@ -77,7 +76,6 @@ function generic(cost: SQL): SQL {
     FROM regexp_matches(${cost}, '\\{(\\d+)\\}', 'g') AS numbered)`;
 }
 
-// How many times a symbol appears in a cost.
 function symbolCount(cost: SQL, symbol: string): SQL {
   const symbolLength = wholeNumber(symbol.length);
   return sql`((length(${cost}) - length(replace(${cost}, ${symbol}, ''))) / ${symbolLength})`;

@@ -2,7 +2,6 @@
 // module turns away a value with a problem; the search conditions read the rest.
 export type Read<T> = { ok: true; value: T } | { ok: false; problem: string };
 
-// What's wrong with a value, if anything.
 export function problemOf(read: Read<unknown>): string | undefined {
   return read.ok ? undefined : read.problem;
 }

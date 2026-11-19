@@ -15,7 +15,7 @@ import type { WordGroup } from "./word-group";
 // every pair of faces: `pow>tou` finds Akki Lavarunner (1/1, flipped 2/2). A negated
 // stat word rejects a card when any face, or pair, matches. How the lookup columns read
 // values that aren't numbers (*, 1+*, X, ?, ∞) is written beside their formula in
-// src/db/schema.ts. The words module has already turned away any value these can't read.
+// src/db/schema.ts.
 export const statWords: WordGroup = {
   conditions: {
     mv: manaValueCondition,

@@ -2,13 +2,8 @@ import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet, digitalPrinting } from "@/db/schema";
 import { cardKey, cardKeyOf, isShown } from "@/db/shown-printings";
 
-// A card's printings: what the words about a card's printing history read (#42, built
-// in parts from #123), the print counts (print-counts.ts), in:, is:reprint, is:unique,
-// is:firstprint, is:paperart and the new: words among them. They read every printing
-// of the card, not only those the rest of the search matches: `prints>20 s:lea` finds
-// the cards printed more than 20 times that have a printing in lea. Not a word group:
-// each group that reads a card's history imports this. A card's history is read from
-// its shown printings, grouped by its key (shown-printings.ts).
+// Printing history covers the whole card. `prints>20 s:lea` counts printings across
+// all sets, then requires a matching printing in lea (#42, #123).
 
 // True of the printings whose card's printings, taken together, pass `test`: an
 // aggregate over them, each read through cardPrinting as any condition reads a printing

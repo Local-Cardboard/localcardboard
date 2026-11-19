@@ -8,7 +8,6 @@ import { inList } from "./compare";
 export const DOUBLE_FACED_TOKEN = "double_faced_token";
 const TOKEN_LAYOUTS = ["token", DOUBLE_FACED_TOKEN];
 
-// The printings with one of these layouts.
 export function layoutIn(layouts: string[]): SQL {
   const layoutList = inList(layouts);
   return sql`${cardPrinting.layout} IN (${layoutList})`;
