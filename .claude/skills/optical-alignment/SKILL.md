@@ -26,7 +26,7 @@ Run the lookup; do not read `picks.json` and reason from it. Its answer is final
 - **"no rule: ask Ronny", or a tie:** go to step 2. The item stays at plain centring, with no offset, until Ronny picks. A case that is almost one he judged is still no rule: a one-digit pill that measures nearly a circle is a pill, and his pick for a digit in a circle does not carry over. A move made on your own judgment is wrong even when you say so.
 - **A word is missing from the list:** that is a new case. Go to step 2.
 
-Moves are whole pixels. Ronny's best for the close mark after a chip label was 0.5px, with 1px as the whole-pixel answer; use a half pixel only where he picked one.
+Moves are whole pixels. The close mark after a chip label looked best to Ronny at 0.5px, and he still chose 1px for it: a half pixel blurs on a screen that cannot draw one. Apply no half-pixel move unless he says so for that case.
 
 ## 2. No rule: give Ronny a row to judge
 

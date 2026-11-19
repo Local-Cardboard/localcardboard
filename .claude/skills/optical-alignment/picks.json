@@ -37,7 +37,7 @@
       "when": { "trait": "thin-short", "setting": "after-label" },
       "axis": "y",
       "move": 1,
-      "note": "A thin stroke mark shorter than the label drops. Row 10's close mark looked best at 0.5px; 1px at whole pixels."
+      "note": "A thin stroke mark shorter than the label drops. Row 10's close mark looked best at 0.5px by eye; Ronny chose 1px for it, to keep whole pixels."
     },
     {
       "id": "tall-or-solid-stays-beside-label",
@@ -263,7 +263,8 @@
       "axis": "y",
       "pick": 0.5,
       "wholePixelPick": 1,
-      "source": "reply"
+      "source": "reply",
+      "note": "0.5px looked perfect by eye. Ronny then chose 1px as the answer to apply (Nov 19, 2026), so no move is a half pixel."
     },
     {
       "id": "11",
