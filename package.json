@@ -32,6 +32,7 @@
     "motion:frames": "tsx src/tools/motion-frames.ts",
     "icon:keyframes": "tsx src/tools/search-icon-keyframes.ts",
     "icon:balance": "tsx src/tools/icon-balance.ts",
+    "optical:align": "tsx src/tools/optical-alignment.ts",
     "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs"
   },
   "dependencies": {
@@ -49,6 +50,8 @@
   "devDependencies": {
     "@electric-sql/pglite": "0.5.12",
     "@electric-sql/pglite-postgis": "0.2.12",
+    "@fontsource-variable/commissioner": "5.3.0",
+    "@fontsource-variable/texturina": "5.3.0",
     "@shadcn/lint": "0.2.5",
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "24.19.2",

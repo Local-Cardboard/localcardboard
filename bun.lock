@@ -19,6 +19,8 @@
       "devDependencies": {
         "@electric-sql/pglite": "0.5.12",
         "@electric-sql/pglite-postgis": "0.2.12",
+        "@fontsource-variable/commissioner": "5.3.0",
+        "@fontsource-variable/texturina": "5.3.0",
         "@shadcn/lint": "0.2.5",
         "@tailwindcss/postcss": "4.3.5",
         "@types/node": "24.19.2",
@@ -166,6 +168,10 @@
     "@eslint/object-schema": ["@eslint/object-schema@3.0.5", "", {}, "sha512-vqTaUEgxzm+YDSdElad6PiRoX4t8VGDjCtt05zn4nU810UIx/uNEV7/lZJ6KwFThKZOzOxzXy48da+No7HZaMw=="],
 
     "@eslint/plugin-kit": ["@eslint/plugin-kit@0.7.3", "", { "dependencies": { "@eslint/core": "^1.2.1", "levn": "^0.4.1" } }, "sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q=="],
+
+    "@fontsource-variable/commissioner": ["@fontsource-variable/commissioner@5.3.0", "", {}, "sha512-0IEvi8SO1slc5Pc9tA4OtA01I8UiCcEq/uh12oNjfHuABU9Lnz61l2V8o2cMPUUo3BAo5MbISVK2I/DSpBRw7Q=="],
+
+    "@fontsource-variable/texturina": ["@fontsource-variable/texturina@5.3.0", "", {}, "sha512-YnH5DJHrENmPYdWZ19GJj4A/ujzLf060FuQmrpxvwivNjnCqEP0zW21XbU+b6sWzpHtAcxRjaEOx/HlHjuLlag=="],
 
     "@humanfs/core": ["@humanfs/core@0.19.2", "", { "dependencies": { "@humanfs/types": "^0.15.0" } }, "sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA=="],
 

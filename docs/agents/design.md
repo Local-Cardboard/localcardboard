@@ -27,6 +27,8 @@ Paper file "Local Cardboard – Fresh start", fileId `01M7M0ZZZG5YC3XRDTZ9DZA0SN
 | Shapes · Light    | `1019-1` |
 | Button · Light    | `109E-1` |
 
+The "Optical alignment tests" page (`p-L-1`, board `1180-1`) holds the rows Ronny judges by eye; the `optical-alignment` skill says how a row is laid out and how his pick is read and recorded.
+
 ## Order
 
 Foundations come before components, and spacing before typography: Typography was drawn before spacing existed, and its examples had to be redone on the scale (Nov 17, 2026). Components are designed one at a time, in Paper first, starting from the frame Ronny brings in (`DESIGN.md`, "Components"). A board's examples use only what earlier boards settled. `DESIGN.md`, "Overview", lists the foundations not yet drawn.
