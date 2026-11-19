@@ -188,7 +188,7 @@ What exists so far is four foundations and the brand marks:
 | Spacing: seven steps; phone and reading width | The phone is decided; the steps are In Paper   | Spacing                                        |
 | Shapes: four corner radii; nested corners     | The nested rule is decided; the steps In Paper | Shapes                                         |
 | Elevation and shadows                         | Not decided                                    | none                                           |
-| Icons: Lucide, text-line tall, 1.5 stroke     | Decided (Nov 18, 2026)                         | Icons                                          |
+| Icons: Lucide; size and stroke follow text    | Decided (Nov 18, 2026)                         | Icons                                          |
 | Motion                                        | Not decided                                    | none                                           |
 | Breakpoints and wide-screen layout            | Not decided                                    | none                                           |
 | Components and screens                        | Not decided                                    | none                                           |
@@ -429,20 +429,28 @@ The radii of the boards' own chrome (panels, note cards, the phone frame) are th
 
 ## Icons
 
-**Decided (Ronny, Nov 18, 2026).** The Icons board (**In Paper**) shows the stroke beside each text style, on the dark page and the light page.
+**Decided (Ronny, Nov 18, 2026).** The Icons board (**In Paper**) shows each pairing on the dark page and the light page.
 
 - **The set is [Lucide](https://lucide.dev).** Its licence (ISC) allows changing the icons, and an icon is redrawn where the site wants a different feel.
-- **An icon is as tall as the line of text beside it:** 16 by a Tag, 20 by a Label, 24 by Body or a Price.
-- **The stroke is 1.5px at every size.** In code that is Lucide's `strokeWidth={1.5}` with `absoluteStrokeWidth`.
-- **Emil Kowalski's icon rules decide what is not written here** (`design-foundations`, `icons-and-illustrations.md`; the `design-router` skill loads it): one icon library, round caps, whole-pixel positions, 6 to 8 between an icon and its label, one meaning per icon.
+- **An icon is as tall as the line of text beside it,** on three sizes: 16, 20 and 24. Beside a Caption, whose line is 18, it is 16: the largest size that fits the line.
+- **An icon's stroke is as heavy as the letters beside it:** the step (1, 1.5 or 2px) nearest the stroke of those letters. In code that is Lucide's `strokeWidth` with `absoluteStrokeWidth`.
 
-Why 1.5: his rule is that an icon's stroke matches the weight of the text beside it. Measured in Chromium, the strokes of Commissioner's letters are 1.7px in a Tag (12px, 600, capitals), 1.5px in a Label (14px, 500) and 1.3px in Body (16px, 400). A fixed 1.5 is within 0.2px of all three. Lucide's own stroke, 2 on its 24 grid, renders 1.33px at 16 and 2px at 24, which puts the thinnest icon beside the boldest text. His other rule, that a small icon's stroke is thinner than a large one's, is not followed to the letter: here the smaller text is the bolder text, and the two rules cannot both hold.
+| Beside             | Size, weight        | Letter stroke | Icon | Stroke |
+| ------------------ | ------------------- | ------------- | ---- | ------ |
+| Caption            | 13px, 400           | 1.07px        | 16   | 1      |
+| Tag                | 12px, 600, capitals | 1.71px        | 16   | 1.5    |
+| Label              | 14px, 500           | 1.50px        | 20   | 1.5    |
+| Body               | 16px, 400           | 1.32px        | 24   | 1.5    |
+| Body strong, Price | 16px, 600           | 2.03px        | 24   | 2      |
+
+Letter strokes are measured in Chromium from the Commissioner variable font: the width of a vertical stroke as a share of the font size (0.0825 at 400, 0.107 at 500, 0.127 at 600; capitals at 600 are 0.143), times the style's size.
+
+- **Emil Kowalski's icon rules decide what is not written here** (`design-foundations`, `icons-and-illustrations.md`; the `design-router` skill loads it): one icon library, round caps, whole-pixel positions, 6 to 8 between an icon and its label, one meaning per icon. The stroke rule above is his: match an icon's stroke to the weight of the text beside it. His rule that a small icon's stroke is thinner than a large one's is not followed to the letter, because here the smaller text is the bolder text and the two cannot both hold.
 
 **Not decided:**
 
-- **The icon beside 600-weight Body text** (a price, a shop name), whose strokes measure 2.0px: 1.5 is thinner than that text.
-- **The icon beside a Caption,** whose line is 18.
 - **Mana and set symbols.** They come with the card data and are not part of this set.
+- **An icon with no text beside it,** and an icon beside a card name or a heading (Texturina).
 
 ## Motion
 
@@ -470,7 +478,7 @@ Everything marked **Not decided** above, gathered so a builder can see what to a
 - **Brand marks:** how the wordmark and mascot are used on the site.
 - **Shapes:** which step each component takes.
 - **Elevation:** shadows, and what the three utility colours are for.
-- **Icons:** the icon beside 600-weight text and beside a Caption.
+- **Icons:** an icon with no text beside it, or beside Texturina.
 - **Motion:** durations, easing, what animates.
 - **Layout:** wide screens and breakpoints.
 - **Components and screens:** all of them; the button is first.
