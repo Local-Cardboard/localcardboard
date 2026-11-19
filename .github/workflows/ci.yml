@@ -61,7 +61,10 @@ jobs:
       - name: Detect what changed
         id: changes
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          # On a PR, GITHUB_SHA is the merge of the PR into main as it is now, and
+          # its first parent is that main. The event's base.sha is main as it was
+          # when the PR opened, so comparing with it adds whatever merged since.
+          BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.before }}
         run: |
           # A new branch has an all-zero base; after a force-push the old head
           # may not be in the clone.
