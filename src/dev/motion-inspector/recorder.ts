@@ -662,6 +662,7 @@ export class Recorder {
 
   stop(): Take {
     if (!this.stopped) {
+      // Disconnecting the observer would discard these queued mutations.
       this.onMutations(this.observer.takeRecords());
       const t = this.t();
       this.frame();

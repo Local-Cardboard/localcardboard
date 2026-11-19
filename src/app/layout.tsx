@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 const motionInspectorEarly =
   process.env.NODE_ENV === "development" ? `(${earlyScript.toString()})()` : null;
 
-// Keeping require() inside this check excludes Agentation from production builds.
+// Keeping require() inside this check keeps the inspector bar and Agentation out of production builds.
 const MotionInspectorBar =
   process.env.NODE_ENV === "development"
     ? /* eslint-disable-next-line @typescript-eslint/no-require-imports -- see above */

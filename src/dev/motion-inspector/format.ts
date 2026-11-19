@@ -766,6 +766,8 @@ function relabel(
   };
 }
 
+// ---- entry point ----
+
 export function formatExport(input: ExportInput): string {
   const { detail, filter = "involved" } = input;
   // Brief prints no Sequence, so its elements change no other label.

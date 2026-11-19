@@ -1,12 +1,13 @@
 // The root layout injects this function's source in <head>, so it must be self-contained.
-// For a page-load take (⇧L), it records DOM changes and CSS animations before the
-// engine starts and hands them over through window.__motionInspectorEarly.
+// For a page-load take (⇧L), it records DOM changes and CSS animations and transitions
+// before the engine starts and hands them over through window.__motionInspectorEarly.
 
 export const PAGE_LOAD_KEY = "motion-inspector:page-load-take";
 
 export function earlyScript(): void {
   let flag: string | null = null;
   try {
+    // The injected function has no access to the module’s PAGE_LOAD_KEY.
     flag = sessionStorage.getItem("motion-inspector:page-load-take");
   } catch {
     return;
