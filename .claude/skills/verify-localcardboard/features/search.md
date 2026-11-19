@@ -6,7 +6,7 @@ A player types a search in Scryfall's syntax and gets one line per card: its nam
 
 - `search-name` finds cards by a word of the name, and by an exact name with `!`.
 - `search-words` narrows by search words (`t:`, `c:`, `o:`, `is:`, …) joined by spaces, `or`, brackets and a minus sign.
-- `search-pages` reports the total and the page, and `--page` moves through them.
+- `search-paging` reports the total and the page, and `--page` moves through them.
 - `search-did-you-mean` suggests a name when a misspelt one finds nothing.
 - `search-ignored` runs the rest of a search when one term can't be answered, and says which term and why.
 - `search-nothing` names a kept term that can match nothing.
