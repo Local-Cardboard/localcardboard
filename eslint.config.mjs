@@ -23,6 +23,32 @@ const joinedInPlace = {
   message: "Name the list before joining it inside a template literal: build it as a const first.",
 };
 
+// The server code's HTTP goes through createHttpClient, which sends our User-Agent and
+// an Accept header and keeps to Scryfall's rate limits. Any use of the global fetch counts,
+// options.fetch ?? fetch included, the way a second client would copy http-client.ts.
+const FETCH_MESSAGE =
+  "Fetch through createHttpClient (src/lib/http-client.ts): it sends our User-Agent and Accept header and keeps to the rate limits.";
+const globalFetch = ["globalThis", "window", "self"].map((object) => ({
+  object,
+  property: "fetch",
+  message: FETCH_MESSAGE,
+}));
+
+// Staging tables and COPY belong to src/db/staging.ts (decision 35), as the Scryfall and
+// MTGJSON imports each had their own until #19. A staging table is made IF NOT EXISTS and
+// kept for the run; a work table made AS SELECT … ON COMMIT DROP inside a merge is not one.
+const stagingSql = String.raw`/CREATE\s+TEMP(ORARY)?\s+TABLE\s+IF\s+NOT\s+EXISTS|^\s*COPY\s/`;
+const ownStaging = {
+  selector: `:matches(Literal[value=${stagingSql}], TemplateElement[value.raw=${stagingSql}])`,
+  message:
+    "Stage rows through src/db/staging.ts: createStaging makes the tables, and the import connection's stageRows fills them (COPY on Postgres, inserts on PGlite).",
+};
+
+// An import's command line, connection and exit belong to runImportCommand, as the shop
+// file's did not until #188.
+const COMMAND_MESSAGE =
+  "Go through runImportCommand (src/imports/command.ts): it reads the flags, opens the job's one connection, and prints a failed run as one line and exits 1.";
+
 // What Next reads from a page or layout besides its default export
 // (node_modules/next/dist/docs/01-app/03-api-reference: metadata, generate-viewport,
 // generate-static-params, route-segment-config). Knip leaves those files' exports
@@ -91,6 +117,44 @@ export default defineConfig([
       "react-hooks/set-state-in-effect": "off",
       "react-hooks/refs": "off",
       "no-restricted-syntax": ["error", nestedSql],
+    },
+  },
+  {
+    files: ["src/{lib,db,imports}/**"],
+    ignores: ["src/lib/http-client.ts"],
+    rules: {
+      "no-restricted-globals": ["error", { name: "fetch", message: FETCH_MESSAGE }],
+      "no-restricted-properties": ["error", ...globalFetch],
+    },
+  },
+  {
+    files: ["src/{lib,db,imports}/**"],
+    ignores: ["src/db/staging.ts"],
+    rules: { "no-restricted-syntax": ["error", nestedSql, joinedInPlace, ownStaging] },
+  },
+  {
+    files: ["src/imports/**"],
+    ignores: ["src/imports/command.ts"],
+    rules: {
+      "no-restricted-properties": [
+        "error",
+        ...globalFetch,
+        ...["argv", "exit", "exitCode"].map((property) => ({
+          object: "process",
+          property,
+          message: COMMAND_MESSAGE,
+        })),
+      ],
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            { name: "node:util", importNames: ["parseArgs"], message: COMMAND_MESSAGE },
+            { name: "postgres", message: COMMAND_MESSAGE },
+          ],
+          patterns: [{ group: ["@/db/client", "**/db/client"], message: COMMAND_MESSAGE }],
+        },
+      ],
     },
   },
   {
