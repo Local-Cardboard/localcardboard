@@ -3,9 +3,9 @@ status: accepted
 date: Oct 27, 2026
 ---
 
-# Database tests on PGlite locally, real Postgres in CI
+# Database tests on real Postgres in CI and where a machine has one, PGlite otherwise
 
-Database tests run locally on PGlite; CI runs them against real Postgres + PostGIS and is the source of truth
+CI runs database tests against real Postgres + PostGIS and is the source of truth. Locally they run on the machine's own Postgres when its socket is there, and on PGlite otherwise or when asked with `TEST_DATABASE=pglite`
 
 **Why:**
 
@@ -15,3 +15,4 @@ Database tests run locally on PGlite; CI runs them against real Postgres + PostG
 **Changes:**
 
 - Oct 29, 2026, widened: on the development machine they may also run against its local Postgres, decision 76
+- Nov 19, 2026, changed: a bare `npm test` uses the local Postgres when `/var/run/postgresql/.s.PGSQL.5432` exists, on a database it makes for the checkout and drops. Measured on the development machine: the whole suite took 152 s on PGlite (median of 5), used about 10.5 GB of memory and skipped 14 tests, against 40 s on its Postgres
