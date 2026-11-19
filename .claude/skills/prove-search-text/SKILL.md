@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-Confirmed against the code at commit `c08edac` (Nov 18, 2026).
+Confirmed against the code at commit `9fbb060` (Nov 18, 2026).
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ Confirmed against the code at commit `c08edac` (Nov 18, 2026).
 See what changed in the covered code since then:
 
 ```sh
-git log --oneline c08edac..HEAD -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
+git log --oneline 9fbb060..HEAD -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
 ```
 
 If that prints anything, the check may no longer describe the code: follow "When the code changes" before trusting a pass. Move the commit above forward only after doing so, in the same PR as the change.
@@ -57,7 +57,7 @@ npm run prove:search-text -- --text '-(-or)'   # one text, every property
 
 Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. It is not part of `npm test` or CI.
 
-Each property prints as `holds`, `known` or `BROKEN`. The run exits 1 when any property is `BROKEN`. Today's expected result is `reads-any-text` holding and the other seven `known`, exit 0, for the two breaks under "Known breaks".
+Each property prints as `holds`, `known` or `BROKEN`. The run exits 1 when any property is `BROKEN`. With no break open, the expected result is all eight holding, exit 0. Today `set-keeps-the-search` and `clear-keeps-the-search` are `BROKEN`, exit 1, on the one break under "Known breaks" that is not yet decided; every text that breaks them has a negated bracket (`-(`), the other six hold, `--deep` included.
 
 ## Reading a result
 
@@ -79,10 +79,12 @@ Decide which it is before changing anything:
 
 A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as a pattern for the texts that break the property. Its line prints as `known` on every run and doesn't fail the run. Add a pattern only after the break is reported to Ronny, with the date, and keep it as narrow as the break; remove it in the PR that fixes the code. A pattern is never a way to make a run pass.
 
-Two are open, both found on Nov 18, 2026 and reported to Ronny that day. Neither is decided.
+`KNOWN` is empty: none is reported and open. Two were found on Nov 18, 2026 and fixed in PR #PRNUM:
 
-1. **A minus sign undone by a minus sign before its brackets** (`UNDONE_MINUS`, on `writes-back-the-same`). The reader reads `-(-or)` as the name word `or`, `-(--a)` as the name word `-a`, and `-(-cn:8a)` as collector number `8a`. The writer writes each bare: `or`, `-a`, `cn:8a`. Read back, those are a connector with nothing beside it (an empty search), "not a" (the opposite), and `cn:8 a` (two terms). Cause: `writeTerm` in `src/lib/search/writer.ts` writes a term's text without checking that the text alone reads back as that term. Nothing but tests calls the writer yet; advanced search (M5) will.
-2. **A bracketed display option with no space beside it** (`GLUED`, on the six set and clear properties). Clearing `order:` in `a(order:cmc)b` gives `ab`: one name word where there were two. Setting gives `ab order:usd`. Cause: `deletions` in `src/lib/search/display-options.ts` cuts from the end of the part before to the end of the part that goes, and here the brackets were the only thing between the neighbours. With a space on either side the result is right. What the joined text reads as varies (a quote can swallow the rest, a second option can be read where there was none), so the one cause shows under every set and clear property. The pattern covers any text where a bracket touches a neighbour outside it, so **until this is fixed, such texts are in effect unchecked for set and clear**. The fix PR removes the pattern, and the check then covers them again.
+1. **A minus sign undone by a minus sign before its brackets** (`writes-back-the-same`). The writer wrote `-(-or)` as `or`, an empty search; it now writes a term whose text alone doesn't read back as it the way it can only have been typed, `-(-or)`.
+2. **A bracketed display option with no space beside it** (the six set and clear properties). Clearing `order:` in `a(order:cmc)b` gave `ab`, one name word; a deletion that would bring two characters together now leaves a space.
+
+One more was found on Nov 18, 2026 while fixing those, and is not yet reported to Ronny or decided, so it is not in `KNOWN` and the run fails on it: **a negated bracket left with one part** (`set-keeps-the-search`, `clear-keeps-the-search`). The reader reads `-(x)` as `-x`, so taking `order:` out of `-(include:unstocked order:cmc)` leaves `-(include:unstocked)`, which reads as `-include:unstocked`: the term's own minus sign flips, and "show cards no shop has" goes from on to off. The search is refused before and after (a display option inside brackets). The shortest text is `-(include:unstocked(order:cmc)`; with `include:extras` or `++` only the `bracketed` list's minus sign changes.
 
 ## When the code changes
 
@@ -96,7 +98,7 @@ Two are open, both found on Nov 18, 2026 and reported to Ronny that day. Neither
 
 - Texts longer than the bound, or with characters outside the pieces: other letters, digits, tabs, line breaks, non-Latin text, emoji, escapes inside a pattern. A pass says nothing about them.
 - Whether the reader reads a text the way Scryfall does. The reader is checked only for taking any text and for where its stretches lie. A reader that dropped the `a` of `cn:8a` passed this check; the reader's tests and `npm run side-by-side` are what compare with Scryfall.
-- Spacing. Set and clear promise to leave the player's spacing alone; the check compares meaning and typing, not spaces.
+- Spacing. Set and clear promise to leave the player's spacing alone, but for a space left where a deletion would join two characters; the check compares meaning and typing, not spaces.
 - `direction:`'s and `prefer:`'s clears, `display:`, and values beyond those in `SETS`.
 - The search engine, the database, and how results are sorted: `npm test`, `npm run search -- --every-word` and the `verify-localcardboard` skill.
 - The 1,000-character limit (`readSearch`); the check calls `readAnyLength`.

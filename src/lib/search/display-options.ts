@@ -158,8 +158,9 @@ function isBracketed(reading: SearchReading, term: Term): boolean {
 // value canonical; its other terms go, negated or inside brackets too. Without such a
 // term, the new one is written at the end, after closing whatever the text leaves open.
 // The terms for include: are those with the value, so include:extras stays when the
-// switch turns on. Everything else stays as typed, spacing too; the search area is never
-// written (decision 74).
+// switch turns on. Everything else stays as typed, spacing too, but for a space left
+// where taking a term out would join its neighbours; the search area is never written
+// (decision 74).
 export function setDisplayOption(text: string, word: string, value: string): string {
   const canonical = listedValue(word, value);
   const reading = readAnyLength(text);
@@ -176,7 +177,8 @@ export function setDisplayOption(text: string, word: string, value: string): str
 
 // Clears a display option: every term for `word`, or for include: every term with
 // `value` (the switch turned off), with a minus sign or without, along with the "or" or
-// spaces that joined each to its neighbours. Everything else stays as typed.
+// spaces that joined each to its neighbours, leaving a space where they would touch.
+// Everything else stays as typed.
 export function clearDisplayOption(text: string, word: string, value?: string): string {
   if (isSwitchOption(word) && value === undefined) {
     throw new Error(`clearing ${word}: needs the value to clear`);
@@ -252,7 +254,10 @@ function deletions(reading: SearchReading, doomed: Set<Term>): Edit[] {
   return spans.map((span) => ({ span, text: "" }));
 }
 
-// Applies replacements of stretches of `text`, merging deletions that overlap.
+// Applies replacements of stretches of `text`, merging deletions that overlap. A
+// deletion that would bring two characters together leaves a space between them, as
+// `a(order:cmc)b` would read as the one word `ab`; not beside a bracket that stays,
+// which needs none.
 function edit(text: string, edits: Edit[]): string {
   const merged: Edit[] = [];
   for (const next of [...edits].sort((a, b) => a.span.start - b.span.start)) {
@@ -263,9 +268,17 @@ function edit(text: string, edits: Edit[]): string {
       merged.push({ span: { ...next.span }, text: next.text });
     }
   }
-  return merged.reduceRight(
-    (result, { span, text: replacement }) =>
-      result.slice(0, span.start) + replacement + result.slice(span.end),
-    text,
-  );
+  return merged.reduceRight((result, { span, text: replacement }) => {
+    const joined = replacement === "" && joins(result[span.start - 1], result[span.end]);
+    return result.slice(0, span.start) + (joined ? " " : replacement) + result.slice(span.end);
+  }, text);
 }
+
+function joins(before: string | undefined, after: string | undefined): boolean {
+  if (before === undefined || after === undefined || before === "(" || after === ")") {
+    return false;
+  }
+  return !SPACE.test(before) && !SPACE.test(after);
+}
+
+const SPACE = /\s/;
