@@ -6,7 +6,6 @@ import { hasPromoType } from "./promo-types";
 // Joke cards' printings: what is:funny (set-kinds.ts) and the extras hidden by default
 // (extras.ts) share.
 
-// A printing of a joke card, and the set it's in.
 const joke = alias(cardPrinting, "joke");
 const jokeSet = alias(cardSet, "joke_set");
 

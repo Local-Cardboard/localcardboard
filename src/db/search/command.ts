@@ -82,7 +82,6 @@ function describe(result: SearchResult): string[] {
   return lines;
 }
 
-// The warnings about terms search kept, and those about what it left out.
 function keptAndIgnored(warnings: SearchWarning[]): [SearchWarning[], SearchWarning[]] {
   return [warnings.filter(isKeptWarning), warnings.filter((warning) => !isKeptWarning(warning))];
 }
@@ -108,13 +107,10 @@ function readArea(place: string | undefined, miles: string | undefined): Area | 
   return { place: { lat, lng }, miles: Number(miles) };
 }
 
-// Whether a search took long enough that a little more load on the server would stop it.
 function isSlow(result: SearchResult, ms: number): boolean {
   return ms >= SLOW_MS || (!result.ok && result.refusal === "timed-out");
 }
 
-// One line for a search run with --each: its time, its count or refusal, and how
-// many terms it ignored.
 function describeBriefly(text: string, result: SearchResult, ms: number): string {
   const seconds = `${(ms / 1000).toFixed(2)} s`;
   const suggestion =

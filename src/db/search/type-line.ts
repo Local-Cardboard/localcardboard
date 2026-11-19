@@ -14,7 +14,6 @@ export const LAND = wholeWords(["Land"]);
 // A type as a pattern matching it as written (Power-Plant, B.O.B.).
 const escapeType = (type: string) => type.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
-// The types, as an alternation of patterns matching each as written.
 const typeAlternation = (types: string[]) => {
   const patterns = types.map(escapeType);
   return `(${patterns.join("|")})`;

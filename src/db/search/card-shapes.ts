@@ -31,7 +31,6 @@ const everyLineAKeyword = sql`NOT EXISTS (
   WHERE line.text <> '' AND NOT COALESCE(${lineKeyword} NOT IN (${NOT_COUNTED})
     AND ${cardPrinting.foldedKeywords} LIKE '%|' || ${lineKeyword} || '|%', false))`;
 
-// The front face has rules text.
 const frontHasRules = sql`btrim(COALESCE(${cardPrinting.faceFullOracleText}[1], '')) <> ''`;
 
 // A line of modes: a bullet, Spree's "+ {cost} —" or a paw-print cost (Season of

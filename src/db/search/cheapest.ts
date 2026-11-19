@@ -19,8 +19,6 @@ export const cheapestWords: WordGroup = {
 // cmm 782, etched only, $2.41; Nov 2, 2026).
 const CHEAPEST_PRICE_ORDER: readonly Finish[] = ["nonfoil", "foil"];
 
-// Each printing's market price as cheapest:usd reads it, from the price module, the one
-// reader of market prices.
 const priced = marketPricesByFinish(CHEAPEST_PRICE_ORDER);
 
 // A card's lowest market price leaves out its printings in memorabilia sets

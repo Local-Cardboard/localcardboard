@@ -49,7 +49,6 @@ const legendary = front(LEGENDARY);
 const legendaryLeader = sql`(${legendary} AND (${front(CREATURE)}
   OR (${front(VEHICLE)} AND ${cardPrinting.facePower}[1] IS NOT NULL)
   OR ${rulesTextMatches(CREATURE_OFF_BATTLEFIELD)}))`;
-// What can lead a Commander deck by itself: the above, or a card that says it can.
 const leader = sql`(${notMeldResult} AND (${legendaryLeader} OR ${rulesTextMatches(SAYS_COMMANDER)}))`;
 const background = sql`(${legendary} AND ${front(BACKGROUND)})`;
 const planeswalker = sql`(${notMeldResult} AND ${front(PLANESWALKER)})`;

@@ -105,7 +105,6 @@ export const orderColumns: SQL = sql.join(
     sql`${frontStat(cardPrinting.faceToughness)} AS toughness`,
     sql`${cardPrinting.edhrecRank} AS edhrec_rank`,
     sql`${printingRarityPlace} AS rarity_place`,
-    // order:artist's artist, folded (#142).
     sql`${cardPrinting.foldedArtist} AS folded_artist`,
     // order:penny's rank, and order:spoiled's date: the preview date, else the release
     // date, as Scryfall's own date isn't published (#146).

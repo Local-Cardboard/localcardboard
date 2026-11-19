@@ -62,7 +62,6 @@ export interface CopyCondition {
 // and WHERE treats null as not met.
 export const NEEDS_A_COPY = "needs a copy";
 
-// What a search is given beside its text that a word's condition or check needs.
 export interface SearchContext {
   // The IDs of the tags switched off (decision 63; tags.ts): data/hidden-tags.json's,
   // unless the search request gives others.

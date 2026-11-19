@@ -12,6 +12,5 @@ export const LEGAL = ["legal", "restricted"];
 export const BANNED = ["banned"];
 export const RESTRICTED = ["restricted"];
 
-// The printing's legality in the format is one of `legalities`.
 export const legalityIn = (format: string, legalities: string[]): SQL =>
   sql`${cardPrinting.legalities}->>${format} IN (${inList(legalities)})`;

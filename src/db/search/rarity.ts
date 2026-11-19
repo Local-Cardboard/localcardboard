@@ -13,10 +13,8 @@ export const rarityWords: WordGroup = {
   },
 };
 
-// `r>=r` finds the printings whose rarity compares so with the one named, by its place
-// in Scryfall's order of rarities (rarities.ts). The words module has already turned
-// away a rarity Scryfall doesn't have. A printing whose rarity isn't in that order
-// matches nothing.
+// Compare by position in Scryfall's rarity order. A printing with an unlisted
+// rarity matches nothing.
 function rarityCondition(term: Term): SQL {
   const typed = term.value.toLowerCase();
   const wanted = RARITIES.findIndex((rarity) => rarity === typed || rarity[0] === typed);

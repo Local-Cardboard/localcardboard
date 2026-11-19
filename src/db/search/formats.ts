@@ -15,10 +15,8 @@ export const formatWords: WordGroup = {
   },
 };
 
-// `f:modern` finds the printings legal in Modern, a card restricted there counting as
-// legal (legality.ts); `banned:` and `restricted:` those banned or restricted there. The
-// format may be one of Scryfall's shortcuts (f:edh is f:commander), which the words
-// module has already checked.
+// Restricted cards count as legal in f: searches. Format aliases apply here too
+// (f:edh is f:commander).
 function legalityCondition(term: Term, legalities: string[]): SQL {
   const format = canonicalValue(term.word, term.value) ?? term.value;
   return legalityIn(format, legalities);

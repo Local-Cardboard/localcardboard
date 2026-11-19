@@ -18,9 +18,9 @@ export const newPrintingWords: WordGroup = {
   },
 };
 
-// The words module passes only the values listed for new: (words.ts) that it searches.
 function newCondition(term: Term): SQL {
   const makeCondition = isNew[canonicalValue(term.word, term.value) ?? ""];
+  // words.ts validates player input before this check for a missing implementation.
   if (!makeCondition) throw new Error(`search has no condition for new:${term.value}`);
   return makeCondition();
 }

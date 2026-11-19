@@ -78,7 +78,6 @@ export function defaultDirection(order: string): Direction {
   return direction;
 }
 
-// The display options in a search text, for M5's controls in the browser.
 export function readDisplayOptions(text: string): DisplayOptions {
   return displayOptionsOf(readAnyLength(text));
 }

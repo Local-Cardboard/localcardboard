@@ -80,7 +80,6 @@ function namedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]): SQ
         SELECT ${name} FROM unnest(ARRAY[${tag.slug}, ${tag.label}] || ${tag.aliases}) AS name)`;
 }
 
-// True of a tag ID the list doesn't hide.
 function notHidden(id: SQL | typeof tag.id, hiddenTags: readonly string[]): SQL {
   if (hiddenTags.length === 0) return sql`true`;
   const hidden = sql.join(
