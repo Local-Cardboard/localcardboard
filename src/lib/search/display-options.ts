@@ -26,7 +26,8 @@ export interface DisplayOptions {
   // unique:'s value, canonical: one result per card without one.
   unique: string;
   // Whether cards no shop has are shown (decision 60): by include:unstocked, wherever
-  // it sits, after an `or` too. -include:unstocked is off.
+  // it sits, after an `or` too. -include:unstocked is off, and so is one inside
+  // brackets with a minus sign before them.
   unstockedShown: boolean;
   // Whether extras are shown (decision 59): by include:extras, wherever it sits, or by
   // unique:art, as Scryfall's are (Nov 2, 2026, #139), even one a later unique:
