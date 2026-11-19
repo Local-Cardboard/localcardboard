@@ -2,7 +2,7 @@
 version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
-description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a warm off-white page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type, spacing and corner radius are designed; the icon set and stroke are chosen; depth, motion and every component are not decided yet."
+description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a warm off-white page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type, spacing and corner radius are designed; the icon set and stroke are chosen. The button is In Paper and awaits approval. Other components, screens, wide-screen layout, elevation and motion are Not decided."
 lastUpdated: "2026-11-19"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
@@ -159,7 +159,7 @@ rounded:
   large: "16px"
   full: "9999px"
 
-components: {} # Not decided: no component is designed.
+components: {} # The button is In Paper and awaits approval.
 ---
 
 # Design
@@ -180,15 +180,15 @@ The look of Local Cardboard, as far as it is decided. Ronny designs it in Paper,
 
 Local Cardboard is designed for a phone first.
 
-What exists so far is four foundations and the brand marks:
+The table records how far each part of the design has reached.
 
 | Part                                          | Status                                         | Paper board                                    |
 | --------------------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
 | Brand marks (wordmark, mascot)                | In Paper                                       | Logo's                                         |
 | Colour: palette and roles, light and dark     | In Paper                                       | Color / Shades, Color / Light, Color / Dark    |
-| Typography: two families, ten styles          | Decided (Nov 17, 2026)                         | Typography                                     |
-| Spacing: seven steps; phone and reading width | The phone is decided; the steps are In Paper   | Spacing                                        |
-| Shapes: four corner radii; nested corners     | The nested rule is decided; the steps In Paper | Shapes                                         |
+| Typography: two families, ten styles          | Decided (Nov 17, 2026)                         | Typography, Typography · Light |
+| Spacing: seven steps; phone and reading width | The phone is decided; the steps are In Paper   | Spacing, Spacing · Light |
+| Shapes: four corner radii; nested corners     | The nested rule is decided; the steps In Paper | Shapes, Shapes · Light |
 | Elevation and shadows                         | Not decided                                    | none                                           |
 | Icons: Lucide; size and stroke follow text    | Decided (Nov 18, 2026)                         | Icons                                          |
 | Motion                                        | Not decided                                    | none                                           |
@@ -204,9 +204,9 @@ What exists so far is four foundations and the brand marks:
 - **Texturina is for card names and headings only.** Everything else is Commissioner.
 - **Colour never carries a state alone.** A status has an icon or a label too.
 - **Nested corners share one centre.** The inner radius is the container's radius minus the padding between them ("Shapes").
-- **Colour, spacing, typography and shapes are drawn.** Icons, elevation, motion and wide-screen layout are still to come. The order they are settled in: `docs/agents/design.md`, "Order".
+- **Colour, spacing, typography and shapes are drawn.** The Icons board records sizes and strokes beside text. Elevation, motion and wide-screen layout are Not decided. The order they are settled in: `docs/agents/design.md`, "Order".
 
-**Rules from outside the design** that every screen obeys: Scryfall's images are never cropped, altered, blurred or watermarked, and keep artist and copyright visible (`AGENTS.md`, "Hard rules"). The site credits MTGJSON and TCGplayer in a visible place: once, in the footer, and not beside each price (the MTGJSON developer's condition for using its prices; Ronny, Nov 17, 2026). Use [MTGJSON's brand assets](https://mtgjson.com/brand-assets/) unaltered.
+**Rules from outside the design** that every screen obeys: Scryfall's images are never cropped, altered, blurred or watermarked, and keep artist and copyright visible (`AGENTS.md`, "Hard rules"). The site must visibly credit MTGJSON and TCGplayer as a condition of using MTGJSON's prices (decision 5). Ronny chose a single footer credit for the whole site, with prices shown without inline credits on Nov 17, 2026. Use [MTGJSON's brand assets](https://mtgjson.com/brand-assets/) unaltered, without implying endorsement. The footer also carries the Fan Content notice (decision 51).
 
 ## Brand
 
@@ -457,7 +457,7 @@ Letter strokes are measured in Chromium from the Commissioner variable font: the
 
 **Not decided:**
 
-- **Mana and set symbols.** They come with the card data and are not part of this set.
+- **Card and set symbols.** They come with the card data and are not part of this set.
 - **An icon with no text beside it,** and an icon beside a card name or a heading (Texturina).
 
 ## Motion
@@ -493,9 +493,9 @@ Everything marked **Not decided** above, gathered so a builder can see what to a
 - **Brand marks:** how the wordmark and mascot are used on the site.
 - **Shapes:** which step each component takes.
 - **Elevation:** shadows, and what the three utility colours are for.
-- **Icons:** an icon with no text beside it, or beside Texturina.
+- **Icons:** card and set symbols, and an icon with no text beside it or beside Texturina.
 - **Motion:** durations, easing, what animates.
 - **Layout:** wide screens and breakpoints.
-- **Components and screens:** all of them; the button is In Paper and not yet approved.
-- **May still be adjusted:** everything marked In Paper: the brand marks, the colour boards, the seven spacing steps and the four radius steps.
+- **Components and screens:** the button is In Paper and awaits approval. Every other component and every screen is Not decided.
+- **May still be adjusted:** the parts of each board marked In Paper. The individual rules Ronny has approved are marked Decided.
 - **Code:** none of these tokens is in the site's code.
