@@ -83,7 +83,7 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
           # Keep this filter in sync with the search text prover's imports.
-          if grep -qE '^(src/lib/search/|src/lib/scryfall/languages\.ts$|src/tools/prove-search-text\.ts$)' "$changed"; then
+          if grep -qE '^(src/lib/search/|src/lib/scryfall/languages\.ts$|src/tools/prove-search-text\.(mjs|ts)$)' "$changed"; then
             echo "search_text=true" >> "$GITHUB_OUTPUT"
           else
             echo "search_text=false" >> "$GITHUB_OUTPUT"
