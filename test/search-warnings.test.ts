@@ -1,7 +1,8 @@
+import fc from "fast-check";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchWarning } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
-import { expectPlaced } from "./search-data";
+import { expectPlaced, placeAfter } from "./search-data";
 import { loadPrintings, searchLines } from "./search-fixtures";
 
 // Where each warning sits in the search text (#179), so M5's page can mark the word:
@@ -32,6 +33,48 @@ async function warnings(text: string): Promise<SearchWarning[]> {
 }
 
 describe("a warning's place in the search text", () => {
+  it("keeps both cards and marks each warning in a generated search up to 1,000 characters", async () => {
+    const queries = fc.record({
+      left: fc.constantFrom("Shock", "Aether Vial", "Lim-Dûl's Hex"),
+      right: fc.constantFrom("Firebolt", "Azorius Signet", "Wasteland"),
+      skipped: fc.constantFrom(")", "()", "-", "!", '""', "mv>="),
+      fill: fc.constantFrom("x", "û", "🔥"),
+      codePoints: fc.option(fc.integer({ min: 999, max: 1001 })),
+    });
+    await fc.assert(
+      fc.asyncProperty(queries, async ({ left, right, skipped, fill, codePoints }) => {
+        const before = `include:unstocked !"${left}" `;
+        const after = ` ${skipped} or !"${right}"`;
+        const short = "unknown:🃏";
+        const shortLength = [...(before + short + after)].length;
+        const unknown = short + fill.repeat((codePoints ?? shortLength) - shortLength);
+        const text = before + unknown + after;
+        const result = await search(database.db, { text });
+        if (codePoints !== null && codePoints > 1000) {
+          expect(result).toMatchObject({ ok: false, refusal: "too-long", warnings: [] });
+          return;
+        }
+        if (!result.ok) throw new Error(result.message);
+        expect(result.warnings).toEqual([
+          {
+            kind: "unknown",
+            text: unknown,
+            span: placeAfter(before, unknown),
+            reason: expect.any(String),
+          },
+          {
+            kind: "skipped",
+            text: skipped,
+            span: placeAfter(before + unknown + " ", skipped),
+            reason: expect.any(String),
+          },
+        ]);
+        expect(result.cards.map((card) => card.name).sort()).toEqual([left, right].sort());
+      }),
+      { seed: 45603, numRuns: 16 },
+    );
+  });
+
   it("is its ignored term's", async () => {
     expect(await warnings("t:goblin kw:fly")).toEqual([
       {

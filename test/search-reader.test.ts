@@ -1,4 +1,10 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import {
+  clearDisplayOption,
+  displayOptionsOf,
+  setDisplayOption,
+} from "@/lib/search/display-options";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import { writeSearch } from "@/lib/search/writer";
 import { researchNoteIsWords, researchNoteWords } from "./search-words";
@@ -249,6 +255,133 @@ describe("writing search text", () => {
       const first = read(text).root;
       expect(withoutSpans(read(writeSearch(first)).root), text).toEqual(withoutSpans(first));
     }
+  });
+});
+
+describe("generated search text", () => {
+  const word = fc.constantFrom("bolt", "Lim-Dûl", "🔥", "goblin");
+  const phrase = fc.array(word, { minLength: 1, maxLength: 3 }).map((words) => words.join(" "));
+  const piece = fc.constantFrom("x", ".*", " ", String.raw`\/`, String.raw`\\`, String.raw`\d`);
+  const pattern = fc.array(piece, { minLength: 1, maxLength: 4 }).map((pieces) => pieces.join(""));
+  const term = fc.oneof(
+    word,
+    fc
+      .tuple(fc.constantFrom("", "!", "o:"), phrase)
+      .map(([prefix, value]) => `${prefix}"${value}"`),
+    fc
+      .tuple(fc.constantFrom("o:", "t:", "ft:"), pattern)
+      .map(([prefix, value]) => `${prefix}/${value}/`),
+    fc
+      .tuple(
+        fc.constantFrom("mv", "cmc", "pow", "usd"),
+        fc.constantFrom(":", "=", "!=", "<", "<=", ">", ">="),
+        fc.integer({ min: -3, max: 12 }),
+      )
+      .map(([field, comparison, value]) => `${field}${comparison}${value}`),
+    fc.constantFrom("not:foil", "has:watermark", "type:creature"),
+  );
+  const join = fc.constantFrom(" ", " and ", " or ", " OR ");
+  const open = fc.constantFrom("(", "-(");
+
+  function expression(leaf: fc.Arbitrary<string>, depth: number): fc.Arbitrary<string> {
+    let part = fc.tuple(fc.constantFrom("", "-"), leaf).map(([minus, text]) => minus + text);
+    for (let level = 0; level < depth; level++) {
+      const joined = fc.tuple(part, join, part).map(([left, by, right]) => left + by + right);
+      const group = fc.tuple(open, joined).map(([start, body]) => `${start}${body})`);
+      part = fc.oneof({ withCrossShrink: true }, part, joined, group);
+    }
+    return part;
+  }
+
+  function expectTree(text: string, expected: Part | null): SearchReading {
+    const reading = read(text);
+    expect(reading.skipped, text).toEqual([]);
+    expect(withoutSpans(reading.root), text).toEqual(withoutSpans(expected));
+    return reading;
+  }
+
+  it("reads a generated search the same way after writing it", () => {
+    const text = expression(fc.oneof(term, fc.constantFrom("++", "@@")), 3);
+    fc.assert(
+      fc.property(text, (query) => {
+        const first = read(query);
+        expect(first.skipped, query).toEqual([]);
+        expect(first.root, query).not.toBeNull();
+        expectTree(writeSearch(first.root), first.root);
+      }),
+      { seed: 45601, numRuns: 80 },
+    );
+  });
+
+  it("sets and clears a generated display option once, preserving the rest of the search", () => {
+    const option = fc.constantFrom(
+      { word: "order", typed: "SORT", value: "cmc", old: "-sort=usd", sibling: "dir:desc" },
+      { word: "direction", typed: "dir", value: "desc", old: "dir:asc", sibling: "order:name" },
+      { word: "prefer", typed: "prefer", value: "oldest", old: "prefer=newest", sibling: "++" },
+      { word: "unique", typed: "unique", value: "prints", old: "@@", sibling: "include:extra" },
+      {
+        word: "include",
+        typed: "INCLUDE",
+        value: "unstocked",
+        old: "-include:unstocked",
+        sibling: "include:extra",
+      },
+      {
+        word: "include",
+        typed: "include",
+        value: "extras",
+        old: "include:extra",
+        sibling: "include:unstocked",
+      },
+    );
+    const other = expression(term, 1);
+    const edits = fc
+      .record({
+        option,
+        left: other,
+        right: fc.option(other, { nil: "" }),
+        outerJoin: join,
+        innerJoin: join,
+        open,
+        adjacent: fc.boolean(),
+        inside: fc.boolean(),
+        outside: fc.boolean(),
+      })
+      .map(({ option, left, right, outerJoin, innerJoin, open, adjacent, inside, outside }) => {
+        const { word, typed, value, old, sibling } = option;
+        const group = adjacent
+          ? `${left}(${old})${right}`
+          : [left, old, right].filter(Boolean).join(innerJoin);
+        const survivors = [left, right].filter(Boolean).join(adjacent ? " " : innerJoin);
+        const context = (body: string, top: string) =>
+          [sibling, top, `${open}${body})`].filter(Boolean).join(outerJoin);
+        const text = context(inside ? group : survivors, outside ? `-${typed}=${value}` : "");
+        const afterClear = context(survivors, "");
+        const afterSet = outside
+          ? context(survivors, `${typed}:${value}`)
+          : `${afterClear} ${word}:${value}`;
+        return { text, word, value, afterSet, afterClear };
+      });
+    fc.assert(
+      fc.property(edits, ({ text, word, value, afterSet, afterClear }) => {
+        const set = setDisplayOption(text, word, value);
+        const setReading = expectTree(set, read(afterSet).root);
+        const effect =
+          word === "include"
+            ? { [value === "extras" ? "extrasShown" : "unstockedShown"]: true }
+            : { [word]: value };
+        expect(displayOptionsOf(setReading)).toMatchObject({ ...effect, bracketed: [] });
+        expect(setDisplayOption(set, word, value)).toBe(set);
+
+        const switchValue = word === "include" ? value : undefined;
+        const cleared = clearDisplayOption(text, word, switchValue);
+        const remaining = read(afterClear);
+        const clearReading = expectTree(cleared, remaining.root);
+        expect(displayOptionsOf(clearReading)).toEqual(displayOptionsOf(remaining));
+        expect(clearDisplayOption(cleared, word, switchValue)).toBe(cleared);
+      }),
+      { seed: 45602, numRuns: 64 },
+    );
   });
 });
 
