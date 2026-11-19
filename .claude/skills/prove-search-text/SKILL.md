@@ -1,13 +1,13 @@
 ---
 name: prove-search-text
-description: Checks Local Cardboard's search text code (the reader, the writer, and setting or clearing a display option such as the sort or the in-stock switch) on every search text in a stated scope, not on chosen cases. Use before finishing any change to src/lib/search/reader.ts, writer.ts, display-options.ts or words.ts, when a search page control rewrites the player's search, or when asked to prove the sort selector or in-stock switch can't change which cards a search finds.
+description: Checks Local Cardboard's search text code (the reader, the writer, and setting or clearing a display option such as the sort or the in-stock switch) on every search text in a stated scope, not on chosen cases. Use before finishing any change to src/lib/search/reader.ts, writer.ts, display-options.ts or words.ts, when a control on a search screen rewrites the player's search, or when asked to prove the sort selector or in-stock switch can't change which cards a search finds.
 ---
 
 # Prove the search text code
 
 ## What is checked, and why
 
-The search page's controls will rewrite the player's own search text: the sort selector and the "show cards no shop has" switch set or clear one display option, and advanced search writes a whole search from its parts (decisions 61 and 73). A mistake there changes which cards a player's search finds, or how they are shown, without the player typing anything. Tests cover the cases someone thought of. This check covers every text in a scope.
+The search screens' controls will rewrite the player's own search text: the sort selector and the "show cards no shop has" switch set or clear one display option, and advanced search writes a whole search from its parts (decisions 61 and 73). A mistake there changes which cards a player's search finds, or how they are shown, without the player typing anything. Tests cover the cases someone thought of. This check covers every text in a scope.
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 

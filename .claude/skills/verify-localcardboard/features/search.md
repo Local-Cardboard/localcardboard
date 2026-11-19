@@ -1,6 +1,6 @@
 # Card search
 
-A player types a search in Scryfall's syntax and gets one line per card: its name, the printing that represents it (set code, collector number, release date), and the shops that have it. Until there is a search page, the search command is the only way in.
+A player types a search in Scryfall's syntax and gets one line per card: its name, the printing that represents it (set code, collector number, release date), and the shops that have it. Until there is a search screen, the search command is the only way in.
 
 ## Sub-features
 

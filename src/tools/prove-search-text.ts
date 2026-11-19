@@ -1,6 +1,6 @@
 // Checks the search text code on every search text in a stated scope, not on chosen
 // cases: the reader, the writer, and the display options module's set and clear, which
-// the search page's sort selector, in-stock switch and advanced search stand on
+// the search screens' sort selector, in-stock switch and advanced search stand on
 // (decisions 61 and 73). It runs the real code; there is no model of it.
 //
 //   npm run prove:search-text                       the usual scope, under a minute

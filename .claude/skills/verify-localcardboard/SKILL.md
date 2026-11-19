@@ -7,9 +7,9 @@ description: Drive the real Local Cardboard app to prove a change works, the way
 
 What a user touches today:
 
-- **The search command**, `npm run search`. It is the product's search until there is a search page (decision 61), and the primary surface.
+- **The search command**, `npm run search`. It is the product's search until there is a search screen (decision 61), and the primary surface.
 - **The imports**, `npm run import:*`, and the made-up stock seeder, `npm run dev-stock`.
-- **The site**, `next dev`: the landing page `/` and the development-only `/motion-test`.
+- **The site**, `next dev`: the home screen `/` and the development-only `/motion-test`.
 
 Everything goes through one helper, `.claude/skills/verify-localcardboard/scripts/lcb-verify.sh` (`$V` below). It gives each checkout one run: a throwaway database named for the checkout, a dev site on a port of its own, and an evidence folder outside the repository.
 
@@ -31,7 +31,7 @@ $V launch --web    # the database and the dev site
 - `--empty` starts instead from an empty database with this checkout's migrations and the shop file loaded: no cards, no stock. Use it for an import's first run.
 - `--fresh` builds everything from nothing on a machine with no development database: migrations, `import:shops`, `import:scryfall`, `import:prices`, `import:tags`, `dev-stock`. It downloads Scryfall's and MTGJSON's files (about 150 MB) and takes about three and a half minutes. Don't use it where a development database exists.
 - `--web` starts `next dev` on the first free port from 3100 to 3199, bound to 127.0.0.1. It never uses port 3000, which is the dev site Ronny looks at.
-- Ready is the last block launch prints, which is `doctor`'s: migrations `N applied of N`, row counts above 0 for what the journey needs, and for the site a `dev site http://127.0.0.1:<port>` line. Launch waits for the landing page to answer 200 before it prints that.
+- Ready is the last block launch prints, which is `doctor`'s: migrations `N applied of N`, row counts above 0 for what the journey needs, and for the site a `dev site http://127.0.0.1:<port>` line. Launch waits for the home screen to answer 200 before it prints that.
 - Running launch again keeps the database and applies any new migration. Run it again after adding one.
 
 Teardown is `$V cleanup` (below).
@@ -54,7 +54,7 @@ $V search --place 36.154,-95.9928 --miles 10 'bolt'          # with a search are
 LCB_VERIFY_LABEL=bolt-area $V search --page 2 bolt           # names the evidence file
 $V run shops -- npm run -s import:shops                      # any command
 $V sql shop-rows 'SELECT slug, listed FROM shop ORDER BY slug'   # what is stored
-$V page / landing                                            # status, HTML and a picture
+$V page / home                                               # status, HTML and a picture
 ```
 
 - `search` takes exactly what `npm run search --` takes. Its usage is the comment at the top of `src/db/search/command.ts`. Quote the search so the shell passes it whole.
@@ -67,7 +67,7 @@ Never run `npm test` against the run's database or `localcardboard`: tests reset
 
 ## Evidence
 
-Evidence goes to `~/lcb-verify/<checkout folder>/evidence/` (`LCB_VERIFY_HOME` moves `~/lcb-verify`), one numbered file a step: `03-search.txt` holds the command, the database, the commit, the time, the exit code, stdout and stderr; a page gives `04-landing.html` and `04-landing.png`. Look at each picture before citing it.
+Evidence goes to `~/lcb-verify/<checkout folder>/evidence/` (`LCB_VERIFY_HOME` moves `~/lcb-verify`), one numbered file a step: `03-search.txt` holds the command, the database, the commit, the time, the exit code, stdout and stderr; a page gives `04-home.html` and `04-home.png`. Look at each picture before citing it.
 
 A proof meets these standards:
 
@@ -95,5 +95,5 @@ Run cleanup after a failed attempt too. Then check: `$V doctor` says the databas
 - One run per checkout. Two agents in one checkout would share the database; work in separate worktrees.
 - Postgres allows 20 connections here. Don't run several searches at once from one run alongside tests in another.
 - `side-by-side` without `--ours`, `scryfall:search`, and the nightly imports call Scryfall or MTGJSON. Read `docs/agents/scryfall.md` first, and run each at most once per proof.
-- There is no search page, card page or shop page yet. When one is added, add its feature file and drive it with `page` and `motion:frames`.
+- There is no search, card or shop screen yet. When one is added, add its feature file and drive it with `page` and `motion:frames`.
 - Keep this skill and the feature map current with `/maintain-verification-skill`.
