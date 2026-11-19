@@ -113,8 +113,8 @@ jobs:
         run: npm run typecheck
 
       # Every search text in a bound, through the reader, the writer and the
-      # display options' set and clear: about 50 s on one core, so it runs only
-      # when the code it loads changes (prove-search-text skill).
+      # display options' set and clear. Run only when the code the proof loads
+      # changes (prove-search-text skill).
       - name: Prove search text
         if: steps.changes.outputs.search_text == 'true'
         run: npm run prove:search-text

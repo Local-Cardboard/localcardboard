@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** No verifier runs on TypeScript here, so the check is exhaustive within a bound: it builds every text of up to 4 pieces from a list of 20 pieces (168,421 texts), and checks every property on each. The pieces are the characters and words the reader's rules turn on: a space, a name word, a search word, `or`, `and`, brackets, a minus sign, a quote, `!`, a slash, a number word, `not:`, and display options by name, alias, other comparison and shorthand, and one alone in brackets.
+**The tool.** The check builds every text of up to 4 pieces from a list of 22 pieces (245,411 generated texts). The pieces cover reader syntax and display options, including `direction:desc` and `prefer:oldest`. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-Confirmed for PR #479 (Nov 19, 2026). It shares the existing promo words with their SQL group. The proof checked all eight properties on 168,421 texts.
+PR #479 (Nov 19, 2026) is the last change to search behavior covered here. The expanded proof checked all eight properties on 245,411 generated texts.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -45,13 +45,13 @@ See the newest change to the covered code:
 git log --oneline -3 -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
 ```
 
-If the top line is not PR #479's commit (its title ends `(#479)`), the code changed after the check was last confirmed and the check may no longer describe it: follow "When the code changes" before trusting a pass. Then name that PR here in place of #479, in the same PR as the change. A PR is named, not a commit, because a squash merge gives the change a new commit.
+Check any entries newer than #479. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
 
 ## Run it
 
 ```sh
-npm run prove:search-text                      # 168,421 texts, about 50 seconds
-npm run prove:search-text -- --deep            # up to 5 pieces, 3.4 million texts, about 15 minutes
+npm run prove:search-text                      # up to 4 pieces, 245,411 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 5,399,043 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 ```
 
@@ -61,7 +61,7 @@ Each property prints as `holds`, `known` or `BROKEN`. The run exits 1 when any p
 
 ## Reading a result
 
-A `BROKEN` line gives the count and the five shortest texts that break the property, each with what happened in the code's own terms, for example:
+A `BROKEN` line gives the count and up to five failures. It shows unknown failures before known failures, shortest by text length first within each group.
 
 ```
 "-(-or": read as [name] or, written as "or", which reads as nothing
@@ -87,10 +87,10 @@ A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as 
 
 ## When the code changes
 
-- **A new rule in the reader** (a new character that starts or ends a part, a new shorthand, a new connector): add a piece to `PIECES` that triggers it, with a comment naming the rule. Each piece multiplies the run time by about 1.2 (and `--deep` by more).
+- **A new rule in the reader** (a new character that starts or ends a part, a new shorthand, a new connector): add a piece to `PIECES` that triggers it, with a comment naming the rule. Each piece increases the number of texts. Check the run time after expanding the list.
 - **A new display option, or a new kind** (a second switch option): add it to `SETS` and `CLEARS`, a piece that spells it, and its line in `optionsBesides` and `inEffect`, which say what the option owns among the display options in effect.
 - **A changed promise** (what set or clear keeps or removes): change the property's wording in `PROPERTIES`, its check, and the table above together.
-- Then show the check can still fail: make one small break in the changed code (remove a condition, drop a deletion), run the check, see `BROKEN` on the property that guards it, and undo the break with `git checkout -- <file>`. A property never seen failing proves nothing. Breaks it has caught: set keeping its other terms; `append` not closing an open quote or bracket; clear skipping terms inside brackets; a term's stretch one character too long; the writer leaving out brackets.
+- In a scratch checkout, make one small break in the changed code and check for `BROKEN` on the property that guards it. A property that never turns red can pass even when the code is broken. For example, make clearing `direction:` also remove the rest of `a direction:desc`, or make clearing `prefer:` also remove the rest of `a prefer:oldest`. Run each with `--text`, restore the code in the scratch checkout, and compare with a clean run. Past checks caught edits that joined neighbours, skipped terms inside brackets, or wrote brackets that changed the search.
 - Update the coverage record's PR.
 
 ## What it does not cover
@@ -98,7 +98,8 @@ A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as 
 - Texts longer than the bound, or with characters outside the pieces: other letters, digits, tabs, line breaks, non-Latin text, emoji, escapes inside a pattern. A pass says nothing about them.
 - Whether the reader reads a text the way Scryfall does. The reader is checked only for taking any text and for where its stretches lie. A reader that dropped the `a` of `cn:8a` passed this check; the reader's tests and `npm run side-by-side` are what compare with Scryfall.
 - Spacing. Set and clear promise to leave the player's spacing alone, but for a space left where a deletion would join two characters; the check compares meaning and typing, not spaces.
-- `direction:`'s and `prefer:`'s clears, `display:`, and values beyond those in `SETS`.
+- `display:`, setting `prefer:`, and setting values beyond those in `SETS`.
+- The generated scope uses `direction:desc` and `prefer:oldest`. Use `--text` to check an alias such as `dir:desc`, an alternate comparison such as `prefer=oldest`, or bracket adjacency such as `a(direction:desc)a`.
 - The search engine, the database, and how results are sorted: `npm test`, `npm run search -- --every-word` and the `verify-localcardboard` skill.
 - The 1,000-character limit (`readSearch`); the check calls `readAnyLength`.
 

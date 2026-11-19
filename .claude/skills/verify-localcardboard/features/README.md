@@ -13,7 +13,7 @@ The maintained source for verifying what a user of Local Cardboard sees. Read th
 - Start every recipe from the baseline unless its preconditions say otherwise. A recipe that writes says how to put the baseline back, or to `$V cleanup` and launch again.
 - Treat every command as literal. Keep quotes and flags unchanged.
 - Run searches through `$V search`, every other command through `$V run <label> -- …`, and reads of stored rows through `$V sql`.
-- The made-up stock is random: which shops hold a card, and at what price, differ between databases. Assert on the shape of a line and on counts a recipe reads back, not on a shop or price copied from this map.
+- The same printings, shops, and market prices produce the same made-up stock. Read the current rows back because those inputs differ between databases.
 - Card data changes daily. A count in this map is an example; where a recipe needs an exact number, it reads it from the database first.
 
 ## Proof and skip reporting

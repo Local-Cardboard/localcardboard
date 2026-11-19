@@ -73,7 +73,7 @@
       "post-merge",
       "post-rewrite"
     ],
-    "pre-commit": "npx lint-staged && if git diff --cached --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/decision-references.test.ts; fi"
+    "pre-commit": "npx lint-staged && if git diff --cached --no-renames --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/decision-references.test.ts; fi"
   },
   "lint-staged": {
     "*": "prettier --check --ignore-unknown",

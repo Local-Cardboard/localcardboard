@@ -1,0 +1,86 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { expect, it } from "vitest";
+
+it.each([
+  {
+    source: "src/lib/search/example.ts",
+    target: "docs/example.ts",
+    expected: { code: "true", search_text: "true" },
+  },
+  {
+    source: "docs/example.ts",
+    target: "src/lib/search/example.ts",
+    expected: { code: "true", search_text: "true" },
+  },
+  {
+    source: "docs/old.md",
+    target: "docs/new.md",
+    expected: { code: "false", search_text: "false" },
+  },
+])("classifies a rename from $source to $target", ({ source, target, expected }) => {
+  const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+  const changes = workflow.split(/^ {6}- /m).find((step) => /^ {8}id: changes$/m.test(step));
+  const block = changes?.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
+  if (!block) throw new Error("Read the changes step's Bash script from .github/workflows/ci.yml");
+  const script = block.replace(/^ {10}/gm, "");
+
+  const cwd = mkdtempSync(join(tmpdir(), "lcb-ci-changes-"));
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("GIT_")) delete env[name];
+  }
+  env.GIT_CONFIG_GLOBAL = "/dev/null";
+  env.GIT_CONFIG_NOSYSTEM = "1";
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  const commit = (message: string) =>
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.com",
+      "commit",
+      "--no-gpg-sign",
+      "-qm",
+      message,
+    );
+
+  try {
+    git("init", "-q", "--template=");
+    git("config", "diff.renames", "true");
+    mkdirSync(dirname(join(cwd, source)), { recursive: true });
+    mkdirSync(dirname(join(cwd, target)), { recursive: true });
+    writeFileSync(join(cwd, source), "unchanged content\n");
+    git("add", source);
+    commit("add original file");
+    const base = git("rev-parse", "HEAD");
+    git("mv", source, target);
+    commit("rename file");
+
+    const output = join(cwd, "outputs");
+    const stdout = execFileSync("bash", ["-e", "-c", script], {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...env,
+        BASE: base,
+        GITHUB_SHA: "HEAD",
+        GITHUB_OUTPUT: output,
+        RUNNER_TEMP: cwd,
+      },
+    });
+    expect(stdout).not.toContain("No base to compare with");
+    const outputs = Object.fromEntries(
+      readFileSync(output, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => line.split("=", 2)),
+    );
+    expect(outputs).toMatchObject(expected);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

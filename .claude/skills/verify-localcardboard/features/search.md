@@ -1,6 +1,6 @@
 # Card search
 
-A player types a search in Scryfall's syntax and gets one line per card: its name, the printing that represents it (set code, collector number, release date), and the shops that have it. Until there is a search screen, the search command is the only way in.
+A player types a search in Scryfall's syntax. By default, each card gets one line with its name, the printing that represents it, and the shops that have it. Until there is a search screen, the search command is the only way in.
 
 ## Sub-features
 
@@ -12,11 +12,14 @@ A player types a search in Scryfall's syntax and gets one line per card: its nam
 - `search-nothing` names a kept term that can match nothing.
 - `search-refused` refuses a search it can't run, with the reason, and exits 1.
 - `search-each` runs several searches, one line each.
+- `search-display` changes which printings are shown and in what order.
+- `search-hidden-tag` tries hiding a tag before adding it to the hidden list.
 
 ## How to get to it (user POV)
 
 - Run `npm run search -- '<search>'` in a terminal, in the repository.
 - Run `npm run search -- --each '<search>' '<search>' …` for one line a search.
+- Run `npm run search -- --hide <tag-id> '<search>'` to use a temporary hidden list. Repeat `--hide` to hide more than one tag.
 
 ## Driving it with lcb-verify
 
@@ -24,8 +27,9 @@ Preconditions:
 
 - `$V doctor` exits 0, with printings above 100,000 and stock lines above 0.
 
-- **Exact name.** Search for one card by its whole name. Run `$V search '!"Lightning Bolt"'`. Exit code 0; the first line reads `N cards, page 1 of 1` with N at least 1; a line starts with `  Lightning Bolt`, then a set code, a collector number and a date, then shops as `<slug> $<price>`.
-- **Name word.** Run `$V search bolt`. The first line reads `N cards, page 1 of P`; every card line's name contains `bolt`, in any case.
+- **Exact name.** Run `$V search '!"Lightning Bolt" (s:lea or s:m11) include:unstocked'`. Expect `1 card, page 1 of 1` and a Lightning Bolt line with its set, collector number, release date, and stock. Exact names also match card faces, so the set restriction keeps this example to one card.
+- **Name word.** Run `$V search bolt`. The first line gives the total and page count. Name matching ignores case, accents, punctuation, and spaces.
+- **Display options.** Run `$V search '!"Lightning Bolt" (s:lea or s:m11) include:unstocked unique:prints order:released direction:asc'`. Expect two printings, `lea 161` before `m11 149`. Use an area with no pilot shops so both printings have the same stock status. Run `$V search --place 0,0 --miles 1 '!"Lightning Bolt" (s:lea or s:m11) include:unstocked prefer:oldest'`. Expect one card shown as `lea 161` and marked `not in stock`.
 - **Search words.** Run `$V search 't:goblin c:r mv<=2'`. Exit code 0 and a card count. Then run `$V search 't:goblin c:r mv<=2 -t:goblin'`. It prints `0 cards, page 1 of 1`: the minus sign took every card away.
 - **Or and brackets.** Run `$V search --each 't:elf' 't:goblin' '(t:elf or t:goblin)'`. Three lines; the third count is at most the sum of the first two and at least the larger.
 - **Second page.** Run `$V search t:creature`, read P from `page 1 of P`, then `$V search --page 2 t:creature`. The first line reads `page 2 of P` with the same total, and no card line repeats one from page 1.
@@ -33,6 +37,7 @@ Preconditions:
 - **Ignored term.** Run `$V search 'cube:vintage bolt'`. Exit code 0; cards are listed as for `bolt`; the output ends with `Ignored:` and `  cube:vintage: Scryfall doesn't publish its cube lists`.
 - **Matches nothing.** Run `$V search 'shop:nosuchshop bolt'`. It prints `0 cards`, then `Matches nothing:` and `  shop:nosuchshop: no shop matches "nosuchshop"`.
 - **Refused.** Run `$V search '(order:cmc bolt)'`. Exit code 1 and `Refused: order: may not be used inside brackets.`
+- **Hidden tag.** Run `$V search 'art:squirrel include:unstocked'` and confirm it finds cards. Read the ID with `$V sql squirrel-tag "SELECT id FROM tag WHERE kind = 'art' AND slug = 'squirrel'"`. Repeat with `$V search --hide <tag-id> 'art:squirrel include:unstocked'`. Expect exit 1, `Refused: Every search word was ignored, so there's nothing to search for.`, and the hidden-tag reason under `Ignored:`.
 - **Too long.** Run `$V search "$(printf 'a%.0s' $(seq 1001))"`. Exit code 1 and a `Refused:` line that names the 1,000-character limit.
 
 ## Gotchas
@@ -40,6 +45,6 @@ Preconditions:
 - Unquoted, the shell eats `!`, quotes, brackets and `>`. Put the whole search in single quotes.
 - A search starting with a minus sign is fine: the command passes it through.
 - By default only cards a shop has in stock are listed; `N more no shop has` counts the rest. A card missing from the output may only be unstocked: add `include:unstocked` before calling it a search bug. See [Stock and the search area](./stock-and-area.md).
-- Results must match Scryfall's for the same search (extras and stock aside). `npm run side-by-side -- --ours` gives our counts for the listed test searches without calling Scryfall; run it before and after a change on the same database and diff. Without `--ours` it calls Scryfall once a second: read `docs/agents/scryfall.md` first.
-- A change to what every search runs (the engine, extras, stock, display options) also needs `$V run every-word -- npm run -s search -- --every-word`: about 280 searches, two and a half minutes, exit 1 on a refused or slow one.
-- A search still running after 5 seconds is refused. On a busy machine a slow search can be refused for load, not for the change: run it again alone before reporting it.
+- Use the comparison rules and recorded differences in [Search vs Scryfall](../../../../docs/research/search-vs-scryfall.md). Run `$V run counts -- npm run -s side-by-side -- --ours` before and after a change to compare local counts on the same database. Read `docs/agents/scryfall.md` before running without `--ours`.
+- A change to the engine, extras, stock, or display options also needs `$V run every-word -- npm run -s search -- --every-word`. It exits 1 on a refusal, a slow search, or a land-list name that matches no card.
+- The result query has a five-second limit. Run a timed-out search again on its own before reporting it.
