@@ -223,8 +223,11 @@ export function readIcon(svg: string): IconBox {
     number,
     number,
   ];
-  const heightPx = Number(attribute(open, "height") ?? viewBox[3]);
-  const widthPx = Number(attribute(open, "width") ?? viewBox[2]);
+  // A style's size wins over the attribute's, as in the browser.
+  const styleSize = (name: string) =>
+    /'?(\d+(?:\.\d+)?)px'?/.exec(styleValue(open, name) ?? "")?.[1];
+  const heightPx = Number(styleSize("height") ?? attribute(open, "height") ?? viewBox[3]);
+  const widthPx = Number(styleSize("width") ?? attribute(open, "width") ?? viewBox[2]);
   const svgStroke = strokeWidthOf(open, 2);
   const extent: Extent = { min: Infinity, max: -Infinity };
 
@@ -260,12 +263,18 @@ export function readIcon(svg: string): IconBox {
   return { widthPx, heightPx, viewBox, ink: extent };
 }
 
-/** The visible margins left and right of the drawing, in px. */
+/**
+ * The visible margins left and right of the drawing, in px. An SVG keeps its
+ * drawing's shape: it scales the viewBox to fit the box and centres it, so a box
+ * wider than the viewBox adds its spare width to both margins.
+ */
 export function iconMargins(icon: IconBox): { left: number; right: number } {
-  const pxPerUnit = icon.widthPx / icon.viewBox[2];
+  const [x, , width, height] = icon.viewBox;
+  const pxPerUnit = Math.min(icon.widthPx / width, icon.heightPx / height);
+  const spare = (icon.widthPx - width * pxPerUnit) / 2;
   return {
-    left: (icon.ink.min - icon.viewBox[0]) * pxPerUnit,
-    right: (icon.viewBox[0] + icon.viewBox[2] - icon.ink.max) * pxPerUnit,
+    left: spare + (icon.ink.min - x) * pxPerUnit,
+    right: spare + (x + width - icon.ink.max) * pxPerUnit,
   };
 }
 
@@ -350,34 +359,64 @@ export function checkIconButton(jsx: string): string[] {
 
 /**
  * Finds every button with an icon and a label in Paper's get_jsx of a card or a
- * whole board: an element whose direct children are one <svg> and at least one
- * other element. Returns each one's node id and its own get_jsx.
+ * whole board: an element whose direct children are one <svg> and one or more
+ * labels (an element holding only text). An absolutely placed child, such as a
+ * tap-area outline or a measuring mark, is drawn on top and doesn't count either
+ * way; any other child means the element is not a button. Returns each one's
+ * node id and its own get_jsx.
  */
 export function iconButtonsIn(jsx: string): { id: string; jsx: string }[] {
-  type Open = { name: string; start: number; id: string; children: string[] };
+  type Kind = "svg" | "label" | "overlay" | "other";
+  type Open = {
+    name: string;
+    start: number;
+    id: string;
+    overlay: boolean;
+    text: boolean;
+    children: Kind[];
+  };
   const stack: Open[] = [];
   const found: { id: string; jsx: string }[] = [];
+  const isOverlay = (tag: string) => /\bposition: 'absolute'/.test(tag);
+  let textFrom = 0;
   for (const match of jsx.matchAll(/<(\/?)([a-zA-Z]+)\b(?:[^>"']|"[^"]*"|'[^']*')*?(\/?)>/g)) {
     const [tag, closing, name = "", selfClosing] = match;
-    const parent = stack.at(-1);
+    const at = match.index ?? 0;
+    const top = stack.at(-1);
+    if (top && jsx.slice(textFrom, at).trim() !== "") top.text = true;
+    textFrom = at + tag.length;
     if (closing) {
       const element = stack.pop();
       if (!element) continue;
-      const svgs = element.children.filter((child) => child === "svg").length;
-      if (element.name === "div" && svgs === 1 && element.children.length > svgs) {
-        found.push({
-          id: element.id,
-          jsx: jsx.slice(element.start, (match.index ?? 0) + tag.length),
-        });
+      const kind: Kind = element.overlay
+        ? "overlay"
+        : element.name === "svg"
+          ? "svg"
+          : element.text && element.children.length === 0
+            ? "label"
+            : "other";
+      stack.at(-1)?.children.push(kind);
+      const count = (wanted: Kind) => element.children.filter((child) => child === wanted).length;
+      if (
+        element.name === "div" &&
+        count("svg") === 1 &&
+        count("label") > 0 &&
+        count("other") === 0
+      ) {
+        found.push({ id: element.id, jsx: jsx.slice(element.start, at + tag.length) });
       }
       continue;
     }
-    parent?.children.push(name);
-    if (selfClosing) continue;
+    if (selfClosing) {
+      top?.children.push(isOverlay(tag) ? "overlay" : "other");
+      continue;
+    }
     stack.push({
       name,
-      start: match.index ?? 0,
+      start: at,
       id: /\bid="([^"]*)"/.exec(tag)?.[1] ?? "?",
+      overlay: isOverlay(tag),
+      text: false,
       children: [],
     });
   }

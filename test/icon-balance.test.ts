@@ -110,4 +110,42 @@ describe("an icon beside a label", () => {
     expect(buttons.map((button) => button.id)).toEqual(["XOM-1", "XNU-1"]);
     expect(buttons.map((button) => checkIconButton(button.jsx).length > 0)).toEqual([true, false]);
   });
+
+  // The audit of Nov 19, 2026 found these three on the Button boards.
+  it("skips an icon whose sibling is a tap-area outline, not a label", () => {
+    const smallSearch = `<div id="XQU-1" style={{ padding: 'var(--spacing-2)', position: 'relative' }}>
+      <svg width="20" height="20" viewBox="0 0 24 24" id="XQV-1"><path d="m21 21-4.34-4.34" strokeWidth="1.8" /><circle cx="11" cy="11" r="8" strokeWidth="1.8" /></svg>
+      <div id="XRM-1" style={{ borderStyle: 'dashed', height: '44px', position: 'absolute', width: '44px' }} />
+    </div>`;
+    expect(iconButtonsIn(smallSearch)).toEqual([]);
+    // With a label as well, the outline doesn't stop it counting as a button.
+    const smallDirections = smallSearch.replace(
+      '<div id="XRM-1"',
+      `<div id="label" style={{ fontSize: 'var(--text-label)' }}>Get directions</div><div id="XRM-1"`,
+    );
+    expect(iconButtonsIn(smallDirections).map((button) => button.id)).toEqual(["XQU-1"]);
+  });
+
+  it("measures an icon at the size its style sets, not its attributes", () => {
+    const pin = readIcon(
+      mapPin.replace(
+        'width="20" height="20"',
+        `width="24" height="24" style={{ height: '20px', width: '20px' }}`,
+      ),
+    );
+    expect(pin.widthPx).toBe(20);
+    expect(iconMargins(pin).left).toBeCloseTo(2.58, 2);
+  });
+
+  it("counts the spare width of a box wider than its drawing's viewBox", () => {
+    // A cropped viewBox in an uncropped 20px box: the drawing keeps its shape and
+    // sits centred, so the empty space comes back on both sides.
+    const { left, right } = iconMargins(
+      readIcon(
+        `<svg width="20" height="20" viewBox="4.8 0 14.4 24"><path d="m9 18 6-6-6-6" strokeWidth="1.8" /></svg>`,
+      ),
+    );
+    expect(left).toBeCloseTo(6.75, 2);
+    expect(right).toBeCloseTo(6.75, 2);
+  });
 });
