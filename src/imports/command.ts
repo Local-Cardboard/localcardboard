@@ -1,10 +1,9 @@
 import { parseArgs } from "node:util";
 import { connectForImport } from "@/db/client";
 import { peakMemoryMb, type ImportFlags } from "@/db/import-run";
+import type { ImportDb } from "@/db/staging";
 import { errorMessage } from "@/lib/error-message";
 import { describeLetThrough, type BrakeShare } from "@/lib/safety-brake";
-
-type ImportDb = ReturnType<typeof connectForImport>;
 
 // What the command reads of a run's outcome (a RunOutcome from the import run).
 type Outcome =
@@ -38,10 +37,9 @@ interface FileSteps<O extends Outcome> extends Printed<O> {
   run: (db: ImportDb, path: string) => Promise<Runs<O>>;
 }
 
-// What every import's command line shares. The job gets one database connection,
-// closed at the end. A run that failed, a flag the import doesn't take, or any other
-// error prints one line, prefixed with `name`, and exits 1. Of several runs, each is
-// printed, a failed one by name, and the job exits 1 after naming the failed ones.
+// A run that failed, a flag the import doesn't take, or any other error prints one line,
+// prefixed with `name`, and exits 1. Of several runs, each is printed, a failed one
+// by name, and the job exits 1 after naming the failed ones.
 export async function runImportCommand<O extends Outcome>(
   name: string,
   steps: NightlySteps<O>,
@@ -77,23 +75,14 @@ async function runNightly<O extends Outcome>(steps: NightlySteps<O>) {
     return undefined;
   }
   const flags = { force: values.force, allowMissing: values["allow-missing"] };
-  return withConnection((db) => steps.run(db, flags));
+  return steps.run(connectForImport(), flags);
 }
 
 async function runFile<O extends Outcome>(steps: FileSteps<O>) {
   const { positionals } = parseArgs({ options: {}, allowPositionals: true });
   if (positionals.length > 1) throw new Error(`takes one file, not ${positionals.length}`);
   const path = positionals[0] ?? steps.defaultFile;
-  return withConnection((db) => steps.run(db, path));
-}
-
-async function withConnection<T>(work: (db: ImportDb) => Promise<T>): Promise<T> {
-  const db = connectForImport();
-  try {
-    return await work(db);
-  } finally {
-    await db.$client.end();
-  }
+  return steps.run(connectForImport(), path);
 }
 
 function report<O extends Outcome>(name: string, runs: Runs<O>, print: Printed<O>["print"]) {

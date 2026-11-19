@@ -41,13 +41,13 @@ const stagingSql = String.raw`/CREATE\s+TEMP(ORARY)?\s+TABLE\s+IF\s+NOT\s+EXISTS
 const ownStaging = {
   selector: `:matches(Literal[value=${stagingSql}], TemplateElement[value.raw=${stagingSql}])`,
   message:
-    "Stage rows through src/db/staging.ts: createStaging makes the tables, and the import connection's stageRows fills them (COPY on Postgres, inserts on PGlite).",
+    "Stage rows through src/db/staging.ts: createStaging makes the tables, and the run's stager fills them (COPY on Postgres, inserts on PGlite).",
 };
 
 // An import's command line, connection and exit belong to runImportCommand; the shop
 // import had its own until #188.
 const COMMAND_MESSAGE =
-  "Go through runImportCommand (src/imports/command.ts): it reads the flags, opens the job's one connection, and prints a failed run as one line and exits 1.";
+  "Go through runImportCommand (src/imports/command.ts): it reads the flags, gives the job its import handle, and prints a failed run as one line and exits 1.";
 
 // What Next reads from a page or layout besides its default export
 // (node_modules/next/dist/docs/01-app/03-api-reference: metadata, generate-viewport,

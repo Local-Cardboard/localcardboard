@@ -1,15 +1,9 @@
-import { and, desc, eq, max } from "drizzle-orm";
+import { and, desc, eq, max, sql } from "drizzle-orm";
 import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
 import type { Db } from "./query";
 import { importRun, importStatus } from "./schema";
-import {
-  createStaging,
-  dropStaging,
-  type ImportDb,
-  type Stager,
-  type StagingTable,
-} from "./staging";
+import { createStaging, type ImportDb, type Stager, type StagingTable } from "./staging";
 
 // The date of the newest file any successful run of `source` loaded, so a file no
 // newer is skipped. Unlike the last run's, it can't slip back when a stale or
@@ -107,19 +101,21 @@ function withPeakMemory<Counts extends object>(counts: Counts): Logged<Counts> {
   return { ...counts, peakMemoryMb: peakMemoryMb() };
 }
 
-// Runs one source from start to finish. A file no newer than the newest loaded for
-// the source is left unread and logged as unchanged, unless `force`; a source that
-// refreshes something even then saves it in one transaction with the unchanged row.
+const lastRunFinishedByHandle = new WeakMap<ImportDb, Promise<void>>();
+
+// Waits for earlier runs of the source before finding its file. A file no newer than
+// the newest loaded is left unread and logged as unchanged, unless `force`. A source
+// that refreshes something even then saves it in one transaction with the unchanged row.
 // Otherwise the source reads its file into staging, then saves its snapshot in one
 // transaction with the success row (decision 35): all of it or nothing. A failed run
 // logs what was read so far and what a brake would have removed (decision 34). Every
-// row records peak memory. Returns one outcome; a failure is returned, not thrown.
+// row records peak memory. A failed outcome is returned once its row is recorded.
 export async function runImport<
   File extends SourceFile,
   Counts extends Record<string, unknown>,
   UnchangedCounts extends object = object,
 >(
-  db: ImportDb,
+  connection: ImportDb,
   source: ImportSource<File, Counts, UnchangedCounts>,
   flags: ImportFlags = {},
 ): Promise<RunOutcome<Counts, UnchangedCounts>> {
@@ -133,7 +129,9 @@ export async function runImport<
     fileUpdatedAt: file?.updatedAt,
   });
   const saveFlags = { allowMissing: flags.allowMissing ?? false };
+  const lockKey = sql`hashtextextended('import_run:' || ${source.name}, 0)`;
   const saveWithRow = <Saved extends object>(
+    db: Db,
     status: "succeeded" | "unchanged",
     save: (tx: Db) => Promise<Saved>,
   ): Promise<Logged<Saved>> =>
@@ -143,7 +141,8 @@ export async function runImport<
       return counts;
     });
 
-  try {
+  async function load(db: Db, stage: Stager): Promise<RunOutcome<Counts, UnchangedCounts>> {
+    await db.execute(sql`SELECT pg_advisory_lock(${lockKey})`);
     const found = await source.find((noted) => {
       file = noted;
     });
@@ -154,25 +153,41 @@ export async function runImport<
     if (updatedAt && newest && updatedAt.getTime() <= newest.getTime()) {
       const { saveUnchanged } = source;
       if (saveUnchanged) await createStaging(db, source.staging);
-      const counts = await saveWithRow("unchanged", async (tx) =>
+      const counts = await saveWithRow(db, "unchanged", async (tx) =>
         saveUnchanged ? saveUnchanged(tx, found, saveFlags) : ({} as UnchangedCounts),
       );
       return { status: "unchanged", fileUri: found.uri, counts };
     }
 
     await createStaging(db, source.staging);
-    await source.read(found, (table, rows) => db.stageRows(table, rows));
-    const counts = await saveWithRow("succeeded", (tx) => source.save(tx, found, saveFlags));
+    await source.read(found, stage);
+    const counts = await saveWithRow(db, "succeeded", (tx) => source.save(tx, found, saveFlags));
     return { status: "succeeded", fileUri: found.uri, counts };
+  }
+
+  const previous = lastRunFinishedByHandle.get(connection);
+  let release!: () => void;
+  lastRunFinishedByHandle.set(
+    connection,
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  try {
+    await previous;
+    return await connection.withSession(load);
   } catch (error) {
     const counts = withPeakMemory({
       ...source.readSoFar(),
       ...(error instanceof BrakeError ? error.counts : {}),
     });
-    await logRun(db, { ...run(), status: "failed", counts, error: errorMessage(error) });
-    return { status: "failed", fileUri: file?.uri, error: errorMessage(error), counts };
+    const message = errorMessage(error);
+    await connection.withSession((db) =>
+      logRun(db, { ...run(), status: "failed", counts, error: message }),
+    );
+    return { status: "failed", fileUri: file?.uri, error: message, counts };
   } finally {
-    await dropStaging(db, source.staging).catch(() => {});
+    release();
   }
 }
 
