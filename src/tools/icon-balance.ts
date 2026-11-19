@@ -9,7 +9,7 @@
 // It prints each button's node id and what is wrong, with the crop to use, and
 // exits 1; or "balanced". --all also prints how many buttons it checked.
 import { readFileSync } from "node:fs";
-import { checkIconButton, iconButtonsIn } from "../lib/icons/optical-balance";
+import { checkIconButton, iconButtonsIn } from "./optical-balance";
 
 const args = process.argv.slice(2);
 const all = args.includes("--all");

@@ -5,7 +5,7 @@ import {
   iconButtonsIn,
   iconMargins,
   readIcon,
-} from "../src/lib/icons/optical-balance";
+} from "../src/tools/optical-balance";
 
 // Paper's get_jsx of buttons on the Button board (Nov 19, 2026), trimmed to the
 // attributes the check reads.
