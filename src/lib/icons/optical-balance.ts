@@ -347,3 +347,39 @@ export function checkIconButton(jsx: string): string[] {
   }
   return problems;
 }
+
+/**
+ * Finds every button with an icon and a label in Paper's get_jsx of a card or a
+ * whole board: an element whose direct children are one <svg> and at least one
+ * other element. Returns each one's node id and its own get_jsx.
+ */
+export function iconButtonsIn(jsx: string): { id: string; jsx: string }[] {
+  type Open = { name: string; start: number; id: string; children: string[] };
+  const stack: Open[] = [];
+  const found: { id: string; jsx: string }[] = [];
+  for (const match of jsx.matchAll(/<(\/?)([a-zA-Z]+)\b(?:[^>"']|"[^"]*"|'[^']*')*?(\/?)>/g)) {
+    const [tag, closing, name = "", selfClosing] = match;
+    const parent = stack.at(-1);
+    if (closing) {
+      const element = stack.pop();
+      if (!element) continue;
+      const svgs = element.children.filter((child) => child === "svg").length;
+      if (element.name === "div" && svgs === 1 && element.children.length > svgs) {
+        found.push({
+          id: element.id,
+          jsx: jsx.slice(element.start, (match.index ?? 0) + tag.length),
+        });
+      }
+      continue;
+    }
+    parent?.children.push(name);
+    if (selfClosing) continue;
+    stack.push({
+      name,
+      start: match.index ?? 0,
+      id: /\bid="([^"]*)"/.exec(tag)?.[1] ?? "?",
+      children: [],
+    });
+  }
+  return found;
+}

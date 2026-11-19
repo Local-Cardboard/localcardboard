@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkIconButton,
   croppedBox,
+  iconButtonsIn,
   iconMargins,
   readIcon,
 } from "../src/lib/icons/optical-balance";
@@ -96,5 +97,17 @@ describe("an icon beside a label", () => {
       ),
     );
     expect(crop).toEqual({ width: 16, viewBox: "2.4 0 19.2 24" });
+  });
+
+  it("finds each button with an icon and a label in a card, and only those", () => {
+    const iconOnly = `<div id="XNZ-1" style={{ padding: 'var(--spacing-3)' }}>${mapPin}</div>`;
+    const card = `<div id="row" style={{ display: 'flex' }}>
+      <div id="slot-1" style={{ display: 'flex' }}>${seeAllShopsBefore}</div>
+      <div id="slot-2" style={{ display: 'flex' }}>${seeAllShopsAfter}</div>
+      <div id="slot-3" style={{ display: 'flex' }}>${iconOnly}</div>
+    </div>`;
+    const buttons = iconButtonsIn(card);
+    expect(buttons.map((button) => button.id)).toEqual(["XOM-1", "XNU-1"]);
+    expect(buttons.map((button) => checkIconButton(button.jsx).length > 0)).toEqual([true, false]);
   });
 });
