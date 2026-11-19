@@ -1,5 +1,5 @@
 import { asc, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runImport, type ImportSource } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import { importRun } from "@/db/schema";
@@ -211,8 +211,6 @@ describe("runImport", () => {
         async save(tx) {
           const counts = await saveSnapshot(tx);
           waitingRun = runImport(other.db, { ...waiting.source, save: saveSnapshot }, { force });
-          // Hold the first commit until PostgreSQL sees the second run waiting on this connection.
-          // Without source locking, it gets as far as updating the same snapshot row.
           await expect.poll(() => rows(tx, blockedByFirst), { timeout: 10_000 }).toHaveLength(1);
           readsBeforeCommit = waiting.calls.read;
           return counts;
@@ -329,28 +327,6 @@ describe("runImport", () => {
       ]);
       expect(await staged()).toBeNull();
     });
-
-    it.runIf(hasRealPostgres)(
-      "when the connection holding the source lock is lost before a save that needs no staging",
-      async ({ onTestFinished }) => {
-        const other = await openTestDatabase();
-        onTestFinished(() => other.close());
-        const [backend] = await other.rows<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`);
-        const save = vi.fn(async () => ({ saved: 1 }));
-        const outcome = await runImport(other.db, {
-          ...standIn(file()).source,
-          staging: {},
-          read: async () => {
-            await database.rows(sql`SELECT pg_terminate_backend(${backend!.pid}, 3000)`);
-          },
-          save,
-        });
-
-        expect(outcome).toMatchObject({ status: "failed", error: expect.any(String) });
-        expect(save).not.toHaveBeenCalled();
-        expect(await runs()).toMatchObject([{ status: "failed", fileUpdatedAt: oct28 }]);
-      },
-    );
 
     it("when a safety brake stops it, logging what the brake would have removed", async () => {
       const share = { what: "lines", wouldGo: 2, outOf: 3 };

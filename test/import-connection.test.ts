@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { connectForImport } from "@/db/client";
 import { runImport } from "@/db/import-run";
@@ -17,6 +18,7 @@ describe.runIf(hasRealPostgres)("a lost import connection", () => {
   let observer: TestDatabase;
   beforeAll(async () => {
     observer = await openTestDatabase();
+    await observer.rows(sql`SET lock_timeout = '2s'`);
     await observer.rows(sql`CREATE TABLE import_connection_writes (source text, file text)`);
   });
   afterAll(async () => {
@@ -24,41 +26,58 @@ describe.runIf(hasRealPostgres)("a lost import connection", () => {
     await observer.close();
   });
 
-  it("returns the logged failure if its connection dies while releasing the lock", async () => {
-    const connection = connectForImport();
-    const session = connection.getSession();
-    const execute = session.execute.bind(session);
-    const name = "lost-connection-cleanup";
-    try {
-      const outcome = await runImport(connection, {
-        name,
-        staging: {},
-        find: async () => ({ uri: "broken" }),
-        read: async () => {
-          throw new Error("broken input");
-        },
-        save: async () => ({}),
-        readSoFar: () => {
-          // The failure row uses insert(). Disconnect at the next execute(), the unlock.
-          vi.spyOn(session, "execute").mockImplementationOnce(() =>
-            execute(sql`SELECT pg_terminate_backend(pg_backend_pid())`),
-          );
-          return { lines: 2 };
-        },
+  it.each([
+    { failure: "disconnects", fault: sql`SELECT pg_terminate_backend(pg_backend_pid())` },
+    { failure: "rejects the unlock", fault: sql`SELECT 1 / 0` },
+  ])(
+    "releases the lock and returns the logged failure if PostgreSQL $failure",
+    async ({ failure, fault }) => {
+      const connection = connectForImport();
+      const session = connection.getSession();
+      const execute = session.execute.bind(session);
+      const name = `failed-unlock-${failure}`;
+      const dialect = new PgDialect();
+      const failUnlock = vi.fn(() => execute(fault));
+      vi.spyOn(session, "execute").mockImplementation((query) => {
+        const statement =
+          typeof query === "string" ? query : dialect.sqlToQuery(query.getSQL()).sql;
+        return statement.includes("pg_advisory_unlock(") ? failUnlock() : execute(query);
       });
-      expect(outcome).toMatchObject({
-        status: "failed",
-        error: "broken input",
-        counts: { lines: 2 },
-      });
-      expect(connection.getSession()).not.toBe(session);
-      expect(
-        await observer.rows(sql`SELECT status, error FROM import_run WHERE source = ${name}`),
-      ).toEqual([{ status: "failed", error: "broken input" }]);
-    } finally {
-      await connection.close();
-    }
-  });
+      try {
+        const outcome = await runImport(connection, {
+          name,
+          staging: {},
+          find: async () => ({ uri: "broken" }),
+          read: async () => {
+            throw new Error("broken input");
+          },
+          save: async () => ({}),
+          readSoFar: () => ({ lines: 2 }),
+        });
+        expect(failUnlock).toHaveBeenCalledOnce();
+        expect(outcome).toMatchObject({
+          status: "failed",
+          error: "broken input",
+          counts: { lines: 2 },
+        });
+        expect(connection.getSession()).not.toBe(session);
+        expect(
+          await observer.rows(sql`SELECT status, error FROM import_run WHERE source = ${name}`),
+        ).toEqual([{ status: "failed", error: "broken input" }]);
+        const retry = await runImport(observer.db, {
+          name,
+          staging: {},
+          find: async () => ({ uri: "retry" }),
+          read: async () => {},
+          save: async () => ({}),
+          readSoFar: () => ({}),
+        });
+        expect(retry.status).toBe("succeeded");
+      } finally {
+        await connection.close();
+      }
+    },
+  );
 
   it.each(["read", "save"] as const)("rejects an undated file paused during %s", async (phase) => {
     const connection = connectForImport();
@@ -88,7 +107,7 @@ describe.runIf(hasRealPostgres)("a lost import connection", () => {
         connection.getSession(),
         sql`SELECT pg_backend_pid() AS pid`,
       );
-      const old = runImport(connection, {
+      const oldRunOutcome = runImport(connection, {
         ...source,
         find: async () => ({ uri: "old" }),
         read: phase === "read" ? pause : source.read,
@@ -107,14 +126,13 @@ describe.runIf(hasRealPostgres)("a lost import connection", () => {
         expect(
           await observer.rows(sql`SELECT pg_terminate_backend(${pid}, 5000) AS stopped`),
         ).toEqual([{ stopped: true }]);
-        // A failed transaction's row reconnects the client before its old save resumes.
-        if (phase === "save") await old;
+        if (phase === "save") await oldRunOutcome;
         expect(await runImport(observer.db, source)).toMatchObject({ status: "succeeded" });
       } finally {
         resume.resolve();
-        await old;
+        await oldRunOutcome;
       }
-      expect(await old).toMatchObject({ status: "failed", fileUri: "old" });
+      expect(await oldRunOutcome).toMatchObject({ status: "failed", fileUri: "old" });
       if (phase === "save") await leftSave.promise;
       expect(
         await observer.rows(sql`SELECT file FROM import_connection_writes WHERE source = ${name}`),

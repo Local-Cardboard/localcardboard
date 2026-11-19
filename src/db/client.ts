@@ -26,15 +26,15 @@ export function connectForImport() {
       max: 1,
       max_lifetime: 0,
       onnotice: () => {},
-      onclose: () => {
-        // postgres.js 3 rejects begin() on disconnect while its callback can still
-        // be running. Give the failure row and later runs a fresh client, so the
-        // old callback can never send a statement on their connection.
-        void client.end({ timeout: 0 });
-        if (session?.$client === client) session = undefined;
-      },
+      // postgres.js 3 can reject begin() on disconnect while its callback is still
+      // running. The callback must never send a statement on a replacement connection.
+      onclose: () => void discard(),
     });
-    session = withStager(drizzle({ client }), copyRows(client));
+    function discard(): Promise<void> {
+      if (session?.$client === client) session = undefined;
+      return client.end({ timeout: 0 });
+    }
+    session = withStager(drizzle({ client }), copyRows(client), discard);
     return session;
   }
 

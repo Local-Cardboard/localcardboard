@@ -48,6 +48,7 @@ export type Stager = (table: StagingTable, rows: StagingRows) => Promise<void>;
 // A run's physical connection owns its source lock and temporary staging tables.
 export type ImportSession = Db & {
   stageRows: Stager;
+  discard(): Promise<void>;
 };
 
 // A run keeps the session it started on. Its failure row can use a replacement.
@@ -60,8 +61,12 @@ export const drainRows: Stager = async (_table, rows) => {
   for await (const row of rows) void row;
 };
 
-export function withStager<T extends Db>(db: T, stageRows: Stager): T & ImportSession {
-  return Object.assign(db, { stageRows });
+export function withStager<T extends Db>(
+  db: T,
+  stageRows: Stager,
+  discard: () => Promise<void>,
+): T & ImportSession {
+  return Object.assign(db, { stageRows, discard });
 }
 
 // For the real jobs: streams rows into Postgres with COPY, with backpressure, so

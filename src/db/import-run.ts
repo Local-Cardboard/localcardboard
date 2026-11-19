@@ -150,7 +150,7 @@ export async function runImport<
   const saveFlags = { allowMissing: flags.allowMissing ?? false };
   const lockKey = sql`hashtextextended('import_run:' || ${source.name}, 0)`;
   const unlock = sql`pg_advisory_unlock(${lockKey})`;
-  let sessionLockHeld = false;
+  let unlockOnExit = true;
   const saveWithRow = <Saved extends object>(
     status: "succeeded" | "unchanged",
     save: (tx: Db) => Promise<Saved>,
@@ -163,7 +163,7 @@ export async function runImport<
         tx,
         sql`SELECT ${unlock} AS unlocked WHERE pg_try_advisory_xact_lock(${lockKey})`,
       );
-      sessionLockHeld = false;
+      unlockOnExit = false;
       if (!session?.unlocked)
         throw new Error(`lost the import lock for ${source.name} before saving`);
       const counts = withPeakMemory(await save(tx));
@@ -172,9 +172,7 @@ export async function runImport<
     });
 
   try {
-    // Scryfall finds its sets, symbols and types here, even for an unchanged file.
     await db.execute(sql`SELECT pg_advisory_lock(${lockKey})`);
-    sessionLockHeld = true;
     const found = await source.find((noted) => {
       file = noted;
     });
@@ -211,11 +209,10 @@ export async function runImport<
     try {
       if (connection.getSession() === db) {
         await dropStaging(db, source.staging).catch(() => {});
-        if (sessionLockHeld) await db.execute(sql`SELECT ${unlock}`);
+        if (unlockOnExit) await db.execute(sql`SELECT ${unlock}`);
       }
-    } catch (error) {
-      // A disconnect during cleanup released this session's remaining locks.
-      if (connection.getSession() === db) throw error;
+    } catch {
+      await db.discard();
     } finally {
       busySessions.delete(db);
       release();

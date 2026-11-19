@@ -41,7 +41,13 @@ export async function openTestDatabase(): Promise<TestDatabase> {
   const client = new PGlite({ extensions: { postgis, pg_trgm } });
   // PGlite has no COPY from a stream.
   const plain = drizzlePglite({ client });
-  const db = withStager(plain, (table, rows) => insertRows(plain, table, rows));
+  const db = withStager(
+    plain,
+    (table, rows) => insertRows(plain, table, rows),
+    async () => {
+      await plain.execute(sql`DISCARD ALL`);
+    },
+  );
   await migratePglite(db, { migrationsFolder });
   return {
     backend: "pglite",
