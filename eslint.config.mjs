@@ -4,23 +4,23 @@ import nextTs from "eslint-config-next/typescript";
 import prettier from "eslint-config-prettier/flat";
 import local from "./eslint-local-rules.mjs";
 
-// CODING_STANDARDS.md, Layout: a call nested inside a call inside a sql`…`
-// template, as sql.join(values.map(…)), is a piece to name first.
+// Name a piece before putting it inside a query: a call nested inside a call inside a
+// sql`…` template, as sql.join(values.map(…)), is built as a named const first.
+// One call to a named helper (${pointSql(point)}) reads as a name and may stay.
 const nestedSql = {
   selector:
     "TaggedTemplateExpression[tag.name='sql'] > TemplateLiteral > CallExpression CallExpression",
   message:
-    "Name a piece before putting it inside a query: build the value list or condition as a const first (CODING_STANDARDS.md, Layout).",
+    "Name a piece before putting it inside a query: build the value list or condition as a const first.",
 };
 
-// CODING_STANDARDS.md, Layout (#377, from Greptile on #364): a list built in place
-// and joined inside a template literal, ${[a, b].join(", ")} or
-// ${xs.map(f).join(", ")}. A named list joined there (${names.join(", ")}) is fine.
+// The same for a list built in place and joined inside any template literal (#377, from
+// Greptile on #364): ${[a, b].join(", ")} or ${xs.map(f).join(", ")}. A named list joined
+// there (${names.join(", ")}) is fine.
 const joinedInPlace = {
   selector:
     "TemplateLiteral > CallExpression[callee.property.name='join'][callee.object.type!='Identifier'][callee.object.type!='MemberExpression']",
-  message:
-    "Name the list before joining it inside a template literal: build it as a const first (CODING_STANDARDS.md, Layout).",
+  message: "Name the list before joining it inside a template literal: build it as a const first.",
 };
 
 // What Next reads from a page or layout besides its default export

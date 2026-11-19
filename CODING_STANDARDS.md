@@ -35,7 +35,3 @@ Three mistakes Greptile caught in M11's slice 3 after our own reviews had passed
 ## Names
 
 - **Code speaks the glossary.** Names in code, tests and comments use `GLOSSARY.md`'s terms. Flag a new name that uses a word the glossary lists under _Avoid_, such as "card" for one printing (issues #21 and #30 renamed the old ones). Scryfall's and MTGJSON's own field names stay as they are, and so does the `card_` at the front of the catalogue tables (`card_printing`, `card_set`, `card_symbol`, `card_price`), which reads as "a card's" (agreed Oct 29, 2026; PR #34).
-
-## Layout
-
-- **Name a piece before putting it inside a query.** Build a sub-expression, such as a list of values or a calculated column, as a named value first, then use that name inside the SQL or template literal. Prettier can only break a nested call in awkward places; if it splits a line badly, pull out a value rather than working around the formatter. One call to a named helper reads as a name and may sit in a query as it is (`${pointSql(point)}`, `${countedShops({ area })}`); a piece built inline, such as a call nested in a call or a list mapped in place, is what gets a name. `npm run lint` catches a call nested inside a call in a `sql` template, and a list built in place and joined inside any template literal (`${[a, b].join(", ")}`, `${xs.map(f).join(", ")}`; #377, outside the motion inspector); other inline building is the reviewer's call. (Agreed Oct 29, 2026; #37. Single helper calls allowed Nov 4, after reviews of #188 asked to name them.)
