@@ -28,7 +28,7 @@ jobs:
     # bigger one buys nothing while test files take turns on one database (0.78
     # cores busy, measured Nov 18, 2026); once they run in parallel it is worth
     # one trial.
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     env:
       # Throwaway credentials for the service container below; nothing real.
