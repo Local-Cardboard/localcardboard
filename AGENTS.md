@@ -16,7 +16,7 @@ Shows Magic players which local game shops have a card in stock, then sends them
 ## Where facts live
 
 - **The design, the data model and their trade-offs:** `docs/architecture.md`; each decision with its reasons is one file in `docs/adr/` (decision 49 is `docs/adr/0049-*.md`).
-- **Anything a player or shop sees** (a colour, a type size, a gap, a component, a Paper board): `DESIGN.md` for what is decided and what is not; `docs/agents/design.md` for working in Paper. Which of Emil Kowalski's design skills to load for a design step: the `design-router` skill (`.claude/skills/design-router/SKILL.md`). A three-vendor review with scores: the `council` skill (`.claude/skills/council/SKILL.md`).
+- **Anything a player or shop sees** (a colour, a type size, a gap, a component, a Paper board): `DESIGN.md` for what is decided and what is not; `docs/agents/design.md` for working in Paper. Centring something by eye: the `optical-alignment` skill (`.claude/skills/optical-alignment/SKILL.md`). Which of Emil Kowalski's design skills to load for a design step: the `design-router` skill (`.claude/skills/design-router/SKILL.md`). A three-vendor review with scores: the `council` skill (`.claude/skills/council/SKILL.md`).
 - **The product's words** (player, shop, printing, stock line, and the words to avoid): `GLOSSARY.md`. Adding a term or recording a decision: `docs/agents/domain.md`.
 - **Installing dependencies, tests, migrations, imports, one-off scripts and CI:** `docs/agents/commands.md`.
 - **Where code lives and what depends on it:** `docs/agents/code-graph.md`.
@@ -43,5 +43,6 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | Motion inspector code avoids the four mistakes in `src/dev/motion-inspector/README.md` | reviewer |
 | Where a design skill the `design-router` names and `DESIGN.md` disagree, the skill wins and `DESIGN.md` changes to match | reviewer; every Paper builder and council reviewer loads the router |
 | An icon beside a label is cropped to its drawing and its side padded one step less (`DESIGN.md`, "Icons") | `test/icon-balance.test.ts` for the check; `npm run icon:balance` on each Paper button, in the board audit (`docs/agents/design.md`) |
+| A thing centred by eye follows Ronny's picks; a case with no rule is put to him, never guessed (the `optical-alignment` skill) | `test/optical-alignment.test.ts` and `npm run optical:align -- picks` for the picks against their rules; reviewer for the rest |
 | CI considers both paths of a renamed file when choosing checks | `test/ci-change-detection.test.ts` |
 | A PR that changes product code (`drizzle`, or `src` outside `src/dev` and `src/tools`) gets one Greptile review when it is ready: comment `@greptileai review this at plus` on it. Docs-only and dev-tooling PRs are not sent (decision 84) | reviewer |
