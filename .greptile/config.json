@@ -3,7 +3,7 @@
   "triggerOnDrafts": false,
   "strictness": 2,
   "commentTypes": ["logic", "syntax"],
-  "ignorePatterns": "drizzle/*/snapshot.json\npackage-lock.json\ntest/fixtures/**",
+  "ignorePatterns": "drizzle/*/snapshot.json\nbun.lock\ntest/fixtures/**",
   "statusCheck": true,
   "shouldUpdateDescription": false,
   "autoApprove": { "enabled": false }
