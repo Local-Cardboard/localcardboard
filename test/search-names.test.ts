@@ -207,6 +207,49 @@ describe("did you mean", () => {
     });
   });
 
+  it.runIf(hasRealPostgres)(
+    "keeps empty results and warnings when the suggestion exhausts the remaining search time",
+    { timeout: 15_000 },
+    async () => {
+      await database.db.transaction(async (tx) => {
+        await tx.execute(sql`CREATE SCHEMA suggestion_expiry`);
+        await tx.execute(sql`SET LOCAL search_path TO suggestion_expiry, public`);
+        await tx.execute(sql`CREATE VIEW card_keyword AS
+          SELECT 'haste' AS folded FROM pg_sleep(4.5)`);
+
+        // Delay the first score only. The sequence records that scoring began even
+        // when PostgreSQL cancels the statement and rolls back its savepoint.
+        await tx.execute(sql`CREATE SEQUENCE suggestion_scores`);
+        await tx.execute(sql`CREATE FUNCTION similarity(text, text) RETURNS real
+          LANGUAGE sql VOLATILE AS $$
+            SELECT public.similarity($1, $2) FROM pg_sleep(
+              CASE WHEN nextval('suggestion_scores') = 1 THEN 0.8 ELSE 0 END)
+          $$`);
+
+        const text = "lightening bolt shop:nowhere";
+        const result = await search(tx, { text: `kw:haste ${text}` });
+        expect(result).toMatchObject({
+          ok: true,
+          total: 0,
+          leftOut: 0,
+          cards: [],
+          warnings: [{ text: "shop:nowhere", kind: "no-such-shop" }],
+        });
+        expect(result).not.toHaveProperty("didYouMean");
+        const [scores] = await rows<{ is_called: boolean }>(
+          tx,
+          sql`SELECT is_called FROM suggestion_scores`,
+        );
+        expect(scores?.is_called).toBe(true);
+
+        await tx.execute(sql`ALTER SEQUENCE suggestion_scores RESTART WITH 1`);
+        const next = await search(tx, { text });
+        expect(next).toMatchObject({ ok: true, didYouMean: { name: "Lightning Bolt" } });
+        await tx.execute(sql`DROP SCHEMA suggestion_expiry CASCADE`);
+      });
+    },
+  );
+
   it("suggests nothing when the search finds cards, or nothing is close", async () => {
     expect(await suggestion("lightning bolt include:unstocked")).toBeUndefined();
     expect(await suggestion("xqzvw")).toBeUndefined();
