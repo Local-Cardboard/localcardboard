@@ -39,6 +39,12 @@ Ask each reviewer for:
 2. **Opinions**, labelled as opinions: taste, and anything it could not measure. These go to Ronny as they are. Never act on one yourself.
 3. **A score out of 10** for the work against its goal.
 
+## A Paper board
+
+- **Reviewers score the design.** A way to build it in code is a note for the build and never lowers a score.
+- **A must-change is something false, self-contradictory, or sure to break on the site, with its read.** Say so in the brief. Reviewers given no bar find new small points every round.
+- **Two rounds running whose findings are all things Paper can't test:** stop the council and take those findings to Ronny.
+
 ## When results arrive
 
 Check each finding against the board or the code as it comes in; do not wait for all three. Do not change the work while a reviewer still reads it.
