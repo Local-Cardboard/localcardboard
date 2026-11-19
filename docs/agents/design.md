@@ -30,13 +30,12 @@ Take every size from `DESIGN.md`, the phone's included ("The phone"), and none f
 
 What is settled next, in order (Ronny, Nov 18, 2026). An item waits until the first thing that needs it is drawn:
 
-1. The Icons board: the stroke.
-2. The button, then the other components one at a time. Each settles its radius step and its states.
-3. Motion, with the button's press, in code on `/motion-test`.
-4. Elevation, with the first menu, dialog or sheet.
-5. The brand marks on the site and where the mode toggle sits, with the header and footer.
-6. Screens, phone first; then the light versions.
-7. Wide screens and breakpoints.
+1. The button, then the other components one at a time. Each settles its radius step and its states.
+2. Motion, with the button's press, in code on `/motion-test`.
+3. Elevation, with the first menu, dialog or sheet.
+4. The brand marks on the site and where the mode toggle sits, with the header and footer.
+5. Screens, phone first; then the light versions.
+6. Wide screens and breakpoints.
 
 ## Who does what
 

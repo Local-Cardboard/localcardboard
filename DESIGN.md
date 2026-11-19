@@ -2,7 +2,7 @@
 version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
-description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type, spacing and corner radius are designed; the icon set is chosen; depth, motion and every component are not decided yet."
+description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type, spacing and corner radius are designed; the icon set and stroke are chosen; depth, motion and every component are not decided yet."
 lastUpdated: "2026-11-18"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
@@ -188,7 +188,7 @@ What exists so far is four foundations and the brand marks:
 | Spacing: seven steps; phone and reading width | The phone is decided; the steps are In Paper   | Spacing                                        |
 | Shapes: four corner radii; nested corners     | The nested rule is decided; the steps In Paper | Shapes                                         |
 | Elevation and shadows                         | Not decided                                    | none                                           |
-| Icons: Lucide, as tall as the text line       | Set and sizes decided; the stroke is not       | Icons                                          |
+| Icons: Lucide, text-line tall, 1.5 stroke     | Decided (Nov 18, 2026)                         | Icons                                          |
 | Motion                                        | Not decided                                    | none                                           |
 | Breakpoints and wide-screen layout            | Not decided                                    | none                                           |
 | Components and screens                        | Not decided                                    | none                                           |
@@ -429,14 +429,18 @@ The radii of the boards' own chrome (panels, note cards, the phone frame) are th
 
 ## Icons
 
-**Decided (Ronny, Nov 18, 2026).**
+**Decided (Ronny, Nov 18, 2026).** The Icons board (**In Paper**) shows the stroke beside each text style, on the dark page and the light page.
 
 - **The set is [Lucide](https://lucide.dev).** Its licence (ISC) allows changing the icons, and an icon is redrawn where the site wants a different feel.
 - **An icon is as tall as the line of text beside it:** 16 by a Tag, 20 by a Label, 24 by Body or a Price.
+- **The stroke is 1.5px at every size.** In code that is Lucide's `strokeWidth={1.5}` with `absoluteStrokeWidth`.
+- **Emil Kowalski's icon rules decide what is not written here** (`design-foundations`, `icons-and-illustrations.md`; the `design-router` skill loads it): one icon library, round caps, whole-pixel positions, 6 to 8 between an icon and its label, one meaning per icon.
+
+Why 1.5: his rule is that an icon's stroke matches the weight of the text beside it. Measured in Chromium, the strokes of Commissioner's letters are 1.7px in a Tag (12px, 600, capitals), 1.5px in a Label (14px, 500) and 1.3px in Body (16px, 400). A fixed 1.5 is within 0.2px of all three. Lucide's own stroke, 2 on its 24 grid, renders 1.33px at 16 and 2px at 24, which puts the thinnest icon beside the boldest text. His other rule, that a small icon's stroke is thinner than a large one's, is not followed to the letter: here the smaller text is the bolder text, and the two rules cannot both hold.
 
 **Not decided:**
 
-- **The stroke.** Ronny picks it from the Icons board (**In Paper**), which sets the same icons at 16, 20 and 24 beside Tag, Label and Body text in three strokes: Lucide's own (2 on its 24 grid, thinner as the icon shrinks), a fixed 1.5 and a fixed 2.
+- **The icon beside 600-weight Body text** (a price, a shop name), whose strokes measure 2.0px: 1.5 is thinner than that text.
 - **The icon beside a Caption,** whose line is 18.
 - **Mana and set symbols.** They come with the card data and are not part of this set.
 
@@ -466,7 +470,7 @@ Everything marked **Not decided** above, gathered so a builder can see what to a
 - **Brand marks:** how the wordmark and mascot are used on the site.
 - **Shapes:** which step each component takes.
 - **Elevation:** shadows, and what the three utility colours are for.
-- **Icons:** the stroke; the icon beside a Caption.
+- **Icons:** the icon beside 600-weight text and beside a Caption.
 - **Motion:** durations, easing, what animates.
 - **Layout:** wide screens and breakpoints.
 - **Components and screens:** all of them; the button is first.
