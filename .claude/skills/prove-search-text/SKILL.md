@@ -79,7 +79,7 @@ Decide which it is before changing anything:
 
 A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as a pattern for the texts that break the property. Its line prints as `known` on every run and doesn't fail the run. Add a pattern only after the break is reported to Ronny, with the date, and keep it as narrow as the break; remove it in the PR that fixes the code. A pattern is never a way to make a run pass.
 
-`KNOWN` is empty: none is reported and open. Two were found on Nov 18, 2026 and fixed in PR #PRNUM:
+`KNOWN` is empty: none is reported and open. Two were found on Nov 18, 2026 and fixed in PR #468:
 
 1. **A minus sign undone by a minus sign before its brackets** (`writes-back-the-same`). The writer wrote `-(-or)` as `or`, an empty search; it now writes a term whose text alone doesn't read back as it the way it can only have been typed, `-(-or)`.
 2. **A bracketed display option with no space beside it** (the six set and clear properties). Clearing `order:` in `a(order:cmc)b` gave `ab`, one name word; a deletion that would bring two characters together now leaves a space.
