@@ -18,12 +18,24 @@ Paper file "Local Cardboard – Fresh start", fileId `01M7M0ZZZG5YC3XRDTZ9DZA0SN
 | Typography        | `N17-0` |
 | Spacing           | `Q39-0` |
 | Shapes            | `R08-0` |
+| Icons             | `RCI-1` |
 
 ## Order
 
-Foundations come before components, and spacing before typography: Typography was drawn before spacing existed, and its examples had to be redone on the scale (Nov 17, 2026). Components are designed one at a time, in Paper first, starting from Ronny's sketch or marks. A board's examples use only what earlier boards settled. Which foundation comes next is Ronny's call; `DESIGN.md`, "Overview", lists the ones not yet drawn.
+Foundations come before components, and spacing before typography: Typography was drawn before spacing existed, and its examples had to be redone on the scale (Nov 17, 2026). Components are designed one at a time, in Paper first, starting from the frame Ronny brings in (`DESIGN.md`, "Components"). A board's examples use only what earlier boards settled. `DESIGN.md`, "Overview", lists the foundations not yet drawn.
 
 Which mode a board is drawn in first: `DESIGN.md`, "Colors".
+
+Take every size from `DESIGN.md`, the phone's included ("The phone"), and none from a note on another board: a Typography note said 390, and the Spacing board was first built to it.
+
+What is settled next, in order (Ronny, Nov 18, 2026). An item waits until the first thing that needs it is drawn:
+
+1. The button, then the other components one at a time. Each settles its radius step and its states.
+2. Motion, with the button's press, in code on `/motion-test`.
+3. Elevation, with the first menu, dialog or sheet.
+4. The brand marks on the site and where the mode toggle sits, with the header and footer.
+5. Screens, phone first; then the light versions.
+6. Wide screens and breakpoints.
 
 ## Who does what
 
@@ -32,8 +44,6 @@ Which mode a board is drawn in first: `DESIGN.md`, "Colors".
 - **Three reviewers, one per vendor.** Before a board goes to Ronny the builder runs the `council` skill (`.claude/skills/council/SKILL.md`): Claude Opus, GPT Sol and Gemini Neon each read the board, back every finding with a read from Paper, and score it out of 10. All three reach Paper and the repo's skills (checked Nov 18, 2026).
 - **Which of Emil Kowalski's skills applies** to the step in hand: the `design-router` skill (`.claude/skills/design-router/SKILL.md`). Builder and reviewers load the same row.
 - **Versions side by side** are drawn only when Ronny asks, each on a board of its own.
-
-Take every size from `DESIGN.md`, the phone's included ("The phone"), and none from a note on another board: a Typography note said 390, and the Spacing board was first built to it.
 
 ## A Paper board states behaviour
 

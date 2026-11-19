@@ -2,7 +2,7 @@
 version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
-description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type, spacing and corner radius are designed; depth, icons, motion and every component are not decided yet."
+description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type, spacing and corner radius are designed; the icon set and stroke are chosen; depth, motion and every component are not decided yet."
 lastUpdated: "2026-11-18"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
@@ -188,7 +188,7 @@ What exists so far is four foundations and the brand marks:
 | Spacing: seven steps; phone and reading width | The phone is decided; the steps are In Paper   | Spacing                                        |
 | Shapes: four corner radii; nested corners     | The nested rule is decided; the steps In Paper | Shapes                                         |
 | Elevation and shadows                         | Not decided                                    | none                                           |
-| Icons                                         | Not decided                                    | none                                           |
+| Icons: Lucide; size and stroke follow text    | Decided (Nov 18, 2026)                         | Icons                                          |
 | Motion                                        | Not decided                                    | none                                           |
 | Breakpoints and wide-screen layout            | Not decided                                    | none                                           |
 | Components and screens                        | Not decided                                    | none                                           |
@@ -201,7 +201,7 @@ What exists so far is four foundations and the brand marks:
 - **Texturina is for card names and headings only.** Everything else is Commissioner.
 - **Colour never carries a state alone.** A status has an icon or a label too.
 - **Nested corners share one centre.** The inner radius is the container's radius minus the padding between them ("Shapes").
-- **Colour, spacing, typography and shapes are drawn.** Elevation, icons, motion and wide-screen layout are still to come; their order is not decided. The order boards are drawn in: `docs/agents/design.md`, "Order".
+- **Colour, spacing, typography and shapes are drawn.** Icons, elevation, motion and wide-screen layout are still to come. The order they are settled in: `docs/agents/design.md`, "Order".
 
 **Rules from outside the design** that every screen obeys: Scryfall's images are never cropped, altered, blurred or watermarked, and keep artist and copyright visible (`AGENTS.md`, "Hard rules"). The site credits MTGJSON and TCGplayer in a visible place: once, in the footer, and not beside each price (the MTGJSON developer's condition for using its prices; Ronny, Nov 17, 2026). Use [MTGJSON's brand assets](https://mtgjson.com/brand-assets/) unaltered.
 
@@ -217,7 +217,9 @@ What exists so far is four foundations and the brand marks:
 
 **Decided (Ronny, Nov 17, 2026):** the site ships in both light and dark. It is designed one mode at a time, dark first: boards and components are drawn in dark, and light follows once dark is done.
 
-**Not decided:** which mode a visitor sees first, and how they switch.
+**Decided (Ronny, Nov 18, 2026):** a first-time visitor sees the mode their device is set to. A two-way toggle on the site switches between light and dark, and the choice is remembered on that device.
+
+**Not decided:** where the toggle sits.
 
 ### Palette
 
@@ -345,7 +347,7 @@ Seven steps. A token's name is its px ÷ 4. Every gap and padding on the site is
 | `--spacing-12` | 48  | 3    | Above and below a page's main block.                                                                                                                                                                  |
 
 - **Closer means related.** Lines of one row sit 4 apart; a heading 12 above its content; rows 12; groups 24; sections 32.
-- **Units.** In code each step is rem, so spacing grows with the reader's text size.
+- **Units.** In code each step is rem, so spacing grows with the reader's text size. The one exception is the page gutter ("The phone").
 - **A step exists only when a design uses it.** 2 and 64 were tried and dropped because nothing drawn used them. Larger steps join the scale when the first wide screen is designed.
 - **A row holding a name and a price** is baseline-aligned and exactly as tall as the name's line height; the price must not stretch it.
 
@@ -354,22 +356,28 @@ Seven steps. A token's name is its px ÷ 4. Every gap and padding on the site is
 **Decided (Ronny, Nov 17, 2026).** Boards are drawn on a phone 375 wide with 16 a side, so content is 343 wide.
 
 - `--container-phone` is 375px. It is the width boards are drawn at and **not a max-width**: the site fills any phone, with 16 a side.
+- **The gutter stays 16 at every text size (Ronny, Nov 18, 2026).** It is the one spacing use fixed in px: at 200% text a rem gutter would be 32 a side and take 32 of width from the content just when the words are largest. Every other gap grows with the text.
 - The phone example is 375 × 812: 56 at the top and 32 at the bottom belong to the device, leaving a screen of 375 × 724. The 56 and 32 are the device's own areas, not steps on the spacing scale.
 
 ### Reading column
 
 `--container-text` is 640px (40rem): the widest a column of reading text gets.
 
+### Touch targets
+
+**Decided (Ronny, Nov 18, 2026).** The smallest tappable control is 44 tall and 44 wide. A Label reaches it with the control padding: 12 + 20 + 12.
+
+### Short pages
+
+**Decided (Ronny, Nov 18, 2026).** When a page's content is shorter than the screen, the footer sits at the bottom of the screen, as the Spacing board draws it.
+
 ### Not decided
 
 - **Wide screens:** page width, columns, breakpoints. A layout gets a token when its first wide screen is designed.
-- **Touch targets:** the smallest size of a tappable control, and how a 20-tall label reaches it.
-- **Whether the page gutter grows with text size.** Every step is rem, so at 200% text the gutter is 32 a side. Raised in review; not settled.
-- **Where the bottom 48 goes on a short page:** after the content, or at the end of the screen. The board draws it at the end of the screen.
 
 ## Elevation & Depth
 
-**Not decided.** No shadow, blur or layering rule exists.
+**Not decided.** No shadow, blur or layering rule exists. It is decided when the first menu is drawn, from how it looks on the dark page (Ronny, Nov 18, 2026).
 
 What colour already provides (**In Paper**): an `elevated` background for dialogs, menus and popovers, and three utilities, `scrim`, `blanket` and `overlay`. What each utility is for is not written on a board.
 
@@ -419,7 +427,40 @@ The board also states the browser test that proves it.
 
 The radii of the boards' own chrome (panels, note cards, the phone frame) are the boards' drawing, not the site's, and are not held to the rule.
 
+## Icons
+
+**Decided (Ronny, Nov 18, 2026).** The Icons board (**In Paper**) shows each pairing on the dark page and the light page.
+
+- **The set is [Lucide](https://lucide.dev).** Its licence (ISC) allows changing the icons, and an icon is redrawn where the site wants a different feel.
+- **An icon is as tall as the line of text beside it,** on three sizes: 16, 20 and 24. Beside a Caption, whose line is 18, it is 16: the largest size that fits the line.
+- **An icon's stroke is as heavy as the letters beside it:** the step (1, 1.5 or 2px) nearest the stroke of those letters. In code that is Lucide's `strokeWidth` with `absoluteStrokeWidth`.
+
+| Beside             | Size, weight        | Letter stroke | Icon | Stroke |
+| ------------------ | ------------------- | ------------- | ---- | ------ |
+| Caption            | 13px, 400           | 1.07px        | 16   | 1      |
+| Tag                | 12px, 600, capitals | 1.71px        | 16   | 1.5    |
+| Label              | 14px, 500           | 1.50px        | 20   | 1.5    |
+| Body               | 16px, 400           | 1.32px        | 24   | 1.5    |
+| Body strong, Price | 16px, 600           | 2.03px        | 24   | 2      |
+
+Letter strokes are measured in Chromium from the Commissioner variable font: the width of a vertical stroke as a share of the font size (0.0825 at 400, 0.107 at 500, 0.127 at 600; capitals at 600 are 0.143), times the style's size.
+
+- **Emil Kowalski's icon rules decide what is not written here** (`design-foundations`, `icons-and-illustrations.md`; the `design-router` skill loads it): one icon library, round caps, whole-pixel positions, 6 to 8 between an icon and its label, one meaning per icon. The stroke rule above is his: match an icon's stroke to the weight of the text beside it. His rule that a small icon's stroke is thinner than a large one's is not followed to the letter, because here the smaller text is the bolder text and the two cannot both hold.
+
+**Not decided:**
+
+- **Mana and set symbols.** They come with the card data and are not part of this set.
+- **An icon with no text beside it,** and an icon beside a card name or a heading (Texturina).
+
+## Motion
+
+**Not decided:** durations, easing, and what animates.
+
+**Decided (Ronny, Nov 18, 2026):** motion starts with the button. Its hover and press set the first duration and easing, proven on `/motion-test`; later components reuse them or add a step.
+
 ## Components
+
+**The first component is the button (Ronny, Nov 18, 2026).** Each component starts from the frame Ronny brings into Paper from Simple Design System, as the Shapes board did. The pieces it lacks (a search result, a stock line, the search bar) get a starting point agreed when they come up.
 
 **Not decided.** No component and no screen is designed, the search bar included: the one approved on Nov 14, 2026, predates the fresh start and is removed from the code.
 
@@ -433,13 +474,13 @@ How a component gets designed: `docs/agents/design.md`, "Order".
 
 Everything marked **Not decided** above, gathered so a builder can see what to ask before starting:
 
-- **Mode:** which of light and dark a visitor sees first, and how they switch. Light versions of everything drawn dark-first.
+- **Mode:** where the toggle sits. Light versions of everything drawn dark-first.
 - **Brand marks:** how the wordmark and mascot are used on the site.
 - **Shapes:** which step each component takes.
 - **Elevation:** shadows, and what the three utility colours are for.
-- **Icons:** the set, sizes and stroke.
+- **Icons:** an icon with no text beside it, or beside Texturina.
 - **Motion:** durations, easing, what animates.
-- **Layout:** wide screens and breakpoints; touch targets; whether the gutter grows with text; the bottom padding of a short page.
-- **Components and screens:** all of them.
+- **Layout:** wide screens and breakpoints.
+- **Components and screens:** all of them; the button is first.
 - **May still be adjusted:** everything marked In Paper: the brand marks, the colour boards, the seven spacing steps and the four radius steps.
 - **Code:** none of these tokens is in the site's code.
