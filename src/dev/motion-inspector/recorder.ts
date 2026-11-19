@@ -662,7 +662,6 @@ export class Recorder {
 
   stop(): Take {
     if (!this.stopped) {
-      // Deliver mutations still queued, then stop listening.
       this.onMutations(this.observer.takeRecords());
       const t = this.t();
       this.frame();

@@ -1,11 +1,6 @@
-// Page-load takes (⇧L): this runs as an inline script at the very top of
-// <head>, before the app bundle, and only when a page-load take was requested.
-// It records what the engine can't see yet: DOM changes from document_start
-// and CSS animations/transitions that start before the app's JS runs. The
-// engine picks it up from window.__motionInspectorEarly when it boots.
-//
-// Self-contained on purpose: the root layout injects `(${earlyScript})()`
-// (EarlyScript in ./mount.tsx).
+// The root layout injects this function's source in <head>, so it must be self-contained.
+// For a page-load take (⇧L), it records DOM changes and CSS animations before the
+// engine starts and hands them over through window.__motionInspectorEarly.
 
 export const PAGE_LOAD_KEY = "motion-inspector:page-load-take";
 
@@ -17,8 +12,7 @@ export function earlyScript(): void {
     return;
   }
   if (!flag) return;
-  // A flag older than a few seconds is left over from a reload that never started a take
-  // (this literal stays here: the layout injects only this function's text).
+  // A stale flag can survive a reload that never started a take.
   let at = 0;
   try {
     at = Number(JSON.parse(flag).at) || 0;

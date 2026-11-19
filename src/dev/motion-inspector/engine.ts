@@ -270,8 +270,6 @@ export class Engine {
     }, 1000);
   }
 
-  // ---- state ----
-
   getState = (): EngineSnapshot => this.state;
 
   subscribe = (fn: () => void): (() => void) => {
@@ -283,8 +281,6 @@ export class Engine {
     this.state = { ...this.state, ...patch };
     for (const fn of this.listeners) fn();
   }
-
-  // ---- speed ----
 
   setSpeed(speed: number): void {
     if (speed === this.state.speed) return;
@@ -326,8 +322,6 @@ export class Engine {
     this.appliedSpeed.set(anim, speed);
   }
 
-  // ---- freeze ----
-
   freeze(): void {
     if (this.state.frozen) return;
     this.ensurePatched();
@@ -362,8 +356,6 @@ export class Engine {
     else this.freeze();
   }
 
-  // ---- detail ----
-
   setDetail(detail: DetailLevel): void {
     try {
       localStorage.setItem(DETAIL_KEY, detail);
@@ -377,8 +369,6 @@ export class Engine {
     const i = DETAIL_LEVELS.indexOf(this.state.detail);
     this.setDetail(DETAIL_LEVELS[(i + 1) % DETAIL_LEVELS.length]!);
   }
-
-  // ---- animation tracking ----
 
   /** Every new or existing page animation passes through here. */
   private consider(anim: Animation): void {
@@ -498,8 +488,6 @@ export class Engine {
     return { hovered, focused };
   }
 
-  // ---- captures ----
-
   private captureContext() {
     return {
       registry: this.registry,
@@ -560,8 +548,6 @@ export class Engine {
     };
   }
 
-  // ---- record and scrub ----
-
   /** ⇧R: start; stop (and scrub); from the timeline, start a new take. */
   toggleRecording(): void {
     if (this.state.mode === "recording") this.stopRecording();
@@ -605,8 +591,6 @@ export class Engine {
     // Scoped take: everything else holds still while recording.
     for (const a of pageAnimations()) this.holdOutOfScope(a);
   }
-
-  // ---- page-load takes (⇧L) ----
 
   /** ⇧L: reload with recording live from document_start (the early script in <head> starts it). False: nothing was started. */
   startPageLoadTake(): boolean {
@@ -661,8 +645,6 @@ export class Engine {
     });
     if (speed !== 1) this.setSpeed(speed);
   }
-
-  // ---- performance ----
 
   private observePerformance(): void {
     const types =
@@ -834,8 +816,6 @@ export class Engine {
       });
     }
   }
-
-  // ---- video takes (⇧V) ----
 
   get videoSupported(): boolean {
     return videoTakesSupported();
@@ -1052,8 +1032,6 @@ export class Engine {
     };
   }
 
-  // ---- picking (Inspect, Annotate, scope) ----
-
   /**
    * The element a click at this point picks: the picker's, moved out by the ↑ steps
    * taken on it. The overlay's outline and the click both ask here, so what is
@@ -1089,8 +1067,6 @@ export class Engine {
     this.stepped = { from: null, levels: 0 };
   }
 
-  // ---- ambient filter ----
-
   cycleFilter(): void {
     const i = AMBIENT_FILTERS.indexOf(this.state.filter);
     this.setFilter(AMBIENT_FILTERS[(i + 1) % AMBIENT_FILTERS.length]!);
@@ -1109,8 +1085,6 @@ export class Engine {
       flash: { text: `Ambient filter: ${label}`, key: "⇧F", seq: (this.state.flash?.seq ?? 0) + 1 },
     });
   }
-
-  // ---- scope (hold S + click) ----
 
   scopeElements(): readonly Element[] {
     this.scope = this.scope.filter((el) => el.isConnected);
@@ -1217,8 +1191,6 @@ export class Engine {
     this.setState({});
     this.refreshPins();
   }
-
-  // ---- export ----
 
   /** The Lapse-format export for the current frame plus the given annotations, in Agentation's order. */
   async buildExport(

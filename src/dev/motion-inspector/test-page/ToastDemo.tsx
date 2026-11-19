@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { afterToastExit } from "./toast-exit";
 
-// Web Animations API: enter, hold (setTimeout), exit, then unmount on `finished`.
 export function ToastDemo() {
   const [visible, setVisible] = useState(false);
   const toastRef = useRef<HTMLDivElement>(null);

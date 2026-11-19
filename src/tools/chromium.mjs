@@ -28,7 +28,7 @@ export function findChromium() {
 }
 
 // Chromium puts its single-instance socket at
-// $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket, 45 characters after the
+// $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket, 45 bytes after the
 // folder, and Linux allows 107 in a socket's path. T3 Code gives Antigravity a
 // 69-character TMPDIR, and Chromium crashed at start ("Socket path too long").
 // --user-data-dir doesn't help: Playwright already sets it and the socket

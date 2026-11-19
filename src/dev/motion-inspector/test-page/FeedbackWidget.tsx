@@ -10,8 +10,6 @@ const swap = {
   transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] as const },
 };
 
-// A button that morphs into a form, sends (spinner), confirms, and closes:
-// elements mount and unmount, a typed value, Motion layout + blur crossfades.
 export function FeedbackWidget() {
   const [stage, setStage] = useState<Stage>("closed");
   const [text, setText] = useState("");

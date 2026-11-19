@@ -4,9 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { launch } from "../src/tools/browser";
 import { chromiumEnv, findChromium } from "../src/tools/chromium.mjs";
 
-// Chromium puts its single-instance socket at
-// $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket, and Linux allows 107
-// characters in a socket's path: Antigravity's 69-character TMPDIR crashed it.
+// Antigravity's long TMPDIR exceeded the socket path limit and broke Chromium at startup.
 const base = mkdtempSync("/tmp/lcb-");
 const long = join(base, "x".repeat(114 - base.length - 1));
 mkdirSync(long);
