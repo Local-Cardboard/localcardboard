@@ -24,7 +24,6 @@ export function connectForImport(): ImportDb {
       // A paused save stays on the backend that took the source lock (decision 85).
       const client = new Client({ connectionString });
       // A disconnect between queries emits 'error', sometimes more than once.
-      // Keep the cause for the next failed query, including after a paused read.
       let disconnect: Error | undefined;
       client.on("error", (error) => {
         disconnect ??= error;

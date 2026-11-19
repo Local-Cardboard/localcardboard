@@ -101,9 +101,7 @@ function withPeakMemory<Counts extends object>(counts: Counts): Logged<Counts> {
   return { ...counts, peakMemoryMb: peakMemoryMb() };
 }
 
-// The next run on this handle waits for the whole run, including a failed row
-// that needs a fresh session after the original connection was lost.
-const pendingRuns = new WeakMap<ImportDb, Promise<void>>();
+const lastRunFinishedByHandle = new WeakMap<ImportDb, Promise<void>>();
 
 // Waits for earlier runs of the source before finding its file. A file no newer than
 // the newest loaded is left unread and logged as unchanged, unless `force`. A source
@@ -167,9 +165,9 @@ export async function runImport<
     return { status: "succeeded", fileUri: found.uri, counts };
   }
 
-  const previous = pendingRuns.get(connection);
+  const previous = lastRunFinishedByHandle.get(connection);
   let release!: () => void;
-  pendingRuns.set(
+  lastRunFinishedByHandle.set(
     connection,
     new Promise<void>((resolve) => {
       release = resolve;

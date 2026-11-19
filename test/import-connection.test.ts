@@ -14,18 +14,17 @@ function signal<T = void>() {
   return { promise, resolve };
 }
 
-// Keep a reference to the run's actual session so the test can query it directly.
 function observedImport() {
   const connection = connectForImport();
-  const session = signal<Db>();
+  const firstSession = signal<Db>();
   const handle: ImportDb = {
     withSession: (work) =>
       connection.withSession((db, stage) => {
-        session.resolve(db);
+        firstSession.resolve(db);
         return work(db, stage);
       }),
   };
-  return { handle, session: session.promise };
+  return { handle, firstSession: firstSession.promise };
 }
 
 async function backendPid(db: Db) {
@@ -73,7 +72,6 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
     );
   });
   afterEach(async () => {
-    // A replacement backend can leak even when the original PID disappeared.
     await expect
       .poll(() =>
         observer.rows(sql`SELECT pid, state FROM pg_stat_activity
@@ -88,7 +86,7 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
 
   it("rejects queued work and rolls back a paused save even after a later run commits", async () => {
     await observer.rows(sql`UPDATE import_connection_snapshot SET file = 'initial'`);
-    const { handle, session } = observedImport();
+    const { handle, firstSession } = observedImport();
     const paused = signal<Db>();
     const resume = signal();
     const source = snapshot("lost-save", "old");
@@ -104,7 +102,7 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
 
     try {
       const tx = await paused.promise;
-      const db = await session;
+      const db = await firstSession;
       const pid = await backendPid(tx);
       await observer.db.transaction(async (blocker) => {
         await blocker.execute(sql`SELECT pg_advisory_xact_lock(455, 1)`);
@@ -138,7 +136,7 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
   it.each(["find", "read"] as const)(
     "logs the file if the idle session dies during %s",
     async (phase) => {
-      const { handle, session } = observedImport();
+      const { handle, firstSession } = observedImport();
       const paused = signal();
       const resume = signal();
       const pause = () => {
@@ -163,7 +161,7 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
 
       try {
         await paused.promise;
-        await stopBackend(observer.db, await backendPid(await session));
+        await stopBackend(observer.db, await backendPid(await firstSession));
         const newer = snapshot(source.name, "new", new Date("2026-10-28"));
         expect((await runImport(observer.db, newer)).status).toBe("succeeded");
       } finally {
@@ -184,7 +182,7 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
   );
 
   it("keeps the next COPY on the same handle behind a blocked failure log after backend loss", async () => {
-    const { handle, session } = observedImport();
+    const { handle, firstSession } = observedImport();
     const reading = signal();
     const finishRead = signal();
     const copying = signal();
@@ -211,7 +209,7 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
     let second: ReturnType<typeof runImport> | undefined;
     try {
       await reading.promise;
-      await stopBackend(observer.db, await backendPid(await session));
+      await stopBackend(observer.db, await backendPid(await firstSession));
       await observer.db.transaction(async (blocker) => {
         await blocker.execute(sql`LOCK TABLE import_run IN SHARE MODE`);
         second = runImport(handle, {

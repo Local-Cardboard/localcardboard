@@ -61,7 +61,6 @@ export async function openTestDatabase(): Promise<TestDatabase> {
   };
 }
 
-// For tests that need PostgreSQL sessions or streaming COPY.
 export const hasRealPostgres = Boolean(process.env.DATABASE_URL);
 
 // Empties the shop tables, for tests that load their own shops.

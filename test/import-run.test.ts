@@ -1,5 +1,5 @@
 import { asc, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { connectForImport } from "@/db/client";
 import { runImport, type ImportSource } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
@@ -203,8 +203,9 @@ describe("runImport", () => {
       const [firstFile, waitingFile] =
         first === "newer" ? [newerFile, olderFile] : [olderFile, newerFile];
       const waiting = standIn(waitingFile);
-      const blockedByFirst = sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
-        AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+      const waitingSave = vi.fn(saveSnapshot);
+      const blockedByFirst = sql`SELECT pid FROM pg_locks
+        WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
 
       let waitingRun: ReturnType<typeof runImport> | undefined;
       let findsBeforeCommit: number | undefined;
@@ -212,7 +213,7 @@ describe("runImport", () => {
         ...standIn(firstFile).source,
         async save(tx) {
           const counts = await saveSnapshot(tx);
-          waitingRun = runImport(other, { ...waiting.source, save: saveSnapshot }, { force });
+          waitingRun = runImport(other, { ...waiting.source, save: waitingSave }, { force });
           await expect.poll(() => rows(tx, blockedByFirst), { timeout: 10_000 }).toHaveLength(1);
           findsBeforeCommit = waiting.calls.find;
           return counts;
@@ -227,6 +228,7 @@ describe("runImport", () => {
       expect.soft(waitingOutcome).toMatchObject({ status, fileUri: waitingFile.uri });
       expect.soft(findsBeforeCommit).toBe(0);
       expect.soft(waiting.calls.read).toBe(status === "succeeded" ? 1 : 0);
+      expect.soft(waitingSave).toHaveBeenCalledTimes(status === "succeeded" ? 1 : 0);
       expect(await runs()).toMatchObject([
         { status: "succeeded", fileUpdatedAt: firstFile.updatedAt, fileUri: firstFile.uri },
         { status, fileUpdatedAt: waitingFile.updatedAt, fileUri: waitingFile.uri },
