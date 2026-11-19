@@ -80,11 +80,14 @@ export async function searchScryfall(
   query: string,
   options: SearchOptions = {},
 ): Promise<SearchAnswer> {
-  const fetchImpl = options.fetch ?? fetch;
+  // Scryfall answers a search that finds nothing with 404, and one it refuses (every
+  // term ignored) with 400, each with an error object carrying its details and
+  // warnings. Those are what a check is after, so both are read as answers.
   const client = createScryfallClient({
-    fetch: refusalAsAnswer(fetchImpl),
+    fetch: options.fetch,
     sleep: options.sleep,
     minApiIntervalMs: SEARCH_GAP_MS,
+    answerStatuses: [400, 404],
   });
   const url = new URL("https://api.scryfall.com/cards/search");
   url.searchParams.set("q", query);
@@ -109,17 +112,6 @@ export async function searchScryfall(
     printings: answer.data.map(
       (card) => `${card.set} ${card.collector_number} (${card.released_at}, ${card.lang})`,
     ),
-  };
-}
-
-// Scryfall answers a search that finds nothing with 404, and one it refuses (every
-// term ignored) with 400, each with an error object carrying its details and
-// warnings. Those are what a check is after, so both are read as answers.
-function refusalAsAnswer(fetchImpl: typeof fetch): typeof fetch {
-  return async (input, init) => {
-    const response = await fetchImpl(input, init);
-    if (response.status !== 400 && response.status !== 404) return response;
-    return new Response(await response.text(), { status: 200, headers: response.headers });
   };
 }
 
