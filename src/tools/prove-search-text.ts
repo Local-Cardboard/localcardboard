@@ -3,8 +3,8 @@
 // the search screens' sort selector, in-stock switch and advanced search stand on
 // (decisions 61 and 73). It runs the real code; there is no model of it.
 //
-//   npm run prove:search-text                       the usual scope, under a minute
-//   npm run prove:search-text -- --deep             one piece longer, about fifteen minutes
+//   npm run prove:search-text                       the usual four-piece scope
+//   npm run prove:search-text -- --deep             one piece longer
 //   npm run prove:search-text -- --text '-(-or)'    one text, every property
 //
 // The scope: every text made by joining up to MAX_PIECES of PIECES, with nothing between
@@ -45,6 +45,8 @@ const PIECES = [
   "not:x", // a word that negates its own term
   "order:cmc",
   "sort=usd", // order: by its alias, with another comparison
+  "direction:desc",
+  "prefer:oldest",
   "include:unstocked",
   "include:extras",
   "++", // unique:prints, by its shorthand
@@ -67,6 +69,8 @@ const SETS: [word: string, value: string][] = [
 ];
 const CLEARS: [word: string, value?: string][] = [
   ["order"],
+  ["direction"],
+  ["prefer"],
   ["unique"],
   ["include", "unstocked"],
   ["include", "extras"],
@@ -100,6 +104,7 @@ const KNOWN: Partial<Record<Property, RegExp>> = {};
 interface Break {
   text: string;
   detail: string;
+  known: boolean;
 }
 
 const breaks = new Map<Property, { count: number; unknown: number; shortest: Break[] }>();
@@ -110,11 +115,9 @@ function report(property: Property, text: string, detail: string): void {
   found.count += 1;
   const known = KNOWN[property]?.test(text) ?? false;
   if (!known) found.unknown += 1;
-  // Texts come shortest first, so the first few are the shortest. A break that isn't
-  // known is the news, so those are shown ahead of the known ones.
-  if (!known && found.unknown <= 5) found.shortest.splice(found.unknown - 1, 0, { text, detail });
-  else if (found.shortest.length < 5) found.shortest.push({ text, detail });
-  found.shortest.length = Math.min(found.shortest.length, 5);
+  found.shortest.push({ text, detail, known });
+  found.shortest.sort((a, b) => Number(a.known) - Number(b.known) || a.text.length - b.text.length);
+  if (found.shortest.length > 5) found.shortest.pop();
 }
 
 // A term without its stretch of text: what it means, and how it was typed.
@@ -291,7 +294,6 @@ function checkText(text: string): void {
   for (const [word, value] of CLEARS) checkClear(reading, word, value);
 }
 
-// Every text of up to `most` pieces, shortest first.
 function* texts(most: number): Generator<string> {
   yield "";
   let last = [""];
