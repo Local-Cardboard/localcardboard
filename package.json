@@ -29,7 +29,8 @@
     "ci:times": "tsx src/tools/ci-times.ts",
     "motion:copy": "tsx src/tools/motion-copy.ts",
     "motion:frames": "tsx src/tools/motion-frames.ts",
-    "icon:keyframes": "tsx src/tools/search-icon-keyframes.ts"
+    "icon:keyframes": "tsx src/tools/search-icon-keyframes.ts",
+    "prove:search-text": "tsx src/tools/prove-search-text.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",

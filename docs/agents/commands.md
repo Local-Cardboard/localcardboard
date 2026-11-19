@@ -9,6 +9,7 @@ For any agent about to run or change a test, a migration, an import, a one-off s
 - `test`: database tests use real Postgres when `DATABASE_URL` is set (CI, or a local Postgres) and an in-process PGlite with PostGIS and `pg_trgm` otherwise. Tests reset the tables they touch, so point `DATABASE_URL` only at a throwaway database; this server's databases and the variables are in `SERVER.local.md`, "Postgres details". A full PGlite run takes about 12 GB of memory, so it runs alone, one at a time. CI is the source of truth; gate postgres.js-only tests (e.g. `COPY`) on `hasRealPostgres` from `test/db.ts`.
 - `db:generate`: extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
 - `ci:times`: how long CI's Test step took on recent runs, and the median; usage at the top of `src/tools/ci-times.ts`.
+- `prove:search-text`: checks the search text code (reader, writer, setting and clearing a display option) on every text in a bound, about 45 seconds, with no database. Not part of `test` or CI; the `prove-search-text` skill (`.claude/skills/prove-search-text/SKILL.md`) says when to run it and how to read it.
 - `import:*`: before running or changing an import, read the usage comment at the top of its `src/imports/<name>.ts`.
 
 ## One-off scripts
