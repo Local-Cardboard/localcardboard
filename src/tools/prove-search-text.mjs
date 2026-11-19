@@ -1,12 +1,21 @@
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 import { build } from "esbuild";
 
 const directory = mkdtempSync(join(tmpdir(), "lcb-search-proof-"));
 const outfile = join(directory, "prove-search-text.mjs");
-process.once("exit", () => rmSync(directory, { recursive: true, force: true }));
+const removeBundle = () => rmSync(directory, { recursive: true, force: true });
+process.once("exit", removeBundle);
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    removeBundle();
+    process.kill(process.pid, signal);
+  });
+}
 await build({
   entryPoints: [fileURLToPath(new URL("./prove-search-text.ts", import.meta.url))],
   bundle: true,
@@ -18,4 +27,6 @@ await build({
   sourcemap: "inline",
   outfile,
 });
-await import(pathToFileURL(outfile).href);
+const proof = new Worker(outfile, { argv: process.argv.slice(2), workerData: null });
+const [code] = await once(proof, "exit");
+process.exitCode = code;

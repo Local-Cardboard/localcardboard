@@ -368,7 +368,7 @@ async function checkScope(most: number, one: string | undefined): Promise<number
   return checked;
 }
 
-if (parentPort) {
+if (parentPort && workerData !== null) {
   parentPort.postMessage(checkRange(workerData));
 } else {
   // A text may start with a minus sign, which parseArgs would take for an option.
