@@ -6,7 +6,6 @@ export function readShopFile(): unknown {
   return JSON.parse(readFileSync("data/shops.json", "utf8"));
 }
 
-// A valid made-up shop; tests override what they care about.
 export function testShop(slug: string, overrides: Partial<ShopEntry> = {}): ShopEntry {
   return {
     slug,

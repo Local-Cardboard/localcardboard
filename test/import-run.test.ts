@@ -158,7 +158,6 @@ describe("runImport", () => {
       { status: "unchanged", fileUpdatedAt: oct27 },
     ]);
 
-    // --force loads the older file.
     const forced = standIn(file({ updatedAt: oct27, lines: ["d"] }));
     expect(await runImport(database.db, forced.source, { force: true })).toMatchObject({
       status: "succeeded",

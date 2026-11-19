@@ -147,7 +147,6 @@ describe("order:released", () => {
   });
 });
 
-// A made-up plst printing released 2026-10-19 at `number`.
 function plst(number: string): Record<string, unknown> {
   return { set: "plst", collector_number: number, released_at: "2026-10-19" };
 }
@@ -195,7 +194,6 @@ describe("one card's same-day printings", () => {
   });
 });
 
-// A made-up slz printing released 2026-09-02 at `number`.
 function slz(number: string): Record<string, unknown> {
   return { set: "slz", collector_number: number, released_at: "2026-09-02" };
 }

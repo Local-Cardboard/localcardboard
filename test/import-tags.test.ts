@@ -37,7 +37,6 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-// Reads `text` as a gzipped tag file of this kind.
 async function readText(kind: TagKind, text: string) {
   const path = join(dir, `${Math.random()}.jsonl.gz`);
   await writeFile(path, gzipSync(text));
@@ -362,13 +361,11 @@ describe("one tag file", () => {
       client: clientFor(fake),
       ...options,
     });
-  // A run that loads its file rather than skipping it, with its counts.
   const load = async (fake: Fake, options: LoadOptions = {}) => {
     const result = await run(fake, options);
     if (result.status !== "succeeded") throw new Error(`expected a load, got ${result.status}`);
     return result;
   };
-  // A run that fails, with its message.
   const fail = async (fake: Fake, options: LoadOptions = {}) => {
     const result = await run(fake, options);
     if (result.status !== "failed") throw new Error(`expected a failure, got ${result.status}`);
@@ -554,7 +551,6 @@ describe("one tag file", () => {
     });
   });
 
-  // `lines` with tag `id`'s line replaced by `replacement`.
   const withLines = (lines: string[], id: string, replacement: string[]) =>
     lines.flatMap((line) => (line.includes(`"id":"${id}"`) ? replacement : [line]));
   const withLine = (lines: string[], id: string, line: string) => withLines(lines, id, [line]);
@@ -687,7 +683,6 @@ describe("one tag file", () => {
         taggings: [],
       }),
     );
-  // A tag's line with its first `n` taggings dropped.
   const withoutTaggings = (id: string, n: number) => {
     const line = JSON.parse(tagLine(id)) as { taggings: unknown[] };
     return changedTagLine(id, { taggings: line.taggings.slice(n) });
@@ -1035,7 +1030,6 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
         .where(eq(importRun.source, TAG_FILES[kind].source))
         .orderBy(asc(importRun.id))
     ).map((run) => run.status);
-  // How many tags and taggings of each kind are stored.
   const stored = async () => {
     const [counts] = await database.rows<Record<string, string>>(sql`
       SELECT (SELECT count(*) FROM tag WHERE kind = 'function') AS function_tags,

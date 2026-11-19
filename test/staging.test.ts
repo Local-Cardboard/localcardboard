@@ -35,7 +35,6 @@ const asStaged = [
   { id: 2, note: "plain", data: [] },
 ];
 
-// Stages the sample rows on `db` with `stage`, then reads them back.
 async function roundTrip(db: Db, stage: (rows: StagingRow[]) => Promise<void>) {
   await createStaging(db, TABLES);
   try {

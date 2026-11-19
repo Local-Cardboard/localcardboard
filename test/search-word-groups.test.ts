@@ -1,16 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// docs/agents/search-words.md, "One file per word group": a piece two groups need goes
-// in a file both import, not in either group's file. So a group's file is imported by
-// engine.ts, which routes to it, and by nothing else in src/db/search.
+// docs/agents/search-words.md puts helpers shared by word groups in their own files.
 describe("word group files", () => {
   const dir = "src/db/search";
   const files = readdirSync(dir).filter((file) => file.endsWith(".ts"));
   const source = new Map(files.map((file) => [file, readFileSync(`${dir}/${file}`, "utf8")]));
   const groups = files.filter((file) => /: WordGroup = \{/.test(source.get(file)!));
 
-  // Imports that cross groups on purpose, each with its reason.
   const allowed = new Map([
     // Extras show when a search names their set (by code, for s:), so extras.ts asks the s:
     // and b: words themselves which sets a term names (#98).

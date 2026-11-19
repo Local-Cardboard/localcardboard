@@ -55,7 +55,6 @@ function run(
   });
 }
 
-// A run that must not fail.
 async function load(...args: Parameters<typeof run>) {
   const outcome = await run(...args);
   if (outcome.status === "failed") throw new Error(outcome.error);

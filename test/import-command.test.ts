@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The command's one database connection, as a stand-in that counts its openings.
 const connections = vi.hoisted(() => ({ opened: 0, closed: 0 }));
 vi.mock("@/db/client", () => ({
   connectForImport: () => {
@@ -12,7 +11,6 @@ vi.mock("@/db/client", () => ({
 
 const { NIGHTLY_FLAGS, runImportCommand } = await import("@/imports/command");
 
-// What the command printed, in order, each line marked with its stream, and how it exited.
 let printed: string[];
 let exitCode: number | undefined;
 const argv = process.argv;

@@ -11,7 +11,6 @@ import { openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { readShopFile, testShop } from "./fixtures";
 
 let database: TestDatabase;
-// Where the import run's tests write their shop files.
 let folder: string;
 
 beforeAll(async () => {

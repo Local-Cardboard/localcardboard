@@ -58,14 +58,12 @@ function run(
   });
 }
 
-// A run that loads, typed as one.
 async function load(...args: Parameters<typeof run>) {
   const result = await run(...args);
   if (result.status !== "succeeded") throw new Error(`expected a load, got ${result.status}`);
   return result;
 }
 
-// A run that fails, with its message.
 async function fail(...args: Parameters<typeof run>) {
   const result = await run(...args);
   if (result.status !== "failed") throw new Error(`expected a failure, got ${result.status}`);

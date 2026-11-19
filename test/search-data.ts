@@ -3,9 +3,7 @@ import { search, type SearchWarning } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDatabase } from "./db";
 import { importSnapshot, importTags, type TestTag } from "./search-fixtures";
 
-// What the search word test files share: their fixture sets and printings, loaded
-// through the Scryfall import before each test (#426), and the ways to search them. A
-// test file calls searchData() once, at its top.
+// Call searchData once per file to load its fixtures through the Scryfall import before each test (#426).
 
 // The test file's database, from its beforeAll on.
 export let database: TestDatabase;
@@ -13,11 +11,9 @@ export let database: TestDatabase;
 // The fixture card expectIgnored finds alongside the word it ignores.
 let control: string;
 
-// The fixture printings, for everyPrinting.
 let fixturePrintings: { set: string; collector_number: string }[];
 
 export function searchData(fixtures: {
-  // Scryfall's set lines, when the test file needs its sets.
   sets?: string[];
   printings: string[];
   // Tags tagging those printings, loaded through the tag import, when the test file
@@ -73,8 +69,6 @@ export function expectPlaced(text: string, warnings: SearchWarning[]): void {
 
 export const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
 
-// The card and the printing that represents it, as "name set number": the newest of its
-// matching printings.
 export const printings = async (text: string) =>
   (await find(text)).cards.map(
     (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
@@ -102,7 +96,6 @@ export async function everyCard(
   return all;
 }
 
-// The cards or printings in `every` but those `left` out.
 export const others = (every: string[], ...left: string[]) =>
   every.filter((item) => !left.includes(item));
 

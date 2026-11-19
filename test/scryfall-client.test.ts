@@ -8,7 +8,6 @@ import { createScryfallClient } from "@/lib/scryfall/client";
 import { appVersion } from "@/lib/version";
 import { fakeScryfall, PAPER_SETS, SYMBOLS } from "./scryfall-fixtures";
 
-// Answers each request with the next response in the list.
 function scripted(responses: (() => Response | Promise<Response>)[]) {
   const calls: string[] = [];
   const fetch = async (input: string | URL | Request) => {
