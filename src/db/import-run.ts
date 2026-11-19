@@ -1,12 +1,13 @@
-import { and, desc, eq, max } from "drizzle-orm";
+import { and, desc, eq, max, sql } from "drizzle-orm";
 import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
-import type { Db } from "./query";
+import { rows, type Db } from "./query";
 import { importRun, importStatus } from "./schema";
 import {
   createStaging,
   dropStaging,
   type ImportDb,
+  type ImportSession,
   type Stager,
   type StagingTable,
 } from "./staging";
@@ -107,9 +108,13 @@ function withPeakMemory<Counts extends object>(counts: Counts): Logged<Counts> {
   return { ...counts, peakMemoryMb: peakMemoryMb() };
 }
 
-// Runs one source from start to finish. A file no newer than the newest loaded for
-// the source is left unread and logged as unchanged, unless `force`; a source that
-// refreshes something even then saves it in one transaction with the unchanged row.
+// Session locks are reentrant. Two callers sharing an import connection must take
+// turns there too, including while they create and drop its temporary tables.
+const busySessions = new WeakMap<ImportSession, Promise<void>>();
+
+// Waits for earlier runs of the source before finding its file. A file no newer than
+// the newest loaded is left unread and logged as unchanged, unless `force`. A source
+// that refreshes something even then saves it in one transaction with the unchanged row.
 // Otherwise the source reads its file into staging, then saves its snapshot in one
 // transaction with the success row (decision 35): all of it or nothing. A failed run
 // logs what was read so far and what a brake would have removed (decision 34). Every
@@ -119,11 +124,21 @@ export async function runImport<
   Counts extends Record<string, unknown>,
   UnchangedCounts extends object = object,
 >(
-  db: ImportDb,
+  connection: ImportDb,
   source: ImportSource<File, Counts, UnchangedCounts>,
   flags: ImportFlags = {},
 ): Promise<RunOutcome<Counts, UnchangedCounts>> {
   const startedAt = new Date();
+  let db = connection.getSession();
+  while (busySessions.has(db)) {
+    await busySessions.get(db);
+    db = connection.getSession();
+  }
+  let release!: () => void;
+  const idle = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  busySessions.set(db, idle);
   // The file as far as it is known: noted by the source, then all of it once found.
   let file: SourceFile | undefined;
   const run = () => ({
@@ -133,17 +148,33 @@ export async function runImport<
     fileUpdatedAt: file?.updatedAt,
   });
   const saveFlags = { allowMissing: flags.allowMissing ?? false };
+  const lockKey = sql`hashtextextended('import_run:' || ${source.name}, 0)`;
+  const unlock = sql`pg_advisory_unlock(${lockKey})`;
+  let sessionLockHeld = false;
   const saveWithRow = <Saved extends object>(
     status: "succeeded" | "unchanged",
     save: (tx: Db) => Promise<Saved>,
   ): Promise<Logged<Saved>> =>
     db.transaction(async (tx) => {
+      // Take the transaction lock before releasing the session lock, so a waiter
+      // can enter only after commit or rollback. A replacement connection has no
+      // session lock to release, even if the source needs no staging tables.
+      const [session] = await rows<{ unlocked: boolean }>(
+        tx,
+        sql`SELECT ${unlock} AS unlocked WHERE pg_try_advisory_xact_lock(${lockKey})`,
+      );
+      sessionLockHeld = false;
+      if (!session?.unlocked)
+        throw new Error(`lost the import lock for ${source.name} before saving`);
       const counts = withPeakMemory(await save(tx));
       await logRun(tx, { ...run(), status, counts });
       return counts;
     });
 
   try {
+    // Scryfall finds its sets, symbols and types here, even for an unchanged file.
+    await db.execute(sql`SELECT pg_advisory_lock(${lockKey})`);
+    sessionLockHeld = true;
     const found = await source.find((noted) => {
       file = noted;
     });
@@ -169,10 +200,26 @@ export async function runImport<
       ...source.readSoFar(),
       ...(error instanceof BrakeError ? error.counts : {}),
     });
-    await logRun(db, { ...run(), status: "failed", counts, error: errorMessage(error) });
+    await logRun(connection.getSession(), {
+      ...run(),
+      status: "failed",
+      counts,
+      error: errorMessage(error),
+    });
     return { status: "failed", fileUri: file?.uri, error: errorMessage(error), counts };
   } finally {
-    await dropStaging(db, source.staging).catch(() => {});
+    try {
+      if (connection.getSession() === db) {
+        await dropStaging(db, source.staging).catch(() => {});
+        if (sessionLockHeld) await db.execute(sql`SELECT ${unlock}`);
+      }
+    } catch (error) {
+      // A disconnect during cleanup released this session's remaining locks.
+      if (connection.getSession() === db) throw error;
+    } finally {
+      busySessions.delete(db);
+      release();
+    }
   }
 }
 

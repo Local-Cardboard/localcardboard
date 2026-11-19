@@ -4,10 +4,9 @@ import { postgis } from "@electric-sql/pglite-postgis";
 import { sql, type SQL } from "drizzle-orm";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
-import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
-import postgres from "postgres";
-import { copyRows, insertRows, withStager, type ImportDb } from "@/db/staging";
+import { connectForImport } from "@/db/client";
+import { insertRows, withStager, type ImportDb, type ImportSession } from "@/db/staging";
 import { TAG_FILES } from "@/lib/scryfall/tags";
 
 const migrationsFolder = "./drizzle";
@@ -15,7 +14,7 @@ const migrationsFolder = "./drizzle";
 export interface TestDatabase {
   backend: "postgres" | "pglite";
   // Stages rows as the imports do: COPY on real Postgres, inserts on PGlite.
-  db: ImportDb;
+  db: ImportDb & ImportSession;
   rows<T>(query: SQL): Promise<T[]>;
   close(): Promise<void>;
 }
@@ -26,15 +25,16 @@ export async function openTestDatabase(): Promise<TestDatabase> {
   const url = process.env.DATABASE_URL;
 
   if (url) {
-    // One connection, like the import jobs, so temporary staging tables stay visible.
-    const client = postgres(url, { onnotice: () => {}, max: 1 });
-    const db = withStager(drizzlePostgres({ client }), copyRows(client));
-    await migratePostgres(db, { migrationsFolder });
+    const connection = connectForImport();
+    await migratePostgres(connection.getSession(), { migrationsFolder });
     return {
       backend: "postgres",
-      db,
-      rows: async <T>(query: SQL) => (await db.execute(query)) as unknown as T[],
-      close: () => client.end(),
+      get db() {
+        return Object.assign(connection.getSession(), { getSession: connection.getSession });
+      },
+      rows: async <T>(query: SQL) =>
+        (await connection.getSession().execute(query)) as unknown as T[],
+      close: connection.close,
     };
   }
 
@@ -45,7 +45,7 @@ export async function openTestDatabase(): Promise<TestDatabase> {
   await migratePglite(db, { migrationsFolder });
   return {
     backend: "pglite",
-    db,
+    db: Object.assign(db, { getSession: () => db }),
     rows: async <T>(query: SQL) => (await db.execute(query)).rows as T[],
     close: () => client.close(),
   };

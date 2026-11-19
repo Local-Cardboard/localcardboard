@@ -118,8 +118,9 @@ async function main() {
   const problem = developmentDatabaseProblem(url, process.env);
   if (problem) throw new Error(problem);
 
-  const db = connectForImport();
+  const connection = connectForImport();
   try {
+    const db = connection.getSession();
     const connected = databaseFactsProblem(await readDatabaseFacts(db));
     if (connected) throw new Error(connected);
 
@@ -137,7 +138,7 @@ async function main() {
     });
     console.log(`dev-stock: ${written} made-up stock lines written`);
   } finally {
-    await db.$client.end();
+    await connection.close();
   }
 }
 

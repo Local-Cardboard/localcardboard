@@ -62,11 +62,12 @@ describe("staging", () => {
   it.runIf(hasRealPostgres)(
     "stages text and JSON exactly as given through an import connection",
     async () => {
-      const db = connectForImport();
+      const connection = connectForImport();
       try {
+        const db = connection.getSession();
         expect(await roundTrip(db, (rows) => db.stageRows(TABLES.sample, rows))).toEqual(asStaged);
       } finally {
-        await db.$client.end();
+        await connection.close();
       }
     },
   );

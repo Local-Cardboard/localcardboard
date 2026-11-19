@@ -5,7 +5,7 @@ const connections = vi.hoisted(() => ({ opened: 0, closed: 0 }));
 vi.mock("@/db/client", () => ({
   connectForImport: () => {
     connections.opened++;
-    return { $client: { end: async () => void connections.closed++ } };
+    return { close: async () => void connections.closed++ };
   },
 }));
 

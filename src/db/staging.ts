@@ -45,22 +45,22 @@ type StagingRows = AsyncIterable<StagingRow> | Iterable<StagingRow>;
 // import connection's own for a run, `drainRows` for `--check`. It must read every row.
 export type Stager = (table: StagingTable, rows: StagingRows) => Promise<void>;
 
-// The connection an import runs on. Staging tables are temporary, so it must be a
-// single connection, and it carries its own stager: COPY on real Postgres, inserts on
-// PGlite.
-export type ImportDb = Db & {
+// A run's physical connection owns its source lock and temporary staging tables.
+export type ImportSession = Db & {
   stageRows: Stager;
 };
+
+// A run keeps the session it started on. Its failure row can use a replacement.
+export interface ImportDb {
+  getSession(): ImportSession;
+}
 
 // `--check`'s stager: reads every row, so the reading runs to its end, and keeps none.
 export const drainRows: Stager = async (_table, rows) => {
   for await (const row of rows) void row;
 };
 
-export function withStager<T extends Db>(
-  db: T,
-  stageRows: Stager,
-): T & Pick<ImportDb, "stageRows"> {
+export function withStager<T extends Db>(db: T, stageRows: Stager): T & ImportSession {
   return Object.assign(db, { stageRows });
 }
 

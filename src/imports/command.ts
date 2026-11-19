@@ -92,7 +92,7 @@ async function withConnection<T>(work: (db: ImportDb) => Promise<T>): Promise<T>
   try {
     return await work(db);
   } finally {
-    await db.$client.end();
+    await db.close();
   }
 }
 
