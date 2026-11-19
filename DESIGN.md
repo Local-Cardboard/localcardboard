@@ -446,6 +446,7 @@ The radii of the boards' own chrome (panels, note cards, the phone frame) are th
 Letter strokes are measured in Chromium from the Commissioner variable font: the width of a vertical stroke as a share of the font size (0.0825 at 400, 0.107 at 500, 0.127 at 600; capitals at 600 are 0.143), times the style's size.
 
 - **Emil Kowalski's icon rules decide what is not written here** (`design-foundations`, `icons-and-illustrations.md`; the `design-router` skill loads it): one icon library, round caps, whole-pixel positions, 6 to 8 between an icon and its label, one meaning per icon. The stroke rule above is his: match an icon's stroke to the weight of the text beside it. His rule that a small icon's stroke is thinner than a large one's is not followed to the letter, because here the smaller text is the bolder text and the two cannot both hold.
+- **An icon beside a label is aligned by eye** (Emil's `ui-polish`, "Align by eye, not by math"; Ronny, Nov 19, 2026). Each Lucide glyph leaves a different empty margin in its square box, so the box is cropped to the drawing: 10 to 15% of the icon's size shows on each side (2 to 3px at 20), centred. The icon's side of the button is padded one spacing step less than the label's (12 beside 16). `npm run icon:balance` checks a button from Paper's `get_jsx`.
 
 **Not decided:**
 

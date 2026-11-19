@@ -93,13 +93,14 @@ A board that teaches sizes shows them the way Ronny's reference does (Nov 17, 20
 
 ## Auditing a board by measurement
 
-A board is sound when all five hold, read from `get_jsx` and `get_node_info`, never from a screenshot:
+A board is sound when all six hold, read from `get_jsx` and `get_node_info`, never from a screenshot:
 
 - every gap, padding and size inside an example is bound to a token;
 - every label on the board equals the value it labels;
 - every role the board states is shown in an example, and no example contradicts one;
 - a token no example uses is dropped, or the board says why it stays;
 - every rounded shape drawn inside another is concentric with it (`DESIGN.md`, "Nested corners"): read both radii and the padding, and inner = outer − padding, or 0; past a padding of 24 each shape has a step of its own.
+- every button with an icon and a label passes `npm run icon:balance`, given the `get_jsx` of the button itself (`DESIGN.md`, "Icons").
 
 It also lines up: shared left edges and baselines, table columns at the same x across tables, marks at equal distances on both sides, the same job given the same gap, and the same chrome values as the sibling boards.
 

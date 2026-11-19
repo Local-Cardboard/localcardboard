@@ -30,6 +30,7 @@
     "motion:copy": "tsx src/tools/motion-copy.ts",
     "motion:frames": "tsx src/tools/motion-frames.ts",
     "icon:keyframes": "tsx src/tools/search-icon-keyframes.ts",
+    "icon:balance": "tsx src/tools/icon-balance.ts",
     "prove:search-text": "tsx src/tools/prove-search-text.ts"
   },
   "dependencies": {
