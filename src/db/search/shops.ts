@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Area } from "@/db/geography";
-import type { Db } from "@/db/query";
+import type { TimedRead } from "@/db/query";
 import { countedShops, listCountedShops, shopsOutside, type FoundShop } from "@/db/shops";
 import type { Term } from "@/lib/search/reader";
 import { copy } from "./copies";
@@ -36,12 +36,13 @@ function shopCondition(term: Term): CopyCondition {
 // outside the search area. A text naming a shop inside the area gets no warning, though
 // it may name others outside it.
 async function shopWarning(
-  db: Db,
+  read: TimedRead,
   term: Term,
   { area }: SearchContext,
 ): Promise<KeptWarning | undefined> {
-  if ((await listCountedShops(db, { area, name: term.value })).length > 0) return undefined;
-  const outside = area ? await shopsOutside(db, term.value, area) : [];
+  const inside = await read((tx) => listCountedShops(tx, { area, name: term.value }));
+  if (inside.length > 0) return undefined;
+  const outside = area ? await read((tx) => shopsOutside(tx, term.value, area)) : [];
   return area && outside.length > 0
     ? { kind: "outside-area", reason: outsideReason(outside, area) }
     : { kind: "no-such-shop", reason: `no shop matches "${term.value}"` };

@@ -1,5 +1,9 @@
-import { sql, SQL } from "drizzle-orm";
-import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { is, sql, SQL } from "drizzle-orm";
+import {
+  PgAsyncTransaction,
+  type PgAsyncDatabase,
+  type PgQueryResultHKT,
+} from "drizzle-orm/pg-core";
 
 export type Db = PgAsyncDatabase<PgQueryResultHKT>;
 
@@ -9,13 +13,60 @@ export async function rows<T>(db: Db, query: SQL): Promise<T[]> {
   return Array.isArray(result) ? (result as T[]) : (result as { rows: T[] }).rows;
 }
 
-// Runs `work` in a transaction whose statements each stop past `ms`, for this
-// transaction only, so imports keep their own limits.
-export function withTimeLimit<T>(db: Db, ms: number, work: (tx: Db) => Promise<T>): Promise<T> {
-  return db.transaction(async (tx) => {
-    const limit = String(ms);
-    await tx.execute(sql`SELECT set_config('statement_timeout', ${limit}, true)`);
-    return work(tx);
+// One read statement. An optional shorter limit and local setting apply to that read.
+export type TimedRead = <T>(
+  query: (tx: Db) => Promise<T>,
+  options?: { maxMs: number; setting: { name: string; value: string } },
+) => Promise<T>;
+
+export class DeadlineExceeded extends Error {}
+
+// PostgreSQL restarts statement_timeout on every statement. Charge each read to the
+// same performance.now() deadline, including time spent waiting for its connection.
+export function readsBefore(db: Db, deadline: number): TimedRead {
+  const nested = is(db, PgAsyncTransaction);
+  return async (query, options) => {
+    const until = options ? Math.min(deadline, performance.now() + options.maxMs) : deadline;
+    if (performance.now() >= until) throw new DeadlineExceeded();
+    const run = async (tx: Db) => {
+      // SET LOCAL lasts through a successful savepoint. Roll our settings back on
+      // success too when the caller owns the transaction. Errors roll back via Drizzle.
+      if (nested) await tx.execute(sql`SAVEPOINT timed_read_settings`);
+      const remainingMs = Math.floor(until - performance.now());
+      if (remainingMs < 1) throw new DeadlineExceeded(); // Zero disables the timeout.
+      const callerLimit = sql`NULLIF(current_setting('statement_timeout'), '0')::interval`;
+      const callerMs = sql`(EXTRACT(epoch FROM ${callerLimit}) * 1000)::int`;
+      const limit = sql`LEAST(${remainingMs}::int, ${callerMs})::text`;
+      const setting = options?.setting;
+      const extra = setting ? sql`, set_config(${setting.name}, ${setting.value}, true)` : sql``;
+      await tx.execute(sql`SELECT set_config('statement_timeout', ${limit}, true)${extra}`);
+      const value = await query(tx);
+      if (nested) {
+        await tx.execute(sql`ROLLBACK TO SAVEPOINT timed_read_settings`);
+        await tx.execute(sql`RELEASE SAVEPOINT timed_read_settings`);
+      }
+      return value;
+    };
+    const result = nested ? await db.transaction(run) : await pooledReadBefore(db, until, run);
+    if (performance.now() >= until) throw new DeadlineExceeded();
+    return result;
+  };
+}
+
+// The pool can be busy past the deadline. This timer covers only acquisition. Once
+// acquired, wait for PostgreSQL to finish or cancel the read before returning.
+function pooledReadBefore<T>(db: Db, until: number, run: (tx: Db) => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new DeadlineExceeded()),
+      Math.ceil(until - performance.now()),
+    );
+    db.transaction((tx) => {
+      clearTimeout(timer);
+      return run(tx);
+    })
+      .finally(() => clearTimeout(timer))
+      .then(resolve, reject);
   });
 }
 

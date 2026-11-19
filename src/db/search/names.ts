@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { foldName, unaccentedLower } from "@/db/fold";
-import { rows, withTimeLimit, type Db } from "@/db/query";
+import { rows, type TimedRead } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
 import { postgresPattern } from "@/lib/search/patterns";
@@ -79,8 +79,7 @@ const SUGGESTION_SIMILARITY = 0.5;
 // the bar for being looked at is lower than for being suggested.
 const LOOKUP_WORD_SIMILARITY = 0.3;
 
-// The lookup takes about 0.15 s on the full card database (Nov 2, 2026), after a search
-// that has taken up to its own 5 seconds, so it gets one second of its own.
+// The lookup takes about 0.15 s on the full card database (Nov 2, 2026).
 const SUGGESTION_TIME_LIMIT_MS = 1_000;
 
 // A "did you mean": the name to suggest, and the corrected search its link runs.
@@ -99,20 +98,24 @@ export interface DidYouMean {
 // card's faces are each a name, so `emeritus of conflct` gets Emeritus of Conflict.
 // Stopped past SUGGESTION_TIME_LIMIT_MS.
 export async function suggestCorrection(
-  db: Db,
+  read: TimedRead,
   search: Part,
   extras: SQL,
   text: string,
 ): Promise<DidYouMean | undefined> {
   const words = typedNameWords(search);
   if (words.length === 0) return undefined;
-  const name = await suggestedName(db, words, extras);
+  const name = await suggestedName(read, words, extras);
   if (name === undefined) return undefined;
   const rest = topParts(search).filter((part) => !words.includes(part as Term));
   return { name, search: correctedSearch(text, rest, name) };
 }
 
-async function suggestedName(db: Db, words: Term[], extras: SQL): Promise<string | undefined> {
+async function suggestedName(
+  read: TimedRead,
+  words: Term[],
+  extras: SQL,
+): Promise<string | undefined> {
   const typedWords = words.map((word) => word.value).join(" ");
   const typed = sql`${typedWords}::text`;
   const spaced = unaccentedLower(typed);
@@ -123,28 +126,27 @@ async function suggestedName(db: Db, words: Term[], extras: SQL): Promise<string
   const score = sql`similarity(${spaced}, ${spacedFace})`;
   const faces = sql`unnest(string_to_array(${cardPrinting.name}, ' // ') || ${cardPrinting.name})`;
   const wordsMatch = sql.join(words.map(nameCondition), sql` AND `);
-  const lookupSimilarity = String(LOOKUP_WORD_SIMILARITY);
-  return withTimeLimit(db, SUGGESTION_TIME_LIMIT_MS, async (tx) => {
-    await tx.execute(
-      sql`SELECT set_config('pg_trgm.word_similarity_threshold', ${lookupSimilarity}, true)`,
-    );
-    const [best] = await rows<{ name: string }>(
-      tx,
-      sql`
-        SELECT face AS name FROM (
-          SELECT face, ${score} AS score
-          FROM ${cardPrinting}, ${faces} AS face
-          WHERE ${folded} <> '' AND ${folded} <% ${cardPrinting.foldedName}
-            AND ${isShown} AND ${extras}
-        ) AS candidates
-        WHERE score >= ${SUGGESTION_SIMILARITY}
-          AND NOT EXISTS (
-            SELECT FROM ${cardPrinting} WHERE ${isShown} AND ${extras} AND ${wordsMatch})
-        ORDER BY score DESC, ${foldedFace}, face
-        LIMIT 1`,
-    );
-    return best?.name;
+  const query = sql`
+    SELECT face AS name FROM (
+      SELECT face, ${score} AS score
+      FROM ${cardPrinting}, ${faces} AS face
+      WHERE ${folded} <> '' AND ${folded} <% ${cardPrinting.foldedName}
+        AND ${isShown} AND ${extras}
+    ) AS candidates
+    WHERE score >= ${SUGGESTION_SIMILARITY}
+      AND NOT EXISTS (
+        SELECT FROM ${cardPrinting} WHERE ${isShown} AND ${extras} AND ${wordsMatch})
+    ORDER BY score DESC, ${foldedFace}, face
+    LIMIT 1`;
+  const setting = {
+    name: "pg_trgm.word_similarity_threshold",
+    value: String(LOOKUP_WORD_SIMILARITY),
+  };
+  const [best] = await read((tx) => rows<{ name: string }>(tx, query), {
+    maxMs: SUGGESTION_TIME_LIMIT_MS,
+    setting,
   });
+  return best?.name;
 }
 
 // The search with its typed name words replaced by `name`, as Scryfall's link writes it

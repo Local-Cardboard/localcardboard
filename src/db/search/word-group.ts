@@ -1,6 +1,6 @@
 import type { SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
-import type { Db } from "@/db/query";
+import type { TimedRead } from "@/db/query";
 import type { Term } from "@/lib/search/reader";
 
 // A group of search words built together, in a file of its own in src/db/search/
@@ -25,7 +25,7 @@ export interface WordGroup {
   // (decision 74). Undefined when the term may match something.
   keptWarnings?: Record<
     string,
-    (db: Db, term: Term, context: SearchContext) => Promise<KeptWarning | undefined>
+    (read: TimedRead, term: Term, context: SearchContext) => Promise<KeptWarning | undefined>
   >;
   // A copy word's two conditions (the fitting copy rule, copies.ts), and a copy is:
   // word's, by its value as for isWords. They make it a copy word.
