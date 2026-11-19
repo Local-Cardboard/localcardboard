@@ -18,6 +18,7 @@ Paper file "Local Cardboard – Fresh start", fileId `01M7M0ZZZG5YC3XRDTZ9DZA0SN
 | Typography        | `N17-0` |
 | Spacing           | `Q39-0` |
 | Shapes            | `R08-0` |
+| Icons             | `RCI-1` |
 
 ## Order
 

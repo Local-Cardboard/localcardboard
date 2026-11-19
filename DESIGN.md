@@ -188,7 +188,7 @@ What exists so far is four foundations and the brand marks:
 | Spacing: seven steps; phone and reading width | The phone is decided; the steps are In Paper   | Spacing                                        |
 | Shapes: four corner radii; nested corners     | The nested rule is decided; the steps In Paper | Shapes                                         |
 | Elevation and shadows                         | Not decided                                    | none                                           |
-| Icons: Lucide, as tall as the text line       | Set and sizes decided; the stroke is not       | none                                           |
+| Icons: Lucide, as tall as the text line       | Set and sizes decided; the stroke is not       | Icons                                          |
 | Motion                                        | Not decided                                    | none                                           |
 | Breakpoints and wide-screen layout            | Not decided                                    | none                                           |
 | Components and screens                        | Not decided                                    | none                                           |
@@ -436,7 +436,7 @@ The radii of the boards' own chrome (panels, note cards, the phone frame) are th
 
 **Not decided:**
 
-- **The stroke.** Ronny picks it from an Icons board that sets the same icons at 16, 20 and 24 beside Tag, Label and Body text in three strokes: Lucide's own (2 on its 24 grid, thinner as the icon shrinks), a fixed 1.5 and a fixed 2.
+- **The stroke.** Ronny picks it from the Icons board (**In Paper**), which sets the same icons at 16, 20 and 24 beside Tag, Label and Body text in three strokes: Lucide's own (2 on its 24 grid, thinner as the icon shrinks), a fixed 1.5 and a fixed 2.
 - **The icon beside a Caption,** whose line is 18.
 - **Mana and set symbols.** They come with the card data and are not part of this set.
 
