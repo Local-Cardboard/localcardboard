@@ -103,6 +103,12 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # Dependabot does not read bun.lock, so this stands in for its alerts
+      # (decisions 22 and 86). It fails on a known vulnerability in any installed
+      # package, on every PR, until the package is bumped.
+      - name: Audit dependencies
+        run: bun audit
+
       # A docs-only change still runs the tests that read Markdown and docs/.
       # Prettier ignores *.md, so lint has nothing to check there.
       - name: Test docs
