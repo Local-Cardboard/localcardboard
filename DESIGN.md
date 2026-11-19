@@ -2,8 +2,8 @@
 version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
-description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a cream page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type, spacing and corner radius are designed; the icon set and stroke are chosen; depth, motion and every component are not decided yet."
-lastUpdated: "2026-11-18"
+description: "Phone first, in light and dark, designed dark first. Five brand colours from Sev, with a new red for errors, on a warm near-black or a warm off-white page. Texturina carries card names and headings; Commissioner carries everything else. Colour, type, spacing and corner radius are designed; the icon set and stroke are chosen; depth, motion and every component are not decided yet."
+lastUpdated: "2026-11-19"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
 # leave it empty until Ronny decides it, and never fill it from a habit or from
@@ -58,6 +58,7 @@ colors:
   red-950: "#2F0F0D"
   neutral-50: "#F7F5F1"
   neutral-100: "#DFDCD7"
+  neutral-150: "#D3D0CB" # new, light mode's pressed surface
   neutral-200: "#C7C3BE"
   neutral-300: "#B0ACA5"
   neutral-400: "#99958F"
@@ -68,6 +69,7 @@ colors:
   neutral-900: "#2E2C29"
   neutral-950: "#1C1A18"
   neutral-1000: "#110F0D"
+  white: "#FFFFFF" # new, light mode's raised surfaces
   cream-50: "#FFF5E7"
   cream-100: "#FFE8C5" # Sev
   cream-200: "#F4DAB2"
@@ -170,7 +172,7 @@ The look of Local Cardboard, as far as it is decided. Ronny designs it in Paper,
 - **In Paper:** it is on a board and in the file's tokens, and this file copies it faithfully. Ronny may still adjust it. Use it, and say in your report that you did.
 - **Not decided:** nobody has chosen. Ask Ronny; never fill the gap from a habit, another design system, or the old code.
 
-**The source is Paper** (the file and its boards: `docs/agents/design.md`, "The file"). A PR that records a changed board changes this file too; when the two disagree, the board is right.
+**The source is Paper** (the file and its boards: `docs/agents/design.md`, "The file"). A PR that records a changed board changes this file too; when the two disagree, the board is right. Where one of Emil Kowalski's skills (picked by the `design-router` skill) disagrees with this file, the skill wins and this file changes to match.
 
 **None of this is in code yet.** The old look was removed from the code with the fresh start of Nov 16–17, 2026: its palette, its colour roles, its search bar and the `/preview` page. One piece of it is kept, the shuffle icon (see "Components").
 
@@ -191,11 +193,12 @@ What exists so far is four foundations and the brand marks:
 | Icons: Lucide; size and stroke follow text    | Decided (Nov 18, 2026)                         | Icons                                          |
 | Motion                                        | Not decided                                    | none                                           |
 | Breakpoints and wide-screen layout            | Not decided                                    | none                                           |
-| Components and screens                        | Not decided                                    | none                                           |
+| Button: seven kinds, six states, two sizes    | In Paper (second draft)                        | Button, Button · Light                         |
+| Other components and screens                  | Not decided                                    | none                                           |
 
 **Key characteristics:**
 
-- **Everything is on a scale.** Ten type styles on seven sizes, seven spacing steps, four corner radii, one palette. A value that is not listed here is not used; if a design needs one, the scale changes on its board first. The one exception is the inner corner of a nested pair, which is worked out ("Shapes").
+- **Everything is on a scale.** Ten type styles on seven sizes, seven spacing steps, four corner radii, one palette. A value that is not listed here is not used; if a design needs one, the scale changes on its board first. Two values are worked out instead: the inner corner of a nested pair ("Shapes"), and the width of an icon's box cropped to its drawing ("Icons"); its height stays on the icon sizes.
 - **It lines up.** Shared edges, shared baselines, and the same gap for the same job.
 - **Closer means related.** Spacing alone says what belongs together.
 - **Texturina is for card names and headings only.** Everything else is Commissioner.
@@ -227,8 +230,9 @@ Sev's five colours are **Green `#027F51`**, **Amber `#FBB040`**, **Blue `#03466F
 
 - A step number is the same brightness in every ramp: Green, Amber, Blue, Red and Neutral run 50 to 950.
 - **Red is new, for errors.** It is not one of Sev's.
-- **Neutral** is a warm gray with Cream's tint. It has one extra step, 1000 (`#110F0D`), the dark page.
-- **Cream** has four steps, 50 to 300: the four page tints of light mode.
+- **Neutral** is a warm gray with Cream's tint. It has two extra steps: 150 (`#D3D0CB`), light mode's pressed surface, and 1000 (`#110F0D`), the dark page.
+- **White** (`#FFFFFF`) is light mode's raised surfaces.
+- **Cream** has four steps, 50 to 300. It is Sev's brand colour and is not used by any role: the light page moved to Neutral 50 (Ronny, Nov 19, 2026).
 - **Brown** is one colour, with no ramp.
 
 ### Roles
@@ -242,14 +246,16 @@ A component uses a role, never a palette step. A role token is named `--color-<m
 
 Brand and Success are both Green; Warning is Amber; Danger is Red; Info is Blue. A family's Tertiary background is transparent until hovered or pressed; Base's is not.
 
+**Decided (Ronny, Nov 19, 2026), from the "Success 9" boards:** Success is green and means something is done ("Link copied"). Info is blue and means waiting on someone ("Request sent", the shop hasn't replied); blue never means done or in stock. The main button stays Brand green. A fact about a shop's stock keeps neutral words and only its icon is green: In stock is `text-base-secondary` words with an `icon-success-default` check.
+
 The roles every screen uses:
 
 | Role                                    | Light     | Dark      |
 | --------------------------------------- | --------- | --------- |
-| `background-base-default` (the page)    | `#FFE8C5` | `#110F0D` |
-| `background-base-secondary`             | `#FFF5E7` | `#1C1A18` |
-| `background-base-tertiary`              | `#F4DAB2` | `#2E2C29` |
-| `background-elevated-default`           | `#FFF5E7` | `#2E2C29` |
+| `background-base-default` (the page)    | `#F7F5F1` | `#110F0D` |
+| `background-base-secondary`             | `#FFFFFF` | `#1C1A18` |
+| `background-base-tertiary`              | `#DFDCD7` | `#2E2C29` |
+| `background-elevated-default`           | `#FFFFFF` | `#2E2C29` |
 | `background-brand-default`              | `#027F51` | `#027F51` |
 | `background-disabled-default`           | `#DFDCD7` | `#423F3B` |
 | `text-base-default`                     | `#1C1A18` | `#F7F5F1` |
@@ -257,15 +263,15 @@ The roles every screen uses:
 | `text-base-tertiary`                    | `#57534E` | `#C7C3BE` |
 | `text-disabled-default`                 | `#827E78` | `#99958F` |
 | `text-brand-on` (text on a brand fill)  | `#EDF8F1` | `#EDF8F1` |
-| `text-link-default`                     | `#03466F` | `#9FCAEE` |
-| `text-link-hover`                       | `#132F45` | `#65B4F2` |
+| `text-link-default`                     | `#165886` | `#9FCAEE` |
+| `text-link-hover`                       | `#03466F` | `#65B4F2` |
 | `border-base-default`                   | `#B0ACA5` | `#423F3B` |
 | `border-base-secondary`                 | `#6C6863` | `#99958F` |
 | `border-base-tertiary`                  | `#423F3B` | `#C7C3BE` |
-| `border-focus`                          | `#136EA9` | `#209DED` |
+| `border-focus`                          | `#423F3B` | `#C7C3BE` |
 | `utility-scrim`                         | `#110F0D80` | `#110F0DB3` |
 | `utility-blanket`                       | `#110F0D33` | `#110F0D66` |
-| `utility-overlay`                       | `#FFF5E7D9` | `#110F0DD9` |
+| `utility-overlay`                       | `#FFFFFFD9` | `#110F0DD9` |
 
 For any other role, read the token from Paper: `get_tokens` with `types: ["color"]` and a `namePattern` such as `--color-dark-text-danger-*`. Copy the value; never work one out from a neighbour.
 
@@ -275,13 +281,14 @@ For any other role, read the token from Paper: `get_tokens` with `types: ["color
 - **Icon contrast.** Brand, Success, Warning and Danger icons are 3:1 or more on every Base background. Base, Neutral, Disabled and every On icon match Text.
 - **Border contrast.** Every border is 3:1 or more on every Base background, except three that are not held to it: Base Default, Disabled Default and each family's Tertiary.
 - **Coloured text in dark** (Brand, Success, Warning, Danger) is one shade, 200, at every level.
+- **Coloured text in light** (Brand, Success, Warning, Danger, Info) is one shade, 700, at Default, Secondary and Tertiary; the lowest it measures on a light Base background is 4.71:1. Its On roles keep their own shades.
 - **On roles pair with their own fills.** `text-brand-on` goes on `background-brand-default`, `on-secondary` on the Secondary fill, and so on.
 - **Status messages carry an icon or a label;** colour alone never carries the state.
-- **Links are always underlined.**
-- **Focus ring:** `border-focus`, outside the control, with a gap of the surface colour between ring and control.
+- **Links are always underlined,** except a link drawn as a button ("Go to shop"), which looks like the button and has no underline (Ronny, Nov 19, 2026).
+- **Focus ring:** `border-focus`, outside the control, with a gap of the surface colour between ring and control. It is grey, as Emil's `ui-polish` asks (grey, black or white, never a brand or link colour): the token points at `border-base-tertiary`, Neutral 800 in light and Neutral 200 in dark (Nov 19, 2026).
 - **Selected:** Brand Secondary fill (its hover and pressed for those states), Brand Default border, Brand On-secondary text.
 - **Elevated** is for dialogs, menus and popovers; its hover and pressed are for menu items.
-- **A soft (Secondary) fill on a third-level surface** (`cream-200`, `neutral-900`) takes a border: its family's Secondary border if it is not interactive, its Default border if it is.
+- **A soft (Secondary) fill on a third-level surface** (`neutral-100`, `neutral-900`) takes a border: its family's Secondary border if it is not interactive, its Default border if it is, and any disabled button with a fill (Primary, Neutral and Danger alike) takes `border-disabled-default` there, since the light Disabled fill is the same Neutral 100 as the third surface.
 - **No link or focusable control sits on a Neutral Secondary fill,** in either mode.
 - **Pressed.** Where the next step is not available, pressed goes the other way from hover (pushed in): in dark, that is Base Tertiary, Neutral and Elevated. In light, Base Tertiary pressed keeps the hover fill and adds an inset `border-base-tertiary-pressed`.
 
@@ -446,6 +453,7 @@ The radii of the boards' own chrome (panels, note cards, the phone frame) are th
 Letter strokes are measured in Chromium from the Commissioner variable font: the width of a vertical stroke as a share of the font size (0.0825 at 400, 0.107 at 500, 0.127 at 600; capitals at 600 are 0.143), times the style's size.
 
 - **Emil Kowalski's icon rules decide what is not written here** (`design-foundations`, `icons-and-illustrations.md`; the `design-router` skill loads it): one icon library, round caps, whole-pixel positions, 6 to 8 between an icon and its label, one meaning per icon. The stroke rule above is his: match an icon's stroke to the weight of the text beside it. His rule that a small icon's stroke is thinner than a large one's is not followed to the letter, because here the smaller text is the bolder text and the two cannot both hold.
+- **An icon beside a label is aligned by eye** (Emil's `ui-polish`, "Align by eye, not by math"; Ronny, Nov 19, 2026). Each Lucide glyph leaves a different empty margin in its square box, so the box is cropped to the drawing: 10 to 15% of the icon's size shows on each side (2 to 3px at 20), centred. The icon's side of the button is padded one spacing step less than the label's (12 beside 16). `npm run icon:balance` checks a button from Paper's `get_jsx`.
 
 **Not decided:**
 
@@ -462,7 +470,14 @@ Letter strokes are measured in Chromium from the Commissioner variable font: the
 
 **The first component is the button (Ronny, Nov 18, 2026).** Each component starts from the frame Ronny brings into Paper from Simple Design System, as the Shapes board did. The pieces it lacks (a search result, a stock line, the search bar) get a starting point agreed when they come up.
 
-**Not decided.** No component and no screen is designed, the search bar included: the one approved on Nov 14, 2026, predates the fresh start and is removed from the code.
+**The button is In Paper** (second draft) on the "Button" board, with "Button · Light" beside it. It has seven kinds (Primary, Neutral, Outline, Subtle, Link, Danger, Danger subtle), six states, Medium (44) and Small (36, with a 44 tap area), icons before and after the label, a menu button, on and off, and four ways to lay buttons out on a phone. Decided on it so far:
+
+- **The main button is Brand green** (Ronny, Nov 19, 2026, from the "Success 9" boards; see "Roles").
+- **A link drawn as a button** ("Go to shop") has no underline ("Rules on the boards").
+- **An icon beside a label is aligned by eye** ("Icons").
+- **The focus ring is grey** ("Rules on the boards").
+
+**Not decided.** Every other component and every screen, the search bar included: the one approved on Nov 14, 2026, predates the fresh start and is removed from the code.
 
 **Kept from it (Ronny, Nov 17, 2026): the shuffle icon animation.** The deck-search icon, three cards that shuffle and then find one, is in `src/components/search-icon/` and shows on `/motion-test`. Where it goes on the site is not decided.
 
@@ -474,13 +489,13 @@ How a component gets designed: `docs/agents/design.md`, "Order".
 
 Everything marked **Not decided** above, gathered so a builder can see what to ask before starting:
 
-- **Mode:** where the toggle sits. Light versions of everything drawn dark-first.
+- **Mode:** where the toggle sits. Typography, Spacing, Shapes and Button have light copies ("· Light" boards, Nov 19, 2026); later boards need theirs.
 - **Brand marks:** how the wordmark and mascot are used on the site.
 - **Shapes:** which step each component takes.
 - **Elevation:** shadows, and what the three utility colours are for.
 - **Icons:** an icon with no text beside it, or beside Texturina.
 - **Motion:** durations, easing, what animates.
 - **Layout:** wide screens and breakpoints.
-- **Components and screens:** all of them; the button is first.
+- **Components and screens:** all of them; the button is In Paper and not yet approved.
 - **May still be adjusted:** everything marked In Paper: the brand marks, the colour boards, the seven spacing steps and the four radius steps.
 - **Code:** none of these tokens is in the site's code.

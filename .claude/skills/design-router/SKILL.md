@@ -37,4 +37,4 @@ Load it by name where your harness lists it: `emil:<name>` on Claude Code and Co
 
 1. **Two skills at most per step.** Each skill is long, and a third one crowds out the board's own rules.
 2. **Emil's bar shapes your questions and your audit, never Ronny's lead.** His sketch, his marks and the frame he brings in are deliberate. Fix what is broken or missing in them; put anything else to him as a question.
-3. **`DESIGN.md` wins.** Where a skill and `DESIGN.md` disagree, build to `DESIGN.md` and tell Ronny the two disagree, with both values.
+3. **The skill wins over `DESIGN.md`.** Where a loaded skill and `DESIGN.md` disagree, build to the skill, change `DESIGN.md` (and the board) to match in the same change, and tell Ronny what changed, with both values. Never ask him to choose between them (Ronny, Nov 19, 2026).
