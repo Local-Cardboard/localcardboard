@@ -70,7 +70,7 @@
     },
     {
       "id": "text-in-pill-stays-vertically",
-      "when": { "mark": "text", "setting": "in-pill" },
+      "when": { "mark": ["text", "digit"], "setting": "in-pill" },
       "axis": "y",
       "move": 0,
       "note": "Ronny said the pill still reads left-heavy at 0 vertically; the horizontal rule fixes that."
@@ -378,6 +378,15 @@
       "axis": "x",
       "pick": 0,
       "source": "pin"
+    },
+    {
+      "id": "24",
+      "case": "Digit \"2\", 12/16 weight 600, in a 20-high count pill after a button label, vertical",
+      "features": { "mark": "digit", "setting": "in-pill" },
+      "axis": "y",
+      "pick": 0,
+      "source": "chat",
+      "note": "Judged from a rows image, not on the Paper page. The horizontal axis is not judged yet."
     }
   ]
 }
