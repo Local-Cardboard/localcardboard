@@ -168,7 +168,7 @@ The options each decision turned down, and why they lost, are in that decision's
 
 ## 8. Decision log
 
-Each decision is an ADR in [`adr/`](adr/), one file per decision: decision 4 is `adr/0004-<name>.md`, with its status, date, reason, sources and later changes. [`agents/domain.md`](agents/domain.md) says how to add or change one.
+Each decision is an ADR in [`adr/`](adr/), one file per decision: decision 4 is `adr/0004-<name>.md`, with its status, date, reason, sources and later changes. To add one, take the next number and write `adr/00NN-<name>.md` laid out like the others: `status` and `date` front matter, a `#` title, the decision in one paragraph, then `**Why:**`, with `**Considered options:**` and `**Changes:**` where they apply; `test/decision-references.test.ts` checks that layout and that every cited decision has its file.
 
 ## 9. Open questions
 

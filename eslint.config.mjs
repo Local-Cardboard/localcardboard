@@ -44,8 +44,8 @@ const ownStaging = {
     "Stage rows through src/db/staging.ts: createStaging makes the tables, and the import connection's stageRows fills them (COPY on Postgres, inserts on PGlite).",
 };
 
-// An import's command line, connection and exit belong to runImportCommand, as the shop
-// file's did not until #188.
+// An import's command line, connection and exit belong to runImportCommand; the shop
+// import had its own until #188.
 const COMMAND_MESSAGE =
   "Go through runImportCommand (src/imports/command.ts): it reads the flags, opens the job's one connection, and prints a failed run as one line and exits 1.";
 
