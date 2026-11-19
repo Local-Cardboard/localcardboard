@@ -35,6 +35,8 @@
     "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs"
   },
   "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/react": "0.1.0-beta.13",
     "drizzle-orm": "1.0.0-rc.5",
     "next": "16.4.5",
     "pg": "8.23.1",
@@ -47,6 +49,8 @@
   "devDependencies": {
     "@electric-sql/pglite": "0.5.12",
     "@electric-sql/pglite-postgis": "0.2.12",
+    "@shadcn/lint": "0.2.5",
+    "@tailwindcss/postcss": "4.3.5",
     "@types/node": "24.19.2",
     "@types/pg": "8.23.1",
     "@types/pg-copy-streams": "1.2.5",
@@ -65,6 +69,7 @@
     "playwright-core": "1.65.0",
     "prettier": "3.9.10",
     "simple-git-hooks": "2.14.0",
+    "tailwindcss": "4.3.5",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.0.5"

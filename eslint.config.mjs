@@ -1,3 +1,4 @@
+import { plugin as shadcn } from "@shadcn/lint";
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
@@ -84,6 +85,21 @@ export default defineConfig([
   ...nextVitals,
   ...nextTs,
   prettier,
+  {
+    // @shadcn/lint (decision 88). Next's config already parses JSX and TypeScript.
+    // src/dev is left out: the motion inspector styles itself with its own CSS classes
+    // and inline styles. no-restyle waits for components to write contracts for.
+    files: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
+    ignores: ["src/dev/**"],
+    plugins: { shadcn },
+    rules: {
+      "shadcn/no-raw-colors": "error",
+      "shadcn/no-arbitrary-values": "error",
+      "shadcn/no-inline-styles": "error",
+      "shadcn/no-unknown-classes": "error",
+      "shadcn/require-static-classes": "error",
+    },
+  },
   {
     rules: { "no-restricted-syntax": ["error", nestedSql, joinedInPlace] },
   },
