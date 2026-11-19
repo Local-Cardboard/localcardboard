@@ -41,6 +41,15 @@ describe("include:unstocked", () => {
     expect(readDisplayOptions("shock or firebolt -include:unstocked").unstockedShown).toBe(false);
   });
 
+  it("is off inside brackets with a minus sign before them, alone there or not", () => {
+    // The reader reads -(x) as -x, so the two must agree: taking order: out of the
+    // second leaves the first.
+    for (const text of ["shock -(include:unstocked)", "shock -(include:unstocked order:cmc)"]) {
+      expect(readDisplayOptions(text).unstockedShown, text).toBe(false);
+    }
+    expect(readDisplayOptions("shock -(-include:unstocked order:cmc)").unstockedShown).toBe(true);
+  });
+
   it("isn't include:extras", () => {
     expect(readDisplayOptions("shock include:extras").unstockedShown).toBe(false);
   });

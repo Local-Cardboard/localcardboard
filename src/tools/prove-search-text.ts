@@ -164,7 +164,13 @@ function without(part: Part | null, word: string, value: string | undefined): st
 function optionsBesides(reading: SearchReading, word: string, value: string | undefined): string {
   const all = displayOptionsOf(reading);
   const options: Partial<DisplayOptions> = { ...all };
-  const others = (terms: Term[]) => terms.filter((term) => !isFor(term, word, value)).map(termKey);
+  // Without each term's own minus sign: the reader moves one from before the brackets onto
+  // a term left alone in them (`-(x)` is `-x`), and what a minus sign means for a display
+  // option is already in the options in effect.
+  const others = (terms: Term[]) =>
+    terms
+      .filter((term) => !isFor(term, word, value))
+      .map((term) => termKey({ ...term, negated: false }));
   const replaced = others(all.replaced);
   const bracketed = others(all.bracketed);
   delete options.replaced;

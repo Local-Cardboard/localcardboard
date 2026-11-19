@@ -93,6 +93,7 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     return term && canonicalValue(word, term.value);
   };
   const order = value("order") ?? "name";
+  const undone = termsUnderMinus(reading.root);
   const uniqueArt = reading.terms.some(
     (term) =>
       lastOneCounts(term) &&
@@ -104,7 +105,9 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     direction: (value("direction") as Direction | undefined) ?? defaultDirection(order),
     prefer: value("prefer"),
     unique: value("unique") ?? "cards",
-    unstockedShown: includes(reading, "unstocked").some((term) => !term.negated),
+    unstockedShown: includes(reading, "unstocked").some(
+      (term) => term.negated === undone.has(term),
+    ),
     extrasShown: includes(reading, "extras").length > 0 || uniqueArt,
     replaced: reading.terms.filter(
       (term) => lastOneCounts(term) && counted.get(term.word) !== term,
@@ -132,6 +135,24 @@ export function withoutDisplayOptions(part: Part | null): Part | null {
   if (part.type === "term") return isDisplayOption(part.word) ? null : part;
   const parts = part.parts.map(withoutDisplayOptions).filter((kept) => kept !== null);
   return parts.length > 0 ? { ...part, parts } : null;
+}
+
+// The terms inside brackets with a minus sign before them, counting an even number of
+// such brackets as none: each has its own minus sign undone, or gains one. The reader
+// puts the minus sign on a lone bracketed term itself (`-(x)` is `-x`), so a term reads
+// the same whether or not it shares its brackets: -(include:unstocked order:cmc) is off,
+// as -(include:unstocked) is.
+function termsUnderMinus(root: Part | null): Set<Term> {
+  const under = new Set<Term>();
+  const visit = (part: Part, negated: boolean) => {
+    if (part.type === "term") {
+      if (negated) under.add(part);
+      return;
+    }
+    for (const child of part.parts) visit(child, negated !== part.negated);
+  };
+  if (root) visit(root, false);
+  return under;
 }
 
 // The search's include: terms with the value, by any of its spellings, with a minus

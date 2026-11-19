@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-Confirmed against the code at commit `9fbb060` (Nov 18, 2026).
+Confirmed against the code as PR #468 left it (Nov 18, 2026).
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -39,13 +39,13 @@ Confirmed against the code at commit `9fbb060` (Nov 18, 2026).
 | Display options | `src/lib/search/display-options.ts` | `setDisplayOption`, `clearDisplayOption`, `displayOptionsOf` |
 | Which words are display options | `src/lib/search/words.ts` | `isDisplayOption`, `isSwitchOption`, `canonicalValue`, `treatTerm` |
 
-See what changed in the covered code since then:
+See the newest change to the covered code:
 
 ```sh
-git log --oneline 9fbb060..HEAD -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
+git log --oneline -3 -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
 ```
 
-If that prints anything, the check may no longer describe the code: follow "When the code changes" before trusting a pass. Move the commit above forward only after doing so, in the same PR as the change.
+If the top line is not PR #468's commit (its title ends `(#468)`), the code changed after the check was last confirmed and the check may no longer describe it: follow "When the code changes" before trusting a pass. Then name that PR here in place of #468, in the same PR as the change. A PR is named, not a commit, because a squash merge gives the change a new commit.
 
 ## Run it
 
@@ -57,7 +57,7 @@ npm run prove:search-text -- --text '-(-or)'   # one text, every property
 
 Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. It is not part of `npm test` or CI.
 
-Each property prints as `holds`, `known` or `BROKEN`. The run exits 1 when any property is `BROKEN`. With no break open, the expected result is all eight holding, exit 0. Today `set-keeps-the-search` and `clear-keeps-the-search` are `BROKEN`, exit 1, on the one break under "Known breaks" that is not yet decided; every text that breaks them has a negated bracket (`-(`), the other six hold, `--deep` included.
+Each property prints as `holds`, `known` or `BROKEN`. The run exits 1 when any property is `BROKEN`. The expected result is all eight holding, exit 0.
 
 ## Reading a result
 
@@ -73,18 +73,17 @@ Decide which it is before changing anything:
 
 - **A bug in the code.** The shortest text, run by hand, does what the line says, and the property's plain-words promise is one the code's own comments make. Reproduce it with `--text`, then report it with the text, the steps and the harm. Fix it only when the task is to fix it.
 - **A change that was meant.** The task changed a rule on purpose (say, set now keeps a second term). Then the property is out of date: change it in `PROPERTIES` and its check, in the same PR, and say so in the PR description. Never loosen a property only because it fails.
-- **A mistake in the check.** The line describes a difference that isn't one in meaning. Two have been made and fixed: comparing a term's stretch of text, which takes in the brackets around a lone term, so `(a` and `(a)` looked different; and the same for the lists of replaced and bracketed terms. Compare with `termKey`, never with a slice of the text.
+- **A mistake in the check.** The line describes a difference that isn't one in meaning. Two have been made and fixed: comparing a term's stretch of text, which takes in the brackets around a lone term, so `(a` and `(a)` looked different; and the same for the lists of replaced and bracketed terms. Compare with `termKey`, never with a slice of the text. A third: comparing the bracketed and replaced terms with their own minus signs, which the reader moves onto a term left alone in its brackets; they are compared without it.
 
 ## Known breaks
 
 A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as a pattern for the texts that break the property. Its line prints as `known` on every run and doesn't fail the run. Add a pattern only after the break is reported to Ronny, with the date, and keep it as narrow as the break; remove it in the PR that fixes the code. A pattern is never a way to make a run pass.
 
-`KNOWN` is empty: none is reported and open. Two were found on Nov 18, 2026 and fixed in PR #468:
+`KNOWN` is empty: none is open. Three were found on Nov 18, 2026 and fixed in PR #468:
 
 1. **A minus sign undone by a minus sign before its brackets** (`writes-back-the-same`). The writer wrote `-(-or)` as `or`, an empty search; it now writes a term whose text alone doesn't read back as it the way it can only have been typed, `-(-or)`.
 2. **A bracketed display option with no space beside it** (the six set and clear properties). Clearing `order:` in `a(order:cmc)b` gave `ab`, one name word; a deletion that would bring two characters together now leaves a space.
-
-One more was found on Nov 18, 2026 while fixing those, and is not yet reported to Ronny or decided, so it is not in `KNOWN` and the run fails on it: **a negated bracket left with one part** (`set-keeps-the-search`, `clear-keeps-the-search`). The reader reads `-(x)` as `-x`, so taking `order:` out of `-(include:unstocked order:cmc)` leaves `-(include:unstocked)`, which reads as `-include:unstocked`: the term's own minus sign flips, and "show cards no shop has" goes from on to off. The search is refused before and after (a display option inside brackets). The shortest text is `-(include:unstocked(order:cmc)`; with `include:extras` or `++` only the `bracketed` list's minus sign changes.
+3. **A switch inside brackets with a minus sign before them** (`set-keeps-the-search`, `clear-keeps-the-search`). `-(include:unstocked order:cmc)` read as "show cards no shop has" on, and `-(include:unstocked)`, which taking `order:` out leaves, as off, because the reader puts the minus sign on a term left alone in its brackets. Both now read as off. Search refuses either text, a display option being inside brackets, so no result changed.
 
 ## When the code changes
 
@@ -92,7 +91,7 @@ One more was found on Nov 18, 2026 while fixing those, and is not yet reported t
 - **A new display option, or a new kind** (a second switch option): add it to `SETS` and `CLEARS`, a piece that spells it, and its line in `optionsBesides` and `inEffect`, which say what the option owns among the display options in effect.
 - **A changed promise** (what set or clear keeps or removes): change the property's wording in `PROPERTIES`, its check, and the table above together.
 - Then show the check can still fail: make one small break in the changed code (remove a condition, drop a deletion), run the check, see `BROKEN` on the property that guards it, and undo the break with `git checkout -- <file>`. A property never seen failing proves nothing. Breaks it has caught: set keeping its other terms; `append` not closing an open quote or bracket; clear skipping terms inside brackets; a term's stretch one character too long; the writer leaving out brackets.
-- Update the coverage record's commit.
+- Update the coverage record's PR.
 
 ## What it does not cover
 
