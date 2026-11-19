@@ -416,6 +416,8 @@ const ICONS = {
 const inStockPill = `<div class="pill"><span id="item">in stock</span></div>`;
 const newPill = `<div class="pill"><span id="item" style="letter-spacing:0.04em">NEW</span></div>`;
 const arrowAlone = `<div class="square">${lucide(ICONS.arrowUpRight)}</div>`;
+const filtersCount = `<div class="button" style="gap:8px"><span class="label">Filters</span><span style="display:flex;align-items:center;justify-content:center;height:20px;padding:0 7px;border-radius:10px;background:#087f4f;font:600 12px/16px Commissioner"><span id="item">2</span></span></div>`;
+
 const SPECIMENS: Record<string, string> = {
   // The chevron down, cropped as on the Button board; chat named right, down and up.
   c1: `<div class="button" style="padding:0 12px 0 16px"><span class="label">Sort: Nearest</span>${lucide(ICONS.chevronDown, { width: 16, viewBox: "2.4 0 19.2 24" })}</div>`,
@@ -446,7 +448,8 @@ const SPECIMENS: Record<string, string> = {
   // The cell widths on the board were estimated; a 63 by 88 grey box stands for the card image.
   "22": `<div class="row" style="align-items:flex-start;gap:12px"><div style="width:63px;height:88px;border-radius:4px;background:#555"></div><div id="item" style="font:600 20px/24px Texturina">Lightning Bolt</div></div>`,
   "23": `<div style="display:flex;flex-direction:column;align-items:flex-start;gap:12px"><div id="item" style="font:600 24px/28px Texturina">Shops near you</div><div class="button" style="border-radius:22px"><span class="label">See all shops</span></div></div>`,
-  "24": `<div class="button" style="gap:8px"><span class="label">Filters</span><span style="display:flex;align-items:center;justify-content:center;height:20px;padding:0 7px;border-radius:10px;background:#087f4f;font:600 12px/16px Commissioner"><span id="item">2</span></span></div>`,
+  "24": filtersCount,
+  "25": filtersCount,
 };
 
 // ---- Commands
