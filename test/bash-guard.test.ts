@@ -77,7 +77,6 @@ describe("the bash-guard hook", () => {
     }
   });
 
-  // How call.mjs reads quotes, heredocs and $( ) is held here.
   it("reads a command inside $( ) or after a heredoc, and not one that is only quoted words", () => {
     const cardTests = "DATABASE_URL=postgresql:///localcardboard npm test";
     expect(bash(`git commit -m "${cardTests}" -m 'a | ${cardTests}'`)).toEqual(passes);

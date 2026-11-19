@@ -9,7 +9,6 @@ function read(text: string): SearchReading {
   return reading;
 }
 
-// The one term `text` reads into.
 function only(text: string): Term {
   const { root } = read(text);
   if (root?.type !== "term") throw new Error(`${text} didn't read into one term`);

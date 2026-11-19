@@ -152,7 +152,6 @@ describe("display options inside brackets", () => {
   });
 });
 
-// Each replaced term as typed.
 function replaced(text: string): string[] {
   return readDisplayOptions(text).replaced.map(({ typed, comparison, value }) =>
     SHORTHANDS.has(typed) ? typed : `${typed}${comparison}${value}`,
@@ -436,7 +435,6 @@ describe("going back to name order", () => {
 });
 
 describe("taking out a display option in brackets with nothing on one side", () => {
-  // The name words left, in the order of the text.
   const names = (text: string) => readAnyLength(text).terms.map((term) => term.value);
 
   it("leaves a space between neighbours it would otherwise join", () => {

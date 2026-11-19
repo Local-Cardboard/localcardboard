@@ -62,9 +62,7 @@ describe("search, by default", () => {
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: 2 },
       { shop: "test-midtown", scryfallId: printingId("Boltwing Marauder"), quantity: null },
-      // Not listed.
       { shop: "test-unlisted", scryfallId: printingId("Lightning Bolt", "lea") },
-      // No copies left.
       { shop: "test-midtown", scryfallId: printingId("Firebolt"), quantity: 0 },
     ]);
     expect(await names("bolt or shock")).toEqual(["Boltwing Marauder", "Shock"]);
