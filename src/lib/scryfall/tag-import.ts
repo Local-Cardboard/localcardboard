@@ -22,7 +22,6 @@ export interface TagImportOptions extends ImportFlags {
   client: ScryfallClient;
 }
 
-// How one tag file's run ended.
 export type TagFileOutcome = RunOutcome<TagCounts>;
 
 interface TagFile {
@@ -31,10 +30,8 @@ interface TagFile {
   listing: BulkListing;
 }
 
-// One tag file's reader, the one place that reads a tag file, for the run and `--check`
-// alike. `find` looks the file up in Scryfall's bulk-data list; `read` downloads it under
-// its own name and hands its tags, streamed through the tally, to `stage` as staging rows.
-// It asks the database nothing: the save finds the tags stored as the other kind.
+// The import and --check share this reader. Only the database save can detect
+// tag IDs already stored under the other kind.
 function tagReader(kind: TagKind, client: ScryfallClient) {
   const tally = new TagTally();
   return {
@@ -52,10 +49,6 @@ function tagReader(kind: TagKind, client: ScryfallClient) {
   };
 }
 
-// One tag file as a source of the import run. Its file is found in Scryfall's bulk-data
-// list, so a file no newer than the newest of its kind loaded is skipped before it is
-// downloaded. Reading streams it from disk into staging; saving applies it, skipping
-// first the tags stored as the other kind.
 function tagSource(kind: TagKind, client: ScryfallClient): ImportSource<TagFile, TagCounts> {
   const reader = tagReader(kind, client);
   const { tally } = reader;
@@ -69,7 +62,6 @@ function tagSource(kind: TagKind, client: ScryfallClient): ImportSource<TagFile,
   };
 }
 
-// Hands a downloaded tag file's tags to `stage` as staging rows, through the tally.
 async function stageTagFile(
   stage: Stager,
   kind: TagKind,

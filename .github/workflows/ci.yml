@@ -21,7 +21,6 @@ concurrency:
 jobs:
   ci:
     name: CI
-    # Drafts are work in progress; CI runs once the PR is marked ready.
     if: github.event_name == 'push' || !github.event.pull_request.draft
     # Blacksmith's smallest runner: its free 3,000 minutes a month are counted
     # in 2-CPU minutes, so a bigger runner spends them faster (decision 21).
@@ -83,9 +82,7 @@ jobs:
             echo "Only Markdown or docs/ changed; running only the tests that read them."
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
-          # What the search text prover loads: src/lib/search/ (reader.ts,
-          # writer.ts, display-options.ts, words.ts and what words.ts imports),
-          # the Scryfall language list, and the tool itself.
+          # Keep this filter in sync with the search text prover's imports.
           if grep -qE '^(src/lib/search/|src/lib/scryfall/languages\.ts$|src/tools/prove-search-text\.ts$)' "$changed"; then
             echo "search_text=true" >> "$GITHUB_OUTPUT"
           else
@@ -122,7 +119,6 @@ jobs:
         if: steps.changes.outputs.search_text == 'true'
         run: npm run prove:search-text
 
-      # Applies every migration to a fresh database, as the server will.
       - name: Migrate database
         if: steps.changes.outputs.code == 'true'
         run: npm run db:migrate

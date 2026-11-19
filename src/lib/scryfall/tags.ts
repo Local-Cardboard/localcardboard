@@ -46,9 +46,7 @@ interface TagFile {
   // Its run log's source: each file has its own, so it is skipped, braked and failed
   // on its own (decision 72).
   source: string;
-  // The tagging column its taggings fill.
   taggedColumn: "oracle_id" | "illustration_id";
-  // How a message names one tag of this kind.
   oneTag: string;
 }
 
@@ -143,7 +141,6 @@ export class TagTally {
     { file: string; line: number; taggings: number; skipped: boolean }
   >();
 
-  // Counts a tag read from a line.
   count(tag: TagRead, file: string, line: number): void {
     this.read.set(tag.id, { file, line, taggings: tag.taggings.length, skipped: false });
     this.tags += 1;

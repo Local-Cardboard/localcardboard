@@ -80,7 +80,6 @@ export interface StoredWeeklyEvent {
   note: string | null;
 }
 
-// The shop file's form to the stored form, for the shop load.
 export function toStoredSchedule({ timeZone, hours, weeklyEvents }: Schedule): StoredSchedule {
   return {
     timeZone,

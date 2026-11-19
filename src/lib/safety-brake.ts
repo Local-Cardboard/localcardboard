@@ -19,7 +19,6 @@ export interface BrakeLimit {
   atLeast?: number;
 }
 
-// Each source's limit. Changing one changes when an import stops: see its decision.
 export const BRAKE_LIMITS = {
   // More than 1% of a table, and at least 5 rows, marked missing, so one retired
   // symbol can't stop every update (decision 33).

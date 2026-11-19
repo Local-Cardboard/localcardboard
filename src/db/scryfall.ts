@@ -88,7 +88,6 @@ export type ScryfallCounts = Partial<ReadingCounts> & {
   types: Record<string, number>;
 };
 
-// Hands the card file's kept printings to `stage` as staging rows, as a run reads it.
 // COPY on the import's one connection can't run inside the run's transaction, which
 // holds that connection, so a run stages before the save.
 export function stagePrintings(
@@ -101,7 +100,6 @@ export function stagePrintings(
   );
 }
 
-// One run's snapshot of Scryfall, as its save takes it.
 export interface ScryfallSnapshot {
   // Paper sets only.
   sets: ScryfallSet[];

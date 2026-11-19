@@ -302,10 +302,7 @@ const anyPermanentType = permanentTypes.join("|");
 // A JSON path filter for a face with a mana cost that is a permanent.
 const permanentWithCost = `@.mana_cost != "" && @.type_line like_regex "^[^—]*(${anyPermanentType})"`;
 
-// The keywords list's JSON text, lower-cased and without accents, for the folded
-// keywords column.
 const keywordsLowered = unaccentedLower(sql`data->>'keywords'`);
-// The whole name, lower-cased and without accents, for the exact names column.
 const nameLowered = unaccentedLower(sql`data->>'name'`);
 // Each face's flavour text, null for a face without, for the flavour text column.
 const flavorTexts = faceTexts("flavor_text");

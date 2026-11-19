@@ -48,7 +48,6 @@ interface RunRecord {
   error?: string;
 }
 
-// What a person can ask of a run on the command line.
 export interface ImportFlags {
   // Load even if the source's file isn't newer than the newest loaded.
   force?: boolean;
@@ -63,7 +62,6 @@ export interface SourceFile {
   updatedAt?: Date;
 }
 
-// One source of an import, as the import run drives it.
 export interface ImportSource<
   File extends SourceFile,
   Counts extends Record<string, unknown>,
@@ -71,7 +69,6 @@ export interface ImportSource<
 > {
   // The run log's name for it, e.g. "scryfall-function-tags".
   name: string;
-  // The staging tables its reading fills.
   staging: Readonly<Record<string, StagingTable>>;
   // Finds today's file, before anything is downloaded. A source that looks up more
   // after learning the file notes it first, so a failure after that still logs it.
@@ -136,7 +133,6 @@ export async function runImport<
     fileUpdatedAt: file?.updatedAt,
   });
   const saveFlags = { allowMissing: flags.allowMissing ?? false };
-  // Saves in one transaction with the run's row.
   const saveWithRow = <Saved extends object>(
     status: "succeeded" | "unchanged",
     save: (tx: Db) => Promise<Saved>,
@@ -171,7 +167,6 @@ export async function runImport<
   } catch (error) {
     const counts = withPeakMemory({
       ...source.readSoFar(),
-      // A run its brake stopped logs what it would have removed.
       ...(error instanceof BrakeError ? error.counts : {}),
     });
     await logRun(db, { ...run(), status: "failed", counts, error: errorMessage(error) });

@@ -12,8 +12,7 @@ import { createScryfallClient } from "./client";
 // Scryfall limits searches to 2 a second.
 const SEARCH_GAP_MS = 500;
 
-// Between the commands' searches, kept across runs through this file, a wider gap than
-// the 2 a second Scryfall allows, so two sessions probing at once stay inside it.
+// Separate command runs share a timestamp and leave extra time between searches.
 export const GAP_BETWEEN_RUNS_MS = 1000;
 export const SEARCH_STAMP = join(homedir(), ".cache", "localcardboard", "scryfall-last-search");
 
@@ -120,9 +119,8 @@ export interface TurnOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-// Each run of the search command is its own process, so the gap between runs is
-// kept through a file holding the time of the last claimed request. A run claims
-// the next free slot before waiting, so a run starting meanwhile queues behind it.
+// Reserve a request time before sleeping so later runs can see the reservation.
+// Simultaneous processes can read the same timestamp before either writes it.
 export async function waitForTurn(
   stampPath: string,
   gapMs: number,

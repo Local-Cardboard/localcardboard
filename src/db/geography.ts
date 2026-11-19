@@ -26,7 +26,6 @@ export function milesBetween(column: unknown, point: LatLng): SQL<number> {
   return sql<number>`(ST_Distance(${column}, ${pointSql(point)}) / ${METRES_PER_MILE})`;
 }
 
-// Whether a geography column lies within the area.
 export function inArea(column: unknown, { place, miles }: Area): SQL {
   return sql`ST_DWithin(${column}, ${pointSql(place)}, ${miles * METRES_PER_MILE}::double precision)`;
 }

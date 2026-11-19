@@ -59,7 +59,6 @@ export const TYPE_CATALOGS = [
 ] as const;
 export type TypeCatalogName = (typeof TYPE_CATALOGS)[number];
 
-// Each type catalog's types, by catalog name.
 export type TypeCatalogs = Record<TypeCatalogName, string[]>;
 
 // Each type catalog's types. A catalog that is empty, lists a type twice or doesn't
@@ -74,7 +73,6 @@ export async function fetchTypeCatalogs(client: ScryfallClient): Promise<TypeCat
   return catalogs as TypeCatalogs;
 }
 
-// How many types each catalog holds.
 export function typeCounts(catalogs: TypeCatalogs): Record<string, number> {
   return Object.fromEntries(Object.entries(catalogs).map(([name, types]) => [name, types.length]));
 }

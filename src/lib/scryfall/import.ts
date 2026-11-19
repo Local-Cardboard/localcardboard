@@ -38,11 +38,7 @@ interface ScryfallFile extends Omit<ScryfallSnapshot, "cardFile"> {
   listing: BulkListing;
 }
 
-// The Scryfall snapshot reader, the one place that reads Scryfall's files, for the run
-// and `--check` alike. `find` fetches the bulk-data listing, sets, card symbols and type
-// catalogs; `read` downloads the card file and hands its printings, streamed through the
-// tally, to `stage` as staging rows. M5's symbol copy downloads new or redrawn symbols
-// here (decision 48).
+// The import and --check share this reader. M5 downloads new or redrawn symbols here (decision 48).
 function scryfallReader(client: ScryfallClient) {
   const tally = new PrintingTally();
   return {
@@ -69,10 +65,7 @@ function scryfallReader(client: ScryfallClient) {
   };
 }
 
-// Scryfall as a source of the import run. Its file is the Default Cards file, so one
-// no newer than the newest loaded is left undownloaded, but its sets, symbols and types
-// are still refreshed. Reading streams the card file's printings into staging; saving
-// takes the whole snapshot in one call.
+// Even when the Default Cards file is unchanged, refresh sets, symbols and types.
 function scryfallSource(
   client: ScryfallClient,
 ): ImportSource<ScryfallFile, ScryfallCounts, ScryfallCounts> {

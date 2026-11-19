@@ -14,7 +14,6 @@ type Outcome =
       counts: { brakeOverridden?: BrakeShare[]; peakMemoryMb: number };
     };
 
-// An outcome of a run that didn't fail.
 type Done<O extends Outcome> = Exclude<O, { status: "failed" }>;
 
 // One run's outcome, or several runs', each under the name its lines print.
@@ -98,7 +97,6 @@ async function withConnection<T>(work: (db: ImportDb) => Promise<T>): Promise<T>
 }
 
 function report<O extends Outcome>(name: string, runs: Runs<O>, print: Printed<O>["print"]) {
-  // Prints a run, or returns the error of one that failed.
   const printed = (outcome: O, runName?: string): string | undefined => {
     if (outcome.status === "failed") return outcome.error;
     print(outcome as Done<O>, runName);
