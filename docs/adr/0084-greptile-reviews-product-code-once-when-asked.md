@@ -5,7 +5,7 @@ date: Nov 18, 2026
 
 # Greptile reviews a PR that changes product code once, when asked
 
-A PR that changes product code (`drizzle`, or anything in `src` outside `src/dev` and `src/tools`) gets one Greptile review when it is ready, asked by commenting `@greptileai review` on the PR. A PR that changes only docs or dev tooling is not sent. Greptile never reviews by itself (`.greptile/config.json` keeps `autoReview: []`). This is decided again when the free credits end: the startup offer runs six months from sign-up, and each credit costs $1 after.
+A PR that changes product code (`drizzle`, or anything in `src` outside `src/dev` and `src/tools`) gets one Greptile review when it is ready, asked at Apex, Greptile's deepest tier (10 credits), by commenting `@greptileai review this at apex` on the PR. A PR that changes only docs or dev tooling is not sent. Greptile never reviews by itself (`.greptile/config.json` keeps `autoReview: []`). This is decided again when the free credits end: the startup offer runs six months from sign-up, and each credit costs $1 after.
 
 **Why:**
 
@@ -21,3 +21,7 @@ A PR that changes product code (`drizzle`, or anything in `src` outside `src/dev
 - Rejected: dropping Greptile. On product code it caught 9 bugs that no other reviewer raised, and it costs nothing while the free credits last.
 - Rejected: reviewing every PR by itself when it opens. At about 125 to 180 merged PRs a month that is 125 to 180 credits at the 1-credit tier or 375 to 540 at the 3-credit tier, and most of those PRs are docs or tooling, where its findings matter least.
 - Rejected: reviewing every push, the rule in the removed ADR 78. It spent 33 credits in two hours on Nov 11, 2026.
+
+**Changes:**
+
+- Nov 18, 2026 (Ronny, the same day, after the tier of each past request was read from the PRs): the review is asked at Apex. The findings this decision rests on came from Apex reviews: 7 of the 9 product-code bugs (#173 and #188) and the motion inspector's 38 (#267). Most of the rest came from reviews at Plus (3 credits), the tier the removed ADR 78 set; no review of product code ran at Base (1 credit), so nothing shows what Base finds. At about 30 to 40 product-code PRs a month (an estimate), Apex costs 300 to 400 of the 500 credits, in place of the 100 to 150 estimated above. Credits left over expire, and when they run out reviews pause and nothing is charged. A request that names no tier gets the default set on Greptile's dashboard.
