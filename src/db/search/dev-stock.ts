@@ -20,27 +20,14 @@ import { type Db, rows } from "@/db/query";
 import { marketPrice } from "@/db/prices";
 import { cardPrinting, type Finish, finishes, shop } from "@/db/schema";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
-import { getDatabaseUrl } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 
 const SOURCE = "made-up";
 
-// Why the database isn't this machine's local socket, or null when it is. postgres.js
-// uses the URL's host when it has one, else PGHOST, else localhost over TCP.
-export function developmentDatabaseProblem(
-  url: string,
-  env: Record<string, string | undefined>,
-): string | null {
-  const refusal = "made-up stock goes only into a database on this machine's local socket";
-  let host: string;
-  try {
-    host = new URL(url).hostname;
-  } catch {
-    return `${refusal}, and DATABASE_URL isn't a URL`;
-  }
-  if (host !== "") return `${refusal}, not ${host}`;
-  if (!env.PGHOST?.startsWith("/")) return `${refusal}: set PGHOST to the socket's folder`;
-  return null;
+// postgres.js resolves the socket path before opening its first connection.
+export function developmentDatabaseProblem(socketPath: string | false): string | null {
+  if (socketPath && socketPath.startsWith("/")) return null;
+  return "made-up stock goes only into a database on this machine's local socket";
 }
 
 // What the database says about itself: whether we reached it without a server address
@@ -114,12 +101,10 @@ async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
 }
 
 async function main() {
-  const url = getDatabaseUrl();
-  const problem = developmentDatabaseProblem(url, process.env);
-  if (problem) throw new Error(problem);
-
   const db = getDb();
   try {
+    const problem = developmentDatabaseProblem(db.$client.options.path);
+    if (problem) throw new Error(problem);
     const written = await db.transaction(async (tx) => {
       const connected = databaseFactsProblem(await readDatabaseFacts(tx));
       if (connected) throw new Error(connected);

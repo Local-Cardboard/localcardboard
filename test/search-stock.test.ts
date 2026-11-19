@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import postgres from "postgres";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   databaseFactsProblem,
   developmentDatabaseProblem,
@@ -220,20 +221,29 @@ describe("made-up stock (decision 66)", () => {
   });
 
   describe("the development stock loader", () => {
-    const socket = { PGHOST: "/var/run/postgresql" };
+    const url = "postgresql:///stock_dev";
+    const socket = "/var/run/postgresql";
 
-    it("takes this machine's local socket", () => {
-      expect(developmentDatabaseProblem("postgresql:///localcardboard", socket)).toBeNull();
-    });
+    afterEach(() => vi.unstubAllEnvs());
 
     it.each([
-      ["a host in the URL", "postgres://localcardboard:x@localhost:5432/localcardboard", socket],
-      ["a server elsewhere", "postgresql://db.example.com/localcardboard", socket],
-      ["no socket to fall back on", "postgresql:///localcardboard", {}],
-      ["PGHOST naming a host", "postgresql:///localcardboard", { PGHOST: "localhost" }],
-      ["no URL", "", socket],
-    ])("refuses %s", (_, url, env) => {
-      expect(developmentDatabaseProblem(url, env)).toMatch(/local socket/);
+      { url, host: socket, local: true },
+      { url: url + "?application_name=stock", host: socket, local: true },
+      { url: url + "?host=%2Fvar%2Frun%2Fpostgresql&port=5433", host: undefined, local: true },
+      { url: url + "?host=localhost", host: socket, local: false },
+      { url: "postgresql://localhost/stock_dev", host: socket, local: false },
+      { url, host: undefined, local: false },
+      { url, host: "localhost", local: false },
+    ])("checks the transport for $url with PGHOST=$host", async ({ url, host, local }) => {
+      vi.stubEnv("PGHOST", host);
+      const client = postgres(url);
+      try {
+        const problem = developmentDatabaseProblem(client.options.path);
+        if (local) expect(problem).toBeNull();
+        else expect(problem).toMatch(/local socket/);
+      } finally {
+        await client.end();
+      }
     });
 
     it("reads the database's label", async () => {
