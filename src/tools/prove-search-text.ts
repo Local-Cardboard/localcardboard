@@ -14,7 +14,10 @@
 // its shortest breaking texts, and exits 1 when any property is broken by a text KNOWN
 // doesn't cover.
 
+import { once } from "node:events";
+import { availableParallelism } from "node:os";
 import { parseArgs } from "node:util";
+import { parentPort, Worker, workerData } from "node:worker_threads";
 import {
   clearDisplayOption,
   displayOptionsOf,
@@ -107,17 +110,27 @@ interface Break {
   known: boolean;
 }
 
-const breaks = new Map<Property, { count: number; unknown: number; shortest: Break[] }>();
+interface PropertyBreaks {
+  count: number;
+  unknown: number;
+  shortest: Break[];
+}
 
-function report(property: Property, text: string, detail: string): void {
+const breaks = new Map<Property, PropertyBreaks>();
+
+function addBreaks(property: Property, more: PropertyBreaks): void {
   const found = breaks.get(property) ?? { count: 0, unknown: 0, shortest: [] };
   breaks.set(property, found);
-  found.count += 1;
-  const known = KNOWN[property]?.test(text) ?? false;
-  if (!known) found.unknown += 1;
-  found.shortest.push({ text, detail, known });
+  found.count += more.count;
+  found.unknown += more.unknown;
+  found.shortest.push(...more.shortest);
   found.shortest.sort((a, b) => Number(a.known) - Number(b.known) || a.text.length - b.text.length);
-  if (found.shortest.length > 5) found.shortest.pop();
+  found.shortest.splice(5);
+}
+
+function report(property: Property, text: string, detail: string): void {
+  const known = KNOWN[property]?.test(text) ?? false;
+  addBreaks(property, { count: 1, unknown: known ? 0 : 1, shortest: [{ text, detail, known }] });
 }
 
 // A term without its stretch of text: what it means, and how it was typed.
@@ -165,8 +178,7 @@ function without(part: Part | null, word: string, value: string | undefined): st
 
 // The display options in effect that the option set or cleared doesn't own.
 function optionsBesides(reading: SearchReading, word: string, value: string | undefined): string {
-  const all = displayOptionsOf(reading);
-  const options: Partial<DisplayOptions> = { ...all };
+  const { replaced, bracketed, ...options } = displayOptionsOf(reading);
   // Without each term's own minus sign: the reader moves one from before the brackets onto
   // a term left alone in them (`-(x)` is `-x`), and what a minus sign means for a display
   // option is already in the options in effect.
@@ -174,19 +186,19 @@ function optionsBesides(reading: SearchReading, word: string, value: string | un
     terms
       .filter((term) => !isFor(term, word, value))
       .map((term) => termKey({ ...term, negated: false }));
-  const replaced = others(all.replaced);
-  const bracketed = others(all.bracketed);
-  delete options.replaced;
-  delete options.bracketed;
-  if (word === "order") delete options.order;
-  // Without a direction: term, the direction is the sort's own.
-  if (word === "order" || word === "direction") delete options.direction;
-  if (word === "prefer") delete options.prefer;
-  if (word === "unique") delete options.unique;
-  // unique:art shows extras, as include:extras does.
-  if (word === "unique" || value === "extras") delete options.extrasShown;
-  if (value === "unstocked") delete options.unstockedShown;
-  return JSON.stringify({ ...options, replaced, bracketed });
+  return JSON.stringify({
+    ...options,
+    order: word === "order" ? undefined : options.order,
+    // Without a direction: term, the direction is the sort's own.
+    direction: word === "order" || word === "direction" ? undefined : options.direction,
+    prefer: word === "prefer" ? undefined : options.prefer,
+    unique: word === "unique" ? undefined : options.unique,
+    unstockedShown: value === "unstocked" ? undefined : options.unstockedShown,
+    // unique:art shows extras, as include:extras does.
+    extrasShown: word === "unique" || value === "extras" ? undefined : options.extrasShown,
+    replaced: others(replaced),
+    bracketed: others(bracketed),
+  });
 }
 
 function inEffect(options: DisplayOptions, word: string, value: string): boolean {
@@ -239,6 +251,7 @@ function checkKept(
   did: string,
   [word, value]: [string, string | undefined],
 ): void {
+  if (before === after) return;
   const was = kept(before, word, value);
   const now = kept(after, word, value);
   was.forEach((one, index) => {
@@ -254,7 +267,7 @@ function checkSet(before: SearchReading, word: string, value: string): void {
   const did = `set ${word}:${value}`;
   const result = setDisplayOption(text, word, value);
   const gives = JSON.stringify(result);
-  const after = readAnyLength(result);
+  const after = result === text ? before : readAnyLength(result);
   const options = displayOptionsOf(after);
   const sameWord = (term: Term) => isFor(term, word, value);
   const left = after.terms.filter(sameWord).length;
@@ -275,7 +288,7 @@ function checkClear(before: SearchReading, word: string, value: string | undefin
   const did = value === undefined ? `clear ${word}:` : `clear ${word}:${value}`;
   const result = clearDisplayOption(text, word, value);
   const gives = JSON.stringify(result);
-  const after = readAnyLength(result);
+  const after = result === text ? before : readAnyLength(result);
   const left = after.terms.filter((term) => isFor(term, word, value)).length;
   if (left > 0) report("clear-removes", text, `${did} gives ${gives}: ${left} terms are left`);
   checkKept("clear-keeps-the-search", before, after, did, [word, value]);
@@ -294,58 +307,103 @@ function checkText(text: string): void {
   for (const [word, value] of CLEARS) checkClear(reading, word, value);
 }
 
-function* texts(most: number): Generator<string> {
-  yield "";
-  let last = [""];
-  for (let pieces = 1; pieces <= most; pieces += 1) {
-    const next: string[] = [];
-    for (const text of last) {
-      for (const piece of PIECES) {
-        const longer = text + piece;
-        yield longer;
-        if (pieces < most) next.push(longer);
-      }
+interface TextRange {
+  start: number;
+  end: number;
+}
+
+function checkRange({ start, end }: TextRange) {
+  let checked = 0;
+  for (let index = start; index < end; index += 1) {
+    let text = "";
+    let prefixIndex = index;
+    while (prefixIndex > 0) {
+      const extensionOffset = prefixIndex - 1;
+      text = PIECES[extensionOffset % PIECES.length]! + text;
+      prefixIndex = Math.floor(extensionOffset / PIECES.length);
     }
-    last = next;
+    checkText(text);
+    checked += 1;
   }
+  return { checked, breaks };
 }
 
-// A text may start with a minus sign, which parseArgs would take for an option.
-const args = process.argv.slice(2).map((arg) => (/^-[^-]/.test(arg) ? ` ${arg}` : arg));
-const { values } = parseArgs({
-  args,
-  options: { deep: { type: "boolean", default: false }, text: { type: "string" } },
-});
-const most = values.deep ? MAX_PIECES + 1 : MAX_PIECES;
-const one = values.text?.replace(/^ (?=-)/, "");
-const started = performance.now();
-let checked = 0;
-for (const text of one === undefined ? texts(most) : [one]) {
-  checkText(text);
-  checked += 1;
+type Summary = ReturnType<typeof checkRange>;
+
+async function checkInWorker(range: TextRange): Promise<Summary> {
+  const worker = new Worker(new URL(import.meta.url), { workerData: range });
+  let summary: Summary | undefined;
+  worker.once("message", (result: Summary) => {
+    summary = result;
+  });
+  const [code] = await once(worker, "exit");
+  if (code !== 0) {
+    console.error(`Proof worker exited with code ${code}`);
+    process.exit(code);
+  }
+  if (!summary) throw new Error("Proof worker exited without a summary");
+  return summary;
 }
 
-const seconds = ((performance.now() - started) / 1000).toFixed(1);
-const scope =
-  one === undefined
-    ? `every text of up to ${most} of ${PIECES.length} pieces`
-    : `the text ${JSON.stringify(one)}`;
-console.log(`${checked.toLocaleString("en-US")} texts checked (${scope}) in ${seconds} s`);
-let failed = false;
-for (const [property, promise] of Object.entries(PROPERTIES)) {
-  const found = breaks.get(property as Property);
-  if (!found) {
-    console.log(`holds   ${property}: ${promise}`);
-    continue;
+async function checkScope(most: number, one: string | undefined): Promise<number> {
+  if (one !== undefined) {
+    checkText(one);
+    return 1;
   }
-  if (found.unknown > 0) failed = true;
-  const status = found.unknown > 0 ? "BROKEN" : "known ";
-  const count = found.count.toLocaleString("en-US");
-  const known = (found.count - found.unknown).toLocaleString("en-US");
-  console.log(`${status}  ${property}: ${promise}`);
-  console.log(`        ${count} breaks, ${known} of them known; the shortest:`);
-  for (const { text, detail } of found.shortest) {
-    console.log(`        ${JSON.stringify(text)}: ${detail}`);
+  let total = 1;
+  for (let depth = 0; depth < most; depth += 1) total = 1 + total * PIECES.length;
+  const workers = Math.min(4, availableParallelism(), total);
+  if (workers === 1) return checkRange({ start: 0, end: total }).checked;
+
+  const ranges = Array.from({ length: workers }, (_, i) => ({
+    start: Math.floor((i * total) / workers),
+    end: Math.floor(((i + 1) * total) / workers),
+  }));
+  const summariesInRangeOrder = await Promise.all(ranges.map(checkInWorker));
+  let checked = 0;
+  for (const summary of summariesInRangeOrder) {
+    checked += summary.checked;
+    for (const [property, more] of summary.breaks) addBreaks(property, more);
   }
+  return checked;
 }
-if (failed) process.exitCode = 1;
+
+if (parentPort && workerData !== null) {
+  parentPort.postMessage(checkRange(workerData));
+} else {
+  // A text may start with a minus sign, which parseArgs would take for an option.
+  const args = process.argv.slice(2).map((arg) => (/^-[^-]/.test(arg) ? ` ${arg}` : arg));
+  const { values } = parseArgs({
+    args,
+    options: { deep: { type: "boolean", default: false }, text: { type: "string" } },
+  });
+  const most = values.deep ? MAX_PIECES + 1 : MAX_PIECES;
+  const one = values.text?.replace(/^ (?=-)/, "");
+  const started = performance.now();
+  const checked = await checkScope(most, one);
+
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  const scope =
+    one === undefined
+      ? `every text of up to ${most} of ${PIECES.length} pieces`
+      : `the text ${JSON.stringify(one)}`;
+  console.log(`${checked.toLocaleString("en-US")} texts checked (${scope}) in ${seconds} s`);
+  let failed = false;
+  for (const [property, promise] of Object.entries(PROPERTIES)) {
+    const found = breaks.get(property as Property);
+    if (!found) {
+      console.log(`holds   ${property}: ${promise}`);
+      continue;
+    }
+    if (found.unknown > 0) failed = true;
+    const status = found.unknown > 0 ? "BROKEN" : "known ";
+    const count = found.count.toLocaleString("en-US");
+    const known = (found.count - found.unknown).toLocaleString("en-US");
+    console.log(`${status}  ${property}: ${promise}`);
+    console.log(`        ${count} breaks, ${known} of them known; the shortest:`);
+    for (const { text, detail } of found.shortest) {
+      console.log(`        ${JSON.stringify(text)}: ${detail}`);
+    }
+  }
+  if (failed) process.exitCode = 1;
+}

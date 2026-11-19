@@ -31,7 +31,7 @@
     "motion:frames": "tsx src/tools/motion-frames.ts",
     "icon:keyframes": "tsx src/tools/search-icon-keyframes.ts",
     "icon:balance": "tsx src/tools/icon-balance.ts",
-    "prove:search-text": "tsx src/tools/prove-search-text.ts"
+    "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",
@@ -53,6 +53,7 @@
     "@types/react-dom": "19.3.0",
     "agentation": "3.1.2",
     "drizzle-kit": "1.0.0-rc.5",
+    "esbuild": "0.28.2",
     "eslint": "10.13.0",
     "eslint-config-next": "16.4.3",
     "eslint-config-prettier": "10.1.8",
