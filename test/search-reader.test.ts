@@ -6,6 +6,7 @@ import {
   setDisplayOption,
 } from "@/lib/search/display-options";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
+import { canonicalValue } from "@/lib/search/words";
 import { writeSearch } from "@/lib/search/writer";
 import { researchNoteIsWords, researchNoteWords } from "./search-words";
 
@@ -293,94 +294,132 @@ describe("generated search text", () => {
     return part;
   }
 
-  function expectTree(text: string, expected: Part | null): SearchReading {
-    const reading = read(text);
-    expect(reading.skipped, text).toEqual([]);
-    expect(withoutSpans(reading.root), text).toEqual(withoutSpans(expected));
-    return reading;
+  function withoutTarget(part: Part | null, target: (term: Term) => boolean): Part | null {
+    if (!part) return null;
+    if (part.type === "term") return target(part) ? null : part;
+    const parts = part.parts
+      .map((child) => withoutTarget(child, target))
+      .filter((child) => child !== null);
+    if (parts.length === 0) return null;
+    if (parts.length === 1) {
+      const only = parts[0]!;
+      return { ...only, negated: only.negated !== part.negated };
+    }
+    return { ...part, parts };
   }
 
   it("reads a generated search the same way after writing it", () => {
-    const text = expression(fc.oneof(term, fc.constantFrom("++", "@@")), 3);
+    const leaf = fc.oneof(
+      { weight: 5, arbitrary: term },
+      fc.constantFrom("++", "@@", "-(-or)", "-(-cn:84a)"),
+    );
+    const text = expression(leaf, 3);
     fc.assert(
       fc.property(text, (query) => {
         const first = read(query);
         expect(first.skipped, query).toEqual([]);
         expect(first.root, query).not.toBeNull();
-        expectTree(writeSearch(first.root), first.root);
+        const again = read(writeSearch(first.root));
+        expect(again.skipped).toEqual([]);
+        expect(withoutSpans(again.root)).toEqual(withoutSpans(first.root));
       }),
       { seed: 45601, numRuns: 80 },
     );
   });
 
   it("sets and clears a generated display option once, preserving the rest of the search", () => {
-    const option = fc.constantFrom(
-      { word: "order", typed: "SORT", value: "cmc", old: "-sort=usd", sibling: "dir:desc" },
-      { word: "direction", typed: "dir", value: "desc", old: "dir:asc", sibling: "order:name" },
-      { word: "prefer", typed: "prefer", value: "oldest", old: "prefer=newest", sibling: "++" },
-      { word: "unique", typed: "unique", value: "prints", old: "@@", sibling: "include:extra" },
+    const options = fc.constantFrom(
+      { word: "order", spelling: "mv", value: "cmc", old: "-SORT=usd", sibling: "dir:desc" },
+      { word: "direction", spelling: "DESC", value: "desc", old: "dir:asc", sibling: "order:name" },
+      { word: "prefer", spelling: "oldest", value: "oldest", old: "prefer=newest", sibling: "++" },
+      {
+        word: "unique",
+        spelling: "printings",
+        value: "prints",
+        old: "@@",
+        sibling: "include:extra",
+      },
       {
         word: "include",
-        typed: "INCLUDE",
+        spelling: "unstocked",
         value: "unstocked",
         old: "-include:unstocked",
         sibling: "include:extra",
       },
       {
         word: "include",
-        typed: "include",
+        spelling: "extra",
         value: "extras",
-        old: "include:extra",
+        old: "INCLUDE:extra",
         sibling: "include:unstocked",
       },
     );
-    const other = expression(term, 1);
-    const edits = fc
-      .record({
-        option,
-        left: other,
-        right: fc.option(other, { nil: "" }),
-        outerJoin: join,
-        innerJoin: join,
-        open,
-        adjacent: fc.boolean(),
-        inside: fc.boolean(),
-        outside: fc.boolean(),
-      })
-      .map(({ option, left, right, outerJoin, innerJoin, open, adjacent, inside, outside }) => {
-        const { word, typed, value, old, sibling } = option;
-        const group = adjacent
-          ? `${left}(${old})${right}`
-          : [left, old, right].filter(Boolean).join(innerJoin);
-        const survivors = [left, right].filter(Boolean).join(adjacent ? " " : innerJoin);
-        const context = (body: string, top: string) =>
-          [sibling, top, `${open}${body})`].filter(Boolean).join(outerJoin);
-        const text = context(inside ? group : survivors, outside ? `-${typed}=${value}` : "");
-        const afterClear = context(survivors, "");
-        const afterSet = outside
-          ? context(survivors, `${typed}:${value}`)
-          : `${afterClear} ${word}:${value}`;
-        return { text, word, value, afterSet, afterClear };
-      });
+    const edits = options.chain((option) => {
+      const target = fc.constantFrom(option.old, `${option.word}:${option.value}`);
+      const repeated = fc.tuple(target, join, target).map(([a, by, b]) => a + by + b);
+      const bracketed = repeated.map((body) => `(${body})`);
+      const adjacent = fc.tuple(term, bracketed, term).map((parts) => parts.join(""));
+      const leaf = fc.oneof(
+        term,
+        target,
+        fc.constant(option.sibling),
+        repeated,
+        bracketed,
+        adjacent,
+      );
+      const body = expression(leaf, 2);
+      const text = fc.oneof(
+        body,
+        fc.tuple(open, body).map(([start, inner]) => start + inner),
+        fc.tuple(body, phrase).map(([inner, value]) => `${inner} o:"${value}`),
+      );
+      return text.map((text) => ({ ...option, text }));
+    });
     fc.assert(
-      fc.property(edits, ({ text, word, value, afterSet, afterClear }) => {
-        const set = setDisplayOption(text, word, value);
-        const setReading = expectTree(set, read(afterSet).root);
+      fc.property(edits, ({ text, word, spelling, value }) => {
+        const target = (term: Term) =>
+          term.word === word && (word !== "include" || canonicalValue(word, term.value) === value);
+        const survivors = (reading: SearchReading) => {
+          const { bracketed, replaced } = displayOptionsOf(reading);
+          const others = (terms: Term[]) =>
+            terms
+              .filter((term) => !target(term))
+              .map((term) => withoutSpans({ ...term, negated: false }));
+          return {
+            tree: withoutSpans(withoutTarget(reading.root, target)),
+            bracketed: others(bracketed),
+            replaced: others(replaced),
+          };
+        };
+        const before = read(text);
+        expect(before.skipped).toEqual([]);
+        const expected = survivors(before);
+
+        const set = setDisplayOption(text, word, spelling);
+        const setReading = read(set);
+        expect(setReading.skipped).toEqual([]);
+        expect(survivors(setReading)).toEqual(expected);
+        expect(setReading.terms.filter(target)).toMatchObject([
+          { word, comparison: ":", value, negated: false },
+        ]);
+        const options = displayOptionsOf(setReading);
+        expect(options.bracketed.some(target)).toBe(false);
         const effect =
           word === "include"
             ? { [value === "extras" ? "extrasShown" : "unstockedShown"]: true }
             : { [word]: value };
-        expect(displayOptionsOf(setReading)).toMatchObject({ ...effect, bracketed: [] });
-        expect(setDisplayOption(set, word, value)).toBe(set);
+        expect(options).toMatchObject(effect);
+        expect(setDisplayOption(set, word, spelling)).toBe(set);
 
-        const switchValue = word === "include" ? value : undefined;
+        const switchValue = word === "include" ? spelling : undefined;
         const cleared = clearDisplayOption(text, word, switchValue);
-        const remaining = read(afterClear);
-        const clearReading = expectTree(cleared, remaining.root);
-        expect(displayOptionsOf(clearReading)).toEqual(displayOptionsOf(remaining));
+        const clearReading = read(cleared);
+        expect(clearReading.skipped).toEqual([]);
+        expect(survivors(clearReading)).toEqual(expected);
+        expect(clearReading.terms.some(target)).toBe(false);
         expect(clearDisplayOption(cleared, word, switchValue)).toBe(cleared);
       }),
-      { seed: 45602, numRuns: 64 },
+      { seed: 45602, numRuns: 100 },
     );
   });
 });
