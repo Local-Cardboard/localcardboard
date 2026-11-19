@@ -288,7 +288,7 @@ For any other role, read the token from Paper: `get_tokens` with `types: ["color
 - **Focus ring:** `border-focus`, outside the control, with a gap of the surface colour between ring and control. It is grey, as Emil's `ui-polish` asks (grey, black or white, never a brand or link colour): the token points at `border-base-tertiary`, Neutral 800 in light and Neutral 200 in dark (Nov 19, 2026).
 - **Selected:** Brand Secondary fill (its hover and pressed for those states), Brand Default border, Brand On-secondary text.
 - **Elevated** is for dialogs, menus and popovers; its hover and pressed are for menu items.
-- **A soft (Secondary) fill on a third-level surface** (`neutral-100`, `neutral-900`) takes a border: its family's Secondary border if it is not interactive, its Default border if it is, and `border-disabled-default` when it is disabled (the light Disabled fill is the same Neutral 100 as the third surface).
+- **A soft (Secondary) fill on a third-level surface** (`neutral-100`, `neutral-900`) takes a border: its family's Secondary border if it is not interactive, its Default border if it is, and any disabled button with a fill (Primary, Neutral and Danger alike) takes `border-disabled-default` there, since the light Disabled fill is the same Neutral 100 as the third surface.
 - **No link or focusable control sits on a Neutral Secondary fill,** in either mode.
 - **Pressed.** Where the next step is not available, pressed goes the other way from hover (pushed in): in dark, that is Base Tertiary, Neutral and Elevated. In light, Base Tertiary pressed keeps the hover fill and adds an inset `border-base-tertiary-pressed`.
 
