@@ -238,6 +238,7 @@ function checkKept(
   did: string,
   [word, value]: [string, string | undefined],
 ): void {
+  if (before === after) return;
   const was = kept(before, word, value);
   const now = kept(after, word, value);
   was.forEach((one, index) => {
@@ -253,7 +254,7 @@ function checkSet(before: SearchReading, word: string, value: string): void {
   const did = `set ${word}:${value}`;
   const result = setDisplayOption(text, word, value);
   const gives = JSON.stringify(result);
-  const after = readAnyLength(result);
+  const after = result === text ? before : readAnyLength(result);
   const options = displayOptionsOf(after);
   const sameWord = (term: Term) => isFor(term, word, value);
   const left = after.terms.filter(sameWord).length;
@@ -274,7 +275,7 @@ function checkClear(before: SearchReading, word: string, value: string | undefin
   const did = value === undefined ? `clear ${word}:` : `clear ${word}:${value}`;
   const result = clearDisplayOption(text, word, value);
   const gives = JSON.stringify(result);
-  const after = readAnyLength(result);
+  const after = result === text ? before : readAnyLength(result);
   const left = after.terms.filter((term) => isFor(term, word, value)).length;
   if (left > 0) report("clear-removes", text, `${did} gives ${gives}: ${left} terms are left`);
   checkKept("clear-keeps-the-search", before, after, did, [word, value]);
