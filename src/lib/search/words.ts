@@ -442,6 +442,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Shops (#110): our own, a shop's slug or part of its name, as `shop:okc` or
   // `shop:"gaming hoard"`.
   shop: { built: true, comparisons: EQUALS },
+  // No data for these
   cube: { noData: "Scryfall doesn't publish its cube lists" },
   eur: { noData: NO_EUROS, comparesNumbers: true },
   tix: { noData: NO_TIX, comparesNumbers: true },

@@ -37,6 +37,7 @@ export const layoutWords: WordGroup = {
     artseries: layoutIs("art_series"),
     // Planes and phenomena.
     planar: layoutIs("planar"),
+    // The face words (#86).
     mdfc: layoutIs("modal_dfc"),
     dfc: doubleFaced,
     doublesided: doubleFaced,

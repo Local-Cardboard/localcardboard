@@ -77,7 +77,7 @@ function borderCondition(term: Term): SQL {
   return sql`${cardPrinting.borderColor} = lower(${term.value})`;
 }
 
-// A missing stamp still matches -stamp:oval on Scryfall (t:pest -stamp:oval, Oct 30, 2026).
+// A printing with no stamp still matches -stamp:oval on Scryfall (t:pest -stamp:oval, Oct 30, 2026).
 function stampCondition(term: Term): SQL {
   return sql`coalesce(${cardPrinting.securityStamp} = lower(${term.value}), false)`;
 }
