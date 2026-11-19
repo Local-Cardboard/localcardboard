@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [Local-Cardboard/localcardboard](https://github.com/Local-Cardboard/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) and M8 (search, spec #35) are merged, with search deepening (#173). M10 (deepening, spec #187) is built, as version 0.5.0, in its build PR (#188). GitHub Issues and milestones track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Nov 19, 2026 (overlapping import runs) |
+| **Last updated** | Nov 19, 2026 (Bun installs dependencies) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -95,7 +95,7 @@ flowchart LR
 | Web app | Next.js (React), TypeScript | Pre-rendered, cached card and shop pages; search with Scryfall's syntax and instant suggestions as you type; "near me" results |
 | Database | PostgreSQL with PostGIS | Cards, printings, tags, shops, stock, prices; distance queries; fuzzy name search; Scryfall's nested JSON |
 | Import jobs | TypeScript, scheduled on the server | Load Scryfall's cards and tags, MTGJSON's prices and shop stock; match each stock line to its exact Scryfall printing |
-| Package manager | npm | Installs dependencies and runs `package.json` scripts; ships with Node |
+| Package manager | Bun for installing, npm for scripts | Bun installs dependencies from `bun.lock`, hard-linked from one cache ([decision 86](adr/0086-bun-installs-dependencies.md)); npm runs `package.json` scripts on Node |
 | Database access | Drizzle | Thin typed layer over SQL, chosen because it stays close to raw SQL for PostGIS and the search parser |
 | Edge | Cloudflare free plan | CDN caching, SSL, DDoS protection |
 | Design | Paper | Screens and layouts (not part of the running system) |
