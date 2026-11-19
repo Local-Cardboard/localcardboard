@@ -141,7 +141,7 @@ Answered, except where marked:
 
 - The changelog's "Code Review v3" entry says reviews "auto-detect project rule files (e.g., `CLAUDE.md`, `.cursor/rules`)" ([changelog][changelog]).
 - `greptile onboard` "scans your checkout and imports **every** match as org-wide custom context: `CLAUDE.md` and `.claude/rules/**/*.md`, `AGENTS.md`, `.cursorrules` and `.cursor/rules/**/*.mdc`. There is no picker — anything it finds, it takes" ([CLI onboarding][clionb]).
-- For other folders, `.greptile/files.json` lists "Existing files the reviewer should read for context", each with a `path`, a `description` and an optional `scope` glob ("Files without a scope are included in every review") ([config reference][cfgref]). `docs/adr/`, `docs/architecture.md`, `GLOSSARY.md` and `CODING_STANDARDS.md` would go there, the ADRs best scoped to the code they govern. The docs show single files, not folders, so 77 ADRs would mean 77 entries or a few chosen ones (my reading).
+- For other folders, `.greptile/files.json` lists "Existing files the reviewer should read for context", each with a `path`, a `description` and an optional `scope` glob ("Files without a scope are included in every review") ([config reference][cfgref]). `docs/adr/`, `docs/architecture.md` and `GLOSSARY.md` would go there, the ADRs best scoped to the code they govern. The docs show single files, not folders, so 77 ADRs would mean 77 entries or a few chosen ones (my reading).
 - Rules can also be written in the dashboard (Memory → Custom rules), in `rules.md`, or as `rules` in `config.json`. Free-form `instructions` exist too ([custom standards][custom], [config reference][cfgref]).
 - My judgement: `CLAUDE.md`'s Hard rules (no storefront scraping, unaltered Scryfall images, User-Agent and rate limits, the MTGJSON/TCGplayer credit) are useful to a reviewer. Most of the rest, and all of `docs/agents/`, is session workflow that would add noise as review rules.
 
@@ -259,7 +259,7 @@ What each option changes in our docs and process:
 - Auto-approve PRs: **off**. Update pull request description: **off**. Status check: **off** (`statusCheck: false`), to keep the PR's checks to our one `CI`.
 - Strictness **2** (or 3 if noisy); comment types `logic` and `syntax`.
 - `ignorePatterns`: `drizzle/**/snapshot.json`, `package-lock.json`, `docs/research/**`, `test/fixtures/**`, `data/*.json`.
-- Context: `.greptile/files.json` naming `CLAUDE.md` (for its Hard rules), `CODING_STANDARDS.md`, `GLOSSARY.md`, `docs/architecture.md` and the ADRs that govern the code each scope covers. That is a repo file, so it lands through a PR; skip `docs/agents/`. Don't run `greptile onboard`, which imports every rule file it finds with "no picker".
+- Context: `.greptile/files.json` naming `CLAUDE.md` (for its Hard rules), `GLOSSARY.md`, `docs/architecture.md` and the ADRs that govern the code each scope covers. That is a repo file, so it lands through a PR; skip `docs/agents/`. Don't run `greptile onboard`, which imports every rule file it finds with "no picker".
 - Memory → Custom rules: approve no suggested rule without reading it.
 - Settings → Organization → Data & privacy, "Help us improve Greptile": Ronny's choice; off stops Greptile using our review activity to improve its product.
 - If Greptile is dropped later: Delete Organization (removes all its data), then uninstall the app on GitHub.

@@ -24,7 +24,7 @@ For a ticket that builds Scryfall search words. The ticket says which words or v
 - **A card's printings:** `card-printings.ts` in `src/db/search/`: `cardsWhose` finds the printings whose card's printings, all of them whatever the search matches, together pass an aggregate test (`prints>20`), from shown printings grouped by their card's key. The history test card is `historyLines` in `test/search-fixtures.ts`.
 - **Market prices:** `src/db/prices.ts`, the one reader of market prices (`marketPrice`, `printingMarketPrice`, `marketPricesByFinish`); a word never reads `card_price` itself.
 - **Patterns:** `postgresPattern` (`src/lib/search/patterns.ts`) turns a Scryfall `/…/` into a Postgres one.
-- **Value lists in SQL:** build the list as a named `const`, then put the name in the query (`CODING_STANDARDS.md`, Layout; lint checks it).
+- **Value lists in SQL:** build the list as a named `const`, then put the name in the query (lint checks it).
 
 ## One file per word group
 

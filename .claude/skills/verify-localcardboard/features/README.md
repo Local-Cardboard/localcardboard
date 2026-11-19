@@ -41,4 +41,4 @@ Keep implementation detail out of the map: user paths, commands, required state 
 - [Card search](./search.md): the search command's names, search words, pages, suggestions, ignored terms and refusals.
 - [Stock and the search area](./stock-and-area.md): which shops have a card, in-stock-only results, the search area, `shop:`, and made-up stock.
 - [Imports](./imports.md): the shop file import, the nightly imports' `--check`, and the run log.
-- [Site pages](./pages.md): the landing page, the development-only motion test page, and a missing page.
+- [Site pages](./pages.md): the home screen, the development-only motion test page, and a missing page.

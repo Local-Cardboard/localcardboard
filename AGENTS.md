@@ -17,8 +17,26 @@ Shows Magic players which local game shops have a card in stock, then sends them
 
 - **The design, the data model and their trade-offs:** `docs/architecture.md`; each decision with its reasons is one file in `docs/adr/` (decision 49 is `docs/adr/0049-*.md`).
 - **Anything a player or shop sees** (a colour, a type size, a gap, a component, a Paper board): `DESIGN.md` for what is decided and what is not; `docs/agents/design.md` for working in Paper.
+- **The product's words** (player, shop, printing, stock line, and the words to avoid): `GLOSSARY.md`. Adding a term or recording a decision: `docs/agents/domain.md`.
 - **Tests, migrations, imports, one-off scripts and CI:** `docs/agents/commands.md`.
 - **Where code lives and what depends on it:** `docs/agents/code-graph.md`.
 - **Scryfall** (its docs, a fact on scryfall.com, what its search answers): `docs/agents/scryfall.md`. Building a search word: `docs/agents/search-words.md`.
 - **Next.js:** the guides in `node_modules/next/dist/docs/`. They ship with the installed version, which has breaking changes from older ones.
 - **This server** (tools, paths, what's missing): `/home/lcb-claude/localcardboard/SERVER.local.md`. A worktree has no copy.
+
+## Rules and what enforces them
+
+| Rule | Enforced by |
+| --- | --- |
+| Server code's HTTP goes through `createHttpClient` | lint |
+| An import's command line, connection and exit go through `runImportCommand` | lint |
+| Staging tables and `COPY` live in `src/db/staging.ts` | lint |
+| An import reuses `OddRecordList`, `parseOrThrow`, `runImport` and `safetyBrake` instead of its own | reviewer |
+| Imports follow decisions 33, 34, 35, 36, 39 and 46 (`docs/adr/`); code that departs from one cites it | reviewer |
+| Each import's usage comment names its script and every flag it takes | `test/import-command.test.ts` |
+| That comment is accurate about what the import loads, when it runs and when each flag is used | reviewer |
+| Name a piece before putting it in a query or template literal | lint for a call nested in a `sql` call or a list joined in place; reviewer for other inline building |
+| A claim that a failure (git, GitHub, file system, database) is harmless has a test making that call fail, as #346's turned-down finding lacked | reviewer |
+| Code, tests, comments and `docs/agents` use `GLOSSARY.md`'s words | `test/glossary.test.ts`; reviewer for the words its `UNCHECKED` lists |
+| A term settled with Ronny goes into `GLOSSARY.md`, and a decision with a real trade-off into `docs/adr/`, in the same PR (`docs/agents/domain.md`) | reviewer; `test/decision-references.test.ts` for an ADR's layout and citations |
+| Motion inspector code avoids the four mistakes in `src/dev/motion-inspector/README.md` | reviewer |

@@ -136,7 +136,7 @@ start_web() {
   set_state WEB_PID "$(cat "$RUN_DIR/web.pid")"
   set_state WEB_PORT "$port"
   rm -f "$RUN_DIR/web.pid"
-  # Ready is the landing page answering 200, not the port being open.
+  # Ready is the home screen answering 200, not the port being open.
   curl -sf -o /dev/null --retry 30 --retry-connrefused --retry-delay 2 "http://127.0.0.1:$port/" ||
     die "the dev site didn't answer on port $port: see $RUN_DIR/web.log"
   say "dev site ready at http://127.0.0.1:$port"

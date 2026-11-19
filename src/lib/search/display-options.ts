@@ -10,7 +10,7 @@ import { canonicalValue, isDisplayOption, isSwitchOption } from "./words";
 
 // The display options in a search text (spec #174): the search words that change how
 // results are shown, not which cards match (GLOSSARY.md, "Display option"). Beside the
-// reader and writer, and like them with no database, so the search page's controls
+// reader and writer, and like them with no database, so the search screens' controls
 // (M5) read and write them in the browser as the search engine reads them on the server.
 
 export type Direction = "asc" | "desc";

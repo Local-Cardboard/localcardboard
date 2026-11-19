@@ -121,7 +121,7 @@ describe("readPrices", () => {
   });
 
   it("fails when a column we rely on is missing", async () => {
-    const header = priceLines[0]!.replace("priceProvider", "seller");
+    const header = priceLines[0]!.replace("priceProvider", "provider");
     await expect(prices([header, ...priceLines.slice(1)])).rejects.toThrow(
       "cardPrices.csv: no 'priceProvider' column, so MTGJSON's format may have changed; nothing was changed",
     );
