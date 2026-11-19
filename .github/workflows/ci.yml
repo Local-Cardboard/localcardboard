@@ -24,11 +24,10 @@ jobs:
     # Drafts are work in progress; CI runs once the PR is marked ready.
     if: github.event_name == 'push' || !github.event.pull_request.draft
     # Blacksmith's smallest runner: its free 3,000 minutes a month are counted
-    # in 2-CPU minutes, so a bigger runner spends them faster (decision 21). A
-    # bigger one buys nothing while test files take turns on one database (0.78
-    # cores busy, measured Nov 18, 2026); once they run in parallel it is worth
-    # one trial.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # in 2-CPU minutes, so a bigger runner spends them faster (decision 21).
+    # Test files run two at a time here, one per CPU. One trial on the 4-CPU
+    # runner (Nov 18, 2026) took 111 s against 119 s, for twice the minutes.
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     env:
       # Throwaway credentials for the service container below; nothing real.
