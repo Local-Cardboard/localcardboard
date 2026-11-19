@@ -1,13 +1,8 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const connections = vi.hoisted(() => ({ opened: 0, closed: 0 }));
-vi.mock("@/db/client", () => ({
-  connectForImport: () => {
-    connections.opened++;
-    return { close: async () => void connections.closed++ };
-  },
-}));
+const connectForImport = vi.hoisted(() => vi.fn(() => ({})));
+vi.mock("@/db/client", () => ({ connectForImport }));
 
 const { NIGHTLY_FLAGS, runImportCommand } = await import("@/imports/command");
 
@@ -18,7 +13,7 @@ const argv = process.argv;
 beforeEach(() => {
   printed = [];
   exitCode = undefined;
-  connections.opened = connections.closed = 0;
+  connectForImport.mockClear();
   vi.spyOn(console, "log").mockImplementation((line: string) => void printed.push(line));
   vi.spyOn(console, "warn").mockImplementation((line: string) => void printed.push(`warn ${line}`));
   vi.spyOn(console, "error").mockImplementation((line: string) => {
@@ -65,7 +60,7 @@ describe("a file loaded by hand (the shop file)", () => {
     withArgs("test/shops.json");
     await runImportCommand("import:shops", fileSteps(paths));
     expect(paths).toEqual(["data/shops.json", "test/shops.json"]);
-    expect(connections).toEqual({ opened: 2, closed: 2 });
+    expect(connectForImport).toHaveBeenCalledTimes(2);
     expect(exitCode).toBeUndefined();
   });
 
@@ -80,7 +75,7 @@ describe("a file loaded by hand (the shop file)", () => {
       ]);
       expect(exitCode).toBe(1);
       expect(paths).toEqual([]);
-      expect(connections.opened).toBe(0);
+      expect(connectForImport).not.toHaveBeenCalled();
     },
   );
 });
@@ -113,7 +108,7 @@ describe("a nightly import's outcome", () => {
     await runImportCommand("import:prices", nightly(failed("the price file is late")));
     expect(printed).toEqual(["error import:prices: the price file is late"]);
     expect(exitCode).toBe(1);
-    expect(connections).toEqual({ opened: 1, closed: 1 });
+    expect(connectForImport).toHaveBeenCalledOnce();
   });
 
   it("of several runs, prints each, a failed one by name, then peak memory, then exits 1 naming the failed", async () => {
@@ -139,7 +134,7 @@ describe("a nightly import's outcome", () => {
     withArgs("--check");
     await runImportCommand("import:prices", nightly(succeeded()));
     expect(printed).toEqual(["checked"]);
-    expect(connections.opened).toBe(0);
+    expect(connectForImport).not.toHaveBeenCalled();
   });
 });
 

@@ -1,5 +1,6 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { connectForImport } from "@/db/client";
 import { runImport, type ImportSource } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import { importRun } from "@/db/schema";
@@ -12,15 +13,14 @@ let database: TestDatabase;
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  // Where the stand-in source saves its snapshot. Temporary, as the run's one connection
-  // sees it, and gone when the test database closes.
-  await database.rows(sql`CREATE TEMPORARY TABLE stand_in_saved (line text NOT NULL)`);
+  await database.rows(sql`CREATE TABLE stand_in_saved (line text NOT NULL)`);
 });
 beforeEach(async () => {
   await database.rows(sql`TRUNCATE stand_in_saved`);
   await database.rows(sql`DELETE FROM import_run WHERE source = ${SOURCE}`);
 });
 afterAll(async () => {
+  await database.rows(sql`DROP TABLE stand_in_saved`);
   await database.close();
 });
 
@@ -40,12 +40,15 @@ interface StandInFile {
 }
 
 function standIn(file: StandInFile) {
-  const calls = { read: 0, readWith: [] as unknown[][] };
+  const calls = { find: 0, read: 0, readWith: [] as unknown[][] };
   let read = 0;
   const source: ImportSource<StandInFile, { lines: number; saved: number }> = {
     name: SOURCE,
     staging: STAGING,
-    find: async () => file,
+    find: async () => {
+      calls.find++;
+      return file;
+    },
     read: async (...args) => {
       const [found, stage] = args;
       calls.read += 1;
@@ -179,8 +182,7 @@ describe("runImport", () => {
     "waits for an overlapping run of the same source with the $first file first (force=$force), then logs $status",
     { timeout: 15_000 },
     async ({ first, force, snapshot, status }, { onTestFinished }) => {
-      const other = await openTestDatabase();
-      onTestFinished(() => other.close());
+      const other = connectForImport();
       await database.rows(sql`CREATE TABLE stand_in_snapshot AS SELECT 'initial'::text AS line`);
       onTestFinished(async () => {
         await database.rows(sql`DROP TABLE stand_in_snapshot`);
@@ -201,18 +203,18 @@ describe("runImport", () => {
       const [firstFile, waitingFile] =
         first === "newer" ? [newerFile, olderFile] : [olderFile, newerFile];
       const waiting = standIn(waitingFile);
-      const [backend] = await other.rows<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`);
-      const blockedByFirst = sql`SELECT 1 WHERE pg_backend_pid() = ANY(pg_blocking_pids(${backend!.pid}))`;
+      const blockedByFirst = sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
+        AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
 
       let waitingRun: ReturnType<typeof runImport> | undefined;
-      let readsBeforeCommit: number | undefined;
+      let findsBeforeCommit: number | undefined;
       const firstOutcome = await runImport(database.db, {
         ...standIn(firstFile).source,
         async save(tx) {
           const counts = await saveSnapshot(tx);
-          waitingRun = runImport(other.db, { ...waiting.source, save: saveSnapshot }, { force });
+          waitingRun = runImport(other, { ...waiting.source, save: saveSnapshot }, { force });
           await expect.poll(() => rows(tx, blockedByFirst), { timeout: 10_000 }).toHaveLength(1);
-          readsBeforeCommit = waiting.calls.read;
+          findsBeforeCommit = waiting.calls.find;
           return counts;
         },
       });
@@ -223,7 +225,7 @@ describe("runImport", () => {
         .soft(await database.rows(sql`SELECT line FROM stand_in_snapshot`))
         .toEqual([{ line: snapshot }]);
       expect.soft(waitingOutcome).toMatchObject({ status, fileUri: waitingFile.uri });
-      expect.soft(readsBeforeCommit).toBe(0);
+      expect.soft(findsBeforeCommit).toBe(0);
       expect.soft(waiting.calls.read).toBe(status === "succeeded" ? 1 : 0);
       expect(await runs()).toMatchObject([
         { status: "succeeded", fileUpdatedAt: firstFile.updatedAt, fileUri: firstFile.uri },
@@ -286,13 +288,10 @@ describe("runImport", () => {
   });
 
   describe("a failed run changes nothing, logs a failed row and returns a failed outcome", () => {
-    const staged = async () =>
-      (
-        await rows<{ table: string | null }>(
-          database.db,
-          sql`SELECT to_regclass('stand_in_staging')::text AS table`,
-        )
-      )[0]!.table;
+    const stagingTables = () =>
+      database.rows(
+        sql`SELECT relname FROM pg_class WHERE relname = 'stand_in_staging' AND relpersistence = 't'`,
+      );
 
     it("when saving fails, rolling back the saved snapshot with its success row", async () => {
       const failing = standIn(file({ failSaving: new Error("the merge broke") }));
@@ -315,7 +314,7 @@ describe("runImport", () => {
           error: "the merge broke",
         },
       ]);
-      expect(await staged()).toBeNull();
+      expect(await stagingTables()).toEqual([]);
     });
 
     it("when reading fails part way, keeping what was read so far", async () => {
@@ -325,7 +324,7 @@ describe("runImport", () => {
       expect(await runs()).toMatchObject([
         { status: "failed", counts: { lines: 2, peakMemoryMb: peakMemory } },
       ]);
-      expect(await staged()).toBeNull();
+      expect(await stagingTables()).toEqual([]);
     });
 
     it("when a safety brake stops it, logging what the brake would have removed", async () => {

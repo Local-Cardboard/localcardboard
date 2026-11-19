@@ -15,7 +15,7 @@
 // It is a development seeder, not an import, so it logs no run and doesn't use the
 // shared import code.
 import { sql } from "drizzle-orm";
-import { connectForImport } from "@/db/client";
+import { getDb } from "@/db/client";
 import { type Db, rows } from "@/db/query";
 import { marketPrice } from "@/db/prices";
 import { cardPrinting, type Finish, finishes, shop } from "@/db/schema";
@@ -118,13 +118,11 @@ async function main() {
   const problem = developmentDatabaseProblem(url, process.env);
   if (problem) throw new Error(problem);
 
-  const connection = connectForImport();
+  const db = getDb();
   try {
-    const db = connection.getSession();
-    const connected = databaseFactsProblem(await readDatabaseFacts(db));
-    if (connected) throw new Error(connected);
-
     const written = await db.transaction(async (tx) => {
+      const connected = databaseFactsProblem(await readDatabaseFacts(tx));
+      if (connected) throw new Error(connected);
       const picks = await pickMadeUpStock(tx);
       const shops = await rows<{ slug: string }>(tx, sql`SELECT ${shop.slug} AS slug FROM ${shop}`);
       const arrivedAt = new Date();
@@ -138,7 +136,7 @@ async function main() {
     });
     console.log(`dev-stock: ${written} made-up stock lines written`);
   } finally {
-    await connection.close();
+    await db.$client.end();
   }
 }
 

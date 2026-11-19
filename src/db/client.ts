@@ -1,7 +1,10 @@
+import { DrizzleQueryError } from "drizzle-orm";
+import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import { Client } from "pg";
 import postgres, { type Sql } from "postgres";
 import { getDatabaseUrl } from "@/lib/env";
-import { copyRows, withStager, type ImportSession } from "./staging";
+import { copyRows, type ImportDb } from "./staging";
 
 // $client lets a one-off job close the connection when it's done.
 type Db = PostgresJsDatabase & { $client: Sql };
@@ -14,35 +17,27 @@ export function getDb(): Db {
   return db;
 }
 
-export function connectForImport() {
-  const url = getDatabaseUrl();
-  let session: (Db & ImportSession) | undefined;
-  let closed = false;
-
-  function getSession(): Db & ImportSession {
-    if (closed) throw new Error("the import connection is closed");
-    if (session) return session;
-    const client = postgres(url, {
-      max: 1,
-      max_lifetime: 0,
-      onnotice: () => {},
-      // postgres.js 3 can reject begin() on disconnect while its callback is still
-      // running. The callback must never send a statement on a replacement connection.
-      onclose: () => void discard(),
-    });
-    function discard(): Promise<void> {
-      if (session?.$client === client) session = undefined;
-      return client.end({ timeout: 0 });
-    }
-    session = withStager(drizzle({ client }), copyRows(client), discard);
-    return session;
-  }
-
+export function connectForImport(): ImportDb {
+  const connectionString = getDatabaseUrl();
   return {
-    getSession,
-    async close() {
-      closed = true;
-      await session?.$client.end();
+    async withSession(work) {
+      // A paused save stays on the backend that took the source lock (decision 85).
+      const client = new Client({ connectionString });
+      // A disconnect between queries emits 'error', sometimes more than once.
+      // Keep the cause for the next failed query, including after a paused read.
+      let disconnect: Error | undefined;
+      client.on("error", (error) => {
+        disconnect ??= error;
+      });
+      try {
+        await client.connect();
+        return await work(drizzlePg({ client }), copyRows(client));
+      } catch (error) {
+        if (disconnect && error instanceof DrizzleQueryError) throw disconnect;
+        throw error;
+      } finally {
+        await client.end();
+      }
     },
   };
 }

@@ -1,9 +1,8 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { connectForImport } from "@/db/client";
 import { rows, type Db } from "@/db/query";
-import { createStaging, dropStaging, insertRows, type StagingRow } from "@/db/staging";
-import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
+import { createStaging, insertRows, type Stager, type StagingRow } from "@/db/staging";
+import { openTestDatabase, type TestDatabase } from "./db";
 
 let database: TestDatabase;
 
@@ -35,40 +34,23 @@ const asStaged = [
   { id: 2, note: "plain", data: [] },
 ];
 
-async function roundTrip(db: Db, stage: (rows: StagingRow[]) => Promise<void>) {
+async function roundTrip(db: Db, stage: Stager) {
   await createStaging(db, TABLES);
-  try {
-    await stage(sample);
-    return await rows(db, sql`SELECT id, note, data FROM staging_test ORDER BY id`);
-  } finally {
-    await dropStaging(db, TABLES);
-  }
+  await stage(TABLES.sample, sample);
+  return rows(db, sql`SELECT id, note, data FROM staging_test ORDER BY id`);
 }
 
 describe("staging", () => {
   // Real Postgres also stages the Scryfall sets and symbols by inserts.
   it("stages text and JSON exactly as given by inserts", async () => {
-    const { db } = database;
-    expect(await roundTrip(db, (rows) => insertRows(db, TABLES.sample, rows))).toEqual(asStaged);
+    const staged = await database.db.withSession((db) =>
+      roundTrip(db, (table, rows) => insertRows(db, table, rows)),
+    );
+    expect(staged).toEqual(asStaged);
   });
 
   // COPY on real Postgres, inserts on PGlite: how the import tests stage rows.
-  it("stages text and JSON exactly as given through the test database's own stager", async () => {
-    const { db } = database;
-    expect(await roundTrip(db, (rows) => db.stageRows(TABLES.sample, rows))).toEqual(asStaged);
+  it("stages text and JSON exactly as given through an import session", async () => {
+    expect(await database.db.withSession(roundTrip)).toEqual(asStaged);
   });
-
-  // The nightly imports' connection, which stages with COPY.
-  it.runIf(hasRealPostgres)(
-    "stages text and JSON exactly as given through an import connection",
-    async () => {
-      const connection = connectForImport();
-      try {
-        const db = connection.getSession();
-        expect(await roundTrip(db, (rows) => db.stageRows(TABLES.sample, rows))).toEqual(asStaged);
-      } finally {
-        await connection.close();
-      }
-    },
-  );
 });

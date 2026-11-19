@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { Sql } from "postgres";
+import { escapeIdentifier, type Client } from "pg";
+import { from as copyFrom } from "pg-copy-streams";
 import type { Db } from "./query";
 
 // Imports fill staging tables, then merge them into the real tables in SQL.
@@ -30,30 +31,16 @@ export async function createStaging(
   }
 }
 
-export async function dropStaging(
-  db: Db,
-  tables: Readonly<Record<string, StagingTable>>,
-): Promise<void> {
-  for (const table of Object.values(tables)) {
-    await db.execute(sql.raw(`DROP TABLE IF EXISTS ${table.name}`));
-  }
-}
-
 type StagingRows = AsyncIterable<StagingRow> | Iterable<StagingRow>;
 
 // A way to put rows into a staging table, which a source's reading is handed: the
 // import connection's own for a run, `drainRows` for `--check`. It must read every row.
 export type Stager = (table: StagingTable, rows: StagingRows) => Promise<void>;
 
-// A run's physical connection owns its source lock and temporary staging tables.
-export type ImportSession = Db & {
-  stageRows: Stager;
-  discard(): Promise<void>;
-};
-
-// A run keeps the session it started on. Its failure row can use a replacement.
+// The lock, staging tables and save transaction belong to one physical session.
+// Leaving the callback releases that session, even if the file or connection failed.
 export interface ImportDb {
-  getSession(): ImportSession;
+  withSession<T>(work: (db: Db, stage: Stager) => Promise<T>): Promise<T>;
 }
 
 // `--check`'s stager: reads every row, so the reading runs to its end, and keeps none.
@@ -61,21 +48,13 @@ export const drainRows: Stager = async (_table, rows) => {
   for await (const row of rows) void row;
 };
 
-export function withStager<T extends Db>(
-  db: T,
-  stageRows: Stager,
-  discard: () => Promise<void>,
-): T & ImportSession {
-  return Object.assign(db, { stageRows, discard });
-}
-
 // For the real jobs: streams rows into Postgres with COPY, with backpressure, so
 // only a few are in memory at once. `client` is the import connection's own.
-export function copyRows(client: Sql): Stager {
+export function copyRows(client: Client): Stager {
   return async (table, rows) => {
-    const columns = Object.keys(table.columns);
-    const writable =
-      await client`COPY ${client(table.name)} (${client(columns)}) FROM STDIN`.writable();
+    const target = escapeIdentifier(table.name);
+    const columns = Object.keys(table.columns).map(escapeIdentifier).join(", ");
+    const writable = client.query(copyFrom(`COPY ${target} (${columns}) FROM STDIN`));
     await pipeline(Readable.from(copyLines(rows)), writable);
   };
 }
