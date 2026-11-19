@@ -44,6 +44,8 @@ What is settled next, in order (Ronny, Nov 18, 2026). An item waits until the fi
 5. Screens, phone first; then the light versions.
 6. Wide screens and breakpoints.
 
+Before the first board is built in code, its tokens go into Tailwind's theme, ui-sdk's default look comes out and the board's component rules go into `@shadcn/lint`: issue #495 (decision 88).
+
 ## Who does what
 
 - **Ronny leads.** Each component starts from the frame he brings into Paper, and he picks and approves.
