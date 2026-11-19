@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
-import { rows, withTimeLimit, type Db } from "@/db/query";
+import { DeadlineExceeded, readsBefore, rows, type Db, type TimedRead } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import {
   cardKey,
@@ -160,6 +160,7 @@ const DEFAULT_PAGE_SIZE = 175;
 export const TIME_LIMIT_MS = 5_000;
 
 export async function search(db: Db, request: SearchRequest): Promise<SearchResult> {
+  const read = readsBefore(db, performance.now() + TIME_LIMIT_MS);
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE } = request;
   const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds(), area };
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
@@ -169,47 +170,43 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
 
-  const unchecked = readSearch(text);
-  if (!unchecked.ok) {
-    return { ok: false, refusal: "too-long", message: unchecked.message, warnings: [] };
+  const reading = readSearch(text);
+  if (!reading.ok) {
+    return { ok: false, refusal: "too-long", message: reading.message, warnings: [] };
   }
-  // The display options in effect (display-options.ts), from this same reading, so the
-  // terms they replace are its own.
-  const displayOptions = displayOptionsOf(unchecked);
-  const reading = await withTermsChecked(
-    db,
-    withReplaced(unchecked, displayOptions.replaced),
-    context,
-  );
-  const warnings = warningsFor(reading, await keptWarnings(db, reading, context));
-  const refuse = (refusal: Refusal, message: string): SearchResult => ({
-    ok: false,
-    refusal,
-    message,
-    warnings,
-  });
-
-  // A display option inside brackets refuses the whole search, as on Scryfall.
-  const [bracketedOption] = displayOptions.bracketed;
-  if (bracketedOption) {
-    const { typed } = bracketedOption;
-    const named = SHORTHANDS.has(typed) ? typed : `${typed.toLowerCase()}:`;
-    return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
-  }
-  const order = resultOrder(displayOptions.order, displayOptions.direction);
-  // Without prefer:, as the order says (order:usd's cheapest printing, #145).
-  const preference = displayOptions.prefer ?? order.pick;
-  const filter = withoutIgnored(withoutDisplayOptions(reading.root));
-  if (!filter && warnings.length > 0) {
-    return refuse(
-      "all-ignored",
-      "Every search word was ignored, so there's nothing to search for.",
-    );
-  }
-  // include: words switch results on; with nothing else, there's nothing to search for.
-  if (!filter) return refuse("empty", "Type something to search for.");
-
+  const displayOptions = displayOptionsOf(reading);
+  const kept: SearchWarning[] = [];
   try {
+    await markIgnoredTerms(read, reading, context, displayOptions.replaced);
+    await collectKeptWarnings(read, reading, context, kept);
+    const warnings = warningsFor(reading, kept);
+    const refuse = (refusal: Refusal, message: string): SearchResult => ({
+      ok: false,
+      refusal,
+      message,
+      warnings,
+    });
+
+    // A display option inside brackets refuses the whole search, as on Scryfall.
+    const [bracketedOption] = displayOptions.bracketed;
+    if (bracketedOption) {
+      const { typed } = bracketedOption;
+      const named = SHORTHANDS.has(typed) ? typed : `${typed.toLowerCase()}:`;
+      return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
+    }
+    const order = resultOrder(displayOptions.order, displayOptions.direction);
+    // Without prefer:, as the order says (order:usd's cheapest printing, #145).
+    const preference = displayOptions.prefer ?? order.pick;
+    const filter = withoutIgnored(withoutDisplayOptions(reading.root));
+    if (!filter && warnings.length > 0) {
+      return refuse(
+        "all-ignored",
+        "Every search word was ignored, so there's nothing to search for.",
+      );
+    }
+    // include: words switch results on; with nothing else, there's nothing to search for.
+    if (!filter) return refuse("empty", "Type something to search for.");
+
     const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter);
     const printing = condition(filter, "printing", context);
     const pair = hasCopyWord(filter) ? condition(filter, "pair", context) : undefined;
@@ -219,7 +216,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
       area,
       result: resultKey(displayOptions.unique),
     };
-    const found = await findCards(db, {
+    const found = await findCards(read, {
       fitting,
       includeUnstocked: displayOptions.unstockedShown,
       preference,
@@ -228,12 +225,17 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
       pageSize,
     });
     const didYouMean = foundNothing(found)
-      ? await suggestionIfInTime(db, filter, extras, text)
+      ? await suggestionIfInTime(read, filter, extras, text)
       : undefined;
     return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
   } catch (error) {
-    if (!isStatementTimeout(error)) throw error;
-    return refuse("timed-out", "This search took too long. Narrow your search and try again.");
+    if (!isSearchTimeout(error)) throw error;
+    return {
+      ok: false,
+      refusal: "timed-out",
+      message: "This search took too long. Narrow your search and try again.",
+      warnings: warningsFor(reading, kept),
+    };
   }
 }
 
@@ -245,79 +247,48 @@ function foundNothing({ total, leftOut }: { total: number; leftOut: number }): b
 
 // "Did you mean" (#49): none, rather than a refusal, when the lookup takes too long.
 async function suggestionIfInTime(
-  db: Db,
+  read: TimedRead,
   filter: Part,
   extras: SQL,
   text: string,
 ): Promise<DidYouMean | undefined> {
   try {
-    return await suggestCorrection(db, filter, extras, text);
+    return await suggestCorrection(read, filter, extras, text);
   } catch (error) {
-    if (!isStatementTimeout(error)) throw error;
+    if (!isSearchTimeout(error)) throw error;
     return undefined;
   }
 }
 
-// The reading with the terms only the database can check ignored, with a reason, as
-// on Scryfall:
+// The checks only the database can make, as on Scryfall:
 // - a pattern PostgreSQL can't read, in PostgreSQL's own words: `t:/(/ t:pest` finds
 //   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced";
 // - a value the database doesn't know (a word group's checks), such as a date's set
 //   code, or a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the
 //   card, and says "Unknown keyword “fly”" (both Oct 30, 2026).
-async function withTermsChecked(
-  db: Db,
+async function markIgnoredTerms(
+  read: TimedRead,
   reading: SearchReading,
   context: SearchContext,
-): Promise<SearchReading> {
-  const problems = new Map<Term, IgnoredTreatment>();
+  replaced: Term[],
+): Promise<void> {
+  for (const term of replaced) {
+    term.treatment = { kind: "replaced", reason: `a later ${term.word}: replaces it` };
+  }
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
     if (term.form === "regex") {
-      const problem = await patternProblem(db, postgresPattern(term.value));
-      if (problem) problems.set(term, { kind: "invalid", reason: `invalid pattern: ${problem}` });
+      const problem = await patternProblem(read, postgresPattern(term.value));
+      if (problem) term.treatment = { kind: "invalid", reason: `invalid pattern: ${problem}` };
     } else {
       const checks = [groupChecks[term.word]?.(term, context) ?? []].flat();
       for (const check of checks) {
-        if (await isKnown(db, check.known)) continue;
-        problems.set(term, { kind: "unknown", reason: check.reason });
+        if (await read((tx) => isKnown(tx, check.known))) continue;
+        term.treatment = { kind: "unknown", reason: check.reason };
         break;
       }
     }
   }
-  return withTreatments(reading, problems);
-}
-
-// The reading with the display option terms a later one replaces (the reading's own
-// terms, display-options.ts) ignored with a warning, where Scryfall ignores them with
-// none (Nov 2, 2026). Before the database checks, which then skip them.
-function withReplaced(reading: SearchReading, replaced: Term[]): SearchReading {
-  const treatments = new Map<Term, IgnoredTreatment>();
-  for (const term of replaced) {
-    treatments.set(term, { kind: "replaced", reason: `a later ${term.word}: replaces it` });
-  }
-  return withTreatments(reading, treatments);
-}
-
-type IgnoredTreatment = Exclude<Treatment, { kind: "searched" }>;
-
-function withTreatments(
-  reading: SearchReading,
-  treatments: Map<Term, IgnoredTreatment>,
-): SearchReading {
-  if (treatments.size === 0) return reading;
-
-  const checked = (term: Term): Term => {
-    const treatment = treatments.get(term);
-    return treatment ? { ...term, treatment } : term;
-  };
-  const rebuilt = (part: Part): Part =>
-    part.type === "term" ? checked(part) : { ...part, parts: part.parts.map(rebuilt) };
-  return {
-    ...reading,
-    root: reading.root && rebuilt(reading.root),
-    terms: reading.terms.map(checked),
-  };
 }
 
 async function isKnown(db: Db, known: SQL): Promise<boolean> {
@@ -327,9 +298,9 @@ async function isKnown(db: Db, known: SQL): Promise<boolean> {
 
 // What PostgreSQL finds wrong with a pattern, if anything. In a transaction of its
 // own (a savepoint inside another), so the error can't spoil a caller's.
-async function patternProblem(db: Db, pattern: string): Promise<string | undefined> {
+async function patternProblem(read: TimedRead, pattern: string): Promise<string | undefined> {
   try {
-    await db.transaction((tx) => tx.execute(sql`SELECT '' ~ ${pattern}`));
+    await read((tx) => tx.execute(sql`SELECT '' ~ ${pattern}`));
     return undefined;
   } catch (error) {
     const invalid = causeWithCode(error, INVALID_REGULAR_EXPRESSION);
@@ -342,20 +313,19 @@ async function patternProblem(db: Db, pattern: string): Promise<string | undefin
 // group's kept warning (word-group.ts), such as shop:'s (decision 74). Unlike an
 // ignored term, shop:nowhere t:goblin finds nothing, and shop:nowhere or t:goblin the
 // goblins.
-async function keptWarnings(
-  db: Db,
+async function collectKeptWarnings(
+  read: TimedRead,
   reading: SearchReading,
   context: SearchContext,
-): Promise<SearchWarning[]> {
-  const found: SearchWarning[] = [];
+  found: SearchWarning[],
+): Promise<void> {
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
-    const warning = await groupKeptWarnings[term.word]?.(db, term, context);
+    const warning = await groupKeptWarnings[term.word]?.(read, term, context);
     if (!warning) continue;
     const { span } = term;
     found.push({ text: reading.text.slice(span.start, span.end), ...warning, span });
   }
-  return found;
 }
 
 // Every ignored term and skipped stretch, and the kept terms' warnings, in the order of
@@ -551,17 +521,16 @@ interface FindOptions {
 }
 
 async function findCards(
-  db: Db,
+  read: TimedRead,
   { fitting, includeUnstocked, preference, order, page, pageSize }: FindOptions,
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
-  // One statement finds the page and the total, so the limit covers the whole search.
   const matching = matchingAndFitting(fitting);
   const shops = resultShops();
   const inStockColumn = inStock(sql`matching.result`);
   const representative = representativeOrder(preference);
   const display = shownPrintingJson(sql`placed.scryfall_id`);
   const shopsColumn = shopsJson(sql`placed.result`, fitting.area);
-  return withTimeLimit(db, TIME_LIMIT_MS, async (tx) => {
+  return read(async (tx) => {
     const found = await rows<PageRow>(
       tx,
       sql`
@@ -613,8 +582,8 @@ async function findCards(
 }
 
 // Postgres stops a statement past its timeout with "query_canceled" (57014).
-function isStatementTimeout(error: unknown): boolean {
-  return causeWithCode(error, "57014") !== undefined;
+function isSearchTimeout(error: unknown): boolean {
+  return error instanceof DeadlineExceeded || causeWithCode(error, "57014") !== undefined;
 }
 
 const INVALID_REGULAR_EXPRESSION = "2201B";
