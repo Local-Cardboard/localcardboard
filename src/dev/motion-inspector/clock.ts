@@ -115,8 +115,6 @@ export class VirtualClock {
     this.anchorReal = realNow;
   }
 
-  // ---- timers ----
-
   setTimeout(handler: Handler, delay = 0, args: unknown[] = []): number {
     return this.addTimer(handler, delay, args, false);
   }
@@ -222,8 +220,6 @@ export class VirtualClock {
     this.lastRafTs = Math.max(this.lastRafTs, target);
     this.dispatchFrame(target);
   }
-
-  // ---- requestAnimationFrame ----
 
   requestAnimationFrame(cb: (ts: number) => void): number {
     const id = this.nextId++;

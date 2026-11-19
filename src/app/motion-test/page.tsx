@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-// The motion inspector's test page (src/dev/motion-inspector/README.md): eight
-// kinds of motion to try the inspector on, and the deck-search icon. A
-// development tool, not part of the site. It loads with require() inside the check, so production
-// builds answer 404 and hold none of the page or the Motion library.
+// Requiring the test page inside the development check keeps Motion out of production builds.
+// See src/dev/motion-inspector/README.md.
 
 export const metadata: Metadata = {
   title: "Motion test page",

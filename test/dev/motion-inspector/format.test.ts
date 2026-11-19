@@ -1154,7 +1154,6 @@ describe("formatExport: two annotations, two blocks", () => {
       "- React components: <App> <AccountMenu> <MenuItem>",
       "- Source: src/components/AccountMenu.tsx:52",
     ]);
-    // The motion of the group it rides in.
     expect(block(2)).toContain(
       '  - opacity (500ms cubic-bezier(0.7, 0, 0.84, 0) @ 8%) (on ancestor div.menu "Account menu")',
     );

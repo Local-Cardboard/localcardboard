@@ -1,9 +1,5 @@
-// Whether an icon beside a label looks evenly spaced, not just measures evenly
-// (Emil Kowalski's ui-polish, "Align by eye, not by math"). A Lucide icon sits in
-// a square box, and each glyph leaves a different empty margin inside it: a
-// chevron's is nearly three times a map pin's. So the box is cropped to the
-// drawing, and the icon's side of the button is padded one spacing step less than
-// the label's side. DESIGN.md, "Icons", states the rule; this checks it.
+// Lucide glyphs leave different margins in the same square. Crop to the drawing and give
+// the icon side one spacing step less padding (DESIGN.md, "Icons"; Emil Kowalski's ui-polish).
 
 // The visible margin between the drawing and the edge of its box, as a share of
 // the icon's height: 2 to 3px for a 20px icon.

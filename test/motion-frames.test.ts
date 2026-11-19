@@ -6,8 +6,6 @@ import { parseStep } from "../src/tools/browser";
 import { findChromium } from "../src/tools/chromium.mjs";
 import { freeze, layout, parseFrames } from "../src/tools/motion-frames";
 
-// motion:frames (src/tools/motion-frames.ts) is the agent's one tool for still
-// frames of an animation; a wrong option should say so, not draw the wrong thing.
 describe("motion:frames' command line", () => {
   it("reads steps and options", () => {
     const o = parseFrames([
@@ -73,7 +71,6 @@ describe("motion:frames' command line", () => {
   });
 });
 
-// Fake animations: what freeze reads and writes of each.
 const animation = (playState: AnimationPlayState, currentTime: number, playbackRate = 1) => ({
   playState,
   currentTime: currentTime as CSSNumberish | null,

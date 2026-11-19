@@ -4,7 +4,6 @@ const DURATION = 1000;
 const DISTANCE = 200;
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 
-// JS-driven: requestAnimationFrame + performance.now, writes inline transform each frame.
 export function RafBox() {
   const boxRef = useRef<HTMLDivElement>(null);
   const forward = useRef(true);

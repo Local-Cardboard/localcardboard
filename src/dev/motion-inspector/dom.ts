@@ -1,5 +1,3 @@
-// DOM helpers shared by the engine, capture and shortcuts.
-
 import { labelOf, selectorHook, TEXT_LIMIT, type LabelParts } from "./names";
 
 /** Our panel's host element carries this attribute. */

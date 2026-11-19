@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCopy } from "../src/tools/motion-copy";
 
-// motion:copy (src/tools/motion-copy.ts) prints the inspector's copy of a
-// scripted take; a wrong option should say so, not print the wrong take's copy.
 describe("motion:copy's command line", () => {
   it("reads steps and options", () => {
     expect(
