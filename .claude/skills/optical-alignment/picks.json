@@ -2,6 +2,7 @@
   "features": {
     "mark": [
       "arrow-up-right",
+      "button",
       "checkbox",
       "chevron",
       "circle",
@@ -11,13 +12,15 @@
       "dot",
       "download",
       "initial",
+      "moon",
       "pin",
       "play",
       "plus",
       "search",
+      "spinner",
       "text"
     ],
-    "trait": ["bottom-heavy", "pointed", "symmetric", "tall-or-solid", "thin-short"],
+    "trait": ["bottom-heavy", "left-heavy", "pointed", "symmetric", "tall-or-solid", "thin-short"],
     "setting": [
       "above-button",
       "after-label",
@@ -28,7 +31,9 @@
       "beside-image",
       "beside-multiline",
       "beside-square",
-      "in-pill"
+      "beside-text-block",
+      "in-pill",
+      "in-round-button"
     ]
   },
   "rules": [
@@ -53,9 +58,15 @@
       "note": "Toward the point, which is to the right in every pick so far."
     },
     {
+      "id": "tall-or-solid-alone-stays-horizontally",
+      "when": { "trait": "tall-or-solid", "setting": ["alone-in-circle", "alone-in-square"] },
+      "axis": "x",
+      "move": 0
+    },
+    {
       "id": "icon-alone-stays-vertically",
       "when": {
-        "trait": ["pointed", "symmetric", "tall-or-solid"],
+        "trait": ["left-heavy", "pointed", "symmetric", "tall-or-solid"],
         "setting": ["alone-in-circle", "alone-in-square"]
       },
       "axis": "y",
@@ -67,6 +78,13 @@
       "axis": "y",
       "move": -1,
       "note": "Agrees with Apple's guidance."
+    },
+    {
+      "id": "left-heavy-alone-moves-right",
+      "when": { "trait": "left-heavy", "setting": "alone-in-square" },
+      "axis": "x",
+      "move": 1,
+      "note": "Away from the ink, toward the bite."
     },
     {
       "id": "text-in-pill-stays-vertically",
@@ -90,6 +108,19 @@
       "note": "Cause not measured."
     },
     {
+      "id": "label-in-round-button-stays-vertically",
+      "when": { "mark": "text", "setting": "in-round-button" },
+      "axis": "y",
+      "move": 0
+    },
+    {
+      "id": "label-in-round-button-stays-horizontally",
+      "when": { "mark": "text", "setting": "in-round-button" },
+      "axis": "x",
+      "move": 0,
+      "note": "Tag text in a small pill moves 1px right (12, 13); a label in a round-ended button does not (34)."
+    },
+    {
       "id": "digit-in-circle-rises",
       "when": { "mark": "digit", "setting": "alone-in-circle" },
       "axis": "y",
@@ -106,6 +137,13 @@
       "when": { "setting": "beside-multiline" },
       "axis": "y",
       "move": "first-line-centre"
+    },
+    {
+      "id": "item-beside-text-block-drops",
+      "when": { "setting": "beside-text-block" },
+      "axis": "y",
+      "move": 1,
+      "note": "An item about as tall as the lines beside it, centred on the whole block, drops below the block's centre."
     },
     {
       "id": "currency-sign-rises",
@@ -403,6 +441,78 @@
       "pick": 0,
       "source": "chat",
       "note": "Judged from a rows image, not on the Paper page."
+    },
+    {
+      "id": "26",
+      "case": "Search icon (20) alone in a 44 square button, horizontal",
+      "features": { "mark": "search", "traits": ["tall-or-solid"], "setting": "alone-in-square" },
+      "axis": "x",
+      "pick": 0,
+      "source": "pin"
+    },
+    {
+      "id": "27",
+      "case": "Spinner (Lucide loader arc, box 21 by 20, viewBox -0.6 0 25.2 24) before \"Saving…\" in a 44 button, vertical",
+      "features": { "mark": "spinner", "traits": ["tall-or-solid"], "setting": "before-label" },
+      "axis": "y",
+      "pick": 0,
+      "source": "pin"
+    },
+    {
+      "id": "30",
+      "case": "Outline moon (20) alone in a 44 square button, vertical",
+      "features": { "mark": "moon", "traits": ["left-heavy"], "setting": "alone-in-square" },
+      "axis": "y",
+      "pick": 0,
+      "source": "pin"
+    },
+    {
+      "id": "31",
+      "case": "Outline moon (20) alone in a 44 square button, horizontal",
+      "features": { "mark": "moon", "traits": ["left-heavy"], "setting": "alone-in-square" },
+      "axis": "x",
+      "pick": 1,
+      "source": "pin"
+    },
+    {
+      "id": "32",
+      "case": "Filled moon (20) alone in a 44 square button, vertical",
+      "features": { "mark": "moon", "traits": ["left-heavy"], "setting": "alone-in-square" },
+      "axis": "y",
+      "pick": 0,
+      "source": "pin"
+    },
+    {
+      "id": "33",
+      "case": "Filled moon (20) alone in a 44 square button, horizontal",
+      "features": { "mark": "moon", "traits": ["left-heavy"], "setting": "alone-in-square" },
+      "axis": "x",
+      "pick": 1,
+      "source": "pin"
+    },
+    {
+      "id": "34",
+      "case": "Label \"Button\" 14/20 500 alone in a 44-high full-radius button, horizontal",
+      "features": { "mark": "text", "setting": "in-round-button" },
+      "axis": "x",
+      "pick": 0,
+      "source": "pin"
+    },
+    {
+      "id": "35",
+      "case": "Label \"Button\" 14/20 500 alone in a 44-high full-radius button, vertical",
+      "features": { "mark": "text", "setting": "in-round-button" },
+      "axis": "y",
+      "pick": 0,
+      "source": "pin"
+    },
+    {
+      "id": "36",
+      "case": "A 44 \"Go to shop\" button beside a two-line price block (\"$4.99\" 16/24 600 over \"Lowest nearby\" 13/18, 4 apart) in a phone bottom bar, centred on the block; the button moves, vertical",
+      "features": { "mark": "button", "setting": "beside-text-block" },
+      "axis": "y",
+      "pick": 1,
+      "source": "pin"
     }
   ]
 }

@@ -396,12 +396,18 @@ function edgesToInk(container: Box, ink: Box): string {
 // Commissioner Label 14/20 weight 500, Lucide icons 20px stroke 1.8, 44px buttons, on a
 // dark surface. The item the pick is about is #item.
 
-type IconOptions = { width?: number; size?: number; viewBox?: string; stroke?: number };
+type IconOptions = {
+  width?: number;
+  size?: number;
+  viewBox?: string;
+  stroke?: number;
+  id?: string;
+};
 const lucide = (
   body: string,
-  { width, size = 20, viewBox = "0 0 24 24", stroke = 1.8 }: IconOptions = {},
+  { width, size = 20, viewBox = "0 0 24 24", stroke = 1.8, id = "item" }: IconOptions = {},
 ) =>
-  `<svg id="item" width="${width ?? size}" height="${size}" viewBox="${viewBox}" fill="none" stroke="#fff" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  `<svg id="${id}" width="${width ?? size}" height="${size}" viewBox="${viewBox}" fill="none" stroke="#fff" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 const ICONS = {
   chevronDown: `<path d="m6 9 6 6 6-6"/>`,
   chevronRight: `<path d="m9 18 6-6-6-6"/>`,
@@ -411,10 +417,16 @@ const ICONS = {
   close: `<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`,
   plus: `<path d="M5 12h14"/><path d="M12 5v14"/>`,
   download: `<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>`,
+  moon: `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`,
+  moonFilled: `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="#fff"/>`,
+  spinner: `<path d="M21 12a9 9 0 1 1-6.219-8.56"/>`,
 };
 const inStockPill = `<div class="pill"><span id="item">in stock</span></div>`;
 const newPill = `<div class="pill"><span id="item" style="letter-spacing:0.04em">NEW</span></div>`;
 const arrowAlone = `<div class="square">${lucide(ICONS.arrowUpRight)}</div>`;
+const moonAlone = `<div class="square">${lucide(ICONS.moon)}</div>`;
+const moonFilledAlone = `<div class="square">${lucide(ICONS.moonFilled)}</div>`;
+const roundButton = `<div class="button" style="justify-content:center;min-width:44px;border-radius:22px"><span id="item" class="label">Button</span></div>`;
 const filtersCount = `<div class="button" style="gap:8px"><span class="label">Filters</span><span style="display:flex;align-items:center;justify-content:center;height:20px;padding:0 7px;border-radius:10px;background:#087f4f;font:600 12px/16px Commissioner"><span id="item">2</span></span></div>`;
 
 const SPECIMENS: Record<string, string> = {
@@ -449,6 +461,18 @@ const SPECIMENS: Record<string, string> = {
   "23": `<div style="display:flex;flex-direction:column;align-items:flex-start;gap:12px"><div id="item" style="font:600 24px/28px Texturina">Shops near you</div><div class="button" style="border-radius:22px"><span class="label">See all shops</span></div></div>`,
   "24": filtersCount,
   "25": filtersCount,
+  "26": `<div class="square">${lucide(ICONS.search)}</div>`,
+  // The loader arc's box is cropped to 21 wide, as on the Button board.
+  "27": `<div class="button" style="width:110px;justify-content:center;padding:0 16px 0 12px">${lucide(ICONS.spinner, { width: 21, viewBox: "-0.6 0 25.2 24" })}<span class="label">Saving…</span></div>`,
+  "30": moonAlone,
+  "31": moonAlone,
+  "32": moonFilledAlone,
+  "33": moonFilledAlone,
+  "34": roundButton,
+  "35": roundButton,
+  // The phone's bottom bar: the price block and the button centred on each other, the
+  // button's arrow 1px down as pick 01 has it.
+  "36": `<div class="row" style="width:375px;box-sizing:border-box;justify-content:space-between;gap:16px;padding:12px 16px;border-top:1px solid #333"><div style="display:flex;flex-direction:column;gap:4px"><div style="font:600 16px/24px Commissioner">$4.99</div><div style="font:400 13px/18px Commissioner;color:#bbb">Lowest nearby</div></div><div id="item" class="button" style="padding:0 12px 0 16px"><span class="label">Go to shop</span><span style="position:relative;top:1px">${lucide(ICONS.arrowUpRight, { width: 15, viewBox: "3 0 18 24", id: "arrow" })}</span></div></div>`,
 };
 
 // ---- Commands
@@ -489,7 +513,9 @@ function ruleCommand(
 async function picksCommand(file: PicksFile) {
   const { browser, page } = await launch({ density: SCALE, width: 900, height: 600 });
   let failed = 0;
-  console.log("id   axis     pick              rule                               says  ink moved");
+  console.log(
+    "id   axis     pick              rule                                     says  ink moved",
+  );
   try {
     for (const pick of file.picks) {
       const found = findRule(file, pick.features, pick.axis);
@@ -522,7 +548,7 @@ async function picksCommand(file: PicksFile) {
       }
       if (problems.length) failed++;
       console.log(
-        `${head} ${rule.id.padEnd(34)} ${String(says).padStart(3)}  ${moved.padEnd(16)} ${problems.length ? `FAIL: ${problems.join("; ")}` : "ok"}`,
+        `${head} ${rule.id.padEnd(40)} ${String(says).padStart(3)}  ${moved.padEnd(16)} ${problems.length ? `FAIL: ${problems.join("; ")}` : "ok"}`,
       );
     }
   } finally {
@@ -533,7 +559,7 @@ async function picksCommand(file: PicksFile) {
   for (const rule of file.rules) {
     const behind = picksBehind(file, rule).map((p) => p.id);
     console.log(
-      `  ${String(behind.length).padStart(2)}  ${rule.id.padEnd(34)} ${behind.join(", ")}`,
+      `  ${String(behind.length).padStart(2)}  ${rule.id.padEnd(40)} ${behind.join(", ")}`,
     );
   }
   return failed ? 1 : 0;
