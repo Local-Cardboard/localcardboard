@@ -17,3 +17,7 @@ The site is styled with Tailwind CSS 4, set up the way Next.js documents it: `@t
 The costs:
 
 - ui-sdk is a beta (0.1.0-beta.13, published the day it was added); its API can change between versions.
+
+**Changes:**
+
+- Nov 19, 2026, decision 89: shadcn/ui's components join ui-sdk's, with shadcn's first, and one shadcn theme drives both. The option "Not chosen: shadcn/ui's copied-in components" no longer holds.

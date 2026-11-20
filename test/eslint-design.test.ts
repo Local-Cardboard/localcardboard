@@ -1,8 +1,8 @@
 import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 
-// @shadcn/lint's rules in eslint.config.mjs (decision 88): which ones run, where, and
-// that src/dev is left out. Without the type-aware rules, as in eslint-imports.test.ts.
+// @shadcn/lint's rules in eslint.config.mjs (decisions 88 and 89): which ones run, where,
+// and that src/dev and src/components/ui are left out. Without the type-aware rules, as in eslint-imports.test.ts.
 const eslint = new ESLint({
   overrideConfig: {
     languageOptions: { parserOptions: { projectService: false } },
@@ -45,6 +45,17 @@ describe("@shadcn/lint on the site's code", () => {
 
   it("allows Tailwind's classes on its scale", async () => {
     expect(await designRules("src/app/probe.tsx", component('"mt-4 w-full"'))).toEqual([]);
+  });
+
+  it("holds a page's className on a shadcn component", async () => {
+    const code =
+      'import { Button } from "@/components/ui/button";\nexport const Probe = () => <Button className="bg-pink-500" />;\n';
+    expect(await designRules("src/app/probe.tsx", code)).toEqual(["shadcn/no-raw-colors"]);
+  });
+
+  it("leaves shadcn's own source in src/components/ui alone", async () => {
+    const code = 'export const Probe = () => <div className="text-[0.8rem]" />;\n';
+    expect(await designRules("src/components/ui/probe.tsx", code)).toEqual([]);
   });
 
   it("leaves the motion inspector in src/dev alone", async () => {

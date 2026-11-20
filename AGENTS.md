@@ -16,12 +16,13 @@ Shows Magic players which local game shops have a card in stock, then sends them
 ## Where facts live
 
 - **The design, the data model and their trade-offs:** `docs/architecture.md`; each decision with its reasons is one file in `docs/adr/` (decision 49 is `docs/adr/0049-*.md`).
-- **Anything a player or shop sees** (a colour, a type size, a gap, a component, a Paper board): `DESIGN.md` for what is decided and what is not; `docs/agents/design.md` for working in Paper. Centring something by eye: the `optical-alignment` skill (`.claude/skills/optical-alignment/SKILL.md`). Which of Emil Kowalski's design skills to load for a design step: the `design-router` skill (`.claude/skills/design-router/SKILL.md`). A three-vendor review with scores: the `council` skill (`.claude/skills/council/SKILL.md`).
+- **Anything a player or shop sees** (a colour, a type size, a gap, a component, a Paper board): `DESIGN.md` for what is decided and what is not; `docs/agents/design.md` for working in Paper. A three-vendor review with scores: the `council` skill (`.claude/skills/council/SKILL.md`).
 - **The product's words** (player, shop, printing, stock line, and the words to avoid): `GLOSSARY.md`. Adding a term or recording a decision: `docs/agents/domain.md`.
 - **Installing dependencies, tests, migrations, imports, one-off scripts and CI:** `docs/agents/commands.md`.
 - **Where code lives and what depends on it:** `docs/agents/code-graph.md`.
 - **Scryfall** (its docs, a fact on scryfall.com, what its search answers): `docs/agents/scryfall.md`. Building a search word: `docs/agents/search-words.md`.
-- **ui-sdk** (`@ui-sdk/react` components): before using it, follow the `ui-sdk` skill if it is installed, and read `node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` beside it.
+- **shadcn/ui** (components in `src/components/ui/`, shadcn's first, decision 89): add one with `npx shadcn add <name>`; its docs are on Context7 (`/shadcn-ui/ui`).
+- **ui-sdk** (`@ui-sdk/react` components, for what shadcn doesn't ship): before using it, follow the `ui-sdk` skill if it is installed, and read `node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` beside it.
 - **Next.js:** the guides in `node_modules/next/dist/docs/`. They ship with the installed version, which has breaking changes from older ones.
 - **This server** (tools, paths, what's missing): `/home/lcb-claude/localcardboard/SERVER.local.md`. A worktree has no copy.
 
@@ -41,8 +42,5 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | Code, tests, comments and `docs/agents` use `GLOSSARY.md`'s words | `test/glossary.test.ts`; reviewer for the words its `UNCHECKED` lists |
 | A term settled with Ronny goes into `GLOSSARY.md`, and a decision with a real trade-off into `docs/adr/`, in the same PR (`docs/agents/domain.md`) | reviewer; `test/decision-references.test.ts` for an ADR's layout and citations |
 | Motion inspector code avoids the four mistakes in `src/dev/motion-inspector/README.md` | reviewer |
-| Where a design skill the `design-router` names and `DESIGN.md` disagree, the skill wins and `DESIGN.md` changes to match | reviewer; every Paper builder and council reviewer loads the router |
-| An icon beside a label is cropped to its drawing and its side padded one step less (`DESIGN.md`, "Icons") | `test/icon-balance.test.ts` for the check; `npm run icon:balance` on each Paper button, in the board audit (`docs/agents/design.md`) |
-| A thing centred by eye follows Ronny's picks; a case with no rule is put to him, never guessed (the `optical-alignment` skill) | `test/optical-alignment.test.ts` and `npm run optical:align -- picks` for the picks against their rules; reviewer for the rest |
 | CI considers both paths of a renamed file when choosing checks | `test/ci-change-detection.test.ts` |
 | A PR that changes product code (`drizzle`, or `src` outside `src/dev` and `src/tools`) gets one Greptile review when it is ready: comment `@greptileai review this at plus` on it. Docs-only and dev-tooling PRs are not sent (decision 84) | reviewer |
