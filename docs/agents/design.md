@@ -11,6 +11,7 @@ Paper file "Local Cardboard – Fresh start v2", fileId `01M7VPWFBX6VAVTZSGFEAP4
 | Board | Node  |
 | ----- | ----- |
 | Fonts | `1-0` |
+| Search bar | `G-1` |
 
 Its tokens use shadcn's theme names (`--font-sans`, `--font-heading`, and later `--background`, `--primary`, `--radius` and the rest), so a token copies into `src/app/globals.css` under the same name: issue #495.
 

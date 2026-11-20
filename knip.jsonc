@@ -10,7 +10,7 @@
   // simple-git-hooks' preserveUnused names git hooks, not commands.
   "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite"],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
-  "ignoreDependencies": ["@ui-sdk/react"],
+  "ignoreDependencies": ["@ui-sdk/core", "@ui-sdk/react"],
   "ignoreIssues": {
     // The types for chromium.mjs, which TypeScript finds by its name: its callers
     // import chromium.mjs, so Knip sees neither the file nor its exports used.
