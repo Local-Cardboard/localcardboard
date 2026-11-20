@@ -151,6 +151,7 @@ main {
   --ui-primary-foreground: var(--primary-foreground);
   --ui-destructive: var(--destructive);
   --ui-ring: var(--ring);
+  --ui-ring-border: var(--ring);
   --ui-radius: var(--radius);
   --ui-font-sans: var(--font-sans);
 }
