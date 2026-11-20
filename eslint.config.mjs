@@ -88,12 +88,15 @@ export default defineConfig([
   {
     // @shadcn/lint (decision 88). Next's config already parses JSX and TypeScript.
     // src/dev is left out: the motion inspector styles itself with its own CSS classes
-    // and inline styles. no-restyle waits for components to write contracts for.
+    // and inline styles. So is src/components/ui, shadcn's own source as its CLI writes
+    // it (decision 89): the rules hold the pages that use it. no-restyle waits for
+    // components to write contracts for.
     files: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
-    ignores: ["src/dev/**"],
+    ignores: ["src/dev/**", "src/components/ui/**"],
     plugins: { shadcn },
-    // ui-sdk's components count as the design system's, so their className is checked.
-    settings: { shadcn: { componentImports: ["^@ui-sdk/react/"] } },
+    // shadcn's and ui-sdk's components count as the design system's, so their className
+    // is checked.
+    settings: { shadcn: { componentImports: ["^@/components/ui/", "^@ui-sdk/react/"] } },
     rules: {
       "shadcn/no-raw-colors": "error",
       "shadcn/no-arbitrary-values": "error",

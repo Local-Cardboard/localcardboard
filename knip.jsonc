@@ -1,8 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
-  // The Claude hooks .claude/settings.json runs. Knip's plugins find the rest: Next's
-  // pages, package.json's scripts, Vitest's tests.
-  "entry": [".claude/hooks/{bash-guard,graph-update}.mjs"],
+  // The Claude hooks .claude/settings.json runs, and shadcn's components: a page picks
+  // from src/components/ui, so a component nobody uses yet still counts (decision 89).
+  // Knip's plugins find the rest: Next's pages, package.json's scripts, Vitest's tests.
+  "entry": [".claude/hooks/{bash-guard,graph-update}.mjs", "src/components/ui/*.tsx"],
   // The hooks' exports too. Knip leaves the pages and test files its plugins find
   // alone; ESLint keeps their exports to what Next reads, and none (eslint.config.mjs).
   "includeEntryExports": true,
@@ -14,5 +15,7 @@
     // The types for chromium.mjs, which TypeScript finds by its name: its callers
     // import chromium.mjs, so Knip sees neither the file nor its exports used.
     "src/tools/chromium.d.mts": ["files", "exports"],
+    // A component's exports wait for the page that uses them.
+    "src/components/ui/*.tsx": ["exports", "types"],
   },
 }
