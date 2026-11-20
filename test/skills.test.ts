@@ -11,7 +11,7 @@ describe("the repository's skills", () => {
     const frontMatter = /^---\n([\s\S]+?)\n---\n/.exec(text)?.[1] ?? "";
 
     expect(frontMatter).toMatch(new RegExp(`^name: ${skillName}$`, "m"));
-    expect(frontMatter).toMatch(/^description: \S.{20,}$/m);
+    expect(frontMatter).toMatch(/^description: \S.{40,}$/m);
   });
 
   // Codex and Antigravity look in .agents/skills; Claude Code in .claude/skills.
