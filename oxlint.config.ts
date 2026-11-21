@@ -176,6 +176,7 @@ export default defineConfig({
     "react/unsupported-syntax": "warn",
     "react/use-memo": "error",
     "react/display-name": "error",
+    "local/react-class-display-name": "error",
     "react/jsx-key": "error",
     "react/jsx-no-comment-textnodes": "error",
     "react/jsx-no-duplicate-props": "error",

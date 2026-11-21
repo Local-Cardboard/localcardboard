@@ -1,5 +1,30 @@
 // Lint rules of our own, switched on in oxlint.config.ts as Oxlint JS plugin rules.
 // Each has its test in test/lint-<rule>.test.ts.
+//
+// Five of them port other projects' rules, their messages and tables included:
+// restricted-syntax and restricted-globals from ESLint (Copyright OpenJS Foundation and
+// other contributors, <www.openjsf.org>), react-no-deprecated and react-class-display-name
+// from eslint-plugin-react (Copyright (c) 2014 Yannick Croissant), and ban-ts-comment from
+// typescript-eslint (Copyright (c) 2019 typescript-eslint and other contributors). All
+// three are under the MIT License, whose terms are:
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 import { createRequire } from "node:module";
 
@@ -361,11 +386,104 @@ const reactNoDeprecated = {
   },
 };
 
+// eslint-plugin-react's display-name for a class component without a name, the one kind
+// Oxlint's react/display-name never reports (decision 92). It counts a displayName as the
+// plugin does: a member of the nearest component class around it (#displayName too), or
+// X.displayName (or X.a.displayName) on the variable that holds the class.
+const isDisplayName = (key) =>
+  (key.type === "Identifier" && key.name === "displayName") ||
+  (key.type === "Literal" && key.value === "displayName");
+
+function enclosingComponentClass(node) {
+  for (let up = node.parent; up; up = up.parent)
+    if ((up.type === "ClassDeclaration" || up.type === "ClassExpression") && isComponent(up))
+      return up;
+  return undefined;
+}
+
+function variableNamed(sourceCode, node, name) {
+  for (let scope = sourceCode.getScope(node); scope; scope = scope.upper) {
+    const variable = scope.variables.find((one) => one.name === name);
+    if (variable) return variable;
+  }
+  return undefined;
+}
+
+/** The value a.b.displayName sets the name of, found as the plugin's getRelatedComponent finds it. */
+function namedBy(sourceCode, member) {
+  const path = [];
+  for (let step = member; step; step = step.object) {
+    if (step.property?.type === "Identifier") path.unshift(step.property.name);
+    if (step.object?.type === "Identifier") path.unshift(step.object.name);
+  }
+  const holder = path.slice(0, -1).join(".");
+  const variable = path.length > 0 && variableNamed(sourceCode, member, path.shift());
+  if (!variable) return undefined;
+  // Its first use written as a.b: the value assigned there, or the variable's own value.
+  const first = variable.references
+    .map(({ identifier }) =>
+      identifier.parent.type === "MemberExpression" ? identifier.parent : identifier,
+    )
+    .find((use) => sourceCode.getText(use) === holder);
+  let value =
+    first?.type === "MemberExpression"
+      ? first.parent.right
+      : first?.parent.type === "VariableDeclarator" && first.parent.init?.type !== "Identifier"
+        ? first.parent.init
+        : undefined;
+  if (!value) {
+    const def = variable.defs.find(({ type }) =>
+      ["ClassName", "FunctionName", "Variable"].includes(type),
+    );
+    value = def?.node.init ?? def?.node;
+    for (const key of value ? path : []) {
+      if (!value.properties) continue;
+      value = value.properties.find((property) => property.key?.name === key)?.value;
+      if (!value) return undefined;
+    }
+  }
+  return value?.type === "TSAsExpression" ? value.expression : value;
+}
+
+const reactClassDisplayName = {
+  meta: {
+    type: "suggestion",
+    docs: { description: "A class component without a name or a displayName" },
+    messages: { noDisplayName: "Component definition is missing display name" },
+    schema: [],
+  },
+  create(context) {
+    const unnamed = [];
+    const named = new Set();
+    const check = (node) => {
+      if (!node.id && isComponent(node)) unnamed.push(node);
+    };
+    return {
+      ClassDeclaration: check,
+      ClassExpression: check,
+      MethodDefinition(node) {
+        if (isDisplayName(node.key)) named.add(enclosingComponentClass(node));
+      },
+      PropertyDefinition(node) {
+        if (node.key.name === "displayName") named.add(enclosingComponentClass(node));
+      },
+      MemberExpression(node) {
+        if (isDisplayName(node.property)) named.add(namedBy(context.sourceCode, node));
+      },
+      "Program:exit"() {
+        for (const node of unnamed)
+          if (!named.has(node)) context.report({ node, messageId: "noDisplayName" });
+      },
+    };
+  },
+};
+
 const local = {
   meta: { name: "local" },
   rules: {
     "ban-ts-comment": banTsComment,
     "exit-code-only": exitCodeOnly,
+    "react-class-display-name": reactClassDisplayName,
     "react-no-deprecated": reactNoDeprecated,
     "restricted-globals": restrictedGlobals,
     "restricted-syntax": restrictedSyntax,
