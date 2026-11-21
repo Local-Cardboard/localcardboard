@@ -22,9 +22,12 @@ jobs:
   ci:
     name: CI
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    # Vitest uses one Postgres database per worker and up to eight workers.
-    # One minute on this runner uses four of Blacksmith's 2-vCPU minutes.
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # Blacksmith's smallest runner: its free 3,000 minutes a month are counted
+    # in 2-CPU minutes, so a bigger runner spends them faster (decision 21).
+    # Test files run two at a time here, one per CPU. One trial on the 4-CPU
+    # runner (Nov 18, 2026) took 111 s against 119 s, for twice the minutes.
+    # Two-core control for the runner timing comparison.
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     env:
       # Throwaway credentials for the service container below; nothing real.
