@@ -65,7 +65,7 @@ So Effect's team now points agents at `node_modules`, which the blog said "usual
 | ESLint, Prettier | `eslint .` and `prettier --check .` have no `repos/` ignore; `lint-staged` would run on a subtree pull's staged files. | [`package.json`][pkg], [`.prettierignore`][prettierignore] |
 | Vitest | `include: ["test/**/*.test.ts"]`: unaffected. | [`vitest.config.ts`][vitest] |
 | Graphify | A committed subtree isn't gitignored, so its code and its 201 Markdown files (10.9 MB) would enter the graph and the paid docs reading unless `.graphifyignore` excludes `repos/`. | [`docs/agents/code-graph.md`][code-graph], [Graphify note][graphify-note] |
-| CI | `actions/checkout` with `fetch-depth: 0` brings the subtree with every run. A subtree pull is not docs-only, so it runs the full job. | [`ci.yml`][ci] |
+| CI | `actions/checkout` with `fetch-depth: 0` brings the subtree with every run. Every change runs the full job, a subtree pull included. | [`ci.yml`][ci] |
 | Claude and Codex | Both read `AGENTS.md`, so one section there reaches both. | [`CLAUDE.md`][claude-md], [`AGENTS.md`][agents-md] |
 
 The package route (Effect's skill) touches none of these: `node_modules` is already ignored by every tool above.

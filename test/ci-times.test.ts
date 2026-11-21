@@ -8,7 +8,7 @@ const folders: string[] = [];
 afterEach(() => folders.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 // One CI run as GitHub lists it, and how long its Test step took: a number of
-// seconds, or "skipped" for a docs-only run.
+// seconds, or "skipped" for a run that skipped it, as docs-only runs did until Nov 21, 2026.
 type FakeRun = { branch: string; test: number | "skipped" };
 
 // Runs `npm run ci:times` against a stand-in `gh` that answers from `runs`, newest first.
@@ -72,7 +72,7 @@ describe("npm run ci:times", () => {
     ]);
   });
 
-  it("leaves out a docs-only run, which skips the tests", () => {
+  it("leaves out a run that skipped the tests", () => {
     const { lines } = run([
       { branch: "main", test: "skipped" },
       { branch: "main", test: 80 },
@@ -99,7 +99,7 @@ describe("npm run ci:times", () => {
   // This one starts the fake gh about a hundred times, which takes close to five
   // seconds alone and longer beside a full run: it timed out twice at the default.
   it(
-    "reads on past GitHub's first page of 100 runs when docs-only runs thinned it out",
+    "reads on past GitHub's first page of 100 runs when runs that skipped the tests thinned it out",
     {
       timeout: 20_000,
     },
