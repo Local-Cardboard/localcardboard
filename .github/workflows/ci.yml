@@ -77,8 +77,9 @@ jobs:
           # --no-renames lists a moved file under its old path too, so code moved
           # out of the prover's folders still runs it.
           git diff --no-renames --name-only "$BASE" "$GITHUB_SHA" > "$changed"
-          # Keep this filter in sync with the search text prover's imports.
-          if grep -qE '^(src/lib/search/|src/lib/scryfall/languages\.ts$|src/tools/prove-search-text\.(mjs|ts)$)' "$changed"; then
+          # test/ci-change-detection.test.ts fails when the prover loads a file
+          # this filter misses.
+          if grep -qE '^(src/lib/search/|src/lib/scryfall/languages\.ts$|src/tools/prove-search-text\.(mjs|ts)$|tsconfig\.json$|\.nvmrc$|\.github/workflows/ci\.yml$)' "$changed"; then
             echo "search_text=true" >> "$GITHUB_OUTPUT"
           else
             echo "search_text=false" >> "$GITHUB_OUTPUT"
