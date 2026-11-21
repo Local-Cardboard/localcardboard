@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [Local-Cardboard/localcardboard](https://github.com/Local-Cardboard/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) and M8 (search, spec #35) are merged, with search deepening (#173). M10 (deepening, spec #187) is built, as version 0.5.0, in its build PR (#188). GitHub Issues and milestones track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Nov 19, 2026 (shadcn/ui components join ui-sdk, decision 89) |
+| **Last updated** | Nov 21, 2026 (the production server's size is open, decision 3; a printing's row is laid out for search, decision 90) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -62,7 +62,7 @@ flowchart LR
     Player -.->|card images load directly| Scryfall
     Player -->|buys in person| Shop([Local shop])
 
-    subgraph Vultr["Vultr server, Dallas (2 vCPU / 4 GB)"]
+    subgraph Vultr["Vultr server, Dallas (size not chosen)"]
         Web
         DB
         Import
@@ -160,7 +160,7 @@ Outreach status and per-shop details live in the [shop tracker](https://docs.goo
 **Delivery**
 
 - Private GitHub repository in the `Local-Cardboard` organization. Work reaches `main` through pull requests.
-- GitHub Actions runs tests, builds the site, and deploys to Vultr, keeping memory-heavy Next.js builds off the 4 GB server.
+- GitHub Actions runs tests, builds the site, and deploys to Vultr, keeping memory-heavy Next.js builds off the server.
 
 ## 7. Alternatives considered
 
@@ -191,7 +191,7 @@ Ordered by likely impact.
 1. **Stock freshness depends on shops.** A spreadsheet route can be days stale, and a stale "in stock" sends a player to a shop for nothing. Mitigation: show "last updated" on every stock line.
 2. **Single server.** Site, database and imports share one box. An import spike or a crash takes everything down. Accepted for the pilot; see §11.
 3. **Fee legality rests on our own reading.** MTGJSON's developer sees no restriction on charging shops, but says so as a non-lawyer. Any shop fee still needs a check against Wizards' Fan Content Policy and TCGplayer's terms.
-4. **4 GB may be tight** with Postgres, Next.js and imports resident. Mitigation: builds run on GitHub Actions; every import run records its peak memory in the run log, so a creep shows early; server resizes without a rebuild.
+4. **Memory may be tight** with Postgres, Next.js and imports resident: the first plan was 4 GB, and the size is now open ([decision 3](adr/0003-one-vultr-server-in-dallas.md)). Mitigation: builds run on GitHub Actions; every import run records its peak memory in the run log, so a creep shows early; server resizes without a rebuild.
 5. **Dependence on Scryfall's rules.** A rule change could affect images or data use. Scryfall's Terms of Service also say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards"; we didn't ask, because the site sells nothing to players ([decision 50](adr/0050-scryfall-terms-not-asked.md)). Mitigation: all data lives in our database; only card images are loaded live; imports check the shape of what they receive and fail loudly on a format change ([decision 39](adr/0039-shape-checks-and-odd-records.md)).
 6. **Community tags can be wrong or vandalised.** Function tags and art tags are written by Scryfall supporters; Scryfall moderates them but promises nothing. Mitigation: a bad tag is hidden by its ID through a PR ([decision 63](adr/0063-hidden-tags-file.md)).
 7. **Scryfall's Jan 1, 2027 image change.** The `small`, `large`, `border_crop` and `art_crop` JPEGs go away, `normal` becomes `jpeg`, and PNGs can no longer be hotlinked. Screens must use the WebP `thumb`, `grid` and `display` images. Mitigation: the Scryfall import's shape check covers those three links, on the card or on each face, so a printing that loses one is an odd record and a change across the whole file fails the run ([decision 39](adr/0039-shape-checks-and-odd-records.md)).
@@ -201,7 +201,7 @@ Ordered by likely impact.
 
 ## 11. Cost and scale-up path
 
-Pilot cost, checked Oct 27, 2026 ([Vultr pricing](https://www.vultr.com/pricing/)):
+Pilot cost for the first plan's size, checked Oct 27, 2026 ([Vultr pricing](https://www.vultr.com/pricing/)). The size is open since Nov 21, 2026 ([decision 3](adr/0003-one-vultr-server-in-dallas.md)), so the server's line and the total change with it:
 
 | Item | Cost / month |
 | --- | --- |
