@@ -106,10 +106,14 @@ function flavourTextCondition(term: Term): SQL {
 }
 
 // True when one face's text, from a column holding each face's text, matches the
-// term.
+// term. Nineteen printings in twenty have one face, tested as it stands: going through
+// the faces of every printing took 50 ms more in each of three searches with an o: word
+// (o:/draw (a|two) cards?/ 362 ms to 311).
 function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
+  const onlyFace = textMatches(sql`(${faces})[1]`, term);
   const match = textMatches(sql`face.text`, term);
-  return sql`EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE ${match})`;
+  return sql`(CASE WHEN cardinality(${faces}) = 1 THEN COALESCE(${onlyFace}, false)
+    ELSE EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE ${match}) END)`;
 }
 
 // True when the text matches the term: a pattern runs over it as written, and a word
