@@ -1,0 +1,307 @@
+import { defineConfig } from "oxlint";
+
+// Oxlint lints the code (decision 95). Its rules are the ones eslint-config-next's
+// core-web-vitals and typescript presets turned on, by Oxlint's names, with the same
+// severity: a warning still fails `npm run lint`, which passes --max-warnings 0.
+// Oxlint's own default rules stay off (correctness: off), so nothing here is new.
+
+// Name a piece before putting it inside a query: a call nested inside a call inside a
+// sql`…` template, as sql.join(values.map(…)), is built as a named const first.
+// One call to a named helper (${pointSql(point)}) reads as a name and may stay.
+const nestedSql = {
+  selector:
+    "TaggedTemplateExpression[tag.name='sql'] > TemplateLiteral > CallExpression CallExpression",
+  message:
+    "Name a piece before putting it inside a query: build the value list or condition as a const first.",
+};
+
+// The same for a list built in place and joined inside any template literal (#377, from
+// Greptile on #364): ${[a, b].join(", ")} or ${xs.map(f).join(", ")}. A named list joined
+// there (${names.join(", ")}) is fine.
+const joinedInPlace = {
+  selector:
+    "TemplateLiteral > CallExpression[callee.property.name='join'][callee.object.type!='Identifier'][callee.object.type!='MemberExpression']",
+  message: "Name the list before joining it inside a template literal: build it as a const first.",
+};
+
+// The server code's HTTP goes through createHttpClient, which sends our User-Agent and
+// an Accept header and keeps to Scryfall's rate limits. Any use of the global fetch counts,
+// options.fetch ?? fetch included, the way a second client would copy http-client.ts.
+const FETCH_MESSAGE =
+  "Fetch through createHttpClient (src/lib/http-client.ts): it sends our User-Agent and Accept header and keeps to the rate limits.";
+const globalFetch = ["globalThis", "window", "self"].map((object) => ({
+  object,
+  property: "fetch",
+  message: FETCH_MESSAGE,
+}));
+
+// Staging tables and COPY belong to src/db/staging.ts (decision 35), as the Scryfall and
+// MTGJSON imports each had their own until #19. A staging table is made IF NOT EXISTS and
+// kept for the run; a work table made AS SELECT … ON COMMIT DROP inside a merge is not one.
+const stagingSql = String.raw`/CREATE\s+TEMP(ORARY)?\s+TABLE\s+IF\s+NOT\s+EXISTS|^\s*COPY\s/`;
+const ownStaging = {
+  selector: `:matches(Literal[value=${stagingSql}], TemplateElement[value.raw=${stagingSql}])`,
+  message:
+    "Stage rows through src/db/staging.ts: createStaging makes the tables, and the run's stager fills them (COPY on Postgres, inserts on PGlite).",
+};
+
+// An import's command line, connection and exit belong to runImportCommand; the shop
+// import had its own until #188.
+const COMMAND_MESSAGE =
+  "Go through runImportCommand (src/imports/command.ts): it reads the flags, gives the job its import handle, and prints a failed run as one line and exits 1.";
+
+// What Next reads from a page or layout besides its default export
+// (node_modules/next/dist/docs/01-app/03-api-reference: metadata, generate-viewport,
+// generate-static-params, route-segment-config). Knip leaves those files' exports
+// alone, so anything else exported there is unused and stays unreported.
+const NEXT_EXPORTS =
+  "metadata|generateMetadata|viewport|generateViewport|generateStaticParams|dynamic|dynamicParams|revalidate|fetchCache|runtime|preferredRegion|maxDuration|ensureStatic|prefetch|instant";
+const pageExports = [
+  "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > Identifier.id",
+  "ExportNamedDeclaration > :matches(FunctionDeclaration, ClassDeclaration, TSTypeAliasDeclaration, TSInterfaceDeclaration, TSEnumDeclaration) > Identifier.id",
+  // export { name } and export { name } from "…"; `default` is the page itself.
+  "ExportNamedDeclaration > ExportSpecifier > Identifier.exported",
+]
+  .map((path) => `${path}[name!=/^(default|${NEXT_EXPORTS})$/]`)
+  .concat(
+    // export const { a } = …, and export * from "…": names nothing can check.
+    "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > :matches(ObjectPattern, ArrayPattern).id",
+    "ExportAllDeclaration",
+  )
+  .map((selector) => ({
+    selector,
+    message:
+      "A page or layout exports only what Next reads; move anything else to a module of its own.",
+  }));
+
+// Knip leaves a test file's exports alone too: a shared helper goes in a module the
+// tests import, where Knip checks it.
+const testExports = {
+  selector: "ExportNamedDeclaration, ExportDefaultDeclaration, ExportAllDeclaration",
+  message: "A test file exports nothing; put a shared helper in a module of its own.",
+};
+
+export default defineConfig({
+  plugins: ["typescript", "react", "jsx-a11y", "import"],
+  jsPlugins: [
+    // @shadcn/lint (decision 88).
+    { name: "shadcn", specifier: "@shadcn/lint" },
+    // Next's rules from Next's own plugin: Oxlint's nextjs plugin lacks one of them and
+    // misses or adds findings in three (decision 95).
+    { name: "next-plugin", specifier: "@next/eslint-plugin-next" },
+    "./oxlint-local-rules.mjs",
+  ],
+  categories: { correctness: "off" },
+  env: { browser: true, node: true, es2024: true },
+  options: { reportUnusedDisableDirectives: "warn" },
+  // shadcn's and ui-sdk's components count as the design system's, so their className
+  // is checked.
+  settings: { shadcn: { componentImports: ["^@/components/ui/", "^@ui-sdk/react/"] } },
+  ignorePatterns: [
+    ".claude/worktrees/**",
+    ".next/**",
+    "out/**",
+    "build/**",
+    "coverage/**",
+    "drizzle/**",
+    "next-env.d.ts",
+  ],
+  rules: {
+    "next-plugin/google-font-display": "warn",
+    "next-plugin/google-font-preconnect": "warn",
+    "next-plugin/inline-script-id": "error",
+    "next-plugin/next-script-for-ga": "warn",
+    "next-plugin/no-assign-module-variable": "error",
+    "next-plugin/no-async-client-component": "warn",
+    "next-plugin/no-before-interactive-script-outside-document": "warn",
+    "next-plugin/no-css-tags": "warn",
+    "next-plugin/no-document-import-in-page": "error",
+    "next-plugin/no-duplicate-head": "error",
+    "next-plugin/no-head-element": "warn",
+    "next-plugin/no-head-import-in-document": "error",
+    "next-plugin/no-html-link-for-pages": "error",
+    "next-plugin/no-img-element": "warn",
+    "next-plugin/no-location-assign-relative-destination": "warn",
+    "next-plugin/no-page-custom-font": "warn",
+    "next-plugin/no-script-component-in-head": "error",
+    "next-plugin/no-styled-jsx-in-document": "warn",
+    "next-plugin/no-sync-scripts": "error",
+    "next-plugin/no-title-in-document-head": "warn",
+    "next-plugin/no-typos": "warn",
+    "next-plugin/no-unwanted-polyfillio": "warn",
+    // typescript/ban-ts-comment checks TypeScript files only and differs on two cases.
+    "local/ban-ts-comment": "error",
+    "no-array-constructor": "error",
+    "typescript/no-duplicate-enum-values": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-extra-non-null-assertion": "error",
+    "typescript/no-misused-new": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-non-null-asserted-optional-chain": "error",
+    "typescript/no-require-imports": "error",
+    "typescript/no-this-alias": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-unsafe-declaration-merging": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "no-unused-expressions": [
+      "warn",
+      { allowShortCircuit: false, allowTaggedTemplates: false, allowTernary: false },
+    ],
+    "no-unused-vars": "warn",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/prefer-as-const": "error",
+    "typescript/prefer-namespace-keyword": "error",
+    "typescript/triple-slash-reference": "error",
+    "import/no-anonymous-default-export": "warn",
+    "jsx-a11y/alt-text": ["warn", { elements: ["img"], img: ["Image"] }],
+    "jsx-a11y/aria-props": "warn",
+    "jsx-a11y/aria-proptypes": "warn",
+    "jsx-a11y/aria-unsupported-elements": "warn",
+    "jsx-a11y/role-has-required-aria-props": "warn",
+    "jsx-a11y/role-supports-aria-props": "warn",
+    // React's hooks rules, React Compiler's among them, which Oxlint keeps under react/.
+    "react/error-boundaries": "error",
+    "react/exhaustive-deps": "warn",
+    "react/globals": "error",
+    "react/immutability": "error",
+    "react/incompatible-library": "warn",
+    "react/preserve-manual-memoization": "error",
+    "react/purity": "error",
+    "react/refs": "error",
+    "react/rules-of-hooks": "error",
+    "react/set-state-in-effect": "error",
+    "react/set-state-in-render": "error",
+    "react/static-components": "error",
+    "react/unsupported-syntax": "warn",
+    "react/use-memo": "error",
+    "react/display-name": "error",
+    "local/react-class-display-name": "error",
+    "react/jsx-key": "error",
+    "react/jsx-no-comment-textnodes": "error",
+    "react/jsx-no-duplicate-props": "error",
+    "react/jsx-no-undef": "error",
+    "react/no-children-prop": "error",
+    "react/no-danger-with-children": "error",
+    "react/no-direct-mutation-state": "error",
+    "react/no-find-dom-node": "error",
+    "react/no-is-mounted": "error",
+    "react/no-render-return-value": "error",
+    "react/no-string-refs": "error",
+    "react/no-unescaped-entities": "error",
+    "react/require-render-return": "error",
+    "local/react-no-deprecated": "error",
+    "local/restricted-syntax": ["error", nestedSql, joinedInPlace],
+  },
+  overrides: [
+    {
+      // typescript-eslint's eslint-recommended, which the typescript preset applies to
+      // TypeScript files only.
+      files: ["**/*.{ts,tsx,mts,cts}"],
+      rules: {
+        "no-var": "error",
+        "prefer-const": ["error", { destructuring: "any", ignoreReadBeforeAssign: false }],
+        "prefer-rest-params": "error",
+        "prefer-spread": "error",
+      },
+    },
+    {
+      // @shadcn/lint (decision 88). src/dev is left out: the motion inspector styles
+      // itself with its own CSS classes and inline styles. So is src/components/ui,
+      // shadcn's own source as its CLI writes it (decision 89): the rules hold the pages
+      // that use it. no-restyle waits for components to write contracts for.
+      files: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
+      excludeFiles: ["src/dev/**", "src/components/ui/**"],
+      rules: {
+        "shadcn/no-raw-colors": "error",
+        "shadcn/no-arbitrary-values": "error",
+        "shadcn/no-inline-styles": "error",
+        "shadcn/no-unknown-classes": "error",
+        "shadcn/require-static-classes": "error",
+      },
+    },
+    {
+      // Rules that need TypeScript's types, from tsrs-lint when `npm run lint` passes
+      // --type-aware: a promise nobody awaits (postgres.js 4, #457, will reject a
+      // statement sent after its transaction ends), an async function where a plain
+      // callback goes, and a switch that misses a case. Not typescript-eslint's presets:
+      // tried Nov 18, 2026, their 164 findings were noise but for one.
+      files: ["**/*.{ts,tsx,mts}"],
+      rules: {
+        "typescript/no-floating-promises": "error",
+        "typescript/no-misused-promises": "error",
+        "typescript/await-thenable": "error",
+        "typescript/switch-exhaustiveness-check": [
+          "error",
+          { considerDefaultExhaustiveForUnions: true },
+        ],
+      },
+    },
+    {
+      // The motion inspector's bar, copied from ~/agentation-motion. Its effects
+      // keep React state in step with the inspector's engine; rewriting them for
+      // these two rules is a change of its own, tried by hand on /motion-test
+      // (src/dev/motion-inspector/README.md).
+      // #377: the same goes for joinedInPlace, which it breaks in 7 places.
+      files: ["src/dev/motion-inspector/**"],
+      rules: {
+        "react/set-state-in-effect": "off",
+        "react/refs": "off",
+        "local/restricted-syntax": ["error", nestedSql],
+      },
+    },
+    {
+      files: ["src/{lib,db,imports}/**"],
+      excludeFiles: ["src/lib/http-client.ts"],
+      rules: {
+        "local/restricted-globals": ["error", { name: "fetch", message: FETCH_MESSAGE }],
+        "no-restricted-properties": ["error", ...globalFetch],
+      },
+    },
+    {
+      files: ["src/{lib,db,imports}/**"],
+      excludeFiles: ["src/db/staging.ts"],
+      rules: { "local/restricted-syntax": ["error", nestedSql, joinedInPlace, ownStaging] },
+    },
+    {
+      files: ["src/imports/**"],
+      excludeFiles: ["src/imports/command.ts"],
+      rules: {
+        "no-restricted-properties": [
+          "error",
+          ...globalFetch,
+          ...["argv", "exit", "exitCode"].map((property) => ({
+            object: "process",
+            property,
+            message: COMMAND_MESSAGE,
+          })),
+        ],
+        "no-restricted-imports": [
+          "error",
+          {
+            paths: [
+              { name: "node:util", importNames: ["parseArgs"], message: COMMAND_MESSAGE },
+              { name: "postgres", message: COMMAND_MESSAGE },
+            ],
+            patterns: [{ group: ["@/db/client", "**/db/client"], message: COMMAND_MESSAGE }],
+          },
+        ],
+      },
+    },
+    {
+      files: ["src/app/**/{page,layout,template,default}.tsx"],
+      rules: {
+        "local/restricted-syntax": ["error", nestedSql, joinedInPlace, ...pageExports],
+      },
+    },
+    {
+      files: ["test/**/*.test.ts"],
+      rules: { "local/restricted-syntax": ["error", nestedSql, joinedInPlace, testExports] },
+    },
+    {
+      // #377: a test that checks only an exit code (oxlint-local-rules.mjs).
+      files: ["test/**"],
+      rules: { "local/exit-code-only": "error" },
+    },
+  ],
+});

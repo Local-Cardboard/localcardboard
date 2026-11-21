@@ -1,0 +1,493 @@
+// Lint rules of our own, switched on in oxlint.config.ts as Oxlint JS plugin rules.
+// Each has its test in test/lint-<rule>.test.ts.
+//
+// Five of them port other projects' rules, their messages and tables included:
+// restricted-syntax and restricted-globals from ESLint (Copyright OpenJS Foundation and
+// other contributors, <www.openjsf.org>), react-no-deprecated and react-class-display-name
+// from eslint-plugin-react (Copyright (c) 2014 Yannick Croissant), and ban-ts-comment from
+// typescript-eslint (Copyright (c) 2019 typescript-eslint and other contributors). All
+// three are under the MIT License, whose terms are:
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import { createRequire } from "node:module";
+
+// ESLint's no-restricted-syntax, which Oxlint doesn't have (decision 95): each option
+// is a selector and the message to report on a node it matches.
+const restrictedSyntax = {
+  meta: {
+    type: "suggestion",
+    docs: { description: "Syntax this repository keeps out, by selector" },
+    schema: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { selector: { type: "string" }, message: { type: "string" } },
+        required: ["selector", "message"],
+        additionalProperties: false,
+      },
+    },
+  },
+  create(context) {
+    const visitors = {};
+    for (const { selector, message } of context.options) {
+      const report = (node) => context.report({ node, message });
+      const earlier = visitors[selector];
+      visitors[selector] = earlier
+        ? (node) => {
+            earlier(node);
+            report(node);
+          }
+        : report;
+    }
+    return visitors;
+  },
+};
+
+// ESLint's no-restricted-globals as ESLint 10 has it: a name in a type (typeof fetch)
+// is not a use. Oxlint's own rule reports it there too (decision 95).
+const TYPE_NODES = new Set([
+  "TSTypeReference",
+  "TSInterfaceHeritage",
+  "TSClassImplements",
+  "TSTypeQuery",
+  "TSQualifiedName",
+]);
+
+const restrictedGlobals = {
+  meta: {
+    type: "suggestion",
+    docs: { description: "Globals this repository keeps out, outside types" },
+    schema: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { name: { type: "string" }, message: { type: "string" } },
+        required: ["name", "message"],
+        additionalProperties: false,
+      },
+    },
+  },
+  create(context) {
+    const messages = new Map(context.options.map(({ name, message }) => [name, message]));
+    const report = (reference) => {
+      const { identifier } = reference;
+      if (!messages.has(identifier.name) || TYPE_NODES.has(identifier.parent.type)) return;
+      context.report({
+        node: identifier,
+        message: `Unexpected use of '${identifier.name}'. ${messages.get(identifier.name)}`,
+      });
+    };
+    return {
+      Program(node) {
+        const scope = context.sourceCode.getScope(node);
+        // A global the environment declares, and one declared nowhere.
+        for (const variable of scope.variables)
+          if (variable.defs.length === 0) variable.references.forEach(report);
+        scope.through.forEach(report);
+      },
+    };
+  },
+};
+
+// #377: on #366 a test that checked only the exit code went on passing after
+// the behaviour it guarded had changed. A test whose every expect takes an exit
+// code (a value named code, exitCode or status, bare or as a member's last name)
+// is flagged, so it checks what was printed too.
+const EXIT_CODE_NAMES = new Set(["code", "exitCode", "status"]);
+
+/** test(…), it(…), it.only(…) and the like, or test.each(…)(…). */
+function isTest(callee) {
+  const named = (node) =>
+    node.type === "Identifier" && (node.name === "test" || node.name === "it");
+  if (named(callee)) return true;
+  if (callee.type === "MemberExpression") return named(callee.object);
+  return callee.type === "CallExpression" && isTest(callee.callee);
+}
+
+/** expect(code), expect(result.exitCode), expect((await ran()).status). */
+function takesExitCode(expectCall) {
+  const [value] = expectCall.arguments;
+  if (!value) return false;
+  if (value.type === "Identifier") return EXIT_CODE_NAMES.has(value.name);
+  return (
+    value.type === "MemberExpression" &&
+    !value.computed &&
+    value.property.type === "Identifier" &&
+    EXIT_CODE_NAMES.has(value.property.name)
+  );
+}
+
+const exitCodeOnly = {
+  meta: {
+    type: "problem",
+    docs: { description: "A test that checks only an exit code" },
+    messages: {
+      exitCodeOnly: "This test checks only an exit code: check what was printed as well.",
+    },
+    schema: [],
+  },
+  create(context) {
+    // One entry for each test call being walked: its node and the expects in it.
+    const open = [];
+    const isCallback = (node) =>
+      node.type === "ArrowFunctionExpression" || node.type === "FunctionExpression";
+    return {
+      CallExpression(node) {
+        if (isTest(node.callee) && node.arguments.some(isCallback))
+          open.push({ node, expects: [] });
+        else if (node.callee.type === "Identifier" && node.callee.name === "expect")
+          open.at(-1)?.expects.push(node);
+      },
+      "CallExpression:exit"(node) {
+        if (open.at(-1)?.node !== node) return;
+        const { expects } = open.pop();
+        if (expects.length > 0 && expects.every(takesExitCode))
+          context.report({ node, messageId: "exitCodeOnly" });
+      },
+    };
+  },
+};
+
+// typescript-eslint's ban-ts-comment with its default options. Oxlint's own checks
+// TypeScript files only and differs from it on two cases (decision 95). The patterns
+// are TypeScript's own, as typescript-eslint copies them.
+const PRAGMA = /^\/\/\/?\s*@ts-(?<directive>check|nocheck)(?<description>.*)$/;
+const LINE_DIRECTIVE = /^\/*\s*@ts-(?<directive>expect-error|ignore)(?<description>.*)/;
+const BLOCK_DIRECTIVE = /^\s*(?:\/|\*)*\s*@ts-(?<directive>expect-error|ignore)(?<description>.*)/;
+const MINIMUM_DESCRIPTION = 3;
+const graphemes = new Intl.Segmenter();
+
+function directiveIn(comment) {
+  if (comment.type === "Line")
+    return (PRAGMA.exec(`//${comment.value}`) ?? LINE_DIRECTIVE.exec(comment.value))?.groups;
+  return BLOCK_DIRECTIVE.exec(comment.value.split(/\r\n|[\r\n\u2028\u2029]/).at(-1))?.groups;
+}
+
+const banTsComment = {
+  meta: {
+    type: "problem",
+    docs: { description: "A @ts- comment that hides TypeScript's errors" },
+    hasSuggestions: true,
+    messages: {
+      tsIgnoreInsteadOfExpectError:
+        'Use "@ts-expect-error" instead of "@ts-ignore", as "@ts-ignore" will do nothing if the following line is error-free.',
+      replaceTsIgnoreWithTsExpectError: 'Replace "@ts-ignore" with "@ts-expect-error".',
+      tsDirectiveComment: 'Do not use "@ts-{{directive}}" because it alters compilation errors.',
+      tsDirectiveCommentRequiresDescription: `Include a description after the "@ts-{{directive}}" directive to explain why the @ts-{{directive}} is necessary. The description must be ${MINIMUM_DESCRIPTION} characters or longer.`,
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      Program(program) {
+        const firstLine = program.body[0]?.loc.start.line;
+        for (const comment of context.sourceCode.getAllComments()) {
+          const found = directiveIn(comment);
+          if (!found) continue;
+          const { directive, description } = found;
+          if (directive === "ignore") {
+            const fixed = comment.value.replace("@ts-ignore", "@ts-expect-error");
+            context.report({
+              node: comment,
+              messageId: "tsIgnoreInsteadOfExpectError",
+              suggest: [
+                {
+                  messageId: "replaceTsIgnoreWithTsExpectError",
+                  fix: (fixer) =>
+                    fixer.replaceText(
+                      comment,
+                      comment.type === "Line" ? `//${fixed}` : `/*${fixed}*/`,
+                    ),
+                },
+              ],
+            });
+          } else if (directive === "nocheck") {
+            // TypeScript reads @ts-nocheck only above the first statement.
+            if (firstLine === undefined || comment.loc.start.line < firstLine)
+              context.report({
+                node: comment,
+                messageId: "tsDirectiveComment",
+                data: { directive },
+              });
+          } else if (
+            directive === "expect-error" &&
+            [...graphemes.segment(description.trim())].length < MINIMUM_DESCRIPTION
+          ) {
+            context.report({
+              node: comment,
+              messageId: "tsDirectiveCommentRequiresDescription",
+              data: { directive },
+            });
+          }
+        }
+      },
+    };
+  },
+};
+
+// eslint-plugin-react's no-deprecated, which Oxlint's react plugin lacks (decision 95),
+// with its defaults: React as the pragma, createReactClass as the ES5 class factory,
+// and the installed React's version, as ESLint's "detect" read it.
+const REACT_VERSION = createRequire(import.meta.url)("react/package.json").version;
+const atLeast = (version) => {
+  const [have, want] = [REACT_VERSION, version].map((v) => v.split(/[.-]/, 3).map(Number));
+  const at = have.findIndex((part, n) => part !== want[n]);
+  return at === -1 || have[at] > want[at];
+};
+const LIFECYCLE_DOCS = (name) =>
+  `https://reactjs.org/docs/react-component.html#unsafe_${name.toLowerCase()}. Use https://github.com/reactjs/react-codemod#rename-unsafe-lifecycles to automatically update your components.`;
+const CREATE_ROOT = "https://reactjs.org/link/switch-to-createroot";
+// Name: [version deprecated in, what to use instead, where to read more].
+const DEPRECATED = Object.entries({
+  "React.renderComponent": ["0.12.0", "React.render"],
+  "React.renderComponentToString": ["0.12.0", "React.renderToString"],
+  "React.renderComponentToStaticMarkup": ["0.12.0", "React.renderToStaticMarkup"],
+  "React.isValidComponent": ["0.12.0", "React.isValidElement"],
+  "React.PropTypes.component": ["0.12.0", "React.PropTypes.element"],
+  "React.PropTypes.renderable": ["0.12.0", "React.PropTypes.node"],
+  "React.isValidClass": ["0.12.0"],
+  "this.transferPropsTo": ["0.12.0", "spread operator ({...})"],
+  "React.addons.classSet": ["0.13.0", "the npm module classnames"],
+  "React.addons.cloneWithProps": ["0.13.0", "React.cloneElement"],
+  "React.render": ["0.14.0", "ReactDOM.render"],
+  "React.unmountComponentAtNode": ["0.14.0", "ReactDOM.unmountComponentAtNode"],
+  "React.findDOMNode": ["0.14.0", "ReactDOM.findDOMNode"],
+  "React.renderToString": ["0.14.0", "ReactDOMServer.renderToString"],
+  "React.renderToStaticMarkup": ["0.14.0", "ReactDOMServer.renderToStaticMarkup"],
+  "React.addons.LinkedStateMixin": ["15.0.0"],
+  "ReactPerf.printDOM": ["15.0.0", "ReactPerf.printOperations"],
+  "Perf.printDOM": ["15.0.0", "Perf.printOperations"],
+  "ReactPerf.getMeasurementsSummaryMap": ["15.0.0", "ReactPerf.getWasted"],
+  "Perf.getMeasurementsSummaryMap": ["15.0.0", "Perf.getWasted"],
+  "React.createClass": ["15.5.0", "the npm module create-react-class"],
+  "React.addons.TestUtils": ["15.5.0", "ReactDOM.TestUtils"],
+  "React.PropTypes": ["15.5.0", "the npm module prop-types"],
+  "React.DOM": ["15.6.0", "the npm module react-dom-factories"],
+  ...Object.fromEntries(
+    ["componentWillMount", "componentWillReceiveProps", "componentWillUpdate"].map((name) => [
+      name,
+      ["16.9.0", `UNSAFE_${name}`, LIFECYCLE_DOCS(name)],
+    ]),
+  ),
+  "ReactDOM.render": ["18.0.0", "createRoot", CREATE_ROOT],
+  "ReactDOM.hydrate": ["18.0.0", "hydrateRoot", CREATE_ROOT],
+  "ReactDOM.unmountComponentAtNode": ["18.0.0", "root.unmount", CREATE_ROOT],
+  "ReactDOMServer.renderToNodeStream": [
+    "18.0.0",
+    "renderToPipeableStream",
+    "https://reactjs.org/docs/react-dom-server.html#rendertonodestream",
+  ],
+});
+const DEPRECATED_NOW = new Map(DEPRECATED.filter(([, [since]]) => atLeast(since)));
+// The last name of each, so most member expressions are passed over without their text.
+const LAST_NAMES = new Set([...DEPRECATED_NOW.keys()].map((name) => name.split(".").at(-1)));
+const MODULES = {
+  react: ["React"],
+  "react-addons-perf": ["ReactPerf", "Perf"],
+  "react-dom": ["ReactDOM"],
+  "react-dom/server": ["ReactDOMServer"],
+};
+
+// const { render } = ReactDOM, or = require("react-dom"): the module's name, if it is one.
+function reactModuleName(init) {
+  for (const [module, names] of Object.entries(MODULES)) {
+    if (init.arguments?.[0]?.value === module) return names[0];
+    const name = names.find((one) => one === init.name);
+    if (name) return name;
+  }
+  return undefined;
+}
+
+const COMPONENT_CLASS = /^(Pure)?Component$/;
+
+/**
+ * A class that extends Component or PureComponent, or an object passed to
+ * createReactClass. The plugin's other test, a JSDoc @extends React.Component, needs
+ * ESLint's getJSDocComment, which ESLint 10 dropped, so it never matched here.
+ */
+function isComponent(node) {
+  if (node.type === "ObjectExpression") {
+    const callee = node.parent.callee;
+    if (callee?.type === "MemberExpression")
+      return callee.object.name === "React" && callee.property.name === "createReactClass";
+    return callee?.type === "Identifier" && callee.name === "createReactClass";
+  }
+  const { superClass } = node;
+  if (superClass?.type === "MemberExpression")
+    return superClass.object.name === "React" && COMPONENT_CLASS.test(superClass.property.name);
+  return superClass?.type === "Identifier" && COMPONENT_CLASS.test(superClass.name);
+}
+
+const reactNoDeprecated = {
+  meta: {
+    type: "suggestion",
+    docs: { description: "A React API that the installed React deprecates" },
+    schema: [],
+  },
+  create(context) {
+    const { sourceCode } = context;
+    const check = (name, node) => {
+      const deprecated = DEPRECATED_NOW.get(name);
+      if (!deprecated) return;
+      const [since, instead, more] = deprecated;
+      const use = instead ? `, use ${instead} instead` : "";
+      const see = more ? `, see ${more}` : "";
+      context.report({ node, message: `${name} is deprecated since React ${since}${use}${see}` });
+    };
+    const checkMethods = (node) => {
+      if (!isComponent(node)) return;
+      for (const member of node.type === "ObjectExpression" ? node.properties : node.body.body)
+        if (member.key) check(member.key.name, member.key);
+    };
+    return {
+      MemberExpression(node) {
+        if (!node.computed && LAST_NAMES.has(node.property.name))
+          check(sourceCode.getText(node), node);
+      },
+      ImportDeclaration(node) {
+        const name = MODULES[node.source.value]?.[0];
+        if (!name) return;
+        for (const specifier of node.specifiers)
+          if (specifier.imported?.type === "Identifier")
+            check(`${name}.${specifier.imported.name}`, specifier);
+      },
+      VariableDeclarator(node) {
+        if (node.id.type !== "ObjectPattern" || !node.init) return;
+        const name = reactModuleName(node.init);
+        const required =
+          node.init.callee?.name === "require" &&
+          MODULES[node.init.arguments?.[0]?.value] !== undefined;
+        if (!name && !required) return;
+        for (const property of node.id.properties)
+          if (property.type !== "RestElement" && property.key?.name)
+            check(`${name ?? "React"}.${property.key.name}`, property);
+      },
+      ClassDeclaration: checkMethods,
+      ClassExpression: checkMethods,
+      ObjectExpression: checkMethods,
+    };
+  },
+};
+
+// eslint-plugin-react's display-name for a class component without a name, the one kind
+// Oxlint's react/display-name never reports (decision 95). It counts a displayName as the
+// plugin does: a member of the nearest component class around it (#displayName too), or
+// X.displayName (or X.a.displayName) on the variable that holds the class.
+const isDisplayName = (key) =>
+  (key.type === "Identifier" && key.name === "displayName") ||
+  (key.type === "Literal" && key.value === "displayName");
+
+function enclosingComponentClass(node) {
+  for (let up = node.parent; up; up = up.parent)
+    if ((up.type === "ClassDeclaration" || up.type === "ClassExpression") && isComponent(up))
+      return up;
+  return undefined;
+}
+
+function variableNamed(sourceCode, node, name) {
+  for (let scope = sourceCode.getScope(node); scope; scope = scope.upper) {
+    const variable = scope.variables.find((one) => one.name === name);
+    if (variable) return variable;
+  }
+  return undefined;
+}
+
+/** The value a.b.displayName sets the name of, found as the plugin's getRelatedComponent finds it. */
+function namedBy(sourceCode, member) {
+  const path = [];
+  for (let step = member; step; step = step.object) {
+    if (step.property?.type === "Identifier") path.unshift(step.property.name);
+    if (step.object?.type === "Identifier") path.unshift(step.object.name);
+  }
+  const holder = path.slice(0, -1).join(".");
+  const variable = path.length > 0 && variableNamed(sourceCode, member, path.shift());
+  if (!variable) return undefined;
+  // Its first use written as a.b: the value assigned there, or the variable's own value.
+  const first = variable.references
+    .map(({ identifier }) =>
+      identifier.parent.type === "MemberExpression" ? identifier.parent : identifier,
+    )
+    .find((use) => sourceCode.getText(use) === holder);
+  let value =
+    first?.type === "MemberExpression"
+      ? first.parent.right
+      : first?.parent.type === "VariableDeclarator" && first.parent.init?.type !== "Identifier"
+        ? first.parent.init
+        : undefined;
+  if (!value) {
+    const def = variable.defs.find(({ type }) =>
+      ["ClassName", "FunctionName", "Variable"].includes(type),
+    );
+    value = def?.node.init ?? def?.node;
+    for (const key of value ? path : []) {
+      if (!value.properties) continue;
+      value = value.properties.find((property) => property.key?.name === key)?.value;
+      if (!value) return undefined;
+    }
+  }
+  return value?.type === "TSAsExpression" ? value.expression : value;
+}
+
+const reactClassDisplayName = {
+  meta: {
+    type: "suggestion",
+    docs: { description: "A class component without a name or a displayName" },
+    messages: { noDisplayName: "Component definition is missing display name" },
+    schema: [],
+  },
+  create(context) {
+    const unnamed = [];
+    const named = new Set();
+    const check = (node) => {
+      if (!node.id && isComponent(node)) unnamed.push(node);
+    };
+    return {
+      ClassDeclaration: check,
+      ClassExpression: check,
+      MethodDefinition(node) {
+        if (isDisplayName(node.key)) named.add(enclosingComponentClass(node));
+      },
+      PropertyDefinition(node) {
+        if (node.key.name === "displayName") named.add(enclosingComponentClass(node));
+      },
+      MemberExpression(node) {
+        if (isDisplayName(node.property)) named.add(namedBy(context.sourceCode, node));
+      },
+      "Program:exit"() {
+        for (const node of unnamed)
+          if (!named.has(node)) context.report({ node, messageId: "noDisplayName" });
+      },
+    };
+  },
+};
+
+const local = {
+  meta: { name: "local" },
+  rules: {
+    "ban-ts-comment": banTsComment,
+    "exit-code-only": exitCodeOnly,
+    "react-class-display-name": reactClassDisplayName,
+    "react-no-deprecated": reactNoDeprecated,
+    "restricted-globals": restrictedGlobals,
+    "restricted-syntax": restrictedSyntax,
+  },
+};
+
+export default local;
