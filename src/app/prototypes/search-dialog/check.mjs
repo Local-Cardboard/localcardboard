@@ -6,7 +6,8 @@
 // createHttpClient (webkit-images.ts) and handed back to it, each once per run.
 //
 // Mobile, 393×852 with touch: open search, type "light", count 15 suggestions, see the top hit's
-// stock line, check no card name's descenders are clipped, tap the top hit and reach its card page.
+// stock line, check no card name's descenders are clipped, type "asm" and see the longest one-word
+// name wrap inside the screen, tap the top hit and reach its card page.
 //
 // Desktop at 1024×768, 1440×900 and 2560×1440 with a mouse: ⌘K opens the palette with an
 // animation. Hovering a name splits it, on the 400ms curve: the split's animations are paused and
@@ -255,6 +256,28 @@ async function runBrowser(name) {
     const clipped = names.filter((n) => n.overflowClip || n.own || n.clipper);
     if (clipped.length) fail(tagOf(`mobile: descenders clipped: ${JSON.stringify(clipped)}`));
     if (name === "chromium") await m.screenshot({ path: `${out}/mobile-feature.png` });
+    // The longest one-word name wraps inside the word and stays on screen.
+    await field.fill("");
+    await field.pressSequentially("asm");
+    await m.waitForTimeout(500);
+    const long = await m.evaluate((sel) => {
+      const n = document.querySelector(`${sel} [data-suggestion="0"] [data-name]`);
+      const box = n.getBoundingClientRect();
+      const lines = Math.round(box.height / parseFloat(getComputedStyle(n).lineHeight));
+      return {
+        text: n.textContent,
+        overflow: n.scrollWidth - n.clientWidth,
+        right: box.right,
+        lines,
+      };
+    }, open);
+    if (long.text !== "Asmoranomardicadaistinaculdacar")
+      fail(tagOf(`mobile: "asm" top hit is ${long.text}`));
+    if (long.overflow > 0 || long.right > 393)
+      fail(tagOf(`mobile: long name overflows by ${long.overflow}px, ends at ${long.right}px`));
+    await field.fill("");
+    await field.pressSequentially("light");
+    await m.waitForTimeout(500);
     const topName = (
       await m.locator(`${open} [data-suggestion="0"]`).getAttribute("aria-label")
     )?.split(",")[0];
@@ -264,7 +287,7 @@ async function runBrowser(name) {
     if ((await title.innerText()) !== topName)
       fail(tagOf("mobile: card page shows the wrong card"));
     report.push(
-      `${name} mobile: 15 suggestions, stock line "${stock}", ${names.length} names unclipped, card page ok`,
+      `${name} mobile: 15 suggestions, stock line "${stock}", ${names.length} names unclipped, ${long.text} wraps to ${long.lines} lines on screen, card page ok`,
     );
     await m.context().close();
 
