@@ -1,4 +1,4 @@
-// Finds the Chromium the motion inspector's tools drive: CHROMIUM_PATH, else the
+// Finds the Chromium motion:frames drives: CHROMIUM_PATH, else the
 // newest one under ~/.cache/ms-playwright; and the environment to start it with.
 
 import { existsSync, readdirSync } from "node:fs";

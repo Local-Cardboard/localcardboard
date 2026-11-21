@@ -206,14 +206,13 @@ export default defineConfig({
       },
     },
     {
-      // @shadcn/lint (decision 88). src/dev is left out: the motion inspector styles
-      // itself with its own CSS classes and inline styles. So is src/components/ui,
-      // shadcn's own source as its CLI writes it (decision 89): the rules hold the pages
-      // that use it. So is src/app/prototypes: throwaway pages that try motion and layout
+      // @shadcn/lint (decision 88). src/components/ui is left out, shadcn's own source
+      // as its CLI writes it (decision 89): the rules hold the pages that use it. So is
+      // src/app/prototypes: throwaway pages that try motion and layout
       // before the design system has tokens for them. no-restyle waits for components to
       // write contracts for.
       files: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
-      excludeFiles: ["src/dev/**", "src/components/ui/**", "src/app/prototypes/**"],
+      excludeFiles: ["src/components/ui/**", "src/app/prototypes/**"],
       rules: {
         "shadcn/no-raw-colors": "error",
         "shadcn/no-arbitrary-values": "error",
@@ -237,19 +236,6 @@ export default defineConfig({
           "error",
           { considerDefaultExhaustiveForUnions: true },
         ],
-      },
-    },
-    {
-      // The motion inspector's bar, copied from ~/agentation-motion. Its effects
-      // keep React state in step with the inspector's engine; rewriting them for
-      // these two rules is a change of its own, tried by hand on /motion-test
-      // (src/dev/motion-inspector/README.md).
-      // #377: the same goes for joinedInPlace, which it breaks in 7 places.
-      files: ["src/dev/motion-inspector/**"],
-      rules: {
-        "react/set-state-in-effect": "off",
-        "react/refs": "off",
-        "local/restricted-syntax": ["error", nestedSql],
       },
     },
     {

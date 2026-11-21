@@ -1,6 +1,6 @@
-// What the agent's browser tools share (motion:frames and motion:copy): launching
+// What the agent's browser tool, motion:frames, runs on: launching
 // the Chromium or WebKit this machine has, at a screen density and with reduced
-// motion if asked, and the scripted steps a take or a frame runs first.
+// motion if asked, and the scripted steps a frame runs first.
 
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";

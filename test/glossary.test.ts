@@ -10,7 +10,6 @@ import { describe, expect, it } from "vitest";
 const UNCHECKED: Record<string, string> = {
   user: "a dev tool's user, and User-Agent",
   store: "Store access is a term, and code stores things",
-  "event type": "a DOM event's type, in the motion inspector",
   "double-faced card": "a real kind of card, as is:dfc reads it",
   expansion: "Scryfall's set type, as st:expansion reads it",
   edition: "in set names, e.g. Fourth Edition",
