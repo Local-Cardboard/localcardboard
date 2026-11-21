@@ -22,11 +22,11 @@ jobs:
   ci:
     name: CI
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    # Blacksmith's smallest runner: its free 3,000 minutes a month are counted
-    # in 2-CPU minutes, so a bigger runner spends them faster (decision 21).
-    # Test files run two at a time here, one per CPU. One trial on the 4-CPU
-    # runner (Nov 18, 2026) took 111 s against 119 s, for twice the minutes.
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    # 8 CPUs, so test files run eight at a time: Vitest's cap (vitest.config.ts)
+    # is one worker per CPU, at most 8. Blacksmith's free 3,000 minutes a month
+    # are counted in 2-CPU minutes, so each minute here spends 4 of them
+    # (decision 21).
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     env:
       # Throwaway credentials for the service container below; nothing real.

@@ -21,8 +21,8 @@ export default defineConfig({
     provide: { testDatabase },
     globalSetup: ["test/worker-databases.ts"],
     setupFiles: ["test/worker-database-setup.ts"],
-    // On real Postgres, one worker per CPU: CI's 2 CPUs get 2, where Vitest's default
-    // would give 1. At most 8, as each holds one or two of the development server's 20
+    // On real Postgres, one worker per CPU: CI's 8 CPUs get 8, where Vitest's default
+    // would give 7. At most 8, as each holds one or two of the development server's 20
     // connections.
     ...(testDatabase.kind !== "pglite" && {
       maxWorkers: Math.min(availableParallelism(), 8),
