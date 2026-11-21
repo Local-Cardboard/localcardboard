@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 // The hook run as Claude Code runs a Stop hook (the session's details as JSON on
 // stdin), against a temporary repository of its own, with a stand-in for graphify
@@ -49,7 +49,9 @@ describe("the graph-update hook", () => {
   /** Sets a file's modified time to `now` plus this many seconds. */
   const age = (file: string, seconds: number) => utimesSync(file, now + seconds, now + seconds);
 
-  beforeAll(() => {
+  // Each case gets a repository of its own: one case moves and commits files the
+  // others read, so a shared one made them depend on the order they ran in.
+  beforeEach(() => {
     home = realpathSync(mkdtempSync(join(tmpdir(), "graph-update-")));
     repo = join(home, "repo");
     calls = join(home, "calls.log");
@@ -69,7 +71,7 @@ describe("the graph-update hook", () => {
     });
     mkdirSync(join(repo, "graphify-out"));
   });
-  afterAll(() => rmSync(home, { recursive: true, force: true }));
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
 
   /** Runs the hook as a turn ends in `cwd`; returns its exit code, its output and graphify's calls. */
   const stop = (cwd = repo, bin = graphify, cutoff = "") => {
@@ -154,17 +156,17 @@ describe("the graph-update hook", () => {
     age(join(repo, "src", "c.ts"), -1000);
     expect(stop()).toEqual(updated());
     expect(stop()).toEqual(quiet);
-    git("commit", "-qm", "moved");
-    stop();
   });
 
   it("updates once after the checkout moves to a commit older than the graph", () => {
+    writeFileSync(join(repo, "src", "b.ts"), "export const b = 1;\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "second");
     settle();
     // The first commit, dated an hour ago.
     git("checkout", "-q", "--detach", git("rev-list", "--max-parents=0", "HEAD").trim());
     expect(stop()).toEqual(updated());
     expect(stop()).toEqual(quiet);
-    git("checkout", "-q", "main");
   });
 
   it("makes the graph when there is none", () => {
@@ -201,6 +203,5 @@ describe("the graph-update hook", () => {
     mkdirSync(state());
     expect(stop()).toEqual(updated());
     expect(stop()).toEqual(updated());
-    rmSync(state(), { recursive: true });
   });
 });
