@@ -5,7 +5,7 @@ date: Nov 19, 2026
 
 # Bun installs the dependencies; Node runs everything
 
-Bun installs `node_modules`, here and in CI, from `bun.lock` with `bun install --frozen-lockfile`. Node stays the runtime: every `package.json` script, Vitest, Next.js, `tsx` and the imports run on Node, through `npm run` and `npx` as before. The Bun version is pinned once, in `package.json`'s `packageManager`, and CI reads it from there. `bunfig.toml` writes exact versions (what `.npmrc`'s `save-exact` did), and `trustedDependencies: []` lets no dependency run an install script (what `allowScripts` did). This replaces decision 10.
+Bun installs `node_modules`, here and in CI, from `bun.lock` with `bun install --frozen-lockfile`. Node stays the runtime: every `package.json` script, Vitest, Next.js, `tsx` and the imports run on Node, through `npm run` and `npx` as before, except the type check, which `npm run typecheck` runs with Bun's checker (decision 16). The Bun version is pinned once, in `package.json`'s `packageManager`, and CI reads it from there. `bunfig.toml` writes exact versions (what `.npmrc`'s `save-exact` did), and `trustedDependencies: []` lets no dependency run an install script (what `allowScripts` did). This replaces decision 10.
 
 **Why:** Ronny approved it on Nov 19, 2026, for disk and install time on the home server, where every agent worktree installs its own `node_modules`.
 
@@ -31,3 +31,4 @@ The costs:
 **Changes:**
 
 - Nov 19, 2026 (Ronny, the same day): CI runs `bun audit` after installing, to cover what Dependabot no longer reads. It checked 538 packages, indirect ones included, in 0.14 s (3 runs) and found nothing. A newly published advisory fails every PR's CI until the package is bumped (`bun audit fix`), a PR that touched no dependency included. Rejected: merging with the gap, and dropping Bun to keep Dependabot.
+- Nov 21, 2026: `npm run typecheck` checks with Bun's checker, the one script that doesn't run on Node (decision 16).
