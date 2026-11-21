@@ -1,0 +1,589 @@
+// Desktop search (1024px and wider): the Home screen's search bar opens a command palette
+// (shadcn's Command inside its Dialog) on a click or ⌘K / Ctrl+K. The palette keeps one width.
+// When a fine mouse pointer highlights a name its content splits down the middle: the column
+// holding the field and the list narrows to the left half, and the card, lying under that column,
+// slides right into the right half and is uncovered as it clears the column's edge. Keyboard
+// highlights split and join with no motion, and pointer leaves never cancel a keyboard highlight.
+
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+  type RefObject,
+} from "react";
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { SearchIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Command, CommandItem, CommandList } from "@/components/ui/command";
+import { Dialog, DialogOverlay, DialogPortal, DialogTitle } from "@/components/ui/dialog";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { cn } from "@/lib/utils";
+import type { Card } from "./cards";
+import { CardThumb, imageAt, MatchedName, setLine, warm, type Match } from "./shared";
+import styles from "./motion.module.css";
+
+export const isMac = () =>
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+// Cached media query so pointermove never allocates a new MediaQueryList per event.
+const hoverQuery =
+  typeof window !== "undefined" ? window.matchMedia("(hover: hover) and (pointer: fine)") : null;
+const canHover = () => hoverQuery?.matches ?? false;
+
+// Where a row's right edge lands once the palette splits: the card panel's layout box (its
+// transform aside) starts where the split column ends, and the row keeps its inset from the column.
+// Measured as a share of the content's layout width, so the open animation's scale doesn't skew it.
+function splitRight(row: HTMLElement) {
+  const column = row.closest<HTMLElement>("[data-column]");
+  const content = column?.parentElement;
+  const panel = content?.querySelector<HTMLElement>("[data-card-panel]");
+  if (!column || !content || !panel || !content.offsetWidth) return Infinity;
+  const box = content.getBoundingClientRect();
+  const inset = column.getBoundingClientRect().right - row.getBoundingClientRect().right;
+  return box.left + (box.width * panel.offsetLeft) / content.offsetWidth - inset;
+}
+
+// cmdk selects its first item whenever its value is empty; a sentinel keeps nothing highlighted
+// until the mouse or keyboard explicitly picks a row.
+const NONE = "\u0000none";
+
+const STEPS = [
+  ["Search for a card", "Type any card's name, from Lightning Bolt to the newest set."],
+  [
+    "See which shops have it",
+    "Each shop near you that has the card in stock, with its printings and shop prices.",
+  ],
+  ["Go and get it", "Head to the shop, or reserve copies there when the shop offers that."],
+];
+
+export function DesktopHome({
+  onOpenSearch,
+  barRef,
+  inert,
+}: {
+  onOpenSearch: (byKey?: boolean) => void;
+  barRef: Ref<HTMLButtonElement>;
+  inert?: boolean;
+}) {
+  const mac = isMac();
+  return (
+    <div inert={inert} className="mx-auto min-h-dvh w-full max-w-5xl bg-background px-10">
+      <header className="flex items-center pt-6 pb-3">
+        <span className="font-heading text-lg">Local Cardboard</span>
+        <span className="ml-auto text-sm text-muted-foreground">Tulsa</span>
+      </header>
+      <section className="mx-auto max-w-2xl pt-24 pb-14 text-center">
+        <h1 className="font-heading text-5xl leading-tight text-balance">
+          Find a card at a shop near you
+        </h1>
+        <p className="mt-4 text-base text-pretty text-muted-foreground">
+          Local Cardboard shows which game shops in Tulsa have a Magic card in stock, then sends you
+          to the shop.
+        </p>
+        <Button
+          ref={barRef}
+          variant="outline"
+          data-demo="bar"
+          onClick={(e) => onOpenSearch(e.detail === 0)}
+          className={cn(
+            styles.tappable,
+            styles.press,
+            "mt-8 h-12 w-full justify-start gap-3 rounded-xl px-4 text-base font-normal",
+          )}
+        >
+          <SearchIcon className="size-5 shrink-0 text-muted-foreground" />
+          <span className="text-muted-foreground">Search for a card</span>
+          <KbdGroup className="ml-auto">
+            <Kbd>{mac ? "⌘" : "Ctrl"}</Kbd>
+            <Kbd>K</Kbd>
+          </KbdGroup>
+        </Button>
+      </section>
+      <section className="grid grid-cols-3 gap-4 pb-36">
+        {STEPS.map(([title, text], i) => (
+          <div key={title} className="rounded-xl border p-5">
+            <p className="text-xs text-muted-foreground">Step {i + 1}</p>
+            <h2 className="mt-0.5 font-heading text-lg">{title}</h2>
+            <p className="mt-1 text-sm text-pretty text-muted-foreground">{text}</p>
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
+
+export function SearchPalette({
+  open,
+  onOpenChange,
+  onOpenChangeComplete,
+  query,
+  onQueryChange,
+  matches,
+  onPick,
+  onSubmit,
+  finalFocus,
+  onStopDemo,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onOpenChangeComplete?: (open: boolean) => void;
+  query: string;
+  onQueryChange: (query: string) => void;
+  matches: Match[];
+  onPick: (card: Card, byKey: boolean) => void;
+  onSubmit: (byKey: boolean) => void;
+  finalFocus: RefObject<HTMLButtonElement | null> | false;
+  onStopDemo?: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const descPrefix = useId();
+  const hintId = useId();
+  const [listboxId, setListboxId] = useState<string | undefined>(undefined);
+  const [activeItemId, setActiveItemId] = useState<string | undefined>(undefined);
+  const q = query.trim();
+  const shown = useMemo(() => matches.slice(0, 50), [matches]);
+
+  // Highlighted card name ("" for none), whether its reveal skips motion, and which input owns it.
+  const [value, setValue] = useState("");
+  const [instant, setInstant] = useState(true);
+  const [noneTick, setNoneTick] = useState(0);
+  const selectionSource = useRef<"mouse" | "key" | null>(null);
+  // Track the mouse pointer's last viewport coordinates so WebKit's synthetic scroll-induced
+  // pointermove under a stationary cursor never steals a keyboard highlight.
+  const lastPt = useRef({ x: Number.NaN, y: Number.NaN });
+  // True only during an ArrowUp/ArrowDown keydown so cmdk's internal unmount/click re-selections
+  // cannot masquerade as keyboard navigation.
+  const keyNav = useRef(false);
+  // The frame that follows a wheel scroll until the list settles.
+  const wheelFrame = useRef(0);
+  // Keep the last highlighted card so the image stays painted while sliding back under the column.
+  const [lastCard, setLastCard] = useState<Card | null>(null);
+
+  const activeIndex = value ? shown.findIndex((m) => m.card.name === value) : -1;
+  const highlighted = activeIndex >= 0 ? shown[activeIndex]?.card : undefined;
+  if (highlighted && highlighted !== lastCard) setLastCard(highlighted);
+
+  // Reopening mid-exit (before onOpenChangeComplete fires) clears any lingering split highlight so
+  // the palette never reappears stuck split while the cursor is outside it.
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open && value) {
+      // Prototype: resetting who owns the highlight alongside the state it describes.
+      // eslint-disable-next-line react-hooks/refs
+      selectionSource.current = null;
+      setValue("");
+      setInstant(true);
+      setNoneTick((t) => t + 1);
+    }
+  }
+
+  // When typing narrows results while open, keep the highlight if the card is still in `shown`;
+  // clear it cleanly only if it dropped out. Closing never mutates state until exit finishes.
+  const [prevQuery, setPrevQuery] = useState(query);
+  if (query !== prevQuery) {
+    setPrevQuery(query);
+    if (open && value && !shown.some((m) => m.card.name === value)) {
+      // eslint-disable-next-line react-hooks/refs -- as above
+      selectionSource.current = null;
+      setValue("");
+      setInstant(true);
+      setNoneTick((t) => t + 1);
+    }
+  }
+
+  // Callback ref captures cmdk's real listbox DOM ID the instant FloatingPortal mounts/unmounts it.
+  const setListRef = useCallback((node: HTMLDivElement | null) => {
+    listRef.current = node;
+    const realId = node?.id || node?.querySelector<HTMLElement>('[role="listbox"]')?.id;
+    setListboxId(realId || undefined);
+  }, []);
+
+  useEffect(() => warm(shown.slice(0, 20).map((m) => imageAt(m.card, "normal"))), [shown]);
+
+  // Record mouse coordinates outside the list so a cursor resting over the list before open
+  // already has a baseline for stationary-pointer detection.
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      if (listRef.current?.contains(e.target as Node)) return;
+      lastPt.current = { x: e.clientX, y: e.clientY };
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    return () => window.removeEventListener("pointermove", onMove);
+  }, []);
+
+  // Reset the list scroll position on text changes (keeping a surviving active option in view)
+  // and on reopen when nothing is highlighted.
+  const scrolledQueryRef = useRef(query);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) {
+      scrolledQueryRef.current = query;
+      return;
+    }
+    if (scrolledQueryRef.current !== query) {
+      scrolledQueryRef.current = query;
+      list.scrollTop = 0;
+      if (activeIndex >= 0) {
+        list
+          .querySelector<HTMLElement>(`[data-palette-item="${activeIndex}"]`)
+          ?.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }, [query, activeIndex]);
+
+  // Reopening starts at the top. Only on opening: a pointer leaving the palette keeps its place.
+  useLayoutEffect(() => {
+    if (open && listRef.current) listRef.current.scrollTop = 0;
+  }, [open]);
+
+  // Resolve cmdk's internal option DOM ID so `aria-activedescendant` always points to a live node.
+  useLayoutEffect(() => {
+    if (!open || activeIndex < 0) {
+      // The id comes from cmdk's DOM, so it can only be read after commit.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setActiveItemId(undefined);
+      return;
+    }
+    const item = listRef.current?.querySelector<HTMLElement>(
+      `[data-palette-item="${activeIndex}"]`,
+    );
+    setActiveItemId(item?.id || undefined);
+  }, [open, activeIndex, shown]);
+
+  // The card of the row at `el`. Unsplit, only the part of a row left of its split edge counts, so
+  // the split never pulls a row out from under the pointer; past it the row only tints
+  // (motion.module.css). `x` null skips the measurement (synthetic moves without coordinates).
+  const cardAt = (el: Element | null, x: number | null) => {
+    const row = el?.closest<HTMLElement>("[data-palette-item]");
+    if (!row || (x !== null && x > splitRight(row))) return undefined;
+    return shown[Number(row.dataset.paletteItem)]?.card;
+  };
+  // Make `card` the mouse highlight, or clear a mouse highlight when there is none.
+  const highlightByMouse = (card: Card | undefined) => {
+    if (card) {
+      if (value === card.name && selectionSource.current === "mouse") return;
+      selectionSource.current = "mouse";
+    } else {
+      if (selectionSource.current !== "mouse") return;
+      selectionSource.current = null;
+    }
+    setInstant(false);
+    setValue(card?.name ?? "");
+  };
+  // The wheel's frames run after this render; they call the latest of both.
+  const mouse = useRef({ cardAt, highlightByMouse });
+  useLayoutEffect(() => {
+    mouse.current = { cardAt, highlightByMouse };
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) {
+          selectionSource.current = null;
+          setValue("");
+          setInstant(true);
+          setNoneTick((t) => t + 1);
+        }
+        onOpenChangeComplete?.(nextOpen);
+      }}
+    >
+      <DialogPortal>
+        {/* Ronny's exception: the palette scales in from its centre and the backdrop fades, however it opened. */}
+        <DialogOverlay
+          className={cn(
+            styles.tokens,
+            styles.backdrop,
+            "data-open:animate-none data-closed:animate-none",
+          )}
+        />
+        <DialogPrimitive.Popup
+          data-slot="dialog-content"
+          data-palette
+          inert={!open}
+          finalFocus={finalFocus}
+          data-split={highlighted ? "" : undefined}
+          data-instant={instant ? "" : undefined}
+          className={cn(styles.tokens, styles.palette, "fixed inset-x-0 z-50 mx-auto outline-none")}
+        >
+          <DialogTitle className="sr-only">Search for a card</DialogTitle>
+          <Command
+            shouldFilter={false}
+            loop={false}
+            vimBindings={false}
+            disablePointerSelection
+            value={value || `${NONE}${noneTick}`}
+            onValueChange={(v) => {
+              // Accept cmdk's value changes only from explicit arrow-key navigation; bump the
+              // sentinel on any internal unmount/click re-selection so cmdk resets to none.
+              if (!keyNav.current) {
+                setNoneTick((t) => t + 1);
+                return;
+              }
+              keyNav.current = false;
+              const next = v.startsWith(NONE) ? "" : v;
+              selectionSource.current = next ? "key" : null;
+              setInstant(true);
+              setValue(next);
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                keyNav.current = true;
+                queueMicrotask(() => {
+                  keyNav.current = false;
+                });
+              }
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (highlighted) onPick(highlighted, true);
+                else if (q) onSubmit(true);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                onOpenChange(false);
+              }
+            }}
+            onPointerLeave={(e) => {
+              // Only clear a mouse-owned highlight, never a keyboard arrow selection or closing popup.
+              if (
+                !open ||
+                e.pointerType !== "mouse" ||
+                selectionSource.current !== "mouse" ||
+                !value
+              )
+                return;
+              selectionSource.current = null;
+              setInstant(false);
+              setValue("");
+            }}
+            className="relative h-auto rounded-xl! p-0 shadow-xl ring-1 ring-foreground/10"
+          >
+            {/* The card lies under the column (z-10 below its z-20). Unsplit it sits just left of
+                the right half, covered; split, it has slid right into the right half (motion.module.css). */}
+            <div
+              data-card-panel
+              aria-hidden
+              className={cn(
+                styles.cardPanel,
+                "absolute top-0 left-1/2 z-10 flex w-1/2 flex-col items-center justify-center",
+              )}
+            >
+              {lastCard && (
+                <>
+                  <CardThumb
+                    key={lastCard.name}
+                    card={lastCard}
+                    width="var(--card-w)"
+                    size="normal"
+                  />
+                  {/* Name and set on their own lines, wrapping, so a long set name shows in full. */}
+                  <div
+                    data-card-caption
+                    className={cn(
+                      styles.caption,
+                      "mt-1.5 w-full text-center text-xs text-muted-foreground",
+                    )}
+                  >
+                    <p className="font-heading text-foreground">{lastCard.name}</p>
+                    <p data-set-line>{setLine(lastCard)}</p>
+                  </div>
+                </>
+              )}
+            </div>
+            {/* The column: opaque, above the card, its width animated (styles.column). */}
+            <div data-column className={cn(styles.column, "relative z-20 bg-popover")}>
+              <div className="p-2 pb-1">
+                <InputGroup className="h-[2.5em] rounded-lg text-(length:--fs) border-transparent bg-muted shadow-none transition-none">
+                  <InputGroupAddon>
+                    <SearchIcon className="size-4" />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    ref={inputRef}
+                    autoFocus
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded={shown.length > 0}
+                    aria-controls={listboxId}
+                    aria-activedescendant={activeItemId}
+                    aria-describedby={q ? undefined : hintId}
+                    aria-label="Card name"
+                    placeholder="Search for a card"
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-1p-ignore
+                    value={query}
+                    onKeyDown={(e) => {
+                      // Keep native caret movement and Shift+Home/End text selection on the input, and
+                      // modified arrows (selecting, jumping) too: only a plain ↑ or ↓ moves the highlight.
+                      const arrow = e.key === "ArrowUp" || e.key === "ArrowDown";
+                      const modified = e.shiftKey || e.altKey || e.metaKey || e.ctrlKey;
+                      if (e.key === "Home" || e.key === "End" || (arrow && modified))
+                        e.stopPropagation();
+                    }}
+                    onChange={(e) => onQueryChange(e.target.value)}
+                    className="text-(length:--fs) md:text-(length:--fs)"
+                  />
+                </InputGroup>
+              </div>
+              {/* The listbox exists only with options; the hint and the no-match line sit outside it. */}
+              {shown.length === 0 ? (
+                <div className="h-(--list-h) px-2 py-1 text-sm text-muted-foreground">
+                  {q ? (
+                    <p className="py-10 text-center">No card name starts with “{q}”.</p>
+                  ) : (
+                    <p id={hintId} className="px-2 py-3">
+                      Type the start of a card’s name.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <CommandList
+                  ref={setListRef}
+                  aria-label="Suggestions"
+                  className="h-(--list-h) max-h-none scroll-py-2 px-2 py-1"
+                  onPointerEnter={(e) => {
+                    if (e.pointerType === "mouse" && canHover()) {
+                      warm(shown.map((m) => imageAt(m.card, "normal")));
+                    }
+                  }}
+                  onPointerMove={(e) => {
+                    if (!open || e.pointerType !== "mouse" || !canHover()) return;
+                    const prevX = lastPt.current.x;
+                    const prevY = lastPt.current.y;
+                    if (e.clientX === prevX && e.clientY === prevY) return;
+                    lastPt.current = { x: e.clientX, y: e.clientY };
+                    if (Number.isNaN(prevX) && selectionSource.current === "key" && e.isTrusted)
+                      return;
+                    const card = cardAt(
+                      e.target as Element,
+                      e.clientX !== 0 || e.clientY !== 0 ? e.clientX : null,
+                    );
+                    if (card) highlightByMouse(card);
+                  }}
+                  onWheel={(e) => {
+                    // A wheel scroll moves rows under a still pointer: once the list has moved, the
+                    // row under the pointer becomes the mouse highlight, or none. Not onScroll, so a
+                    // reset on typing or an arrow key's scroll never fakes a hover.
+                    if (!open || !canHover()) return;
+                    lastPt.current = { x: e.clientX, y: e.clientY };
+                    cancelAnimationFrame(wheelFrame.current);
+                    let top = Number.NaN;
+                    let still = 0;
+                    const step = () => {
+                      const list = listRef.current;
+                      if (!list || selectionSource.current === "key") return;
+                      const { x, y } = lastPt.current;
+                      mouse.current.highlightByMouse(
+                        mouse.current.cardAt(document.elementFromPoint(x, y), x),
+                      );
+                      // Follow a smooth scroll until the list has held still for three frames.
+                      still = list.scrollTop === top ? still + 1 : 0;
+                      top = list.scrollTop;
+                      if (still < 3) wheelFrame.current = requestAnimationFrame(step);
+                    };
+                    wheelFrame.current = requestAnimationFrame(step);
+                  }}
+                >
+                  {shown.map((m, i) => (
+                    <CommandItem
+                      key={m.card.name}
+                      value={m.card.name}
+                      data-palette-item={i}
+                      aria-describedby={`${descPrefix}-${i}`}
+                      onClickCapture={(e) => {
+                        // Bypass cmdk's internal click handler so picking an unselected row never
+                        // triggers onValueChange and snaps the closing palette to a split mid-exit.
+                        e.stopPropagation();
+                        onPick(m.card, e.detail === 0);
+                      }}
+                      onSelect={() => onPick(m.card, true)}
+                      className={cn(
+                        styles.paletteRow,
+                        "h-[2.25em] min-w-0 px-3 font-heading text-(length:--fs)",
+                      )}
+                    >
+                      <span data-name className={cn(styles.paletteRowName, "min-w-0 truncate")}>
+                        <MatchedName match={m} />
+                      </span>
+                    </CommandItem>
+                  ))}
+                </CommandList>
+              )}
+              <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+                {q
+                  ? shown.length === 0
+                    ? `No card name starts with ${q}.`
+                    : `${shown.length} ${shown.length === 1 ? "suggestion" : "suggestions"}`
+                  : ""}
+              </p>
+              <div hidden>
+                {shown.map((m, i) => (
+                  <span key={m.card.name} id={`${descPrefix}-${i}`}>
+                    {setLine(m.card)}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <footer
+              className={cn(
+                styles.paletteFooter,
+                "relative z-20 flex items-center gap-4 border-t px-4 py-2.5 text-xs text-muted-foreground",
+              )}
+            >
+              <span data-hint className="flex items-center gap-1.5">
+                <KbdGroup>
+                  <Kbd>↑</Kbd>
+                  <Kbd>↓</Kbd>
+                </KbdGroup>
+                Move
+              </span>
+              <span data-hint className="flex items-center gap-1.5">
+                <Kbd>Enter</Kbd>
+                Choose
+              </span>
+              <span data-hint className="flex items-center gap-1.5">
+                <Kbd>Esc</Kbd>
+                Close
+              </span>
+              {onStopDemo && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-demo-stop=""
+                  onKeyDown={(e) => {
+                    // Stop Enter/Space from bubbling to cmdk's Command keydown so native button
+                    // activation fires instead of selecting a highlighted card.
+                    if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+                  }}
+                  onClick={() => {
+                    inputRef.current?.focus({ preventScroll: true });
+                    onStopDemo();
+                  }}
+                  className={cn(
+                    styles.tappable,
+                    styles.press,
+                    "-my-2 ml-auto text-xs text-muted-foreground",
+                  )}
+                >
+                  Stop demo
+                </Button>
+              )}
+            </footer>
+          </Command>
+        </DialogPrimitive.Popup>
+      </DialogPortal>
+    </Dialog>
+  );
+}

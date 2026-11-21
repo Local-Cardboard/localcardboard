@@ -1,0 +1,481 @@
+/* Throwaway search prototype: the locked mobile Feature and the desktop command palette.
+   Screens open on Ronny's curve, cubic-bezier(0.2, 0.8, 0, 1): 400ms in, 300ms out. Opacity
+   fades finish briskly (200ms in, 150ms out) on --ease-out. Presses compress in 140ms and release
+   in 100ms. Only transform and opacity move, except the desktop split's column width (Ronny's
+   choice; see "Desktop split"). Suggestions change on every keystroke, so they never animate. */
+
+/* Shared motion tokens applied both to .root and to portaled desktop surfaces (.palette,
+   .backdrop) so one definition drives every curve and duration. */
+.tokens {
+  --ease-screen: cubic-bezier(0.2, 0.8, 0, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-press: var(--ease-out);
+  --dur-in: 400ms;
+  --dur-out: 300ms;
+  --dur-fade-in: 200ms;
+  --dur-fade-out: 150ms;
+  --dur-press: 140ms;
+  --dur-release: 100ms;
+  --dur-reduced: 200ms;
+}
+
+.root {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+/* The phone-width column the screens stack in. Sits above Base UI's z-50 dialog portal so a
+   pushed Card/Results screen is never overlapped by an exiting desktop palette. */
+.stage {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  width: 100%;
+  max-width: 430px;
+  margin-inline: auto;
+  overflow: clip;
+  pointer-events: none;
+}
+/* Under the stage while a mobile screen is open: wider than the phone column (a tablet), a click in
+   the gutter lands here and keeps focus in the screen (harness.tsx). Transparent, never animated. */
+.gutter {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+}
+/* On desktop the placeholder screens fill the window; their content keeps a reading width. */
+@media (min-width: 1024px) {
+  .stage {
+    max-width: none;
+  }
+}
+
+.layer {
+  transition:
+    transform var(--dur-in) var(--ease-screen),
+    opacity var(--dur-fade-in) var(--ease-out);
+}
+.layer[data-closing] {
+  pointer-events: none;
+  transition:
+    transform var(--dur-out) var(--ease-screen),
+    opacity var(--dur-fade-out) var(--ease-out);
+}
+.layer[data-instant],
+.layer[data-instant]::after {
+  transition: none !important;
+}
+
+/* The search screen rises a little as it fades in; when covered by a pushed screen it stays
+   opaque (no home-screen bleed-through) while yielding left and dimming under a scrim. */
+.rise {
+  opacity: 1;
+  transform: translateY(0);
+}
+.rise::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  background: rgb(0 0 0 / 0.1);
+  opacity: 0;
+  transition: opacity var(--dur-fade-in) var(--ease-out);
+}
+@starting-style {
+  .rise {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+.rise[data-covered] {
+  transform: translateX(-18%);
+  transition: transform var(--dur-in) var(--ease-screen);
+}
+.rise[data-covered]::after {
+  opacity: 1;
+}
+/* Uncovering stays in lockstep with the 300ms exiting pushed screen. */
+.rise[data-uncovering] {
+  transition: transform var(--dur-out) var(--ease-screen);
+}
+.rise[data-uncovering]::after {
+  transition: opacity var(--dur-fade-out) var(--ease-out);
+}
+.rise[data-closing] {
+  opacity: 0;
+  transform: translateY(16px);
+}
+
+/* Mobile: the card page and results screen push in from the right, and Back sends them back. */
+.push {
+  opacity: 1;
+  transform: translateX(0);
+}
+@starting-style {
+  .push {
+    transform: translateX(100%);
+  }
+}
+.push[data-closing] {
+  transform: translateX(100%);
+}
+
+/* Desktop: drop the full-window horizontal push in favour of a clean opacity fade. */
+@media (min-width: 1024px) {
+  .push,
+  .push[data-closing] {
+    transform: none;
+  }
+  @starting-style {
+    .push {
+      opacity: 0;
+      transform: none;
+    }
+  }
+  .push[data-closing] {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .layer,
+  .layer[data-closing] {
+    transform: none;
+    transition: opacity var(--dur-reduced) var(--ease-out);
+  }
+  .rise[data-covered],
+  .rise[data-uncovering] {
+    transform: none;
+    transition: none;
+  }
+  .rise::after,
+  .rise[data-covered]::after,
+  .rise[data-uncovering]::after {
+    opacity: 0;
+    transition: none;
+  }
+  @starting-style {
+    .rise,
+    .push {
+      opacity: 0;
+      transform: none;
+    }
+  }
+  .rise[data-closing],
+  .push[data-closing] {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+.screenBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Room so the last line scrolls clear of the prototype picker (24px + its 36px pill). */
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6rem);
+}
+
+/* type="search" draws WebKit's own clear button; the field has its own. */
+.searchInput::-webkit-search-cancel-button,
+.searchInput::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.tappable {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: pointer;
+  outline: none;
+}
+.tappable:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--color-ring);
+}
+
+/* Press feedback for buttons: 140ms deliberate press, 100ms crisp release. Gated to pointer
+   presses (data-pointer-press) and simulated demo taps so holding Space never animates scale. */
+.press {
+  transition: transform var(--dur-release) var(--ease-press) !important;
+  translate: none !important;
+}
+:global([data-pointer-press]) .press:active,
+.press[data-pressed] {
+  transform: scale(0.97);
+  transition: transform var(--dur-press) var(--ease-press) !important;
+}
+
+/* The clear button is 28px to look at, 44px to hit. No entry animation on keystrokes. */
+.hit44 {
+  position: relative;
+}
+.hit44::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+/* A suggestion row: the whole width is the target. Pressing tints the row at once and scales its
+   content, so the divider holds still. */
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+}
+.row::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 16px;
+  height: 1px;
+  background: var(--color-border);
+}
+li:last-child > .row::after {
+  display: none;
+}
+.row:active,
+.row[data-pressed] {
+  background: var(--color-muted);
+}
+.rowContent {
+  min-width: 0;
+  transform-origin: left center;
+  transition: transform var(--dur-release) var(--ease-press);
+}
+:global([data-pointer-press]) .row:active .rowContent,
+.row[data-pressed] .rowContent {
+  transform: scale(0.97);
+  transition: transform var(--dur-press) var(--ease-press);
+}
+
+/* Full-width Feature block scales subtly from centre so the right edge doesn't swing left. */
+.featureContent {
+  min-width: 0;
+  transform-origin: center;
+  transition: transform var(--dur-release) var(--ease-press);
+}
+:global([data-pointer-press]) .row:active .featureContent,
+.row[data-pressed] .featureContent {
+  transform: scale(0.98);
+  transition: transform var(--dur-press) var(--ease-press);
+}
+
+/* Desktop suggestion row press feedback, matching mobile's left-anchored subtle scale. */
+.paletteRowName {
+  transform-origin: left center;
+  transition: transform var(--dur-release) var(--ease-press);
+}
+:global([data-pointer-press]) .paletteRow:active .paletteRowName {
+  transform: scale(0.985);
+  transition: transform var(--dur-press) var(--ease-press);
+}
+
+/* Uncached card image hides immediately and fades in once decoded; cached swaps set data-cached
+   on mount so they render with zero motion. */
+.cardImg {
+  opacity: 0;
+}
+.cardImg[data-loaded] {
+  opacity: 1;
+  transition: opacity var(--dur-fade-out) var(--ease-out);
+}
+.cardImg[data-cached] {
+  opacity: 1;
+  transition: none;
+}
+/* The mobile top hit changes on keystrokes, a keyboard action: its picture swaps in with no fade. */
+.featureContent .cardImg[data-loaded] {
+  transition: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:hover,
+  /* Unsplit, the part of a palette row past its split edge highlights nothing (desktop.tsx); it
+     tints instead, so every part of a row answers the pointer. */
+  .palette:not([data-split]) .paletteRow:hover {
+    background: color-mix(in oklab, var(--color-muted) 70%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pointer-press]) .press:active,
+  .press[data-pressed],
+  :global([data-pointer-press]) .row:active .rowContent,
+  .row[data-pressed] .rowContent,
+  :global([data-pointer-press]) .row:active .featureContent,
+  .row[data-pressed] .featureContent,
+  :global([data-pointer-press]) .paletteRow:active .paletteRowName {
+    transform: none;
+  }
+}
+
+/* Desktop palette. It scales with the window and is always centred, one width whether or not a
+   card shows. At 1024×768: 520px palette, 384px list, 16px names. At 2560×1440: 1040px, 720px,
+   24px. Short viewports step down the top inset and shortcut hints before shrinking the list. */
+.palette {
+  --fs: clamp(16px, 0.6vw + 9px, 24px);
+  --pw: clamp(520px, 44vw, 1040px);
+  --list-top: calc(var(--fs) * 2.5 + 12px);
+  --list-h: min(clamp(360px, 50dvh, 720px), max(0px, calc(88dvh - var(--list-top) - 64px)));
+  --panel-h: calc(var(--list-top) + var(--list-h));
+  --card-w: max(0px, min(calc(var(--pw) / 2 - 32px), calc((var(--panel-h) - 96px) * 488 / 680)));
+  top: 12dvh;
+  width: var(--pw);
+  transform-origin: center;
+  transition:
+    transform var(--dur-in) var(--ease-screen),
+    opacity var(--dur-fade-in) var(--ease-out);
+}
+.paletteFooter {
+  display: flex;
+}
+.palette[data-starting-style],
+.palette[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96);
+}
+.palette[data-ending-style] {
+  pointer-events: none;
+  transition:
+    transform var(--dur-out) var(--ease-screen),
+    opacity var(--dur-fade-out) var(--ease-out);
+}
+/* Clean scrim without full-viewport backdrop-filter blur so large viewports and Safari never
+   drop frames recompositing the blur during the 400ms open/close or width split. */
+.backdrop {
+  background-color: rgb(0 0 0 / 0.16);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: opacity var(--dur-fade-in) var(--ease-out);
+}
+.backdrop[data-starting-style],
+.backdrop[data-ending-style] {
+  opacity: 0;
+}
+.backdrop[data-ending-style] {
+  pointer-events: none;
+  transition-duration: var(--dur-fade-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .palette,
+  .palette[data-ending-style],
+  .backdrop,
+  .backdrop[data-ending-style] {
+    transition: opacity var(--dur-reduced) var(--ease-out);
+  }
+  .palette[data-starting-style],
+  .palette[data-ending-style] {
+    transform: none;
+  }
+}
+
+/* Desktop split (Ronny's choice, Nov 21, 2026: a real layout animation, not transform-only). A
+   mouse highlight splits the palette's content down the middle. The column holding the field and
+   the list is opaque and on top; its width animates from the full palette to the left half, so
+   the field's box really narrows and keeps its rounded corners, and names take their ellipsis as
+   they go. The card panel lies under the column: unsplit it sits 20% of its width left of the
+   right half, covered; split, it has slid right into the right half. Its left edge stays under the
+   column until both land on the middle, so what shows of the card is what has cleared the column's
+   edge (see "Choreography" below). 400ms in, 300ms back, where the widening column covers the card as it slides back under. Arrow
+   keys split with no motion (data-instant). */
+.column {
+  width: 100%;
+  transition: width var(--dur-out) var(--ease-screen);
+}
+.palette[data-split] .column {
+  width: 50%;
+  transition-duration: var(--dur-in);
+}
+/* Choreography (Ronny's pick, Nov 21, 2026): the column's shrink is the cause and the card
+   follows it. The card slides only 20% of its own width while the receding edge does most of the
+   uncovering, so it drifts out behind the edge instead of rushing the other way. Same start, curve
+   and duration as the column: one gesture, no delay. (100%, the edge's own travel, and 60% were
+   tried and dropped.) */
+.cardPanel {
+  height: var(--panel-h);
+  padding: 12px 16px 12px 8px;
+  transform: translateX(-20%);
+  transition: transform var(--dur-out) var(--ease-screen);
+}
+.palette[data-split] .cardPanel {
+  transform: translateX(0);
+  transition-duration: var(--dur-in);
+}
+/* Room for the name and up to three lines of set name, so a card of either length sits at the
+   same height (--card-w leaves 96px of the panel for this and the padding). */
+.caption {
+  min-height: 64px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.palette[data-instant] .column,
+.palette[data-instant] .cardPanel,
+.palette[data-instant] .cardImg {
+  transition: none;
+}
+/* Reduced motion: the column splits instantly and the card fades in over 200ms. On leave the
+   opaque column covers the right half immediately, so the card resets with no hidden fade. */
+@media (prefers-reduced-motion: reduce) {
+  .palette .column,
+  .palette[data-split] .column {
+    transition: none;
+  }
+  .palette .cardPanel {
+    transform: none;
+    opacity: 0;
+    transition: none;
+  }
+  .palette[data-split] .cardPanel {
+    opacity: 1;
+    transition: opacity var(--dur-reduced) var(--ease-out);
+  }
+  .palette[data-instant] .cardPanel {
+    transition: none;
+  }
+}
+
+/* Compact short viewports: step down top inset and shortcut hints before shrinking the list. */
+@media (max-height: 360px) {
+  .palette {
+    top: 8px;
+    --list-h: min(
+      clamp(360px, 50dvh, 720px),
+      max(0px, calc(100dvh - 16px - var(--list-top) - 36px))
+    );
+  }
+  .paletteFooter {
+    padding-block: 6px;
+  }
+}
+@media (max-height: 220px) {
+  .palette {
+    top: 4px;
+    --list-h: max(0px, calc(100dvh - 8px - var(--list-top)));
+    --card-w: max(0px, min(calc(var(--pw) / 2 - 32px), calc((var(--panel-h) - 64px) * 488 / 680)));
+  }
+  .palette:has([data-demo-stop]) {
+    --list-h: max(0px, calc(100dvh - 8px - var(--list-top) - 32px));
+  }
+  .paletteFooter:not(:has([data-demo-stop])) {
+    display: none;
+  }
+  .paletteFooter [data-hint] {
+    display: none;
+  }
+  .cardPanel {
+    padding: 8px 16px 8px 8px;
+  }
+  .caption {
+    min-height: 0;
+  }
+}

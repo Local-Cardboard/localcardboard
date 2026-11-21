@@ -1,9 +1,9 @@
-/* ui-sdk's default look sits in the components layer: above Tailwind's base styles, so
-   they don't reset it, and below its utilities, so a class still wins. The ui-sdk layer
-   is declared above both (node_modules/@ui-sdk/react/docs/installation.md). */
+/* The ui-sdk layer holds the little CSS its behaviours add once a component mounts; it is
+   declared first so our styles win (node_modules/@ui-sdk/react/docs/installation.md).
+   ui-sdk's default look, web.css, is left out: it styles parts by data-slot name, and
+   shadcn's components use the same names (decision 89). */
 @layer ui-sdk;
 @import "tailwindcss";
-@import "@ui-sdk/core/web.css" layer(components);
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
@@ -136,24 +136,6 @@ main {
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
-}
-
-/* ui-sdk's look reads its own --ui-* colours and follows the device's mode. Pointed at
-   shadcn's, one theme and the .dark class drive both kits (decision 89). */
-:root {
-  --ui-background: var(--background);
-  --ui-foreground: var(--foreground);
-  --ui-muted: var(--muted);
-  --ui-muted-foreground: var(--muted-foreground);
-  --ui-border: var(--border);
-  --ui-input: var(--input);
-  --ui-primary: var(--primary);
-  --ui-primary-foreground: var(--primary-foreground);
-  --ui-destructive: var(--destructive);
-  --ui-ring: var(--ring);
-  --ui-ring-border: var(--ring);
-  --ui-radius: var(--radius);
-  --ui-font-sans: var(--font-sans);
 }
 
 @layer base {

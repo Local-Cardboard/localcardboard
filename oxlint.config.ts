@@ -209,9 +209,11 @@ export default defineConfig({
       // @shadcn/lint (decision 88). src/dev is left out: the motion inspector styles
       // itself with its own CSS classes and inline styles. So is src/components/ui,
       // shadcn's own source as its CLI writes it (decision 89): the rules hold the pages
-      // that use it. no-restyle waits for components to write contracts for.
+      // that use it. So is src/app/prototypes: throwaway pages that try motion and layout
+      // before the design system has tokens for them. no-restyle waits for components to
+      // write contracts for.
       files: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
-      excludeFiles: ["src/dev/**", "src/components/ui/**"],
+      excludeFiles: ["src/dev/**", "src/components/ui/**", "src/app/prototypes/**"],
       rules: {
         "shadcn/no-raw-colors": "error",
         "shadcn/no-arbitrary-values": "error",
