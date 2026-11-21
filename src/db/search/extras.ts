@@ -32,17 +32,24 @@ const UN_SETS = inList(["ugl", "unh", "ust", "und", "unf", "sunf", "ptg"]);
 const inExtraSet = setTypeIs("memorabilia", "token", "minigame");
 const inFunnySet = setTypeIs("funny");
 
+// A type line with the word in it that matches the pattern, which must need the word,
+// capitals and all. The plain LIKE passes over nearly every printing: extraPrinting tests
+// every printing a search reads, and the three patterns alone cost it 150 ms of f:commander.
+const typedAs = (word: string, pattern: string): SQL =>
+  sql`(${cardPrinting.typeLine} LIKE ${sql.raw(`'%${word}%'`)}
+    AND ${cardPrinting.typeLine} ~ ${sql.raw(`'${pattern}'`)})`;
+
 // A Dungeon (its own type, not a Dungeon Master) is shown, though its set is a token
 // or memorabilia one (tafr, oafr) and Undercity's layout is a double-faced token's.
-const dungeon = sql`${cardPrinting.typeLine} ~ '^[^—]*\\mDungeon\\M'`;
+const dungeon = typedAs("Dungeon", "^[^—]*\\mDungeon\\M");
 
 // A helper card typed Card alone, such as Secret Lair's Storm Counter (sld 2422).
-const helperCard = sql`${cardPrinting.typeLine} ~ '(^|// )Card( |$)'`;
+const helperCard = typedAs("Card", "(^|// )Card( |$)");
 
 // A sticker sheet outside the Un-sets, such as Secret Lair's Sticker sheet (sld
 // 335–339), typed Stickers alone as a helper card is typed Card (#158). Unfinity's
 // (sunf) are shown; Enhancement Stickers (thp3) is hidden by its memorabilia set.
-const stickerSheet = sql`${cardPrinting.typeLine} ~ '(^|// )Stickers( |$)'`;
+const stickerSheet = typedAs("Stickers", "(^|// )Stickers( |$)");
 
 // A joke printing outside the Un-sets is hidden, unless it is silver-bordered and not
 // a promo: the Secret Lair Ponies show, the joke promos (Rules Lawyer j17, Booster
