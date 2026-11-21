@@ -110,7 +110,7 @@ jobs:
         run: bun audit
 
       # A docs-only change still runs the tests that read Markdown and docs/.
-      # Prettier ignores *.md, so lint has nothing to check there.
+      # Oxfmt ignores *.md, so lint has nothing to check there.
       - name: Test docs
         if: steps.changes.outputs.code == 'false'
         run: npm run test:docs

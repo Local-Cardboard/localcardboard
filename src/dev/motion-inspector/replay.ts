@@ -28,8 +28,7 @@ function insertionRef(parent: Node, prev: Node | null, next: Node | null): Node 
 
 function setAttr(el: Element, name: string, ns: string | null, value: string | null): void {
   if (value === null) {
-    if (ns)
-      el.removeAttributeNS(ns, name); // MutationRecord names are local names
+    if (ns) el.removeAttributeNS(ns, name); // MutationRecord names are local names
     else el.removeAttribute(name);
   } else if (ns) el.setAttributeNS(ns, name, value);
   else el.setAttribute(name, value);
