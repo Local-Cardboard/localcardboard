@@ -45,4 +45,6 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | A term settled with Ronny goes into `GLOSSARY.md`, and a decision with a real trade-off into `docs/adr/`, in the same PR (`docs/agents/domain.md`) | reviewer; `test/decision-references.test.ts` for an ADR's layout and citations |
 | Motion inspector code avoids the four mistakes in `src/dev/motion-inspector/README.md` | reviewer |
 | CI considers both paths of a renamed file when choosing checks | `test/ci-change-detection.test.ts` |
+| CI runs the search text prover whenever a file it loads changes | `test/ci-change-detection.test.ts` |
+| A change reaches `main` only through a PR whose current head, rebased on current `main`, has a green CI run (no merge queue, decision 21) | reviewer |
 | A PR that changes product code (`drizzle`, or `src` outside `src/dev` and `src/tools`) gets one Greptile review when it is ready: comment `@greptileai review this at plus` on it. Docs-only and dev-tooling PRs are not sent (decision 84) | reviewer |
