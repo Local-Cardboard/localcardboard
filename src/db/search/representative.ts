@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
-import { COLLECTOR_NUMBER_ORDER } from "./collector-numbers";
+import { COLLECTOR_NUMBER_ORDER, collectorNumberColumns } from "./collector-numbers";
 import { defaultPrinting } from "./default-printing";
 import { universesBeyond } from "./promo-types";
 
@@ -19,7 +19,7 @@ import { universesBeyond } from "./promo-types";
 // (null counts as not, as in a search), whether it's English, and the kinds prefer: can
 // put first (#137): is:promo and is:ub.
 export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS released_at,
-  ${cardPrinting.setCode} AS set_code, ${cardPrinting.collectorNumber} AS collector_number,
+  ${cardPrinting.setCode} AS set_code, ${collectorNumberColumns},
   (${defaultPrinting}) IS TRUE AS is_default,
   ${cardPrinting.lang} = 'en' AS english, ${cardPrinting.promo} AS promo,
   ${universesBeyond} AS universes_beyond`;

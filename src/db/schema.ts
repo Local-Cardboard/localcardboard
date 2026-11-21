@@ -444,6 +444,16 @@ export const cardPrinting = pgTable(
     collectorNumber: text("collector_number")
       .notNull()
       .generatedAlwaysAs(sql`data->>'collector_number'`),
+    // The collector number's two sort keys (search/collector-numbers.ts), stored so a
+    // search doesn't work both out for every matching printing: every digit as one
+    // number, null for a number with none; and the number with each character but a
+    // letter, digit or hyphen read as a space.
+    collectorDigits: numeric("collector_digits").generatedAlwaysAs(
+      sql`nullif(regexp_replace(data->>'collector_number', '[^0-9]', '', 'g'), '')::numeric`,
+    ),
+    collectorPlain: text("collector_plain")
+      .notNull()
+      .generatedAlwaysAs(sql`regexp_replace(data->>'collector_number', '[^0-9A-Za-z-]', ' ', 'g')`),
     lang: text()
       .notNull()
       .generatedAlwaysAs(sql`data->>'lang'`),
