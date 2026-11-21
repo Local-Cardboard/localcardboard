@@ -19,4 +19,4 @@ The costs:
 
 - A third source of advice on page code. The order above settles a disagreement.
 - The guides are a snapshot. A newer version is a deliberate `bun add -d -E modern-web-guidance@<version>`.
-- No browser support rule exists yet, so the guides' default applies: Baseline Widely available without a fallback, the guide's fallback for anything newer.
+- The guides teach features older browsers lack. Decision 91 says which may be used.

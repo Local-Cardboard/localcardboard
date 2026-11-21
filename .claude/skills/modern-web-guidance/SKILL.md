@@ -29,7 +29,12 @@ When a guide shaped the code, name its id in your report or the PR. The package'
 
 ## Browser support
 
-Local Cardboard has no browser support rule yet. Until it does, take the guides' default: a feature that is Baseline Widely available needs no fallback, and anything newer gets the fallback its guide gives. Guides for origin-trial and single-browser features stay locked; adding a `.mwgrc` to unlock them is Ronny's call.
+Decision 91 sets it. Each guide states its feature's Baseline status; read it before using the feature.
+
+- **The floor** is Safari 16.4, Chrome 111 and Firefox 128, which Tailwind v4 already needs. Safari updates only with iOS, so an older iPhone is the browser most likely to lack a feature.
+- **Baseline Widely available:** use it, no fallback.
+- **Baseline Newly available:** only as an extra. Without it the player can still do the same thing (search, read stock, reach the shop), less smoothly. Take the guide's fallback, or let the older browser ignore the feature when ignoring it loses nothing.
+- **Limited availability, origin trials, single-browser features:** not used. Their guides stay locked; adding a `.mwgrc` to unlock them is Ronny's call.
 
 ## Left alone
 
