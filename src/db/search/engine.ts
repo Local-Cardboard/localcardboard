@@ -60,7 +60,7 @@ import { tagWords } from "./tags";
 import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
 import { statWords } from "./stats";
-import { inStock, readShops, resultShops, shopsJson, type SearchShop } from "./stock";
+import { inStock, readShops, resultShops, shopsJson, shownShops, type SearchShop } from "./stock";
 import { textWords } from "./text";
 import { typeRuleWords } from "./type-rules";
 import {
@@ -529,6 +529,7 @@ async function findCards(
   const inStockColumn = inStock(sql`matching.result`);
   const representative = representativeOrder(preference);
   const display = shownPrintingJson(sql`placed.scryfall_id`);
+  const pageShops = shownShops(sql`SELECT shown.result FROM shown`);
   const shopsColumn = shopsJson(sql`placed.result`, fitting.area);
   return read(async (tx) => {
     const found = await rows<PageRow>(
@@ -557,7 +558,8 @@ async function findCards(
         -- The page's place for each result, so the statement's last step keeps the order.
         placed AS (
           SELECT *, row_number() OVER (ORDER BY ${order.by}) AS place FROM shown
-        )
+        ),
+        ${pageShops}
         -- The counts joined to the page, so a page past the last still has a row.
         -- The display fields and the shops' fields are looked up here, for the shown page
         -- only (shown-printings.ts, src/db/shops.ts).

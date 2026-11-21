@@ -53,6 +53,16 @@ export function joinLowestShopPrice(result: SQL): SQL {
 }
 export const lowestShopPrice = sql`lowest_shop.price`;
 
+// `shown_shop`: result_shop's rows for the shown page's results alone, whose keys
+// `results` selects. Kept as a part of its own (MATERIALIZED) so shopsJson reads these
+// few rows for each result: reading result_shop itself for each of a page's 175 results
+// took 490 ms of f:commander's 1.8 s.
+export function shownShops(results: SQL): SQL {
+  return sql`shown_shop AS MATERIALIZED (
+    SELECT * FROM result_shop WHERE result_shop.result IN (${results})
+  )`;
+}
+
 // The result's shops as JSON text, for readShops, in the counted shops' order: each one's
 // fields (src/db/shops.ts), looked up by its ID in the statement's last step for the shown
 // page's results only, with its lowest shop price.
@@ -60,11 +70,11 @@ export function shopsJson(result: SQL, area: Area | undefined): SQL {
   const counted = countedShops({ area });
   return sql`(
     SELECT COALESCE(json_agg(json_build_object(
-        'shop', counted.found, 'lowestShopPrice', result_shop.lowest_shop_price::text
+        'shop', counted.found, 'lowestShopPrice', shown_shop.lowest_shop_price::text
       ) ORDER BY ${countedShopOrder}), '[]')::text
-    FROM result_shop
-    JOIN ${counted} AS counted ON counted.id = result_shop.shop_id
-    WHERE result_shop.result = ${result}
+    FROM shown_shop
+    JOIN ${counted} AS counted ON counted.id = shown_shop.shop_id
+    WHERE shown_shop.result = ${result}
   )`;
 }
 
