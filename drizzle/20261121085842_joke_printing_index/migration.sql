@@ -1,0 +1,1 @@
+CREATE INDEX "card_printing_joke_idx" ON "card_printing" ("oracle_id","set_code","type_line","security_stamp","layout","border_color","promo_types") WHERE ("legalities"->>'vintage') = 'not_legal';

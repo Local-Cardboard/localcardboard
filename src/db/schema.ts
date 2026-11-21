@@ -593,6 +593,20 @@ export const cardPrinting = pgTable(
       "gin",
       table.foldedKeywords.op("gin_trgm_ops"),
     ),
+    // The joke-card rule (search/joke-printings.ts) runs in every search: it reads what
+    // it tests from this index alone, over the printings not legal in Vintage, about one
+    // in eleven, rather than reading every printing (143 ms of a 150 ms name search).
+    index("card_printing_joke_idx")
+      .on(
+        table.oracleId,
+        table.setCode,
+        table.typeLine,
+        table.securityStamp,
+        table.layout,
+        table.borderColor,
+        table.promoTypes,
+      )
+      .where(sql`(${table.legalities}->>'vintage') = 'not_legal'`),
   ],
 );
 
