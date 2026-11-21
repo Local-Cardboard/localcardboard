@@ -26,8 +26,8 @@ jobs:
     # in 2-CPU minutes, so a bigger runner spends them faster (decision 21).
     # Test files run two at a time here, one per CPU. One trial on the 4-CPU
     # runner (Nov 18, 2026) took 111 s against 119 s, for twice the minutes.
-    # Runner trial over #508, not for merge: sample 2, 4 vCPU.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # Runner trial over #508, not for merge: sample 3, 2 vCPU.
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     env:
       # Throwaway credentials for the service container below; nothing real.
