@@ -9,7 +9,7 @@
 // as its old path deleted and its new path added.
 // Checks run on the working tree, so a pushed ref must be HEAD and no code file may have
 // uncommitted changes; otherwise the hook stops instead of checking other content.
-// Which checks run, from the changed paths (CI's rule for code: not *.md, not docs/):
+// Which checks run, from the changed paths (code is any file not *.md and not under docs/):
 // - Oxfmt: the changed files, or every file when .oxfmtrc.jsonc changed.
 // - Oxlint: every file when a TypeScript file or a lint setting changed, since its
 //   type-aware rules read other files' types; otherwise the changed JavaScript files.
