@@ -100,8 +100,51 @@ jobs:
         with:
           bun-version-file: package.json
 
+      # Trial: restore the whole node_modules tree under a key that names
+      # everything that decides it, with no fallback keys, so a restore is the
+      # exact tree a fresh install would make or nothing.
+      - name: Key the dependency tree
+        id: deps
+        env:
+          SALT: trial-1
+          LOCK_HASH: ${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
+        run: |
+          os=$(. /etc/os-release && echo "$ID-$VERSION_ID")
+          echo "key=node-modules-$SALT-$os-$RUNNER_ARCH-node$(node --version)-bun$(bun --version)-$LOCK_HASH" >> "$GITHUB_OUTPUT"
+
+      - name: Restore dependencies
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: ${{ steps.deps.outputs.key }}
+
+      # On a hit Bun checks the tree against bun.lock; any change it would make
+      # means the cache is wrong, and the run stops. On a miss, or a restore
+      # that failed partway, the tree is removed and installed fresh.
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        env:
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+        run: |
+          if [ "$HIT" = "true" ]; then
+            out=$(bun install --frozen-lockfile 2>&1)
+            echo "$out"
+            case "$out" in
+              *"(no changes)"*) ;;
+              *) echo "::error::The restored node_modules does not match bun.lock."; exit 1 ;;
+            esac
+          else
+            rm -rf node_modules
+            bun install --frozen-lockfile
+          fi
+
+      # Saved before any later step writes into node_modules (Vite's cache).
+      - name: Save dependencies
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: ${{ steps.deps.outputs.key }}
 
       # Dependabot does not read bun.lock, so this stands in for its alerts
       # (decisions 22 and 86). It fails on a known vulnerability in any installed
