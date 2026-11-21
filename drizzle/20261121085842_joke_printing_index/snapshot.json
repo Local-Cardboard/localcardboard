@@ -1,0 +1,105 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "4760b9c8-7ac2-4dcf-b1f5-153da116f0dc",
+  "prevIds": [
+    "aac82009-62ef-4557-ae09-16c9bbdec64c"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_joke_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_joke_idx",
+        "n|idx|public.card_printing_joke_idx",
+        "e|idx|public.card_printing_joke_idx",
+        "n|rel|public.card_printing_joke_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.oracle_id",
+        "n|col|public.card_printing.set_code",
+        "n|col|public.card_printing.type_line",
+        "n|col|public.card_printing.security_stamp",
+        "n|col|public.card_printing.layout",
+        "n|col|public.card_printing.border_color",
+        "n|col|public.card_printing.promo_types"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_joke_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "oracle_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "set_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "type_line",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "security_stamp",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "layout",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "border_color",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "promo_types",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "(\"legalities\"->>'vintage') = 'not_legal'",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

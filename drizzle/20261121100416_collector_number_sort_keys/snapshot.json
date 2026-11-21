@@ -1,0 +1,87 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "a0cde41b-09da-4a21-86a2-64f15572a992",
+  "prevIds": [
+    "4760b9c8-7ac2-4dcf-b1f5-153da116f0dc"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "collector_digits"
+      ],
+      "writes": [
+        "s|col|public.card_printing.collector_digits",
+        "n|col|public.card_printing.collector_digits",
+        "e|col|public.card_printing.collector_digits"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "collector_plain"
+      ],
+      "writes": [
+        "s|col|public.card_printing.collector_plain",
+        "n|col|public.card_printing.collector_plain",
+        "e|col|public.card_printing.collector_plain"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "collector_digits",
+        "type": "numeric",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "nullif(regexp_replace(data->>'collector_number', '[^0-9]', '', 'g'), '')::numeric",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "collector_plain",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": {
+          "as": "regexp_replace(data->>'collector_number', '[^0-9A-Za-z-]', ' ', 'g')",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

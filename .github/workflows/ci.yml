@@ -54,8 +54,10 @@ jobs:
           fetch-depth: 0
 
       # No path filter on the workflow: a required check that a filter skips
-      # never reports, and the PR can't merge. The steps choose what to run from
-      # the files the change touches.
+      # never reports, and the PR can't merge. Every change runs every step but
+      # the search text prover, so a PR, docs-only included, runs the full suite
+      # before it reaches main (decision 21). The prover runs when the files the
+      # change touches include code it loads.
       - name: Detect what changed
         id: changes
         env:
@@ -67,21 +69,14 @@ jobs:
           # A new branch has an all-zero base; after a force-push the old head
           # may not be in the clone.
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "No base to compare with; running every step."
-            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "No base to compare with; running the search text prover."
             echo "search_text=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed="$RUNNER_TEMP/changed"
           # --no-renames lists a moved file under its old path too, so code moved
-          # into docs/ still counts as code.
+          # out of the prover's folders still runs it.
           git diff --no-renames --name-only "$BASE" "$GITHUB_SHA" > "$changed"
-          if grep -vqE '(\.md$|^docs/)' "$changed"; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Only Markdown or docs/ changed; running only the tests that read them."
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
           # Keep this filter in sync with the search text prover's imports.
           if grep -qE '^(src/lib/search/|src/lib/scryfall/languages\.ts$|src/tools/prove-search-text\.(mjs|ts)$)' "$changed"; then
             echo "search_text=true" >> "$GITHUB_OUTPUT"
@@ -109,18 +104,10 @@ jobs:
       - name: Audit dependencies
         run: bun audit
 
-      # A docs-only change still runs the tests that read Markdown and docs/.
-      # Oxfmt ignores *.md, so lint has nothing to check there.
-      - name: Test docs
-        if: steps.changes.outputs.code == 'false'
-        run: npm run test:docs
-
       - name: Lint
-        if: steps.changes.outputs.code == 'true'
         run: npm run lint
 
       - name: Typecheck
-        if: steps.changes.outputs.code == 'true'
         run: npm run typecheck
 
       # Every search text in a bound, through the reader, the writer and the
@@ -131,15 +118,12 @@ jobs:
         run: npm run prove:search-text
 
       - name: Migrate database
-        if: steps.changes.outputs.code == 'true'
         run: npm run db:migrate
 
       - name: Test
-        if: steps.changes.outputs.code == 'true'
         run: npm test
 
       - name: Restore Next.js build cache
-        if: steps.changes.outputs.code == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
@@ -148,7 +132,6 @@ jobs:
 
       # Empty DATABASE_URL proves the site builds without a database.
       - name: Build
-        if: steps.changes.outputs.code == 'true'
         env:
           DATABASE_URL: ""
         run: npm run build

@@ -5,7 +5,8 @@
 // CI's (M17: +27 s on the server was +50 s on CI).
 //   npm run ci:times          the last 20 runs that ran the tests
 //   npm run ci:times -- 40    the last 40
-// Only successful runs count, and a docs-only run, which skips the tests, is left out.
+// Only successful runs that ran the tests count. Docs-only runs skipped them until
+// Nov 21, 2026 (decision 21), and GitHub's history still holds those.
 import { execFileSync } from "node:child_process";
 
 type Run = { id: number; head_branch: string; head_sha: string; created_at: string };
@@ -45,7 +46,7 @@ function times(args: string[]): number {
   }
   try {
     const seconds: number[] = [];
-    // Docs-only runs thin a page out, so read on until enough runs are found or none are left.
+    // Runs that skipped the tests thin a page out, so read on until enough runs are found or none are left.
     for (let page = 1; seconds.length < wanted; page++) {
       const { workflow_runs: runs } = gh(
         `workflows/ci.yml/runs?status=success&per_page=${PAGE}&page=${page}`,
