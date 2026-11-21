@@ -132,13 +132,23 @@ function countingLines(area: Area | undefined): SQL {
 // Columns: scryfall_id, shop_id, finish, lang, shop_price.
 export function stockSummary({ area }: { area?: Area } = {}): SQL {
   const lines = countingLines(area);
-  return sql`(
-    SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
-      ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
-      ${stockLine.shopPrice} AS shop_price
-    ${lines}
-  )`;
+  return sql`(${summaryColumns} ${lines})`;
 }
+
+// The stock summary for a read that joins it only to printings it has itself tested with
+// isShown, as search does: the same lines for those printings, without reading each
+// line's printing a second time for that test (150 ms of f:commander's 78,488 copies).
+export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
+  const counted = countedShops({ area });
+  return sql`(${summaryColumns}
+    FROM ${stockLine}
+    JOIN ${counted} AS counted ON counted.id = ${stockLine.shopId}
+    WHERE ${stockLine.inStock})`;
+}
+
+const summaryColumns = sql`SELECT ${stockLine.scryfallId} AS scryfall_id,
+  ${stockLine.shopId} AS shop_id, ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
+  ${stockLine.shopPrice} AS shop_price`;
 
 // One of a card's stock lines, for its page: every field, and the shop.
 export interface CardStockLine {

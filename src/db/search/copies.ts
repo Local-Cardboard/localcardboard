@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { cardPrinting } from "@/db/schema";
 import { cardKey, isShown } from "@/db/shown-printings";
-import { stockSummary } from "@/db/stock";
+import { stockSummaryOfShown } from "@/db/stock";
 import { orderColumns } from "./order";
 import { representativeColumns } from "./representative";
 
@@ -86,8 +86,8 @@ export function matchingAndFitting({ printing, pair, area, result }: FittingSear
 }
 
 // Each copy of the printing that counts, inside the search area when there is one, as
-// `stock_copy`.
+// `stock_copy`. The printing is one `matching` or `fitting` has tested with isShown.
 function joinCopies(printingId: SQL | typeof cardPrinting.scryfallId, area: Area | undefined): SQL {
-  const copies = stockSummary({ area });
+  const copies = stockSummaryOfShown({ area });
   return sql`JOIN ${copies} AS stock_copy ON stock_copy.scryfall_id = ${printingId}`;
 }
