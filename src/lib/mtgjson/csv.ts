@@ -171,7 +171,8 @@ function formatCents(cents: number): string {
 }
 
 type CsvLine<C extends string> =
-  { line: number; row: Record<C, string> } | { line: number; problem: string };
+  | { line: number; row: Record<C, string> }
+  | { line: number; problem: string };
 
 // MTGJSON's CSVs hold only IDs, words and numbers, with no quoting, so a row is
 // split on commas. Columns are found by name in the header; a missing one fails.

@@ -314,7 +314,7 @@ Each point was checked again by the merger on 2026-11-14.
 [myths]: https://effect.website/docs/additional-resources/myths/
 [pkg]: ../../package.json
 [tsconfig]: ../../tsconfig.json
-[prettierignore]: ../../.prettierignore
+[prettierignore]: https://github.com/Local-Cardboard/localcardboard/blob/e51b388/.prettierignore
 [vitest]: ../../vitest.config.ts
 [ci]: ../../.github/workflows/ci.yml
 [nextconfig]: ../../next.config.ts
