@@ -129,7 +129,8 @@ export default defineConfig({
     "next-plugin/no-title-in-document-head": "warn",
     "next-plugin/no-typos": "warn",
     "next-plugin/no-unwanted-polyfillio": "warn",
-    "typescript/ban-ts-comment": "error",
+    // typescript/ban-ts-comment checks TypeScript files only and differs on two cases.
+    "local/ban-ts-comment": "error",
     "no-array-constructor": "error",
     "typescript/no-duplicate-enum-values": "error",
     "typescript/no-empty-object-type": "error",
@@ -188,6 +189,7 @@ export default defineConfig({
     "react/no-string-refs": "error",
     "react/no-unescaped-entities": "error",
     "react/require-render-return": "error",
+    "local/react-no-deprecated": "error",
     "local/restricted-syntax": ["error", nestedSql, joinedInPlace],
   },
   overrides: [
