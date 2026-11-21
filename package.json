@@ -86,6 +86,7 @@
       "post-merge",
       "post-rewrite"
     ],
+    "pre-push": "if [ -f src/tools/pre-push.ts ]; then node src/tools/pre-push.ts \"$@\"; else echo 'pre-push: this checkout has no src/tools/pre-push.ts, so nothing is checked.'; fi",
     "pre-commit": "npx lint-staged && if git diff --cached --no-renames --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/decision-references.test.ts; fi"
   },
   "lint-staged": {
