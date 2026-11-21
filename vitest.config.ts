@@ -3,6 +3,7 @@ import { availableParallelism } from "node:os";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import SlowestFirstSequencer from "./test/slowest-first-sequencer.js";
 import { chooseTestDatabase, LOCAL_SOCKET } from "./test/test-database.js";
 
 const checkout = fileURLToPath(new URL(".", import.meta.url));
@@ -18,9 +19,10 @@ export default defineConfig({
     // its own, so a file restores what it stubs, patches or opens. PGlite keeps each
     // file apart: shared, its run takes a gigabyte more memory (decision 90). A new
     // shuffled order each run shows a file that leaks; --sequence.seed=<the printed
-    // seed> repeats that order.
+    // seed> repeats that order. The slowest file starts first on every run
+    // (test/slowest-first-sequencer.ts); the rest keep the shuffled order.
     isolate: testDatabase.kind === "pglite",
-    sequence: { shuffle: true },
+    sequence: { shuffle: true, sequencer: SlowestFirstSequencer },
     // Starting PGlite with PostGIS takes several seconds.
     hookTimeout: 60_000,
     // On Postgres each worker gets a database of its own (test/worker-databases.ts);
