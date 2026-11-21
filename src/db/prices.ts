@@ -187,6 +187,33 @@ export function printingMarketPrice(scryfallId: SQLWrapper): SQL {
   return sql`COALESCE(${prices})`;
 }
 
+// Whether a market price meets a test, for a search word that asks it of every printing
+// and every copy (`usd`): `test` is the comparison, given the price. Each is one IN over
+// the prices that meet it, which Postgres reads and hashes once; looking the price up for
+// each printing and each copy was 200,000 index lookups, 400 ms of `usd<0.5 t:land`. Never
+// null, and false where there is no price, as coalesce(test(the price), false) is. IS
+// TRUE keeps each a test, as stock.ts's shownShops does: as a plain condition Postgres
+// may run it as a join, one index lookup for each copy again.
+
+// For the printing in one finish, as marketPrice reads its price.
+export function marketPriceMeets(
+  scryfallId: SQLWrapper,
+  finish: SQLWrapper,
+  test: (price: SQL) => SQL,
+): SQL {
+  const meets = test(sql`price`);
+  return sql`((${scryfallId}, ${finish}) IN (SELECT scryfall_id, finish FROM card_price
+    WHERE provider = ${PROVIDER} AND ${meets})) IS TRUE`;
+}
+
+// For the printing's one market price, as printingMarketPrice reads it.
+export function printingMarketPriceMeets(scryfallId: SQLWrapper, test: (price: SQL) => SQL): SQL {
+  const onePrice = marketPricesByFinish(PRINTING_PRICE_ORDER);
+  const meets = test(sql`one_price.price`);
+  return sql`(${scryfallId} IN (SELECT one_price.scryfall_id FROM ${onePrice} AS one_price
+    WHERE ${meets})) IS TRUE`;
+}
+
 // Every printing's one market price, from these finishes in this order, the first it
 // has, as a subquery with columns scryfall_id and price; a printing with none in them
 // has no row. cheapest:usd reads it with the nonfoil price, else the foil.

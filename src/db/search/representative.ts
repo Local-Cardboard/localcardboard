@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
-import { COLLECTOR_NUMBER_ORDER } from "./collector-numbers";
+import { COLLECTOR_NUMBER_ORDER, collectorNumberColumns } from "./collector-numbers";
 import { defaultPrinting } from "./default-printing";
 import { universesBeyond } from "./promo-types";
 
@@ -19,7 +19,7 @@ import { universesBeyond } from "./promo-types";
 // (null counts as not, as in a search), whether it's English, and the kinds prefer: can
 // put first (#137): is:promo and is:ub.
 export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS released_at,
-  ${cardPrinting.setCode} AS set_code, ${cardPrinting.collectorNumber} AS collector_number,
+  ${cardPrinting.setCode} AS set_code, ${collectorNumberColumns},
   (${defaultPrinting}) IS TRUE AS is_default,
   ${cardPrinting.lang} = 'en' AS english, ${cardPrinting.promo} AS promo,
   ${universesBeyond} AS universes_beyond`;
@@ -28,11 +28,10 @@ export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS rele
 // stands for its card. A later step only settles what the steps above it leave tied.
 
 // An in-stock card by a printing a counted shop has a fitting copy of (#134): one in a
-// passing pair (copies.ts's `fitting`, so inside the search area when there is one). A
-// card with none is picked by the steps after it alone. First, whatever prefer: says.
-// IN, not EXISTS, so Postgres hashes `fitting` once (as stock.ts's inStock); its
-// scryfall_id is never null.
-const FITTING_COPY_FIRST = sql`scryfall_id NOT IN (SELECT fitting.scryfall_id FROM fitting)`;
+// passing pair, which the engine marks `in_stock` on each matching printing (stock.ts's
+// hasFittingCopy) before the pick. A card with none is picked by the steps after it
+// alone. First, whatever prefer: says.
+const FITTING_COPY_FIRST = sql`NOT in_stock`;
 
 // Printings released the same day: English, then is:default, then by set code and, in
 // one set, by collector number as Scryfall orders them (slz 63, 184, 305; #164).

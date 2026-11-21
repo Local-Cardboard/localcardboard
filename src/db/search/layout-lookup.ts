@@ -28,5 +28,10 @@ export const tokenLayout: SQL = layoutIn(TOKEN_LAYOUTS);
 
 // A token layout, or a type line holding Token whatever the layout, as t:token matches
 // it: Scryfall's is:token finds the flip Roles, the reversible Mechtitan and the normal
-// Spirit Sorcerer Token, and t:token -is:token nothing (Oct 30, 2026).
-export const token: SQL = sql`(${tokenLayout} OR ${cardPrinting.typeLine} ILIKE '%token%')`;
+// Spirit Sorcerer Token, and t:token -is:token nothing (Oct 30, 2026). Capitals are
+// folded byte by byte ("C"): the database's collation folds each type line through its
+// locale, 34 ms over every printing, which the extras rule tests in every search
+// (extras.ts), and the two differ only for a letter outside ASCII that folds to one of
+// "token"'s, which no type line holds (text.ts: ASCII and "—").
+export const token: SQL = sql`(${tokenLayout}
+  OR ${cardPrinting.typeLine} COLLATE "C" ILIKE '%token%')`;

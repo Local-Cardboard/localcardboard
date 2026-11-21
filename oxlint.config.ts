@@ -1,6 +1,6 @@
 import { defineConfig } from "oxlint";
 
-// Oxlint lints the code (decision 92). Its rules are the ones eslint-config-next's
+// Oxlint lints the code (decision 95). Its rules are the ones eslint-config-next's
 // core-web-vitals and typescript presets turned on, by Oxlint's names, with the same
 // severity: a warning still fails `npm run lint`, which passes --max-warnings 0.
 // Oxlint's own default rules stay off (correctness: off), so nothing here is new.
@@ -87,7 +87,7 @@ export default defineConfig({
     // @shadcn/lint (decision 88).
     { name: "shadcn", specifier: "@shadcn/lint" },
     // Next's rules from Next's own plugin: Oxlint's nextjs plugin lacks one of them and
-    // misses or adds findings in three (decision 92).
+    // misses or adds findings in three (decision 95).
     { name: "next-plugin", specifier: "@next/eslint-plugin-next" },
     "./oxlint-local-rules.mjs",
   ],

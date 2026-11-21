@@ -60,7 +60,7 @@ import { tagWords } from "./tags";
 import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
 import { statWords } from "./stats";
-import { inStock, readShops, resultShops, shopsJson, type SearchShop } from "./stock";
+import { hasFittingCopy, readShops, shopsJson, shownShops, type SearchShop } from "./stock";
 import { textWords } from "./text";
 import { typeRuleWords } from "./type-rules";
 import {
@@ -215,6 +215,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
       pair: pair && sql`${pair} AND ${extras}`,
       area,
       result: resultKey(displayOptions.unique),
+      orderColumns: order.printingColumns,
     };
     const found = await findCards(read, {
       fitting,
@@ -500,7 +501,10 @@ const RESULT_KEYS: Record<string, SQL> = {
   // finds it. As one text, `{id,id}false`, not a row of the two: Postgres can't hash a
   // row for inStock's IN, and looked up each artwork's shops one by one instead
   // (game:paper unique:art past the 5-second limit with shops' stock, 1.5 s as text).
-  art: sql`${cardPrinting.illustrationIds}::text || ${backRepeatsFront}::text`,
+  // Compared byte by byte ("C"): two keys are equal either way, and sorting 110,000 of
+  // them by the database's collation, as `results` does to keep one printing of each,
+  // took 260 ms of game:paper unique:art.
+  art: sql`(${cardPrinting.illustrationIds}::text || ${backRepeatsFront}::text) COLLATE "C"`,
 };
 
 function resultKey(unique: string): SQL {
@@ -525,23 +529,22 @@ async function findCards(
   { fitting, includeUnstocked, preference, order, page, pageSize }: FindOptions,
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   const matching = matchingAndFitting(fitting);
-  const shops = resultShops();
-  const inStockColumn = inStock(sql`matching.result`);
   const representative = representativeOrder(preference);
   const display = shownPrintingJson(sql`placed.scryfall_id`);
+  const pageShops = shownShops(sql`SELECT shown.result FROM shown`);
   const shopsColumn = shopsJson(sql`placed.result`, fitting.area);
   return read(async (tx) => {
     const found = await rows<PageRow>(
       tx,
       sql`
         WITH ${matching},
-        ${shops},
         -- One printing per result: a card's representative printing (representative.ts),
         -- or with unique:prints the printing itself, or with unique:art an artwork's
-        -- printing picked the same way.
+        -- printing picked the same way. The pick puts a printing with a fitting copy
+        -- first, so the result is in stock when the printing kept has one (stock.ts).
         results AS (
-          SELECT DISTINCT ON (result) *, ${inStockColumn} AS in_stock
-          FROM matching
+          SELECT DISTINCT ON (result) *
+          FROM (SELECT *, ${hasFittingCopy} AS in_stock FROM matching) AS matching
           ORDER BY result, ${representative}
         ),
         -- With what the order looks up for each result (order.ts).
@@ -557,7 +560,8 @@ async function findCards(
         -- The page's place for each result, so the statement's last step keeps the order.
         placed AS (
           SELECT *, row_number() OVER (ORDER BY ${order.by}) AS place FROM shown
-        )
+        ),
+        ${pageShops}
         -- The counts joined to the page, so a page past the last still has a row.
         -- The display fields and the shops' fields are looked up here, for the shown page
         -- only (shown-printings.ts, src/db/shops.ts).
