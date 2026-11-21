@@ -3,6 +3,7 @@ import { BaseSequencer, type TestSpecification } from "vitest/node";
 // The slowest test file, started on the first worker so it no longer runs last while
 // the other worker sits idle. Every other file keeps the shuffled order: the same one
 // Vitest's own shuffle gives for the seed, with this file taken out.
+// The file includes real PostgreSQL deadline tests.
 export const SLOWEST_FILE = "test/search-names.test.ts";
 
 // Vitest's seeded shuffle (its RandomSequencer, which it doesn't export), copied so a
