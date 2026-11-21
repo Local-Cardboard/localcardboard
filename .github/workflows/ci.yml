@@ -119,9 +119,11 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: npm run lint
 
+      # Experiment: Bun's type checker in place of tsc. `bun run next` keeps
+      # Next on Node (its shebang); typegen writes the route types it checks.
       - name: Typecheck
         if: steps.changes.outputs.code == 'true'
-        run: npm run typecheck
+        run: bun run next typegen && bun check --no-script
 
       # Every search text in a bound, through the reader, the writer and the
       # display options' set and clear. Run only when the code the proof loads
