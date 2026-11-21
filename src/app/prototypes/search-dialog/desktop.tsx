@@ -1,4 +1,4 @@
-// Desktop search (1024px and wider): the landing page's search bar opens a command palette
+// Desktop search (1024px and wider): the Home screen's search bar opens a command palette
 // (shadcn's Command inside its Dialog) on a click or ⌘K / Ctrl+K. The palette keeps one width.
 // When a fine mouse pointer highlights a name its content splits down the middle: the column
 // holding the field and the list narrows to the left half, and the card, lying under that column,
