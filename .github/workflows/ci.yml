@@ -115,41 +115,13 @@ jobs:
         if: steps.changes.outputs.code == 'false'
         run: npm run test:docs
 
-      - name: Restore Next.js build cache
+      - name: Lint
         if: steps.changes.outputs.code == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .next/cache
-          key: next-${{ hashFiles('bun.lock') }}-${{ hashFiles('src/**') }}
-          restore-keys: next-${{ hashFiles('bun.lock') }}-
+        run: npm run lint
 
-      # Lint, typecheck and build run in the background while the database is
-      # migrated and the tests run, which leave a CPU idle part of the time. They
-      # run one after another, as before: typegen writes the .next/types that tsc
-      # reads, and the build rewrites them. Tests read none of it and write only
-      # to temporary folders. Empty DATABASE_URL proves the site builds without a
-      # database. "Finish lint, typecheck and build" waits for the result.
-      - name: Start lint, typecheck and build
-        id: checks
+      - name: Typecheck
         if: steps.changes.outputs.code == 'true'
-        run: |
-          {
-            set +e
-            step() {
-              echo "::group::$1"
-              SECONDS=0
-              "${@:2}"
-              status=$?
-              echo "::endgroup::"
-              echo "$1 took ${SECONDS}s and exited $status."
-              return "$status"
-            }
-            step Lint npm run lint &&
-              step Typecheck npm run typecheck &&
-              step Build env DATABASE_URL= npm run build
-            echo $? > "$RUNNER_TEMP/checks.status"
-          } > "$RUNNER_TEMP/checks.log" 2>&1 < /dev/null &
-          echo $! > "$RUNNER_TEMP/checks.pid"
+        run: npm run typecheck
 
       # Every search text in a bound, through the reader, the writer and the
       # display options' set and clear. Run only when the code the proof loads
@@ -166,14 +138,17 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: npm test
 
-      # Runs after a failed test too, so its log shows every failure.
-      - name: Finish lint, typecheck and build
-        if: ${{ !cancelled() && steps.checks.outcome == 'success' }}
-        run: |
-          while kill -0 "$(cat "$RUNNER_TEMP/checks.pid")" 2>/dev/null; do sleep 1; done
-          cat "$RUNNER_TEMP/checks.log"
-          if [ ! -s "$RUNNER_TEMP/checks.status" ]; then
-            echo "::error::Lint, typecheck and build stopped without an exit status."
-            exit 1
-          fi
-          exit "$(cat "$RUNNER_TEMP/checks.status")"
+      - name: Restore Next.js build cache
+        if: steps.changes.outputs.code == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: next-${{ hashFiles('bun.lock') }}-${{ hashFiles('src/**') }}
+          restore-keys: next-${{ hashFiles('bun.lock') }}-
+
+      # Empty DATABASE_URL proves the site builds without a database.
+      - name: Build
+        if: steps.changes.outputs.code == 'true'
+        env:
+          DATABASE_URL: ""
+        run: npm run build
