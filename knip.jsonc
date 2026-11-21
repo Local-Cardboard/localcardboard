@@ -10,7 +10,7 @@
   // simple-git-hooks' preserveUnused names git hooks, not commands.
   "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite"],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
-  // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 92).
+  // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
   "ignoreDependencies": ["@ui-sdk/react", "tsrs"],
   "ignoreIssues": {
     // The types for chromium.mjs, which TypeScript finds by its name: its callers

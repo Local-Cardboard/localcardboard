@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { lintAs } from "./lint";
 
 // The local react-no-deprecated (oxlint-local-rules.mjs): eslint-plugin-react's
-// no-deprecated, which Oxlint's react plugin lacks (decision 92).
+// no-deprecated, which Oxlint's react plugin lacks (decision 95).
 
 const cases = [
   {

@@ -14,4 +14,4 @@ TypeScript 6.0.x until typescript-eslint supports TS 7
 
 **Changes:**
 
-- Nov 21, 2026: typescript-eslint left with ESLint (decision 92), so it no longer holds TypeScript at 6.0. The type-aware lint rules read types through tsrs, a port of TypeScript 7.1 beta; `npm run typecheck` stays on 6.0 until a move of its own.
+- Nov 21, 2026: typescript-eslint left with ESLint (decision 95), so it no longer holds TypeScript at 6.0. The type-aware lint rules read types through tsrs, a port of TypeScript 7.1 beta; `npm run typecheck` stays on 6.0 until a move of its own.
