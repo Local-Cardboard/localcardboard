@@ -1,10 +1,10 @@
 name: CI
 
 # The bar (decision 21): a PR's CI answers in under 5 minutes at p90, and a
-# month stays inside Blacksmith's 3,000 free minutes. It stays one job: each job
-# is billed rounded up to a whole minute, and splitting lint, typecheck and build
-# into a second job would save about 30 s of wall time for about a minute more
-# billed time a run.
+# month stays inside Blacksmith's 3,000 free minutes. Trial: the tests run in
+# one job and lint, typecheck and build in another, side by side, and the CI job
+# passes only when both pass. Each job is billed rounded up to a whole minute,
+# so this costs more minutes a run than one job does.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -18,9 +18,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
 jobs:
-  ci:
-    name: CI
+  test:
+    name: Test
     if: github.event_name == 'push' || !github.event.pull_request.draft
     # Blacksmith's smallest runner: its free 3,000 minutes a month are counted
     # in 2-CPU minutes, so a bigger runner spends them faster (decision 21).
@@ -31,7 +34,6 @@ jobs:
     env:
       # Throwaway credentials for the service container below; nothing real.
       DATABASE_URL: postgres://ci:ci@localhost:5432/ci
-      NEXT_TELEMETRY_DISABLED: "1"
     services:
       postgres:
         image: postgis/postgis:18-3.6
@@ -47,7 +49,8 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     steps:
-      - name: Check out source
+      - &checkout
+        name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -55,8 +58,9 @@ jobs:
 
       # No path filter on the workflow: a required check that a filter skips
       # never reports, and the PR can't merge. The steps choose what to run from
-      # the files the change touches.
-      - name: Detect what changed
+      # the files the change touches. Both jobs run this same step.
+      - &changes
+        name: Detect what changed
         id: changes
         env:
           # On a PR, GITHUB_SHA is the merge of the PR into main as it is now, and
@@ -89,19 +93,47 @@ jobs:
             echo "search_text=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Set up Node.js
+      - &node
+        name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
 
       # Bun installs the dependencies; Node runs everything else (decision 86).
-      - name: Set up Bun
+      - &bun
+        name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
+      - &install
+        name: Install dependencies
         run: bun install --frozen-lockfile
+
+      # A docs-only change still runs the tests that read Markdown and docs/.
+      - name: Test docs
+        if: steps.changes.outputs.code == 'false'
+        run: npm run test:docs
+
+      - name: Migrate database
+        if: steps.changes.outputs.code == 'true'
+        run: npm run db:migrate
+
+      - name: Test
+        if: steps.changes.outputs.code == 'true'
+        run: npm test
+
+  static:
+    name: Lint, typecheck and build
+    if: github.event_name == 'push' || !github.event.pull_request.draft
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *changes
+      - *node
+      - *bun
+      - *install
 
       # Dependabot does not read bun.lock, so this stands in for its alerts
       # (decisions 22 and 86). It fails on a known vulnerability in any installed
@@ -109,12 +141,7 @@ jobs:
       - name: Audit dependencies
         run: bun audit
 
-      # A docs-only change still runs the tests that read Markdown and docs/.
-      # Prettier ignores *.md, so lint has nothing to check there.
-      - name: Test docs
-        if: steps.changes.outputs.code == 'false'
-        run: npm run test:docs
-
+      # Prettier ignores *.md, so lint has nothing to check on a docs-only change.
       - name: Lint
         if: steps.changes.outputs.code == 'true'
         run: npm run lint
@@ -125,18 +152,10 @@ jobs:
 
       # Every search text in a bound, through the reader, the writer and the
       # display options' set and clear. Run only when the code the proof loads
-      # changes (prove-search-text skill).
+      # changes (prove-search-text skill). It needs no database.
       - name: Prove search text
         if: steps.changes.outputs.search_text == 'true'
         run: npm run prove:search-text
-
-      - name: Migrate database
-        if: steps.changes.outputs.code == 'true'
-        run: npm run db:migrate
-
-      - name: Test
-        if: steps.changes.outputs.code == 'true'
-        run: npm test
 
       - name: Restore Next.js build cache
         if: steps.changes.outputs.code == 'true'
@@ -146,9 +165,27 @@ jobs:
           key: next-${{ hashFiles('bun.lock') }}-${{ hashFiles('src/**') }}
           restore-keys: next-${{ hashFiles('bun.lock') }}-
 
-      # Empty DATABASE_URL proves the site builds without a database.
+      # No DATABASE_URL in this job, which proves the site builds without a
+      # database.
       - name: Build
         if: steps.changes.outputs.code == 'true'
-        env:
-          DATABASE_URL: ""
         run: npm run build
+
+  # The check that answers for the run. always() keeps it from being skipped,
+  # which a required check would read as passing, when a job above fails or is
+  # cancelled; it then fails.
+  ci:
+    name: CI
+    needs: [test, static]
+    if: always() && (github.event_name == 'push' || !github.event.pull_request.draft)
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Jobs: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then exit 1; fi
+          done
