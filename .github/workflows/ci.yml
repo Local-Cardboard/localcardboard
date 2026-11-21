@@ -119,8 +119,7 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: npm run lint
 
-      # Experiment: Bun's type checker in place of tsc. `bun run next` keeps
-      # Next on Node (its shebang); typegen writes the route types it checks.
+      # Generate Next.js route types before checking the project.
       - name: Typecheck
         if: steps.changes.outputs.code == 'true'
         run: bun run next typegen && bun check --no-script
