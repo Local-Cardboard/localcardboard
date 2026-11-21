@@ -119,9 +119,10 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: npm run lint
 
+      # Generate Next.js route types before checking the project.
       - name: Typecheck
         if: steps.changes.outputs.code == 'true'
-        run: npm run typecheck
+        run: bun run next typegen && bun check --no-script
 
       # Every search text in a bound, through the reader, the writer and the
       # display options' set and clear. Run only when the code the proof loads
