@@ -14,7 +14,7 @@
     "lint": "oxlint --type-aware --max-warnings 0 && oxfmt --check . && knip --no-progress",
     "format": "oxfmt --write .",
     "prepare": "simple-git-hooks",
-    "typecheck": "next typegen && tsc --noEmit",
+    "typecheck": "next typegen && bun check --no-script",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",

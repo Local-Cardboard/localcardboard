@@ -17,7 +17,7 @@ Oxlint checks the code in `npm run lint` and the pre-commit hook, with `oxlint.c
   - React's rules run on `.cjs` files too, which eslint-config-next leaves out (2 findings). The repository has none.
   - `react-hooks/config` and `gating` don't run: they check React Compiler options this config never sets. `react/jsx-uses-react` and `jsx-uses-vars` don't run: they only mark names used, which Oxlint's `no-unused-vars` does itself.
   - `no-restricted-properties` and `no-restricted-imports` print the repository's message as the `help:` line under Oxlint's own.
-  - The type-aware rules read types through tsrs, a port of TypeScript 7.1 beta, while `npm run typecheck` stays on TypeScript 6.0 (decision 16).
+  - The type-aware rules read types through tsrs, a port of TypeScript 7.1 beta, while `next build` type-checks with TypeScript 6.0 and `npm run typecheck` with Bun's checker (decision 16).
 - With no cache there is no stale result, the cost decision 87 took on: a whole run on two cores (1.43 s) takes what ESLint's cached run with nothing changed took on every core.
 - The cost: Oxlint calls its JavaScript config experimental, and tsrs is a prerelease (`7.1.0-beta.tsrs4`), so an upgrade can change what they report. ESLint is still installed, unused, as a peer of a package Next's plugin needs: 71 of `bun.lock`'s 656 packages, against 825 before.
 
