@@ -14,6 +14,13 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.ts"],
+    // On Postgres, files in a worker share its loaded modules instead of each loading
+    // its own, so a file restores what it stubs, patches or opens. PGlite keeps each
+    // file apart: shared, its run takes a gigabyte more memory (decision 93). A new
+    // shuffled order each run shows a file that leaks; --sequence.seed=<the printed
+    // seed> repeats that order.
+    isolate: testDatabase.kind === "pglite",
+    sequence: { shuffle: true },
     // Starting PGlite with PostGIS takes several seconds.
     hookTimeout: 60_000,
     // On Postgres each worker gets a database of its own (test/worker-databases.ts);

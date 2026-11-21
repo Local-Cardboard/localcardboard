@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // video.ts keeps the page's real timers (realtime.ts), read from `window` on import.
+// Stubbed so the afterEach removes them: a `window` left on the worker's globals
+// makes a later file's PGlite start as if in a browser (decision 93).
 vi.hoisted(() => {
-  const g = globalThis as Record<string, unknown>;
-  g.requestAnimationFrame ??= () => 0;
-  g.cancelAnimationFrame ??= () => {};
-  g.window ??= globalThis;
+  vi.stubGlobal("requestAnimationFrame", () => 0);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  vi.stubGlobal("window", globalThis);
 });
 
 import { VideoCapture } from "@/dev/motion-inspector/video";
