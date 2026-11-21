@@ -143,7 +143,7 @@ export function CardThumb({
       )}
       style={{ width, aspectRatio: "488 / 680" }}
     >
-      {/* eslint-disable-next-line @next/next/no-img-element -- throwaway prototype; remote Scryfall CDN */}
+      {/* eslint-disable-next-line next-plugin/no-img-element -- throwaway prototype; remote Scryfall CDN */}
       <img
         ref={imgRef}
         src={src}

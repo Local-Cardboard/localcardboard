@@ -4,7 +4,15 @@
 // search screen, from 1024px the desktop command palette. A Play demo drives the real screens.
 // Nothing outside src/app/prototypes/search-dialog imports here.
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { flushSync } from "react-dom";
 import { PlayIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -125,10 +133,13 @@ export function Harness() {
       barRef.current = null;
     }
   }, []);
+  // The latest page and open state, for handlers that outlive a render.
   const pageRef = useRef<Page | null>(page);
-  pageRef.current = page;
   const searchOpenRef = useRef(searchOpen);
-  searchOpenRef.current = searchOpen;
+  useLayoutEffect(() => {
+    pageRef.current = page;
+    searchOpenRef.current = searchOpen;
+  });
   const matches = useMemo(() => suggest(query), [query]);
 
   // Reopening reverses an in-flight exit without wiping live text; completed dismissals clear
@@ -246,8 +257,8 @@ export function Harness() {
 
   // The demo goes through the same handlers a player's input does: it clicks the real buttons,
   // sends the real key and pointer events, and types through the same query state.
+  // setQuery is a state setter, so it never changes and the first one is enough.
   const latest = useRef({ setQuery });
-  latest.current = { setQuery };
 
   const startDemo = useCallback(() => {
     const controller = new AbortController();

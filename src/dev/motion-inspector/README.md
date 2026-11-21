@@ -42,7 +42,7 @@ This repo is private.
   The saved captures (`store.ts`, `motion-inspector:captures:v1:<path>`) follow the path as Agentation reads it, on every call, so a note made after a move is stored under the page it was made on and found again on a reload there.
 - **Next's dev badge is off** (`devIndicators: false` in `next.config.ts`): on a phone it sat on top of the bar and took its taps.
   Errors still show.
-- **Lint:** two React hooks rules are off for this folder (`eslint.config.mjs` says why).
+- **Lint:** two React hooks rules are off for this folder (`oxlint.config.ts` says why).
   `!` marks were added for our `noUncheckedIndexedAccess`.
   Until M11 nothing else differed from the original apart from the start-up files; M11 (#246, from Nov 10, 2026) changes the inspector itself here, and `density.ts` and `picker.ts` exist only here.
 - **Tests:** the unit tests are in `test/dev/motion-inspector/` (part of `npm test`).
