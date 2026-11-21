@@ -60,7 +60,7 @@ import { tagWords } from "./tags";
 import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
 import { statWords } from "./stats";
-import { inStock, readShops, resultShops, shopsJson, shownShops, type SearchShop } from "./stock";
+import { hasFittingCopy, readShops, shopsJson, shownShops, type SearchShop } from "./stock";
 import { textWords } from "./text";
 import { typeRuleWords } from "./type-rules";
 import {
@@ -529,8 +529,6 @@ async function findCards(
   { fitting, includeUnstocked, preference, order, page, pageSize }: FindOptions,
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   const matching = matchingAndFitting(fitting);
-  const shops = resultShops();
-  const inStockColumn = inStock(sql`matching.result`);
   const representative = representativeOrder(preference);
   const display = shownPrintingJson(sql`placed.scryfall_id`);
   const pageShops = shownShops(sql`SELECT shown.result FROM shown`);
@@ -540,13 +538,13 @@ async function findCards(
       tx,
       sql`
         WITH ${matching},
-        ${shops},
         -- One printing per result: a card's representative printing (representative.ts),
         -- or with unique:prints the printing itself, or with unique:art an artwork's
-        -- printing picked the same way.
+        -- printing picked the same way. The pick puts a printing with a fitting copy
+        -- first, so the result is in stock when the printing kept has one (stock.ts).
         results AS (
-          SELECT DISTINCT ON (result) *, ${inStockColumn} AS in_stock
-          FROM matching
+          SELECT DISTINCT ON (result) *
+          FROM (SELECT *, ${hasFittingCopy} AS in_stock FROM matching) AS matching
           ORDER BY result, ${representative}
         ),
         -- With what the order looks up for each result (order.ts).

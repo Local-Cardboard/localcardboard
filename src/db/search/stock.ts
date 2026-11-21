@@ -19,50 +19,47 @@ export interface SearchShop extends FoundShop {
   lowestShopPrice: string | null;
 }
 
-// `result_shop`: one row per result (a card, with unique:prints a printing, or with
-// unique:art an artwork: the engine's RESULT_KEYS) and counted shop with a fitting copy
-// (a pair that passes the search), by the shop's ID alone, with the lowest shop price
-// among those copies.
-export function resultShops(): SQL {
-  return sql`result_shop AS (
-    SELECT result, shop_id, min(shop_price) AS lowest_shop_price
-    FROM fitting
-    GROUP BY result, shop_id
-  )`;
-}
-
-// Whether `result` has a row in result_shop. IN, not EXISTS: Postgres always hashes
-// result_shop once for IN, while for EXISTS it picks by its row estimates, and a search
-// such as is:default, whose many conditions it guesses match 1 printing, then scanned the
-// shops once per printing (97 s, not 1.6). Neither side is ever null, so it answers as
-// EXISTS. Postgres hashes it only for a key it can hash: not a row, which unique:art's
-// key once was (#48 review).
-export function inStock(result: SQL): SQL {
-  return sql`${result} IN (SELECT result_shop.result FROM result_shop)`;
-}
+// Whether a matching printing has a fitting copy: it is in a passing pair (copies.ts's
+// `fitting`, so inside the search area when there is one). Over `matching`'s columns. The
+// representative printing's pick puts such a printing first (representative.ts), so the
+// printing a result is shown by has one exactly when any of the result's printings does:
+// the engine reads the result's in_stock from it, rather than grouping every fitting copy
+// by result and shop to ask (100 ms of f:commander). IN, not EXISTS: Postgres always
+// hashes `fitting` once for IN, while for EXISTS it picks by its row estimates, and a
+// search such as is:default, whose many conditions it guesses match 1 printing, then
+// scanned the copies once per printing (97 s, not 1.6). Neither side is ever null, so it
+// answers as EXISTS.
+export const hasFittingCopy: SQL = sql`scryfall_id IN (SELECT fitting.scryfall_id FROM fitting)`;
 
 // Each result's lowest fitting shop price, the lowest of its shops' (decision 68), as
 // `lowestShopPrice`, joined after a part with the result as `result`: fitting copies
 // only, at counted shops in the search area. Null for a result with no fitting copy, or
 // none with a shop price. A join, not a lookup per result, so Postgres reads
-// result_shop once (order:shopprice, #145).
+// `fitting` once (order:shopprice, #145).
 export function joinLowestShopPrice(result: SQL): SQL {
   return sql`LEFT JOIN (
-      SELECT result, min(lowest_shop_price) AS price FROM result_shop GROUP BY result
+      SELECT result, min(shop_price) AS price FROM fitting GROUP BY result
     ) AS lowest_shop ON lowest_shop.result = ${result}`;
 }
 export const lowestShopPrice = sql`lowest_shop.price`;
 
-// `shown_shop`: result_shop's rows for the shown page's results alone, whose keys
-// `results` selects. Kept as a part of its own (MATERIALIZED) so shopsJson reads these
-// few rows for each result: reading result_shop itself for each of a page's 175 results
-// took 490 ms of f:commander's 1.8 s. IS TRUE keeps the IN a test Postgres hashes once,
-// as inStock's is: as a plain condition it becomes a join, which Postgres ran by reading
-// the page once for each row of result_shop when it guessed that part had one row (300 ms
-// of is:commander).
+// `shown_shop`: one row per result on the shown page, whose keys `results` selects (a
+// card, with unique:prints a printing, or with unique:art an artwork: the engine's
+// RESULT_KEYS), and counted shop with a fitting copy (a pair that passes the search), by
+// the shop's ID alone, with the lowest shop price among those copies. For the page alone,
+// and a part of its own (MATERIALIZED), so shopsJson reads these few rows for each
+// result: with a row for every result, read for each of a page's 175, the shops took
+// 490 ms of f:commander's 1.8 s. IS TRUE keeps the IN a test Postgres hashes once, as
+// hasFittingCopy's is: as a plain condition it becomes a join, which Postgres ran by
+// reading the page once for each row when it guessed there was one (300 ms of
+// is:commander). The key is one it can hash: not a row, which unique:art's once was (#48
+// review).
 export function shownShops(results: SQL): SQL {
   return sql`shown_shop AS MATERIALIZED (
-    SELECT * FROM result_shop WHERE (result_shop.result IN (${results})) IS TRUE
+    SELECT result, shop_id, min(shop_price) AS lowest_shop_price
+    FROM fitting
+    WHERE (fitting.result IN (${results})) IS TRUE
+    GROUP BY result, shop_id
   )`;
 }
 
