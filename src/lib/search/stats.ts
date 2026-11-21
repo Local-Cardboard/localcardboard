@@ -4,14 +4,9 @@
 import type { Read } from "./read";
 import type { Comparison } from "./reader";
 
-// The stat words, each with its aliases: the one list the words table, the search
-// conditions and pow>tou read. Scryfall has no defense word (research note §1.4).
-export const STAT_WORDS = {
-  pow: ["power"],
-  tou: ["toughness"],
-  pt: ["powtou"],
-  loy: ["loyalty"],
-} as const satisfies Record<string, readonly string[]>;
+import { STAT_WORDS } from "../stat-words";
+
+export { STAT_WORDS };
 
 export type Stat = keyof typeof STAT_WORDS;
 
