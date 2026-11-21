@@ -9,7 +9,7 @@ import { freeze, layout, parseFrames } from "../src/tools/motion-frames";
 describe("motion:frames' command line", () => {
   it("reads steps and options", () => {
     const o = parseFrames([
-      "/motion-test",
+      "/prototypes/search-dialog",
       "click:input",
       "type:sol ring",
       "press:Enter",
@@ -24,7 +24,7 @@ describe("motion:frames' command line", () => {
       "--out=/tmp/x.png",
     ]);
     expect(o).toMatchObject({
-      path: "/motion-test",
+      path: "/prototypes/search-dialog",
       steps: [
         { kind: "click", value: "input" },
         { kind: "type", value: "sol ring" },
@@ -43,7 +43,7 @@ describe("motion:frames' command line", () => {
   });
 
   it("has defaults for everything but the page", () => {
-    expect(parseFrames(["/motion-test"])).toMatchObject({
+    expect(parseFrames(["/prototypes/search-dialog"])).toMatchObject({
       steps: [],
       at: [0, 100, 200, 300],
       selector: null,
@@ -63,7 +63,7 @@ describe("motion:frames' command line", () => {
     expect(parseFrames(["/p", "tap:input"])).toContain("Not a step");
   });
 
-  it("takes motion:copy's steps", () => {
+  it("takes steps", () => {
     expect(parseStep("wait:400")).toEqual({ kind: "wait", value: "400" });
     expect(parseStep("hover:a:b")).toEqual({ kind: "hover", value: "a:b" });
     expect(parseStep("--at=1")).toBeNull();
@@ -149,12 +149,12 @@ try {
 
 describe("motion:frames' --selector", () => {
   // A built page renames CSS-module classes (.card is
-  // search-icon-module__BvPSCq__card), so a plain class can never match.
+  // page-module__BvPSCq__card), so a plain class can never match.
   it.skipIf(!chromium)(
     "that matches nothing stops at once and says why",
     async () => {
       const server = createServer((_, res) =>
-        res.end('<span class="search-icon-module__BvPSCq__card">v</span>'),
+        res.end('<span class="page-module__BvPSCq__card">v</span>'),
       );
       await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
       const { port } = server.address() as AddressInfo;

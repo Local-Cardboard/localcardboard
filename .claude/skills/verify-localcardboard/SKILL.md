@@ -9,7 +9,7 @@ What a user touches today:
 
 - **The search command**, `npm run search`. It is the product's search until there is a search screen (decision 61), and the primary surface.
 - **The imports**, `npm run import:*`, and the made-up stock seeder, `npm run dev-stock`.
-- **The site**, `next dev`: the home screen `/` and the development-only `/motion-test`.
+- **The site**, `next dev`: the home screen `/`.
 
 Everything goes through one helper, `.claude/skills/verify-localcardboard/scripts/lcb-verify.sh` (`$V` below). It gives each checkout one run: a throwaway database named for the checkout, a dev site on a port of its own, and an evidence folder outside the repository.
 

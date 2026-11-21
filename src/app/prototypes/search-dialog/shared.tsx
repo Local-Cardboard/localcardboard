@@ -281,7 +281,7 @@ function focusablesIn(root: HTMLElement) {
 }
 
 // A full-height screen over the one below it. Stays mounted through its exit by awaiting its real
-// Web Animations (so slow-motion playback in the Motion Inspector never clips it), and turns
+// Web Animations (so slowed-down playback never clips it), and turns
 // straight back if reopened mid-exit. Keyboard-driven navigation sets `instant` to skip motion.
 export function Layer({
   show,

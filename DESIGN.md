@@ -63,10 +63,6 @@ Every screen obeys these:
 - The site visibly credits MTGJSON and TCGplayer as a condition of using MTGJSON's prices (decision 5). Use [MTGJSON's brand assets](https://mtgjson.com/brand-assets/) unaltered, without implying endorsement.
 - The site carries the Fan Content notice (decision 51).
 
-## Not design
-
-The shuffle icon in `src/components/search-icon/` stays in the code as the motion inspector's sample on `/motion-test`. It is not part of the design.
-
 ## Known gaps
 
 Everything but the fonts and the component source is **Not decided**: colour, light and dark, type sizes, spacing, layout, corners, elevation, icons, motion, brand marks on the site, every component's look and every screen.

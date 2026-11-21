@@ -3,12 +3,12 @@
 // page paused and moved on to each time asked for, and the element (or the
 // view) pictured at each. Use it in place of a hand-written Playwright script.
 //
-//   npm run motion:frames -- /motion-test 'click:[role=search] input' 'type:sol ring' press:Enter --at=0,100,200,300
-//   npm run motion:frames -- /motion-test 'click:[role=search] input' --at=0,60,120 --selector='[role=search] [data-state]' --scale=4
-//   npm run motion:frames -- /motion-test 'click:[role=search] input' --at=0,150 --engine=webkit --reduced-motion
+//   npm run motion:frames -- /prototypes/search-dialog 'click:button' 'type:sol ring' press:Enter --at=0,100,200,300
+//   npm run motion:frames -- /prototypes/search-dialog 'click:button' --at=0,60,120 --selector='[role=dialog]' --scale=4
+//   npm run motion:frames -- /prototypes/search-dialog 'click:button' --at=0,150 --engine=webkit --reduced-motion
 //
-// Steps are motion:copy's (`click:<selector> hover:<selector> type:<text>
-// press:<key> wait:<ms>`, run in order). Each frame loads the page afresh in a
+// Steps are `click:<selector> hover:<selector> type:<text> press:<key>
+// wait:<ms>`, run in order. Each frame loads the page afresh in a
 // browser context of its own (no storage carried over) and runs them, then
 // pauses every animation at once and moves each one on by the frame's time:
 // `--at` is ms after the last step, on the page's own clock. Only animations
@@ -63,7 +63,8 @@ const USAGE =
 /** The options a command line asks for, or a message saying what's wrong with it. */
 export function parseFrames(argv: string[]): FramesOptions | string {
   const [path, ...rest] = argv;
-  if (!path?.startsWith("/")) return "The first argument is the page's path, such as /motion-test.";
+  if (!path?.startsWith("/"))
+    return "The first argument is the page's path, such as /prototypes/search-dialog.";
   const o: FramesOptions = {
     path,
     steps: [],
@@ -147,7 +148,7 @@ export function freeze({
 /** One frame: a fresh load, the steps, then every animation paused and moved on by `ms`. */
 async function frame(page: import("playwright-core").Page, o: FramesOptions, ms: number) {
   await open(page, o.path);
-  await page.waitForTimeout(1500); // let the page and its inspector mount
+  await page.waitForTimeout(1500); // let the page mount
   for (const step of o.steps) await runStep(page, step);
   const count = await page.evaluate(freeze, { ms, own: o.ownClock });
   // Two frames for the seek to be painted.
@@ -160,7 +161,7 @@ async function frame(page: import("playwright-core").Page, o: FramesOptions, ms:
   if (o.selector && !(await page.locator(o.selector).count()))
     throw new Error(
       `No element matches --selector=${o.selector}. CSS-module class names are renamed when ` +
-        "the page is built (.card becomes search-icon-module__…__card), so match part " +
+        "the page is built (.card becomes page-module__…__card), so match part " +
         "of one ([class*=card]) or an attribute.",
     );
   return { png: await target.screenshot({ animations: "allow" }), count };
