@@ -73,11 +73,8 @@ function defaultBranch(remote: string): string | undefined {
 }
 
 function diffBase(ref: PushedRef, commit: string, remote: string): string | undefined {
-  if (
-    !NO_COMMIT.test(ref.remoteSha) &&
-    tryGit("cat-file", "-e", `${ref.remoteSha}^{commit}`) !== undefined
-  ) {
-    return ref.remoteSha;
+  if (!NO_COMMIT.test(ref.remoteSha)) {
+    return tryGit("rev-parse", "--verify", `${ref.remoteSha}^{commit}`);
   }
   const trunk = defaultBranch(remote);
   return trunk === undefined ? undefined : tryGit("merge-base", commit, trunk);
@@ -87,6 +84,7 @@ function diffBase(ref: PushedRef, commit: string, remote: string): string | unde
 function changedPaths(refs: PushedRef[], remote: string): Set<string> | "all" {
   const head = git("rev-parse", "HEAD").trim();
   const paths = new Set<string>();
+  let all = false;
   for (const ref of refs) {
     if (NO_COMMIT.test(ref.localSha)) continue;
     const commit = git("rev-parse", `${ref.localSha}^{commit}`).trim();
@@ -97,11 +95,12 @@ function changedPaths(refs: PushedRef[], remote: string): Set<string> | "all" {
       );
     }
     const base = diffBase(ref, commit, remote);
-    if (base === undefined) return "all";
+    all ||= base === undefined;
+    if (all || base === undefined) continue;
     const out = git("diff", "--name-only", "--no-renames", "-z", base, commit);
     for (const path of out.split("\0")) if (path) paths.add(path);
   }
-  return paths;
+  return all ? "all" : paths;
 }
 
 // Code files whose working-tree copy isn't the committed one, untracked ones included.
@@ -113,9 +112,9 @@ function uncommittedCode(): string[] {
     if (!entry) continue;
     paths.push(entry.slice(3));
     // A rename or copy is followed by its old path.
-    if (entry[0] === "R" || entry[0] === "C") i++;
+    if (/^[RC]|^.[RC]/.test(entry)) paths.push(fields[++i] ?? "");
   }
-  return paths.filter(isCode);
+  return paths.filter((path) => path !== "" && isCode(path));
 }
 
 function bin(name: string): string {
