@@ -14,6 +14,12 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.ts"],
+    // Files in a worker share its loaded modules instead of each loading its own, so
+    // a file restores what it stubs, patches or opens (decision 90). A new shuffled
+    // order each run shows one that doesn't; --sequence.seed=<the printed seed>
+    // repeats that order.
+    isolate: false,
+    sequence: { shuffle: true },
     // Starting PGlite with PostGIS takes several seconds.
     hookTimeout: 60_000,
     // On Postgres each worker gets a database of its own (test/worker-databases.ts);
