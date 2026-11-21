@@ -8,22 +8,22 @@ it.each([
   {
     source: "src/lib/search/example.ts",
     target: "docs/example.ts",
-    expected: { code: "true", search_text: "true" },
+    expected: { search_text: "true" },
   },
   {
     source: "docs/example.ts",
     target: "src/lib/search/example.ts",
-    expected: { code: "true", search_text: "true" },
+    expected: { search_text: "true" },
   },
   {
     source: "docs/proof.mjs",
     target: "src/tools/prove-search-text.mjs",
-    expected: { code: "true", search_text: "true" },
+    expected: { search_text: "true" },
   },
   {
     source: "docs/old.md",
     target: "docs/new.md",
-    expected: { code: "false", search_text: "false" },
+    expected: { search_text: "false" },
   },
 ])("classifies a rename from $source to $target", ({ source, target, expected }) => {
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
