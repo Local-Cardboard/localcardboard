@@ -1,4 +1,5 @@
 name: CI
+# Control run for CI attempt 05: a comment, so the code path runs.
 
 # The bar (decision 21): a PR's CI answers in under 5 minutes at p90, and a
 # month stays inside Blacksmith's 3,000 free minutes. It stays one job: each job
