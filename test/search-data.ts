@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { search, type SearchWarning } from "@/db/search/engine";
+import { search, type SearchCard, type SearchWarning } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDatabase } from "./db";
 import { importSnapshot, importTags, type TestTag } from "./search-fixtures";
 
@@ -10,8 +10,6 @@ export let database: TestDatabase;
 
 // The fixture card expectIgnored finds alongside the word it ignores.
 let control: string;
-
-let fixturePrintings: { set: string; collector_number: string }[];
 
 export function searchData(fixtures: {
   sets?: string[];
@@ -24,9 +22,6 @@ export function searchData(fixtures: {
   control: string;
 }): void {
   control = fixtures.control;
-  fixturePrintings = fixtures.printings.map(
-    (line) => JSON.parse(line) as { set: string; collector_number: string },
-  );
 
   beforeAll(async () => {
     database = await openTestDatabase();
@@ -69,20 +64,18 @@ export function expectPlaced(text: string, warnings: SearchWarning[]): void {
 
 export const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
 
-export const printings = async (text: string) =>
-  (await find(text)).cards.map(
-    (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
-  );
+const printingLine = (card: SearchCard) =>
+  `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`;
 
-// Every fixture printing `text` finds, as "name set number", sorted: a search shows one
-// printing a card, so this searches for each fixture printing in turn.
+export const printings = async (text: string) => (await find(text)).cards.map(printingLine);
+
+// Every fixture printing `text` finds, as "name set number", sorted: unique:prints shows
+// each printing rather than one a card, and include:extras shows the extras (#98) too.
 export async function everyPrinting(text: string): Promise<string[]> {
-  const found = await Promise.all(
-    fixturePrintings.map((printing) =>
-      printings(`(${text}) s:${printing.set} cn:"${printing.collector_number}"`),
-    ),
-  );
-  return found.flat().sort();
+  const result = await find(`(${text}) unique:prints include:extras`);
+  // find returns one page.
+  expect(result.cards).toHaveLength(result.total);
+  return result.cards.map(printingLine).sort();
 }
 
 // Every fixture card, by name, as `search` finds them (names, or namesWithExtras): the
