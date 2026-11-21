@@ -215,6 +215,7 @@ export async function search(db: Db, request: SearchRequest): Promise<SearchResu
       pair: pair && sql`${pair} AND ${extras}`,
       area,
       result: resultKey(displayOptions.unique),
+      orderColumns: order.printingColumns,
     };
     const found = await findCards(read, {
       fitting,
