@@ -1,11 +1,11 @@
-import { RuleTester, type Rule } from "eslint";
+import { RuleTester } from "oxlint/plugins-dev";
 import { describe, it } from "vitest";
 
-// #377 (B5): the local rule in eslint-local-rules.mjs, beside eslint.config.mjs.
+// #377 (B5): the local rule in oxlint-local-rules.mjs, beside oxlint.config.ts.
 // A path in a variable, since the plugin is plain JavaScript that tsc doesn't read.
-const pluginPath = "../eslint-local-rules.mjs";
+const pluginPath = "../oxlint-local-rules.mjs";
 const { default: local } = (await import(pluginPath)) as {
-  default: { rules: Record<string, Rule.RuleModule> };
+  default: { rules: Record<string, Parameters<RuleTester["run"]>[1]> };
 };
 
 RuleTester.describe = describe;

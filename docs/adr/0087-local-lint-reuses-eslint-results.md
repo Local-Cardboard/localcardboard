@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by 0092
 date: Nov 19, 2026
 ---
 
@@ -17,3 +17,7 @@ date: Nov 19, 2026
 
 - Rejected: linting on several cores (`--concurrency`). 12.5 s at 4 threads and 14.9 s at `auto` (median of 5 each), because each thread builds the TypeScript program again.
 - Rejected: the cache in CI too. CI is the source of truth, and a stale pass there would reach `main`.
+
+**Changes:**
+
+- Nov 21, 2026, superseded by decision 92: Oxlint lints every file on each run, with no cache, in about the time this cache's run with nothing changed took.

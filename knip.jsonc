@@ -5,12 +5,13 @@
   // Knip's plugins find the rest: Next's pages, package.json's scripts, Vitest's tests.
   "entry": [".claude/hooks/{bash-guard,graph-update}.mjs", "src/components/ui/*.tsx"],
   // The hooks' exports too. Knip leaves the pages and test files its plugins find
-  // alone; ESLint keeps their exports to what Next reads, and none (eslint.config.mjs).
+  // alone; Oxlint keeps their exports to what Next reads, and none (oxlint.config.ts).
   "includeEntryExports": true,
   // simple-git-hooks' preserveUnused names git hooks, not commands.
   "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite"],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
-  "ignoreDependencies": ["@ui-sdk/react"],
+  // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 92).
+  "ignoreDependencies": ["@ui-sdk/react", "tsrs"],
   "ignoreIssues": {
     // The types for chromium.mjs, which TypeScript finds by its name: its callers
     // import chromium.mjs, so Knip sees neither the file nor its exports used.
