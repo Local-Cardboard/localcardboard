@@ -221,6 +221,20 @@ describe("Scryfall client", () => {
     expect(seen).toEqual([userAgent]);
   });
 
+  it("sends our User-Agent and the asked-for Accept header when reading a file into memory", async () => {
+    const seen: (string | null)[][] = [];
+    const client = createHttpClient({
+      fetch: async (_input, init) => {
+        const headers = new Headers(init?.headers);
+        seen.push([headers.get("user-agent"), headers.get("accept")]);
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff]));
+      },
+    });
+    const bytes = await client.getBytes("https://cards.scryfall.io/normal/front/x.jpg", "image/*");
+    expect([...bytes]).toEqual([0xff, 0xd8, 0xff]);
+    expect(seen).toEqual([[userAgent, "image/*"]]);
+  });
+
   it("fails clearly when the bulk listing loses a field we rely on", async () => {
     const { fetch } = scripted([
       () =>

@@ -1,10 +1,10 @@
 // Council Round 4 step of the search prototype check, in Chromium and WebKit. One check per fix;
 // every check runs and the table at the end says which passed, so the same run reads as "before"
 // on the old code and "after" on the new.
-// Usage: node src/app/prototypes/search-dialog/check-r4.mjs [outDir] [baseUrl] [browsers]
+// Usage: npx tsx src/app/prototypes/search-dialog/check-r4.mjs [outDir] [baseUrl] [browsers]
 //   browsers: "chromium,webkit" (the default), or one of them.
 // Needs the dev server (tmux lcb-dev). WebKit can't load HTTPS images, so its Scryfall image
-// requests are fetched by Node and handed back to it, as in check.mjs.
+// requests go through createHttpClient, as in check.mjs.
 //
 // Desktop 1440×900 with a mouse: (1) leaving the palette keeps the list's scroll position, and
 // reopening mid-exit resets it; (2) after a wheel scroll the highlight and the card are the row
@@ -23,30 +23,13 @@
 
 import { chromium, webkit } from "/home/lcb-claude/.local/lib/node_modules/playwright/index.mjs";
 import { mkdirSync } from "node:fs";
+import { fulfilFromScryfall } from "./webkit-images.ts";
 
 process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS ??= "1";
 const out = process.argv[2] || "/home/lcb-claude/share/search-dialog/r4-fixes/after";
 const base = process.argv[3] || "http://127.0.0.1:3000/prototypes/search-dialog";
 const which = (process.argv[4] || "chromium,webkit").split(",");
 mkdirSync(out, { recursive: true });
-
-const UA =
-  "LocalCardboard/prototype-check (+https://localcardboard.com; contact@localcardboard.com)";
-const images = new Map();
-const viaNode = async (route) => {
-  const url = route.request().url();
-  if (!images.has(url)) {
-    images.set(
-      url,
-      fetch(url, { headers: { "User-Agent": UA, Accept: "image/*" } }).then(async (r) => ({
-        status: r.status,
-        contentType: r.headers.get("content-type") ?? "image/jpeg",
-        body: Buffer.from(await r.arrayBuffer()),
-      })),
-    );
-  }
-  await route.fulfill(await images.get(url));
-};
 
 const open = '[role="dialog"]:not([data-closing])';
 const results = [];
@@ -85,7 +68,7 @@ async function runBrowser(name) {
     const context = await browser.newContext(opts);
     await context.route("https://cards.scryfall.io/**", async (route) => {
       if (imageDelay) await new Promise((r) => setTimeout(r, imageDelay));
-      if (name === "webkit") return viaNode(route);
+      if (name === "webkit") return fulfilFromScryfall(route);
       return route.continue();
     });
     const page = await context.newPage();
