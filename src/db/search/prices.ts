@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { marketPrice, printingMarketPrice } from "@/db/prices";
+import { marketPriceMeets, printingMarketPriceMeets } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { operator } from "./compare";
@@ -20,9 +20,10 @@ export const priceWords: WordGroup = {
 // nonfoil, else foil, else etched, as Scryfall reads it. A missing price meets no
 // comparison, so a minus sign finds it, as edhrec's missing rank does.
 function usdCondition(term: Term): CopyCondition {
+  const meets = (price: SQL) => comparison(price, term);
   return {
-    pair: compared(marketPrice(copy.scryfallId, copy.finish), term),
-    printing: compared(printingMarketPrice(cardPrinting.scryfallId), term),
+    pair: marketPriceMeets(copy.scryfallId, copy.finish, meets),
+    printing: printingMarketPriceMeets(cardPrinting.scryfallId, meets),
   };
 }
 
@@ -30,10 +31,10 @@ function usdCondition(term: Term): CopyCondition {
 // meets it, so -shopprice<5 keeps it (Ronny, Nov 1, 2026), and a card with no fitting
 // copy never matches it, with a minus sign or without.
 function shopPriceCondition(term: Term): CopyCondition {
-  return { pair: compared(copy.shopPrice, term), printing: NEEDS_A_COPY };
+  const meets = comparison(copy.shopPrice, term);
+  return { pair: sql`coalesce(${meets}, false)`, printing: NEEDS_A_COPY };
 }
 
-function compared(marketOrShopPrice: SQL, term: Term): SQL {
-  const comparison = sql`${marketOrShopPrice} ${operator(term.comparison)} ${term.value}::numeric`;
-  return sql`coalesce(${comparison}, false)`;
+function comparison(marketOrShopPrice: SQL, term: Term): SQL {
+  return sql`${marketOrShopPrice} ${operator(term.comparison)} ${term.value}::numeric`;
 }

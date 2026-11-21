@@ -1,36 +1,71 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { build } from "esbuild";
 import { expect, it } from "vitest";
+
+function changesScript() {
+  const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+  const changes = workflow.split(/^ {6}- /m).find((step) => /^ {8}id: changes$/m.test(step));
+  const block = changes?.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
+  if (!block) throw new Error("Read the changes step's Bash script from .github/workflows/ci.yml");
+  return block.replace(/^ {10}/gm, "");
+}
+
+it("runs the search text prover for every file it loads", async () => {
+  const filter = changesScript().match(/grep -qE '([^']+)' "\$changed"/)?.[1];
+  if (!filter) throw new Error("Read the prover's filter from the changes step");
+  // Bundled as src/tools/prove-search-text.mjs bundles it.
+  const { metafile } = await build({
+    entryPoints: ["src/tools/prove-search-text.ts"],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    metafile: true,
+    write: false,
+  });
+  const files = [
+    ...Object.keys(metafile.inputs),
+    "src/tools/prove-search-text.mjs",
+    // esbuild reads its paths.
+    "tsconfig.json",
+    // The Node version the prover builds for and runs on.
+    ".nvmrc",
+    // The Prove step's own command.
+    ".github/workflows/ci.yml",
+  ];
+  const missed = spawnSync("grep", ["-vE", filter], {
+    input: files.join("\n") + "\n",
+    encoding: "utf8",
+  });
+  expect(missed.stdout).toBe("");
+  expect(missed.status, missed.stderr).toBe(1);
+});
 
 it.each([
   {
     source: "src/lib/search/example.ts",
     target: "docs/example.ts",
-    expected: { code: "true", search_text: "true" },
+    expected: { search_text: "true" },
   },
   {
     source: "docs/example.ts",
     target: "src/lib/search/example.ts",
-    expected: { code: "true", search_text: "true" },
+    expected: { search_text: "true" },
   },
   {
     source: "docs/proof.mjs",
     target: "src/tools/prove-search-text.mjs",
-    expected: { code: "true", search_text: "true" },
+    expected: { search_text: "true" },
   },
   {
     source: "docs/old.md",
     target: "docs/new.md",
-    expected: { code: "false", search_text: "false" },
+    expected: { search_text: "false" },
   },
 ])("classifies a rename from $source to $target", ({ source, target, expected }) => {
-  const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
-  const changes = workflow.split(/^ {6}- /m).find((step) => /^ {8}id: changes$/m.test(step));
-  const block = changes?.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
-  if (!block) throw new Error("Read the changes step's Bash script from .github/workflows/ci.yml");
-  const script = block.replace(/^ {10}/gm, "");
+  const script = changesScript();
 
   const cwd = mkdtempSync(join(tmpdir(), "lcb-ci-changes-"));
   const env = { ...process.env };
