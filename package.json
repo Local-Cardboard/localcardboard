@@ -11,8 +11,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint . --max-warnings 0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ && prettier --check . && knip --no-progress",
-    "format": "prettier --write .",
+    "lint": "eslint . --max-warnings 0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ && oxfmt --check . && knip --no-progress",
+    "format": "oxfmt --write .",
     "prepare": "simple-git-hooks",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
@@ -73,8 +73,8 @@
     "lint-staged": "17.6.0",
     "modern-web-guidance": "1.0.1",
     "motion": "14.10.1",
+    "oxfmt": "0.79.0",
     "playwright-core": "1.65.0",
-    "prettier": "3.9.10",
     "simple-git-hooks": "2.14.0",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.15",
@@ -92,7 +92,7 @@
     "pre-commit": "npx lint-staged && if git diff --cached --no-renames --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/decision-references.test.ts; fi"
   },
   "lint-staged": {
-    "*": "prettier --check --ignore-unknown",
+    "*": "oxfmt --check --no-error-on-unmatched-pattern",
     "*.{ts,tsx,js,mjs}": "eslint --max-warnings 0 --no-warn-ignored",
     "*.md": "vitest run test/decision-references.test.ts"
   },

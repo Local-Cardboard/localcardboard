@@ -4,7 +4,9 @@
 //   database, named for the checkout folder, and drops it at the end.
 // - "pglite": TEST_DATABASE=pglite, or no Postgres at all.
 export type TestDatabaseChoice =
-  { kind: "given"; url: string } | { kind: "local"; url: string } | { kind: "pglite" };
+  | { kind: "given"; url: string }
+  | { kind: "local"; url: string }
+  | { kind: "pglite" };
 
 export const LOCAL_SOCKET_DIRECTORY = "/var/run/postgresql";
 export const LOCAL_SOCKET = `${LOCAL_SOCKET_DIRECTORY}/.s.PGSQL.5432`;
