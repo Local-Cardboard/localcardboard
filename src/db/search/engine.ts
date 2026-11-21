@@ -501,7 +501,10 @@ const RESULT_KEYS: Record<string, SQL> = {
   // finds it. As one text, `{id,id}false`, not a row of the two: Postgres can't hash a
   // row for inStock's IN, and looked up each artwork's shops one by one instead
   // (game:paper unique:art past the 5-second limit with shops' stock, 1.5 s as text).
-  art: sql`${cardPrinting.illustrationIds}::text || ${backRepeatsFront}::text`,
+  // Compared byte by byte ("C"): two keys are equal either way, and sorting 110,000 of
+  // them by the database's collation, as `results` does to keep one printing of each,
+  // took 260 ms of game:paper unique:art.
+  art: sql`(${cardPrinting.illustrationIds}::text || ${backRepeatsFront}::text) COLLATE "C"`,
 };
 
 function resultKey(unique: string): SQL {
