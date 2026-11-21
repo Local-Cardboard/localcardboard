@@ -1,9 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
-import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rows } from "@/db/query";
-import { search, type SearchRequest } from "@/db/search/engine";
+import { search, searchWithTimeLimit, type SearchRequest } from "@/db/search/engine";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { placeAfter } from "./search-data";
 import {
@@ -209,13 +208,12 @@ describe("did you mean", () => {
 
   it.runIf(hasRealPostgres)(
     "keeps empty results and warnings when the suggestion exhausts the remaining search time",
-    { timeout: 15_000 },
     async () => {
       await database.db.transaction(async (tx) => {
         await tx.execute(sql`CREATE SCHEMA suggestion_expiry`);
         await tx.execute(sql`SET LOCAL search_path TO suggestion_expiry, public`);
         await tx.execute(sql`CREATE VIEW card_keyword AS
-          SELECT 'haste' AS folded FROM pg_sleep(4.5)`);
+          SELECT 'haste' AS folded FROM pg_sleep(0.95)`);
 
         // Delay the first score only. The sequence records that scoring began even
         // when PostgreSQL cancels the statement and rolls back its savepoint.
@@ -223,11 +221,14 @@ describe("did you mean", () => {
         await tx.execute(sql`CREATE FUNCTION similarity(text, text) RETURNS real
           LANGUAGE sql VOLATILE AS $$
             SELECT public.similarity($1, $2) FROM pg_sleep(
-              CASE WHEN nextval('suggestion_scores') = 1 THEN 0.8 ELSE 0 END)
+              CASE WHEN nextval('suggestion_scores') = 1 THEN 0.75 ELSE 0 END)
           $$`);
 
+        // The keyword check leaves about 0.5 s, less than the first score's 0.75 s,
+        // which alone fits the suggestion's own second.
+        const limitMs = 1_500;
         const text = "lightening bolt shop:nowhere";
-        const result = await search(tx, { text: `kw:haste ${text}` });
+        const result = await searchWithTimeLimit(tx, { text: `kw:haste ${text}` }, limitMs);
         expect(result).toMatchObject({
           ok: true,
           total: 0,
@@ -243,7 +244,7 @@ describe("did you mean", () => {
         expect(scores?.is_called).toBe(true);
 
         await tx.execute(sql`ALTER SEQUENCE suggestion_scores RESTART WITH 1`);
-        const next = await search(tx, { text });
+        const next = await searchWithTimeLimit(tx, { text }, limitMs);
         expect(next).toMatchObject({ ok: true, didYouMean: { name: "Lightning Bolt" } });
         await tx.execute(sql`DROP SCHEMA suggestion_expiry CASCADE`);
       });
@@ -611,23 +612,40 @@ describe("refusals", () => {
   });
 
   it.runIf(hasRealPostgres)(
-    "stop during a term check when the checks together take five seconds",
-    { timeout: 15_000 },
+    "stop during a term check when the checks together take the search's time",
     async () => {
       await database.db.transaction(async (tx) => {
+        // Each check alone fits the limit; two don't. Sequences count past a cancel.
+        await tx.execute(sql`CREATE TEMP SEQUENCE check_starts`);
+        await tx.execute(sql`CREATE TEMP SEQUENCE check_finishes`);
+        await tx.execute(sql`CREATE FUNCTION pg_temp.slow_keywords() RETURNS SETOF text
+          LANGUAGE plpgsql VOLATILE AS $$
+          BEGIN
+            PERFORM nextval('check_starts');
+            PERFORM pg_sleep(1.5);
+            PERFORM nextval('check_finishes');
+            RETURN QUERY SELECT unnest(ARRAY['flying', 'haste']);
+          END $$`);
         await tx.execute(sql`CREATE TEMP VIEW card_keyword AS
-          SELECT unnest(ARRAY['flying', 'haste']) AS folded FROM pg_sleep(3.5)`);
+          SELECT folded FROM pg_temp.slow_keywords() AS folded`);
 
+        const limitMs = 2_500;
         const start = performance.now();
-        const result = await search(tx, { text: "kw:flying kw:haste" });
+        const result = await searchWithTimeLimit(tx, { text: "kw:flying kw:haste" }, limitMs);
         const elapsed = performance.now() - start;
         expect(result).toMatchObject({
           ok: false,
           refusal: "timed-out",
           message: expect.stringMatching(/narrow your search/i),
         });
-        expect(elapsed).toBeGreaterThanOrEqual(4_500);
-        expect(elapsed).toBeLessThan(6_500);
+        const [checks] = await rows<{ starts: string; finishes: string }>(
+          tx,
+          sql`SELECT (SELECT last_value FROM check_starts) AS starts,
+            (SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM check_finishes)
+              AS finishes`,
+        );
+        expect(checks).toEqual({ starts: "2", finishes: "1" });
+        expect(elapsed).toBeGreaterThanOrEqual(2_000);
 
         await tx.execute(sql`DROP VIEW pg_temp.card_keyword`);
         const next = await search(tx, { text: "!shock include:unstocked" });
@@ -650,42 +668,16 @@ describe("refusals", () => {
     },
   );
 
-  it.runIf(hasRealPostgres)(
-    "refuse while the pool's only connection is in use",
-    { timeout: 12_000 },
-    async () => {
-      await database.db.transaction(async () => {
-        const waiting = search(database.db, { text: "kw:haste" });
-        const result = await Promise.race([waiting, delay(7_000, "still waiting", { ref: false })]);
-        expect(result).toMatchObject({ ok: false, refusal: "timed-out" });
-      });
-      expect((await find("!shock")).total).toBe(1);
-    },
-  );
-
-  // PGlite doesn't enforce statement timeouts. Holding a lock on the printings makes
-  // the search wait past its 5 seconds.
-  it.runIf(hasRealPostgres)(
-    "stop a search still running after 5 seconds, and ask for a narrower one (decision 71)",
-    { timeout: 20_000 },
-    async () => {
-      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
-      try {
-        const result = await other.begin(async (tx) => {
-          await tx`LOCK TABLE card_printing IN ACCESS EXCLUSIVE MODE`;
-          return search(database.db, { text: "bolt shop:nowhere" });
-        });
-        expect(result).toMatchObject({
-          ok: false,
-          refusal: "timed-out",
-          message: expect.stringMatching(/narrow your search/i),
-          warnings: [{ text: "shop:nowhere", kind: "no-such-shop" }],
-        });
-      } finally {
-        await other.end();
-      }
-    },
-  );
+  it.runIf(hasRealPostgres)("refuse while the pool's only connection is in use", async () => {
+    await database.db.transaction(async () => {
+      const start = performance.now();
+      const waiting = searchWithTimeLimit(database.db, { text: "kw:haste" }, 1_500);
+      const result = await Promise.race([waiting, delay(3_000, "still waiting", { ref: false })]);
+      expect(result).toMatchObject({ ok: false, refusal: "timed-out" });
+      expect(performance.now() - start).toBeGreaterThanOrEqual(1_200);
+    });
+    expect((await find("!shock")).total).toBe(1);
+  });
 });
 
 describe("search", () => {

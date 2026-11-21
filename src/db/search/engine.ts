@@ -159,8 +159,17 @@ const DEFAULT_PAGE_SIZE = 175;
 // server (decision 71).
 export const TIME_LIMIT_MS = 5_000;
 
-export async function search(db: Db, request: SearchRequest): Promise<SearchResult> {
-  const read = readsBefore(db, performance.now() + TIME_LIMIT_MS);
+export function search(db: Db, request: SearchRequest): Promise<SearchResult> {
+  return searchWithTimeLimit(db, request, TIME_LIMIT_MS);
+}
+
+// `search` with another time limit, so tests of the limit wait less than 5 seconds.
+export async function searchWithTimeLimit(
+  db: Db,
+  request: SearchRequest,
+  timeLimitMs: number,
+): Promise<SearchResult> {
+  const read = readsBefore(db, performance.now() + timeLimitMs);
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE } = request;
   const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds(), area };
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
