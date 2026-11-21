@@ -27,7 +27,7 @@ function shopsWithStock(card: Card) {
   return h % 6;
 }
 
-function stockLine(card: Card) {
+function stockText(card: Card) {
   const n = shopsWithStock(card);
   if (n === 0) return "Not in stock nearby";
   return `In stock at ${n} ${n === 1 ? "shop" : "shops"} near you`;
@@ -45,7 +45,7 @@ export function FeatureList({ matches, onPick }: SuggestionListProps) {
         <button
           type="button"
           data-suggestion={0}
-          aria-label={`${top.card.name}, ${setLine(top.card)}. ${stockLine(top.card)}. View card`}
+          aria-label={`${top.card.name}, ${setLine(top.card)}. ${stockText(top.card)}. View card`}
           className={cn(styles.tappable, styles.row, "items-stretch p-4")}
           onClick={(e) => onPick(top.card, e.detail === 0)}
         >
@@ -66,7 +66,7 @@ export function FeatureList({ matches, onPick }: SuggestionListProps) {
                 )}
               >
                 <StoreIcon aria-hidden className="size-3.5 shrink-0" />
-                {stockLine(top.card)}
+                {stockText(top.card)}
               </span>
               <span
                 aria-hidden
