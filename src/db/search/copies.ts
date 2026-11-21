@@ -2,8 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { cardPrinting } from "@/db/schema";
 import { cardKey, isShown } from "@/db/shown-printings";
-import { stockSummary } from "@/db/stock";
-import { orderColumns } from "./order";
+import { stockSummaryOfShown } from "@/db/stock";
 import { representativeColumns } from "./representative";
 
 // The fitting copy rule (decisions 65, 68 and 74; spec #35, "The fitting copy rule").
@@ -38,11 +37,14 @@ export interface FittingSearch {
   // What one result stands for (the engine's RESULT_KEYS, by unique:), read through
   // cardPrinting: `card` for one result per card.
   result: SQL;
+  // What the search's order reads of each matching printing (order.ts's printingColumns).
+  orderColumns: SQL;
 }
 
-// Only what the pick and the orders read: a result's display fields are looked up for
-// the shown page alone (shown-printings.ts).
-const printingColumns = (result: SQL) => sql`${cardPrinting.scryfallId} AS scryfall_id,
+// Only what the pick and the search's order read: a result's display fields are looked up
+// for the shown page alone (shown-printings.ts).
+const printingColumns = (result: SQL, orderColumns: SQL) =>
+  sql`${cardPrinting.scryfallId} AS scryfall_id,
   ${cardKey} AS card, ${result} AS result, ${representativeColumns}, ${orderColumns}`;
 
 // The statement's first two parts:
@@ -54,9 +56,10 @@ const printingColumns = (result: SQL) => sql`${cardPrinting.scryfallId} AS scryf
 // - `fitting`: one row per passing pair, with its card, result, printing, counted shop's
 //   ID and the copy's shop_price. The shown page's shops get their fields last (stock.ts's
 //   shopsJson).
-export function matchingAndFitting({ printing, pair, area, result }: FittingSearch): SQL {
+export function matchingAndFitting(search: FittingSearch): SQL {
+  const { printing, pair, area, result } = search;
   const fittingColumns = sql`stock_copy.shop_id, stock_copy.shop_price`;
-  const matchingColumns = printingColumns(result);
+  const matchingColumns = printingColumns(result, search.orderColumns);
   // Without a copy word a pair passes when its printing does, so the pairs are the
   // matching printings' copies: one search of the printings, as before copy words.
   if (!pair) {
@@ -86,8 +89,8 @@ export function matchingAndFitting({ printing, pair, area, result }: FittingSear
 }
 
 // Each copy of the printing that counts, inside the search area when there is one, as
-// `stock_copy`.
+// `stock_copy`. The printing is one `matching` or `fitting` has tested with isShown.
 function joinCopies(printingId: SQL | typeof cardPrinting.scryfallId, area: Area | undefined): SQL {
-  const copies = stockSummary({ area });
+  const copies = stockSummaryOfShown({ area });
   return sql`JOIN ${copies} AS stock_copy ON stock_copy.scryfall_id = ${printingId}`;
 }

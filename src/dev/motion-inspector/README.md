@@ -7,7 +7,10 @@ Which pages it runs on and how it loads: "Wiring in this repo" below.
 
 Built on Nov 9, 2026 in `~/agentation-motion`, a private Vite test repo on the server (session "Agentation Animation Test Page Setup"), modelled on Lapse's inspector.
 Brought here the same day ("Motion inspector on the design pages", #240).
-**Changes happen here from now on** (Ronny, Nov 9).
+Changes happened here from Nov 9 (Ronny) until Nov 21, 2026.
+**New work now happens in its own private repo, `Local-Cardboard/motion-inspector`** (Ronny, Nov 21, 2026: he works on it on his Mac, towards a browser extension).
+That repo started from this folder at `ff08692` with its history, on a Vite set-up without Next.
+This copy stays so the design pages keep their inspector; change it only to keep it running here.
 Its test page came over on Nov 9 too (#241), with browser checks that were dropped on Nov 17, 2026 (Ronny: "a lot of overhead"): a change is tried by hand on `/motion-test`.
 `~/agentation-motion` stays as the reference copy.
 Its `notes/` and the memory folder `~/.claude/projects/-home-lcb-claude-agentation-motion/memory/` hold the verified Agentation internals and browser gotchas.

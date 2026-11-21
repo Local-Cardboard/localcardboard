@@ -16,7 +16,6 @@
     "prepare": "simple-git-hooks",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "test:docs": "vitest run test/glossary.test.ts test/decision-references.test.ts test/skills.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "import:scryfall": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/scryfall.ts",
@@ -31,7 +30,8 @@
     "motion:copy": "tsx src/tools/motion-copy.ts",
     "motion:frames": "tsx src/tools/motion-frames.ts",
     "icon:keyframes": "tsx src/tools/search-icon-keyframes.ts",
-    "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs"
+    "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs",
+    "web:guidance": "DISABLE_TELEMETRY=1 modern-web-guidance"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -69,6 +69,7 @@
     "fast-check": "4.10.3",
     "knip": "6.45.1",
     "lint-staged": "17.6.0",
+    "modern-web-guidance": "1.0.1",
     "motion": "14.10.1",
     "playwright-core": "1.65.0",
     "prettier": "3.9.10",

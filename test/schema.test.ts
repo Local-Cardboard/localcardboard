@@ -42,6 +42,21 @@ function schemaColumns() {
 }
 
 describe("the migrated database", () => {
+  // A search reads these for every printing. With Postgres's default storage it
+  // compresses the longest, and moves some out of the row, to keep the row under 2 kB
+  // beside the stored card (drizzle/20261121105823_printing_columns_stay_in_row).
+  it("keeps every lookup column of a printing in its row (storage MAIN)", async () => {
+    const elsewhere = await database.rows<{ column_name: string }>(sql`
+      SELECT attname AS column_name FROM pg_attribute
+      WHERE attrelid = 'card_printing'::regclass AND attnum > 0 AND NOT attisdropped
+        AND attlen = -1 AND attname <> 'data' AND attstorage <> 'm'`);
+    const problems = elsewhere.map(
+      ({ column_name }) =>
+        `card_printing.${column_name}: add a migration with ALTER TABLE card_printing ALTER COLUMN ${column_name} SET STORAGE MAIN`,
+    );
+    expect(problems).toEqual([]);
+  });
+
   // drizzle-kit leaves NOT NULL off a generated column it adds or changes, while its
   // snapshot says the rule is there, so nothing else would notice.
   it("has the schema's NOT NULL and generated rules on every column", async () => {
