@@ -56,10 +56,13 @@ export const lowestShopPrice = sql`lowest_shop.price`;
 // `shown_shop`: result_shop's rows for the shown page's results alone, whose keys
 // `results` selects. Kept as a part of its own (MATERIALIZED) so shopsJson reads these
 // few rows for each result: reading result_shop itself for each of a page's 175 results
-// took 490 ms of f:commander's 1.8 s.
+// took 490 ms of f:commander's 1.8 s. IS TRUE keeps the IN a test Postgres hashes once,
+// as inStock's is: as a plain condition it becomes a join, which Postgres ran by reading
+// the page once for each row of result_shop when it guessed that part had one row (300 ms
+// of is:commander).
 export function shownShops(results: SQL): SQL {
   return sql`shown_shop AS MATERIALIZED (
-    SELECT * FROM result_shop WHERE result_shop.result IN (${results})
+    SELECT * FROM result_shop WHERE (result_shop.result IN (${results})) IS TRUE
   )`;
 }
 
