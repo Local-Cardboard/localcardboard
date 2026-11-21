@@ -11,6 +11,7 @@ For any agent about to run or change a test, a migration, an import, a one-off s
 - `db:generate`: extensions and other hand-written SQL go in `drizzle-kit generate --custom --name <name>`.
 - `ci:times`: how long CI's Test step took on recent runs, and the median; usage at the top of `src/tools/ci-times.ts`.
 - `prove:search-text`: checks the reader, writer, and display-option edits on every text in a bound. It needs no database. CI runs it separately from `test` when a change touches the code it loads. The `prove-search-text` skill (`.claude/skills/prove-search-text/SKILL.md`) says when to run it and how to read it.
+- `web:guidance`: Chrome's Modern Web Guidance at the pinned version, with its reporting to Google off (decision 90). `npm run -s web:guidance -- search "<two to five words>"`, then `-- retrieve <id>`; the `modern-web-guidance` skill (`.claude/skills/modern-web-guidance/SKILL.md`) says when to look a guide up and what outranks it. Never `npx modern-web-guidance@latest`.
 - `import:*`: before running or changing an import, read the usage comment at the top of its `src/imports/<name>.ts`.
 
 ## One-off scripts
