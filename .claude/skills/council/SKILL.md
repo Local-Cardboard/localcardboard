@@ -11,16 +11,15 @@ fixes until reviews return. If the user wants to discard the implementation
 and explore new ideas, skip fixes to code being replaced.
 
 Bring in three delegates to help with the user's request, usually for review
-or feedback. Use the following models from the three providers:
+or feedback. Use the following three models:
 
 - `claudeAgent | Claude Opus 5.5 | effort: high`
 - `codex | gpt-6.2-sol | reasoningEffort: high`
-- `antigravity | Gemini 4 Neon | thought_level: high`
+- `claudeAgent | Claude Fable 5.2 | effort: high`
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
-`delegate_task` to start one delegate per model in parallel. If you cannot 
-reach three providers, or a named member is unavailable, report it instead of 
-substituting.
+`delegate_task` to start one delegate per model in parallel. If a named
+member is unavailable, report it instead of substituting.
 
 Give each delegate the request and relevant context. For review or feedback,
 keep their work read-only. Collect their responses and summarize the useful
@@ -48,7 +47,7 @@ Rounds: 2
 | --- | --- | --- |
 | Claude Opus | 7/10 | 9/10 |
 | GPT Sol | 8/10 | 10/10 |
-| Gemini 4 Neon | 7/10 | 9/10 |
+| Claude Fable | 7/10 | 9/10 |
 ```
 
 If a delegate gives no score, write `no score`. Do not invent one.
