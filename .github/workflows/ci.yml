@@ -22,10 +22,8 @@ jobs:
   ci:
     name: CI
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    # 8 CPUs, so test files run eight at a time: Vitest's cap (vitest.config.ts)
-    # is one worker per CPU, at most 8. Blacksmith's free 3,000 minutes a month
-    # are counted in 2-CPU minutes, so each minute here spends 4 of them
-    # (decision 21).
+    # Vitest uses one Postgres database per worker and up to eight workers.
+    # One minute on this runner uses four of Blacksmith's 2-vCPU minutes.
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     env:
