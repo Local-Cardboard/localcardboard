@@ -28,7 +28,7 @@
 
 import { createRequire } from "node:module";
 
-// ESLint's no-restricted-syntax, which Oxlint doesn't have (decision 92): each option
+// ESLint's no-restricted-syntax, which Oxlint doesn't have (decision 95): each option
 // is a selector and the message to report on a node it matches.
 const restrictedSyntax = {
   meta: {
@@ -61,7 +61,7 @@ const restrictedSyntax = {
 };
 
 // ESLint's no-restricted-globals as ESLint 10 has it: a name in a type (typeof fetch)
-// is not a use. Oxlint's own rule reports it there too (decision 92).
+// is not a use. Oxlint's own rule reports it there too (decision 95).
 const TYPE_NODES = new Set([
   "TSTypeReference",
   "TSInterfaceHeritage",
@@ -166,7 +166,7 @@ const exitCodeOnly = {
 };
 
 // typescript-eslint's ban-ts-comment with its default options. Oxlint's own checks
-// TypeScript files only and differs from it on two cases (decision 92). The patterns
+// TypeScript files only and differs from it on two cases (decision 95). The patterns
 // are TypeScript's own, as typescript-eslint copies them.
 const PRAGMA = /^\/\/\/?\s*@ts-(?<directive>check|nocheck)(?<description>.*)$/;
 const LINE_DIRECTIVE = /^\/*\s*@ts-(?<directive>expect-error|ignore)(?<description>.*)/;
@@ -242,7 +242,7 @@ const banTsComment = {
   },
 };
 
-// eslint-plugin-react's no-deprecated, which Oxlint's react plugin lacks (decision 92),
+// eslint-plugin-react's no-deprecated, which Oxlint's react plugin lacks (decision 95),
 // with its defaults: React as the pragma, createReactClass as the ES5 class factory,
 // and the installed React's version, as ESLint's "detect" read it.
 const REACT_VERSION = createRequire(import.meta.url)("react/package.json").version;
@@ -387,7 +387,7 @@ const reactNoDeprecated = {
 };
 
 // eslint-plugin-react's display-name for a class component without a name, the one kind
-// Oxlint's react/display-name never reports (decision 92). It counts a displayName as the
+// Oxlint's react/display-name never reports (decision 95). It counts a displayName as the
 // plugin does: a member of the nearest component class around it (#displayName too), or
 // X.displayName (or X.a.displayName) on the variable that holds the class.
 const isDisplayName = (key) =>

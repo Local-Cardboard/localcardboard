@@ -2,7 +2,7 @@ import { RuleTester } from "oxlint/plugins-dev";
 import { describe, it } from "vitest";
 
 // The local ban-ts-comment in oxlint-local-rules.mjs: typescript-eslint's rule with its
-// default options, in JavaScript files as well as TypeScript ones (decision 92).
+// default options, in JavaScript files as well as TypeScript ones (decision 95).
 const pluginPath = "../oxlint-local-rules.mjs";
 const { default: local } = (await import(pluginPath)) as {
   default: { rules: Record<string, Parameters<RuleTester["run"]>[1]> };

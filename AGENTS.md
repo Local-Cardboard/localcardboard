@@ -23,6 +23,8 @@ Shows Magic players which local game shops have a card in stock, then sends them
 - **Scryfall** (its docs, a fact on scryfall.com, what its search answers): `docs/agents/scryfall.md`. Building a search word: `docs/agents/search-words.md`.
 - **shadcn/ui** (components in `src/components/ui/`, shadcn's first, decision 89): add one with `npx shadcn add <name>`; its docs are on Context7 (`/shadcn-ui/ui`).
 - **ui-sdk** (`@ui-sdk/react` components, for what shadcn doesn't ship): before using it, follow the `ui-sdk` skill if it is installed, and read `node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` beside it.
+- **Page code** (HTML, CSS, client-side JavaScript): look up Modern Web Guidance before writing it, through the `modern-web-guidance` skill (`.claude/skills/modern-web-guidance/SKILL.md`). shadcn, `DESIGN.md` and the Emil skills outrank a guide (decision 90).
+- **Browser support** (decision 91): the site works in Safari 16.4, Chrome 111 and Firefox 128 and later. A feature that is Baseline Widely available is used freely. One that is only Newly available is an extra: the page still does its job without it. Nothing only one browser supports.
 - **Next.js:** the guides in `node_modules/next/dist/docs/`. They ship with the installed version, which has breaking changes from older ones.
 - **This server** (tools, paths, what's missing): `/home/lcb-claude/localcardboard/SERVER.local.md`. A worktree has no copy.
 
@@ -42,6 +44,8 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | Code, tests, comments and `docs/agents` use `GLOSSARY.md`'s words | `test/glossary.test.ts`; reviewer for the words its `UNCHECKED` lists |
 | A term settled with Ronny goes into `GLOSSARY.md`, and a decision with a real trade-off into `docs/adr/`, in the same PR (`docs/agents/domain.md`) | reviewer; `test/decision-references.test.ts` for an ADR's layout and citations |
 | Motion inspector code avoids the four mistakes in `src/dev/motion-inspector/README.md` | reviewer |
-| A test file restores the environment variables, globals, spies and connections it changes, as files share their worker's modules (decision 90); a failure in a shuffled order is fixed in the file that leaked, never by a retry or a longer timeout | Vitest's shuffled order, new each run; reviewer |
+| A test file restores the environment variables, globals, spies and connections it changes, as files share their worker's modules (decision 93); a failure in a shuffled order is fixed in the file that leaked, never by a retry or a longer timeout | Vitest's shuffled order, new each run; reviewer |
 | CI considers both paths of a renamed file when choosing checks | `test/ci-change-detection.test.ts` |
+| CI runs the search text prover whenever a file it loads changes | `test/ci-change-detection.test.ts` |
+| A change reaches `main` only through a PR whose current head, rebased on current `main`, has a green CI run (no merge queue, decision 21) | reviewer |
 | A PR that changes product code (`drizzle`, or `src` outside `src/dev` and `src/tools`) gets one Greptile review when it is ready: comment `@greptileai review this at plus` on it. Docs-only and dev-tooling PRs are not sent (decision 84) | reviewer |

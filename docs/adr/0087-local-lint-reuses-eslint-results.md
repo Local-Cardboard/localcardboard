@@ -1,5 +1,5 @@
 ---
-status: superseded by 0092
+status: superseded by 0095
 date: Nov 19, 2026
 ---
 
@@ -20,4 +20,4 @@ date: Nov 19, 2026
 
 **Changes:**
 
-- Nov 21, 2026, superseded by decision 92: Oxlint lints every file on each run, with no cache, in about the time this cache's run with nothing changed took.
+- Nov 21, 2026, superseded by decision 95: Oxlint lints every file on each run, with no cache, in about the time this cache's run with nothing changed took.

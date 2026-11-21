@@ -10,8 +10,10 @@ import {
   type ShopStock,
   type ShopStockLine,
   stockSummary,
+  stockSummaryOfShown,
   writeShopStock,
 } from "@/db/stock";
+import { isShown } from "@/db/shown-printings";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -386,6 +388,22 @@ const reads: [string, (area?: Area) => Promise<string[]>][] = [
             FROM ${stockSummary({ area })} AS summary
             JOIN shop ON shop.id = summary.shop_id
             JOIN card_printing ON card_printing.scryfall_id = summary.scryfall_id`,
+        )
+      )
+        .map(({ line }) => line)
+        .sort(),
+  ],
+  [
+    "search's summary, joined to shown printings",
+    async (area) =>
+      (
+        await database.rows<{ line: string }>(
+          sql`SELECT concat_ws(' ', shop.slug, card_printing.name, card_printing.set_code,
+              summary.finish) AS line
+            FROM ${stockSummaryOfShown({ area })} AS summary
+            JOIN shop ON shop.id = summary.shop_id
+            JOIN card_printing ON card_printing.scryfall_id = summary.scryfall_id
+            WHERE ${isShown}`,
         )
       )
         .map(({ line }) => line)

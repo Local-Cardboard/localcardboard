@@ -3,7 +3,7 @@ import { lintAs } from "./lint";
 
 // The local react-class-display-name (oxlint-local-rules.mjs): eslint-plugin-react's
 // display-name for a class component without a name, which Oxlint's react/display-name
-// never reports (decision 92).
+// never reports (decision 95).
 
 const component = (code: string) => ({
   path: "src/components/probe.tsx",
