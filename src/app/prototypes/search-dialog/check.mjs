@@ -1,18 +1,20 @@
 // Check of the search prototype, reused each round, in Chromium and WebKit.
-// Usage: node src/app/prototypes/search-dialog/check.mjs [outDir] [baseUrl] [browsers]
+// Usage: npx tsx src/app/prototypes/search-dialog/check.mjs [outDir] [baseUrl] [browsers]
 //   browsers: "chromium,webkit" (the default), or one of them.
 // Needs the dev server (tmux lcb-dev). WebKit runs with PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1
-// (set here) and can't load HTTPS images, so its Scryfall image requests are fetched by Node and
-// handed back to it, each once per run.
+// (set here) and can't load HTTPS images, so its Scryfall image requests are fetched through
+// createHttpClient (webkit-images.ts) and handed back to it, each once per run.
 //
 // Mobile, 393×852 with touch: open search, type "light", count 15 suggestions, see the top hit's
-// stock line, check no card name's descenders are clipped, tap the top hit and reach its card page.
+// stock line, check no card name's descenders are clipped, type "asm" and see the longest one-word
+// name wrap inside the screen, tap the top hit and reach its card page.
 //
 // Desktop at 1024×768, 1440×900 and 2560×1440 with a mouse: ⌘K opens the palette with an
 // animation. Hovering a name splits it, on the 400ms curve: the split's animations are paused and
 // stepped through (0–400ms), and at every step the column's (field and list) right edge and the
 // card's visible left edge are one line: the card's real left edge is never right of the column's
-// edge, the two travel the same distance, the column is what's hit just left of its edge and the
+// edge, each covers the same share of its own trip (the edge half the palette, the card 20% of
+// its width), the column is what's hit just left of its edge and the
 // card just right of it, and the field's box ends 8px inside the edge with rounded corners and
 // nothing clipping it. Once split: the column ends at the palette's middle, the whole card (488:680)
 // lies in the right half, its set line wraps and isn't cut. Hovering another name swaps the card
@@ -23,6 +25,7 @@
 
 import { chromium, webkit } from "/home/lcb-claude/.local/lib/node_modules/playwright/index.mjs";
 import { mkdirSync } from "node:fs";
+import { fulfilFromScryfall } from "./webkit-images.ts";
 
 process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS ??= "1";
 const out = process.argv[2] || "/home/lcb-claude/share/search-dialog/locked";
@@ -36,26 +39,6 @@ const BACK_STEPS = [0, 25, 50, 100, 150, 200, 300];
 const open = '[role="dialog"]:not([data-closing])';
 const fail = (msg) => {
   throw new Error(msg);
-};
-
-// The image CDN, fetched by Node for WebKit with the app's User-Agent and an Accept header.
-const UA =
-  "LocalCardboard/prototype-check (+https://localcardboard.com; contact@localcardboard.com)";
-const images = new Map();
-const viaNode = async (route) => {
-  const url = route.request().url();
-  if (!images.has(url)) {
-    images.set(
-      url,
-      fetch(url, { headers: { "User-Agent": UA, Accept: "image/*" } }).then(async (r) => ({
-        status: r.status,
-        contentType: r.headers.get("content-type") ?? "image/jpeg",
-        body: Buffer.from(await r.arrayBuffer()),
-      })),
-    );
-  }
-  const res = await images.get(url);
-  await route.fulfill(res);
 };
 
 // For every [data-name]: would the glyph ink of "gjpqy" fall below its box, where an ancestor's
@@ -181,11 +164,14 @@ const measureAt = (t) => {
 const frameProblems = (f) => {
   const p = [];
   const half = f.pal.width / 2;
+  // The card slides 20% of its own width (half the palette) while the column edge crosses half
+  // the palette, both on one curve: each part's share of its own trip matches in every frame.
+  const cardTrip = half * 0.2;
   const colTravel = (f.pal.right - f.col.right) / half; // 0 unsplit, 1 split
-  const cardTravel = (f.pan.left - f.pal.left) / half; // 0 under the left half, 1 in the right half
-  if (Math.abs(colTravel - cardTravel) * half > 1)
+  const cardTravel = (f.pan.left - (f.pal.left + half - cardTrip)) / cardTrip; // 0 tucked, 1 out
+  if (Math.abs(colTravel - cardTravel) * cardTrip > 1)
     p.push(
-      `out of step: column edge ${(colTravel * half).toFixed(1)}px, card ${(cardTravel * half).toFixed(1)}px`,
+      `out of step: column edge ${(colTravel * 100).toFixed(0)}% of its way, card ${(cardTravel * 100).toFixed(0)}% of its way`,
     );
   if (f.pan.left > f.col.right + 1)
     p.push(
@@ -231,7 +217,7 @@ async function runBrowser(name) {
   const tagOf = (s) => `${name} ${s}`;
   const newPage = async (opts) => {
     const context = await browser.newContext(opts);
-    if (name === "webkit") await context.route("https://cards.scryfall.io/**", viaNode);
+    if (name === "webkit") await context.route("https://cards.scryfall.io/**", fulfilFromScryfall);
     const page = await context.newPage();
     // WebKit logs the phone viewport's interactive-widget key (for Chrome on Android, page.tsx)
     // as an error; it is a note about the meta tag, not a failure in the page.
@@ -270,6 +256,28 @@ async function runBrowser(name) {
     const clipped = names.filter((n) => n.overflowClip || n.own || n.clipper);
     if (clipped.length) fail(tagOf(`mobile: descenders clipped: ${JSON.stringify(clipped)}`));
     if (name === "chromium") await m.screenshot({ path: `${out}/mobile-feature.png` });
+    // The longest one-word name wraps inside the word and stays on screen.
+    await field.fill("");
+    await field.pressSequentially("asm");
+    await m.waitForTimeout(500);
+    const long = await m.evaluate((sel) => {
+      const n = document.querySelector(`${sel} [data-suggestion="0"] [data-name]`);
+      const box = n.getBoundingClientRect();
+      const lines = Math.round(box.height / parseFloat(getComputedStyle(n).lineHeight));
+      return {
+        text: n.textContent,
+        overflow: n.scrollWidth - n.clientWidth,
+        right: box.right,
+        lines,
+      };
+    }, open);
+    if (long.text !== "Asmoranomardicadaistinaculdacar")
+      fail(tagOf(`mobile: "asm" top hit is ${long.text}`));
+    if (long.overflow > 0 || long.right > 393)
+      fail(tagOf(`mobile: long name overflows by ${long.overflow}px, ends at ${long.right}px`));
+    await field.fill("");
+    await field.pressSequentially("light");
+    await m.waitForTimeout(500);
     const topName = (
       await m.locator(`${open} [data-suggestion="0"]`).getAttribute("aria-label")
     )?.split(",")[0];
@@ -279,7 +287,7 @@ async function runBrowser(name) {
     if ((await title.innerText()) !== topName)
       fail(tagOf("mobile: card page shows the wrong card"));
     report.push(
-      `${name} mobile: 15 suggestions, stock line "${stock}", ${names.length} names unclipped, card page ok`,
+      `${name} mobile: 15 suggestions, stock line "${stock}", ${names.length} names unclipped, ${long.text} wraps to ${long.lines} lines on screen, card page ok`,
     );
     await m.context().close();
 

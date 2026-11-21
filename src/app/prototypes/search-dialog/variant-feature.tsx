@@ -53,8 +53,12 @@ export function FeatureList({ matches, onPick }: SuggestionListProps) {
             <CardThumb key={top.card.name} card={top.card} width={120} size="normal" />
             <span className="flex min-w-0 flex-1 flex-col py-1">
               {/* No line clamp, and Texturina's own line height (1.5): line-clamp's overflow:hidden
-                  at leading-tight cut its descenders. Names wrap to at most three lines here. */}
-              <span data-name className="font-heading text-xl leading-normal text-pretty">
+                  at leading-tight cut its descenders. A one-word name too long for the line
+                  (Asmoranomardicadaistinaculdacar) breaks inside the word. */}
+              <span
+                data-name
+                className="font-heading text-xl leading-normal text-pretty wrap-anywhere"
+              >
                 <MatchedName match={top} />
               </span>
               <span className="mt-1 text-sm text-muted-foreground">{setLine(top.card)}</span>
