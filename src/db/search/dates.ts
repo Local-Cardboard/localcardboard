@@ -44,9 +44,9 @@ function dateCondition(term: Term): SQL {
   return periodCondition(postgresDate(period.first), postgresDate(period.last), term);
 }
 
-// A `yyyy-mm-dd` day as Postgres reads it. Postgres has no year 0000: the year before
-// 0001 is 1 BC. Scryfall reads 0000 as a date before every card: `date>=0000` finds
-// every card, and `date<0000` and `date=0000-01-01` none, with no warning (Nov 23, 2026).
+// Postgres has no year 0000: the year before 0001 is 1 BC. Scryfall reads 0000 as a
+// date before every card: `date>=0000` finds every card, and `date<0000` and
+// `date=0000-01-01` none, with no warning (Nov 23, 2026).
 function postgresDate(day: string): SQL {
   const date = day.startsWith("0000-") ? `0001${day.slice(4)} BC` : day;
   return sql`${date}::date`;
