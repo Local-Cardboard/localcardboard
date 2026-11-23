@@ -66,6 +66,16 @@ describe("c: (colour)", () => {
     expect(await names("colors:rg")).toEqual(["Glint-Eye Nephilim", "Sprouting Thrinax"]);
   });
 
+  it("takes colour: and colours: as c:", async () => {
+    // Scryfall: t:pest colour:b and colours:b give the 5 cards c:b does, and t:dragon
+    // colour>=br 43 and colour=2 64, as c>=br and c=2 (Nov 23, 2026).
+    expect(await names("colour:rg")).toEqual(await names("c:rg"));
+    expect(await names("colours:RG")).toEqual(await names("c:rg"));
+    expect(await names("colour>=br")).toEqual(await names("c>=br"));
+    expect(await names("colour=2")).toEqual(await names("c=2"));
+    expect((await find("colour:rg")).warnings).toEqual([]);
+  });
+
   it("takes colour names and the names of colour groups", async () => {
     const golgari = ["Abrupt Decay", "Glint-Eye Nephilim", "Sprouting Thrinax"];
     expect(await names("c:green")).toEqual(await names("c:g"));
@@ -191,6 +201,17 @@ describe("id: (colour identity)", () => {
     expect(await names("id<=bg")).toEqual(golgariDeck);
     expect(await names("id:golgari")).toEqual(golgariDeck);
     expect(await names("identity:BG")).toEqual(golgariDeck);
+  });
+
+  it("takes ci: and commander: as id:", async () => {
+    // Scryfall: t:pest ci:b and commander:b give the 1 card id:b does, t:dragon ci>=br
+    // 46 and commander=br 13, as id>=br and id=br; cid: and cmd: are unknown (Nov 23,
+    // 2026).
+    expect(await names("ci:bg")).toEqual(await names("id:bg"));
+    expect(await names("commander:BG")).toEqual(await names("id:bg"));
+    expect(await names("ci>bg")).toEqual(await names("id>bg"));
+    expect(await names("commander=wu")).toEqual(await names("id=wu"));
+    expect((await find("ci:bg")).warnings).toEqual([]);
   });
 
   it("takes the other comparisons, colourless, multicolour and numbers", async () => {

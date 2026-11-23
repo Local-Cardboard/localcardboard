@@ -490,7 +490,7 @@ describe("search words", () => {
   });
 
   it("ignores a comparison the word doesn't take", () => {
-    for (const text of ["name!=bolt", "name<bolt", "name=bolt", "is!=contentwarning"]) {
+    for (const text of ["name!=bolt", "name<bolt", "is!=contentwarning"]) {
       const { treatment } = only(text);
       expect(treatment.kind, text).toBe("unknown");
       expect(treatment.kind !== "searched" && treatment.reason, text).toMatch(/only ":"/);
@@ -504,7 +504,14 @@ describe("search words", () => {
   });
 
   it("searches names, exact names and is:contentwarning", () => {
-    for (const text of ["bolt", '"lightning bolt"', "!fire", "name:bolt", "is:contentwarning"]) {
+    for (const text of [
+      "bolt",
+      '"lightning bolt"',
+      "!fire",
+      "name:bolt",
+      "name=bolt",
+      "is:contentwarning",
+    ]) {
       expect(only(text).treatment, text).toEqual({ kind: "searched" });
     }
     expect(only("not:contentwarning").treatment).toEqual({ kind: "searched" });

@@ -129,6 +129,26 @@ describe("searching names", () => {
     ]);
   });
 
+  it("takes name= as name:, and no other comparison", async () => {
+    // Scryfall: t:pest name=pest gives the 6 cards name:pest does, name=/pest$/ the 6
+    // name:/pest$/ does, and name!=pest, name>pest, name<pest and name>=pest nothing
+    // (Nov 23, 2026).
+    expect(await names("name=limdul")).toEqual(await names("name:limdul"));
+    expect(await names('name="lightning bolt"')).toEqual(await names('name:"lightning bolt"'));
+    expect(await names("name=/^fire/")).toEqual(await names("name:/^fire/"));
+    expect((await find("name=bolt")).warnings).toEqual([]);
+    for (const text of ["name!=bolt", "name>bolt", "name<=bolt"]) {
+      const result = await find(`shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(result.warnings.map((warning) => warning.reason)).toEqual([
+        'name: takes only ":", "="',
+      ]);
+    }
+  });
+
   it("ignores a name: pattern that isn't valid, with a warning, and searches the rest", async () => {
     const result = await find("name:/bolt(/ shock");
     expect(result.cards.map((card) => card.name)).toEqual(["Shock"]);
