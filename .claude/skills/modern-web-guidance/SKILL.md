@@ -22,7 +22,7 @@ npm run -s web:guidance -- retrieve light-dismiss-a-dialog
 ## What wins when they disagree
 
 1. **shadcn/ui, then ui-sdk, for a component they ship** (decision 89). A guide that builds a dialog, menu, popover, tooltip or select by hand loses to `npx shadcn add <name>`. Don't edit `src/components/ui/` to match a guide: the CLI overwrites it.
-2. **`DESIGN.md` and the Emil skills** for how something looks, moves and reads: type, colour, spacing, motion, form behaviour.
+2. **`DESIGN.md`** for how something looks and reads: type, colour, spacing, form behaviour. **The transitions.dev skills** (`transitions-dev`, `transitions-polish`, `transitions-pro`) for how it moves.
 3. **The guide** for what those leave open: layout mechanics, native HTML and CSS features, loading speed, accessibility details.
 
 When a guide shaped the code, name its id in your report or the PR. The package's own skill asks for a `### Modern Web Guidance` section in every reply; one line is enough here.
