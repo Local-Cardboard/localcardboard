@@ -34,6 +34,17 @@ export const NUMBER = new RegExp(`^-?${UNSIGNED}$`);
 export const LEADING_NUMBER = new RegExp(`^-?${UNSIGNED}`);
 export const PLUS_SIGNED = new RegExp(`^\\+${UNSIGNED}`);
 
+// A value of stars and Xs alone, which Scryfall reads as 0: pow=*, pow=x and pow=** give
+// pow=0's cards, loy=x loy=0's and mv=* mv=0's (Nov 23, 2026), as the lookup columns read
+// a * or X stat (src/db/schema.ts).
+const STARS_AND_XS = /^[*x]+$/i;
+
+// A number as typed, or 0 for stars and Xs alone.
+function numberOf(typed: string): string | undefined {
+  if (NUMBER.test(typed)) return typed;
+  return STARS_AND_XS.test(typed) ? "0" : undefined;
+}
+
 export type StatValue = { kind: "number"; number: string } | { kind: "stat"; stat: Stat };
 
 export type ManaValue = { kind: "number"; number: string } | { kind: "even" | "odd" };
@@ -42,7 +53,8 @@ export type ManaValue = { kind: "number"; number: string } | { kind: "even" | "o
 // (pow>power), as "The sides of your comparison must be different" (research note §2,
 // "One stat against another").
 export function readStatValue(typed: string, word: Stat): Read<StatValue> {
-  if (NUMBER.test(typed)) return { ok: true, value: { kind: "number", number: typed } };
+  const number = numberOf(typed);
+  if (number !== undefined) return { ok: true, value: { kind: "number", number } };
   const stat = statSpellings.get(typed.toLowerCase());
   if (stat === word) return { ok: false, problem: "the two sides compare the same stat" };
   if (stat) return { ok: true, value: { kind: "stat", stat } };
@@ -50,7 +62,8 @@ export function readStatValue(typed: string, word: Stat): Read<StatValue> {
 }
 
 export function readManaValue(typed: string, comparison: Comparison): Read<ManaValue> {
-  if (NUMBER.test(typed)) return { ok: true, value: { kind: "number", number: typed } };
+  const number = numberOf(typed);
+  if (number !== undefined) return { ok: true, value: { kind: "number", number } };
   const value = typed.toLowerCase();
   if (value !== "even" && value !== "odd") {
     return { ok: false, problem: `"${typed}" isn't a number, even or odd` };

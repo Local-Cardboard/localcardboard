@@ -28,7 +28,7 @@ Scryfall documents its search words on the [syntax guide][syn] and in the [advan
 
 | Search word (aliases) | Values | Operators | Matches |
 |---|---|---|---|
-| `c:` (`color:`; `colors` in Scryfall's own examples [b-colors]; measured Nov 23, 2026: `colour:`, `colours:`) | letters `w u b r g`; names (`blue`); `c`/`colorless`; `m`/`multicolor`; every guild, shard, college and wedge name (`azorius`, `bant`, `quandrix`, `abzan`); four-colour names `chaos aggression altruism growth artifice`; a number of colours (`c=2`) | `:` and all comparisons | The card's colours. `c:rg` means at least red and green: `:` acts as `>=` [b-2018]. Measured Oct 30, 2026: `m` means two colours or more with `:`, `=`, `>` and `>=` (4,691 cards each), fewer than two with `<` and `!=` (29,391), and every card with `<=` (34,025) |
+| `c:` (`color:`; `colors` in Scryfall's own examples [b-colors]; measured Nov 23, 2026: `colour:`, `colours:`) | letters `w u b r g`; names (`blue`); `c`/`colorless`/`colourless`; `m`/`multicolor`/`multicolour`/`multi`/`multicolored`/`multicoloured` (the British and long spellings measured Nov 23, 2026); every guild, shard, college and wedge name (`azorius`, `bant`, `quandrix`, `abzan`); four-colour names `chaos aggression altruism growth artifice`; a number of colours (`c=2`) | `:` and all comparisons | The card's colours. `c:rg` means at least red and green: `:` acts as `>=` [b-2018]. Measured Oct 30, 2026: `m` means two colours or more with `:`, `=`, `>` and `>=` (4,691 cards each), fewer than two with `<` and `!=` (29,391), and every card with `<=` (34,025) |
 | `id:` (`identity:`; measured Nov 23, 2026: `ci:`, `commander:`) | same as `c:` | `:` and all comparisons | Colour identity. `id:` acts as `<=` ("fits a deck of these colours") [b-2018]; measured: `id:bg` and `id<=bg` both 13,375 (q28, q29) |
 | `has:indicator` | — | — | Cards with a colour indicator |
 
@@ -39,7 +39,7 @@ Scryfall documents its search words on the [syntax guide][syn] and in the [advan
 | `m:` (`mana:`) | card symbols as in the Comprehensive Rules (`{G}`); shorthand `2WW` for unsplit symbols; split symbols must be braced (`{2/G}`, `{R/P}`) | `:` and comparisons: "greater" means all the same symbols and more, "less" a subset | Symbols in the mana cost |
 | `mv` (`manavalue`; `cmc` in a Scryfall example [b-2018]) | number, `even`, `odd` | all comparisons; `:even`, `:odd` | Mana value |
 | `devotion:` | single-colour or hybrid symbols, e.g. `{u/b}{u/b}{u/b}` | `:` and comparisons | Permanents giving that much devotion |
-| `produces:` | colour letters, e.g. `wu` | `:`, `=` (example `produces=wu`); measured: all comparisons | Mana the card can produce. Measured Oct 30, 2026: `:` and `>=` mean at least these (898 cards for `wu`), `>` more than these (847), `<=` some of these and no other, leaving out cards that make no mana (219), `<` the same but not exactly these (168), and `!=` every card but the 51 that make exactly these |
+| `produces:` | colour letters, e.g. `wu`; measured Nov 23, 2026: colour names and the names of colour groups (`white`, `azorius`), but not `colorless` | `:`, `=` (example `produces=wu`); measured: all comparisons | Mana the card can produce. Measured Oct 30, 2026: `:` and `>=` mean at least these (898 cards for `wu`), `>` more than these (847), `<=` some of these and no other, leaving out cards that make no mana (219), `<` the same but not exactly these (168), and `!=` every card but the 51 that make exactly these |
 
 `is:hybrid` and `is:phyrexian` find hybrid and Phyrexian symbols (§4).
 
@@ -1359,6 +1359,26 @@ The last nine land nicknames (#129; measured Nov 2, 2026, as above):
 - Each takes what the word it stands for takes: `t:pest legal:xyz` is ignored with "Unknown game format “xyz”", `legal!=modern` finds nothing and `legal:/modern/` is ignored ("Unknown regular expression keyword “legal”"), as for `f:`. `t:pest name!=pest`, `name>pest`, `name<pest` and `name>=pest` find nothing.
 - Spellings it doesn't take: `cid:`, `cmd:`, `legality:` and `legalities:` ("Unknown keyword").
 - **What we do (#559):** each spelling is an alias of its word in `searchWords` (`src/lib/search/words.ts`), and `name:` takes `=` as well as `:`. **Not followed:** `name!=`, `name>` and `name<` are ignored with a warning (`name: takes only ":", "="`), as `f!=modern` is, where Scryfall finds nothing. `s:lea collector=+5` is ignored there with "Unknown keyword “collector”", while `cn=+5` and `number=+5` find nothing with no warning; ours reads `collector=+5` as `cn=+5`. Not changed here: Scryfall reads a colour pattern as its letters (`t:pest c:/b/` gives c:b's 5, `id:/b/` id:b's 1, so `colour:/b/` too), where ours ignores `c:` and `id:` patterns with a warning.
+
+**Other spellings of colour values, and stars and Xs** (#559; all measured Nov 23, 2026, with `npm run scryfall:search`; ours on a copy of the full card database of Nov 4; counts compared as in `docs/agents/search-words.md`; each row is Scryfall's count, then ours):
+
+| Search | Reads as | Scryfall | Ours |
+|---|---|---|---|
+| `t:pest c:multicolour`, `c:multi`, `c:multicolored`, `c:multicoloured` | `c:m` | 4 each | 4 each |
+| `t:pest c:colourless` | `c:c` | 1 | 1 |
+| `t:dragon c:multicolour`, `c<multi`, `id:multicolour`, `id:colourless`, `c:colourless` | `m`, `c` | 124, 304, 133, 15, 20 | the same |
+| `t:artifact c:colourless date<2026-11-01` | `c:c` | 2,721 | 2,721 |
+| `produces:white`, `blue`, `black`, `red`, `green` `t:land date<2026-11-01` | `produces:w` … | 416, 419, 427, 414, 416 | the same |
+| `produces:azorius`, `bant`, `quandrix`, `chaos` `t:land date<2026-11-01` | `wu`, `wug`, `gu`, `ubrg` | 223, 168, 213, 162 | the same |
+| `produces=white`, `produces>white` `t:land date<2026-11-01` | `=w`, `>w` | 53, 363 | 53, 363 |
+| `pow=*`, `pow:*`, `pow=x`, `pow=X`, `pow=**` `t:creature date<2026-11-01` | `pow=0` | 1,029 each | 1,029 each |
+| `pow<=*`, `tou=*`, `pt=*` `t:creature date<2026-11-01` | `0` | 1,033, 423, 398 | the same |
+| `pow>*` `t:creature date<2026-11-01` | `pow>0` | 17,268 | 17,267, as our `pow>0` |
+| `t:pest loy=x`; `loy=x`, `loy=*`, `loy>x` `t:planeswalker date<2026-11-01` | `loy=0` | 0; 4, 4, 318 | the same |
+| `mv=x`, `mv=*` `t:creature date<2026-11-01` | `mv=0` | 37, 37 | 37, 37 |
+
+- Spellings Scryfall doesn't take: `c:multicolors` ("Using “m” with other colors is no longer supported"), `c:mono`, `c:monocolor`, `c:grey` and `c:gray` ("Unknown color"), `c:clear`; `produces:colorless`, `produces:colourless` and `produces:whiteblue` ("Unknown color “e”"). `!Tarmogoyf pow=*` finds it (power `*`), and so does `!Ornithopter pow=*` (power 0): a star is read as 0, not matched as written. `pow=1+*`, `pow=*+1`, `pow=*²`, `pow=*.5` and `tou=7-*` find nothing, with no warning; `pow=?`, `pow=∞` and `pow=+*` are ignored ("Unknown keyword “pow”").
+- **What we do (#559):** `readColours` (`src/lib/search/colours.ts`) takes each spelling of multicolour and colourless above; `readProducedMana` takes the colour names `c:` takes but the colourless ones; `readStatValue` and `readManaValue` (`src/lib/search/stats.ts`) read a value of stars and Xs alone as 0, as the lookup columns read such a stat. **Not followed:** `pow=*²`, `pow=*.5` and `pow=?` are ignored with a warning (`pow: "*²" isn't a number or a stat`) where Scryfall finds nothing for the first two; `pow=1+*` finds nothing on both sides, as our reader splits it where the number ends.
 
 ## 3. Defaults
 

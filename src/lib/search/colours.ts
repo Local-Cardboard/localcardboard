@@ -61,15 +61,31 @@ const namedColours: Record<string, string> = {
   artifice: "WUBR",
 };
 
+// Scryfall's spellings of multicolour and of colourless: t:pest c:multicolour, c:multi,
+// c:multicolored and c:multicoloured give c:m's 4 cards, c:colourless c:c's 1, and
+// c:multicolors is ignored (Nov 23, 2026).
+const MULTICOLOUR = new Set([
+  "m",
+  "multi",
+  "multicolor",
+  "multicolour",
+  "multicolored",
+  "multicoloured",
+]);
+const COLOURLESS = new Set(["c", "colorless", "colourless"]);
+
+// The colours a colour's or colour group's name stands for, as bits.
+function namedBits(value: string): number | undefined {
+  return Object.hasOwn(namedColours, value) ? bitsOf(namedColours[value]!) : undefined;
+}
+
 export function readColours(typed: string): Read<ColourValue> {
   const value = typed.toLowerCase();
   if (/^\d+$/.test(value)) return { ok: true, value: { kind: "count", count: Number(value) } };
-  if (value === "m" || value === "multicolor") return { ok: true, value: { kind: "multicolour" } };
-  if (value === "c" || value === "colorless") {
-    return { ok: true, value: { kind: "colours", bits: 0 } };
-  }
-  const named = Object.hasOwn(namedColours, value) ? namedColours[value] : undefined;
-  if (named) return { ok: true, value: { kind: "colours", bits: bitsOf(named) } };
+  if (MULTICOLOUR.has(value)) return { ok: true, value: { kind: "multicolour" } };
+  if (COLOURLESS.has(value)) return { ok: true, value: { kind: "colours", bits: 0 } };
+  const named = namedBits(value);
+  if (named !== undefined) return { ok: true, value: { kind: "colours", bits: named } };
   const unknown = [...value].find((letter) => !"wubrgc".includes(letter));
   if (unknown !== undefined || value === "") {
     return { ok: false, problem: `unknown colour "${unknown ?? ""}"` };
@@ -80,9 +96,14 @@ export function readColours(typed: string): Read<ColourValue> {
   return { ok: true, value: { kind: "colours", bits: bitsOf(value.toUpperCase()) } };
 }
 
-// A value of produces:, in colour letters, with c for colourless mana.
+// A value of produces:, in colour letters, with c for colourless mana, or a colour's or
+// colour group's name. Scryfall's produces:white gives produces:w's 416 lands and
+// produces:azorius produces:wu's 223, but produces:colorless and produces:colourless
+// are ignored (Nov 23, 2026).
 export function readProducedMana(typed: string): Read<number> {
   const value = typed.toLowerCase();
+  const named = namedBits(value);
+  if (named !== undefined) return { ok: true, value: named };
   const unknown = [...value].find((letter) => !"wubrgc".includes(letter));
   if (unknown !== undefined || value === "") {
     return { ok: false, problem: `unknown mana colour "${unknown ?? ""}"` };
