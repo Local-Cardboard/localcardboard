@@ -42,7 +42,7 @@ function compareCosts(cost: SQL, comparison: Comparison, wanted: ManaCost): SQL 
 // Every symbol asked for, and at least as much generic mana. A face with no cost has
 // none of them, not even {0}.
 function hasAll(cost: SQL, wanted: ManaCost): SQL {
-  const genericWanted = wholeNumber(wanted.generic);
+  const genericWanted = sql`${String(wanted.generic)}::numeric`;
   const symbolTests = Object.entries(wanted.symbols).map(([symbol, count]) => {
     const found = symbolCount(cost, symbol);
     return sql`${found} >= ${wholeNumber(count)}`;
@@ -59,7 +59,7 @@ function hasNoOthers(cost: SQL, wanted: ManaCost): SQL {
     (rest, symbol) => sql`replace(${rest}, ${symbol}, '')`,
     sql`regexp_replace(${cost}, '\\{\\d+\\}', '', 'g')`,
   );
-  const genericWanted = wholeNumber(wanted.generic);
+  const genericWanted = sql`${String(wanted.generic)}::numeric`;
   const symbolTests = symbols.map((symbol) => {
     const found = symbolCount(cost, symbol);
     return sql`${found} <= ${wholeNumber(wanted.symbols[symbol]!)}`;
