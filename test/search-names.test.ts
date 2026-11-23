@@ -111,6 +111,14 @@ describe("searching names", () => {
     expect(await names("!bolt")).toEqual([]);
   });
 
+  // Scryfall (Nov 23, 2026): !“Lightning Bolt” and !'Lightning Bolt' find the 2 cards
+  // !"Lightning Bolt" finds.
+  it("reads curly and single quotes as quotes", async () => {
+    const bolts = ["Emeritus of Conflict // Lightning Bolt", "Lightning Bolt"];
+    expect(await names("!“Lightning Bolt”")).toEqual(bolts);
+    expect(await names("!'Lightning Bolt'")).toEqual(bolts);
+  });
+
   // Each worked out on Scryfall, Oct 30, 2026: name:/^lightning bolt$/ gave Lightning
   // Bolt alone, name:/fire \/\/ ice/ gave Fire // Ice, and name:/lim-dul/ nothing.
   it("runs a name: pattern over the whole name, as written", async () => {

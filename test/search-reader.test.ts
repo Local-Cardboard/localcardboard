@@ -71,6 +71,52 @@ describe("reading search text", () => {
     expect(only("!fire")).toMatchObject({ value: "fire", form: "plain", exact: true });
   });
 
+  // Scryfall (Nov 23, 2026): !"Lightning Bolt", !“Lightning Bolt”, !'Lightning Bolt',
+  // !‘Lightning Bolt’, !“Lightning Bolt", !”Lightning Bolt“ and !‘Lightning Bolt' each
+  // find 2 cards, and !'Lightning Bolt", !"Lightning Bolt' and !“Lightning Bolt’ none.
+  // !'Henzie "Toolbox" Torre' and !“Urza's Saga” each find the card, and !'Urza's Saga'
+  // and !“Henzie "Toolbox" Torre” don't.
+  it("reads curly and single quotes as quotes: one of a kind opens, the next of that kind closes", () => {
+    for (const text of [
+      "!“Lightning Bolt”",
+      "!'Lightning Bolt'",
+      "!‘Lightning Bolt’",
+      '!“Lightning Bolt"',
+      "!”Lightning Bolt“",
+      "!‘Lightning Bolt'",
+    ]) {
+      expect(only(text), text).toMatchObject({
+        value: "Lightning Bolt",
+        form: "quoted",
+        exact: true,
+        span: { start: 0, end: text.length },
+      });
+    }
+    expect(only("o:“enters tapped”")).toMatchObject({ word: "o", value: "enters tapped" });
+    expect(only("o:'enters tapped'")).toMatchObject({ word: "o", value: "enters tapped" });
+    expect(only(`!'Henzie "Toolbox" Torre'`)).toMatchObject({ value: 'Henzie "Toolbox" Torre' });
+    expect(only("!“Urza's Saga”")).toMatchObject({ value: "Urza's Saga" });
+    expect(read("!'Urza's Saga'").terms[0]).toMatchObject({ value: "Urza", form: "quoted" });
+    expect(read('!“Henzie "Toolbox" Torre”').terms[0]).toMatchObject({ value: "Henzie " });
+    expect(only(`!'Lightning Bolt"`)).toMatchObject({ value: 'Lightning Bolt"' });
+  });
+
+  // Scryfall (Nov 23, 2026): o:don't t:instant finds the 88 cards o:"don't" t:instant
+  // does, urza's the 31 "urza's" does, and !„Lightning Bolt“, !«Lightning Bolt» and
+  // !`Lightning Bolt` find nothing.
+  it("reads an apostrophe inside a word, and other marks, as part of the word", () => {
+    expect(only("o:don't")).toMatchObject({ value: "don't", form: "plain" });
+    expect(outline(read("urza's saga").root)).toBe("and(name:urza's, name:saga)");
+    expect(read("!«Lightning Bolt»").terms[0]).toMatchObject({
+      value: "«Lightning",
+      form: "plain",
+    });
+    expect(read("!`Lightning Bolt`").terms[0]).toMatchObject({
+      value: "`Lightning",
+      form: "plain",
+    });
+  });
+
   it("reads a minus sign as negation", () => {
     expect(only("-bolt")).toMatchObject({
       value: "bolt",
@@ -215,6 +261,8 @@ describe("reading search text", () => {
     expect(dangling.skipped.map((skipped) => skipped.text)).toEqual(["and"]);
     expect(outline(read("(bolt or shock").root)).toBe("or(name:bolt, name:shock)");
     expect(only('"lightning bolt')).toMatchObject({ value: "lightning bolt", form: "quoted" });
+    expect(read("'lightning bolt").unclosed).toBe("'");
+    expect(read("“lightning bolt").unclosed).toBe('"');
   });
 });
 
@@ -241,6 +289,9 @@ describe("writing search text", () => {
       '"lightning bolt',
       "(bolt or shock",
       "cube:vintage foo:bar",
+      `!'Henzie "Toolbox" Torre'`,
+      "o:“enters tapped” o:'draw a card'",
+      `'a ” b`,
     ];
     for (const text of texts) {
       const first = read(text).root;
