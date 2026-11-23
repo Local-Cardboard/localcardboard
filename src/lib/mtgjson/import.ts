@@ -57,8 +57,8 @@ function priceReader(client: HttpClient) {
 // by Meta.json's build date (decision 43), so a night MTGJSON hasn't rebuilt is
 // skipped before anything is downloaded. Reading downloads the ID lists and the price
 // file into staging, then stops a file with no TCGplayer prices (decision 53), which
-// `--check` only reports; saving stops one with far fewer than last time (decision 45),
-// then applies the staged prices.
+// `--check` only reports; saving applies the staged prices, then stops a file with far
+// fewer than last time (decision 45) or too many linked to no printing (decision 98).
 function priceSource(client: HttpClient) {
   const reader = priceReader(client);
   const { tally } = reader;
@@ -118,25 +118,20 @@ interface PriceSnapshot {
   tally: MtgjsonTally;
 }
 
-// Saves the staged prices in the run's transaction: stops a file with far fewer TCGplayer
-// prices than the last successful run's (decision 45), then applies them.
+// Saves the staged prices in the run's transaction, then brakes: a stop rolls them back.
 async function savePrices(
   tx: Db,
   { meta, fileUri, tally }: PriceSnapshot,
   { allowMissing }: { allowMissing: boolean },
 ): Promise<PriceCounts> {
-  const brakeOverridden = await priceBrake(tx, tally.tcgplayerRows, allowMissing);
-  return applyPrices(tx, {
+  const counts = await applyPrices(tx, {
     date: meta.date,
     fileUri,
-    reading: {
-      ...tally.summary(),
-      mtgjsonVersion: meta.version,
-      ...letThroughCounts(brakeOverridden),
-    },
+    reading: { ...tally.summary(), mtgjsonVersion: meta.version },
     odd: tally.odd,
     skippedPrices: tally.skippedPrices,
   });
+  return { ...counts, ...letThroughCounts(await priceBrake(tx, counts, allowMissing)) };
 }
 
 // One run of `npm run import:prices`, through the import run: either everything is
@@ -149,17 +144,28 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
 }
 
 // Stops the run, in its transaction, if today's file has far fewer TCGplayer prices
-// than the last successful load (decision 45), unless a person has said the drop is
-// real. The first run has nothing to compare with. Returns what it let through.
+// than the last successful load (decision 45), which a first run has nothing to compare
+// with, or links too many of them to no printing (decision 98), unless a person has
+// said the drop is real. Returns what it let through.
 async function priceBrake(
   tx: Db,
-  tcgplayerRows: number,
+  { tcgplayerRows, notInCatalogue }: PriceCounts,
   allowMissing: boolean,
 ): Promise<BrakeShare[]> {
   const before = await lastSucceededCount(tx, MTGJSON_SOURCE, "tcgplayerRows");
-  if (before === null) return [];
-  const share = { what: "TCGplayer prices", wouldGo: before - tcgplayerRows, outOf: before };
-  return safetyBrake([share], BRAKE_LIMITS.prices, { allowMissing });
+  const fewer =
+    before === null
+      ? []
+      : [{ what: "TCGplayer prices", wouldGo: before - tcgplayerRows, outOf: before }];
+  const unlinked = {
+    what: "TCGplayer prices linked to no printing",
+    wouldGo: notInCatalogue,
+    outOf: tcgplayerRows,
+  };
+  return [
+    ...safetyBrake(fewer, BRAKE_LIMITS.prices, { allowMissing }),
+    ...safetyBrake([unlinked], BRAKE_LIMITS.unlinkedPrices, { allowMissing }),
+  ];
 }
 
 async function download(client: HttpClient, folder: string): Promise<PriceFilePaths> {

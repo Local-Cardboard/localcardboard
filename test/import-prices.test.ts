@@ -445,7 +445,7 @@ describe("importPrices: the merge and the brake", () => {
       });
     });
 
-    it("has no brake on the first run", async () => {
+    it("has no earlier file to compare a first run's with", async () => {
       const { counts } = await load(
         fakeMtgjson({ prices: [priceLines[0]!, priceRow({ uuid: uuids.bolt, price: "1.02" })] }),
       );
