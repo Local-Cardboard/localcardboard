@@ -91,9 +91,8 @@ export async function launch({
     });
   }
   const fresh = async () => {
-    // The view, not a window: Chromium keeps a window at least 500 px wide and
-    // gives 87 px of it to its toolbar. A viewport sets Chromium's scale factor
-    // too (1 when none is given), so it gets the density here as well.
+    // A viewport sets Chromium's scale factor too (1 when none is given), so it
+    // gets the density here as well.
     const context = await browser.newContext({
       viewport: { width, height },
       deviceScaleFactor: density,
