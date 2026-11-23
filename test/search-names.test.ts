@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rows } from "@/db/query";
 import { search, searchWithTimeLimit, type SearchRequest } from "@/db/search/engine";
+import { readDisplayOptions } from "@/lib/search/display-options";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { placeAfter } from "./search-data";
 import {
@@ -351,6 +352,39 @@ describe("did you mean", () => {
 
     it("leaves out a term search ignores, as Scryfall's link does", async () => {
       expect((await corrected("lightening bolt kw:fly"))?.search).toBe("lightning bolt");
+      expect((await corrected("lightening bolt order:usd order:cmc"))?.search).toBe(
+        "lightning bolt order:cmc",
+      );
+    });
+
+    // #549: they were left out, so `blacker lotos include:unstocked` offered `blacker
+    // lotus`, which finds nothing when no shop has the card.
+    it("keeps the display options as typed, in their place", async () => {
+      const shownAs = (text: string) => {
+        const { order, direction, prefer, unique, unstockedShown, extrasShown } =
+          readDisplayOptions(text);
+        return { order, direction, prefer, unique, unstockedShown, extrasShown };
+      };
+      const offered = {
+        "lightening bolt include:unstocked order:usd": "lightning bolt include:unstocked order:usd",
+        "lightening include:unstocked bolt order:usd": "lightning bolt include:unstocked order:usd",
+        "lightening bolt direction:desc unique:prints prefer:oldest":
+          "lightning bolt direction:desc unique:prints prefer:oldest",
+        "-include:unstocked lightening bolt ++ include:extras":
+          "lightning bolt -include:unstocked ++ include:extras",
+      };
+      for (const [text, link] of Object.entries(offered)) {
+        const correction = await corrected(text);
+        expect(correction?.search, text).toBe(link);
+        expect(shownAs(correction!.search), text).toEqual(shownAs(text));
+      }
+    });
+
+    it("offers a search that finds the card", async () => {
+      // These tests load no stock, so the card shows only with include:unstocked.
+      const correction = await corrected("lightening bolt include:unstocked order:usd");
+      const result = await search(database.db, { text: correction!.search });
+      expect(result.ok && result.cards.map((card) => card.name)).toContain("Lightning Bolt");
     });
 
     it("offers none for name words in brackets, as Scryfall offers none", async () => {
