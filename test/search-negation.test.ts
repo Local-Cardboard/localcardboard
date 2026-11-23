@@ -1,15 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { everyBuiltListedValue } from "@/lib/search/words";
 import { everyPrinting, searchData } from "./search-data";
-import { criteriaLines, layoutLines, searchLines, statsLines } from "./search-fixtures";
+import {
+  criteriaLines,
+  layoutLines,
+  searchLines,
+  statsLines,
+  twoCardReversibleLine,
+} from "./search-fixtures";
 
 // A minus sign finds exactly the printings its term leaves out, as on Scryfall, so a
 // term and its negation together find every printing once. A condition that is null
 // for a printing finds it neither way (docs/agents/search-words.md, "Otherwise never
-// null"), as -is:meldpart found no card outside a meld (#546).
+// null"), as -is:meldpart found no card outside a meld (#546). The fixtures include a
+// printing with no oracle ID (decision 47).
 
 searchData({
-  printings: [...searchLines, ...statsLines, ...criteriaLines, ...layoutLines],
+  printings: [
+    ...searchLines,
+    ...statsLines,
+    ...criteriaLines,
+    ...layoutLines,
+    twoCardReversibleLine(),
+  ],
   control: "Lightning Bolt",
 });
 
