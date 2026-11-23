@@ -141,7 +141,7 @@ describe("importPrices", () => {
     expect(logged?.counts).toEqual(JSON.parse(JSON.stringify(result.counts)));
   });
 
-  it("skips a night MTGJSON hasn't rebuilt after reading only Meta.json, naming the build", async () => {
+  it("skips a night MTGJSON hasn't rebuilt after reading only Meta.json and its checksum, naming the build", async () => {
     const fake = fakeMtgjson();
     await load(fake);
     fake.requests.length = 0;
@@ -152,7 +152,10 @@ describe("importPrices", () => {
       fileUri: "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz",
       counts: { peakMemoryMb: peakMemory },
     });
-    expect(fake.requests.map((r) => r.url)).toEqual(["https://mtgjson.com/api/v5/Meta.json"]);
+    expect(fake.requests.map((r) => r.url)).toEqual([
+      "https://mtgjson.com/api/v5/Meta.json.sha256",
+      "https://mtgjson.com/api/v5/Meta.json",
+    ]);
   });
 
   describe("failures change nothing", () => {
@@ -233,11 +236,21 @@ describe("importPrices", () => {
     });
 
     it("fails when a download never matches its published checksum", async () => {
-      const fake = fakeMtgjson({ badPriceChecksum: true });
+      const fake = fakeMtgjson({ badChecksum: "csv/cardPrices.csv.gz" });
       expect(await fail(fake)).toContain(
         "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz: gave up after 4 tries (SHA-256",
       );
       expect(await storedPrices()).toEqual([]);
+    });
+
+    it("fails when the next build's Meta.json never matches its published checksum", async () => {
+      const { fake, before } = await loaded();
+      nextBuild(fake, "2026-10-29");
+      fake.state.badChecksum = "Meta.json";
+      expect(await fail(fake)).toContain(
+        "https://mtgjson.com/api/v5/Meta.json: gave up after 4 tries (SHA-256",
+      );
+      expect(await storedPrices()).toEqual(before);
     });
 
     it("fails when the file has no TCGplayer prices at all, even on the first run", async () => {
@@ -532,6 +545,7 @@ describe("checkPrices (--check)", () => {
     });
     expect(report.peakMemoryMb).toBeGreaterThan(0);
     expect(fake.requests.map((r) => r.url.replace("https://mtgjson.com/api/v5/", ""))).toEqual([
+      "Meta.json.sha256",
       "Meta.json",
       "csv/cardIdentifiers.csv.gz.sha256",
       "csv/cardIdentifiers.csv.gz",
@@ -541,9 +555,6 @@ describe("checkPrices (--check)", () => {
       "csv/cardPrices.csv.gz",
     ]);
     expect(fake.requests.every((r) => r.userAgent === userAgent)).toBe(true);
-    expect(fake.requests.map((r) => r.accept)).toEqual([
-      "application/json",
-      ...Array.from({ length: 6 }, () => "*/*"),
-    ]);
+    expect(fake.requests.map((r) => r.accept)).toEqual(Array.from({ length: 8 }, () => "*/*"));
   });
 });

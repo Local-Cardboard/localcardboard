@@ -103,8 +103,8 @@ export interface FakeMtgjsonState {
   prices: string[];
   cardIdentifiers: string[];
   tokenIdentifiers: string[];
-  // Serve a checksum that doesn't match the price file.
-  badPriceChecksum?: boolean;
+  // Serve a checksum that doesn't match this file, such as "Meta.json".
+  badChecksum?: string;
 }
 
 interface FakeRequest {
@@ -129,26 +129,25 @@ export function fakeMtgjson(overrides: Partial<FakeMtgjsonState> = {}) {
   const requests: FakeRequest[] = [];
   const gz = (lines: string[]) => gzipSync(lines.join("\n") + "\n");
   const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-  const files = (): Record<string, Buffer> => ({
-    "csv/cardPrices.csv.gz": gz(state.prices),
-    "csv/cardIdentifiers.csv.gz": gz(state.cardIdentifiers),
-    "csv/tokenIdentifiers.csv.gz": gz(state.tokenIdentifiers),
-  });
+  const files = (): Record<string, Buffer> => {
+    const meta = { date: state.date, version: state.version };
+    return {
+      "Meta.json": Buffer.from(JSON.stringify({ meta, data: meta })),
+      "csv/cardPrices.csv.gz": gz(state.prices),
+      "csv/cardIdentifiers.csv.gz": gz(state.cardIdentifiers),
+      "csv/tokenIdentifiers.csv.gz": gz(state.tokenIdentifiers),
+    };
+  };
 
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const headers = new Headers(init?.headers);
     requests.push({ url, userAgent: headers.get("user-agent"), accept: headers.get("accept") });
     const path = url.startsWith(`${BASE}/`) ? url.slice(BASE.length + 1) : "";
-    if (path === "Meta.json") {
-      const meta = { date: state.date, version: state.version };
-      return Response.json({ meta, data: meta });
-    }
     const all = files();
     if (path.endsWith(".sha256") && all[path.slice(0, -7)]) {
       const file = path.slice(0, -7);
-      const bytes =
-        file.includes("Prices") && state.badPriceChecksum ? Buffer.from("x") : all[file]!;
+      const bytes = file === state.badChecksum ? Buffer.from("x") : all[file]!;
       return new Response(`${sha256(bytes)}\n`);
     }
     if (all[path]) return new Response(new Uint8Array(all[path]));

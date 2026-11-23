@@ -1,5 +1,7 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { z } from "zod";
-import type { HttpClient } from "@/lib/http-client";
+import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
 import { parseOrThrow } from "@/lib/parse";
 
 const BASE = "https://mtgjson.com/api/v5";
@@ -24,8 +26,15 @@ export interface MtgjsonMeta {
   version: string;
 }
 
+// Downloaded rather than read with getJson, so the bytes parsed are the bytes checked
+// against Meta.json's published SHA-256 (decision 54).
 export async function fetchMeta(client: HttpClient): Promise<MtgjsonMeta> {
-  const { data } = parseOrThrow(metaShape, await client.getJson(META_URL), "MTGJSON Meta.json");
+  const text = await withDownloadFolder("mtgjson-meta", async (folder) => {
+    const path = join(folder, "Meta.json");
+    await downloadChecked(client, META_URL, path);
+    return readFile(path, "utf8");
+  });
+  const { data } = parseOrThrow(metaShape, JSON.parse(text), "MTGJSON Meta.json");
   return { date: data.date, version: data.version };
 }
 
