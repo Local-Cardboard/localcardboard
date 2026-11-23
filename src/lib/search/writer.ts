@@ -56,7 +56,6 @@ const TERM_FIELDS = ["word", "typed", "comparison", "value", "form", "exact", "n
 
 function writeValue(value: string, form: Term["form"]): string {
   if (form === "quoted") {
-    // A value read from quotes holds no mark of the kind that closed it.
     const quote = [...QUOTES[0]].some((mark) => value.includes(mark)) ? "'" : '"';
     return `${quote}${value}${quote}`;
   }
