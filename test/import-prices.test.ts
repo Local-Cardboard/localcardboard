@@ -8,6 +8,7 @@ import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
+  cardIdentifierLines,
   EXPECTED_PRICES,
   expectedPrices,
   fakeMtgjson,
@@ -18,6 +19,7 @@ import {
   priceRow,
   pricesOn,
   TCGPLAYER_ROWS,
+  tokenIdentifierLines,
   uuids,
 } from "./mtgjson-fixtures";
 import { fakeScryfall } from "./scryfall-fixtures";
@@ -466,6 +468,58 @@ describe("importPrices: the merge and the brake", () => {
       const { counts } = await load(fake);
       expect(counts).toMatchObject({ keptFromBefore: 1 });
       expect(counts).not.toHaveProperty("brakeOverridden");
+    });
+
+    // MTGJSON's ID lists cut to their header lines: the price file is whole, but none of
+    // its prices links to a printing (decision 98).
+    const linkingNothing = {
+      cardIdentifiers: [cardIdentifierLines[0]!],
+      tokenIdentifiers: [tokenIdentifierLines[0]!],
+    };
+    const nothingLinked =
+      "safety brake: 37 of 37 TCGplayer prices linked to no printing (100.0%) would go, " +
+      "so nothing was changed. If the drop is real, rerun with --allow-missing.";
+
+    it("stops a first run whose ID lists link none of its prices to a printing", async () => {
+      expect(await fail(fakeMtgjson(linkingNothing))).toBe(nothingLinked);
+      expect(await storedPrices()).toEqual([]);
+      const [failed] = await runs();
+      expect(failed?.counts).toMatchObject({
+        brakeStopped: [{ what: "TCGplayer prices linked to no printing", wouldGo: 37, outOf: 37 }],
+      });
+    });
+
+    it("stops a night whose ID lists link none of its prices, leaving every price as it was, and loads that build once its lists link", async () => {
+      const fake = fakeMtgjson();
+      await load(fake);
+      const before = await storedPrices();
+      nextBuild(fake, "2026-10-29");
+      const lists = {
+        cardIdentifiers: fake.state.cardIdentifiers,
+        tokenIdentifiers: fake.state.tokenIdentifiers,
+      };
+      Object.assign(fake.state, linkingNothing);
+      expect(await fail(fake)).toBe(nothingLinked);
+      expect(await storedPrices()).toEqual(before);
+
+      Object.assign(fake.state, lists);
+      const { counts } = await load(fake);
+      expect(counts).toMatchObject({ notInCatalogue: 0, redated: EXPECTED_PRICES });
+    });
+
+    it("lets ID lists that link none of the prices through when a person allows it, keeping every price", async () => {
+      const fake = fakeMtgjson();
+      await load(fake);
+      nextBuild(fake, "2026-10-29");
+      Object.assign(fake.state, linkingNothing);
+      const { counts } = await load(fake, { allowMissing: true });
+      expect(counts).toMatchObject({
+        brakeOverridden: [
+          { what: "TCGplayer prices linked to no printing", wouldGo: 37, outOf: 37 },
+        ],
+        notInCatalogue: TCGPLAYER_ROWS,
+        keptFromBefore: EXPECTED_PRICES,
+      });
     });
   });
 });
