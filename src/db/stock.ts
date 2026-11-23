@@ -126,9 +126,9 @@ function countingLines(area: Area | undefined): SQL {
     WHERE ${stockLine.inStock} AND ${isShown}`;
 }
 
-// The stock summary: the only way search reads stock (decision 62). A subquery of the
-// stock lines that count, inside the search area when there is one, keyed by printing
-// and shop, with each line's finish, language and shop price.
+// The stock summary (decision 62). A subquery of the stock lines that count, inside the
+// search area when there is one, keyed by printing and shop, with each line's finish,
+// language and shop price. Search reads stockSummaryOfShown instead.
 // Columns: scryfall_id, shop_id, finish, lang, shop_price.
 export function stockSummary({ area }: { area?: Area } = {}): SQL {
   const lines = countingLines(area);
