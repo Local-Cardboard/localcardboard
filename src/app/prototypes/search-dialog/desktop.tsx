@@ -8,6 +8,7 @@
 // highlights split and join with no motion, and pointer leaves never cancel a keyboard highlight.
 
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -194,6 +195,57 @@ export function DesktopHome({
   );
 }
 
+// The rows and their descriptions render only when the suggestions change. A highlight re-renders
+// the palette, and cmdk marks the highlighted row on its own, so the rows stay as they are.
+const PaletteRows = memo(function PaletteRows({
+  shown,
+  descPrefix,
+  onPick,
+}: {
+  shown: Match[];
+  descPrefix: string;
+  onPick: (card: Card, byKey: boolean) => void;
+}) {
+  return shown.map((m, i) => (
+    <CommandItem
+      key={m.card.name}
+      value={m.card.name}
+      data-palette-item={i}
+      aria-describedby={`${descPrefix}-${i}`}
+      onClickCapture={(e) => {
+        // Bypass cmdk's internal click handler so picking an unselected row never
+        // triggers onValueChange and snaps the closing palette to a split mid-exit.
+        e.stopPropagation();
+        onPick(m.card, e.detail === 0);
+      }}
+      onSelect={() => onPick(m.card, true)}
+      className={cn(styles.paletteRow, "h-[2.25em] min-w-0 px-3 font-heading text-(length:--fs)")}
+    >
+      <span data-name className={cn(styles.paletteRowName, "min-w-0 truncate")}>
+        <MatchedName match={m} />
+      </span>
+    </CommandItem>
+  ));
+});
+
+const RowDescriptions = memo(function RowDescriptions({
+  shown,
+  descPrefix,
+}: {
+  shown: Match[];
+  descPrefix: string;
+}) {
+  return (
+    <div hidden>
+      {shown.map((m, i) => (
+        <span key={m.card.name} id={`${descPrefix}-${i}`}>
+          {setLine(m.card)}
+        </span>
+      ))}
+    </div>
+  );
+});
+
 export function SearchPalette({
   open,
   onOpenChange,
@@ -250,8 +302,6 @@ export function SearchPalette({
   const listRef = useRef<HTMLDivElement>(null);
   const descPrefix = useId();
   const hintId = useId();
-  const [listboxId, setListboxId] = useState<string | undefined>(undefined);
-  const [activeItemId, setActiveItemId] = useState<string | undefined>(undefined);
   const q = query.trim();
   const shown = useMemo(() => matches.slice(0, 50), [matches]);
 
@@ -269,11 +319,11 @@ export function SearchPalette({
   // The frame that follows a wheel scroll until the list settles.
   const wheelFrame = useRef(0);
   // Keep the last highlighted card so the image stays painted while sliding back under the column.
+  // Set with the highlight, in the same update, so a highlight renders the palette once.
   const [lastCard, setLastCard] = useState<Card | null>(null);
 
   const activeIndex = value ? shown.findIndex((m) => m.card.name === value) : -1;
   const highlighted = activeIndex >= 0 ? shown[activeIndex]?.card : undefined;
-  if (highlighted && highlighted !== lastCard) setLastCard(highlighted);
 
   // Reopening mid-exit (before onOpenChangeComplete fires) clears any lingering split highlight so
   // the palette never reappears stuck split while the cursor is outside it.
@@ -304,11 +354,18 @@ export function SearchPalette({
     }
   }
 
-  // Callback ref captures cmdk's real listbox DOM ID the instant FloatingPortal mounts/unmounts it.
+  // Callback ref: captures cmdk's listbox id the instant FloatingPortal mounts the list. cmdk hands
+  // its list a new ref function on every render, so this runs on every commit; it sets state only
+  // when the id is new (each opening makes a new list), or every highlight would render the palette
+  // twice.
+  const [listboxId, setListboxId] = useState<string | undefined>(undefined);
+  const listboxIdRef = useRef<string | undefined>(undefined);
   const setListRef = useCallback((node: HTMLDivElement | null) => {
     listRef.current = node;
-    const realId = node?.id || node?.querySelector<HTMLElement>('[role="listbox"]')?.id;
-    setListboxId(realId || undefined);
+    if (node?.id && node.id !== listboxIdRef.current) {
+      listboxIdRef.current = node.id;
+      setListboxId(node.id);
+    }
   }, []);
 
   useEffect(() => warm(shown.slice(0, 20).map((m) => imageAt(m.card, "normal"))), [shown]);
@@ -350,18 +407,17 @@ export function SearchPalette({
     if (open && listRef.current) listRef.current.scrollTop = 0;
   }, [open]);
 
-  // Resolve cmdk's internal option DOM ID so `aria-activedescendant` always points to a live node.
+  // `aria-activedescendant` names cmdk's own id for the highlighted option, which exists only in its
+  // DOM, so it is written there after commit. Kept out of state: a second render per highlight
+  // costs a frame.
   useLayoutEffect(() => {
-    if (!open || activeIndex < 0) {
-      // The id comes from cmdk's DOM, so it can only be read after commit.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setActiveItemId(undefined);
-      return;
-    }
-    const item = listRef.current?.querySelector<HTMLElement>(
-      `[data-palette-item="${activeIndex}"]`,
-    );
-    setActiveItemId(item?.id || undefined);
+    const input = inputRef.current;
+    const item =
+      open && activeIndex >= 0
+        ? listRef.current?.querySelector<HTMLElement>(`[data-palette-item="${activeIndex}"]`)
+        : null;
+    if (item?.id) input?.setAttribute("aria-activedescendant", item.id);
+    else input?.removeAttribute("aria-activedescendant");
   }, [open, activeIndex, shown]);
 
   // The card of the row at `el`. Unsplit, only the part of a row left of its split edge counts, so
@@ -383,6 +439,7 @@ export function SearchPalette({
     }
     setInstant(false);
     setValue(card?.name ?? "");
+    if (card) setLastCard(card);
   };
   // The wheel's frames run after this render; they call the latest of both.
   const mouse = useRef({ cardAt, highlightByMouse });
@@ -441,6 +498,8 @@ export function SearchPalette({
                 selectionSource.current = next ? "key" : null;
                 setInstant(true);
                 setValue(next);
+                const card = shown.find((m) => m.card.name === next)?.card;
+                if (card) setLastCard(card);
               }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -529,8 +588,7 @@ export function SearchPalette({
                       role="combobox"
                       aria-autocomplete="list"
                       aria-expanded={shown.length > 0}
-                      aria-controls={listboxId}
-                      aria-activedescendant={activeItemId}
+                      aria-controls={shown.length > 0 ? listboxId : undefined}
                       aria-describedby={q ? undefined : hintId}
                       aria-label="Card name"
                       placeholder="Search for a card"
@@ -610,29 +668,7 @@ export function SearchPalette({
                       wheelFrame.current = requestAnimationFrame(step);
                     }}
                   >
-                    {shown.map((m, i) => (
-                      <CommandItem
-                        key={m.card.name}
-                        value={m.card.name}
-                        data-palette-item={i}
-                        aria-describedby={`${descPrefix}-${i}`}
-                        onClickCapture={(e) => {
-                          // Bypass cmdk's internal click handler so picking an unselected row never
-                          // triggers onValueChange and snaps the closing palette to a split mid-exit.
-                          e.stopPropagation();
-                          onPick(m.card, e.detail === 0);
-                        }}
-                        onSelect={() => onPick(m.card, true)}
-                        className={cn(
-                          styles.paletteRow,
-                          "h-[2.25em] min-w-0 px-3 font-heading text-(length:--fs)",
-                        )}
-                      >
-                        <span data-name className={cn(styles.paletteRowName, "min-w-0 truncate")}>
-                          <MatchedName match={m} />
-                        </span>
-                      </CommandItem>
-                    ))}
+                    <PaletteRows shown={shown} descPrefix={descPrefix} onPick={onPick} />
                   </CommandList>
                 )}
                 <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
@@ -642,13 +678,7 @@ export function SearchPalette({
                       : `${shown.length} ${shown.length === 1 ? "suggestion" : "suggestions"}`
                     : ""}
                 </p>
-                <div hidden>
-                  {shown.map((m, i) => (
-                    <span key={m.card.name} id={`${descPrefix}-${i}`}>
-                      {setLine(m.card)}
-                    </span>
-                  ))}
-                </div>
+                <RowDescriptions shown={shown} descPrefix={descPrefix} />
               </div>
               <footer
                 className={cn(
