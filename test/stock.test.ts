@@ -34,10 +34,12 @@ import {
 } from "./search-fixtures";
 
 // The stock module (decisions 7, 62 and 80): its write, one shop's whole stock from one
-// source at a time, and its three reads of the stock lines that count: the stock summary,
-// the summary search reads (stockSummaryOfShown) and a card's stock for its page. The
-// write's tests read every stored line back with SQL where they need what no read gives:
-// a line's source, and the lines that don't count.
+// source at a time, and its reads: the stock summary and a card's stock for its page,
+// which give the stock lines that count, and the summary search reads
+// (stockSummaryOfShown), which gives the in-stock lines at counted shops, and the stock
+// lines that count once joined to shown printings. The write's tests read every stored
+// line back with SQL where they need what no read gives: a line's source, and the lines
+// out of stock or at a shop that isn't counted.
 
 let database: TestDatabase;
 
