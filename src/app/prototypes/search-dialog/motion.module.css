@@ -2,10 +2,11 @@
    Screens open on Ronny's curve, cubic-bezier(0.2, 0.8, 0, 1): 400ms in, 300ms out. Opacity
    fades finish briskly (200ms in, 150ms out) on --ease-out. Presses compress in 140ms and release
    in 100ms. Only transform and opacity move, except the desktop split's column width (Ronny's
-   choice; see "Desktop split"). Suggestions change on every keystroke, so they never animate. */
+   choice; see "Desktop split") and the desktop morph's boxes and clip (see "The morph").
+   Suggestions change on every keystroke, so they never animate. */
 
-/* Shared motion tokens applied both to .root and to portaled desktop surfaces (.palette,
-   .backdrop) so one definition drives every curve and duration. */
+/* Shared tokens applied both to .root and to portaled desktop surfaces (.paletteFrame, .backdrop)
+   so one definition drives every curve, duration and the sizes the header and the menu share. */
 .tokens {
   --ease-screen: cubic-bezier(0.2, 0.8, 0, 1);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -17,6 +18,14 @@
   --dur-press: 140ms;
   --dur-release: 100ms;
   --dur-reduced: 200ms;
+  /* The desktop menu scales with the window: at 1024×768 a 520px menu with 16px names, at
+     2560×1440 1040px and 24px. Its field opens on the header bar's centre line, so the header is
+     tall enough for the field with the menu's 8px padding and 8px of air above it. */
+  --fs: clamp(16px, 0.6vw + 9px, 24px);
+  --pw: clamp(520px, 44vw, 1040px);
+  --field-h: calc(var(--fs) * 2.5);
+  --header-h: calc(var(--field-h) + 32px);
+  --palette-top: calc(var(--header-h) / 2 - var(--field-h) / 2 - 8px);
 }
 
 .root {
@@ -319,41 +328,227 @@ li:last-child > .row::after {
   }
 }
 
+/* Desktop header (Ronny's layout, Nov 22, 2026): the name left, the search bar centred, the city
+   right, sticky with an opaque background so the bar and the menu that drops from it stay on
+   screen however far the page scrolls. The hairline sits outside the box so the bar stays on the
+   header's centre line, where the menu's field opens. */
+.header {
+  height: var(--header-h);
+  box-shadow: 0 1px 0 var(--border);
+}
+/* The bar hides while the menu's morph covers it and shows again when the closing morph lands, so
+   there is never a second bar. Reduced motion has no morph: the bar stays put under the fading
+   menu, which covers it once open. */
+@media (prefers-reduced-motion: no-preference) {
+  .bar[data-covered] {
+    opacity: 0;
+  }
+}
+
 /* Desktop palette. It scales with the window and is always centred, one width whether or not a
    card shows. At 1024×768: 520px palette, 384px list, 16px names. At 2560×1440: 1040px, 720px,
-   24px. Short viewports step down the top inset and shortcut hints before shrinking the list. */
+   24px. Its field sits on the header bar's centre line, so the palette starts 8px from the top of
+   the window; the list takes what is left down to 16px above the bottom, then short viewports
+   step down the shortcut hints before shrinking it further. */
+.paletteFrame {
+  position: fixed;
+  top: var(--palette-top);
+  inset-inline: 0;
+  z-index: 50;
+  width: var(--pw);
+  margin-inline: auto;
+  pointer-events: none;
+  --morph: var(--dur-in);
+  --fade: var(--dur-fade-in);
+}
+/* Closing: 300ms back to the bar, or a 150ms fade. */
+.paletteFrame:has(> .palette[data-ending-style]) {
+  --morph: var(--dur-out);
+  --fade: var(--dur-fade-out);
+}
 .palette {
-  --fs: clamp(16px, 0.6vw + 9px, 24px);
-  --pw: clamp(520px, 44vw, 1040px);
-  --list-top: calc(var(--fs) * 2.5 + 12px);
-  --list-h: min(clamp(360px, 50dvh, 720px), max(0px, calc(88dvh - var(--list-top) - 64px)));
+  --list-top: calc(var(--field-h) + 12px);
+  --list-h: min(
+    clamp(360px, 50dvh, 720px),
+    max(0px, calc(100dvh - var(--palette-top) - var(--list-top) - 41px - 16px))
+  );
   --panel-h: calc(var(--list-top) + var(--list-h));
   --card-w: max(0px, min(calc(var(--pw) / 2 - 32px), calc((var(--panel-h) - 96px) * 488 / 680)));
-  top: 12dvh;
-  width: var(--pw);
-  transform-origin: center;
-  transition:
-    transform var(--dur-in) var(--ease-screen),
-    opacity var(--dur-fade-in) var(--ease-out);
+  position: relative;
+  pointer-events: auto;
 }
 .paletteFooter {
   display: flex;
 }
-.palette[data-starting-style],
-.palette[data-ending-style] {
-  opacity: 0;
-  transform: scale(0.96);
-}
 .palette[data-ending-style] {
   pointer-events: none;
-  transition:
-    transform var(--dur-out) var(--ease-screen),
-    opacity var(--dur-fade-out) var(--ease-out);
 }
-/* Clean scrim without full-viewport backdrop-filter blur so large viewports and Safari never
-   drop frames recompositing the blur during the 400ms open/close or width split. No keyframes
-   either: shadcn's closing fade-out keyframe starts from the closed opacity, 0, so the scrim
-   vanished at once. */
+
+/* The morph (Ronny's layout, Nov 22, 2026). The header bar grows in place into the menu's field
+   and the list unfolds below it; closing plays it back into the bar, however the menu opened.
+   desktop.tsx measures the bar at the start of each open and close and writes where it is as
+   --bar-* on the frame: relative to the frame (the surface and the content's clip), to the field
+   (its fill), and its icon and label relative to the field's own. Base UI's data-starting-style
+   and data-ending-style select "at the bar"; without them, everything is at rest. Transitions, not
+   keyframes, so reopening mid-close turns back from wherever it is.
+   - The surface carries the background, ring and shadow, so they show the whole way; its box
+     grows from the bar's to the palette's. Not a scale, which would stretch its corners and ring.
+   - The content is clipped to the same box on the same curve, so the list and footer unfold
+     downward as it grows.
+   - The field's fill grows from the bar's box to the field's; the icon and the text move from the
+     bar's (the text also scales from the bar's 14px, around its left edge); the bar's ⌘K keys
+     ride the fill's right edge and fade out.
+   - A pick or Enter closes with a plain fade instead (data-exit="fade"): the destination page fades
+     in over it, and the menu folding back into the bar would read as cancelling the pick. */
+.surface {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: calc(var(--radius) * 1.4);
+  background-color: var(--popover);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent),
+    0 20px 25px -5px rgb(0 0 0 / 0.1),
+    0 8px 10px -6px rgb(0 0 0 / 0.1);
+  pointer-events: none;
+}
+.fieldFill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--radius);
+  background-color: var(--muted);
+}
+/* The field's focus ring, on the fill so it follows the fill's box. It fades with the morph and
+   never animates when focus comes and goes at rest. */
+.fieldFill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.field:has(input:focus-visible) .fieldFill::after {
+  box-shadow:
+    inset 0 0 0 1px var(--ring),
+    0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
+}
+.fieldKeys {
+  position: absolute;
+  top: 50%;
+  right: var(--keys-r);
+  translate: 0 -50%;
+  opacity: 0;
+}
+.fieldText {
+  transform-origin: left center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .palette {
+    clip-path: inset(0 round calc(var(--radius) * 1.4));
+    transition:
+      clip-path var(--morph) var(--ease-screen),
+      opacity var(--fade) var(--ease-out);
+  }
+  .surface {
+    transition:
+      top var(--morph) var(--ease-screen),
+      right var(--morph) var(--ease-screen),
+      bottom var(--morph) var(--ease-screen),
+      left var(--morph) var(--ease-screen),
+      border-radius var(--morph) var(--ease-screen),
+      box-shadow var(--morph) var(--ease-screen),
+      opacity var(--fade) var(--ease-out);
+  }
+  .fieldFill {
+    transition-property: top, right, bottom, left, border-radius, background-color;
+    transition-duration: var(--morph);
+    transition-timing-function: var(--ease-screen);
+  }
+  .fieldFill::after {
+    transition: opacity var(--dur-fade-in) var(--ease-out);
+  }
+  .fieldIcon,
+  .fieldText {
+    transition: transform var(--morph) var(--ease-screen);
+  }
+  .fieldKeys {
+    transition: opacity var(--dur-fade-out) var(--ease-out);
+  }
+
+  /* At the bar. */
+  .palette[data-starting-style],
+  .palette[data-ending-style][data-exit="morph"] {
+    clip-path: inset(
+      var(--bar-top) var(--bar-right) var(--bar-bottom) var(--bar-left) round var(--bar-radius)
+    );
+  }
+  .palette[data-starting-style] ~ .surface,
+  .palette[data-ending-style][data-exit="morph"] ~ .surface {
+    inset: var(--bar-top) var(--bar-right) var(--bar-bottom) var(--bar-left);
+    border-radius: var(--bar-radius);
+    box-shadow:
+      0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent),
+      0 0 0 0 rgb(0 0 0 / 0),
+      0 0 0 0 rgb(0 0 0 / 0);
+  }
+  .palette[data-starting-style] .fieldFill,
+  .palette[data-ending-style][data-exit="morph"] .fieldFill {
+    inset: var(--fill-top) var(--fill-right) var(--fill-bottom) var(--fill-left);
+    border-radius: var(--bar-radius);
+    background-color: var(--bar-bg);
+  }
+  .palette[data-starting-style] .fieldFill::after,
+  .palette[data-ending-style][data-exit="morph"] .fieldFill::after {
+    opacity: 0;
+    transition-duration: var(--dur-fade-out);
+  }
+  .palette[data-starting-style] .fieldIcon,
+  .palette[data-ending-style][data-exit="morph"] .fieldIcon {
+    transform: translate(var(--icon-x), var(--icon-y));
+  }
+  .palette[data-starting-style] .fieldText,
+  .palette[data-ending-style][data-exit="morph"] .fieldText {
+    transform: translate(var(--text-x), var(--text-y)) scale(var(--text-scale));
+  }
+  .palette[data-starting-style] .fieldKeys,
+  .palette[data-ending-style][data-exit="morph"] .fieldKeys {
+    opacity: 1;
+    transition-duration: var(--dur-fade-in);
+  }
+  /* The starting state is a place, not a move: measuring the bar at mount computes these styles
+     once before --bar-* exist, and setting them must jump, not start a transition. */
+  .palette[data-starting-style],
+  .palette[data-starting-style] ~ .surface,
+  .palette[data-starting-style] .fieldFill,
+  .palette[data-starting-style] .fieldFill::after,
+  .palette[data-starting-style] .fieldIcon,
+  .palette[data-starting-style] .fieldText,
+  .palette[data-starting-style] .fieldKeys {
+    transition: none;
+  }
+}
+/* A pick fades the menu out in 150ms where it stands. Reduced motion has no morph: the menu fades
+   in and out over 200ms. */
+.palette[data-ending-style][data-exit="fade"],
+.palette[data-ending-style][data-exit="fade"] ~ .surface {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .palette,
+  .surface {
+    transition: opacity var(--dur-reduced) var(--ease-out);
+  }
+  .palette[data-starting-style],
+  .palette[data-ending-style],
+  .palette[data-starting-style] ~ .surface,
+  .palette[data-ending-style] ~ .surface {
+    opacity: 0;
+  }
+}
+/* The overlay sits on its own layer between the page and the menu and dims everything under it,
+   header included. A plain scrim, no backdrop-filter blur, so large viewports and Safari never drop
+   frames recompositing a blur during the morph or the split. No keyframes either: shadcn's
+   closing fade-out keyframe starts from the closed opacity, 0, so the scrim vanished at once. */
 .backdrop {
   background-color: rgb(0 0 0 / 0.16);
   -webkit-backdrop-filter: none;
@@ -370,15 +565,9 @@ li:last-child > .row::after {
   transition-duration: var(--dur-fade-out);
 }
 @media (prefers-reduced-motion: reduce) {
-  .palette,
-  .palette[data-ending-style],
   .backdrop,
   .backdrop[data-ending-style] {
     transition: opacity var(--dur-reduced) var(--ease-out);
-  }
-  .palette[data-starting-style],
-  .palette[data-ending-style] {
-    transform: none;
   }
 }
 
@@ -447,13 +636,13 @@ li:last-child > .row::after {
   }
 }
 
-/* Compact short viewports: step down top inset and shortcut hints before shrinking the list. */
+/* Compact short viewports: the palette still starts on the header bar's line, 8px from the top;
+   step down the shortcut hints before shrinking the list, leaving 8px (then 4px) below it. */
 @media (max-height: 360px) {
   .palette {
-    top: 8px;
     --list-h: min(
       clamp(360px, 50dvh, 720px),
-      max(0px, calc(100dvh - 16px - var(--list-top) - 36px))
+      max(0px, calc(100dvh - var(--palette-top) - var(--list-top) - 33px - 8px))
     );
   }
   .paletteFooter {
@@ -462,12 +651,11 @@ li:last-child > .row::after {
 }
 @media (max-height: 220px) {
   .palette {
-    top: 4px;
-    --list-h: max(0px, calc(100dvh - 8px - var(--list-top)));
+    --list-h: max(0px, calc(100dvh - var(--palette-top) - var(--list-top) - 4px));
     --card-w: max(0px, min(calc(var(--pw) / 2 - 32px), calc((var(--panel-h) - 64px) * 488 / 680)));
   }
   .palette:has([data-demo-stop]) {
-    --list-h: max(0px, calc(100dvh - 8px - var(--list-top) - 32px));
+    --list-h: max(0px, calc(100dvh - var(--palette-top) - var(--list-top) - 4px - 32px));
   }
   .paletteFooter:not(:has([data-demo-stop])) {
     display: none;

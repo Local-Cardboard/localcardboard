@@ -118,6 +118,8 @@ export function Harness() {
   const [lastPage, setLastPage] = useState<Page | null>(null);
   const [playing, setPlaying] = useState(false);
   const [caption, setCaption] = useState("");
+  // The desktop bar hides while the palette's morph covers it (desktop.tsx).
+  const [barCovered, setBarCovered] = useState(false);
 
   const fieldRef = useRef<HTMLInputElement>(null);
   const barRef = useRef<HTMLButtonElement>(null);
@@ -475,7 +477,12 @@ export function Harness() {
       <style>{DEMO_CSS}</style>
       {desktop ? (
         <>
-          <DesktopHome onOpenSearch={openSearch} barRef={setBar} inert={page !== null} />
+          <DesktopHome
+            onOpenSearch={openSearch}
+            barRef={setBar}
+            barCovered={barCovered}
+            inert={page !== null}
+          />
           <SearchPalette
             open={searchOpen && page === null}
             onOpenChange={(open) => (open ? openSearch(false) : cancel(false))}
@@ -488,6 +495,9 @@ export function Harness() {
             onPick={pick}
             onSubmit={submit}
             finalFocus={page ? false : barRef}
+            bar={barRef}
+            exit={page ? "fade" : "morph"}
+            onBarCover={setBarCovered}
             onStopDemo={playing ? stopDemo : undefined}
           />
           <div className={styles.stage}>{destination}</div>
