@@ -34,10 +34,10 @@ import {
 } from "./search-fixtures";
 
 // The stock module (decisions 7, 62 and 80): its write, one shop's whole stock from one
-// source at a time, and its two reads of the stock lines that count, the narrow summary
-// search reads and a card's stock for its page. The write's tests read every stored line
-// back with SQL where they need what neither read gives: a line's source, and the lines
-// that don't count.
+// source at a time, and its three reads of the stock lines that count: the stock summary,
+// the summary search reads (stockSummaryOfShown) and a card's stock for its page. The
+// write's tests read every stored line back with SQL where they need what no read gives:
+// a line's source, and the lines that don't count.
 
 let database: TestDatabase;
 
@@ -379,7 +379,7 @@ const setOf = new Map(
 );
 const reads: [string, (area?: Area) => Promise<string[]>][] = [
   [
-    "search's summary",
+    "the stock summary",
     async (area) =>
       (
         await database.rows<{ line: string }>(
