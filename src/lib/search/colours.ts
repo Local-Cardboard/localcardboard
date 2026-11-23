@@ -74,7 +74,6 @@ const MULTICOLOUR = new Set([
 ]);
 const COLOURLESS = new Set(["c", "colorless", "colourless"]);
 
-// The colours a colour's or colour group's name stands for, as bits.
 function namedBits(value: string): number | undefined {
   return Object.hasOwn(namedColours, value) ? bitsOf(namedColours[value]!) : undefined;
 }
@@ -96,7 +95,6 @@ export function readColours(typed: string): Read<ColourValue> {
   return { ok: true, value: { kind: "colours", bits: bitsOf(value.toUpperCase()) } };
 }
 
-// A value of produces:.
 export type ProducedMana =
   // Exactly these kinds of mana, as bits, colourless among them.
   | { kind: "mana"; bits: number }

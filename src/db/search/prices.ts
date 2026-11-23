@@ -36,11 +36,11 @@ function shopPriceCondition(term: Term): CopyCondition {
   return { pair: sql`coalesce(${meets}, false)`, printing: NEEDS_A_COPY };
 }
 
+const FOIL: Finish = "foil";
+
 // `usdfoil<5` compares the printing's foil market price, as Scryfall's does: a fact of
 // the printing, so every copy of it fits, nonfoil too (decision 99). A printing with no
 // foil price meets no comparison, so a minus sign finds it.
-const FOIL: Finish = "foil";
-
 function usdFoilCondition(term: Term): SQL {
   return marketPriceMeets(cardPrinting.scryfallId, sql`${FOIL}`, (price) =>
     comparison(price, term),

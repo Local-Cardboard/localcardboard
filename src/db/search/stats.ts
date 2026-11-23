@@ -41,8 +41,6 @@ function statCondition(stat: Stat, term: Term): SQL {
   return sideCondition(stat, value, term.comparison);
 }
 
-// One side against a number tests each of its values; against the other side, every
-// pair of their values.
 function sideCondition(side: Side, value: StatValue, comparison: Comparison): SQL {
   const compare = operator(comparison);
   if (value.kind === "number") {

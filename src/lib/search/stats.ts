@@ -19,14 +19,11 @@ export function isStat(word: string): word is Stat {
   return Object.hasOwn(STAT_WORDS, word);
 }
 
-// The mana value word's aliases (words.ts), which pow>mv and mv>pow read too.
 export const MANA_VALUE_ALIASES = ["manavalue", "cmc"] as const;
 
 // What one side of a comparison between two stats can be: a stat, or the mana value.
 export type Side = Stat | "mv";
 
-// The stats and the mana value, by every spelling of their search words: pow>tou and
-// pow>mv compare two of them.
 const sideSpellings = new Map<string, Side>();
 for (const stat of Object.keys(STAT_WORDS).filter(isStat)) {
   for (const spelling of [stat, ...STAT_WORDS[stat]]) sideSpellings.set(spelling, stat);
@@ -47,7 +44,6 @@ export const PLUS_SIGNED = new RegExp(`^\\+${UNSIGNED}`);
 // a * or X stat (src/db/schema.ts).
 const STARS_AND_XS = /^[*x]+$/i;
 
-// A number as typed, or 0 for stars and Xs alone.
 function numberOf(typed: string): string | undefined {
   if (NUMBER.test(typed)) return typed;
   return STARS_AND_XS.test(typed) ? "0" : undefined;

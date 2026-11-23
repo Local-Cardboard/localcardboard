@@ -28,7 +28,6 @@ function colourCondition(term: Term): SQL {
   return sql`EXISTS (SELECT 1 FROM unnest(${cardPrinting.faceColors}) AS face (colors) WHERE ${test})`;
 }
 
-// The kinds of mana a card makes, colourless among them.
 const producedKinds = sql`bit_count(${cardPrinting.producedMana}::integer::bit(6))`;
 
 // `:` means "at least these": produces:wu finds a land that also makes {C}. `<` and

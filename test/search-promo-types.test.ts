@@ -23,7 +23,6 @@ const OTHER_PROMO_TYPES = `
   .trim()
   .split(/\s+/);
 
-// One made-up printing of Grizzly Bears for each, with that promo type alone.
 const bears = promoKindLines.find((line) => line.includes('"name": "Grizzly Bears"'))!;
 const madeUp = OTHER_PROMO_TYPES.map((promoType, i) =>
   editedLine(bears, i + 1, { promo_types: [promoType] }),
