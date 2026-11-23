@@ -127,6 +127,20 @@ describe("c: (colour)", () => {
     expect(await names("c=m")).toEqual(multicolour);
   });
 
+  it("takes Scryfall's other spellings of multicolour and colourless", async () => {
+    // Scryfall: t:pest c:multicolour, c:multi, c:multicolored and c:multicoloured give
+    // the 4 cards c:m does, t:dragon c<multi the 304 c<m does, and c:colourless the 20
+    // c:c does; c:multicolors and c:grey are ignored (Nov 23, 2026).
+    for (const spelling of ["multicolour", "multi", "multicolored", "MultiColoured"]) {
+      expect(await names(`c:${spelling}`), spelling).toEqual(await names("c:m"));
+    }
+    expect(await names("bolt c<multi")).toEqual(await names("bolt c<m"));
+    expect(await names("c:colourless")).toEqual(COLOURLESS);
+    expect(await names("id:multicolour")).toEqual(await names("id:m"));
+    expect(await names("id:colourless")).toEqual(await names("id:c"));
+    expect((await find("c:multicolour")).warnings).toEqual([]);
+  });
+
   // Scryfall reads m as multicolour with every comparison: c>m and c>=m find the
   // multicolour cards, as c=m does; c<m and c!=m the others; c<=m every card (c>m and
   // c=m both found 4,691 cards, c<m and c!=m 29,391, and c<=m all 34,025; Oct 30, 2026).
@@ -152,7 +166,7 @@ describe("c: (colour)", () => {
     for (const [text, reason] of [
       ["c:xyz", 'c: unknown colour "x"'],
       ["color:rc", "c: a card can't be both coloured and colourless"],
-      ["produces:green", 'produces: unknown mana colour "e"'],
+      ["produces:colorless", 'produces: unknown mana colour "o"'],
       ["id:/g/", "id: takes no pattern"],
     ] as const) {
       const result = await find(`!shock ${text}`);
@@ -277,6 +291,24 @@ describe("produces:", () => {
     ]);
     expect(await names("produces<wuc")).toEqual(["Azorius Signet", "Wasteland", WESTVALE]);
     expect(await names("produces:w produces!=wu")).toEqual(["Adarkar Wastes", INVASION]);
+  });
+
+  it("takes colour names and the names of colour groups, but not colourless", async () => {
+    // Scryfall: produces:white t:land date<2026-11-01 gives the 416 cards produces:w
+    // does, produces:azorius the 223 produces:wu does, produces:bant the 168 produces:wug
+    // does, and produces=white the 53 produces=w does; produces:colorless and
+    // produces:colourless are ignored with "Unknown color “e”" (Nov 23, 2026).
+    expect(await names("produces:white")).toEqual(await names("produces:w"));
+    expect(await names("produces:Blue")).toEqual(await names("produces:u"));
+    expect(await names("produces:azorius")).toEqual(await names("produces:wu"));
+    expect(await names("produces=azorius")).toEqual(["Azorius Signet"]);
+    expect(await names("produces>white")).toEqual(await names("produces>w"));
+    expect(await names("produces:bant")).toEqual(await names("produces:wug"));
+    expect((await find("produces:white")).warnings).toEqual([]);
+    const result = await find("!shock produces:colourless");
+    expect(result.warnings.map((warning) => warning.reason)).toEqual([
+      'produces: unknown mana colour "o"',
+    ]);
   });
 
   it("finds a card that makes no mana with != only", async () => {

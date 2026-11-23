@@ -310,6 +310,27 @@ describe("values that aren't numbers", () => {
     expect(await names('"test creature" tou=0')).toEqual([creature(2)]);
   });
 
+  it("read a value of stars and Xs alone as 0, as Scryfall does", async () => {
+    // Scryfall: pow=*, pow:*, pow=x, pow=X and pow=** t:creature date<2026-11-01 each
+    // give the 1,029 cards pow=0 does, pow>* the 17,268 pow>0 does, tou=* and pt=* what
+    // tou=0 and pt=0 do, loy=x and loy=* t:planeswalker the 4 loy=0 does, and mv=x and
+    // mv=* t:creature the 37 mv=0 does (Nov 23, 2026).
+    for (const text of ["pow=*", "pow:*", "pow=x", "pow=X", "pow=**"]) {
+      expect(await names(text), text).toEqual(await names("pow=0"));
+    }
+    expect(await names("pow>*")).toEqual(await names("pow>0"));
+    expect(await names("tou=*")).toEqual(await names("tou=0"));
+    expect(await names("pt=x")).toEqual(await names("pt=0"));
+    expect(await names("!Tarmogoyf pow=*")).toEqual(["Tarmogoyf"]);
+    expect(await names('!"Nissa, Steward of Elements" loy=x')).toEqual([
+      "Nissa, Steward of Elements",
+    ]);
+    expect(await names("loy=*")).toEqual(await names("loy=0"));
+    expect(await names("mv=x")).toEqual(await names("mv=0"));
+    expect(await names("cmc=*")).toEqual(await names("mv=0"));
+    expect((await find("pow=*")).warnings).toEqual([]);
+  });
+
   it("take signs and halves as written, and ∞ as above every number", async () => {
     expect(await names('"test creature" tou<0')).toEqual([creature(3)]);
     expect(await names('"test creature" pow=2.5')).toEqual([creature(4)]);
@@ -327,7 +348,7 @@ describe("values that aren't numbers", () => {
 describe("stat values", () => {
   it("ignores a value that isn't a number or a stat, with a warning", async () => {
     for (const [text, reason] of [
-      ["pow>x", 'pow: "x" isn\'t a number or a stat'],
+      ["pow>y", 'pow: "y" isn\'t a number or a stat'],
       ["tou=mv", 'tou: "mv" isn\'t a number or a stat'],
       ["loy:/3/", "loy: takes no pattern"],
     ] as const) {
