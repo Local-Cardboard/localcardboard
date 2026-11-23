@@ -278,10 +278,10 @@ function deletions(reading: SearchReading, doomed: Set<Term>): Edit[] {
 // Applies replacements of stretches of `text`, merging deletions that overlap. A
 // deletion that would bring two characters together leaves a space between them, as
 // `a(order:cmc)b` would read as the one word `ab`; not beside a bracket that stays,
-// which needs none. A term written in place of another is followed by a space where the
-// text runs straight on: a quoted value or a pattern ends at its closing mark, but the
-// plain value written over it runs to the next space or bracket, so `order:usd-t:warrior`
-// would read as order: with the value `usd-t:warrior`.
+// which needs none. A term written over a quoted value or a pattern, which ends at its
+// closing mark, is followed by a space where the text runs straight on: its plain value
+// runs to the next space or bracket, and `order:usd-t:warrior` has the value
+// `usd-t:warrior`.
 function edit(text: string, edits: Edit[]): string {
   const merged: Edit[] = [];
   for (const next of [...edits].sort((a, b) => a.span.start - b.span.start)) {

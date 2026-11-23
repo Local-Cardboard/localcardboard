@@ -431,9 +431,6 @@ describe("setting the sort", () => {
     expect(setDisplayOption("bolt ++", "unique", "art")).toBe("bolt unique:art");
   });
 
-  // A quoted value ends at its closing quote and a pattern at its closing slash, so text
-  // can follow either with no space; the plain value written in its place would run on
-  // into that text (#548).
   it("keeps the text straight after a quoted value or a pattern a term of its own", () => {
     expect(sort('t:elf order:"cmc"-t:warrior')).toBe("t:elf order:usd -t:warrior");
     expect(readDisplayOptions(sort('t:elf order:"cmc"-t:warrior')).order).toBe("usd");
