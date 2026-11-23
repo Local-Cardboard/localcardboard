@@ -54,9 +54,8 @@ function priceReader(client: HttpClient) {
 }
 
 // MTGJSON's prices as a source of the import run. Its file is the price file, dated
-// by Meta.json's build date (decision 43), so a night MTGJSON hasn't rebuilt is
-// skipped before the ID lists and the price file are downloaded. Reading downloads them
-// into staging, then stops a file with no TCGplayer prices (decision 53), which
+// by Meta.json's build date (decision 43). Reading downloads the ID lists and the price
+// file into staging, then stops a file with no TCGplayer prices (decision 53), which
 // `--check` only reports; saving stops one with far fewer than last time (decision 45),
 // then applies the staged prices.
 function priceSource(client: HttpClient) {

@@ -236,7 +236,7 @@ describe("importPrices", () => {
     });
 
     it("fails when a download never matches its published checksum", async () => {
-      const fake = fakeMtgjson({ badChecksum: "csv/cardPrices.csv.gz" });
+      const fake = fakeMtgjson({ badChecksumFor: "csv/cardPrices.csv.gz" });
       expect(await fail(fake)).toContain(
         "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz: gave up after 4 tries (SHA-256",
       );
@@ -246,7 +246,7 @@ describe("importPrices", () => {
     it("fails when the next build's Meta.json never matches its published checksum", async () => {
       const { fake, before } = await loaded();
       nextBuild(fake, "2026-10-29");
-      fake.state.badChecksum = "Meta.json";
+      fake.state.badChecksumFor = "Meta.json";
       expect(await fail(fake)).toContain(
         "https://mtgjson.com/api/v5/Meta.json: gave up after 4 tries (SHA-256",
       );

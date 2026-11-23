@@ -103,8 +103,7 @@ export interface FakeMtgjsonState {
   prices: string[];
   cardIdentifiers: string[];
   tokenIdentifiers: string[];
-  // Serve a checksum that doesn't match this file, such as "Meta.json".
-  badChecksum?: string;
+  badChecksumFor?: string;
 }
 
 interface FakeRequest {
@@ -147,7 +146,7 @@ export function fakeMtgjson(overrides: Partial<FakeMtgjsonState> = {}) {
     const all = files();
     if (path.endsWith(".sha256") && all[path.slice(0, -7)]) {
       const file = path.slice(0, -7);
-      const bytes = file === state.badChecksum ? Buffer.from("x") : all[file]!;
+      const bytes = file === state.badChecksumFor ? Buffer.from("x") : all[file]!;
       return new Response(`${sha256(bytes)}\n`);
     }
     if (all[path]) return new Response(new Uint8Array(all[path]));

@@ -26,8 +26,6 @@ export interface MtgjsonMeta {
   version: string;
 }
 
-// Downloaded rather than read with getJson, so the bytes parsed are the bytes checked
-// against Meta.json's published SHA-256 (decision 54).
 export async function fetchMeta(client: HttpClient): Promise<MtgjsonMeta> {
   const text = await withDownloadFolder("mtgjson-meta", async (folder) => {
     const path = join(folder, "Meta.json");
