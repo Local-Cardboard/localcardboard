@@ -836,7 +836,9 @@ export const stockLine = pgTable(
       "stock_line_quantity",
       sql`${table.quantity} IS NULL OR (${table.quantity} >= 0 AND ${table.inStock} = (${table.quantity} > 0))`,
     ),
-    check("stock_line_shop_price", sql`${table.shopPrice} > 0`),
+    // Postgres sorts NaN above every number, so `> 0` alone lets it in (#561). The
+    // column's precision already refuses Infinity.
+    check("stock_line_shop_price", sql`${table.shopPrice} > 0 AND ${table.shopPrice} <> 'NaN'`),
   ],
 );
 
