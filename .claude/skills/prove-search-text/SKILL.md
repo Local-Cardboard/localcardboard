@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 22 pieces (245,411 generated texts). The pieces cover reader syntax and display options, including `direction:desc` and `prefer:oldest`. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 25 pieces (406,901 generated texts). The pieces cover reader syntax and display options, including `direction:desc` and `prefer:oldest`. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -50,8 +50,8 @@ Check any entries newer than #479. A patch that only changes comments leaves the
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 245,411 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 5,399,043 generated texts
+npm run prove:search-text                      # up to 4 pieces, 406,901 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 10,172,526 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 ```
 
@@ -97,7 +97,7 @@ A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as 
 
 ## What it does not cover
 
-- Texts longer than the bound, or with characters outside the pieces: other letters, digits, tabs, line breaks, non-Latin text, emoji, escapes inside a pattern. A pass says nothing about them.
+- Texts longer than the bound, or with characters outside the pieces: other letters, digits, tabs, line breaks, non-Latin text, emoji, escapes inside a pattern, and the quote marks `“` and `’`, which the reader reads as it reads `”` and `‘`. A pass says nothing about them.
 - Whether the reader reads a text the way Scryfall does. The reader is checked only for taking any text and for where its stretches lie. A reader that dropped the `a` of `cn:8a` passed this check; the reader's tests and `npm run side-by-side` are what compare with Scryfall.
 - Spacing. Set and clear promise to leave the player's spacing alone, but for a space left where a deletion would join two characters; the check compares meaning and typing, not spaces.
 - `display:`, setting `prefer:`, and setting values beyond those in `SETS`.

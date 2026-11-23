@@ -183,6 +183,17 @@ The form at [/advanced][adv] has: card name; rules text (with a card-symbol pick
 - `!` before a word or quoted phrase finds that exact name, still case-insensitive [syn-exact]. It matches a face's name too. Measured: `!"Lightning Bolt"` returned 2 cards, Lightning Bolt and *Emeritus of Conflict // Lightning Bolt*, a Secrets of Strixhaven card (2026) whose "prepared spell" half is called Lightning Bolt (q19).
 - Case: exact names and regexes are case-insensitive [syn-exact], [rx-flavor]. The guide says nothing about other words.
 
+**Quote marks** (#558; measured Nov 23, 2026, with `npm run scryfall:search`; counts compared as in `docs/agents/search-words.md`, ours on a copy of the full card database):
+
+- Scryfall reads two kinds of quote mark: double (`"`, `“` and `”`) and single (`'`, `‘` and `’`). A value opened with any mark of a kind closes at the next mark of that kind, whichever it is. `!"Lightning Bolt"`, `!“Lightning Bolt”`, `!'Lightning Bolt'`, `!‘Lightning Bolt’`, `!“Lightning Bolt"`, `!"Lightning Bolt”`, `!”Lightning Bolt“`, `!’Lightning Bolt‘`, `!‘Lightning Bolt'` and `!'Lightning Bolt’` each find the 2 cards. `'lightning bolt'` finds the 2 that `"lightning bolt"` finds. `o:"enters tapped" t:land date<2026-11-01` finds 647, and so do the same search with `o:“enters tapped”` and with `o:'enters tapped'`.
+- A mark of the other kind doesn't close the value: `!'Lightning Bolt"`, `!"Lightning Bolt'` and `!“Lightning Bolt’` find nothing.
+- A mark of the other kind is part of the value, so single quotes can hold a `"` and double quotes a `'`. `!'Henzie "Toolbox" Torre'` and `!‘Henzie "Toolbox" Torre’` find the card, as `!"Urza's Saga"` and `!“Urza's Saga”` do. A mark of the same kind ends the value: `!'Urza's Saga'`, `!‘Urza's Saga’` and `!“Henzie "Toolbox" Torre”` find nothing.
+- No other mark is a quote: `!„Lightning Bolt“`, `!«Lightning Bolt»` and ``!`Lightning Bolt` `` find nothing.
+- A quote mark inside a word is part of the word. `o:don't t:instant date<2026-11-01` finds the 88 cards that `o:"don't" t:instant date<2026-11-01` finds, and `urza's` the 31 that `"urza's"` finds. A curly apostrophe is read the same way: `o:don’t t:instant date<2026-11-01` finds 88 and `urza’s` 31.
+- A quote the text leaves open finds nothing. `game:paper t:land date<2026-11-01 o:"enters tapped` gives 0, and so does the same search ending in `'`, `“` or `‘` instead of `"`.
+- **What we do (#558):** the reader reads both kinds as above (`QUOTES` in `src/lib/search/reader.ts`). Before #558 it read only `"`, so `!“Lightning Bolt”`, `!'Lightning Bolt'`, `o:“enters tapped” t:land date<2026-11-01` and `o:'enters tapped' t:land date<2026-11-01` found nothing. Ours now gives 2, 2, 647 and 647, as Scryfall does. The writer writes a quoted value in double quotes, or in single quotes when the value holds a double quote mark.
+- **Not followed:** a quote left open runs to the end of the text, as a `"` has since #165, and setting the sort closes it with its kind's straight mark. `o:don’t t:instant date<2026-11-01` finds nothing here, though Scryfall finds 88, because `o:` matches punctuation as written (#572, not yet fixed).
+
 **Did you mean** (#180; measured Nov 3, 2026, 22:28 Chicago time, on scryfall.com's search page, not the API, which has no suggestion: five `curl` requests to `https://scryfall.com/search?as=grid&extras=true&lang=any&order=name&q=…&unique=cards`, at least 1.2 seconds apart, with our User-Agent and `Accept: text/html`. A bare `?q=` answers HTTP 303 to that form; a search matching nothing answers HTTP 404 with the page. Each page's `search-info` paragraph is quoted below, `&amp;` written `&`):
 
 | Search | Scryfall's page | Ours (`npm run search`, full card database) |
@@ -243,7 +254,7 @@ Measured again Nov 4, 2026, from 00:10 Chicago time, the same way (ten requests,
 - Because "this creature" is written `~` too, a pattern that needs both `~` and the words "this creature" can't match. Glint-Eye Nephilim says "Whenever this creature deals …" and later ": This creature gets +1/+1": `!"Glint-Eye Nephilim" o:/whenever ~ deals(.|\n)*: this creature gets/` finds nothing, and the same pattern with `: ~ gets` finds it.
 - Why it matters: since February 2025 about 12,000 cards say "this creature" (or "this artifact", "this land", …) instead of their name, and hundreds of legends use short names [b-dft].
 
-**Escaping.** Inside a regex, `/` is written `\/` [syn-regex]. The guide doesn't say how to put a `"` inside a quoted phrase.
+**Escaping.** Inside a regex, `/` is written `\/` [syn-regex]. The guide doesn't say how to put a `"` inside a quoted phrase; single quotes hold one (measured, "Quote marks" above).
 
 **Sets, collector numbers, set types and oracle IDs** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints`, unless they say cards):
 
@@ -1678,7 +1689,7 @@ Each item lists facts and options from above. Nothing is decided.
 - **The `~` rule.** Measured word by word on Oct 30, 2026 (§2), but from searches, not from Scryfall's code: another short-name split or "this <word>" could still turn up.
 - **Older shortcuts and removed words.** The 2017 format shortcuts (`f:edh` and others), `is:newinpauper` and `is:rebalanced` weren't re-tested.
 - **What the advanced form writes** for each field (it posts to Scryfall's server), including the "Lore Finder" field.
-- **Case sensitivity of words other than names and regexes**, and how to put `"` inside a quoted phrase: the guide doesn't say; not tested.
+- **Case sensitivity of words other than names and regexes:** the guide doesn't say; not tested.
 - **A licence for tag data.** None found beyond the API's data rules and the Terms' content licence.
 - **When the tag files launched, and whether there is a tag API.** Dated only through Wayback copies; no Scryfall announcement found. A secondary source (a browser-extension listing on extensionauditor.com [x-moxtags]) says an extension reads tags from an undocumented `api.scryfall.com/private/tags/oracle` endpoint. That endpoint wasn't checked and isn't documented by Scryfall.
 - **Offline counts.** Numbers marked "measured, Oracle Cards" use my own filter for cards Scryfall hides (extras by layout and set type, and playtest cards). Checked against Scryfall, it gave 13,367 against 13,375 for `id<=bg` and 8 against 8 for `t:pest`.

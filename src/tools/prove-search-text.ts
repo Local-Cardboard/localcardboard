@@ -41,6 +41,11 @@ const PIECES = [
   ")",
   "-",
   '"',
+  // Quote marks of both kinds, straight and curly: a value opened with one closes at the
+  // next of its kind and holds the other kind's.
+  "'",
+  "”",
+  "‘",
   "!",
   "/", // with o: before it, the start or end of a pattern
   "o:",
