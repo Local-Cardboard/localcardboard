@@ -16,6 +16,7 @@
 // simulated hover; (9) Shift alone doesn't stop the demo; (10) Ctrl/⌘K is left alone on a
 // destination page; (11) a resize across 1024px keeps focus on the search bar. Also: ArrowDown's
 // split has 0s transitions, and a leave and re-enter mid-split retarget from where the column is.
+// (15) reopening mid-close turns the morph back from where the surface is, the header bar hidden.
 // Tablet 820×1180: (12) a click in the gutter keeps the field focused.
 // Phone 390×844 with touch: (7) tapping Stop in the pill keeps the field focused; (13) Shift+Tab
 // from the field wraps to the last suggestion and it is on screen; (14) a cold top-hit image
@@ -511,6 +512,75 @@ async function runBrowser(name) {
         "retarget",
         ok,
         `column ${full.toFixed(0)}px; leave mid-split: ${fmt(leave)}; re-enter mid-leave: ${fmt(reenter)}; settles at ${end.toFixed(1)} (half ${half.toFixed(1)})`,
+      );
+      await d.context().close();
+    });
+
+    // 15. Reopening mid-close turns the morph back from wherever it is: paused partway home, the
+    // surface's new transitions start at its box as it was, the bar stays hidden, and it settles on
+    // the palette.
+    await check(15, async () => {
+      const d = await desktop();
+      await openPalette(d, "li");
+      await d.keyboard.press("Escape");
+      await d.waitForTimeout(40);
+      const was = await d.evaluate(async () => {
+        // A pause takes hold at the next frame; read the surface once it has.
+        const all = document.getAnimations();
+        for (const a of all) a.pause();
+        await Promise.all(all.map((a) => a.ready));
+        const s = getComputedStyle(document.querySelector("[data-palette-surface]"));
+        return {
+          height: document.querySelector("[data-palette-surface]").getBoundingClientRect().height,
+          top: parseFloat(s.top),
+          bottom: parseFloat(s.bottom),
+          left: parseFloat(s.left),
+        };
+      });
+      const turn = d.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const pal = document.querySelector("[data-palette]");
+            const surface = document.querySelector("[data-palette-surface]");
+            new MutationObserver((_, mo) => {
+              if (pal.hasAttribute("data-ending-style")) return;
+              mo.disconnect();
+              void getComputedStyle(surface).top;
+              const from = (prop) =>
+                parseFloat(
+                  surface
+                    .getAnimations()
+                    .find((a) => a.transitionProperty === prop && a.playState === "running")
+                    ?.effect.getKeyframes()[0]?.[prop] ?? "NaN",
+                );
+              resolve({
+                top: from("top"),
+                bottom: from("bottom"),
+                left: from("left"),
+                clip: pal.getAnimations().some((a) => a.transitionProperty === "clip-path"),
+                bar: getComputedStyle(document.querySelector('[data-demo="bar"]')).opacity,
+              });
+            }).observe(pal, { attributes: true, attributeFilter: ["data-ending-style"] });
+          }),
+      );
+      await d.keyboard.press("ControlOrMeta+k");
+      const t = await turn;
+      await d.waitForTimeout(600);
+      const rest = await d.evaluate(() => ({
+        surface: document.querySelector("[data-palette-surface]").getBoundingClientRect().toJSON(),
+        palette: document.querySelector("[data-palette]").getBoundingClientRect().toJSON(),
+        bar: getComputedStyle(document.querySelector('[data-demo="bar"]')).opacity,
+      }));
+      const midway = was.height > 60 && was.height < rest.palette.height - 60;
+      const fromHere = ["top", "bottom", "left"].every((k) => Math.abs(was[k] - t[k]) < 1);
+      const settled = ["left", "top", "right", "bottom"].every(
+        (k) => Math.abs(rest.surface[k] - rest.palette[k]) < 1,
+      );
+      const pair = (k) => `${k} ${was[k].toFixed(1)} → from ${t[k].toFixed(1)}`;
+      record(
+        15,
+        midway && fromHere && t.clip && t.bar === "0" && settled && rest.bar === "0",
+        `closing paused with the surface ${was.height.toFixed(0)}px tall (palette ${rest.palette.height.toFixed(0)}), reopened: ${pair("top")}, ${pair("bottom")}, ${pair("left")}; clip turning ${t.clip}; bar opacity ${t.bar}, then ${rest.bar}; settles on the palette ${settled}`,
       );
       await d.context().close();
     });
