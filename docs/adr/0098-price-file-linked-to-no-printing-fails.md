@@ -9,9 +9,9 @@ A price run changes nothing and fails when more than 1% of the price file's TCGp
 
 **Why:** Decisions 45 and 53 count the file's TCGplayer rows, so a whole price file with short, empty or mismatched ID lists stored nothing new and still succeeded (#562). Measured Nov 23, 2026 on a copy of the full card database with 149,166 prices, through `import:prices` with a stand-in for MTGJSON's files built from those prices (#562's comments): with the ID lists cut to their header lines, every price kept its old date and the run logged a success, and the whole lists published later that day were skipped as unchanged.
 
-- A normal night: the nine successful runs from Oct 28 to Nov 4, 2026 left 2 to 5 of about 155,000 rows linked to no printing (at most 0.003%).
+- A normal night: the four MTGJSON builds loaded from Oct 29 to Nov 4, 2026 (15 successful runs, 12 of them reloads of the last build) each left 2 to 5 of about 155,000 rows linked to no printing (at most 0.003%).
 - The smallest whole-list failure: MTGJSON's token ID list carries the prices of printings with a token, double-faced token or emblem layout, 1,744 of the 149,166 (1.2%). With that list empty, 1,749 of 149,171 rows linked to no printing (1.17%), which 1% stops.
-- A catalogue behind MTGJSON's: the three nights that added prices added 103 to 328 (at most 0.2%), so a catalogue a few nights behind still loads.
+- A catalogue behind MTGJSON's: the three builds after the first added 103 to 328 prices each (at most 0.2%), so a catalogue a few nights behind still loads.
 - The 10 rows matter only for a small file, such as the tests' 37 rows, where 1% is less than one row.
 
 **Considered options:**
