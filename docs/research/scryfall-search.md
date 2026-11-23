@@ -28,8 +28,8 @@ Scryfall documents its search words on the [syntax guide][syn] and in the [advan
 
 | Search word (aliases) | Values | Operators | Matches |
 |---|---|---|---|
-| `c:` (`color:`; `colors` in Scryfall's own examples [b-colors]) | letters `w u b r g`; names (`blue`); `c`/`colorless`; `m`/`multicolor`; every guild, shard, college and wedge name (`azorius`, `bant`, `quandrix`, `abzan`); four-colour names `chaos aggression altruism growth artifice`; a number of colours (`c=2`) | `:` and all comparisons | The card's colours. `c:rg` means at least red and green: `:` acts as `>=` [b-2018]. Measured Oct 30, 2026: `m` means two colours or more with `:`, `=`, `>` and `>=` (4,691 cards each), fewer than two with `<` and `!=` (29,391), and every card with `<=` (34,025) |
-| `id:` (`identity:`) | same as `c:` | `:` and all comparisons | Colour identity. `id:` acts as `<=` ("fits a deck of these colours") [b-2018]; measured: `id:bg` and `id<=bg` both 13,375 (q28, q29) |
+| `c:` (`color:`; `colors` in Scryfall's own examples [b-colors]; measured Nov 23, 2026: `colour:`, `colours:`) | letters `w u b r g`; names (`blue`); `c`/`colorless`; `m`/`multicolor`; every guild, shard, college and wedge name (`azorius`, `bant`, `quandrix`, `abzan`); four-colour names `chaos aggression altruism growth artifice`; a number of colours (`c=2`) | `:` and all comparisons | The card's colours. `c:rg` means at least red and green: `:` acts as `>=` [b-2018]. Measured Oct 30, 2026: `m` means two colours or more with `:`, `=`, `>` and `>=` (4,691 cards each), fewer than two with `<` and `!=` (29,391), and every card with `<=` (34,025) |
+| `id:` (`identity:`; measured Nov 23, 2026: `ci:`, `commander:`) | same as `c:` | `:` and all comparisons | Colour identity. `id:` acts as `<=` ("fits a deck of these colours") [b-2018]; measured: `id:bg` and `id<=bg` both 13,375 (q28, q29) |
 | `has:indicator` | — | — | Cards with a colour indicator |
 
 ### 1.2 Mana ([guide][syn-mana])
@@ -72,7 +72,7 @@ Scryfall documents its search words on the [syntax guide][syn] and in the [advan
 | Search word (aliases) | Values | Operators | Matches |
 |---|---|---|---|
 | `s:` (`e:`, `set:`, `edition:`) | set code | `:` | Printings in that set |
-| `cn:` (`number:`) | collector number | `:` and ranges (`cn>50`) | Collector number |
+| `cn:` (`number:`; measured Nov 23, 2026: `collector:`, `collectornumber:`) | collector number | `:` and ranges (`cn>50`) | Collector number |
 | `b:` (`block:`) | code of any set in the block (`b:wwk`) | `:` | Printings in that block |
 | `g:` (`group:`) | set code | `:` | The set, its parent, siblings and children: `g:ecc` gives `ecl`, `tecl`, `aecl`, `tecc` and `ecc` |
 | `in:` | set code, set type, game, language, rarity | `:`; `-in:` | Cards that ever had a printing there ("passed through") |
@@ -85,7 +85,7 @@ Where a printing was sold (`is:booster`, `is:prerelease`, …) is in §4.
 | Search word (aliases) | Values | Operators | Matches |
 |---|---|---|---|
 | `cube:` | `arena grixis legacy chuck twisted april protour uncommon modern amaz tinkerer livethedream chromatic vintage apcube` | `:` | Cards on that cube list |
-| `f:` (`format:`) | `standard future historic timeless gladiator pioneer modern legacy pauper vintage penny commander oathbreaker standardbrawl brawl competitivebrawl alchemy paupercommander duel oldschool premodern predh tlr`; 2017 shortcuts such as `f:edh`, `f:c`, `f:dc`, `f:pd`, `f:s`, `f:m`, `f:l`, `f:v`, `f:1`, `f:t2` [b-formats] | `:` | Legal in the format |
+| `f:` (`format:`; measured Nov 23, 2026: `legal:`) | `standard future historic timeless gladiator pioneer modern legacy pauper vintage penny commander oathbreaker standardbrawl brawl competitivebrawl alchemy paupercommander duel oldschool premodern predh tlr`; 2017 shortcuts such as `f:edh`, `f:c`, `f:dc`, `f:pd`, `f:s`, `f:m`, `f:l`, `f:v`, `f:1`, `f:t2` [b-formats] | `:` | Legal in the format |
 | `banned:`, `restricted:` | a format | `:` | Banned or restricted there |
 | `edhrec` (`edhrecrank`) | a rank | all comparisons | EDHREC rank: 1 is most popular; basic lands are not ranked |
 
@@ -104,7 +104,7 @@ Commander roles (`is:commander`, `is:brawler`, …), `is:gamechanger` and `is:re
 |---|---|---|---|
 | `a:` (`artist:`) | words, quotes | `:` | Illustrator. No regex (measured, q18) |
 | `artists` | a number | comparisons (`artists>1`) | Cards with several artists |
-| `ft:` (`flavor:`) | words, quotes, a regex | `:` | Flavour text |
+| `ft:` (`flavor:`; measured Nov 23, 2026: `flavour:`, `flavortext:`, `flavourtext:`) | words, quotes, a regex | `:` | Flavour text |
 | `wm:` (`watermark:`) | a watermark name (`orzhov`) | `:` | Watermark; `has:watermark` matches any |
 | `new:art`, `new:artist`, `new:flavor` | — | — | Printings with new art, by a new artist, or with new flavour text |
 | `illustrations` | a number | comparisons (`illustrations>1`) | Number of different illustrations |
@@ -1342,6 +1342,23 @@ The last nine land nicknames (#129; measured Nov 2, 2026, as above):
 - `!"Akki Lavarunner" -pow>tou` finds it: Scryfall drops a negated stat word (under "Sets, collector numbers, set types and oracle IDs", "Not followed"); ours finds nothing.
 - **Ours beside Scryfall's**, each the same on both sides: `pow>tou` 3,919, `pow>tou t:creature` 3,857, `pow>tou -t:creature` 62, `pow>tou is:transform -t:token` 171, `pow>tou is:mdfc -t:token` 23, `pow>tou is:flip` 15, `pow>tou is:adventure` 35, `pow>tou is:meld` 5, `pow<tou` 5,251, `pow=tou` 9,992, `pt>=0` 18,738, `pow>=0` 18,819, `tou>=0` 18,822, `pt>=10` 1,965, `pt>tou` and `tou<pt` 17,697, `pt=tou` 1,083, `pow>loy` 0, `loy>pow` 13, and with `is:transform`, `is:mdfc` and `is:flip`, `pt>=0` 248, 50 and 20; every card search above gives Scryfall's answer but `-pow>tou`. Before #161 ours gave `pow>tou` 3,810, `pow<tou` 5,152 and `pow=tou` 9,959.
 - **What we do (#161):** all of the above (`statCondition` in `src/db/search/stats.ts`): a stat against another stat tests every pair of the card's values, the card's own and each face's (`face_power`, `face_toughness`, `face_loyalty`); against a number, each value; `pt` is one value, the card's own power and toughness, else its first face's, added. A stat against itself, by any spelling, is ignored with a warning (`pow: the two sides compare the same stat`), negated too. A negated stat word still means "not". **Ticket statement corrected:** #161 asked whether `pt` adds across faces; it doesn't, nor does it read the back face at all, which ours did before.
+
+**Spellings Scryfall takes for words we know** (#559; all measured Nov 23, 2026, with `npm run scryfall:search`; ours on a copy of the full card database of Nov 4; counts compared as in `docs/agents/search-words.md`; each row is Scryfall's count, then ours):
+
+| Search | Reads as | Scryfall | Ours |
+|---|---|---|---|
+| `t:pest ci:b`, `commander:b`, `identity:b` | `id:b` | 1, 1, 1 | 1, 1, 1 |
+| `t:dragon ci:br`, `ci>=br`, `commander=br`, `commander<b`, `ci:m`, `ci=2` | `id:` | 222, 46, 13, 15, 133, 71 | the same |
+| `t:pest legal:modern`, `legal=modern`, `legal:m`, `legal:edh` | `f:` | 7, 7, 7, 8 | the same |
+| `!"Sol Ring" legal:vintage`, `!"Black Lotus" legal:legacy` | `f:` (restricted counts as legal, banned doesn't) | 1, 0 | 1, 0 |
+| `t:pest colour:b`, `colours:b`; `t:dragon colour>=br`, `colour=2`, `colour:m` | `c:` | 5, 5; 43, 64, 124 | the same |
+| `t:pest flavour:x`, `flavourtext:x`, `flavortext:x`, `flavour:/x/`, `flavour="x"` | `ft:` | 2 each | 2 each |
+| `t:pest collector:1`; `s:atq collector:84a`; `s:lea collector>280`, `collectornumber>280` | `cn:` | 0; 1; 10, 10 | the same |
+| `t:pest name=pest`, `name=/pest$/`, `name="signal pest"` | `name:` | 6, 6, 1 | the same |
+
+- Each takes what the word it stands for takes: `t:pest legal:xyz` is ignored with "Unknown game format “xyz”", `legal!=modern` finds nothing and `legal:/modern/` is ignored ("Unknown regular expression keyword “legal”"), as for `f:`. `t:pest name!=pest`, `name>pest`, `name<pest` and `name>=pest` find nothing.
+- Spellings it doesn't take: `cid:`, `cmd:`, `legality:` and `legalities:` ("Unknown keyword").
+- **What we do (#559):** each spelling is an alias of its word in `searchWords` (`src/lib/search/words.ts`), and `name:` takes `=` as well as `:`. **Not followed:** `name!=`, `name>` and `name<` are ignored with a warning (`name: takes only ":", "="`), as `f!=modern` is, where Scryfall finds nothing. `s:lea collector=+5` is ignored there with "Unknown keyword “collector”", while `cn=+5` and `number=+5` find nothing with no warning; ours reads `collector=+5` as `cn=+5`. Not changed here: Scryfall reads a colour pattern as its letters (`t:pest c:/b/` gives c:b's 5, `id:/b/` id:b's 1, so `colour:/b/` too), where ours ignores `c:` and `id:` patterns with a warning.
 
 ## 3. Defaults
 

@@ -82,17 +82,18 @@ const statWords = Object.fromEntries(
 
 // The type line and text words, with their aliases. Scryfall gives t=pest the same 8
 // cards as t:pest, and nothing sensible for the other comparisons (Oct 30, 2026); so
-// too o=, fo=, kw= and ft=.
+// too o=, fo=, kw= and ft=. It takes flavour:, flavortext: and flavourtext: as ft:
+// (Nov 23, 2026).
 const textWords = Object.fromEntries(
   Object.entries({
-    t: "type",
-    o: "oracle",
-    fo: "fulloracle",
-    kw: "keyword",
-    ft: "flavor",
-  }).map(([word, alias]): [string, WordSpec] => [
+    t: ["type"],
+    o: ["oracle"],
+    fo: ["fulloracle"],
+    kw: ["keyword"],
+    ft: ["flavor", "flavour", "flavortext", "flavourtext"],
+  }).map(([word, aliases]): [string, WordSpec] => [
     word,
-    { aliases: [alias], built: true, comparisons: EQUALS, patterns: word !== "kw" },
+    { aliases, built: true, comparisons: EQUALS, patterns: word !== "kw" },
   ]),
 );
 
@@ -332,10 +333,21 @@ const isValues: Record<string, ValueSpec> = {
 };
 
 export const searchWords: Readonly<Record<string, WordSpec>> = {
-  // Plain words, quoted phrases and `!` exact names are name words too.
-  name: { built: true, comparisons: [":"], patterns: true },
-  c: { aliases: ["color", "colors"], built: true, valueProblem: valueProblemOf(readColours) },
-  id: { aliases: ["identity"], built: true, valueProblem: valueProblemOf(readColours) },
+  // Plain words, quoted phrases and `!` exact names are name words too. Scryfall takes
+  // name= as name:, and finds nothing for name!=, name> and name< (Nov 23, 2026).
+  name: { built: true, comparisons: EQUALS, patterns: true },
+  // Scryfall takes colour: and colours: as c:, and ci: and commander: as id: (Nov 23,
+  // 2026).
+  c: {
+    aliases: ["color", "colors", "colour", "colours"],
+    built: true,
+    valueProblem: valueProblemOf(readColours),
+  },
+  id: {
+    aliases: ["identity", "ci", "commander"],
+    built: true,
+    valueProblem: valueProblemOf(readColours),
+  },
   m: { aliases: ["mana"], built: true, valueProblem: valueProblemOf(readManaCost) },
   mv: {
     aliases: ["manavalue", "cmc"],
@@ -351,7 +363,13 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // part at a time. Sets, collector numbers, set types and oracle IDs (#70): Scryfall
   // finds nothing for s, st and oracleid with any other comparison (Oct 30, 2026).
   s: { aliases: ["e", "set", "edition"], built: true, comparisons: EQUALS },
-  cn: { aliases: ["number"], built: true, comparesNumbers: true, acceptsPlusSign: true },
+  // Scryfall takes collector: and collectornumber: as cn: (Nov 23, 2026).
+  cn: {
+    aliases: ["number", "collector", "collectornumber"],
+    built: true,
+    comparesNumbers: true,
+    acceptsPlusSign: true,
+  },
   st: { values: setTypes, built: true, comparisons: EQUALS },
   oracleid: { built: true, comparisons: EQUALS, valueProblem: oracleIdProblem },
 
@@ -369,8 +387,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   },
 
   // Formats and games (#73): Scryfall finds nothing for these with any other
-  // comparison (f!=modern, game>arena; Oct 30, 2026).
-  f: { aliases: ["format"], values: formats, built: true, comparisons: EQUALS },
+  // comparison (f!=modern, game>arena; Oct 30, 2026). It takes legal: as f: (Nov 23,
+  // 2026).
+  f: { aliases: ["format", "legal"], values: formats, built: true, comparisons: EQUALS },
   banned: { values: formats, built: true, comparisons: EQUALS },
   restricted: { values: formats, built: true, comparisons: EQUALS },
   game: { values: games, built: true, comparisons: EQUALS },
