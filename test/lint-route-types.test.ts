@@ -28,7 +28,6 @@ const FLOATING = `export default function Page(props: PageProps<"/zz-repro/[id]"
   return null;
 }
 `;
-const REPORTED = `${PAGE}:2:3: error typescript(no-floating-promises)`;
 
 async function freshCheckout(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "lint-route-types-"));
@@ -54,15 +53,21 @@ async function run(cwd: string, command: string, args: string[]) {
   );
 }
 
+// Oxlint picks its output format from the environment (an AI agent, GitHub Actions or a
+// terminal), and each one names the rule and where it fired.
+function expectReported({ failed, output }: { failed: boolean; output: string }) {
+  expect(output).toContain("typescript(no-floating-promises)");
+  expect(output).toContain(`${PAGE}:2:3`);
+  expect(failed).toBe(true);
+}
+
 test(
   "npm run lint reports a promise nobody awaits from PageProps",
   { timeout: 15_000 },
   async () => {
     const root = await freshCheckout();
     try {
-      const result = await run(root, "npm", ["run", "-s", "lint"]);
-      expect(result.output).toContain(REPORTED);
-      expect(result.failed).toBe(true);
+      expectReported(await run(root, "npm", ["run", "-s", "lint"]));
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -80,9 +85,7 @@ test(
       ];
       await exec("git", ["init", "-q", "--template="], { cwd: root, env });
       await exec("git", ["add", PAGE], { cwd: root, env });
-      const result = await run(root, "sh", ["-c", hooks["pre-commit"]]);
-      expect(result.output).toContain(REPORTED);
-      expect(result.failed).toBe(true);
+      expectReported(await run(root, "sh", ["-c", hooks["pre-commit"]]));
     } finally {
       await rm(root, { recursive: true, force: true });
     }
