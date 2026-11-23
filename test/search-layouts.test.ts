@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  database,
-  find,
-  namesWithExtras as names,
-  others,
-  searchData,
-  withExtras,
-} from "./search-data";
+import { database, find, namesWithExtras as names, searchData, withExtras } from "./search-data";
 import {
   criteriaLines,
   layoutLines,
@@ -179,8 +172,12 @@ describe("the face words", () => {
     // Scryfall: t:goblin -is:meldpart and t:goblin not:meldresult give the 547 cards
     // t:goblin does, and t:angel not:meldresult 272 of its 273 (Nov 23, 2026).
     const all = await names("-is:contentwarning");
-    expect(await names("-is:meldpart")).toEqual(others(all, "Bruna, the Fading Light"));
-    expect(await names("not:meldresult")).toEqual(others(all, "Brisela, Voice of Nightmares"));
+    expect(await names("-is:meldpart")).toEqual(
+      all.filter((name) => name !== "Bruna, the Fading Light"),
+    );
+    expect(await names("not:meldresult")).toEqual(
+      all.filter((name) => name !== "Brisela, Voice of Nightmares"),
+    );
   });
 
   it("read has: as is:", async () => {
