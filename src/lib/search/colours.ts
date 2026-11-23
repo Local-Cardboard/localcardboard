@@ -96,18 +96,31 @@ export function readColours(typed: string): Read<ColourValue> {
   return { ok: true, value: { kind: "colours", bits: bitsOf(value.toUpperCase()) } };
 }
 
-// A value of produces:, in colour letters, with c for colourless mana, or a colour's or
-// colour group's name. Scryfall's produces:white gives produces:w's 416 lands and
-// produces:azorius produces:wu's 223, but produces:colorless and produces:colourless
-// are ignored (Nov 23, 2026).
-export function readProducedMana(typed: string): Read<number> {
+// A value of produces:.
+export type ProducedMana =
+  // Exactly these kinds of mana, as bits, colourless among them.
+  | { kind: "mana"; bits: number }
+  // A number of kinds of mana, as typed, as in produces=2.
+  | { kind: "count"; count: string }
+  // m or multicolour: two kinds of mana or more.
+  | { kind: "multicolour" };
+
+// A value of produces:, in colour letters, with c for colourless mana, a colour's or
+// colour group's name, a number of kinds of mana, colourless counting as one, or m.
+// Scryfall's produces:white gives produces:w's 416 lands and produces:azorius
+// produces:wu's 223, but produces:colorless and produces:colourless are ignored;
+// !"Coral Atoll" ({U} and {C}) is produces=2 and produces:m (Nov 23, 2026).
+export function readProducedMana(typed: string): Read<ProducedMana> {
   const value = typed.toLowerCase();
+  if (/^\d+$/.test(value)) return { ok: true, value: { kind: "count", count: value } };
+  if (MULTICOLOUR.has(value)) return { ok: true, value: { kind: "multicolour" } };
   const named = namedBits(value);
-  if (named !== undefined) return { ok: true, value: named };
+  if (named !== undefined) return { ok: true, value: { kind: "mana", bits: named } };
   const unknown = [...value].find((letter) => !"wubrgc".includes(letter));
   if (unknown !== undefined || value === "") {
     return { ok: false, problem: `unknown mana colour "${unknown ?? ""}"` };
   }
   const colours = bitsOf(value.replaceAll("c", "").toUpperCase());
-  return { ok: true, value: value.includes("c") ? colours | COLOURLESS_MANA_BIT : colours };
+  const bits = value.includes("c") ? colours | COLOURLESS_MANA_BIT : colours;
+  return { ok: true, value: { kind: "mana", bits } };
 }

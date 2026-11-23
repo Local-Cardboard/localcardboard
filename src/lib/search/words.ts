@@ -10,7 +10,15 @@ import { readDate } from "./dates";
 import { readLanguage } from "./languages";
 import { readDevotion, readManaCost } from "./mana";
 import { problemOf, type Read } from "./read";
-import { isStat, NUMBER, PLUS_SIGNED, readManaValue, readStatValue, STAT_WORDS } from "./stats";
+import {
+  isStat,
+  MANA_VALUE_ALIASES,
+  NUMBER,
+  PLUS_SIGNED,
+  readManaValue,
+  readStatValue,
+  STAT_WORDS,
+} from "./stats";
 import type { Comparison, Term } from "./reader";
 
 // What a search word is: a test of the printing or of a copy a shop has, or a display
@@ -350,7 +358,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   },
   m: { aliases: ["mana"], built: true, valueProblem: valueProblemOf(readManaCost) },
   mv: {
-    aliases: ["manavalue", "cmc"],
+    aliases: [...MANA_VALUE_ALIASES],
     built: true,
     comparesNumbers: true,
     valueProblem: valueProblemOf(readManaValue),
