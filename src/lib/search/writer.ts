@@ -1,5 +1,6 @@
 import {
   isNegatingWord,
+  QUOTES,
   readAnyLength,
   SHORTHANDS,
   type Join,
@@ -54,7 +55,11 @@ function readsBackAs(text: string, term: Term): boolean {
 const TERM_FIELDS = ["word", "typed", "comparison", "value", "form", "exact", "negated"] as const;
 
 function writeValue(value: string, form: Term["form"]): string {
-  if (form === "quoted") return `"${value}"`;
+  if (form === "quoted") {
+    // A value read from quotes holds no mark of the kind that closed it.
+    const quote = [...QUOTES[0]].some((mark) => value.includes(mark)) ? "'" : '"';
+    return `${quote}${value}${quote}`;
+  }
   if (form === "regex") return `/${value}/`;
   return value;
 }

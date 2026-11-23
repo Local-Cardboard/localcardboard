@@ -107,7 +107,7 @@ export function readAnyLength(text: string): SearchReading {
     terms,
     skipped: reader.skipped.sort((a, b) => a.span.start - b.span.start),
     brackets: reader.brackets,
-    unclosed: (reader.openQuote ? '"' : "") + ")".repeat(reader.openBrackets),
+    unclosed: reader.openQuote + ")".repeat(reader.openBrackets),
   };
 }
 
@@ -122,6 +122,12 @@ export const SHORTHANDS = new Map([
   ["@@", "art"],
 ]);
 const SPACE = /\s/;
+// The two kinds of quote mark, as Scryfall reads them (measured Nov 23, 2026, research
+// note §2, "Names and quotes"): a value opened with any mark of a kind closes at the next
+// mark of the same kind, so `!“Lightning Bolt"` is an exact name and `!'Urza's Saga'`
+// ends after Urza. A mark of the other kind is part of the value. The first mark closes
+// a value the text leaves open.
+export const QUOTES = ['"“”', "'‘’"] as const;
 
 // `not:x` is `-is:x`, so the word itself negates the term.
 export function isNegatingWord(typed: string): boolean {
@@ -134,7 +140,7 @@ class Reader {
   pos = 0;
   skipped: Skipped[] = [];
   brackets: Span[] = [];
-  openQuote = false;
+  openQuote = "";
   openBrackets = 0;
 
   constructor(private readonly text: string) {}
@@ -304,12 +310,13 @@ class Reader {
   // everything up to the next space or bracket.
   private value(patterns: boolean): { value: string; form: ValueForm } {
     const { text } = this;
-    if (text[this.pos] === '"') {
-      const close = text.indexOf('"', this.pos + 1);
-      const end = close === -1 ? text.length : close;
-      const value = text.slice(this.pos + 1, end);
-      if (close === -1) this.openQuote = true;
-      this.pos = close === -1 ? end : close + 1;
+    const quotes = QUOTES.find((kind) => kind.includes(text[this.pos]!));
+    if (quotes) {
+      let close = this.pos + 1;
+      while (close < text.length && !quotes.includes(text[close]!)) close += 1;
+      const value = text.slice(this.pos + 1, close);
+      if (close === text.length) this.openQuote = quotes[0]!;
+      this.pos = Math.min(close + 1, text.length);
       return { value, form: "quoted" };
     }
     if (patterns && text[this.pos] === "/") {
