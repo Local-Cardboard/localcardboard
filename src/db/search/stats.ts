@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { readValue } from "@/lib/search/read";
-import type { Term } from "@/lib/search/reader";
+import type { Comparison, Term } from "@/lib/search/reader";
 import {
   isStat,
   readManaValue,
@@ -11,7 +11,6 @@ import {
   type Stat,
   type StatValue,
 } from "@/lib/search/stats";
-import type { Comparison } from "@/lib/search/reader";
 import { operator } from "./compare";
 import { frontTotal } from "./front-stats";
 import type { WordGroup } from "./word-group";
@@ -24,9 +23,8 @@ import type { WordGroup } from "./word-group";
 // every pair of faces: `pow>tou` finds Akki Lavarunner (1/1, flipped 2/2); one against
 // the mana value too, either way round, so `pow>mv` and `mv<pow` find Delver of Secrets
 // (mana value 1, 1/1, back 3/2; Nov 23, 2026). A negated stat word rejects a card when
-// any face, or pair, matches. How the lookup columns read
-// values that aren't numbers (*, 1+*, X, ?, ∞) is written beside their formula in
-// src/db/schema.ts.
+// any face, or pair, matches. How the lookup columns read values that aren't numbers
+// (*, 1+*, X, ?, ∞) is written beside their formula in src/db/schema.ts.
 export const statWords: WordGroup = {
   conditions: {
     mv: manaValueCondition,

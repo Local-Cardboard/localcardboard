@@ -28,13 +28,17 @@ function colourCondition(term: Term): SQL {
   return sql`EXISTS (SELECT 1 FROM unnest(${cardPrinting.faceColors}) AS face (colors) WHERE ${test})`;
 }
 
+// The kinds of mana a card makes, colourless among them.
+const producedKinds = sql`bit_count(${cardPrinting.producedMana}::integer::bit(6))`;
+
 // `:` means "at least these": produces:wu finds a land that also makes {C}. `<` and
 // `<=` mean some of these and no other, so they leave out a card that makes no mana,
 // as Scryfall does (produces<=wu found 219 cards, each making white or blue mana;
-// Oct 30, 2026); `!=` keeps it. A number counts the kinds of mana, `:` as `=`; m is
-// m's number of colours for c:, but leaves out a card that makes no mana with every
-// comparison (t:land date<2026-11-01: produces<m and produces!=m 515 cards, the
-// produces=1 ones, and produces<=m 1,172, all but the 52 produces=0 ones; Nov 23, 2026).
+// Oct 30, 2026); `!=` keeps it. A number counts the kinds of mana, `:` as `=`. m is a
+// number of kinds as c:'s m is a number of colours, but leaves out a card that makes no
+// mana with every comparison (t:land date<2026-11-01: produces<m and produces!=m 515
+// cards, the produces=1 ones, and produces<=m 1,172, all but the 52 produces=0 ones;
+// Nov 23, 2026).
 function producedManaCondition(term: Term): SQL {
   const wanted = readValue(readProducedMana(term.value), "produced mana");
   const makesMana = sql`${cardPrinting.producedMana} <> 0`;
@@ -50,9 +54,6 @@ function producedManaCondition(term: Term): SQL {
   if (comparison !== "<" && comparison !== "<=") return test;
   return sql`(${test} AND ${makesMana})`;
 }
-
-// The kinds of mana a card makes, colourless among them.
-const producedKinds = sql`bit_count(${cardPrinting.producedMana}::integer::bit(6))`;
 
 // With colours, `:` means "fits a deck of these colours" for id: (Scryfall's 2018
 // post), and "at least these" for c:. But "at least no colours" would be every card,

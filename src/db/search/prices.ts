@@ -1,7 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { marketPriceMeets, printingMarketPriceMeets } from "@/db/prices";
-import type { Finish } from "@/db/schema";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, type Finish } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { operator } from "./compare";
 import { copy } from "./copies";
