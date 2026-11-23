@@ -25,4 +25,4 @@ The costs:
 **Changes:**
 
 - Nov 22, 2026, stock shadcn files left out of the score (Ronny: the agent "would need to see the stuff we are working on"). `dialog.tsx`, `drawer.tsx`, `command.tsx` and `combobox.tsx` matched a fresh `npx shadcn add` and held 7 of the 8 recognised components. On `main` the score went from 53 to 92 without them, and every remaining finding was in `src/app/`.
-- Nov 23, 2026, decision 21 cited (docs audit, #PRNUM). GitHub's runner keeps this second workflow inside CI's cost bar, and decision 21 now records it.
+- Nov 23, 2026, decision 21 cited (docs audit, #545). GitHub's runner keeps this second workflow inside CI's cost bar, and decision 21 now records it.
