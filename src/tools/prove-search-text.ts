@@ -47,6 +47,9 @@ const PIECES = [
   "cn:8", // a number word, whose value is cut off where its number ends
   "not:x", // a word that negates its own term
   "order:cmc",
+  // A value that ends at its closing quote or slash, so text can follow it with no space.
+  'order:"cmc"',
+  "order:/cmc/",
   "sort=usd", // order: by its alias, with another comparison
   "direction:desc",
   "prefer:oldest",
