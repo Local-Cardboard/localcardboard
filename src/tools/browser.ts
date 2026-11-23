@@ -78,7 +78,6 @@ export async function launch({
   width?: number;
   height?: number;
 } = {}): Promise<Launched> {
-  const media = { reducedMotion: reducedMotion ? ("reduce" as const) : ("no-preference" as const) };
   let browser: Browser;
   if (engine === "webkit") {
     // The libraries WebKit needs are unpacked in the home folder, not installed.
@@ -91,12 +90,15 @@ export async function launch({
       args: [`--force-device-scale-factor=${density}`],
     });
   }
-  // The view, not a window: Chromium keeps a window at least 500 px wide and
-  // gives 87 px of it to its toolbar. A viewport resets Chromium's scale
-  // factor (to 1 when none is given), so it gets the density here too.
-  const contextOptions = { viewport: { width, height }, deviceScaleFactor: density, ...media };
   const fresh = async () => {
-    const context = await browser.newContext(contextOptions);
+    // The view, not a window: Chromium keeps a window at least 500 px wide and
+    // gives 87 px of it to its toolbar. A viewport sets Chromium's scale factor
+    // too (1 when none is given), so it gets the density here as well.
+    const context = await browser.newContext({
+      viewport: { width, height },
+      deviceScaleFactor: density,
+      reducedMotion: reducedMotion ? "reduce" : "no-preference",
+    });
     return { context, page: await context.newPage() };
   };
   try {
