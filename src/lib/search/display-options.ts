@@ -180,8 +180,8 @@ function isBracketed(reading: SearchReading, term: Term): boolean {
 // term, the new one is written at the end, after closing whatever the text leaves open.
 // The terms for include: are those with the value, so include:extras stays when the
 // switch turns on. Everything else stays as typed, spacing too, but for a space left
-// where taking a term out would join its neighbours; the search area is never written
-// (decision 74).
+// where taking a term out would join its neighbours, or where the new term would run on
+// into the text after it; the search area is never written (decision 74).
 export function setDisplayOption(text: string, word: string, value: string): string {
   const canonical = listedValue(word, value);
   const reading = readAnyLength(text);
@@ -278,7 +278,10 @@ function deletions(reading: SearchReading, doomed: Set<Term>): Edit[] {
 // Applies replacements of stretches of `text`, merging deletions that overlap. A
 // deletion that would bring two characters together leaves a space between them, as
 // `a(order:cmc)b` would read as the one word `ab`; not beside a bracket that stays,
-// which needs none.
+// which needs none. A term written in place of another is followed by a space where the
+// text runs straight on: a quoted value or a pattern ends at its closing mark, but the
+// plain value written over it runs to the next space or bracket, so `order:usd-t:warrior`
+// would read as order: with the value `usd-t:warrior`.
 function edit(text: string, edits: Edit[]): string {
   const merged: Edit[] = [];
   for (const next of [...edits].sort((a, b) => a.span.start - b.span.start)) {
@@ -290,10 +293,16 @@ function edit(text: string, edits: Edit[]): string {
     }
   }
   return merged.reduceRight((result, { span, text: replacement }) => {
-    const joined = replacement === "" && joins(result[span.start - 1], result[span.end]);
-    return result.slice(0, span.start) + (joined ? " " : replacement) + result.slice(span.end);
+    const next = result[span.end];
+    const spaced =
+      replacement === ""
+        ? joins(result[span.start - 1], next)
+        : next !== undefined && !ENDS_A_PLAIN_VALUE.test(next);
+    return result.slice(0, span.start) + replacement + (spaced ? " " : "") + result.slice(span.end);
   }, text);
 }
+
+const ENDS_A_PLAIN_VALUE = /[\s()]/;
 
 function joins(before: string | undefined, after: string | undefined): boolean {
   if (before === undefined || after === undefined || before === "(" || after === ")") {
