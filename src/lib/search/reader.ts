@@ -69,16 +69,25 @@ export interface SearchReading {
   unclosed: string;
 }
 
-export interface TooLong {
+export interface Refused {
   ok: false;
-  reason: "too-long";
+  reason: "too-long" | "nul-character";
   message: string;
 }
 
 // Scryfall's limit for a search (decision 71), in characters.
 const MAX_SEARCH_CHARACTERS = 1000;
 
-export function readSearch(text: string): SearchReading | TooLong {
+export function readSearch(text: string): SearchReading | Refused {
+  // Scryfall refuses a search with a NUL character in it, HTTP 400 (measured Nov 23,
+  // 2026, #551), and PostgreSQL text can't hold one.
+  if (text.includes("\0")) {
+    return {
+      ok: false,
+      reason: "nul-character",
+      message: "A search can't include a NUL character (U+0000); this one does.",
+    };
+  }
   const characters = [...text].length;
   if (characters > MAX_SEARCH_CHARACTERS) {
     return {
