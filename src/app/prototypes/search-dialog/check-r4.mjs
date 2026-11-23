@@ -523,11 +523,17 @@ async function runBrowser(name) {
       const d = await desktop();
       await openPalette(d, "li");
       await d.keyboard.press("Escape");
-      await d.waitForTimeout(40);
       const was = await d.evaluate(async () => {
-        // A pause takes hold at the next frame; read the surface once it has.
+        // 40ms into the close on its own clock, however soon the page started it: a wait in
+        // wall-clock time measures that start too. A pause takes hold at the next frame; read the
+        // surface once it has.
+        const surface = document.querySelector("[data-palette-surface]");
+        while (!surface.getAnimations().length) await new Promise(requestAnimationFrame);
         const all = document.getAnimations();
-        for (const a of all) a.pause();
+        for (const a of all) {
+          a.pause();
+          a.currentTime = 40;
+        }
         await Promise.all(all.map((a) => a.ready));
         const s = getComputedStyle(document.querySelector("[data-palette-surface]"));
         return {
