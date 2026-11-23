@@ -357,8 +357,7 @@ describe("did you mean", () => {
       );
     });
 
-    // #549: they were left out, so `blacker lotos include:unstocked` offered `blacker
-    // lotus`, which finds nothing when no shop has the card.
+    // #549.
     it("keeps the display options as typed, in their place", async () => {
       const shownAs = (text: string) => {
         const { order, direction, prefer, unique, unstockedShown, extrasShown } =
@@ -380,8 +379,7 @@ describe("did you mean", () => {
       }
     });
 
-    it("offers a search that finds the card", async () => {
-      // These tests load no stock, so the card shows only with include:unstocked.
+    it("offers a search that finds a card no shop has", async () => {
       const correction = await corrected("lightening bolt include:unstocked order:usd");
       const result = await search(database.db, { text: correction!.search });
       expect(result.ok && result.cards.map((card) => card.name)).toContain("Lightning Bolt");
