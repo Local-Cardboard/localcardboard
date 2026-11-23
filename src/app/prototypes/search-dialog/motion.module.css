@@ -351,11 +351,14 @@ li:last-child > .row::after {
     opacity var(--dur-fade-out) var(--ease-out);
 }
 /* Clean scrim without full-viewport backdrop-filter blur so large viewports and Safari never
-   drop frames recompositing the blur during the 400ms open/close or width split. */
+   drop frames recompositing the blur during the 400ms open/close or width split. No keyframes
+   either: shadcn's closing fade-out keyframe starts from the closed opacity, 0, so the scrim
+   vanished at once. */
 .backdrop {
   background-color: rgb(0 0 0 / 0.16);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+  animation: none;
   transition: opacity var(--dur-fade-in) var(--ease-out);
 }
 .backdrop[data-starting-style],

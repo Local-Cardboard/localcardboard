@@ -301,13 +301,7 @@ export function SearchPalette({
     >
       <DialogPortal>
         {/* Ronny's exception: the palette scales in from its centre and the backdrop fades, however it opened. */}
-        <DialogOverlay
-          className={cn(
-            styles.tokens,
-            styles.backdrop,
-            "data-open:animate-none data-closed:animate-none",
-          )}
-        />
+        <DialogOverlay className={cn(styles.tokens, styles.backdrop)} />
         <DialogPrimitive.Popup
           data-slot="dialog-content"
           data-palette
