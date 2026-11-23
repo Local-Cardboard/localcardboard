@@ -287,6 +287,8 @@ Measured again Nov 4, 2026, from 00:10 Chicago time, the same way (ten requests,
 - Anything else is ignored with a warning: `t:pest date>=zzz` gives the 8 Pests and "Invalid date or unknown set code “zzz”"; so too `date:abc`, `date<1` and `date>=2021-4-23` (one-digit month).
 - Neither takes a pattern: "Unknown regular expression keyword “date”" (and “year”).
 - **What we do (#74):** all of the above. `now` and `today` are today by the database's clock; Scryfall doesn't say which time zone it uses. A day past 31 (`2021-01-32`), or day 0, is "not a date" here; Scryfall's handling of those wasn't measured. The unknown-value warning reads `date: "zzz" isn't a date or a set code`; a set code must be in our set list.
+- A year below 1000, written with four digits, is that year, and 0000 is a date too, before every card (measured Nov 23, 2026, #550; counts under `date<2026-11-01`, as later cards differ, and compared as in `docs/agents/search-words.md`): `date>=0000`, `date>=0001`, `date>=0070`, `date>=0999` and `date>=0001-01-01` each give 32,887 cards, as `date<2026-11-01` alone does, and `t:pest date>=0000` the 8 Pests; `date<0000`, `date:0000`, `date=0000-01-01`, `date=0000-03`, `t:goblin date<0000`, `date<0050`, `date<=0099` and `date>9999` give none, with no warning. `year=0` and `year<1` give none.
+- **What we do (#550):** the same. Ours gives 32,885 for each of those five, as `date<2026-11-01` alone does here, and none for the rest. Postgres has no year 0000, so we search it as 1 BC, the year before 0001.
 
 **Rarity and EDHREC rank** (all measured Oct 30, 2026, with `npm run scryfall:search`; counts are printings, `--unique prints`):
 
