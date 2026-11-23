@@ -123,7 +123,7 @@ export const SHORTHANDS = new Map([
 ]);
 const SPACE = /\s/;
 // The two kinds of quote mark, as Scryfall reads them (measured Nov 23, 2026, research
-// note §2, "Names and quotes"): a value opened with any mark of a kind closes at the next
+// note §2, "Quote marks"): a value opened with any mark of a kind closes at the next
 // mark of the same kind, so `!“Lightning Bolt"` is an exact name and `!'Urza's Saga'`
 // ends after Urza. A mark of the other kind is part of the value. The first mark closes
 // a value the text leaves open.
