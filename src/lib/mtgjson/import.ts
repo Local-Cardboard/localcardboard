@@ -118,7 +118,6 @@ interface PriceSnapshot {
   tally: MtgjsonTally;
 }
 
-// Saves the staged prices in the run's transaction, then brakes: a stop rolls them back.
 async function savePrices(
   tx: Db,
   { meta, fileUri, tally }: PriceSnapshot,
@@ -143,10 +142,6 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
   return outcome.status === "failed" ? outcome : { ...outcome, date: build()!.date };
 }
 
-// Stops the run, in its transaction, if today's file has far fewer TCGplayer prices
-// than the last successful load (decision 45), which a first run has nothing to compare
-// with, or links too many of them to no printing (decision 98), unless a person has
-// said the drop is real. Returns what it let through.
 async function priceBrake(
   tx: Db,
   { tcgplayerRows, notInCatalogue }: PriceCounts,

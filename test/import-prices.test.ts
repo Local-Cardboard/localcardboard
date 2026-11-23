@@ -470,9 +470,7 @@ describe("importPrices: the merge and the brake", () => {
       expect(counts).not.toHaveProperty("brakeOverridden");
     });
 
-    // MTGJSON's ID lists cut to their header lines: the price file is whole, but none of
-    // its prices links to a printing (decision 98).
-    const linkingNothing = {
+    const headerOnlyIdLists = {
       cardIdentifiers: [cardIdentifierLines[0]!],
       tokenIdentifiers: [tokenIdentifierLines[0]!],
     };
@@ -481,7 +479,7 @@ describe("importPrices: the merge and the brake", () => {
       "so nothing was changed. If the drop is real, rerun with --allow-missing.";
 
     it("stops a first run whose ID lists link none of its prices to a printing", async () => {
-      expect(await fail(fakeMtgjson(linkingNothing))).toBe(nothingLinked);
+      expect(await fail(fakeMtgjson(headerOnlyIdLists))).toBe(nothingLinked);
       expect(await storedPrices()).toEqual([]);
       const [failed] = await runs();
       expect(failed?.counts).toMatchObject({
@@ -498,7 +496,7 @@ describe("importPrices: the merge and the brake", () => {
         cardIdentifiers: fake.state.cardIdentifiers,
         tokenIdentifiers: fake.state.tokenIdentifiers,
       };
-      Object.assign(fake.state, linkingNothing);
+      Object.assign(fake.state, headerOnlyIdLists);
       expect(await fail(fake)).toBe(nothingLinked);
       expect(await storedPrices()).toEqual(before);
 
@@ -511,7 +509,7 @@ describe("importPrices: the merge and the brake", () => {
       const fake = fakeMtgjson();
       await load(fake);
       nextBuild(fake, "2026-10-29");
-      Object.assign(fake.state, linkingNothing);
+      Object.assign(fake.state, headerOnlyIdLists);
       const { counts } = await load(fake, { allowMissing: true });
       expect(counts).toMatchObject({
         brakeOverridden: [
