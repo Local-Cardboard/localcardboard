@@ -466,6 +466,7 @@ describe("search words", () => {
         (word) => `is:${word}`,
       ),
       "not:spikey",
+      "lore:pest",
     ];
     for (const text of noData) {
       const { treatment } = only(text);
@@ -479,6 +480,7 @@ describe("search words", () => {
     expect(reason("cube:vintage")).toMatch(/cube/);
     expect(reason("eur<5")).toMatch(/euro/);
     expect(reason("in:ru")).toMatch(/language/);
+    expect(reason("lore:pest")).toMatch(/name/);
   });
 
   it("says which words it doesn't know", () => {
