@@ -61,9 +61,9 @@ export type Launched = {
 };
 
 /**
- * A browser with one page. Chromium takes the density as its own scale factor
- * (an emulated one doesn't show what a Retina screen reports); WebKit can only
- * emulate it.
+ * A browser with one page, its view `width` × `height` at `density`. Chromium
+ * also takes the density as its own scale factor (an emulated one doesn't show
+ * what a Retina screen reports); WebKit can only emulate it.
  */
 export async function launch({
   engine = "chromium",
@@ -80,23 +80,21 @@ export async function launch({
 } = {}): Promise<Launched> {
   const media = { reducedMotion: reducedMotion ? ("reduce" as const) : ("no-preference" as const) };
   let browser: Browser;
-  let contextOptions: Parameters<Browser["newContext"]>[0];
   if (engine === "webkit") {
     // The libraries WebKit needs are unpacked in the home folder, not installed.
     process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
     browser = await webkit.launch({ executablePath: findWebKit() });
-    contextOptions = { viewport: { width, height }, deviceScaleFactor: density, ...media };
   } else {
     browser = await chromium.launch({
       executablePath: findChromium(),
       env: chromiumEnv(), // a short TMPDIR for its socket (chromium.mjs)
-      args:
-        density > 1
-          ? [`--force-device-scale-factor=${density}`, `--window-size=${width},${height}`]
-          : [],
+      args: [`--force-device-scale-factor=${density}`],
     });
-    contextOptions = { viewport: density > 1 ? null : { width, height }, ...media };
   }
+  // The view, not a window: Chromium keeps a window at least 500 px wide and
+  // gives 87 px of it to its toolbar. A viewport resets Chromium's scale
+  // factor (to 1 when none is given), so it gets the density here too.
+  const contextOptions = { viewport: { width, height }, deviceScaleFactor: density, ...media };
   const fresh = async () => {
     const context = await browser.newContext(contextOptions);
     return { context, page: await context.newPage() };
