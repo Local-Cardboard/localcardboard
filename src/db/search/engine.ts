@@ -234,8 +234,10 @@ export async function searchWithTimeLimit(
       page,
       pageSize,
     });
+    // Corrects the search as typed less its ignored terms, so its display options stay
+    // (#549). Never null, as `filter` is a part of it.
     const didYouMean = foundNothing(found)
-      ? await suggestionIfInTime(read, filter, extras, text)
+      ? await suggestionIfInTime(read, withoutIgnored(reading.root)!, extras, text)
       : undefined;
     return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
   } catch (error) {
@@ -258,12 +260,12 @@ function foundNothing({ total, leftOut }: { total: number; leftOut: number }): b
 // "Did you mean" (#49): none, rather than a refusal, when the lookup takes too long.
 async function suggestionIfInTime(
   read: TimedRead,
-  filter: Part,
+  typed: Part,
   extras: SQL,
   text: string,
 ): Promise<DidYouMean | undefined> {
   try {
-    return await suggestCorrection(read, filter, extras, text);
+    return await suggestCorrection(read, typed, extras, text);
   } catch (error) {
     if (!isSearchTimeout(error)) throw error;
     return undefined;

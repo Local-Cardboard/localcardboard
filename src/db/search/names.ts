@@ -92,7 +92,8 @@ export interface DidYouMean {
 
 // The name or face name most like the search's typed name words, among the shown
 // printings the search's `extras` rule allows, for a search that found no card at all,
-// and `text`, the search `search` was read from, corrected to it. Undefined without name
+// and `text`, the search `search` was read from, corrected to it. `search` is the search
+// as typed less the terms it ignored, display options included. Undefined without name
 // words, when no name comes close enough, or when the words alone match such a
 // printing, as then the rest of the search found nothing, which no spelling fixes. A
 // card's faces are each a name, so `emeritus of conflct` gets Emeritus of Conflict.
@@ -154,7 +155,9 @@ async function suggestedName(
 // rest of the search in its order, so `t:instant -t:creature lightening c:r bolt` gives
 // `lightning bolt t:instant -t:creature c:r`. Each other part of the search's top "and"
 // stays as typed, joined by a space: an `and` typed between them goes, as in Scryfall's
-// link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`; Nov 4).
+// link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`; Nov 4),
+// and so does a term the search ignored (`lightening bolt kw:fly`). The display options
+// stay, where Scryfall's link drops them or Scryfall offers none (decision 102).
 function correctedSearch(text: string, rest: Part[], name: string): string {
   const kept = rest.map(({ span }) => text.slice(span.start, span.end));
   return [spelledForLink(name), ...kept].join(" ");

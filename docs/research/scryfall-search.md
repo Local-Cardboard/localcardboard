@@ -208,9 +208,19 @@ Measured again Nov 4, 2026, from 00:10 Chicago time, the same way (ten requests,
 | `t:instant and lightening and bolt` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt+t%3Ainstant">lightning bolt</a>` | Lightning Bolt, `lightning bolt t:instant` |
 | `lightening bolt kw:fly` | `Invalid expression “kw:fly” was ignored. Unknown keyword “fly”` and `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt">lightning bolt</a>` | Lightning Bolt, `lightning bolt`, ignoring `kw:fly` |
 
+Measured again Nov 23, 2026, from 17:25 Chicago time, the same way, for display options (#549; four requests, at least 1.5 seconds apart, through `createHttpClient` on `npm run scryfall:search`'s rate limit stamp; pages kept outside the repo):
+
+| Search | Scryfall's page | Ours (`npm run search`, full card database) |
+|---|---|---|
+| `lightening bolt order:usd` | no "Did you mean" | Lightning Bolt, `lightning bolt order:usd` |
+| `lightening bolt unique:prints direction:desc` | no "Did you mean" | Lightning Bolt, `lightning bolt unique:prints direction:desc` |
+| `lightening bolt prefer:oldest include:extras` | `Did you mean: <a href="/search?as=grid&order=name&q=lightning+bolt">lightning bolt</a>` | Lightning Bolt, `lightning bolt prefer:oldest include:extras` |
+| `lightening bolt order:usd order:cmc` | no "Did you mean" | Lightning Bolt, `lightning bolt order:cmc`, ignoring the replaced `order:usd` |
+
 - The link runs the search with the typed name words replaced and the rest kept: `t:instant` stays.
 - The name comes first, then the rest of the search in its order: `t:instant lightening bolt` and `lightening t:instant bolt` both give `lightning bolt t:instant`.
 - The other terms are written as typed, one space apart: an `and` typed between them is left out, and so is a term the search ignored (`kw:fly`).
+- Display options: the link leaves out `prefer:` and `include:extras`, and beside `order:`, or `unique:prints` with `direction:desc`, Scryfall offers no suggestion at all.
 - Name words in brackets get no suggestion at all, as `(lightening bolt) -t:creature` and `t:instant (lightening bolt)` show.
 - A two-faced card's suggestion is the face's name alone (Insectile Aberration, the back of Delver of Secrets).
 - The name is written in small letters, in the link and its text, whatever capitals were typed.
@@ -221,7 +231,7 @@ Measured again Nov 4, 2026, from 00:10 Chicago time, the same way (ten requests,
   - A plain name word of punctuation alone matches every name (ASCII marks and the three others card names use, `꞉ ® —`; `goblin %`, `goblin ꞉`, `goblin ®`, `goblin —` each find 259 cards on Scryfall, as `goblin` does). Other symbols match nothing on Scryfall and ours: `goblin ★`, `☆`, `†`, `×` find 0, and so does `goblin #` (no card name has a `#`), as does `cn:75★`, read as `cn:75 ★`. Examples: `fire // ice` and `fire & ice` each find 4 cards on Scryfall (Fire // Ice, Ghostfire Slice, Iceman and Firestar, Sword of Fire and Ice), and so does ours. `bolt //` finds the 40 cards `bolt` does. Before #184 ours matched no name with such a word.
   - A word and a colon with nothing after them is a name word of the word itself: `protection: red` finds Circle of Protection: Red and Rune of Protection: Red on both sides; `goblin t:` counts as `goblin t` (Scryfall 122, ours 118); `goblin is:` as `goblin is` (12, 11); `goblin order:` and `goblin foo:` find nothing on either side; `goblin -foo:` finds every goblin. Before #184 ours ignored such a term with "has no value".
   - With another comparison and no value, Scryfall finds nothing (`goblin t=`, `goblin pow>=`: 0 cards, no warning); ours still ignores the term with "has no value", as for other searches that would silently find nothing.
-- What we do: `search()` returns `didYouMean` as `{ name, search }`, the name as the card spells it and the corrected search as Scryfall's link writes it (`suggestCorrection` in `src/db/search/names.ts`). The search area sits beside the text, so the corrected search never carries it (decision 74). The search command prints both: `Did you mean Lightning Bolt? Search: lightning bolt t:instant`.
+- What we do: `search()` returns `didYouMean` as `{ name, search }`, the name as the card spells it and the corrected search as Scryfall's link writes it, but with the display options kept as typed, so the link finds the card under the same options (`suggestCorrection` in `src/db/search/names.ts`; decision 102). The search area sits beside the text, so the corrected search never carries it (decision 74). The search command prints both: `Did you mean Lightning Bolt? Search: lightning bolt t:instant`.
 
 **Regular expressions** ([guide][syn-regex], [regex page][rx]).
 
