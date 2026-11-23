@@ -27,6 +27,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Leave out stock shadcn components
+        # The agent has no setting to skip a folder, and src/components/ui
+        # holds only shadcn's files as its CLI writes them. Removed from this
+        # checkout only, so the score is our own code's.
+        run: rm -rf src/components/ui
       - name: Score the motion
         # Pinned to a commit: the action gets this workflow's token.
         uses: Jakubantalik/transitions.dev/agent@add5b467b13be16664d10fd888330ce2f3288b07 # main, Nov 19, 2026

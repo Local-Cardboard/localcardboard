@@ -5,7 +5,7 @@ date: Nov 22, 2026
 
 # The Transitions Motion Agent comments a motion score on every PR, with no fixes and no gate
 
-`.github/workflows/transitions-agent.yml` runs transitions.dev's Transitions Motion Agent on every PR that is not a draft. It scans the checkout on the runner and posts one comment with a motion score from 0 to 100, the UI components it recognised and its findings, updated on each push. It never fails the PR (`min-score: "0"`) and never proposes fixes (`auto-fix: "false"`), so the workflow needs no license key and sends no file to transitions.dev. The action is pinned to a commit, the workflow gets only `contents: read` and `pull-requests: write`, and it runs on GitHub's own runner, not Blacksmith's.
+`.github/workflows/transitions-agent.yml` runs transitions.dev's Transitions Motion Agent on every PR that is not a draft. It scans the checkout on the runner and posts one comment with a motion score from 0 to 100, the UI components it recognised and its findings, updated on each push. The workflow deletes `src/components/ui/` from its checkout before the scan, so stock shadcn files don't count. It never fails the PR (`min-score: "0"`) and never proposes fixes (`auto-fix: "false"`), so the workflow needs no license key and sends no file to transitions.dev. The action is pinned to a commit, the workflow gets only `contents: read` and `pull-requests: write`, and it runs on GitHub's own runner, not Blacksmith's.
 
 **Why:** Ronny asked for it on Nov 22, 2026, with the transitions.dev skills that took the Emil skills' place (decision 90), so each PR shows how its motion compares with the transitions.dev recipes. He chose the score alone: the free plan has 10 hosted fixes a month, which a PR a day would use up.
 
@@ -17,7 +17,11 @@ date: Nov 22, 2026
 
 The costs:
 
-- The score counts stock shadcn files in `src/components/ui/`. On Nov 22, 2026, `dialog.tsx`, `drawer.tsx`, `command.tsx` and `combobox.tsx` matched a fresh `npx shadcn add`, yet they held 7 of the 8 recognised components. The agent has no setting to skip a folder. Read the comment for the files the PR changed.
+- The agent has no setting to skip a folder, so the workflow deletes `src/components/ui/` from its checkout first. A file we edit there by hand is not scored. Shadcn's CLI overwrites that folder, so a hand edit there is already against decision 89's rules.
 - It recognises components by class names, roles and Tailwind utilities, so a motion built another way, such as the search palette's measured morph, is not scored.
 - The action's own steps use `actions/github-script@v7` by tag, which the pin doesn't fix.
 - A newer version is a deliberate change of the pinned commit.
+
+**Changes:**
+
+- Nov 22, 2026, stock shadcn files left out of the score (Ronny: the agent "would need to see the stuff we are working on"). `dialog.tsx`, `drawer.tsx`, `command.tsx` and `combobox.tsx` matched a fresh `npx shadcn add` and held 7 of the 8 recognised components. On `main` the score went from 53 to 92 without them, and every remaining finding was in `src/app/`.
