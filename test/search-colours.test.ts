@@ -311,6 +311,68 @@ describe("produces:", () => {
     ]);
   });
 
+  // Scryfall, Nov 23, 2026, t:land date<2026-11-01: produces=2 and produces:2 give 402
+  // cards, produces>=2 and produces>1 657, produces=1 515, produces=0 and produces<1 52,
+  // produces!=1 709; !Wastes produces=1, !"Coral Atoll" ({U} and {C}) produces=2 and
+  // !"Shimmering Grotto" produces=6 find them. produces:m, multi and multicolour give
+  // the 657, as do produces=m, >m and >=m; produces<m and !=m the 515 that make one kind;
+  // produces<=m the 1,172 that make any. produces:2w and produces=1.5 are ignored.
+  it("takes a number of kinds of mana, colourless among them", async () => {
+    const twoKinds = ["Azorius Signet", ULVENWALD];
+    expect(await names("produces=2")).toEqual(twoKinds);
+    expect(await names("produces:2")).toEqual(twoKinds);
+    expect(await names("produces>=2")).toEqual([
+      "Adarkar Wastes",
+      "Azorius Signet",
+      INVASION,
+      ULVENWALD,
+    ]);
+    expect(await names("produces=1")).toEqual(["Wasteland", WESTVALE]);
+    expect(await names("produces=5")).toEqual([INVASION]);
+    const bolts = [
+      "Boltwing Marauder",
+      "Emeritus of Conflict // Lightning Bolt",
+      "Firebolt",
+      "Lightning Bolt",
+    ];
+    expect(await names("bolt produces=0")).toEqual(bolts);
+    expect(await names("bolt produces<1")).toEqual(bolts);
+    expect(await names("bolt produces!=1")).toEqual(bolts);
+  });
+
+  it("takes m as two kinds of mana or more, and leaves out a card that makes none", async () => {
+    const multicolour = ["Adarkar Wastes", "Azorius Signet", INVASION, ULVENWALD];
+    for (const text of ["produces:m", "produces:multi", "produces:multicolour", "produces=m"]) {
+      expect(await names(text), text).toEqual(multicolour);
+    }
+    expect(await names("produces>m")).toEqual(multicolour);
+    expect(await names("produces>=m")).toEqual(multicolour);
+    expect(await names("produces<m")).toEqual(["Wasteland", WESTVALE]);
+    expect(await names("produces!=m")).toEqual(["Wasteland", WESTVALE]);
+    expect(await names("produces<=m")).toEqual([
+      "Adarkar Wastes",
+      "Azorius Signet",
+      INVASION,
+      ULVENWALD,
+      "Wasteland",
+      WESTVALE,
+    ]);
+    expect(await names("bolt produces<=m")).toEqual([]);
+  });
+
+  it("ignores a number with letters or decimals, with a warning", async () => {
+    for (const [text, reason] of [
+      ["produces:2w", 'produces: unknown mana colour "2"'],
+      ["produces=1.5", 'produces: unknown mana colour "1"'],
+    ] as const) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.warnings.map((warning) => warning.reason),
+        text,
+      ).toEqual([reason]);
+    }
+  });
+
   it("finds a card that makes no mana with != only", async () => {
     const bolts = ["Emeritus of Conflict // Lightning Bolt", "Firebolt", "Lightning Bolt"];
     expect(await names("bolt produces!=wu")).toEqual(["Boltwing Marauder", ...bolts]);

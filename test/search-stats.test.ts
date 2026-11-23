@@ -83,7 +83,7 @@ describe("mv (mana value)", () => {
     for (const [text, reason] of [
       ["mv=two", 'mv: "two" isn\'t a number, even or odd'],
       ["cmc>even", "mv: even and odd take only :, = and !="],
-      ["mv=pow", 'mv: "pow" isn\'t a number, even or odd'],
+      ["mv=abc", 'mv: "abc" isn\'t a number, even or odd'],
       ["mv:/1/", "mv: takes no pattern"],
       ["-mv=1k", 'mv: "1k" isn\'t a number, even or odd'],
     ] as const) {
@@ -223,6 +223,59 @@ describe("cards with two faces, one stat against another", () => {
   });
 });
 
+// Scryfall, Nov 23, 2026: t:pest pow>mv finds 1 card and mv>pow 5; t:dragon pow>mv,
+// mv<pow, cmc<pow, manavalue<power and pow>cmc each 28, pow=mv, mv=pow and mv:pow 117,
+// tou>mv and mv<tou 36, pt>mv 394, and t:planeswalker loy>mv 64; !"Delver of Secrets"
+// (mana value 1, 1/1 with a 3/2 back) is found by pow>mv, mv<pow and mv=pow but not
+// mv>pow; mv>mv and mv>cmc are ignored with "The sides of your comparison must be
+// different."
+describe("a stat against mana value", () => {
+  it("compares the mana value with every face's stat", async () => {
+    const ulvenwaldAndWestvale = [ULVENWALD, WESTVALE];
+    expect(await names("pow>mv")).toEqual(ulvenwaldAndWestvale);
+    expect(await names("mv>pow")).toEqual([
+      "Agents of HYDRA",
+      "Agent Venom",
+      "Glint-Eye Nephilim",
+      "Lim-Dûl the Necromancer",
+      NISSA_SEER,
+      "Tarmogoyf",
+      ULVENWALD,
+    ]);
+    // Ulvenwald Captive's mana value, 2, is above its front's power and below its back's.
+    expect(await names('!"Ulvenwald Captive" mv>pow')).toEqual([ULVENWALD]);
+    expect(await names('!"Ulvenwald Captive" mv<pow')).toEqual([ULVENWALD]);
+    expect(await names('!"Ulvenwald Captive" mv=pow')).toEqual([]);
+    expect(await names('!"Westvale Abbey" pow>mv')).toEqual([WESTVALE]);
+  });
+
+  it("reads either side, by any spelling", async () => {
+    expect(await names("mv<pow")).toEqual(await names("pow>mv"));
+    expect(await names("cmc<power")).toEqual(await names("pow>mv"));
+    expect(await names("pow>manavalue")).toEqual(await names("pow>mv"));
+    expect(await names("mv:pow")).toEqual(await names("pow=mv"));
+    expect(await names("mv=pow")).toEqual(await names("pow=mv"));
+    expect(await names("mv!=pow")).toEqual(await names("pow!=mv"));
+    expect(await names("mv<tou")).toEqual(await names("tou>mv"));
+    expect(await names("mv<pt")).toEqual(await names("pt>mv"));
+    expect(await names("mv<loy")).toEqual(await names("loy>mv"));
+    expect((await find("pow>mv")).warnings).toEqual([]);
+  });
+
+  it("ignores the mana value compared with itself, with a warning", async () => {
+    for (const text of ["mv>mv", "mv=cmc", "-manavalue<cmc"]) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(result.warnings.map((warning) => warning.reason)).toEqual([
+        "mv: the two sides compare the same stat",
+      ]);
+    }
+  });
+});
+
 describe("loy (loyalty)", () => {
   it("takes every comparison", async () => {
     expect(await names("loy=3")).toEqual([NISSA_SEER]);
@@ -349,7 +402,7 @@ describe("stat values", () => {
   it("ignores a value that isn't a number or a stat, with a warning", async () => {
     for (const [text, reason] of [
       ["pow>y", 'pow: "y" isn\'t a number or a stat'],
-      ["tou=mv", 'tou: "mv" isn\'t a number or a stat'],
+      ["tou=abc", 'tou: "abc" isn\'t a number or a stat'],
       ["loy:/3/", "loy: takes no pattern"],
     ] as const) {
       const result = await find(`!shock ${text}`);
