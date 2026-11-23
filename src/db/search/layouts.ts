@@ -1,5 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
+import { canonicalValue } from "@/lib/search/words";
+import type { Term } from "@/lib/search/reader";
 import { DOUBLE_FACED_TOKEN, layoutOrFaceLayoutIn, token } from "./layout-lookup";
 import type { WordGroup } from "./word-group";
 
@@ -19,6 +21,11 @@ const doubleFaced = layoutIs(
 );
 
 export const layoutWords: WordGroup = {
+  // layout: (#559) reads a face's layout too, as the is: words do: Scryfall's
+  // layout:adventure is:reversible finds the 3 reversible Omens (Nov 23, 2026).
+  conditions: {
+    layout: (term: Term) => layoutOrFaceLayoutIn([canonicalValue("layout", term.value)!]),
+  },
   isWords: {
     split: layoutIs("split"),
     flip: layoutIs("flip"),

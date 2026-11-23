@@ -224,13 +224,37 @@ function oracleIdProblem(value: string): string | undefined {
 }
 
 // Kinds of promo (#91, part of #43): research note §2, "Kinds of promo". Scryfall
-// also takes each without its underscore (is:judgegift, Oct 30, 2026).
+// also takes each without its underscore (is:judgegift, Oct 30, 2026). And every other
+// promo type in Scryfall's card data, each its own is: word (#559): research note §2,
+// "layout:, usdfoil, the other promo types and lore:".
 export const promoKinds = listed(
   `prerelease release buyabox giftbox gameday fnm judge_gift/judgegift league
    arena_league/arenaleague player_rewards/playerrewards media_insert/mediainsert instore
    convention set_promo/setpromo intro_pack/intropack
    planeswalker_deck/planeswalkerdeck/pwdeck starterdeck startercollection beginnerbox
-   datestamped stamped playtest`,
+   datestamped stamped playtest
+   boosterfun boxtopper brawldeck bringafriend bundle chocobotrackfoil commanderparty
+   commanderpromo concept confettifoil cosmicfoil dazzlefoil dossier doubleexposure
+   doublerainbow draculaseries draftweekend dragonscalefoil duels embossed event
+   facetfoil ffi ffii ffiii ffiv ffix ffv ffvi ffvii ffviii ffx ffxi ffxii ffxiii ffxiv
+   ffxv ffxvi firstplacefoil gilded gleaminggold godzillaseries halofoil headliner
+   imagine invisibleink japanshowcase jpwalker magnified manafoil metal moonlitland
+   neonink oilslick openhouse plastic playpromo portrait poster premiereshop promopack
+   rainbowfoil raisedfoil ravnicacity resale ripplefoil schinesealtart scroll
+   serialized setextension silverfoil silverscroll singularityfoil sldbonus
+   sourcematerial standardshowdown stepandcompleat storechampionship textured themepack
+   thick tourney upsidedown upsidedownback vault wizardsplaynetwork`,
+  { built: true },
+);
+
+// Scryfall's layouts (https://scryfall.com/docs/api/layouts, Nov 23, 2026), each also
+// without its underscores: layout:modaldfc finds what layout:modal_dfc does. No paper
+// printing has the battle layout, so layout:battle finds nothing, as on Scryfall.
+const layouts = listed(
+  `normal split flip transform modal_dfc/modaldfc meld leveler class case saga adventure
+   prepare mutate prototype battle planar scheme vanguard token
+   double_faced_token/doublefacedtoken emblem augment host art_series/artseries
+   reversible_card/reversiblecard front_card/frontcard`,
   { built: true },
 );
 
@@ -445,6 +469,10 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // "inrare", as the plain word inrare is: 1 card, Shinra Reinforcements (and in>lea
   // Jurin, Leading the Charge; Nov 2, 2026). We ignore them, with a warning.
   in: { values: languages, otherValues: true, built: true, comparisons: EQUALS },
+  // Layouts (#559): Scryfall finds nothing for layout!=token, layout>token and
+  // layout:tok, and ignores a pattern ("Unknown regular expression keyword “layout”";
+  // Nov 23, 2026).
+  layout: { values: layouts, built: true, comparisons: EQUALS },
   // `not:x` is a negated `is:x`. Scryfall reads is=partner as is:partner (#130; Ronny,
   // Nov 2, 2026: match it), and finds nothing for is!=, is> and is<.
   is: { aliases: ["has", "not"], values: isValues, comparisons: EQUALS },
@@ -467,12 +495,25 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   },
   // Prices (#109): usd is TCGplayer's market price, shopprice the shop's price for its copy.
   usd: { built: true, comparesNumbers: true, valueProblem: numberProblem },
+  // The printing's foil market price (#559; decision 99). Scryfall takes foilusd too
+  // (Nov 23, 2026).
+  usdfoil: {
+    aliases: ["foilusd"],
+    built: true,
+    comparesNumbers: true,
+    valueProblem: numberProblem,
+  },
   shopprice: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   // Shops (#110): our own, a shop's slug or part of its name, as `shop:okc` or
   // `shop:"gaming hoard"`.
   shop: { built: true, comparisons: EQUALS },
   // No data for these
   cube: { noData: "Scryfall doesn't publish its cube lists" },
+  // Scryfall's lore: reads names, rules text, flavour text and the type line (#559;
+  // research note §2, "layout:, usdfoil, the other promo types and lore:").
+  lore: {
+    noData: "we can't answer it as Scryfall does: it reads card names otherwise than name: does",
+  },
   eur: { noData: NO_EUROS, comparesNumbers: true },
   tix: { noData: NO_TIX, comparesNumbers: true },
   // Options
