@@ -8,8 +8,8 @@ import {
 } from "@/lib/safety-brake";
 
 // The safety brake's rules (spec #187, "The safety brake module"), with no database.
-// That each import stops inside its run's transaction, changing nothing, is shown in
-// its own import tests.
+// That the Scryfall, price and tag imports each stop inside their run's transaction,
+// changing nothing, is shown in their own import tests.
 
 const stopped = (
   shares: readonly BrakeShare[],
@@ -115,7 +115,7 @@ describe("the message", () => {
     expect(safetyBrake([tags, quiet], BRAKE_LIMITS.tags, { allowMissing: true })).toEqual([tags]);
   });
 
-  it("says what --allow-missing let through, the same way for every import", () => {
+  it("says what --allow-missing let through, the same way for the Scryfall, price and tag imports", () => {
     expect(describeLetThrough({ what: "TCGplayer prices", wouldGo: 2, outOf: 37 })).toBe(
       "--allow-missing let 2 of 37 TCGplayer prices (5.4%) go",
     );
