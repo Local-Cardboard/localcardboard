@@ -42,7 +42,7 @@ function producedManaCondition(term: Term): SQL {
   const wanted = readValue(readProducedMana(term.value), "produced mana");
   const makesMana = sql`${cardPrinting.producedMana} <> 0`;
   if (wanted.kind === "count") {
-    return sql`${producedKinds} ${operator(term.comparison)} ${wanted.count}::numeric`;
+    return compareNumbers(producedKinds, term.comparison, wanted.count);
   }
   if (wanted.kind === "multicolour") {
     const [asComparison, asCount] = multicolourAsCount[term.comparison];
