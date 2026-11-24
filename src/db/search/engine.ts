@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { marksAsRead } from "@/db/fold";
 import type { Area } from "@/db/geography";
 import { DeadlineExceeded, readsBefore, rows, type Db, type TimedRead } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
@@ -279,7 +280,9 @@ async function suggestionIfInTime(
 
 // The checks only the database can make, as on Scryfall:
 // - a pattern PostgreSQL can't read, in PostgreSQL's own words: `t:/(/ t:pest` finds
-//   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced";
+//   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced".
+//   It checks the pattern as the word reads it (marksAsRead): Scryfall's
+//   `t:dragon o:/[a--]/` finds 425 cards, reading `[a—]` (Nov 24, 2026);
 // - a value the database doesn't know (a word group's checks), such as a date's set
 //   code, or a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the
 //   card, and says "Unknown keyword “fly”" (both Oct 30, 2026).
@@ -295,7 +298,7 @@ async function markIgnoredTerms(
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
     if (term.form === "regex") {
-      const problem = await patternProblem(read, postgresPattern(term.value));
+      const problem = await patternProblem(read, postgresPattern(marksAsRead(term.value)));
       if (problem) term.treatment = { kind: "invalid", reason: `invalid pattern: ${problem}` };
     } else {
       const checks = [groupChecks[term.word]?.(term, context) ?? []].flat();
