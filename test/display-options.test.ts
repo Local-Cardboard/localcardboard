@@ -340,6 +340,68 @@ describe("a later display option", () => {
   });
 });
 
+describe("a value in quotes", () => {
+  it("is ignored for unique:, order:, direction: and include:, in any quote mark", () => {
+    // Scryfall keeps the quote marks in the value, which no value of these has: t:pest
+    // unique:"prints" gives t:pest's 8 cards, not unique:prints' 14, with "Unknown unique
+    // mode “"prints"” was ignored", and so do unique:'prints', unique:“prints”,
+    // unique:‘prints’, UNIQUE:"prints", unique:"PRINTS", -unique:"prints", an unclosed
+    // unique:"prints and unique:"art"; order:"cmc", order:'cmc', order:“cmc”, sort:"cmc",
+    // direction:"desc", direction:'desc', direction:“desc” and dir:"desc" are ignored
+    // ("Unknown order choice", "Unknown direction choice") and keep name order; and
+    // include:"extras", include:'extras', include:“extras” and -include:"extras" are
+    // ignored and show no extras (Nov 24, 2026). Scryfall has no include:unstocked; ours
+    // follows include:extras.
+    const plain = readDisplayOptions("t:pest");
+    for (const [option, word] of [
+      ['unique:"prints"', "unique"],
+      ["unique:'prints'", "unique"],
+      ["unique:“prints”", "unique"],
+      ["unique:‘prints’", "unique"],
+      ['UNIQUE:"prints"', "unique"],
+      ['unique:"PRINTS"', "unique"],
+      ['-unique:"prints"', "unique"],
+      ['unique:"prints', "unique"],
+      ['unique:"art"', "unique"],
+      ['order:"cmc"', "order"],
+      ["order:'cmc'", "order"],
+      ["order:“cmc”", "order"],
+      ['sort:"cmc"', "order"],
+      ['direction:"desc"', "direction"],
+      ["direction:'desc'", "direction"],
+      ["direction:“desc”", "direction"],
+      ['dir:"desc"', "direction"],
+      ['include:"extras"', "include"],
+      ["include:'extras'", "include"],
+      ["include:“extras”", "include"],
+      ['-include:"extras"', "include"],
+      ['include:"unstocked"', "include"],
+    ]) {
+      const text = `t:pest ${option}`;
+      expect(readDisplayOptions(text), text).toEqual(plain);
+      expect(readAnyLength(text).terms[1]!.treatment, text).toEqual({
+        kind: "unknown",
+        reason: `${word}: takes no quoted value`,
+      });
+    }
+  });
+
+  it("counts for nothing: the one before it stays", () => {
+    // Scryfall: t:pest unique:prints unique:"prints" gives unique:prints' 14 (Nov 24, 2026).
+    expect(readDisplayOptions('t:pest unique:prints unique:"prints"').unique).toBe("prints");
+    expect(replaced('t:pest unique:prints unique:"prints"')).toEqual([]);
+    expect(readDisplayOptions('t:pest order:cmc order:"usd"').order).toBe("cmc");
+  });
+
+  it("is read for prefer:, as Scryfall reads it", () => {
+    // Scryfall: !"Lightning Bolt" prefer:"oldest", prefer:'oldest' and prefer:“oldest”
+    // show prefer:oldest's lea 161, with no warning (Nov 24, 2026).
+    for (const option of ['prefer:"oldest"', "prefer:'oldest'", "prefer:“oldest”"]) {
+      expect(readDisplayOptions(`bolt ${option}`).prefer, option).toBe("oldest");
+    }
+  });
+});
+
 describe("what's left to search", () => {
   it("is nothing for display options alone", () => {
     // Scryfall: "All of your terms were ignored." (Nov 2, 2026).
