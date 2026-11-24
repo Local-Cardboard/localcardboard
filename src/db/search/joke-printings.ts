@@ -24,7 +24,7 @@ const jokePrinting = sql`${joke.legalities}->>'vintage' = 'not_legal' AND (
   OR ${playtest}
   OR (${joke.borderColor} = 'silver' AND ${joke.layout} <> 'token'))`;
 
-// The oracle IDs of the cards whose printings `which` picks among the joke printings.
+// The oracle IDs of the printings `which` picks, each read as `joke`, its set as `joke_set`.
 function jokeCards(which: SQL): SQL {
   return sql`SELECT ${joke.oracleId}
   FROM ${cardPrinting} AS joke LEFT JOIN ${cardSet} AS joke_set ON ${jokeSet.code} = ${joke.setCode}
