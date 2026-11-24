@@ -17,8 +17,7 @@ export function operator(comparison: Comparison): SQL {
   return sql.raw(SQL_OPERATORS[comparison]);
 }
 
-// A number word's value as the number Postgres compares, 0 for a lone star or X, as
-// Scryfall reads one (readNumber). The words module has turned away any other value.
+// Throws on a value readNumber can't read; the words module has turned those away.
 export function numberIn(term: Term): SQL {
   const number = readValue(readNumber(term.value), "number");
   return sql`${number}::numeric`;

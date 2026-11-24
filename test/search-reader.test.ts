@@ -279,7 +279,6 @@ describe("reading search text", () => {
     expect(outline(read("pow>cmca").root)).toBe("and(pow>cmc, name:a)");
     expect(outline(read("mv>powx").root)).toBe("and(mv>pow, name:x)");
     expect(outline(read("pow>xtou").root)).toBe("and(pow>x, name:tou)");
-    // Only the stats and the mana value take a stat as their value.
     expect(outline(read("usd>toux").root)).toBe("usd>toux");
   });
 

@@ -304,14 +304,13 @@ class Reader {
       if (read.value === "") return this.skip(start, this.pos, "has no value");
       const word = canonicalWord(typed) ?? typed.toLowerCase();
       const { form, quote } = read;
-      // A number word's plain value (the words module's comparesNumbers) is cut off where
-      // its number ends, a lone star or X counting as one, as Scryfall's reader does, and
-      // what follows read as more search text: `cn:84a` is `cn:84 a`, `pow=0-1` is
-      // `pow=0 -1`, `pow=xx` is `pow=x x`, and `pow>toux` is `pow>tou x`. Scryfall keeps
-      // every other word's value whole (`s:10e`, `date=2011e`, `m:3ww`), and a number
-      // word's after its own minus sign (`-cn:84a`). Measured Oct 30 and Nov 24, 2026
-      // (research note §2, "Sets, collector numbers, set types and oracle IDs" and
-      // "Where a number word's value ends").
+      // A number word's plain value ends early (leadingValue), as Scryfall's reader ends
+      // it, and what follows is read as more search text: `cn:84a` is `cn:84 a`,
+      // `pow=0-1` is `pow=0 -1`, `pow=xx` is `pow=x x`, and `pow>toux` is `pow>tou x`.
+      // Scryfall keeps every other word's value whole (`s:10e`, `date=2011e`, `m:3ww`),
+      // and a number word's after its own minus sign (`-cn:84a`). Measured Oct 30 and
+      // Nov 24, 2026 (research note §2, "Sets, collector numbers, set types and oracle
+      // IDs" and "Where a number word's value ends").
       const leading = form === "plain" && !negated ? leadingValue(word, read.value) : undefined;
       if (leading !== undefined) this.pos -= read.value.length - leading.length;
       const value = leading ?? read.value;

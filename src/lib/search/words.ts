@@ -800,10 +800,9 @@ export function isPlusSignedNumber(word: string, value: string): boolean {
   return spec?.comparesNumbers === true && !spec.acceptsPlusSign && PLUS_SIGNED.test(value);
 }
 
-// Where Scryfall's reader ends the canonical word's plain value, when it ends it at all:
-// a number word's after its first number (stats.ts, LEADING_NUMBER), and a stat's or the
-// mana value's after the stat it names, when it names no number first (LEADING_SIDE). The
-// reader reads the rest as more search text. Every other word keeps its value whole.
+// Where Scryfall's reader ends the canonical word's plain value, or undefined where it
+// keeps it whole: a number word's after its first number, and a stat's or the mana
+// value's after the stat it names when no number comes first.
 export function leadingValue(word: string, value: string): string | undefined {
   if (wordSpec(word)?.comparesNumbers !== true) return undefined;
   const leading = LEADING_NUMBER.exec(value) ?? (isSide(word) ? LEADING_SIDE.exec(value) : null);

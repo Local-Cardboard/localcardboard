@@ -58,8 +58,6 @@ const STAR_OR_X = /^[*x]$/i;
 // pow=xx pow=x x and prints>xa prints>x a (research note §2).
 export const LEADING_NUMBER = new RegExp(`^(-?${UNSIGNED}|[*x])`, "i");
 
-// A number word's value as the number Postgres compares: as typed, or 0 for a lone star
-// or X.
 export function readNumber(typed: string): Read<string> {
   if (NUMBER.test(typed)) return { ok: true, value: typed };
   if (STAR_OR_X.test(typed)) return { ok: true, value: "0" };
