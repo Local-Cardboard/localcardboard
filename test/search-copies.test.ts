@@ -90,7 +90,9 @@ describe("the finish words", () => {
       { shop: "test-downtown", scryfallId: swords, finish: "foil" },
       { shop: "test-midtown", scryfallId: swords, finish: "etched" },
     ]);
-    for (const text of ["swords is:etched", "swords is:etch"]) {
+    // Scryfall: is:etchedfoil gives is:etched's 1,074 cards, and nothing with -is:etched
+    // (Nov 23, 2026).
+    for (const text of ["swords is:etched", "swords is:etch", "swords is:etchedfoil"]) {
       expect(await shown(text)).toEqual([["Swords to Plowshares", true, ["test-midtown"]]]);
     }
   });

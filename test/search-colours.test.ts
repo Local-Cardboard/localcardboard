@@ -164,13 +164,15 @@ describe("c: (colour)", () => {
 
   // Scryfall reads a number of colours as one digit from 0 to 5, and ignores any other
   // number with "Unknown color": c=6, c=05, id<10, and c= and id= with 400 nines each
-  // find every card (32,887 with date<2026-11-01; Nov 23, 2026).
+  // find every card (32,887 with date<2026-11-01; Nov 23, 2026). The warning names the
+  // lowest digit: “0” for c=05 and id<10, “2” for c=52.
   it("ignores a number of colours other than one digit from 0 to 5, with a warning", async () => {
     const nines = "9".repeat(400);
     for (const [text, reason] of [
       ["c=6", 'c: unknown colour "6"'],
       ["c=05", 'c: unknown colour "0"'],
-      ["id<10", 'id: unknown colour "1"'],
+      ["c=52", 'c: unknown colour "2"'],
+      ["id<10", 'id: unknown colour "0"'],
       [`c=${nines}`, 'c: unknown colour "9"'],
       [`id=${nines}`, 'id: unknown colour "9"'],
     ]) {
@@ -189,8 +191,10 @@ describe("c: (colour)", () => {
   it("ignores a value that isn't a colour, with a warning, and searches the rest", async () => {
     for (const [text, reason] of [
       ["c:xyz", 'c: unknown colour "x"'],
+      ["c:xwa", 'c: unknown colour "a"'],
+      ["id:yx", 'id: unknown colour "x"'],
       ["color:rc", "c: a card can't be both coloured and colourless"],
-      ["produces:colorless", 'produces: unknown mana colour "o"'],
+      ["produces:colorless", 'produces: unknown mana colour "e"'],
     ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
@@ -199,6 +203,33 @@ describe("c: (colour)", () => {
       ).toEqual(["Shock"]);
       const span = placeAfter("!shock ", text);
       expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
+    }
+  });
+
+  // Scryfall's answers with t:pest (Nov 23, 2026).
+  it("names the unknown character lowest in upper case, by code point, in lower case", async () => {
+    for (const [text, reason] of [
+      ["c:a^", 'c: unknown colour "a"'],
+      ["c:^a", 'c: unknown colour "a"'],
+      ["c:z^", 'c: unknown colour "z"'],
+      ["c:a=", 'c: unknown colour "="'],
+      ["c:^~", 'c: unknown colour "^"'],
+      ["c:🔥ａ", 'c: unknown colour "ａ"'],
+      ["c:ß^", 'c: unknown colour "s"'],
+      ["c:ı^", 'c: unknown colour "i"'],
+      ["c:µǧ", 'c: unknown colour "ǧ"'],
+      ["id:z^", 'id: unknown colour "z"'],
+      ["produces:z^", 'produces: unknown mana colour "z"'],
+    ]) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(
+        result.warnings.map((warning) => warning.reason),
+        text,
+      ).toEqual([reason]);
     }
   });
 });
@@ -330,7 +361,7 @@ describe("produces:", () => {
     expect((await find("produces:white")).warnings).toEqual([]);
     const result = await find("!shock produces:colourless");
     expect(result.warnings.map((warning) => warning.reason)).toEqual([
-      'produces: unknown mana colour "o"',
+      'produces: unknown mana colour "e"',
     ]);
   });
 
@@ -383,6 +414,36 @@ describe("produces:", () => {
     expect(await names("bolt produces<=m")).toEqual([]);
   });
 
+  // Scryfall, t:land date<2026-11-01: produces=6, produces:6 and produces>=6 give 86
+  // cards, produces>6 none, produces<=6 all 1,224; produces=7, :7, >=7, >7, <7, <=7,
+  // !=7, -produces=7, 8, 9, 05, 00, 06, 10, 11, 66 and 400 nines are ignored with
+  // "Unknown color", naming the lowest digit: “0” for 05 and 10, “7” for produces<=97
+  // (Nov 23, 2026).
+  it("ignores a number of kinds of mana other than one digit from 0 to 6, with a warning", async () => {
+    expect(await names("!shock produces<=6")).toEqual(["Shock"]);
+    expect(await names("!shock produces>6")).toEqual([]);
+    for (const [text, reason] of [
+      ["produces=7", 'produces: unknown mana colour "7"'],
+      ["produces>=7", 'produces: unknown mana colour "7"'],
+      ["produces<7", 'produces: unknown mana colour "7"'],
+      ["produces=05", 'produces: unknown mana colour "0"'],
+      ["produces=10", 'produces: unknown mana colour "0"'],
+      ["produces<=97", 'produces: unknown mana colour "7"'],
+      [`produces=${"9".repeat(400)}`, 'produces: unknown mana colour "9"'],
+    ] as const) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(
+        result.warnings.map((warning) => warning.reason),
+        text,
+      ).toEqual([reason]);
+    }
+  });
+
+  // Scryfall's produces=1.5 names “1”, reading past the "." (Nov 23, 2026), as ours does.
   it("ignores a number with letters or decimals, with a warning", async () => {
     for (const [text, reason] of [
       ["produces:2w", 'produces: unknown mana colour "2"'],

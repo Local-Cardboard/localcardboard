@@ -41,6 +41,21 @@ describe("Universes Beyond and the special foils", () => {
     expect(await everyPrinting("is:notub")).toEqual(FOUND.notuniversesbeyond);
   });
 
+  it("read Scryfall's other spellings, and a word with underscores or hyphens in it", async () => {
+    // Scryfall: is:surge gives is:surgefoil's 1,853 cards, is:galaxy is:galaxyfoil's 283
+    // and is:fracture is:fracturefoil's 70, each with a minus sign before its word
+    // nothing; with t:dragon date<2026-11-01, is:surge_foil, is:surge-foil and
+    // IS:SURGE-FOIL give is:surgefoil's 11 cards, and not:surge_foil -is:surgefoil's 467
+    // (Nov 23, 2026).
+    for (const text of ["is:surge", "is:surge_foil", "is:surge-foil", "IS:SURGE-FOIL"]) {
+      expect(await everyPrinting(text), text).toEqual(FOUND.surgefoil);
+    }
+    expect(await everyPrinting("is:galaxy")).toEqual(FOUND.galaxyfoil);
+    expect(await everyPrinting("is:fracture")).toEqual(FOUND.fracturefoil);
+    expect(await everyPrinting("is:notuniverses-beyond")).toEqual(FOUND.notuniversesbeyond);
+    expect(await everyPrinting("not:surge_foil")).toEqual(await everyPrinting("-is:surgefoil"));
+  });
+
   it("read has: as is:", async () => {
     for (const [word, found] of Object.entries(FOUND)) {
       expect(await everyPrinting(`has:${word}`), word).toEqual(found);

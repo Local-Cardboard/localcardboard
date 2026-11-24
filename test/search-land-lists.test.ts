@@ -66,7 +66,8 @@ describe("the land nicknames", () => {
   it("each find the cards on their list by every one of their aliases", async () => {
     // Scryfall: is:bikeland, is:cycleland and is:bicycleland give 10 cards; is:bondland,
     // is:crowdland, is:bbdland and is:battlebondland 10; is:bounceland and is:karoo 17;
-    // is:canopyland and is:canland 6 (Nov 2, 2026).
+    // is:canopyland and is:canland 6 (Nov 2, 2026), and is:canopy 6, nothing with
+    // -is:canopyland (Nov 23, 2026).
     for (const word of ["bikeland", "cycleland", "bicycleland"]) {
       expect(await names(`is:${word}`)).toEqual([SLOUGH]);
     }
@@ -76,7 +77,7 @@ describe("the land nicknames", () => {
     for (const word of ["bounceland", "karoo"]) {
       expect(await names(`is:${word}`)).toEqual([KAROO]);
     }
-    for (const word of ["canopyland", "canland"]) {
+    for (const word of ["canopyland", "canland", "canopy", "canopy_land"]) {
       expect(await names(`is:${word}`)).toEqual([CANOPY]);
     }
     // Scryfall: is:manland gives is:creatureland's 50 cards, and each without the other

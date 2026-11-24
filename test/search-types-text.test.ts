@@ -702,6 +702,30 @@ describe("ft: (flavour text)", () => {
     expect((await find("flavour:dove")).warnings).toEqual([]);
   });
 
+  it("takes a word's name with underscores or hyphens anywhere in it", async () => {
+    // Scryfall: t:pest flavor_text:x, flavor-text:x, fla_vor:x, _flavor:x and
+    // flavor-:x give ft:x's 2 cards, and t:pest ty-pe:legendary and t-:legendary
+    // t:legendary's 3 (Nov 23, 2026).
+    for (const text of ["flavor_text:dove", "Flavor-Text:dove", "fla_vor:dove", "_flavor:dove"]) {
+      expect(await names(text), text).toEqual(await names("ft:dove"));
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    expect(await names("-flavor_text:dove")).toEqual(await names("-ft:dove"));
+    expect(await names("ty-pe:creature")).toEqual(await names("t:creature"));
+    expect(await names("o_racle:flying")).toEqual(await names("o:flying"));
+  });
+
+  it("reads a word's name with two hyphens together in it as a name", async () => {
+    // Scryfall reads `--` as an em dash, which no word's name holds: t:pest
+    // flavor--text:x, t--:legendary and __flavor--text__:x find nothing, with no warning,
+    // and t:pest -flavor--text:x gives the 8 Pests (Nov 24, 2026).
+    for (const text of ["flavor--text:dove", "t--:creature", "__flavor--text__:dove"]) {
+      expect(await names(text), text).toEqual([]);
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    expect(await names("-flavor--text:dove")).toEqual(await names("-zzzzq"));
+  });
+
   it("takes a quoted phrase, punctuation and accents as written", async () => {
     // Scryfall (Oct 30, 2026): Voldaren Bloodcaster matches ft:"weddings? how quaint"
     // and ft:"weddings?  how quaint", not ft:"weddings how quaint"; Lim-Dûl's Hex
@@ -812,5 +836,53 @@ describe("rules text, keyword and flavour text words", () => {
       const span = { start: 0, end: text.length };
       expect(result.warnings, text).toEqual([{ text, kind, reason, span }]);
     }
+  });
+});
+
+// Scryfall (Nov 23, 2026, research note §2, "Quote marks"): a curly quote mark in a
+// value matches the straight one, plain, quoted or in a pattern. With date<2026-11-01,
+// o:don’t t:instant finds the 88 cards o:don't t:instant does, o:"can’t be blocked" the
+// 550 of o:"can't be blocked", o:'has “{t}: add' the 26 of o:'has "{t}: add', and
+// o:donʼt t:instant none; t:urza’s finds the 8 of t:urza's.
+describe("a curly quote mark in t:, o:, fo: and ft: (#572)", () => {
+  const KRYDLE = "Krydle of Baldur's Gate";
+
+  it("matches the straight one in rules text, a word, a phrase or a pattern", async () => {
+    expect(await names("o:doesn’t")).toEqual(["Alirios, Enraptured"]);
+    expect(await names("o:doesn‘t")).toEqual(await names("o:doesn't"));
+    expect(await names('o:"can’t be blocked"')).toEqual([KRYDLE]);
+    expect(await names("o:“can’t be blocked”")).toEqual([KRYDLE]);
+    expect(await names("o:/can’t be blocked/")).toEqual([KRYDLE]);
+    // Agents of HYDRA says it only in reminder text.
+    expect(await names('fo:"can’t be blocked"')).toEqual(["Agents of HYDRA", KRYDLE]);
+    expect(await names("fo:/can’t be blocked/")).toEqual(["Agents of HYDRA", KRYDLE]);
+  });
+
+  it("matches the straight one in flavour text, a double mark too", async () => {
+    // Firebolt: "There's more where that came from!"
+    expect(await names("ft:there’s")).toEqual(["Firebolt"]);
+    expect(await names("ft:'“there'")).toEqual(["Firebolt"]);
+    expect(await names("ft:/^“there’s/")).toEqual(["Firebolt"]);
+  });
+
+  it("matches the straight one in the type line, a known type's too", async () => {
+    await loadPrintings(database, typeWordLines);
+    const urzas = ["Urza's Mine", "Urza's Power Plant"];
+    expect(await names("t:urza’s")).toEqual(urzas);
+    expect(await names("t:“urza’s”")).toEqual(urzas);
+    expect(await names("t:/urza’s/")).toEqual(urzas);
+    expect(await names("t:land -t:urza’s")).toEqual(await names("t:land -t:urza's"));
+  });
+
+  it("matches whatever its capitals, with =, or negated", async () => {
+    expect(await names('O:"CAN’T BE BLOCKED"')).toEqual([KRYDLE]);
+    expect(await names('o="can’t be blocked"')).toEqual([KRYDLE]);
+    expect(await names(`!"${KRYDLE}" -o:"can’t be blocked"`)).toEqual([]);
+    expect(await names(`!"${KRYDLE}" -o:"can't be blocked"`)).toEqual([]);
+  });
+
+  it("leaves a mark that isn't a quote mark as written", async () => {
+    expect(await names('o:"canʼt be blocked"')).toEqual([]);
+    expect(await names('o:"can`t be blocked"')).toEqual([]);
   });
 });

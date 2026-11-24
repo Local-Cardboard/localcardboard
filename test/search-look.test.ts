@@ -337,6 +337,25 @@ describe("frame", () => {
     expect(await names("-frame:new")).toEqual(await names("frame:old"));
   });
 
+  it("takes a frame with underscores or hyphens anywhere in it", async () => {
+    // Scryfall: t:dragon frame:extended_art and frame:extended-art give
+    // frame:extendedart's 75 cards, frame:show_case frame:showcase's 73, frame:20_15
+    // frame:2015's 379, and frame:o_ld and frame:ret-ro frame:old's 70 (Nov 23, 2026).
+    const same = [
+      ["frame:extended_art", "frame:extendedart"],
+      ["frame:Extended-Art", "frame:extendedart"],
+      ["frame:show_case", "frame:showcase"],
+      ["frame:20_15", "frame:2015"],
+      ["frame:o_ld", "frame:old"],
+      ["frame:ret-ro", "frame:old"],
+      ["-frame:-2015", "-frame:2015"],
+    ];
+    for (const [text, meaning] of same) {
+      expect(await names(text!), text).toEqual(await names(meaning!));
+    }
+    expect(await names("frame:extended_art")).toEqual([DRYAD]);
+  });
+
   it("leaves out the printings with that frame when negated", async () => {
     // Scryfall: t:pest -frame:2015 gives the 4 Pest printings in another frame (Oct 30,
     // 2026).

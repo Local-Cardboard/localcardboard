@@ -92,24 +92,30 @@ function namedBits(value: string): number | undefined {
   return Object.hasOwn(namedColours, value) ? bitsOf(namedColours[value]!) : undefined;
 }
 
+// Scryfall's warning names the lowest character that isn't a colour letter, not the
+// first: it upper-cases the value, compares by code point and prints the one it picks
+// in lower case. c=52 names “2”, c:xwa “a”, c:a^ “a” (A is below ^), c:🔥ａ “ａ”, c:ß^
+// “s” (from SS) (Nov 23, 2026).
+function lowestUnknown(value: string): string | undefined {
+  return [...value.toUpperCase()]
+    .filter((letter) => !"WUBRGC".includes(letter))
+    .sort((a, b) => a.codePointAt(0)! - b.codePointAt(0)!)[0]
+    ?.toLowerCase();
+}
+
+// Scryfall reads a number of colours only as one digit from 0 to 5, and any other
+// number as colour letters it doesn't know (c=6, c=10).
 export function readColours(typed: string): Read<ColourValue> {
   const value = typed.toLowerCase();
-  // Scryfall reads a number of colours only as one digit from 0 to 5, and any other
-  // number as colour letters it doesn't know (c=6, c=10).
-  if (/^\d+$/.test(value) && !/^[0-5]$/.test(value)) {
-    return { ok: false, problem: `unknown colour "${value[0]}"` };
-  }
-  if (/^\d+$/.test(value)) return { ok: true, value: { kind: "count", count: Number(value) } };
+  if (/^[0-5]$/.test(value)) return { ok: true, value: { kind: "count", count: Number(value) } };
   if (MULTICOLOUR.has(value)) return { ok: true, value: { kind: "multicolour" } };
   // No colours: a value of marks alone, as Scryfall reads it (t:pest c:. finds every card).
   if (value === "") return { ok: true, value: { kind: "colours", bits: 0 } };
   if (COLOURLESS.has(value)) return { ok: true, value: { kind: "colourless" } };
   const named = namedBits(value);
   if (named !== undefined) return { ok: true, value: { kind: "colours", bits: named } };
-  const unknown = [...value].find((letter) => !"wubrgc".includes(letter));
-  if (unknown !== undefined || value === "") {
-    return { ok: false, problem: `unknown colour "${unknown ?? ""}"` };
-  }
+  const unknown = lowestUnknown(value);
+  if (unknown !== undefined) return { ok: false, problem: `unknown colour "${unknown}"` };
   if (value.includes("c")) {
     return { ok: false, problem: "a card can't be both coloured and colourless" };
   }
@@ -119,8 +125,9 @@ export function readColours(typed: string): Read<ColourValue> {
 export type ProducedMana =
   // Exactly these kinds of mana, as bits, colourless among them.
   | { kind: "mana"; bits: number }
-  // A number of kinds of mana, as typed, as in produces=2.
-  | { kind: "count"; count: string }
+  // A number of kinds of mana, as in produces=2: one digit from 0 to 6, as Scryfall
+  // reads it.
+  | { kind: "count"; count: number }
   // m or multicolour: two kinds of mana or more.
   | { kind: "multicolour" };
 
@@ -128,19 +135,19 @@ export type ProducedMana =
 // colour group's name, a number of kinds of mana, colourless counting as one, or m.
 // Scryfall's produces:white gives produces:w's 416 lands and produces:azorius
 // produces:wu's 223, but produces:colorless and produces:colourless are ignored;
-// !"Coral Atoll" ({U} and {C}) is produces=2 and produces:m (Nov 23, 2026).
+// !"Coral Atoll" ({U} and {C}) is produces=2 and produces:m. A number of kinds is one
+// digit from 0 to 6: Scryfall reads any other number as colour letters it doesn't know
+// (produces=7, produces=05; Nov 23, 2026).
 export function readProducedMana(typed: string): Read<ProducedMana> {
   const value = typed.toLowerCase();
-  if (/^\d+$/.test(value)) return { ok: true, value: { kind: "count", count: value } };
+  if (/^[0-6]$/.test(value)) return { ok: true, value: { kind: "count", count: Number(value) } };
   if (MULTICOLOUR.has(value)) return { ok: true, value: { kind: "multicolour" } };
   // No mana: a value of marks alone (t:land produces:. finds every land).
   if (value === "") return { ok: true, value: { kind: "mana", bits: 0 } };
   const named = namedBits(value);
   if (named !== undefined) return { ok: true, value: { kind: "mana", bits: named } };
-  const unknown = [...value].find((letter) => !"wubrgc".includes(letter));
-  if (unknown !== undefined || value === "") {
-    return { ok: false, problem: `unknown mana colour "${unknown ?? ""}"` };
-  }
+  const unknown = lowestUnknown(value);
+  if (unknown !== undefined) return { ok: false, problem: `unknown mana colour "${unknown}"` };
   const colours = bitsOf(value.replaceAll("c", "").toUpperCase());
   const bits = value.includes("c") ? colours | COLOURLESS_MANA_BIT : colours;
   return { ok: true, value: { kind: "mana", bits } };

@@ -69,9 +69,24 @@ describe("searching names", () => {
     expect(await names("bolt —")).toEqual(BOLTS);
     expect(await names("bolt ★")).toEqual([]);
     expect(await names("bolt #")).toEqual([]);
+    // Scryfall: t:goblin date<2026-11-01 with ’ or “ gives the 547 cards it does with ',
+    // and with ʼ none (Nov 23, 2026; #572).
+    expect(await names("bolt ’")).toEqual(BOLTS);
+    expect(await names("bolt “")).toEqual(BOLTS);
+    expect(await names("bolt ʼ")).toEqual([]);
     expect(await names("lightning // bolt")).toEqual(
       BOLTS.filter((name) => name.includes("Lightning")),
     );
+  });
+
+  // Scryfall reads `--` as an em dash, not as a minus sign: t:pest --blex and ---blex give
+  // Blex, as —blex does, where -blex and -—blex give the other 7 Pests, and t:pest pest --
+  // gives t:pest pest's 6 (Nov 24, 2026).
+  it("reads two hyphens before a word as part of the word, not as a minus sign", async () => {
+    expect(await names("--bolt")).toEqual(BOLTS);
+    expect(await names("---bolt")).toEqual(BOLTS);
+    expect(await names("bolt --")).toEqual(BOLTS);
+    expect(await names("-—bolt")).toEqual(await names("-bolt"));
   });
 
   // As on Scryfall, `protection: red` is the name words `protection` and `red`, and
@@ -150,6 +165,8 @@ describe("searching names", () => {
     expect(await names("name:/fire \\/\\/ ice/")).toEqual(["Fire // Ice"]);
     expect(await names("name:/LIM-DÛL/")).toEqual(["Lim-Dûl's Hex", "Lim-Dûl the Necromancer"]);
     expect(await names("name:/lim-dul/")).toEqual([]);
+    // Scryfall: name:/urza’s/ finds the 38 cards name:/urza's/ does (Nov 23, 2026; #572).
+    expect(await names("name:/lim-dûl’s/")).toEqual(["Lim-Dûl's Hex"]);
     expect(await names("name:/\\bbolt\\b/")).toEqual([
       "Emeritus of Conflict // Lightning Bolt",
       "Lightning Bolt",
