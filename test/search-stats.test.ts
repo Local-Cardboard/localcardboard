@@ -553,3 +553,58 @@ describe("a number with a plus sign", () => {
     expect(await names("!tarmogoyf -pow>+0")).toEqual(["Tarmogoyf"]);
   });
 });
+
+describe("a number in quotes", () => {
+  // Scryfall reads no quoted value as a number: t:pest pow="1", tou:"2", pt="3",
+  // pow='1', pow=“1”, POW="1" and pow="tou" give the 8 Pests with "Unknown keyword
+  // “pow”" (naming its own word), and mv="2" with "The value must be a number, or
+  // “even”/“odd”"; pow<"1", tou>"2", pt<"3", mv!="2", cmc<"2" and pow>'1' find nothing,
+  // with no warning, as Jace Beleren's loy>"3" does (Nov 24, 2026; research note §2).
+  it("is ignored with : or =, with a warning", async () => {
+    for (const [text, reason] of [
+      ['pow="1"', 'pow: "1" is in quotes'],
+      ["tou:'1'", 'tou: "1" is in quotes'],
+      ["pt=“3”", 'pt: "3" is in quotes'],
+      ['cmc="1"', 'mv: "1" is in quotes'],
+      ['POW="1"', 'pow: "1" is in quotes'],
+      ['-pow="1"', 'pow: "1" is in quotes'],
+      ['pow="tou"', 'pow: "tou" is in quotes'],
+    ] as const) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      const span = placeAfter("!shock ", text);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
+    }
+  });
+
+  it("finds nothing with any other comparison, with no warning", async () => {
+    for (const text of ['pow<"1"', "tou>'0'", "pt<“9”", 'mv!="0"', 'cmc<"5"', 'pow>="0"']) {
+      const result = await find(`!tarmogoyf ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+    expect(await names('!"Nissa, Steward of Elements" loy<"5"')).toEqual([]);
+    // A minus sign means "not", as Scryfall's syntax guide says (research note §2).
+    expect(await names('!tarmogoyf -pow>"1"')).toEqual(["Tarmogoyf"]);
+  });
+
+  it("reads mv's even and odd in quotes, as Scryfall does", async () => {
+    // Scryfall: t:pest mv:"odd", mv:“odd” and manavalue:"odd" find the 7 Pests mv:odd
+    // does, and mv:"EVEN", mv:'even' and cmc="even" the 1 of mv=even.
+    for (const text of ['mv:"odd"', "mv:“ODD”", "cmc='odd'"]) {
+      const result = await find(`!shock ${text}`);
+      expect(result.warnings, text).toEqual([]);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+    }
+    expect(await names('!shock mv="even"')).toEqual([]);
+  });
+});
