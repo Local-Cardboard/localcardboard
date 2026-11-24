@@ -56,7 +56,7 @@ npm run prove:search-text -- --text '-(-or)'   # one text, every property
 npm run prove:search-text -- --workers 4       # on 4 worker threads
 ```
 
-The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. `--text` checks one text directly.
+The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. On Nov 24, 2026 the usual scope of 33 pieces took 116.0 s with 8 workers and 136.6 s with 4, both while another `--deep` run loaded the server, so they are not a clean before and after. `--text` checks one text directly.
 
 Only one `--deep` run at a time is practical on this server. With 4 workers it took about 48 minutes alone, and five at the same time took three hours on Nov 24, 2026. Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
 
