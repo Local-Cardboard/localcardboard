@@ -59,6 +59,7 @@ const PIECES = [
   "c:", // a colour word, whose value is plain text from a slash too
   "cn:8", // a number word, whose value is cut off where its number ends
   "pow=x", // a lone X, which ends a number word's value as a number does
+  "pow=.", // a bare dot, read as 0, which ends a number word's value as a number does
   // A word that negates its own term, over an is: value, which ends at any mark but `_`
   // or a lone `-`: `not:x'a`, `not:x--` and `not:x++` read the rest as more text.
   "not:x",
