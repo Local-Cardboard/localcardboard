@@ -112,6 +112,37 @@ describe("searching names", () => {
     expect(await names("!bolt")).toEqual([]);
   });
 
+  // Scryfall (Nov 23, 2026): !“Lightning Bolt” and !'Lightning Bolt' find the 2 cards
+  // !"Lightning Bolt" finds.
+  it("reads curly and single quotes as quotes", async () => {
+    const bolts = ["Emeritus of Conflict // Lightning Bolt", "Lightning Bolt"];
+    expect(await names("!“Lightning Bolt”")).toEqual(bolts);
+    expect(await names("!'Lightning Bolt'")).toEqual(bolts);
+  });
+
+  // Scryfall (Nov 23, 2026): 'cause or bolt finds the 47 cards cause or bolt finds.
+  it("reads a quote mark with no mark of its kind after it as part of the word", async () => {
+    expect(await names("'cause or bolt")).toEqual(BOLTS);
+    expect(await names("“cause or bolt")).toEqual(BOLTS);
+  });
+
+  // Scryfall (Nov 23, 2026): !‘Henzie “Toolbox” Torre’ and !'Henzie “Toolbox” Torre'
+  // find Henzie "Toolbox" Torre, and !“Urza’s Saga” finds Urza's Saga.
+  it("matches a curly quote mark in an exact name as the straight one", async () => {
+    const henzie = editedLine(searchLine("Shock"), 7, {
+      name: 'Henzie "Toolbox" Torre',
+      oracle_id: "7a1e2c3d-4b5f-4e6a-8c7d-9e0f1a2b3c4d",
+    });
+    const saga = editedLine(searchLine("Shock"), 8, {
+      name: "Urza's Saga",
+      oracle_id: "8c2f3d4e-5b6a-4f7c-9e8d-0f1a2b3c4d5e",
+    });
+    await loadPrintings(database, [henzie, saga]);
+    expect(await names("!‘Henzie “Toolbox” Torre’")).toEqual(['Henzie "Toolbox" Torre']);
+    expect(await names("!'Henzie “Toolbox” Torre'")).toEqual(['Henzie "Toolbox" Torre']);
+    expect(await names("!“Urza’s Saga”")).toEqual(["Urza's Saga"]);
+  });
+
   // Each worked out on Scryfall, Oct 30, 2026: name:/^lightning bolt$/ gave Lightning
   // Bolt alone, name:/fire \/\/ ice/ gave Fire // Ice, and name:/lim-dul/ nothing.
   it("runs a name: pattern over the whole name, as written", async () => {
@@ -475,6 +506,33 @@ describe("did you mean", () => {
       });
       await loadPrintings(database, [henzie]);
       expect((await corrected("henzie toolbx torre"))?.search).toBe("henzie toolbox torre");
+    });
+
+    // A word that starts with a quote mark opens a quote when a later mark of its kind
+    // closes it (#558), so `light 'em up -o:don't` reads `'em up -o:don'` as one phrase.
+    it("writes a name so the rest of the search can't close a quote it opens", async () => {
+      const cards = [
+        ["Light 'Em Up", "lihgt em up"],
+        ["Urza's Saga", "urzas sagaa"],
+        ['Henzie "Toolbox" Torre', "henzie toolbx torre"],
+      ];
+      await loadPrintings(
+        database,
+        cards.map(([name], i) =>
+          editedLine(searchLine("Shock"), 7 + i, {
+            name,
+            oracle_id: `9d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6${i}`,
+          }),
+        ),
+      );
+      for (const [name, typed] of cards) {
+        for (const other of ["-o:don't", "-o:don’t", "-o:‘em", "-o:'em", '-o:"em"']) {
+          for (const text of [`${typed} ${other}`, `${other} ${typed}`]) {
+            const link = (await corrected(text))?.search;
+            expect(await names(link!), `${text} gives ${link}`).toEqual([name]);
+          }
+        }
+      }
     });
 
     // As Scryfall's link: `//` matches every name as a plain word (#184).

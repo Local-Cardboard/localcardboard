@@ -416,6 +416,8 @@ describe("setting the sort", () => {
     expect(sort("bolt   order:name  ", "cmc")).toBe("bolt   order:cmc  ");
     expect(sort("")).toBe("order:usd");
     expect(sort('"lightning bolt')).toBe('"lightning bolt" order:usd');
+    expect(sort("'lightning bolt")).toBe("'lightning bolt order:usd");
+    expect(sort("(“lightning bolt")).toBe("(“lightning bolt) order:usd");
     expect(sort("(bolt or shock")).toBe("(bolt or shock) order:usd");
     expect(sort("(bolt or shock order:cmc")).toBe("(bolt or shock) order:usd");
   });

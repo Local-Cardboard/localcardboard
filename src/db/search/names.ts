@@ -26,7 +26,10 @@ function nameCondition(term: Term): SQL {
   }
   const value = sql`${term.value}::text`;
   if (term.exact) {
-    const folded = unaccentedLower(value);
+    // A curly quote mark matches the straight one, which is the only kind card names use:
+    // on Scryfall !‘Henzie “Toolbox” Torre’ and !“Urza’s Saga” find the card (Nov 23, 2026).
+    const straight = term.value.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+    const folded = unaccentedLower(sql`${straight}::text`);
     return sql`${cardPrinting.exactNames} @> ARRAY[${folded}]`;
   }
   // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds
@@ -176,7 +179,8 @@ function correctedSearch(text: string, rest: Part[], name: string): string {
 // words even when typed in quotes, and without the name's own `"` and `:`, so Henzie
 // "Toolbox" Torre gives `henzie toolbox torre` and Circle of Protection: Red gives
 // `circle of protection red`. In quotes when plain words would still read as something
-// else.
+// else, or when a word starts with `'`, which a mark in the rest of the search would
+// close: `light 'em up -o:don't` reads `'em up -o:don'` as one phrase (#558).
 function spelledForLink(name: string): string {
   const lower = name.toLowerCase().replace(/[":]/g, "");
   const { root, skipped } = readAnyLength(lower);
@@ -194,6 +198,7 @@ function spelledForLink(name: string): string {
     )
     .map((term) => term.value);
   const plain =
+    !/(^|\s)'/.test(lower) &&
     skipped.length === 0 &&
     words.length === parts.length &&
     words.join(" ") === lower.split(/\s+/).join(" ");

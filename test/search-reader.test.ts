@@ -71,6 +71,82 @@ describe("reading search text", () => {
     expect(only("!fire")).toMatchObject({ value: "fire", form: "plain", exact: true });
   });
 
+  // Scryfall (Nov 23, 2026): !"Lightning Bolt", !“Lightning Bolt”, !'Lightning Bolt',
+  // !‘Lightning Bolt’, !“Lightning Bolt", !”Lightning Bolt“ and !‘Lightning Bolt' each
+  // find 2 cards, and !'Lightning Bolt", !"Lightning Bolt' and !“Lightning Bolt’ none.
+  // !'Henzie "Toolbox" Torre' and !“Urza's Saga” each find the card, and !'Urza's Saga'
+  // and !“Henzie "Toolbox" Torre” don't.
+  it("reads curly and single quotes as quotes: one of a kind opens, the next of that kind closes", () => {
+    for (const text of [
+      "!“Lightning Bolt”",
+      "!'Lightning Bolt'",
+      "!‘Lightning Bolt’",
+      '!“Lightning Bolt"',
+      "!”Lightning Bolt“",
+      "!‘Lightning Bolt'",
+    ]) {
+      expect(only(text), text).toMatchObject({
+        value: "Lightning Bolt",
+        form: "quoted",
+        exact: true,
+        span: { start: 0, end: text.length },
+      });
+    }
+    expect(only("o:“enters tapped”")).toMatchObject({ word: "o", value: "enters tapped" });
+    expect(only("o:'enters tapped'")).toMatchObject({ word: "o", value: "enters tapped" });
+    expect(only(`!'Henzie "Toolbox" Torre'`)).toMatchObject({ value: 'Henzie "Toolbox" Torre' });
+    expect(only("!“Urza's Saga”")).toMatchObject({ value: "Urza's Saga" });
+    expect(read("!'Urza's Saga'").terms[0]).toMatchObject({ value: "Urza", form: "quoted" });
+    expect(read('!“Henzie "Toolbox" Torre”').terms[0]).toMatchObject({ value: "Henzie " });
+  });
+
+  // Scryfall (Nov 23, 2026): 'cause or bolt, ‘cause or bolt, “cause or bolt and
+  // "cause or bolt each find the 47 cards cause or bolt finds; o:'em t:sorcery
+  // date<2026-11-01 and t:sorcery date<2026-11-01 o:'em find Light 'Em Up, and o:'em up
+  // finds it too. With a mark of the kind later, the quote opens: 'cause or bolt o:don't,
+  // ‘cause or bolt o:don’t and “cause or bolt o:"don't" find nothing.
+  it("reads a quote mark with no mark of its kind after it as part of the word", () => {
+    expect(outline(read("'cause or bolt").root)).toBe("or(name:'cause, name:bolt)");
+    expect(outline(read("“cause or bolt").root)).toBe("or(name:“cause, name:bolt)");
+    expect(outline(read("o:'em t:sorcery date<2026-11-01").root)).toBe(
+      "and(o:'em, t:sorcery, date<2026-11-01)",
+    );
+    expect(outline(read("t:sorcery date<2026-11-01 o:'em").root)).toBe(
+      "and(t:sorcery, date<2026-11-01, o:'em)",
+    );
+    expect(outline(read("o:'em up").root)).toBe("and(o:'em, name:up)");
+    expect(read(`!'Lightning Bolt"`).terms[0]).toMatchObject({
+      value: "'Lightning",
+      form: "plain",
+      exact: true,
+    });
+    expect(outline(read("“cause o:'enters tapped'").root)).toBe(
+      "and(name:“cause, o:enters tapped)",
+    );
+    expect(outline(read("'cause or bolt o:don't").root)).toBe(
+      "and(name:cause or bolt o:don, name:t)",
+    );
+    expect(outline(read("‘cause or bolt o:don’t").root)).toBe(
+      "and(name:cause or bolt o:don, name:t)",
+    );
+  });
+
+  // Scryfall (Nov 23, 2026): o:don't t:instant finds the 88 cards o:"don't" t:instant
+  // does, urza's the 31 "urza's" does, and !„Lightning Bolt“, !«Lightning Bolt» and
+  // !`Lightning Bolt` find nothing.
+  it("reads an apostrophe inside a word, and other marks, as part of the word", () => {
+    expect(only("o:don't")).toMatchObject({ value: "don't", form: "plain" });
+    expect(outline(read("urza's saga").root)).toBe("and(name:urza's, name:saga)");
+    expect(read("!«Lightning Bolt»").terms[0]).toMatchObject({
+      value: "«Lightning",
+      form: "plain",
+    });
+    expect(read("!`Lightning Bolt`").terms[0]).toMatchObject({
+      value: "`Lightning",
+      form: "plain",
+    });
+  });
+
   it("reads a minus sign as negation", () => {
     expect(only("-bolt")).toMatchObject({
       value: "bolt",
@@ -215,6 +291,9 @@ describe("reading search text", () => {
     expect(dangling.skipped.map((skipped) => skipped.text)).toEqual(["and"]);
     expect(outline(read("(bolt or shock").root)).toBe("or(name:bolt, name:shock)");
     expect(only('"lightning bolt')).toMatchObject({ value: "lightning bolt", form: "quoted" });
+    expect(read('"lightning bolt').unclosed).toBe('"');
+    expect(read("'lightning bolt").unclosed).toBe("");
+    expect(read("“lightning bolt").unclosed).toBe("");
   });
 });
 
@@ -241,6 +320,11 @@ describe("writing search text", () => {
       '"lightning bolt',
       "(bolt or shock",
       "cube:vintage foo:bar",
+      `!'Henzie "Toolbox" Torre'`,
+      "o:“enters tapped” o:'draw a card'",
+      `'a ” b`,
+      "“cause o:'enters tapped'",
+      `'cause o:"draw a card"`,
     ];
     for (const text of texts) {
       const first = read(text).root;

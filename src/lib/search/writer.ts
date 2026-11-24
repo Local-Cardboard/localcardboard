@@ -42,7 +42,7 @@ function writeTerm(term: Term): string {
 function writeBare(term: Term): string {
   if (SHORTHANDS.has(term.typed)) return term.typed;
   const head = term.exact ? "!" : term.typed === "" ? "" : term.typed + term.comparison;
-  return head + writeValue(term.value, term.form);
+  return head + writeValue(term);
 }
 
 function readsBackAs(text: string, term: Term): boolean {
@@ -53,8 +53,8 @@ function readsBackAs(text: string, term: Term): boolean {
 // What a term reads as; its treatment follows from these.
 const TERM_FIELDS = ["word", "typed", "comparison", "value", "form", "exact", "negated"] as const;
 
-function writeValue(value: string, form: Term["form"]): string {
-  if (form === "quoted") return `"${value}"`;
+function writeValue({ value, form, quote }: Term): string {
+  if (form === "quoted") return `${quote}${value}${quote}`;
   if (form === "regex") return `/${value}/`;
   return value;
 }
