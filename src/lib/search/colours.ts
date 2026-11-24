@@ -79,9 +79,14 @@ function namedBits(value: string): number | undefined {
 }
 
 // Scryfall's warning names the lowest character that isn't a colour letter, not the
-// first: c=52 names “2”, c:xwa “a”, produces:colorless “e” (Nov 23, 2026).
+// first: it upper-cases the value, compares by code point and prints the one it picks
+// in lower case. c=52 names “2”, c:xwa “a”, c:a^ “a” (A is below ^), c:🔥ａ “ａ”, c:ß^
+// “s” (from SS) (Nov 23, 2026).
 function lowestUnknown(value: string): string | undefined {
-  return [...value].filter((letter) => !"wubrgc".includes(letter)).sort()[0];
+  return [...value.toUpperCase()]
+    .filter((letter) => !"WUBRGC".includes(letter))
+    .sort((a, b) => a.codePointAt(0)! - b.codePointAt(0)!)[0]
+    ?.toLowerCase();
 }
 
 // Scryfall reads a number of colours only as one digit from 0 to 5, and any other
