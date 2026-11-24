@@ -15,10 +15,11 @@ export function straightQuoteMarks(value: string): string {
 }
 
 // A typed value's marks as Scryfall reads them against a card's name or text: a curly
-// quote mark as the straight one, and an en dash, which no card's name or text holds,
-// as the em dash (research note §2, "Other typed marks").
+// quote mark as the straight one, and an en dash or two hyphens together, paired from
+// the left, as the em dash. No card's name or text holds either (research note §2,
+// "Other typed marks").
 export function marksAsRead(value: string): string {
-  return straightQuoteMarks(value).replace(/–/g, "—");
+  return straightQuoteMarks(value).replace(/–|--/g, "—");
 }
 
 // Letters and digits only: for plain name words and the name order (decision 70). In

@@ -613,6 +613,45 @@ describe("search words", () => {
     }
   });
 
+  // Scryfall reads no number word's quoted value as a number: with : or = it ignores the
+  // term, and with any other comparison the term finds nothing, with no warning. cn:
+  // matches it as a whole collector number, mv: reads even and odd in it, and date: reads
+  // it as a date (Nov 24, 2026; research note §2).
+  it("reads no number word's quoted value as a number", () => {
+    const typedWords = [
+      ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "year", "edhrec"],
+      ...["prints", "sets", "paperprints", "papersets", "artists", "illustrations"],
+      ...["usd", "usdfoil", "shopprice"],
+    ];
+    for (const typed of typedWords) {
+      for (const value of ['"1"', "'1'", "“1”", '"abc"']) {
+        for (const comparison of [":", "="]) {
+          const term = only(`${typed}${comparison}${value}`);
+          expect(term.treatment, `${typed}${comparison}${value}`).toEqual({
+            kind: "unknown",
+            reason: `${term.word}: "${term.value}" is in quotes`,
+          });
+        }
+        for (const comparison of ["!=", "<", "<=", ">", ">="]) {
+          const text = `${typed}${comparison}${value}`;
+          expect(only(text).treatment, text).toEqual({ kind: "searched" });
+        }
+      }
+    }
+    for (const text of [
+      'cn:"84a"',
+      'number="2461449601"',
+      'cn>"104"',
+      'date:"2021"',
+      'mv:"EVEN"',
+      "cmc='odd'",
+      'mv!="even"',
+    ]) {
+      expect(only(text).treatment, text).toEqual({ kind: "searched" });
+    }
+    expect(only('mv="ev"').treatment).toEqual({ kind: "unknown", reason: 'mv: "ev" is in quotes' });
+  });
+
   // Scryfall ignores each number word's value past 2,461,449,600 either side of 0, with
   // "Value out of range": each word with =, pow with every comparison (Nov 23, 2026;
   // research note §2).
