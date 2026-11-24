@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldName, marksAsRead, unaccentedLower } from "@/db/fold";
+import { foldName, holdsControlCharacter, marksAsRead, unaccentedLower } from "@/db/fold";
 import { rows, type TimedRead } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
@@ -33,6 +33,7 @@ function nameCondition(term: Term): SQL {
     const folded = unaccentedLower(value);
     return sql`${cardPrinting.exactNames} @> ARRAY[${folded}]`;
   }
+  if (holdsControlCharacter(read)) return sql`FALSE`;
   // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds
   // Fire // Ice and Sword of Fire and Ice (#184). Any other word with no letters or
   // digits left matches none.

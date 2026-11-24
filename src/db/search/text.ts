@@ -1,5 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import { foldName, marksAsRead } from "@/db/fold";
+import { foldName, holdsControlCharacter, marksAsRead } from "@/db/fold";
 import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
@@ -166,8 +166,9 @@ function keywordCondition(term: Term): SQL {
 // known though no paper card has it, so it finds nothing; kw:fly is unknown.
 function keywordCheck(term: Term): ValueCheck {
   const folded = foldName(sql`${term.value}::text`);
+  const listed = sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`;
   return {
-    known: sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`,
+    known: holdsControlCharacter(term.value) ? sql`FALSE` : listed,
     reason: `unknown keyword "${term.value}"`,
   };
 }
