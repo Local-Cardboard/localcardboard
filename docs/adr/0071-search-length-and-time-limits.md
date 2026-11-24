@@ -5,7 +5,7 @@ date: Oct 29, 2026
 
 # Limits on search length and running time
 
-A search may be up to 1,000 characters (Scryfall's limit); one still running after 5 seconds is stopped and the player is asked to narrow it, so one search can't slow the shared server
+A search may be up to 1,000 characters (the limit Scryfall's API docs state, though its search answers longer ones, #632); one still running after 5 seconds is stopped and the player is asked to narrow it, so one search can't slow the shared server
 
 **Why:**
 
