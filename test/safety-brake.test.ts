@@ -131,6 +131,13 @@ describe("the message", () => {
     );
   });
 
+  it("names a share whose counts are too big to multiply exactly", () => {
+    const huge = Number.MAX_SAFE_INTEGER;
+    expect(describeLetThrough({ what: "rows", wouldGo: huge, outOf: huge })).toMatch(
+      /^--allow-missing let 9007199254740991 of 9007199254740991 rows \(100\.0+%\) go$/,
+    );
+  });
+
   const rowCounts = {
     testPriceFile: 37,
     thousand: 1000,
