@@ -584,7 +584,8 @@ describe("search words", () => {
   });
 
   // Scryfall ignores each number word's value past 2,461,449,600 either side of 0, with
-  // "Value out of range", whatever the comparison (Nov 23, 2026; research note §2).
+  // "Value out of range": each word with =, pow with every comparison (Nov 23, 2026;
+  // research note §2).
   it("ignores a number word's value out of Scryfall's range", () => {
     const typedWords = [
       ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "cn", "number", "year"],
