@@ -816,11 +816,10 @@ describe("rules text, keyword and flavour text words", () => {
 });
 
 // Scryfall (Nov 23, 2026, research note §2, "Quote marks"): a curly quote mark in a
-// value matches the straight one, in every word, plain, quoted or in a pattern.
-// o:don’t t:instant date<2026-11-01 finds the 88 cards o:don't does, o:"can’t be
-// blocked" date<2026-11-01 the 550 of o:"can't be blocked", t:urza’s the 8 of t:urza's,
-// and o:'has “{t}: add' date<2026-11-01 the 26 of o:'has "{t}: add'; o:donʼt finds
-// nothing.
+// value matches the straight one, plain, quoted or in a pattern. With date<2026-11-01,
+// o:don’t t:instant finds the 88 cards o:don't t:instant does, o:"can’t be blocked" the
+// 550 of o:"can't be blocked", o:'has “{t}: add' the 26 of o:'has "{t}: add', and
+// o:donʼt t:instant none; t:urza’s finds the 8 of t:urza's.
 describe("a curly quote mark in t:, o:, fo: and ft: (#572)", () => {
   const KRYDLE = "Krydle of Baldur's Gate";
 

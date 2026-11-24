@@ -65,10 +65,11 @@ const FOUND_BY_URZA = ["urza's", "urzan"];
 // `o:` and `fo:` match a word or quoted phrase inside one face's rules text, whatever
 // its capitals, punctuation and accents as written but for a curly quote mark
 // (textMatches; Scryfall: o:"flying haste" finds nothing, o:khârn finds Khârn the
-// Betrayer and o:kharn nothing; Oct 30, 2026). A run of spaces counts as one, as on Scryfall (o:"draw  a card" finds what o:"draw a card"
-// does). `o:` reads the text without reminder text, `fo:` with it. A pattern runs
-// over one face at a time too, so it can't run from one face into the other (q38:
-// `!"Westvale Abbey" o:/token(.|\n)*indestructible/` matches nothing).
+// Betrayer and o:kharn nothing; Oct 30, 2026). A run of spaces counts as one, as on
+// Scryfall (o:"draw  a card" finds what o:"draw a card" does). `o:` reads the text
+// without reminder text, `fo:` with it. A pattern runs over one face at a time too,
+// so it can't run from one face into the other (q38: `!"Westvale Abbey"
+// o:/token(.|\n)*indestructible/` matches nothing).
 function rulesTextCondition(term: Term): SQL {
   return someFaceMatches(rulesTextFaces(term), term);
 }
@@ -121,12 +122,12 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
 // In both, a curly quote mark matches the straight one: on Scryfall o:don’t t:instant
 // date<2026-11-01 finds the 88 cards o:don't does (Nov 23, 2026).
 function textMatches(text: SQLWrapper, term: Term): SQL {
-  const typed = straightQuoteMarks(term.value);
+  const straight = straightQuoteMarks(term.value);
   if (term.form === "regex") {
-    const pattern = postgresPattern(typed);
+    const pattern = postgresPattern(straight);
     return sql`${text} ~ ${pattern}`;
   }
-  const inside = `%${likeEscaped(typed.replace(/\s+/g, " "))}%`;
+  const inside = `%${likeEscaped(straight.replace(/\s+/g, " "))}%`;
   return sql`${text} ILIKE ${inside}`;
 }
 

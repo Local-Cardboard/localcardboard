@@ -22,12 +22,12 @@ export const nameWords: WordGroup = {
 // each, a curly quote mark is the straight one: on Scryfall !“Urza’s Saga” finds Urza's
 // Saga (Nov 23, 2026).
 function nameCondition(term: Term): SQL {
-  const typed = straightQuoteMarks(term.value);
+  const straight = straightQuoteMarks(term.value);
   if (term.form === "regex") {
-    const pattern = postgresPattern(typed);
+    const pattern = postgresPattern(straight);
     return sql`${cardPrinting.name} ~ ${pattern}`;
   }
-  const value = sql`${typed}::text`;
+  const value = sql`${straight}::text`;
   if (term.exact) {
     const folded = unaccentedLower(value);
     return sql`${cardPrinting.exactNames} @> ARRAY[${folded}]`;
@@ -35,7 +35,7 @@ function nameCondition(term: Term): SQL {
   // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds
   // Fire // Ice and Sword of Fire and Ice (#184). Any other word with no letters or
   // digits left matches none.
-  if (PUNCTUATION_ONLY.test(typed)) return sql`TRUE`;
+  if (PUNCTUATION_ONLY.test(straight)) return sql`TRUE`;
   const folded = foldName(value);
   return sql`(${folded} <> '' AND ${cardPrinting.foldedName} LIKE '%' || ${folded} || '%')`;
 }
