@@ -357,6 +357,16 @@ describe("did you mean", () => {
       );
     });
 
+    it("keeps an ignored term in brackets with a term the search uses, and drops brackets of only ignored terms", async () => {
+      expect(
+        (await corrected("lightening bolt (kw:fly or t:instant) include:unstocked order:usd"))
+          ?.search,
+      ).toBe("lightning bolt (kw:fly or t:instant) include:unstocked order:usd");
+      expect((await corrected("lightening bolt (kw:fly or kw:swim)"))?.search).toBe(
+        "lightning bolt",
+      );
+    });
+
     // #549.
     it("keeps the display options as typed, in their place, those a later one replaces too", async () => {
       const shownAs = (text: string) => {
