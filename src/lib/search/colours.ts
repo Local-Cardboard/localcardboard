@@ -10,8 +10,10 @@ export const COLOURLESS_MANA_BIT = 32;
 
 // A value of c: or id:.
 export type ColourValue =
-  // Exactly these colours, as bits; 0 is colourless.
+  // Exactly these colours, as bits; 0 is none, as a value of marks alone reads (c:.).
   | { kind: "colours"; bits: number }
+  // c, colorless or colourless.
+  | { kind: "colourless" }
   // A number of colours, as in c=2: one digit from 0 to 5, as Scryfall reads it.
   | { kind: "count"; count: number }
   // m or multicolor: two colours or more.
@@ -74,6 +76,18 @@ const MULTICOLOUR = new Set([
 ]);
 const COLOURLESS = new Set(["c", "colorless", "colourless"]);
 
+// The marks Scryfall drops from a colour word's value before reading it, a pattern's
+// slashes among them: t:pest c:/b/ and c:"/b/" are c:b, t:dragon c:/b|r/, c:/[br]/,
+// c:b"r and c:rak.dos are c:br, and t:pest c=-1 is c=1. It names # + = ^ and ~ as
+// unknown colours (c:w#, c:/b+/). Marks outside ASCII it drops only in part, and some
+// accented letters it reads as their letter; ours drops and folds none (#606;
+// Nov 23, 2026).
+const MARKS = /[!"$%&'*,\-./:;<>?@[\\\]_`{|}]/g;
+
+export function withoutMarks(typed: string): string {
+  return typed.replace(MARKS, "");
+}
+
 function namedBits(value: string): number | undefined {
   return Object.hasOwn(namedColours, value) ? bitsOf(namedColours[value]!) : undefined;
 }
@@ -87,7 +101,9 @@ export function readColours(typed: string): Read<ColourValue> {
   }
   if (/^\d+$/.test(value)) return { ok: true, value: { kind: "count", count: Number(value) } };
   if (MULTICOLOUR.has(value)) return { ok: true, value: { kind: "multicolour" } };
-  if (COLOURLESS.has(value)) return { ok: true, value: { kind: "colours", bits: 0 } };
+  // No colours: a value of marks alone, as Scryfall reads it (t:pest c:. finds every card).
+  if (value === "") return { ok: true, value: { kind: "colours", bits: 0 } };
+  if (COLOURLESS.has(value)) return { ok: true, value: { kind: "colourless" } };
   const named = namedBits(value);
   if (named !== undefined) return { ok: true, value: { kind: "colours", bits: named } };
   const unknown = [...value].find((letter) => !"wubrgc".includes(letter));
@@ -117,6 +133,8 @@ export function readProducedMana(typed: string): Read<ProducedMana> {
   const value = typed.toLowerCase();
   if (/^\d+$/.test(value)) return { ok: true, value: { kind: "count", count: value } };
   if (MULTICOLOUR.has(value)) return { ok: true, value: { kind: "multicolour" } };
+  // No mana: a value of marks alone (t:land produces:. finds every land).
+  if (value === "") return { ok: true, value: { kind: "mana", bits: 0 } };
   const named = namedBits(value);
   if (named !== undefined) return { ok: true, value: { kind: "mana", bits: named } };
   const unknown = [...value].find((letter) => !"wubrgc".includes(letter));

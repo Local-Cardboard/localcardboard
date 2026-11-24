@@ -191,7 +191,6 @@ describe("c: (colour)", () => {
       ["c:xyz", 'c: unknown colour "x"'],
       ["color:rc", "c: a card can't be both coloured and colourless"],
       ["produces:colorless", 'produces: unknown mana colour "o"'],
-      ["id:/g/", "id: takes no pattern"],
     ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
