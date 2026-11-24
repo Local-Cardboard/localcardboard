@@ -66,9 +66,17 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
       `${problem} (${stock.shop}'s stock line of printing ${line.scryfallId}: ` +
         `${line.finish}, ${line.condition}, ${line.lang})`,
     );
+  const refusePrice = (line: ShopStockLine, shown: string | null) =>
+    refuse(
+      line,
+      "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
+        `to the cent, not ${shown}`,
+    );
   // JSON would turn a count that isn't a whole number into no count at all, so the
   // write would quietly keep the line as just "in stock" (Greptile on #188), and a
-  // price passed as the number NaN into no price (#583).
+  // price passed as the number NaN into no price (#583). Postgres's JSON can't carry
+  // U+0000 or half of a surrogate pair, so a price holding one would fail the price
+  // question below whole; quoted as JSON, the value shows that character.
   for (const line of stock.lines) {
     if ("quantity" in line && !Number.isSafeInteger(line.quantity)) {
       throw refuse(line, `a stock line's count must be a whole number, not ${line.quantity}`);
@@ -76,15 +84,12 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
     if (line.shopPrice !== null && typeof line.shopPrice !== "string") {
       throw refuse(line, `a stock line's shop price must be text, not ${line.shopPrice}`);
     }
+    if (line.shopPrice !== null && /[\0\p{Surrogate}]/u.test(line.shopPrice)) {
+      throw refusePrice(line, JSON.stringify(line.shopPrice));
+    }
   }
   const refusedPrice = await firstRefusedShopPrice(db, stock.lines);
-  if (refusedPrice) {
-    throw refuse(
-      refusedPrice,
-      "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
-        `to the cent, not ${refusedPrice.shopPrice}`,
-    );
-  }
+  if (refusedPrice) throw refusePrice(refusedPrice, refusedPrice.shopPrice);
   const lines = stock.lines.map((line) => {
     const quantity = "quantity" in line ? line.quantity : null;
     return {
