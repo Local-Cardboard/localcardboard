@@ -57,7 +57,6 @@ interface WordSpec extends ValueSpec {
   // where its number ends (reader.ts, splitsAtNumber). Its number words take no plus
   // sign: with : or = they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other
   // comparison `pow>=+0` finds nothing, with no warning (Oct 30, 2026; research note §2).
-  // They ignore a plain number out of range (`isOutOfRange` in stats.ts).
   comparesNumbers?: boolean;
   // Whether a number word accepts a value with a plus sign, reading it as any other
   // value, as cn: does (`cn=+5` finds nothing, with no warning; research note §2).
