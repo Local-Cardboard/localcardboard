@@ -434,6 +434,33 @@ describe("did you mean", () => {
       expect((await corrected("henzie toolbx torre"))?.search).toBe("henzie toolbox torre");
     });
 
+    // A word that starts with a quote mark opens a quote when a later mark of its kind
+    // closes it (#558), so `light 'em up -o:don't` reads `'em up -o:don'` as one phrase.
+    it("writes a name so the rest of the search can't close a quote it opens", async () => {
+      const cards = [
+        ["Light 'Em Up", "lihgt em up"],
+        ["Urza's Saga", "urza's sgaa"],
+        ['Henzie "Toolbox" Torre', "henzie toolbx torre"],
+      ];
+      await loadPrintings(
+        database,
+        cards.map(([name], i) =>
+          editedLine(searchLine("Shock"), 7 + i, {
+            name,
+            oracle_id: `9d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6${i}`,
+          }),
+        ),
+      );
+      for (const [name, typed] of cards) {
+        for (const other of ["-o:don't", "-o:don’t", "-o:‘em", "-o:'em", '-o:"em']) {
+          for (const text of [`${typed} ${other}`, `${other} ${typed}`]) {
+            const link = (await corrected(text))?.search;
+            expect(await names(link!), `${text} gives ${link}`).toEqual([name]);
+          }
+        }
+      }
+    });
+
     // As Scryfall's link: `//` matches every name as a plain word (#184).
     it("writes a name holding a word of punctuation alone as plain words", async () => {
       const fireIce = editedLine(searchLine("Shock"), 7, {
