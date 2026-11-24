@@ -48,3 +48,33 @@ describe("Chromium under a long temp folder", () => {
     30_000,
   );
 });
+
+describe("Chromium's view from browser.ts' launch()", () => {
+  // A transition's keyframes read in device pixels only under Chromium's own
+  // scale factor, as on a Retina screen (#248); an emulated one reads -2px.
+  it.skipIf(!chromium).each([
+    [1, 375],
+    [2, 375],
+    [3, 375],
+    [2, 1200],
+  ])(
+    "at density %i is %i × 900 CSS px, with the density as its own scale factor",
+    async (density, width) => {
+      const launched = await launch({ density, width });
+      try {
+        await launched.page.setContent('<div style="transition: transform 10s linear"></div>');
+        const seen = await launched.page.evaluate(() => {
+          const div = document.querySelector("div")!;
+          div.getBoundingClientRect();
+          div.style.transform = "translateY(-2px)";
+          const [, to] = (div.getAnimations()[0]!.effect as KeyframeEffect).getKeyframes();
+          return [innerWidth, innerHeight, devicePixelRatio, to!.transform];
+        });
+        expect(seen).toEqual([width, 900, density, `translateY(-${2 * density}px)`]);
+      } finally {
+        await launched.browser.close();
+      }
+    },
+    30_000,
+  );
+});
