@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
-import { operator } from "./compare";
+import { numberIn, operator } from "./compare";
 import { RARITIES, rarityPlace } from "./rarities";
 import type { WordGroup } from "./word-group";
 
@@ -27,5 +27,5 @@ function rarityCondition(term: Term): SQL {
 // edhrec>=0 finds nothing; Oct 30, 2026), so a minus sign finds it: -edhrec<1 is "not
 // ranked below 1", as Scryfall's syntax guide reads a minus sign (research note §2).
 function edhrecRankCondition(term: Term): SQL {
-  return sql`coalesce(${cardPrinting.edhrecRank} ${operator(term.comparison)} ${term.value}::numeric, false)`;
+  return sql`coalesce(${cardPrinting.edhrecRank} ${operator(term.comparison)} ${numberIn(term)}, false)`;
 }

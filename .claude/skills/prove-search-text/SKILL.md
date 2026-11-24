@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 32 pieces (1,082,401 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 33 pieces (1,222,981 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, a lone X after a number word (`pow=x`), which ends its value as a number does, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #631 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,082,401 generated texts. Its change to the reader is to the `Term` type alone, so no text reads differently. PR #622, the last change to how the reader reads, checked them on 1,082,401 texts too; its own `--deep` run did not finish. A `--deep` run on this code together with PR #619's (33 pieces, 40,358,374 texts) held all eight on Nov 24, 2026; PR #607's, on 34,636,833, is the last on these 32 pieces.
+PR #619 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,222,981 generated texts, and with `--deep` on 40,358,374.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -45,13 +45,13 @@ See the newest change to the covered code:
 git log --oneline -3 -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
 ```
 
-Check any entries newer than #631. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
+Check any entries newer than #619. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
 
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 1,082,401 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 34,636,833 generated texts
+npm run prove:search-text                      # up to 4 pieces, 1,222,981 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 40,358,374 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 ```
 

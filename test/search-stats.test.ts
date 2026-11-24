@@ -363,7 +363,7 @@ describe("values that aren't numbers", () => {
     expect(await names('"test creature" tou=0')).toEqual([creature(2)]);
   });
 
-  it("read a star or an X, with only stars after it, as 0, as Scryfall does", async () => {
+  it("read a lone star or X as 0, and stars after it as a name word every card matches", async () => {
     // Scryfall: pow=*, pow:*, pow=x, pow=X, pow=**, pow=x*, pow=x** and pow=***
     // t:creature date<2026-11-01 each give the 1,029 cards pow=0 does, pow>* the 17,268
     // pow>0 does, tou=* and pt=* what tou=0 and pt=0 do, loy=x and loy=* t:planeswalker
@@ -385,35 +385,38 @@ describe("values that aren't numbers", () => {
     expect((await find("pow=*")).warnings).toEqual([]);
   });
 
-  it("ignore any other run of stars and Xs, with a warning", async () => {
-    // Scryfall ends the value after the first star or X and reads the rest as more
-    // search text, which we don't (research note §2): t:creature date<2026-11-01 pow=xx
-    // gives the 44 cards pow=x x does, pow=*x 44, pow=xxx none, tou=xx 16, mv=xx 2,
-    // pt=xx 14, pow>xx 761 and pow<*x none, and t:planeswalker date<2026-11-01 loy=xx
-    // none (Nov 23, 2026).
-    for (const [text, reason] of [
-      ["pow=xx", 'pow: "xx" isn\'t a number or a stat'],
-      ["pow=*x", 'pow: "*x" isn\'t a number or a stat'],
-      ["pow=xxx", 'pow: "xxx" isn\'t a number or a stat'],
-      ["pow=x*x", 'pow: "x*x" isn\'t a number or a stat'],
-      ["pow=**x", 'pow: "**x" isn\'t a number or a stat'],
-      ["pow:XX", 'pow: "XX" isn\'t a number or a stat'],
-      ["pow>xx", 'pow: "xx" isn\'t a number or a stat'],
-      ["pow<*x", 'pow: "*x" isn\'t a number or a stat'],
-      ["tou=xx", 'tou: "xx" isn\'t a number or a stat'],
-      ["pt=xx", 'pt: "xx" isn\'t a number or a stat'],
-      ["loy=xx", 'loy: "xx" isn\'t a number or a stat'],
-      ["mv=xx", 'mv: "xx" isn\'t a number, even or odd'],
-      ["cmc=*x", 'mv: "*x" isn\'t a number, even or odd'],
+  it("end a value after its first star or X, and read the rest as more search text", async () => {
+    // Scryfall: t:creature date<2026-11-01 pow=xx gives the 44 cards pow=x x does, pow=*x
+    // the 44 of pow=* x, pow=xxx none, tou=xx 16, mv=xx 2, pt=xx 14, pow>xx 761 and
+    // pow<*x none, each as its split spelling, and t:planeswalker date<2026-11-01 loy=xx
+    // none (Nov 23, 2026); pow>toux and pow>tou x 163, mv>powx and mv>pow x 492 (Nov 24,
+    // 2026; research note §2).
+    for (const [text, split] of [
+      ["pow=xx", "pow=x x"],
+      ["pow=*x", "pow=* x"],
+      ["pow=xxx", "pow=x xx"],
+      ["pow=x*x", "pow=x *x"],
+      ["pow=**x", "pow=* *x"],
+      ["pow:XX", "pow:X X"],
+      ["pow>xx", "pow>x x"],
+      ["pow<*x", "pow<* x"],
+      ["tou=xx", "tou=x x"],
+      ["pt=xx", "pt=x x"],
+      ["loy=xx", "loy=x x"],
+      ["mv=xx", "mv=x x"],
+      ["cmc=*x", "mv=* x"],
+      ["pow>toux", "pow>tou x"],
+      ["mv>=powx", "mv>=pow x"],
     ] as const) {
-      const result = await find(`!shock ${text}`);
+      const result = await find(text);
+      expect(result.warnings, text).toEqual([]);
       expect(
         result.cards.map((card) => card.name),
         text,
-      ).toEqual(["Shock"]);
-      const span = placeAfter("!shock ", text);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
+      ).toEqual(await names(split));
     }
+    expect(await names("pow>xx")).toEqual(["Sprouting Thrinax"]);
+    expect(await names("tou>=powx")).toEqual(["Sprouting Thrinax"]);
   });
 
   it("take signs and halves as written, and ∞ as above every number", async () => {
@@ -444,6 +447,33 @@ describe("stat values", () => {
       ).toEqual(["Shock"]);
       const span = placeAfter("!shock ", text);
       expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
+    }
+  });
+});
+
+describe("a lone star or X in the other number words", () => {
+  // Scryfall reads one as 0 and ends the value after it, each t:creature
+  // date<2026-11-01 (Nov 24, 2026; research note §2): usd>x gives the 18,281 cards usd>0
+  // does, year>x and prints>x the 18,288 of year>0 and prints>0, and year>xa, prints>xa
+  // and cn>xa the 14,718 of prints>x a.
+  it("reads it as 0 and ends the value after it", async () => {
+    const words = [
+      ...["cn", "year", "edhrec", "usd", "usdfoil", "shopprice", "prints", "sets"],
+      ...["paperprints", "papersets", "illustrations", "artists"],
+    ];
+    for (const word of words) {
+      for (const [text, same] of [
+        [`${word}>x`, `${word}>0`],
+        [`${word}>=*`, `${word}>=0`],
+        [`${word}>xa`, `${word}>0 a`],
+      ] as const) {
+        const result = await find(text);
+        expect(result.warnings, text).toEqual([]);
+        expect(
+          result.cards.map((card) => card.name),
+          text,
+        ).toEqual(await names(same));
+      }
     }
   });
 });

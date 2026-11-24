@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { marketPriceMeets, printingMarketPriceMeets } from "@/db/prices";
 import { cardPrinting, type Finish } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
-import { operator } from "./compare";
+import { numberIn, operator } from "./compare";
 import { copy } from "./copies";
 import { NEEDS_A_COPY, type CopyCondition, type WordGroup } from "./word-group";
 
@@ -48,5 +48,5 @@ function usdFoilCondition(term: Term): SQL {
 }
 
 function comparison(marketOrShopPrice: SQL, term: Term): SQL {
-  return sql`${marketOrShopPrice} ${operator(term.comparison)} ${term.value}::numeric`;
+  return sql`${marketOrShopPrice} ${operator(term.comparison)} ${numberIn(term)}`;
 }

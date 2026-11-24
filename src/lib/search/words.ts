@@ -12,11 +12,14 @@ import { readDevotion, readManaCost } from "./mana";
 import { problemOf, type Read } from "./read";
 import {
   isOutOfRange,
+  isSide,
   isStat,
+  LEADING_NUMBER,
+  LEADING_SIDE,
   MANA_VALUE_ALIASES,
-  NUMBER,
   PLUS_SIGNED,
   readManaValue,
+  readNumber,
   readStatValue,
   STAT_WORDS,
 } from "./stats";
@@ -63,7 +66,7 @@ interface WordSpec extends ValueSpec {
   // the colour words': t:dragon c:/b/u is c:bu, and c:/b r/ is c:/b and r/ (Nov 23, 2026).
   plainValue?: boolean;
   // Whether it compares numbers. Scryfall's reader cuts a number word's plain value off
-  // where its number ends (reader.ts, splitsAtNumber). Its number words take no plus
+  // where its number ends (leadingValue, below). Its number words take no plus
   // sign: with : or = they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other
   // comparison `pow>=+0` finds nothing, with no warning (Oct 30, 2026; research note §2).
   comparesNumbers?: boolean;
@@ -197,9 +200,7 @@ const rarities = listed("common/c uncommon/u rare/r special/s mythic/m bonus/b",
 
 // Scryfall ignores `edhrec:abc` and `artists:abc`, and takes a decimal (`edhrec<1.5`
 // finds Sol Ring; Oct 30, 2026).
-function numberProblem(value: string): string | undefined {
-  return NUMBER.test(value) ? undefined : `"${value}" isn't a number`;
-}
+const numberProblem = valueProblemOf(readNumber);
 
 // The formats in Scryfall's card data (its legalities), each with the shortcuts
 // Scryfall's f:, banned: and restricted: still take (measured Oct 30, 2026; research
@@ -840,10 +841,17 @@ export function readsNoNumber(term: Pick<Term, "word" | "value" | "form">): bool
   return term.form === "quoted" || PLUS_SIGNED.test(term.value);
 }
 
-// Whether Scryfall's reader cuts the canonical word's plain value off where its number
-// ends: a number word's (reader.ts).
-export function splitsAtNumber(word: string): boolean {
-  return wordSpec(word)?.comparesNumbers === true;
+// Where the reader ends the canonical word's plain value, or undefined where it keeps it
+// whole: a number word's after its first number, and a stat's or the mana value's after
+// the stat it names when no number comes first. We differ (#628): Scryfall ends every
+// number word's value after a stat's name, as it compares any number word with a stat
+// (`t:creature date<2026-11-01 usd>toux` and `usd>tou x` give 223 cards there), where
+// only the stats and the mana value take a stat here, so `usd>toux` stays whole and is
+// ignored.
+export function leadingValue(word: string, value: string): string | undefined {
+  if (wordSpec(word)?.comparesNumbers !== true) return undefined;
+  const leading = LEADING_NUMBER.exec(value) ?? (isSide(word) ? LEADING_SIDE.exec(value) : null);
+  return leading?.[0];
 }
 
 // Whether the reader reads the canonical word's value as plain text where it starts
