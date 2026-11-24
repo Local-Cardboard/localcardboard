@@ -76,7 +76,7 @@ interface WordSpec extends ValueSpec {
   dropsUnderscoresAndHyphens?: "name" | "value" | "both";
   // true for a word whose value keeps that em dash, as is:'s does: Scryfall finds nothing
   // for t:dragon is:surge--foil, and ignores is:--surgefoil (“is:—surgefoil”), where
-  // `s:d--tk` is `s:dtk` and `frame:extended--art` `frame:extendedart` (Nov 24, 2026).
+  // `s:d---tk` is `s:dtk` and `frame:extended---art` `frame:extendedart` (Nov 24, 2026).
   keepsDoubleHyphens?: true;
 }
 
