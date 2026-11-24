@@ -410,8 +410,6 @@ if (parentPort && workerData !== null) {
   });
   const most = values.deep ? MAX_PIECES + 1 : MAX_PIECES;
   const one = values.text;
-  // Two thirds of the CPUs by default, which leaves this shared server room for the
-  // house's other work.
   const workers = Number(values.workers ?? Math.ceil((availableParallelism() * 2) / 3));
   if (!Number.isSafeInteger(workers) || workers < 1) {
     throw new TypeError(`--workers takes a whole number from 1, not ${values.workers}`);

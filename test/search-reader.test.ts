@@ -420,9 +420,6 @@ describe("writing search text", () => {
   });
 
   it("reads no plain name word starting with one minus sign, which no text could write", () => {
-    // A name word -x built by hand is written -(--x), which reads as not --x. No text
-    // reads as that term: a minus sign before a name word negates it, and two keep both.
-    // Every text of up to five of these pieces holds none.
     const pieces = ["-", "x", " ", "(", ")", '"', "'", "!", "o:", "‑"];
     const startsWithOneMinus: string[] = [];
     let texts = [""];

@@ -813,8 +813,6 @@ describe("ft: patterns", () => {
   });
 
   it("tells a printing's front face by its faces, not by a name with //", async () => {
-    // Ulvenwald Captive named for its front only, with no flavour text there, so its
-    // back's comes first in the flavour text column.
     const captive = JSON.parse(
       searchLines.find((line) => line.includes('"Ulvenwald Captive // '))!,
     );

@@ -1,6 +1,3 @@
-// The rule bash-guard holds a Bash call to: tests reset tables, so never run them
-// against the card database. Apart from the hook, so a test can ask it without
-// starting a process for each command.
 import { commandsOf } from "./call.mjs";
 
 export const CARD_DATABASE_RULE =
@@ -12,8 +9,6 @@ const settings = String.raw`(?:\w+=\S*\s+)*`;
 // (`env -i`, `timeout -k 5 600`) and followed by assignments.
 const wrappers = String.raw`(?:env\s+(?:-u\s+\S+\s+|-\S+\s+)*${settings}|timeout\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*\S+\s+${settings})*`;
 
-// Whether the command line runs tests with a DATABASE_URL for the card database, set
-// in front of the test command or set or exported ahead of it.
 export function runsTestsOnCardDatabase(line) {
   const commands = commandsOf(line, { preserveAssignments: ["DATABASE_URL"] });
   const cardDatabase = /\bDATABASE_URL=postgres(ql)?:\/\/[^\s/]*\/localcardboard(?=[?\s]|$)/;

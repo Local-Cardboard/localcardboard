@@ -32,9 +32,6 @@ function run(runs: FakeRun[], args: string[] = [], ghFails = false) {
           completed_at: new Date(Date.parse("2026-11-14T10:00:00Z") + test * 1000).toISOString(),
         },
   ]);
-  // A shell script that prints the answer written for each path: ci:times starts it
-  // once a run, and a Node script took about 40 ms a start, which beside a full test
-  // run pushed the hundred-run case past five seconds.
   steps.forEach((runSteps, index) => {
     writeFileSync(
       join(dir, `jobs-${index + 1}.json`),

@@ -1,6 +1,3 @@
-// What the graph-update hook does at a turn's end: run Graphify's update from the top
-// of the session's checkout when its graph is stale. Apart from the hook, so a test can
-// call it without starting Node for each turn's end.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -49,10 +46,6 @@ function stale(top, now, state) {
   return false;
 }
 
-/**
- * Runs `graphify update .` from the top of the checkout holding `cwd` when its graph is
- * stale, cut off after `cutoffMs`. Throws when `cwd` is in no checkout.
- */
 export function updateStaleGraph(cwd, { graphify, cutoffMs }) {
   const top = execFileSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], quietly).trim();
   const state = join(top, "graphify-out", "graph-update.state");

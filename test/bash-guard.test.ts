@@ -5,8 +5,7 @@ import { describe, expect, it } from "vitest";
 import { runsTestsOnCardDatabase } from "../.claude/hooks/card-database-tests.mjs";
 
 // The guard run as Claude Code runs a PreToolUse hook: the tool call as JSON on stdin,
-// exit 2 and stderr to stop it. Each run starts Node, about 40 ms here and several
-// times that on a busy server, so the rule's cases ask it directly.
+// exit 2 and stderr to stop it.
 describe("the bash-guard hook", () => {
   const hook = resolve(".claude/hooks/bash-guard.mjs");
   const run = (input: string) => {

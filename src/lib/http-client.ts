@@ -43,7 +43,6 @@ export interface HttpClient {
   getJson(url: string): Promise<unknown>;
   // Sent with `accept` as the Accept header, or */* if none is given.
   getText(url: string, accept?: string): Promise<string>;
-  // The response itself, for a caller that reads its status or headers.
   getResponse(url: string, accept: string): Promise<Response>;
   // A small file held in memory, such as a card image for a browser check.
   getBytes(url: string, accept: string): Promise<Buffer>;

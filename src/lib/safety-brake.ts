@@ -60,8 +60,7 @@ function describeShare({ what, wouldGo, outOf }: BrakeShare): string {
   return `${wouldGo} of ${outOf} ${what} (${percentNotRoundedToWhole(wouldGo, outOf)}%)`;
 }
 
-// 20 places show the first digit of any share of two safe integers; toFixed takes up to
-// 100, and `part * 100` past a safe integer can call a whole percentage not whole.
+// toFixed throws past 100 places; 20 show the first digit of any share of two safe integers.
 const MOST_PLACES = 20;
 
 function percentNotRoundedToWhole(part: number, whole: number): string {
