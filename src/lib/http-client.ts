@@ -41,7 +41,8 @@ type ExpectedFile = { bytes: number } | { sha256: string };
 
 export interface HttpClient {
   getJson(url: string): Promise<unknown>;
-  getText(url: string): Promise<string>;
+  // Sent with `accept` as the Accept header, or */* if none is given.
+  getText(url: string, accept?: string): Promise<string>;
   // A small file held in memory, such as a card image for a browser check.
   getBytes(url: string, accept: string): Promise<Buffer>;
   // Saves the file at `url` to `path`, retrying until it matches `expected`.
@@ -116,8 +117,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       return response.json();
     },
 
-    async getText(url) {
-      const response = await request(url, "*/*");
+    async getText(url, accept = "*/*") {
+      const response = await request(url, accept);
       return response.text();
     },
 
