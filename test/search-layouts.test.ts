@@ -168,6 +168,18 @@ describe("the face words", () => {
     expect(await names("-is:meldresult is:meld")).toEqual(["Bruna, the Fading Light"]);
   });
 
+  it("keep every card that is no meld part or result when negated", async () => {
+    // Scryfall: t:goblin -is:meldpart and t:goblin not:meldresult give the 547 cards
+    // t:goblin does, and t:angel not:meldresult 272 of its 273 (Nov 23, 2026).
+    const all = await names("-is:contentwarning");
+    expect(await names("-is:meldpart")).toEqual(
+      all.filter((name) => name !== "Bruna, the Fading Light"),
+    );
+    expect(await names("not:meldresult")).toEqual(
+      all.filter((name) => name !== "Brisela, Voice of Nightmares"),
+    );
+  });
+
   it("read has: as is:", async () => {
     // Scryfall: has:dfc gives the 4,292 printings is:dfc does, and has:meldpart the 42
     // is:meldpart does (Oct 30, 2026).

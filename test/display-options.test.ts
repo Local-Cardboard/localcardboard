@@ -350,6 +350,10 @@ describe("turning the switch on", () => {
   it("leaves include:extras alone", () => {
     expect(on("bolt include:extras")).toBe("bolt include:extras include:unstocked");
   });
+
+  it("keeps the text straight after a quoted include:unstocked a term of its own", () => {
+    expect(on('include:"unstocked"t:goblin')).toBe("include:unstocked t:goblin");
+  });
 });
 
 describe("turning the switch off", () => {
@@ -427,6 +431,22 @@ describe("setting the sort", () => {
 
   it("writes unique: in place of a shorthand", () => {
     expect(setDisplayOption("bolt ++", "unique", "art")).toBe("bolt unique:art");
+  });
+
+  it("keeps the text straight after a quoted value or a pattern a term of its own", () => {
+    expect(sort('t:elf order:"cmc"-t:warrior')).toBe("t:elf order:usd -t:warrior");
+    expect(readDisplayOptions(sort('t:elf order:"cmc"-t:warrior')).order).toBe("usd");
+    expect(sort('order:"cmc"goblin')).toBe("order:usd goblin");
+    expect(sort('order:"cmc""lightning bolt"')).toBe('order:usd "lightning bolt"');
+    expect(sort("order:/cmc/t:goblin")).toBe("order:usd t:goblin");
+    expect(sort('order:"cmc"t:goblin order:name')).toBe("order:usd t:goblin");
+  });
+
+  it("adds no space where a space or a bracket already ends the term", () => {
+    expect(sort('order:"cmc" t:goblin')).toBe("order:usd t:goblin");
+    expect(sort('order:"cmc"(t:goblin)')).toBe("order:usd(t:goblin)");
+    expect(sort('order:"cmc"')).toBe("order:usd");
+    expect(sort('"lightning bolt"order:cmc')).toBe('"lightning bolt"order:usd');
   });
 });
 

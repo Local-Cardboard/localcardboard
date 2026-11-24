@@ -55,6 +55,9 @@ const PIECES = [
   "cn:8", // a number word, whose value is cut off where its number ends
   "not:x", // a word that negates its own term
   "order:cmc",
+  // A value that ends at its closing quote or slash, so text can follow it with no space.
+  'order:"cmc"',
+  "order:/cmc/",
   "sort=usd", // order: by its alias, with another comparison
   "direction:desc",
   "prefer:oldest",
@@ -379,14 +382,20 @@ async function checkScope(most: number, one: string | undefined): Promise<number
 if (parentPort && workerData !== null) {
   parentPort.postMessage(checkRange(workerData));
 } else {
-  // A text may start with a minus sign, which parseArgs would take for an option.
-  const args = process.argv.slice(2).map((arg) => (/^-[^-]/.test(arg) ? ` ${arg}` : arg));
+  // parseArgs refuses a value after --text that starts with a minus sign, but takes
+  // --text=<value> whole.
+  const given = process.argv.slice(2);
+  const args: string[] = [];
+  while (given.length > 0) {
+    const arg = given.shift()!;
+    args.push(arg === "--text" && given.length > 0 ? `--text=${given.shift()}` : arg);
+  }
   const { values } = parseArgs({
     args,
     options: { deep: { type: "boolean", default: false }, text: { type: "string" } },
   });
   const most = values.deep ? MAX_PIECES + 1 : MAX_PIECES;
-  const one = values.text?.replace(/^ (?=-)/, "");
+  const one = values.text;
   const started = performance.now();
   const checked = await checkScope(most, one);
 

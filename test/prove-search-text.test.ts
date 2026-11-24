@@ -1,9 +1,44 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+const prove = (...args: string[]) => {
+  const ran = spawnSync(process.execPath, ["src/tools/prove-search-text.mjs", ...args], {
+    encoding: "utf8",
+  });
+  return { code: ran.status, out: ran.stdout, err: ran.stderr };
+};
+
+it.each([
+  [["--text", " -a"], " -a"],
+  [["--text= -a"], " -a"],
+  [["--text", "--"], "--"],
+  [["--text", "--a"], "--a"],
+  [["--text", "-(-or)"], "-(-or)"],
+  [["--text=-a"], "-a"],
+])("checks exactly the text given by %j", (args, text) => {
+  const ran = prove(...args);
+
+  expect(ran.err).toBe("");
+  expect(ran.code).toBe(0);
+  const [first, ...properties] = ran.out.trimEnd().split("\n");
+  expect(first).toContain(`1 texts checked (the text ${JSON.stringify(text)}) in `);
+  expect(properties).toEqual(Array(8).fill(expect.stringMatching(/^holds {3}/)));
+});
+
+it("refuses a misspelled option and --text with no value", () => {
+  expect(prove("--txet", "a")).toMatchObject({
+    code: 1,
+    err: expect.stringContaining("Unknown option '--txet'"),
+  });
+  expect(prove("--text")).toMatchObject({
+    code: 1,
+    err: expect.stringContaining("Option '--text <value>' argument missing"),
+  });
+});
 
 it.skipIf(process.platform === "win32")(
   "removes the temporary bundle when the proof is interrupted",

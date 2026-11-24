@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 27 pieces (551,881 generated texts). The pieces cover reader syntax and display options, including `direction:desc` and `prefer:oldest`. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 29 pieces (732,541 generated texts). The pieces cover reader syntax and display options, including `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #573 (Nov 23, 2026) is the last change to search behavior covered here. It checked all eight properties on 551,881 generated texts, and with `--deep` on 14,900,788.
+PR #573 (Nov 23, 2026) is the last change to search behavior covered here. It checked all eight properties on 732,541 generated texts, and with `--deep` on 21,243,690.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -50,8 +50,8 @@ Check any entries newer than #573. A patch that only changes comments leaves the
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 551,881 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 14,900,788 generated texts
+npm run prove:search-text                      # up to 4 pieces, 732,541 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 21,243,690 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 ```
 
@@ -99,7 +99,7 @@ A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as 
 
 - Texts longer than the bound, or with characters outside the pieces: other letters, digits, tabs, line breaks, non-Latin text, emoji, escapes inside a pattern, and the quote marks `“` and `’`, which the reader reads as it reads `”` and `‘`. A pass says nothing about them.
 - Whether the reader reads a text the way Scryfall does. The reader is checked only for taking any text and for where its stretches lie. A reader that dropped the `a` of `cn:8a` passed this check; the reader's tests and `npm run side-by-side` are what compare with Scryfall.
-- Spacing. Set and clear promise to leave the player's spacing alone, but for a space left where a deletion would join two characters; the check compares meaning and typing, not spaces.
+- Spacing. Set and clear promise to leave the player's spacing alone, but for a space left where a deletion would join two characters or a rewritten term would run on into the text after it; the check compares meaning and typing, not spaces.
 - `display:`, setting `prefer:`, and setting values beyond those in `SETS`.
 - The generated scope uses `direction:desc` and `prefer:oldest`. Use `--text` to check an alias such as `dir:desc`, an alternate comparison such as `prefer=oldest`, or bracket adjacency such as `a(direction:desc)a`.
 - The search engine, the database, and how results are sorted: `npm test`, `npm run search -- --every-word` and the `verify-localcardboard` skill.

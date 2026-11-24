@@ -8,8 +8,8 @@ import {
 } from "@/lib/safety-brake";
 
 // The safety brake's rules (spec #187, "The safety brake module"), with no database.
-// That each import stops inside its run's transaction, changing nothing, is shown in
-// its own import tests.
+// That the Scryfall, price and tag imports each stop inside their run's transaction,
+// changing nothing, is shown in their own import tests.
 
 const stopped = (
   shares: readonly BrakeShare[],
@@ -40,6 +40,22 @@ describe("each source's limit", () => {
     // Prices: more than 5% fewer TCGplayer prices than the last successful run (decision 45).
     { source: "prices", what: "TCGplayer prices", outOf: 100, under: 5, over: 6 },
     { source: "prices", what: "TCGplayer prices", outOf: 37, under: 1, over: 2 },
+    // Prices: more than 1% of the file's TCGplayer prices, and at least 10, linked to no
+    // printing (decision 98). 155,081 was the last real night's count.
+    {
+      source: "unlinkedPrices",
+      what: "TCGplayer prices linked to no printing",
+      outOf: 155_081,
+      under: 1550,
+      over: 1551,
+    },
+    {
+      source: "unlinkedPrices",
+      what: "TCGplayer prices linked to no printing",
+      outOf: 37,
+      under: 9,
+      over: 10,
+    },
     // Tags: more than 5% of a file's stored tags or taggings (decision 72).
     { source: "tags", what: "function tags", outOf: 100, under: 5, over: 6 },
     { source: "tags", what: "art taggings", outOf: 25, under: 1, over: 2 },
@@ -99,7 +115,7 @@ describe("the message", () => {
     expect(safetyBrake([tags, quiet], BRAKE_LIMITS.tags, { allowMissing: true })).toEqual([tags]);
   });
 
-  it("says what --allow-missing let through, the same way for every import", () => {
+  it("says what --allow-missing let through, the same way for the Scryfall, price and tag imports", () => {
     expect(describeLetThrough({ what: "TCGplayer prices", wouldGo: 2, outOf: 37 })).toBe(
       "--allow-missing let 2 of 37 TCGplayer prices (5.4%) go",
     );
