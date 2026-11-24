@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 31 pieces (954,305 generated texts). The pieces cover reader syntax and display options, including `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 32 pieces (1,082,401 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #624 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 954,305 generated texts. It changed `treatTerm` alone; PR #604, the last change to the reader, checked them with `--deep` on 29,583,456.
+PR #624 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,082,401 generated texts. It changed `treatTerm` alone; PR #607, the last change to the reader, checked them with `--deep` on 34,636,833.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -50,8 +50,8 @@ Check any entries newer than #624. A patch that only changes comments leaves the
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 954,305 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 29,583,456 generated texts
+npm run prove:search-text                      # up to 4 pieces, 1,082,401 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 34,636,833 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 ```
 

@@ -195,7 +195,6 @@ describe("c: (colour)", () => {
       ["id:yx", 'id: unknown colour "x"'],
       ["color:rc", "c: a card can't be both coloured and colourless"],
       ["produces:colorless", 'produces: unknown mana colour "e"'],
-      ["id:/g/", "id: takes no pattern"],
     ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
@@ -444,12 +443,11 @@ describe("produces:", () => {
     }
   });
 
-  // Scryfall's produces=1.5 names “1”, reading past the "." (Nov 23, 2026); ours names
-  // the lowest character, “.” (#580).
+  // Scryfall's produces=1.5 names “1”, reading past the "." (Nov 23, 2026), as ours does.
   it("ignores a number with letters or decimals, with a warning", async () => {
     for (const [text, reason] of [
       ["produces:2w", 'produces: unknown mana colour "2"'],
-      ["produces=1.5", 'produces: unknown mana colour "."'],
+      ["produces=1.5", 'produces: unknown mana colour "1"'],
     ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
@@ -463,5 +461,94 @@ describe("produces:", () => {
     const bolts = ["Emeritus of Conflict // Lightning Bolt", "Firebolt", "Lightning Bolt"];
     expect(await names("bolt produces!=wu")).toEqual(["Boltwing Marauder", ...bolts]);
     expect(await names("bolt produces<=wubrgc")).toEqual([]);
+  });
+});
+
+// Scryfall reads the value of c:, id: and produces: without ! " $ % & ' * , - . / : ; <
+// > ? @ [ \ ] _ ` { | }, so a pattern's slashes go too: t:pest c:/b/, colour:/b/ and
+// c:"/b/" give c:b's 5 cards, id:/b/ and ci:/b/ id:b's 1, t:dragon c:/b|r/, c:/[br]/,
+// c:b/r, c:b"r and c:rak.dos c:br's 43, t:pest c=-1 c=1's 3, and t:land
+// date<2026-11-01 produces:/w/ produces:w's 416 and produces>-1 produces>1's 657
+// (Nov 23, 2026).
+describe("a colour word's value", () => {
+  it("is read without a pattern's slashes and the other marks Scryfall drops", async () => {
+    for (const [text, same] of [
+      ["c:/g/", "c:g"],
+      ["colour:/rg/", "c:rg"],
+      ["C:/RG/", "c:rg"],
+      ['c:"/g/"', "c:g"],
+      ["c=/br/", "c=br"],
+      ["c>=/br/", "c>=br"],
+      ["c<=/r/", "c<=r"],
+      ["-c:/g/", "-c:g"],
+      ["c:/r|g/", "c:rg"],
+      ["c:/[rg]/", "c:rg"],
+      ["c:r/g", "c:rg"],
+      ['c:r"g', "c:rg"],
+      ["c:/g/r", "c:rg"],
+      ["c:gol.gari", "c:golgari"],
+      ["c:/2/", "c:2"],
+      ["c=-2", "c=2"],
+      ["c:/m/", "c:m"],
+      ["c:/c/", "c:c"],
+      ["id:/bg/", "id:bg"],
+      ["ci:/bg/", "id:bg"],
+      ["commander:/bg/", "id:bg"],
+      ["id:w.", "id:w"],
+      ["produces:/wu/", "produces:wu"],
+      ["produces:w/u", "produces:wu"],
+      ["produces=/c/", "produces=c"],
+      ["produces>-1", "produces>1"],
+      ["produces:/m/", "produces:m"],
+    ] as const) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(await names(same));
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
+  // Scryfall: t:pest c:. and c:/ give all 8 cards, c=. the colourless one, as c=0 does,
+  // c>. the 7 others, and -c:. and -c:/ none; id:. gives 1; t:land
+  // date<2026-11-01 produces:. gives all 1,224 and -produces:. none (Nov 23, 2026).
+  it("of marks alone is no colours", async () => {
+    const bolts = await names("bolt");
+    for (const text of ["bolt c:.", "bolt c:/", "bolt c://", 'bolt c:"."', "bolt produces:."]) {
+      expect(await names(text), text).toEqual(bolts);
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    expect(await names("c=.")).toEqual(await names("c=0"));
+    expect(await names("c>.")).toEqual(await names("c>0"));
+    expect(await names("id:.")).toEqual(await names("id:c"));
+    expect(await names("bolt -c:.")).toEqual([]);
+    expect(await names("bolt -produces:.")).toEqual([]);
+  });
+
+  // Scryfall: t:pest c:/b#/, c:/b+/ and c:/^b$/ are ignored with "Unknown color" naming
+  // “#”, “+” and “^”, c:/x/, c:.z, c:z. and id:z/ naming the letter, and t:land
+  // date<2026-11-01 produces:/w#/ naming “#” (Nov 23 and 24, 2026).
+  it("with any other character is ignored, with a warning naming it, not a mark it drops", async () => {
+    for (const [text, reason] of [
+      ["c:/r#/", 'c: unknown colour "#"'],
+      ["c:/r+/", 'c: unknown colour "+"'],
+      ["c:/^r$/", 'c: unknown colour "^"'],
+      ["c:/x/", 'c: unknown colour "x"'],
+      ["c:.z", 'c: unknown colour "z"'],
+      ["c:z.", 'c: unknown colour "z"'],
+      ["id:z/", 'id: unknown colour "z"'],
+      ["produces:/w#/", 'produces: unknown mana colour "#"'],
+    ] as const) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(
+        result.warnings.map((warning) => warning.reason),
+        text,
+      ).toEqual([reason]);
+    }
   });
 });
