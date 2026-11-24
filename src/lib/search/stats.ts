@@ -39,14 +39,16 @@ export const NUMBER = new RegExp(`^-?${UNSIGNED}$`);
 export const LEADING_NUMBER = new RegExp(`^-?${UNSIGNED}`);
 export const PLUS_SIGNED = new RegExp(`^\\+${UNSIGNED}`);
 
-// A value of stars and Xs alone, which Scryfall reads as 0: pow=*, pow=x and pow=** give
-// pow=0's cards, loy=x loy=0's and mv=* mv=0's (Nov 23, 2026), as the lookup columns read
-// a * or X stat (src/db/schema.ts).
-const STARS_AND_XS = /^[*x]+$/i;
+// A star or an X with only stars after it, which Scryfall reads as 0, as the lookup
+// columns read a * or X stat (src/db/schema.ts). Scryfall ends the value after the first
+// star or X and reads the rest as more search text: pow=xx is pow=x x, pow=*x pow=* x.
+// Stars alone match every card there, so pow=**, pow=x* and pow=x** give pow=0's cards;
+// any other rest isn't read here (Nov 23, 2026, research note §2).
+const STAR_OR_X = /^[*x]\**$/i;
 
 function numberOf(typed: string): string | undefined {
   if (NUMBER.test(typed)) return typed;
-  return STARS_AND_XS.test(typed) ? "0" : undefined;
+  return STAR_OR_X.test(typed) ? "0" : undefined;
 }
 
 export type StatValue = { kind: "number"; number: string } | { kind: "stat"; stat: Side };
