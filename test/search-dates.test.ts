@@ -96,6 +96,33 @@ describe("date", () => {
     expect(await names("date!=2026 date!=2010")).toEqual(["Cloud Sprite", "Plains"]);
   });
 
+  it("takes a year from 0001 to 0999 as that year, before every card", async () => {
+    // Scryfall: `date>=0001`, `date>=0070` and `date>=0001-01-01` find every card, and
+    // `date<=0099` and `date<0050` none, with no warning (Nov 23, 2026).
+    const everyCard = await names("date>=1000");
+    for (const text of ["date>=0001", "date>=0070", "date>=0099", "date>=0001-01-01"]) {
+      expect(await names(text), text).toEqual(everyCard);
+    }
+    for (const text of ["date<=0099", "date<0050", "date=0009", "date<=0009"]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
+  it("takes the year 0000 as a date before every card", async () => {
+    // Scryfall: `date>=0000` finds every card, and `date<0000`, `date=0000-01-01`,
+    // `date:0000` and `date=0000-03` none, with no warning (Nov 23, 2026).
+    const everyCard = await names("date>=1000");
+    expect(await names("date>=0000")).toEqual(everyCard);
+    expect(await names("date>0000-12-31")).toEqual(everyCard);
+    for (const text of ["date<0000", "date=0000-01-01", "date:0000", "date=0000-03"]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
   it("takes a set code for that set's release date, whatever its capitals", async () => {
     // proe was released Apr 23, 2010, though its Pestilence Demon was released Jul 30.
     expect(await printings("date=proe")).toEqual(["Pestilence Demon roe 124"]);

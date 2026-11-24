@@ -203,6 +203,16 @@ describe("cn (collector number)", () => {
   it("takes no pattern", async () => {
     await expectIgnored("cn:/1/", "cn: takes no pattern");
   });
+
+  it("takes collector: and collectornumber: as cn:", async () => {
+    // Scryfall: s:atq collector:84a gives the 1 card cn:84a does, and s:lea collector>280
+    // and collectornumber>280 the 10 cn>280 does (Nov 23, 2026).
+    expect(await printings("collector:75")).toEqual(await printings("cn:75"));
+    expect(await printings("collectornumber=113")).toEqual(await printings("cn=113"));
+    expect(await names("collector>=124 collector<=166")).toEqual(await names("cn>=124 cn<=166"));
+    expect(await printings('collector:"75★"')).toEqual(await printings('cn:"75★"'));
+    expect((await find("collector:75")).warnings).toEqual([]);
+  });
 });
 
 describe("st (set type)", () => {

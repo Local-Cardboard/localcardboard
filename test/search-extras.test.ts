@@ -146,14 +146,16 @@ describe("extras", () => {
   it("show for the is: words that find them, negated too, but is:funny only as is", async () => {
     // Scryfall: t:goblin or is:token, artseries, planar, dfc, oversized or playtest finds
     // every extra Goblin, and so does t:goblin -is:token (and the others); t:goblin
-    // -is:funny doesn't (Oct 30, 2026).
+    // -is:funny doesn't (Oct 30, 2026). t:pest or is:thick gives 100 cards, is:thick's
+    // 89 and t:pest's 11 with extras, and t:pest -is:thick 11 (Nov 23, 2026).
     const lhurgoyf = ["Lhurgoyf"];
-    for (const word of ["token", "artseries", "planar", "dfc", "oversized", "playtest", "funny"]) {
+    const showing = ["token", "artseries", "planar", "dfc", "oversized", "playtest", "thick"];
+    for (const word of [...showing, "funny"]) {
       expect(await names(`!Lhurgoyf or is:${word}`), word).toEqual(
         expect.arrayContaining(lhurgoyf),
       );
     }
-    for (const word of ["token", "artseries", "planar", "dfc", "oversized", "playtest"]) {
+    for (const word of showing) {
       expect(await names(`!Lhurgoyf -is:${word}`), word).toEqual(lhurgoyf);
       expect(await names(`!Lhurgoyf not:${word}`), word).toEqual(lhurgoyf);
     }
@@ -174,6 +176,16 @@ describe("extras", () => {
       expect(await names(`!Lhurgoyf or ${word}=zzzzq`), word).toEqual(["Lhurgoyf"]);
       expect(await names(`!Lhurgoyf or ${word}!=zzzzq`), word).toEqual([]);
     }
+  });
+
+  it("show for layout:, whatever its value, negated too", async () => {
+    // Scryfall: t:pest layout:normal finds the playtest Bin Chicken, an extra, and
+    // t:pest -layout:token 9 cards, t:pest's 8 and Bin Chicken; layout:emblem 89 cards,
+    // layout:adventure 159, is:adventure's 153 with extras (Nov 23, 2026).
+    expect(await names("!Lhurgoyf layout:normal")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf -layout:token")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf or layout:battle")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf or layout!=battle")).toEqual([]);
   });
 
   it("show for a name: pattern, negated too, but not a plain name or another pattern", async () => {

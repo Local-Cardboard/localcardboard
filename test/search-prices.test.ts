@@ -84,6 +84,51 @@ describe("fixture market prices", () => {
   });
 });
 
+// usdfoil (#559): the printing's foil market price, as Scryfall's usdfoil reads it.
+// Scryfall: !"Lightning Bolt" e:m10 cn:146 (foil $13.00, nonfoil $1.83) is usdfoil>5,
+// not usdfoil<5; !"Paleoloth" e:con cn:88 (foil $3.48) usdfoil<8; the foil-only
+// !"Sylvan Tutor" e:j20 cn:8 usdfoil>40; the etched-only !"Emrakul, the Aeons Torn"
+// e:2x2 cn:413 not usdfoil>0; foilusd>100 902 cards, as usdfoil>100; usdfoil:abc,
+// usdfoil=+1 and usdfoil:/1/ ignored, usdfoil>abc and usdfoil>=+0 nothing (Nov 23, 2026).
+describe("usdfoil", () => {
+  it("compares the printing's foil market price", async () => {
+    await loadPrices(database, [
+      { scryfallId: shock, finish: "nonfoil", price: "0.25" },
+      { scryfallId: shock, finish: "foil", price: "3.00" },
+      { scryfallId: sylvanTutor, finish: "foil", price: "49.76" },
+      { scryfallId: moxOpal, finish: "etched", price: "20.00" },
+    ]);
+    expect(await names("shock usdfoil>1 include:unstocked")).toEqual(["Shock"]);
+    expect(await names("shock usdfoil<1 include:unstocked")).toEqual([]);
+    expect(await names("sylvan usdfoil>40 include:unstocked")).toEqual(["Sylvan Tutor"]);
+    expect(await names("mox usdfoil>0 include:unstocked")).toEqual([]);
+    expect(await names("shock foilusd=3 include:unstocked")).toEqual(["Shock"]);
+    // A minus sign means "not", so a printing with no foil price meets -usdfoil<5.
+    expect(await names("mox -usdfoil<5 include:unstocked")).toEqual(["Mox Opal"]);
+  });
+
+  it("tests the printing, so every copy of it fits, whatever its finish", async () => {
+    await loadPrices(database, [
+      { scryfallId: shock, finish: "nonfoil", price: "0.25" },
+      { scryfallId: shock, finish: "foil", price: "3.00" },
+    ]);
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: shock, finish: "nonfoil" },
+      { shop: "test-midtown", scryfallId: shock, finish: "foil" },
+    ]);
+    expect(await shown("shock usdfoil>1")).toEqual([
+      ["Shock", true, ["test-downtown", "test-midtown"]],
+    ]);
+    expect(await shown("shock usdfoil>1 is:foil")).toEqual([["Shock", true, ["test-midtown"]]]);
+  });
+
+  it("ignores a value that isn't a number, a plus sign or a pattern, with a warning", async () => {
+    await expectIgnored("usdfoil:abc", 'usdfoil: "abc" isn\'t a number');
+    await expectIgnored("usdfoil=+1", 'usdfoil: "+1" has a plus sign');
+    await expectIgnored("usdfoil:/1/", "usdfoil: takes no pattern");
+  });
+});
+
 describe("usd on a copy", () => {
   it("uses the printing's market price in the copy's finish", async () => {
     await loadPrices(database, [

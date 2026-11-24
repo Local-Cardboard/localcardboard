@@ -19,11 +19,16 @@ export function isStat(word: string): word is Stat {
   return Object.hasOwn(STAT_WORDS, word);
 }
 
-// The stats, by every spelling of their search words: pow>tou compares two of them.
-const statSpellings = new Map<string, Stat>();
+export const MANA_VALUE_ALIASES = ["manavalue", "cmc"] as const;
+
+// What one side of a comparison between two stats can be: a stat, or the mana value.
+export type Side = Stat | "mv";
+
+const sideSpellings = new Map<string, Side>();
 for (const stat of Object.keys(STAT_WORDS).filter(isStat)) {
-  for (const spelling of [stat, ...STAT_WORDS[stat]]) statSpellings.set(spelling, stat);
+  for (const spelling of [stat, ...STAT_WORDS[stat]]) sideSpellings.set(spelling, stat);
 }
+for (const spelling of ["mv", ...MANA_VALUE_ALIASES]) sideSpellings.set(spelling, "mv");
 
 // A number as typed, with an optional minus sign and decimals: 3, -1, 0.5 or .5. It
 // stays text, for Postgres to read exactly. LEADING_NUMBER finds one at the start of a
@@ -34,29 +39,44 @@ export const NUMBER = new RegExp(`^-?${UNSIGNED}$`);
 export const LEADING_NUMBER = new RegExp(`^-?${UNSIGNED}`);
 export const PLUS_SIGNED = new RegExp(`^\\+${UNSIGNED}`);
 
-export type StatValue = { kind: "number"; number: string } | { kind: "stat"; stat: Stat };
+// A star or an X with only stars after it, which Scryfall reads as 0, as the lookup
+// columns read a * or X stat (src/db/schema.ts). Scryfall ends the value after the first
+// star or X and reads the rest as more search text: pow=xx is pow=x x, pow=*x pow=* x.
+// Stars alone match every card there, so pow=**, pow=x* and pow=x** give pow=0's cards;
+// any other rest isn't read here (Nov 23, 2026, research note §2).
+const STAR_OR_X = /^[*x]\**$/i;
 
-export type ManaValue = { kind: "number"; number: string } | { kind: "even" | "odd" };
+function numberOf(typed: string): string | undefined {
+  if (NUMBER.test(typed)) return typed;
+  return STAR_OR_X.test(typed) ? "0" : undefined;
+}
 
-// The value of a stat word, `word`: Scryfall ignores a stat compared with itself
-// (pow>power), as "The sides of your comparison must be different" (research note §2,
-// "One stat against another").
-export function readStatValue(typed: string, word: Stat): Read<StatValue> {
-  if (NUMBER.test(typed)) return { ok: true, value: { kind: "number", number: typed } };
-  const stat = statSpellings.get(typed.toLowerCase());
+export type StatValue = { kind: "number"; number: string } | { kind: "stat"; stat: Side };
+
+export type ManaValue = StatValue | { kind: "even" | "odd" };
+
+// The value of a stat word or the mana value word, `word`: a number, or the other side,
+// a stat or the mana value (pow>tou, pow>mv, mv>pow). Scryfall ignores a side compared
+// with itself (pow>power, mv>cmc), as "The sides of your comparison must be different"
+// (research note §2, "One stat against another").
+export function readStatValue(typed: string, word: Side): Read<StatValue> {
+  const number = numberOf(typed);
+  if (number !== undefined) return { ok: true, value: { kind: "number", number } };
+  const stat = sideSpellings.get(typed.toLowerCase());
   if (stat === word) return { ok: false, problem: "the two sides compare the same stat" };
   if (stat) return { ok: true, value: { kind: "stat", stat } };
   return { ok: false, problem: `"${typed}" isn't a number or a stat` };
 }
 
 export function readManaValue(typed: string, comparison: Comparison): Read<ManaValue> {
-  if (NUMBER.test(typed)) return { ok: true, value: { kind: "number", number: typed } };
   const value = typed.toLowerCase();
-  if (value !== "even" && value !== "odd") {
-    return { ok: false, problem: `"${typed}" isn't a number, even or odd` };
+  if (value === "even" || value === "odd") {
+    if (comparison !== ":" && comparison !== "=" && comparison !== "!=") {
+      return { ok: false, problem: "even and odd take only :, = and !=" };
+    }
+    return { ok: true, value: { kind: value } };
   }
-  if (comparison !== ":" && comparison !== "=" && comparison !== "!=") {
-    return { ok: false, problem: "even and odd take only :, = and !=" };
-  }
-  return { ok: true, value: { kind: value } };
+  const read = readStatValue(typed, "mv");
+  if (read.ok || sideSpellings.has(value)) return read;
+  return { ok: false, problem: `"${typed}" isn't a number, even or odd` };
 }

@@ -1,8 +1,16 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { readValue } from "@/lib/search/read";
-import type { Term } from "@/lib/search/reader";
-import { isStat, readManaValue, readStatValue, STAT_WORDS, type Stat } from "@/lib/search/stats";
+import type { Comparison, Term } from "@/lib/search/reader";
+import {
+  isStat,
+  readManaValue,
+  readStatValue,
+  STAT_WORDS,
+  type Side,
+  type Stat,
+  type StatValue,
+} from "@/lib/search/stats";
 import { operator } from "./compare";
 import { frontTotal } from "./front-stats";
 import type { WordGroup } from "./word-group";
@@ -12,10 +20,11 @@ import type { WordGroup } from "./word-group";
 // `!"Fire // Ice" mv=2` matches nothing; `pow`, `tou` and `loy` test each face, so
 // `!"Westvale Abbey" pow=9` matches its back, and `pt` (their total) the front face
 // alone, so `!"Westvale Abbey" pt=16` matches nothing. One stat against another tests
-// every pair of faces: `pow>tou` finds Akki Lavarunner (1/1, flipped 2/2). A negated
-// stat word rejects a card when any face, or pair, matches. How the lookup columns read
-// values that aren't numbers (*, 1+*, X, ?, ∞) is written beside their formula in
-// src/db/schema.ts.
+// every pair of faces: `pow>tou` finds Akki Lavarunner (1/1, flipped 2/2); one against
+// the mana value too, either way round, so `pow>mv` and `mv<pow` find Delver of Secrets
+// (mana value 1, 1/1, back 3/2; Nov 23, 2026). A negated stat word rejects a card when
+// any face, or pair, matches. How the lookup columns read values that aren't numbers
+// (*, 1+*, X, ?, ∞) is written beside their formula in src/db/schema.ts.
 export const statWords: WordGroup = {
   conditions: {
     mv: manaValueCondition,
@@ -29,30 +38,36 @@ export const statWords: WordGroup = {
 
 function statCondition(stat: Stat, term: Term): SQL {
   const value = readValue(readStatValue(term.value, stat), "stat");
-  const compare = operator(term.comparison);
-  if (value.kind === "number") {
-    return sql`EXISTS (SELECT 1 FROM unnest(${statsOf(stat)}) AS one (stat)
-      WHERE one.stat ${compare} ${value.number}::numeric)`;
-  }
-  return sql`EXISTS (SELECT 1 FROM unnest(${statsOf(stat)}) AS one (stat),
-    unnest(${statsOf(value.stat)}) AS other (stat) WHERE one.stat ${compare} other.stat)`;
+  return sideCondition(stat, value, term.comparison);
 }
 
-// A stat's values on a card: power, toughness or loyalty for the card and each face,
-// or pt, one value, the front face's total (front-stats.ts); null where there is none.
-function statsOf(stat: Stat): SQL {
-  if (stat === "pow") return sql`${cardPrinting.facePower}`;
-  if (stat === "tou") return sql`${cardPrinting.faceToughness}`;
-  if (stat === "loy") return sql`${cardPrinting.faceLoyalty}`;
+function sideCondition(side: Side, value: StatValue, comparison: Comparison): SQL {
+  const compare = operator(comparison);
+  if (value.kind === "number") {
+    return sql`EXISTS (SELECT 1 FROM unnest(${valuesOf(side)}) AS one (stat)
+      WHERE one.stat ${compare} ${value.number}::numeric)`;
+  }
+  return sql`EXISTS (SELECT 1 FROM unnest(${valuesOf(side)}) AS one (stat),
+    unnest(${valuesOf(value.stat)}) AS other (stat) WHERE one.stat ${compare} other.stat)`;
+}
+
+// A side's values on a card: power, toughness or loyalty for the card and each face;
+// pt, one value, the front face's total (front-stats.ts); the mana value, the card's
+// own, or each side's for a reversible card. Null where there is none.
+function valuesOf(side: Side): SQL {
+  if (side === "pow") return sql`${cardPrinting.facePower}`;
+  if (side === "tou") return sql`${cardPrinting.faceToughness}`;
+  if (side === "loy") return sql`${cardPrinting.faceLoyalty}`;
+  if (side === "mv") return sql`${cardPrinting.faceManaValue}`;
   return sql`ARRAY[${frontTotal}]`;
 }
 
 function manaValueCondition(term: Term): SQL {
   const value = readValue(readManaValue(term.value, term.comparison), "mana value");
-  const test =
-    value.kind === "number"
-      ? sql`face.mv ${operator(term.comparison)} ${value.number}::numeric`
-      : parityTest(term.comparison === "!=", value.kind);
+  if (value.kind === "number" || value.kind === "stat") {
+    return sideCondition("mv", value, term.comparison);
+  }
+  const test = parityTest(term.comparison === "!=", value.kind);
   return sql`EXISTS (SELECT 1 FROM unnest(${cardPrinting.faceManaValue}) AS face (mv) WHERE ${test})`;
 }
 

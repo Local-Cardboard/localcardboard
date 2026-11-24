@@ -131,7 +131,13 @@ export function isKeptWarning({ kind }: SearchWarning): boolean {
   return KEPT_TERM_WARNINGS.some((kept) => kept === kind);
 }
 
-type Refusal = "too-long" | "empty" | "all-ignored" | "option-in-brackets" | "timed-out";
+type Refusal =
+  | "too-long"
+  | "nul-character"
+  | "empty"
+  | "all-ignored"
+  | "option-in-brackets"
+  | "timed-out";
 
 export type SearchResult =
   | {
@@ -181,7 +187,7 @@ export async function searchWithTimeLimit(
 
   const reading = readSearch(text);
   if (!reading.ok) {
-    return { ok: false, refusal: "too-long", message: reading.message, warnings: [] };
+    return { ok: false, refusal: reading.reason, message: reading.message, warnings: [] };
   }
   const displayOptions = displayOptionsOf(reading);
   const kept: SearchWarning[] = [];
@@ -234,8 +240,9 @@ export async function searchWithTimeLimit(
       page,
       pageSize,
     });
+    // The search as read, ignored terms too (#549); not null, as `filter` isn't.
     const didYouMean = foundNothing(found)
-      ? await suggestionIfInTime(read, filter, extras, text)
+      ? await suggestionIfInTime(read, reading.root!, extras, text)
       : undefined;
     return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
   } catch (error) {
@@ -258,12 +265,12 @@ function foundNothing({ total, leftOut }: { total: number; leftOut: number }): b
 // "Did you mean" (#49): none, rather than a refusal, when the lookup takes too long.
 async function suggestionIfInTime(
   read: TimedRead,
-  filter: Part,
+  typed: Part,
   extras: SQL,
   text: string,
 ): Promise<DidYouMean | undefined> {
   try {
-    return await suggestCorrection(read, filter, extras, text);
+    return await suggestCorrection(read, typed, extras, text);
   } catch (error) {
     if (!isSearchTimeout(error)) throw error;
     return undefined;

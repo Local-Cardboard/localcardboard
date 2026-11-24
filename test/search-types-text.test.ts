@@ -692,6 +692,16 @@ describe("ft: (flavour text)", () => {
     expect(await names("ft:proverb")).toEqual(["A Good Day to Die"]);
   });
 
+  it("takes flavour:, flavortext: and flavourtext: as ft:", async () => {
+    // Scryfall: t:pest flavour:x, flavortext:x and flavourtext:x give the 2 cards ft:x
+    // does, and flavour:/x/ the 2 ft:/x/ does (Nov 23, 2026).
+    expect(await names("flavour:dove")).toEqual(await names("ft:dove"));
+    expect(await names("flavortext:DOVE")).toEqual(await names("ft:dove"));
+    expect(await names("flavourtext=dove")).toEqual(await names("ft:dove"));
+    expect(await names("flavour:/dove/")).toEqual(await names("ft:/dove/"));
+    expect((await find("flavour:dove")).warnings).toEqual([]);
+  });
+
   it("takes a quoted phrase, punctuation and accents as written", async () => {
     // Scryfall (Oct 30, 2026): Voldaren Bloodcaster matches ft:"weddings? how quaint"
     // and ft:"weddings?  how quaint", not ft:"weddings how quaint"; Lim-Dûl's Hex
