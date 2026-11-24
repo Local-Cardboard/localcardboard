@@ -307,11 +307,9 @@ const nameLowered = unaccentedLower(sql`data->>'name'`);
 // Each face's flavour text, null for a face without, for the flavour text column.
 const flavorTexts = faceTexts("flavor_text");
 
-// A printing's flavour name as name words read it (#614; research note §2, "Flavour
-// names"): `whole` is the card's own, else its faces' joined by " // " as its name joins
-// them, a face without one left out; `front` is the card's own, else its first face's.
-// `folded` is `whole` folded as plain name words fold, the expression the folded flavour
-// name index holds. `present`, read from the row, says whether the printing has one.
+// A printing's flavour name as Scryfall's name words read it (#614; research note §2,
+// "Flavour names"). The folded flavour name index is built on `folded` where `present`,
+// so a condition that spells either any other way misses it (decision 120).
 export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWrapper }) {
   const { data, presentFields } = printing;
   const faces = Array.from({ length: MOST_FACES }, (_, number) => {
@@ -611,9 +609,7 @@ export const cardPrinting = pgTable(
     // Trigrams let a word match inside names without reading every row.
     index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
     index("card_printing_exact_names_idx").using("gin", table.exactNames),
-    // And a flavour name, on the printings that have one (711 of 110,861 in the Nov 4,
-    // 2026 card data): an index, not a column, which would rewrite every printing
-    // (decision 120).
+    // And a name word match inside flavour names (decision 120).
     index("card_printing_folded_flavor_name_idx")
       .using("gin", sql`${flavorNameOf(table).folded} gin_trgm_ops`)
       .where(flavorNameOf(table).present),

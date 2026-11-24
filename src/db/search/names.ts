@@ -25,9 +25,9 @@ export const nameWords: WordGroup = {
 //
 // Each but a pattern also matches the printing's flavour name, as on Scryfall (research
 // note §2, "Flavour names"; #614): `felix` finds Barrowgoyf by its sld 2702 printing,
-// "Feral Felix". A plain word matches inside the whole flavour name, every face's, and
-// a quoted phrase inside the front face's alone; an exact name is the whole flavour
-// name, not one face's.
+// "Feral Felix" (Nov 24, 2026). A plain word matches inside the whole flavour name,
+// every face's, and a quoted phrase inside the front face's alone; an exact name is the
+// whole flavour name, not one face's.
 function nameCondition(term: Term): SQL {
   const read = marksAsRead(term.value);
   if (term.form === "regex") {
@@ -55,9 +55,8 @@ function nameCondition(term: Term): SQL {
 
 const flavorName = flavorNameOf(cardPrinting);
 
-// Whether the printing has a flavour name, its folded whole holds `folded`, and `test`
-// holds. The folded flavour name index answers the first two, which every flavour name
-// `test` accepts passes.
+// The first two tests are the ones the folded flavour name index answers; every flavour
+// name that `test` accepts passes them too.
 function flavorNameHolds(folded: SQL, test: SQL): SQL {
   return sql`(${flavorName.present} AND ${flavorName.folded} LIKE '%' || ${folded} || '%'
     AND ${test})`;
