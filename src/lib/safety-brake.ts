@@ -68,27 +68,36 @@ function percentNotRoundedToWhole(part: number, whole: number): string {
   return percent.toFixed(digits);
 }
 
-// Stops the run when any share is over the source's limit, naming those shares in one
+// One of a source's limits and the shares measured against it.
+export interface BrakeCheck {
+  limit: BrakeLimit;
+  shares: readonly BrakeShare[];
+}
+
+// Stops the run when any share is over its limit, naming every such share in one
 // message, unless `allowMissing`. Returns the shares --allow-missing let through, for
 // the run's row as `brakeOverridden`: none when nothing tripped.
 export function safetyBrake(
-  shares: readonly BrakeShare[],
-  limit: BrakeLimit,
+  checks: readonly BrakeCheck[],
   { allowMissing }: { allowMissing: boolean },
 ): BrakeShare[] {
-  const tripped = shares.filter((share) => trips(share, limit));
-  if (tripped.length > 0 && !allowMissing) {
-    const described = tripped.map(describeShare).join(" and ");
-    const [stop, check] = limit.found
-      ? [`the run found ${described}`, "that"]
-      : [`${described} would go`, "the drop"];
+  const tripped = checks
+    .map(({ limit, shares }) => ({ limit, shares: shares.filter((share) => trips(share, limit)) }))
+    .filter(({ shares }) => shares.length > 0);
+  const shares = tripped.flatMap((check) => check.shares);
+  if (shares.length > 0 && !allowMissing) {
+    const stops = tripped.map(({ limit, shares }) => {
+      const described = shares.map(describeShare).join(" and ");
+      return limit.found ? `the run found ${described}` : `${described} would go`;
+    });
+    const check = tripped.length > 1 ? "each" : tripped[0]?.limit.found ? "that" : "the drop";
     throw new BrakeError(
-      `safety brake: ${stop}, so nothing was changed. If ${check} is real, rerun with ` +
-        `--allow-missing.`,
-      { brakeStopped: tripped },
+      `safety brake: ${stops.join(" and ")}, so nothing was changed. If ${check} is real, ` +
+        `rerun with --allow-missing.`,
+      { brakeStopped: shares },
     );
   }
-  return tripped;
+  return shares;
 }
 
 // What a run's counts carry of the shares --allow-missing let through: `brakeOverridden`,
