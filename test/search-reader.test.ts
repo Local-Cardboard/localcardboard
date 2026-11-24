@@ -583,6 +583,50 @@ describe("search words", () => {
     }
   });
 
+  // Scryfall ignores each number word's value past 2,461,449,600 either side of 0, with
+  // "Value out of range", whatever the comparison (Nov 23, 2026; research note §2).
+  it("ignores a number word's value out of Scryfall's range", () => {
+    const typedWords = [
+      ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "cn", "number", "year"],
+      ...["edhrec", "prints", "sets", "paperprints", "papersets", "artists", "illustrations"],
+      ...["usd", "usdfoil", "shopprice"],
+    ];
+    const outside = [
+      "2461449601",
+      "-2461449601",
+      "2461449600.0001",
+      "002461449601",
+      "9".repeat(400),
+    ];
+    const inside = ["2461449600", "-2461449600", "2461449600.0", "0002461449600", "0"];
+    for (const typed of typedWords) {
+      for (const value of outside) {
+        const term = only(`${typed}=${value}`);
+        expect(term.treatment, `${typed}=${value}`).toEqual({
+          kind: "unknown",
+          reason: `${term.word}: "${value}" is out of range`,
+        });
+      }
+      for (const value of inside) {
+        expect(only(`${typed}=${value}`).treatment, `${typed}=${value}`).toEqual({
+          kind: "searched",
+        });
+      }
+    }
+    for (const comparison of [":", "!=", "<", "<=", ">", ">="]) {
+      expect(only(`pow${comparison}2461449601`).treatment.kind, comparison).toBe("unknown");
+    }
+    const [number, name] = read("cn:2461449601a").terms;
+    expect(number!.treatment).toEqual({
+      kind: "unknown",
+      reason: 'cn: "2461449601" is out of range',
+    });
+    expect(name!.treatment).toEqual({ kind: "searched" });
+    // A quoted collector number is matched whole: Scryfall's cn:"2461449601" finds
+    // nothing, with no warning.
+    expect(only('cn:"2461449601"').treatment).toEqual({ kind: "searched" });
+  });
+
   it("reads is=, has= and not= as is:, has: and not:, as Scryfall does", () => {
     for (const text of ["is=contentwarning", "has=contentwarning", "not=contentwarning"]) {
       expect(only(text).treatment, text).toEqual({ kind: "searched" });
