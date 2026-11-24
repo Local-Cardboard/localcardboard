@@ -1,0 +1,1 @@
+ALTER TABLE "stock_line" DROP CONSTRAINT "stock_line_shop_price", ADD CONSTRAINT "stock_line_shop_price" CHECK ("shop_price" > 0 AND "shop_price" <> 'NaN');

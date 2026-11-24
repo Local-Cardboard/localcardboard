@@ -5,7 +5,7 @@ date: Nov 18, 2026
 
 # Greptile reviews a PR that changes product code once, when asked
 
-A PR that changes product code (`drizzle`, or anything in `src` outside `src/dev` and `src/tools`) gets one Greptile review when it is ready, asked at Plus, Greptile's middle tier (3 credits), by commenting `@greptileai review this at plus` on the PR. A PR that changes only docs or dev tooling is not sent. Greptile never reviews by itself (`.greptile/config.json` keeps `autoReview: []`). This is decided again when the free credits end: the startup offer runs six months from sign-up, and each credit costs $1 after.
+A PR that changes product code (`drizzle`, or anything in `src` outside `src/tools`) gets one Greptile review when it is ready, asked at Plus, Greptile's middle tier (3 credits), by commenting `@greptileai review this at plus` on the PR. A PR that changes only docs or dev tooling is not sent. Greptile never reviews by itself (`.greptile/config.json` keeps `autoReview: []`). This is decided again when the free credits end: the startup offer runs six months from sign-up, and each credit costs $1 after.
 
 **Why:**
 
@@ -25,3 +25,4 @@ A PR that changes product code (`drizzle`, or anything in `src` outside `src/dev
 **Changes:**
 
 - Nov 18, 2026 (Ronny, the same day): the review is asked at Plus, and the comment names the tier, so it holds while the dashboard's default is Plus or lower (a request can raise the tier above the default, not lower it). Plus is the tier the audit measured: the removed ADR 78 set it, and Greptile's Plus reviews found 4 of the 7 product-code bugs on #173 and #188, and 32 of #267's 38 bugs, before anything else was asked. This is the tier behind the estimate of 100 to 150 credits a month above; 30 to 40 product-code PRs at 3 credits is 90 to 120. Rejected: Apex (10 credits) on every product-code PR, 300 to 400 credits a month at about 30 to 40 such PRs. Apex was asked once on each of those three PRs after the Plus reviews, and 3 more product-code bugs on #173 and #188 and 6 more bugs on #267 followed, but each PR's summary still showed "Review tier: plus", so nothing shows those later reviews ran at Apex, or that the tier and not a second read found them. Rejected: Base (1 credit), the dashboard's default until today. No review of product code is known to have run at it.
+- Nov 23, 2026, in #543: the boundary no longer names `src/dev`. #522 deleted that folder with the motion inspector on Nov 21, 2026, and changed `AGENTS.md`'s rule but not this file. No file moves in or out of product code.

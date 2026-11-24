@@ -14,9 +14,9 @@ import { representativeColumns } from "./representative";
 // alone, each copy word by its `printing` condition. Not a word group: every copy
 // word's group imports `copy` from here.
 
-// The copy in a pair: one line of the stock summary (decision 62), which holds only the
-// stock lines that count: in stock, at a counted shop, on a shown printing. A copy word's
-// `pair` condition reads these.
+// The copy in a pair: one line of the stock summary (stockSummaryOfShown, decision 62),
+// joined only to shown printings, so a stock line that counts: in stock, at a counted
+// shop, on a shown printing. A copy word's `pair` condition reads these.
 export const copy = {
   scryfallId: sql`stock_copy.scryfall_id`,
   shopId: sql`stock_copy.shop_id`,
