@@ -996,7 +996,6 @@ describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
   });
 
   it("pairs hyphens from the left", async () => {
-    // ---? is —-?, and ----? is ——?.
     expect(await names("o:/eminence ---? whenever/")).toEqual([EDGAR]);
     expect(await names("o:/eminence ----? whenever/")).toEqual([EDGAR]);
     expect(await names('o:"eminence --- whenever"')).toEqual([]);
