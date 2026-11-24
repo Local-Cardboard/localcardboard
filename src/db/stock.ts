@@ -74,9 +74,9 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
     );
   // JSON would turn a count that isn't a whole number into no count at all, so the
   // write would quietly keep the line as just "in stock" (Greptile on #188), and a
-  // price passed as the number NaN into no price (#583). Postgres's JSON can't carry
-  // U+0000 or half of a surrogate pair, so a price holding one would fail the price
-  // question below whole; quoted as JSON, the value shows that character.
+  // price passed as the number NaN into no price (#583). Postgres's jsonb refuses
+  // U+0000 and half of a surrogate pair, so a price with either would fail the price
+  // question below whole; quoted as JSON, the value shows the character.
   for (const line of stock.lines) {
     if ("quantity" in line && !Number.isSafeInteger(line.quantity)) {
       throw refuse(line, `a stock line's count must be a whole number, not ${line.quantity}`);
