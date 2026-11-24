@@ -362,6 +362,26 @@ describe("frame", () => {
     expect(await names("frame:extended_art")).toEqual([DRYAD]);
   });
 
+  it("takes a frame with any other mark Scryfall drops in it, in quotes too (#608)", async () => {
+    // Scryfall: t:dragon frame:show.case, frame:show—case, frame:show,case,
+    // frame:show!case and frame:"show case" give frame:showcase's 73 cards, and
+    // frame:show+case is ignored ("Unknown frame “show+case”"; Nov 24, 2026).
+    const same = [
+      ["frame:extended.art", "frame:extendedart"],
+      ["frame:extended—art", "frame:extendedart"],
+      ["frame:extended,art", "frame:extendedart"],
+      ["frame:Extended!Art", "frame:extendedart"],
+      ['frame:"extended art"', "frame:extendedart"],
+      ["frame:20.15", "frame:2015"],
+      ["-frame:2.015", "-frame:2015"],
+    ];
+    for (const [text, meaning] of same) {
+      expect(await names(text!), text).toEqual(await names(meaning!));
+    }
+    expect(await names('frame:"extended art"')).toEqual([DRYAD]);
+    await expectIgnored("frame:extended+art", 'unknown value "extended+art" for frame:');
+  });
+
   it("leaves out the printings with that frame when negated", async () => {
     // Scryfall: t:pest -frame:2015 gives the 4 Pest printings in another frame (Oct 30,
     // 2026).

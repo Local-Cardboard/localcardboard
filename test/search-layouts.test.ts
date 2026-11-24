@@ -170,6 +170,25 @@ describe("layout:", () => {
     expect(await names("lay_out:split")).toEqual(await names("layout:split"));
   });
 
+  it("takes a layout with a dot, a dash, a quote mark or a space in quotes in it (#608)", async () => {
+    // Scryfall: t:pest layout:"modal dfc" and layout:modal.dfc give layout:modal_dfc's 1
+    // card, Blex; t:dragon layout:trans—form and layout:'trans form' layout:transform's 8,
+    // and layout:trans,form nothing (Nov 24, 2026).
+    for (const text of [
+      'layout:"modal dfc"',
+      "layout:modal.dfc",
+      "layout:modal—dfc",
+      "layout:modal'dfc",
+      "layout:'Modal DFC'",
+    ]) {
+      expect(await names(text), text).toEqual(await names("layout:modal_dfc"));
+    }
+    expect(await names('layout:"double faced token"')).toEqual(
+      await names("layout:double_faced_token"),
+    );
+    await expectIgnored("layout:modal,dfc", 'unknown value "modal,dfc" for layout:');
+  });
+
   it("finds nothing for a layout no printing has, with no warning", async () => {
     for (const text of ["layout:battle", "layout:case", "layout:saga"]) {
       const result = await find(withExtras(text));

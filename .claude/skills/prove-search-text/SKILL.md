@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #631 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,082,401 generated texts. Its change to the reader is to the `Term` type alone, so no text reads differently; PR #607, the last change to how the reader reads, checked them with `--deep` on 34,636,833.
+PR #631 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,082,401 generated texts. Its change to the reader is to the `Term` type alone, so no text reads differently. PR #622, the last change to how the reader reads, checked them on 1,082,401 texts too; its own `--deep` run did not finish. A `--deep` run on this code together with PR #619's (33 pieces, 40,358,374 texts) held all eight on Nov 24, 2026; PR #607's, on 34,636,833, is the last on these 32 pieces.
 
 | Checked | File | Functions |
 | --- | --- | --- |
