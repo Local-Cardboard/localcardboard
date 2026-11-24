@@ -1,0 +1,38 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "00f66dac-3a28-4d77-ac61-774d311e1423",
+  "prevIds": [
+    "57b8733a-3c51-47e8-82b9-0958bf4ad1fe"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "stock_line"
+      ],
+      "writes": [
+        "s|ck|public.stock_line.stock_line_shop_price"
+      ],
+      "reads": [
+        "n|tbl|public.stock_line",
+        "n|sch|public",
+        "n|col|public.stock_line.shop_price",
+        "e|col|public.stock_line.shop_price"
+      ],
+      "sqlHash": "6b593724f19762ca"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"stock_line\",\"stock_line_shop_price\"]",
+      "set": {
+        "value": "\"shop_price\" > 0 AND \"shop_price\" <> 'NaN'"
+      }
+    }
+  ]
+}

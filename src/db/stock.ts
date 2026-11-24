@@ -21,9 +21,9 @@ import { isOfCard, isShown } from "./shown-printings";
 
 // The stock module: the only code that names the stock table besides the schema
 // (decisions 7 and 62). Every stock line is written here, one shop's whole stock from
-// one source at a time, and read here: search reads stock only through its summary, and
-// a card's page through cardStock, so a later change to the table touches only this
-// module, and the two never disagree about which lines count.
+// one source at a time, and read here: search reads stock only through its summary
+// (stockSummaryOfShown), and a card's page through cardStock, so a later change to the
+// table touches only this module, and the two never disagree about which lines count.
 
 // One stock line as a source gives it: what the shop has of one printing in one finish,
 // condition and language. A count, or when the source says only whether the shop has
@@ -55,8 +55,8 @@ export interface ShopStock {
 // finish, condition and language: the table's key), which the newer stock takes over.
 // Returns how many lines were written. A line the stock
 // table refuses (its checks: condition, finish, language, a count of 0 or more, a shop
-// price above 0), a printing that isn't stored, or one line listed twice fails the whole
-// write, and nothing changes.
+// price that is a number above 0), a printing that isn't stored, or one line listed
+// twice fails the whole write, and nothing changes.
 export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> {
   // JSON would turn a count that isn't a whole number into no count at all, so the
   // write would quietly keep the line as just "in stock" (Greptile on #188).
@@ -115,9 +115,11 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
 }
 
 // The stock lines that count (decisions 49, 60, 74 and 77): in stock, at a counted shop
-// (listed, inside the search area when there is one), on a shown printing. Both reads
-// take them from here: from stock_line, joined to the shop as `counted` (countedShops'
-// columns) and to its printing as cardPrinting.
+// (listed, inside the search area when there is one), on a shown printing. stockSummary
+// and cardStock take them from here: from stock_line, joined to the shop as `counted`
+// (countedShops' columns) and to its printing as cardPrinting. Search's read,
+// stockSummaryOfShown, makes the in-stock and counted-shop tests itself and leaves the
+// shown-printing test to the engine.
 function countingLines(area: Area | undefined): SQL {
   const counted = countedShops({ area });
   return sql`FROM ${stockLine}
@@ -126,9 +128,9 @@ function countingLines(area: Area | undefined): SQL {
     WHERE ${stockLine.inStock} AND ${isShown}`;
 }
 
-// The stock summary: the only way search reads stock (decision 62). A subquery of the
-// stock lines that count, inside the search area when there is one, keyed by printing
-// and shop, with each line's finish, language and shop price.
+// The stock summary (decision 62). A subquery of the stock lines that count, inside the
+// search area when there is one, keyed by printing and shop, with each line's finish,
+// language and shop price. Search reads stockSummaryOfShown instead.
 // Columns: scryfall_id, shop_id, finish, lang, shop_price.
 export function stockSummary({ area }: { area?: Area } = {}): SQL {
   const lines = countingLines(area);
