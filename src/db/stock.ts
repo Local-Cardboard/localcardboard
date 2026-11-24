@@ -55,14 +55,18 @@ export interface ShopStock {
 // finish, condition and language: the table's key), which the newer stock takes over.
 // Returns how many lines were written. A line the stock
 // table refuses (its checks: condition, finish, language, a count of 0 or more, a shop
-// price that is a number above 0), a printing that isn't stored, or one line listed
-// twice fails the whole write, and nothing changes.
+// price that is a number above 0), a shop price that isn't text, a printing that isn't
+// stored, or one line listed twice fails the whole write, and nothing changes.
 export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> {
   // JSON would turn a count that isn't a whole number into no count at all, so the
-  // write would quietly keep the line as just "in stock" (Greptile on #188).
+  // write would quietly keep the line as just "in stock" (Greptile on #188), and a
+  // price passed as the number NaN into no price (#583).
   for (const line of stock.lines) {
     if ("quantity" in line && !Number.isSafeInteger(line.quantity)) {
       throw new Error(`a stock line's count must be a whole number, not ${line.quantity}`);
+    }
+    if (line.shopPrice !== null && typeof line.shopPrice !== "string") {
+      throw new Error(`a stock line's shop price must be text, not ${line.shopPrice}`);
     }
   }
   const lines = stock.lines.map((line) => {
