@@ -1,4 +1,4 @@
-import { canonicalWord, leadingValue, treatTerm, type Treatment } from "./words";
+import { canonicalWord, leadingValue, readsPlainValue, treatTerm, type Treatment } from "./words";
 
 // Reads search text into parts: terms, joined into groups by "and" and "or", each
 // remembering the stretch of text it came from, so the writer can change one part
@@ -285,7 +285,8 @@ class Reader {
     if (keyed) {
       const typed = keyed[1]!;
       this.pos += keyed[0].length;
-      const read = this.value(true);
+      const word = canonicalWord(typed) ?? typed.toLowerCase();
+      const read = this.value(!readsPlainValue(word));
       // A word and a colon with nothing after them is a name word, as on Scryfall:
       // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured Nov 4,
       // 2026, #184). With another comparison Scryfall finds nothing, so it is skipped.
@@ -302,7 +303,6 @@ class Reader {
         });
       }
       if (read.value === "") return this.skip(start, this.pos, "has no value");
-      const word = canonicalWord(typed) ?? typed.toLowerCase();
       const { form, quote } = read;
       // A number word's plain value ends early (leadingValue), as Scryfall's reader ends
       // it, and what follows is read as more search text: `cn:84a` is `cn:84 a`,
