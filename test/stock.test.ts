@@ -315,13 +315,36 @@ describe("the stock table's rules, on a write", () => {
 
   const playedShock = `test-downtown's stock line of printing ${printingId("Shock")}: nonfoil, lightly_played, en`;
 
-  it.each(["NaN", "0.00", "-1.00", "Infinity", "abc", "123456789", "0.004", "99999999.995"])(
-    "name the stock line and the value of a shop price of %s they refuse",
-    async (shopPrice) => {
+  it.each([
+    "NaN",
+    "0.00",
+    "-1.00",
+    "Infinity",
+    "abc",
+    "123456789",
+    "0.004",
+    "99999999.995",
+    "1.00\u{1F600}",
+  ])("name the stock line and the value of a shop price of %s they refuse", async (shopPrice) => {
+    const lines = [shock({ finish: "foil" }), shock({ condition: "lightly_played", shopPrice })];
+    expect(await refusal(lines)).toBe(
+      "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
+        `to the cent, not ${shopPrice} (${playedShock})`,
+    );
+  });
+
+  it.each([
+    ["a NUL inside", "12\u00003", String.raw`"12\u00003"`],
+    ["a NUL at its end", "1.00\u0000", String.raw`"1.00\u0000"`],
+    ["an unpaired high surrogate", "\ud800", String.raw`"\ud800"`],
+    ["an unpaired low surrogate", "1.00\udc00", String.raw`"1.00\udc00"`],
+  ])(
+    "name the stock line and the value, quoted, of a shop price with %s",
+    async (_, shopPrice, shown) => {
       const lines = [shock({ finish: "foil" }), shock({ condition: "lightly_played", shopPrice })];
       expect(await refusal(lines)).toBe(
         "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
-          `to the cent, not ${shopPrice} (${playedShock})`,
+          `to the cent, not ${shown} (${playedShock})`,
       );
     },
   );
