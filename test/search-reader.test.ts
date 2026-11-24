@@ -809,6 +809,40 @@ describe("underscores, hyphens and short spellings", () => {
     expect(only("f:t1.5").treatment).toEqual({ kind: "searched" });
   });
 
+  it("drops them inside quotes too, but ignores a quoted is:, has: or not: value", () => {
+    // Scryfall: t:dragon layout:"trans_form" gives layout:"transform"'s 8 cards,
+    // frame:"show_case" frame:"showcase"'s 73, st:"duel-deck" st:"duel_deck"'s 1,248, and
+    // prefer:"old_est" shows prefer:"oldest"'s lea 161; t:dragon is:"surgefoil",
+    // is:'surgefoil', has:"surgefoil", not:"surgefoil", -is:"surgefoil" and is:"foil" are
+    // ignored with "Unknown keyword “is”" (“has”, “not”, “-is”) (Nov 23, 2026).
+    const read: [string, string, string][] = [
+      ['layout:"trans_form"', "layout", "transform"],
+      ['frame:"show_case"', "frame", "showcase"],
+      ['st:"duel-deck"', "st", "duel_deck"],
+      ['prefer:"old_est"', "prefer", "oldest"],
+    ];
+    for (const [text, word, value] of read) {
+      const term = only(text);
+      expect(term.treatment, text).toEqual({ kind: "searched" });
+      expect(canonicalValue(word, term.value), text).toBe(value);
+    }
+    const quoted = [
+      'is:"surgefoil"',
+      "is:'surgefoil'",
+      'has:"surgefoil"',
+      'not:"surgefoil"',
+      '-is:"surgefoil"',
+      'is:"foil"',
+      'is:"surge_foil"',
+    ];
+    for (const text of quoted) {
+      expect(only(text).treatment, text).toEqual({
+        kind: "unknown",
+        reason: "is: takes no quoted value",
+      });
+    }
+  });
+
   it("takes Scryfall's other spellings of is: values", () => {
     // Scryfall: each gives the same count as its word, and nothing with a minus sign
     // before its word: is:wpn and is:wizardsplaynetwork 99 cards, is:bab and

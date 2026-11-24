@@ -36,11 +36,12 @@ describe("s (set)", () => {
   });
 
   it("reads a set code without its underscores and hyphens, as Scryfall's s: does", async () => {
-    // Scryfall: t:dragon s:dt_k, s:d-t-k, e:dt_k and s_et:dtk give s:dtk's 26 cards
-    // (Nov 23, 2026).
+    // Scryfall: t:dragon s:dt_k, s:d-t-k, e:dt_k, s_et:dtk and s:"dt_k" give s:dtk's 26
+    // cards (Nov 23, 2026).
     expect(await printings("s:1_0e")).toEqual(["Cloud Sprite 10e 75"]);
     expect(await printings("e:R-O-E")).toEqual(["Pestilence Demon roe 124"]);
     expect(await printings("s_et:proe")).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await printings('s:"1_0e"')).toEqual(["Cloud Sprite 10e 75"]);
     expect(await printings('"pestilence demon" -s:r_oe')).toEqual(["Pestilence Demon proe 124★"]);
   });
 

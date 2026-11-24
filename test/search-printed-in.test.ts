@@ -59,9 +59,10 @@ describe("in: with a set", () => {
     // Scryfall: t:dragon in:le_a gives in:lea's 2 cards, in:dragons_of_tarkir
     // in:dtk's 26, in:duel-deck in:dueldeck's 17, in:are_na in:arena's 222 and
     // in:my_thic in:mythic's 118, though r:my_thic and game:are_na are ignored as
-    // unknown; and t:dragon i_n:lea gives in:lea's 2 (Nov 23, 2026).
+    // unknown; and t:dragon i_n:lea and in:"le_a" give in:lea's 2 (Nov 23, 2026).
     expect(await names("in:le_a")).toEqual([SHIVAN]);
     expect(await names("in:L-E-A")).toEqual([SHIVAN]);
+    expect(await names('in:"le_a"')).toEqual([SHIVAN]);
     expect(await names("in:limited_edition_alpha")).toEqual([SHIVAN]);
     expect(await names("in:from-the-vault")).toEqual([SHIVAN]);
     expect(await names("in:are_na")).toEqual(await names("in:arena"));
