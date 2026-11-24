@@ -68,7 +68,7 @@ interface WordSpec extends ValueSpec {
   switches?: boolean;
   valueProblem?: (value: string, comparison: Comparison) => string | undefined;
   // Where Scryfall drops every `_` and `-` typed, anywhere: from the word's name
-  // (`flavor_text:` and `fla-vor:` are `ft:`), from its value (`is:surge_foil` is
+  // (`flavor_text:` and `flavor-text:` are `ft:`), from its value (`is:surge_foil` is
   // `is:surgefoil`, `s:dt_k` is `s:dtk`), or from both. Any other word keeps them, as do
   // its values: `po_w=1` is an unknown word, `r:my_thic` an unknown rarity (research
   // note §2, "Underscores, hyphens and short spellings").
@@ -700,7 +700,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
 };
 
 // Every spelling, lower-cased and as `read` reads it, mapped to its canonical word, or
-// value within a word. A spelling of two is a mistake in the table.
+// value within a word.
 function spellings(
   table: Record<string, ValueSpec>,
   read: (spelling: string) => string,

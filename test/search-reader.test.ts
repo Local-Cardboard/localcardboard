@@ -718,11 +718,12 @@ describe("underscores, hyphens and short spellings", () => {
   });
 
   it("reads the value of a word Scryfall reads without them", () => {
-    // Scryfall: t:dragon is:surge_foil, surge-foil, _surgefoil, surgefoil_, surge__foil,
-    // s-u-r-g-e-f-o-i-l, Surge_Foil, has:surge_foil and is=surge_foil give
-    // is:surgefoil's 11 cards; t:dragon layout:trans_form and layout:-transform
-    // layout:transform's 8; frame:extended-art frame:extendedart's 75; st:duel-deck and
-    // st:du_el_deck st:dueldeck's 1,248; prefer:old_est and prefer:u-s-d-low no warning.
+    // Scryfall: t:dragon date<2026-11-01 is:surge_foil, surge-foil, _surgefoil,
+    // surgefoil_, surge__foil, s-u-r-g-e-f-o-i-l, Surge_Foil, has:surge_foil and
+    // is=surge_foil give is:surgefoil's 11 cards; t:dragon layout:trans_form and
+    // layout:-transform give layout:transform's 8, and t:dragon frame:extended-art
+    // frame:extendedart's 75. st:duel-deck and st:du_el_deck give st:dueldeck's 1,248,
+    // and !"Lightning Bolt" prefer:old_est and prefer:u-s-d-low are taken with no warning.
     const read: [string, string, string][] = [
       ["is:surge_foil", "is", "surgefoil"],
       ["is:surge-foil", "is", "surgefoil"],
@@ -810,11 +811,12 @@ describe("underscores, hyphens and short spellings", () => {
   });
 
   it("drops them inside quotes too, but ignores a quoted is:, has: or not: value", () => {
-    // Scryfall: t:dragon layout:"trans_form" gives layout:"transform"'s 8 cards,
-    // frame:"show_case" frame:"showcase"'s 73, st:"duel-deck" st:"duel_deck"'s 1,248, and
-    // prefer:"old_est" shows prefer:"oldest"'s lea 161; t:dragon is:"surgefoil",
-    // is:'surgefoil', has:"surgefoil", not:"surgefoil", -is:"surgefoil" and is:"foil" are
-    // ignored with "Unknown keyword “is”" (“has”, “not”, “-is”) (Nov 23, 2026).
+    // Scryfall: t:dragon layout:"trans_form" gives t:dragon layout:"transform"'s 8 cards,
+    // and t:dragon frame:"show_case" t:dragon frame:"showcase"'s 73; st:"duel-deck" gives
+    // st:"duel_deck"'s 1,248; !"Lightning Bolt" prefer:"old_est" shows
+    // prefer:"oldest"'s lea 161; t:dragon is:"surgefoil", is:'surgefoil', has:"surgefoil",
+    // not:"surgefoil", -is:"surgefoil" and is:"foil" are ignored with "Unknown keyword
+    // “is”" (“has”, “not”, “-is”) (Nov 23, 2026).
     const read: [string, string, string][] = [
       ['layout:"trans_form"', "layout", "transform"],
       ['frame:"show_case"', "frame", "showcase"],
