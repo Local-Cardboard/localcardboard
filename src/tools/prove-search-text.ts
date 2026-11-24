@@ -40,6 +40,10 @@ const PIECES = [
   "(",
   ")",
   "-",
+  // Two hyphens together: no minus sign, and in a word's name no part of it (Scryfall
+  // reads them as an em dash).
+  "--",
+  "t-:b", // a search word with a hyphen in its name
   '"',
   // Quote marks of both kinds, straight and curly: a value opened with one closes at the
   // next of its kind and holds the other kind's, and one with none of its kind after it

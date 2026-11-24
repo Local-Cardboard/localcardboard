@@ -702,6 +702,30 @@ describe("ft: (flavour text)", () => {
     expect((await find("flavour:dove")).warnings).toEqual([]);
   });
 
+  it("takes a word's name with underscores or hyphens anywhere in it", async () => {
+    // Scryfall: t:pest flavor_text:x, flavor-text:x, fla_vor:x, _flavor:x and
+    // flavor-:x give ft:x's 2 cards, and t:pest ty-pe:legendary and t-:legendary
+    // t:legendary's 3 (Nov 23, 2026).
+    for (const text of ["flavor_text:dove", "Flavor-Text:dove", "fla_vor:dove", "_flavor:dove"]) {
+      expect(await names(text), text).toEqual(await names("ft:dove"));
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    expect(await names("-flavor_text:dove")).toEqual(await names("-ft:dove"));
+    expect(await names("ty-pe:creature")).toEqual(await names("t:creature"));
+    expect(await names("o_racle:flying")).toEqual(await names("o:flying"));
+  });
+
+  it("reads a word's name with two hyphens together in it as a name", async () => {
+    // Scryfall reads `--` as an em dash, which no word's name holds: t:pest
+    // flavor--text:x, t--:legendary and __flavor--text__:x find nothing, with no warning,
+    // and t:pest -flavor--text:x gives the 8 Pests (Nov 24, 2026).
+    for (const text of ["flavor--text:dove", "t--:creature", "__flavor--text__:dove"]) {
+      expect(await names(text), text).toEqual([]);
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    expect(await names("-flavor--text:dove")).toEqual(await names("-zzzzq"));
+  });
+
   it("takes a quoted phrase, punctuation and accents as written", async () => {
     // Scryfall (Oct 30, 2026): Voldaren Bloodcaster matches ft:"weddings? how quaint"
     // and ft:"weddings?  how quaint", not ft:"weddings how quaint"; Lim-Dûl's Hex

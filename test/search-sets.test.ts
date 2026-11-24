@@ -35,6 +35,16 @@ describe("s (set)", () => {
     expect(await names("s:ecl or s:ecc")).toEqual(["Bloom Tender", "Sol Ring"]);
   });
 
+  it("reads a set code without its underscores and hyphens, as Scryfall's s: does", async () => {
+    // Scryfall: t:dragon s:dt_k, s:d-t-k, e:dt_k, s_et:dtk and s:"dt_k" give s:dtk's 26
+    // cards (Nov 23, 2026).
+    expect(await printings("s:1_0e")).toEqual(["Cloud Sprite 10e 75"]);
+    expect(await printings("e:R-O-E")).toEqual(["Pestilence Demon roe 124"]);
+    expect(await printings("s_et:proe")).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await printings('s:"1_0e"')).toEqual(["Cloud Sprite 10e 75"]);
+    expect(await printings('"pestilence demon" -s:r_oe')).toEqual(["Pestilence Demon proe 124★"]);
+  });
+
   it("takes a set's whole name too, whatever its capitals", async () => {
     // Scryfall: s:zendikar gives zen's 269 printings, e:"rise of the eldrazi" roe's
     // 248, and s:zendi nothing (Oct 30, 2026).
@@ -254,6 +264,14 @@ describe("st (set type)", () => {
     await loadPrintings(database, [editedLine(cloudSprite!, 1, { set: "tdd" })]);
     expect(await printings("st:duel_deck")).toEqual(["Cloud Sprite tdd s1"]);
     expect(await printings("st:dueldeck")).toEqual(["Cloud Sprite tdd s1"]);
+    // Scryfall: st:duel-deck and st:du_el_deck give st:dueldeck's 1,248 cards, and t:pest
+    // st:expan_sion, s_t:expansion and set-type:expansion t:pest st:expansion's 7 (Nov
+    // 23, 2026).
+    expect(await printings("st:duel-deck")).toEqual(["Cloud Sprite tdd s1"]);
+    expect(await printings("st:Du_El_Deck")).toEqual(["Cloud Sprite tdd s1"]);
+    expect(await printings("set_type:duel_deck")).toEqual(["Cloud Sprite tdd s1"]);
+    expect(await printings("settype:duel-deck")).toEqual(["Cloud Sprite tdd s1"]);
+    expect(await printings("-st:-duel-deck s:tdd")).toEqual([]);
     expect(await names("st:draftinnovation")).toEqual([]);
   });
 

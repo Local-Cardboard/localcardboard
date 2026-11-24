@@ -268,6 +268,23 @@ describe("extras", () => {
     }
     expect(await names('!Lhurgoyf or b:"HasCon 2017"')).toEqual(["Dragon", "Lhurgoyf"]);
   });
+
+  it("show for s: by its code as typed, in any capitals or quotes, but not with a `_` or `-` in it (#581)", async () => {
+    // Scryfall: s:sld, s:SLD, S:sld, s:"sld", e:sld and set:sld give 1,859 cards; s:s_ld,
+    // e:s_ld, set:s-ld, s:"s-ld", s:sld_ and s:SL_D 1,822, 1,859 with extras; s:hho,
+    // s:HHO and s:"hho" 21; e:h_ho and set:h-ho nothing, 21 with extras (Nov 24, 2026).
+    const shownBySld = await names("s:sld");
+    for (const text of ["s:SLD", "S:sld", 's:"sld"', "e:Sld", "set:sld"]) {
+      expect(await names(text), text).toEqual(shownBySld);
+    }
+    const hiddenBySld = await names("s:secretlair");
+    for (const text of ["s:s_ld", "e:s_ld", "set:s-ld", 's:"s-ld"', "s:sld_", "s:SL_D"]) {
+      expect(await names(text), text).toEqual(hiddenBySld);
+    }
+    expect(await names('s:"HHO"')).toEqual(["Gifts Given", "Treasure"]);
+    expect(await names("e:h_ho")).toEqual([]);
+    expect(await names("set:h-ho include:extras")).toEqual(["Gifts Given", "Treasure"]);
+  });
 });
 
 describe("include:extras", () => {
