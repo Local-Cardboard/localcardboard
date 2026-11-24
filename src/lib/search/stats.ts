@@ -39,6 +39,17 @@ export const NUMBER = new RegExp(`^-?${UNSIGNED}$`);
 export const LEADING_NUMBER = new RegExp(`^-?${UNSIGNED}`);
 export const PLUS_SIGNED = new RegExp(`^\\+${UNSIGNED}`);
 
+// Scryfall ignores a number word's value past 2,461,449,600 either side of 0, read
+// exactly: "Value out of range" for 2461449600.0000000001, none for 2461449600.0 (Nov
+// 23, 2026; research note §2). `number` matches NUMBER.
+const LARGEST_NUMBER = 2_461_449_600n;
+
+export function isOutOfRange(number: string): boolean {
+  const [whole, fraction = ""] = number.replace(/^-/, "").split(".");
+  const size = BigInt(whole || "0");
+  return size > LARGEST_NUMBER || (size === LARGEST_NUMBER && /[1-9]/.test(fraction));
+}
+
 // A star or an X with only stars after it, which Scryfall reads as 0, as the lookup
 // columns read a * or X stat (src/db/schema.ts). Scryfall ends the value after the first
 // star or X and reads the rest as more search text: pow=xx is pow=x x, pow=*x pow=* x.

@@ -11,6 +11,7 @@ import { readLanguage } from "./languages";
 import { readDevotion, readManaCost } from "./mana";
 import { problemOf, type Read } from "./read";
 import {
+  isOutOfRange,
   isStat,
   MANA_VALUE_ALIASES,
   NUMBER,
@@ -56,6 +57,7 @@ interface WordSpec extends ValueSpec {
   // where its number ends (reader.ts, splitsAtNumber). Its number words take no plus
   // sign: with : or = they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other
   // comparison `pow>=+0` finds nothing, with no warning (Oct 30, 2026; research note §2).
+  // They ignore a plain number out of range (`isOutOfRange` in stats.ts).
   comparesNumbers?: boolean;
   // Whether a number word accepts a value with a plus sign, reading it as any other
   // value, as cn: does (`cn=+5` finds nothing, with no warning; research note §2).
@@ -699,6 +701,9 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   if (isPlusSignedNumber(word, value)) {
     if (comparison !== ":" && comparison !== "=") return treatment(spec);
     return { kind: "unknown", reason: `${word}: "${value}" has a plus sign` };
+  }
+  if (spec.comparesNumbers && term.form === "plain" && NUMBER.test(value) && isOutOfRange(value)) {
+    return { kind: "unknown", reason: `${word}: "${value}" is out of range` };
   }
   const problem = spec.valueProblem?.(value, comparison);
   if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };
