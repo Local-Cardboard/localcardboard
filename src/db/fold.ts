@@ -27,3 +27,14 @@ export function marksAsRead(value: string): string {
 export function foldName(text: SQL): SQL {
   return sql`regexp_replace(${unaccentedLower(text)}, '[^a-z0-9]', '', 'g')`;
 }
+
+// Whether a typed value holds a control character Scryfall keeps in the word it touches,
+// which the folds above would drop: a name word, an artist, a keyword or a tag name
+// holding one names nothing (bolt then U+0001 finds no card; Nov 23, 2026). Not a tab, a
+// line feed, a vertical tab, a form feed, a carriage return or U+0085, after which bolt
+// finds bolt's 40 cards (Nov 23 and 24).
+export function holdsControlCharacter(value: string): boolean {
+  return CONTROL_CHARACTER.test(value);
+}
+
+const CONTROL_CHARACTER = /[\x01-\x08\x0e-\x1f\x7f-\x84\x86-\x9f]/;

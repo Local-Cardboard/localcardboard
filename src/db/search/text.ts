@@ -1,5 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import { foldName, marksAsRead } from "@/db/fold";
+import { foldName, holdsControlCharacter, marksAsRead } from "@/db/fold";
 import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
@@ -97,13 +97,26 @@ function rulesTextFaces(term: Term) {
 // ft:doves and ft:purse find them by their backs). An adventure card's flavour text
 // is on its first face. A card without flavour text has nothing to match, so -ft:
 // keeps it.
+//
+// Reading the front face's flavour text from the printing's JSON (`data`) for every
+// printing took ft:/peat-filled/ past the 5-second limit with the server busy, so the
+// JSON is read only where it can change the answer. The flavour text column's first
+// entry is a card's own when the card has no faces, which a name without " // " shows,
+// and is the front face's when that face has flavour text. A card with faces has none
+// of its own beside its faces', but for adventures, whose own is the first face's.
+// In Nov 4, 2026's card data, 5,168 printings have faces, each named with " // ", and
+// 124 with faces, all adventures, have flavour text of their own. This way ft:/./ took
+// under a second with the server fully busy (Nov 24, 2026).
 function flavourTextCondition(term: Term): SQL {
   if (term.form !== "regex") return someFaceMatches(cardPrinting.faceFlavorText, term);
   const firstFace = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
   const wholeCard = sql`${cardPrinting.data}->>'flavor_text'`;
   const front = sql`coalesce(${firstFace}, ${wholeCard})`;
+  const firstEntry = textMatches(sql`(${cardPrinting.faceFlavorText})[1]`, term);
+  const withFaces = sql`${cardPrinting.name} LIKE '% // %'`;
   const match = textMatches(front, term);
-  return sql`(${front} IS NOT NULL AND ${match})`;
+  return sql`(COALESCE(${firstEntry}, false)
+    AND (NOT ${withFaces} OR (${front} IS NOT NULL AND ${match})))`;
 }
 
 // True when one face's text, from a column holding each face's text, matches the
@@ -155,8 +168,9 @@ function keywordCondition(term: Term): SQL {
 // known though no paper card has it, so it finds nothing; kw:fly is unknown.
 function keywordCheck(term: Term): ValueCheck {
   const folded = foldName(sql`${term.value}::text`);
+  const listed = sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`;
   return {
-    known: sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`,
+    known: holdsControlCharacter(term.value) ? sql`FALSE` : listed,
     reason: `unknown keyword "${term.value}"`,
   };
 }

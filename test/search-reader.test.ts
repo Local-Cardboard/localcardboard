@@ -1,12 +1,12 @@
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   clearDisplayOption,
   displayOptionsOf,
   setDisplayOption,
 } from "@/lib/search/display-options";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
-import { canonicalValue } from "@/lib/search/words";
+import { canonicalValue, valueAsRead } from "@/lib/search/words";
 import { writeSearch } from "@/lib/search/writer";
 import { researchNoteIsWords, researchNoteWords } from "./search-words";
 
@@ -399,6 +399,24 @@ describe("writing search text", () => {
       const first = read(text).root;
       expect(withoutSpans(read(writeSearch(first)).root), text).toEqual(withoutSpans(first));
     }
+  });
+
+  it("writes a quoted term built outside the reader with its kind of quote mark", () => {
+    const term: Term = {
+      type: "term",
+      word: "o",
+      typed: "o",
+      comparison: ":",
+      value: "enters tapped",
+      form: "quoted",
+      quote: "'",
+      exact: false,
+      negated: false,
+      span: { start: 0, end: 0 },
+      treatment: { kind: "searched" },
+    };
+    expect(writeSearch(term)).toBe("o:'enters tapped'");
+    expectTypeOf({ ...term, quote: undefined }).not.toExtend<Term>();
   });
 
   it("writes a term whose minus sign a minus sign before its brackets undid so it reads back", () => {
@@ -956,8 +974,7 @@ describe("underscores, hyphens and short spellings", () => {
     // Scryfall: r:my_thic "Unknown rarity", game:are_na "Unknown game", f:mod_ern and
     // f:t15 "Unknown game format", stamp:tri_angle "Unknown security stamp", order:c_mc
     // "Unknown order choice", unique:pr_ints "Unknown unique mode", cheapest:u_sd
-    // "Unknown currency", is:surge_foi "not supported"; is:surge.foil, is:surge+foil
-    // and is:surge/foil find nothing.
+    // "Unknown currency", is:surge_foi "not supported".
     const unknown = [
       "r:my_thic",
       "r:myth-ic",
@@ -978,9 +995,6 @@ describe("underscores, hyphens and short spellings", () => {
       "include:ex_tras",
       "cheapest:u_sd",
       "is:surge_foi",
-      "is:surge.foil",
-      "is:surge+foil",
-      "is:surge/foil",
     ];
     for (const text of unknown) {
       expect(only(text).treatment.kind, text).toBe("unknown");
@@ -1023,7 +1037,7 @@ describe("underscores, hyphens and short spellings", () => {
     }
   });
 
-  it("reads two hyphens together as an em dash, which a word's name and an is: value keep", () => {
+  it("reads two hyphens together as an em dash, which no word's name holds", () => {
     // Scryfall reads `--` as an em dash, pairing hyphens from the left: it ignores
     // is:--surgefoil as “is:—surgefoil” and is:---surgefoil as “is:—-surgefoil”. So
     // t:pest flavor--text:x, flavor---text:x, t--:legendary, __flavor--text__:x and
@@ -1045,18 +1059,6 @@ describe("underscores, hyphens and short spellings", () => {
     expect(only("-t--:legendary")).toMatchObject({ word: "name", value: "t--:legendary" });
     expect(only("-t--:legendary").negated).toBe(true);
     expect(only("-—blex")).toMatchObject({ word: "name", value: "—blex", negated: true });
-    // Scryfall: t:dragon date<2026-11-01 is:surge--foil and is:surge---foil find nothing,
-    // and is:--surge__foil-- is ignored (“is:—surge__foil—”).
-    const unknown = [
-      "is:surge--foil",
-      "is:surge---foil",
-      "is:--surge__foil--",
-      "not:surge--foil",
-      "has:surgefoil--",
-    ];
-    for (const text of unknown) {
-      expect(only(text).treatment.kind, text).toBe("unknown");
-    }
     // Scryfall: t:dragon frame:extended---art and frame:extended----art give
     // frame:extendedart's 75 cards, layout:trans---form layout:transform's 8 and
     // st:duel---deck st:dueldeck's 17, and !"Lightning Bolt" prefer:old---est is taken.
@@ -1115,6 +1117,144 @@ describe("underscores, hyphens and short spellings", () => {
   });
 });
 
+describe("the marks six words drop from a value, and where an is: value ends (#608)", () => {
+  // Every count below is Scryfall's, measured Nov 24, 2026 through npm run
+  // scryfall:search, with t:dragon (and date<2026-11-01 for is:).
+  const asRead = (text: string) => {
+    const term = only(text);
+    return valueAsRead(term.word, term.value);
+  };
+
+  it("drops a dot, both dashes, quote marks and a space from layout:, st:, s: and in:", () => {
+    // layout:trans.form, trans–form, trans—form, trans"form, trans'form, trans“form,
+    // layout:"trans form", layout:'trans form', layout:.transform, layout=trans.form,
+    // LAYOUT:TRANS.FORM and layout:"trans. —_-form" give layout:transform's 8 cards, and
+    // -layout:trans.form -layout:transform's 459; st:duel.deck and st:“duel deck” give
+    // st:dueldeck's 17, and st:"from the vault" and st:from.the.vault 13; s:d.tk,
+    // s:"d tk", s:‘d—tk’ and s:"dragons of tarkir" give s:dtk's 26; in:l.ea and
+    // in:“l ea” give in:lea's 2.
+    const read: [string, string, string][] = [
+      ["layout:trans.form", "layout", "transform"],
+      ["layout:trans–form", "layout", "transform"],
+      ["layout:trans—form", "layout", "transform"],
+      ['layout:trans"form', "layout", "transform"],
+      ["layout:trans'form", "layout", "transform"],
+      ["layout:trans“form", "layout", "transform"],
+      ['layout:"trans form"', "layout", "transform"],
+      ["layout:'trans form'", "layout", "transform"],
+      ["layout:.transform", "layout", "transform"],
+      ["layout=trans.form", "layout", "transform"],
+      ["LAYOUT:TRANS.FORM", "layout", "transform"],
+      ['layout:"trans. —_-form"', "layout", "transform"],
+      ["-layout:trans.form", "layout", "transform"],
+      ["st:duel.deck", "st", "duel_deck"],
+      ["st:“duel deck”", "st", "duel_deck"],
+      ['st:"from the vault"', "st", "from_the_vault"],
+      ["st:from.the.vault", "st", "from_the_vault"],
+    ];
+    for (const [text, word, value] of read) {
+      const term = only(text);
+      expect(term.treatment, text).toEqual({ kind: "searched" });
+      expect(canonicalValue(word, term.value), text).toBe(value);
+    }
+    expect(asRead("s:d.tk")).toBe("dtk");
+    expect(asRead('s:"d tk"')).toBe("dtk");
+    expect(asRead("s:‘d—tk’")).toBe("dtk");
+    expect(asRead('s:"dragons of tarkir"')).toBe("dragonsoftarkir");
+    expect(asRead("in:l.ea")).toBe("lea");
+    expect(asRead("in:“l ea”")).toBe("lea");
+  });
+
+  it("keeps every other mark in their values", () => {
+    // st:duel,deck, st:duel!deck, st:duel+deck, st:duel·deck and st:"duel(deck" are
+    // ignored ("Unknown set type"); layout:trans,form, layout:trans·form, s:d,tk,
+    // s:d:tk and in:l#ea find nothing.
+    for (const text of [
+      "st:duel,deck",
+      "st:duel!deck",
+      "st:duel+deck",
+      "st:duel·deck",
+      'st:"duel(deck"',
+      "layout:trans,form",
+      "layout:trans·form",
+    ]) {
+      expect(only(text).treatment.kind, text).toBe("unknown");
+    }
+    expect(asRead("s:d,tk")).toBe("d,tk");
+    expect(asRead("s:d:tk")).toBe("d:tk");
+    expect(asRead("in:l#ea")).toBe("l#ea");
+  });
+
+  it("drops every ASCII mark but # + = ^ and ~ from frame:, and both dashes and curly quotes", () => {
+    // frame:show<mark>case gives frame:showcase's 73 cards for each of these marks, bare
+    // and in double quotes (but “ and ”, which close them), and so do frame:"show case",
+    // frame:"show)case" and frame:'show(case'; frame:show#case, show+case, show=case,
+    // show^case, show~case and show·case are ignored ("Unknown frame").
+    for (const mark of [..."!\"$%&'*,-./:;<>?@[\\]_`{|}–—‘’“”"]) {
+      const text = `frame:show${mark}case`;
+      expect(canonicalValue("frame", only(text).value), text).toBe("showcase");
+    }
+    for (const text of ['frame:"show case"', 'frame:"show)case"', "frame:'show(case'"]) {
+      expect(canonicalValue("frame", only(text).value), text).toBe("showcase");
+    }
+    for (const mark of [..."#+=^~·"]) {
+      const text = `frame:show${mark}case`;
+      expect(only(text).treatment.kind, text).toBe("unknown");
+    }
+  });
+
+  it("ends an is:, has: or not: value at any character but a letter, digit, _ or lone -", () => {
+    // is:b.a.b and is:b--a--b are ignored as is:b ("Checking if cards are “b” is not
+    // supported") and give .a.b's 7 cards; is:surgefoil., is:surgefoil—, is:surgefoil',
+    // has:surgefoil. and is=surgefoil. give is:surgefoil's 11; -is:surgefoil. and
+    // not:surgefoil-- give -is:surgefoil's 467; is:surge---foil finds nothing; and
+    // is:surgefoil.or t:legendary gives 2, reading .or as a name.
+    expect(outline(read("is:b.a.b").root)).toBe("and(is:b, name:.a.b)");
+    expect(outline(read("is:b--a--b").root)).toBe("and(is:b, name:--a--b)");
+    expect(outline(read("is:surgefoil.").root)).toBe("and(is:surgefoil, name:.)");
+    expect(outline(read("is:surgefoil—").root)).toBe("and(is:surgefoil, name:—)");
+    expect(outline(read("is:surgefoil'").root)).toBe("and(is:surgefoil, name:')");
+    expect(outline(read("has:surgefoil.").root)).toBe("and(is:surgefoil, name:.)");
+    expect(outline(read("is=surgefoil.").root)).toBe("and(is=surgefoil, name:.)");
+    expect(outline(read("-is:surgefoil.").root)).toBe("and(-is:surgefoil, name:.)");
+    expect(outline(read("not:surgefoil--").root)).toBe("and(-is:surgefoil, name:--)");
+    expect(outline(read("is:surge---foil").root)).toBe("and(is:surge, name:---foil)");
+    expect(outline(read("is:surgefoil.or").root)).toBe("and(is:surgefoil, name:.or)");
+    expect(outline(read("-(is:b.a.b)").root)).toBe("-and(is:b, name:.a.b)");
+    const [is, rest] = read("is:b.a.b").terms;
+    expect(is!.span).toEqual({ start: 0, end: 4 });
+    expect(rest!.span).toEqual({ start: 4, end: 8 });
+    // is:zz<mark>dragon gives 151 cards and ignores is:zz for each ASCII mark below but
+    // ! # + = ^ and ~, and for – — ‘ ’ “ and ”; for those six and ·, (is:zz<mark> or
+    // t:legendary) ignores is:zz, as it does with é, ★, × and …. The rest reads as it
+    // would alone. is:zz-dragon and is:zz_dragon are ignored whole (“zz-dragon”,
+    // “zz_dragon”).
+    for (const mark of [..."!\"#$%&'*+,./:;<=>?@[\\]^`{|}~–—·‘’“”é★×…"]) {
+      const text = `is:zz${mark}dragon`;
+      const alone = outline(read(`${mark}dragon`).root);
+      expect(outline(read(text).root), text).toBe(`and(is:zz, ${alone})`);
+    }
+    for (const text of ["is:zz-dragon", "is:zz_dragon", "is:s-u-r-g-e-f-o-i-l", "is:surgefoil_"]) {
+      expect(read(text).terms, text).toHaveLength(1);
+    }
+  });
+
+  it("keeps an is: value whole when it starts with such a mark, or with another comparison", () => {
+    // is:.surgefoil is ignored whole ("Unknown keyword “is”"), and is:--surgefoil as
+    // “is:—surgefoil”; (is>zz. or t:legendary) and (is!=zz. or t:legendary) give
+    // t:legendary's 137, with no warning.
+    for (const text of [
+      "is:.surgefoil",
+      "is:--surgefoil",
+      "is:--surge__foil--",
+      "is>zz.",
+      "is!=zz.",
+    ]) {
+      expect(only(text).treatment.kind, text).toBe("unknown");
+    }
+  });
+});
+
 describe("the length limit", () => {
   it("refuses text over 1,000 characters (decision 71)", () => {
     expect(readSearch("a".repeat(1000)).ok).toBe(true);
@@ -1123,5 +1263,11 @@ describe("the length limit", () => {
     expect(readSearch("û".repeat(1000)).ok).toBe(true);
     expect(readSearch("🔥".repeat(1000)).ok).toBe(true);
     expect(readSearch("🔥".repeat(1001)).ok).toBe(false);
+  });
+
+  it("refuses text over 1,000 characters that holds a NUL for the NUL", () => {
+    for (const text of [`${"a".repeat(1000)}\0`, `\0${"a".repeat(1000)}`]) {
+      expect(readSearch(text)).toMatchObject({ ok: false, reason: "nul-character" });
+    }
   });
 });

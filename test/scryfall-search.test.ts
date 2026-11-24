@@ -155,6 +155,41 @@ describe("searchScryfall", () => {
     });
   });
 
+  // Scryfall's answer to goblin and a NUL character: HTTP 400 and an HTML page, not an
+  // error object (Nov 24, 2026; cut down to the parts that say what it is).
+  it("reads Scryfall's HTML Bad Request page as a refusal", async () => {
+    const page = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Bad Request · Scryfall Magic: The Gathering Search</title>
+</head>
+<body>
+  <h1>Say what!?</h1>
+  <p>
+    If you are using a tool or&nbsp;script to open pages on Scryfall,
+    you are likely receiving this error because it did not encode
+    URIs correctly, or it transmitted invalid UTF-8&nbsp;strings.
+  </p>
+  <blockquote class="technical">HTTP/1.1 400 Bad Request</blockquote>
+</body>
+</html>`;
+    const { fetch, calls } = recording(
+      () => new Response(page, { status: 400, headers: { "Content-Type": "text/html" } }),
+    );
+
+    const answer = await searchScryfall("goblin\0", { fetch, sleep: async () => {} });
+
+    expect(answer).toEqual({
+      total: 0,
+      warnings: [],
+      names: [],
+      printings: [],
+      details: "Bad Request",
+      refused: true,
+    });
+    expect(calls[0]!.headers["Accept"]).toBe("application/json");
+  });
+
   it("fails on any other error", async () => {
     const { fetch } = recording(() => json({ object: "error", status: 422, details: "?" }, 422));
 

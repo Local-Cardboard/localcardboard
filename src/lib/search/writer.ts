@@ -55,8 +55,8 @@ function readsBackAs(text: string, term: Term): boolean {
 // What a term reads as; its treatment follows from these.
 const TERM_FIELDS = ["word", "typed", "comparison", "value", "form", "exact", "negated"] as const;
 
-function writeValue({ value, form, quote }: Term): string {
-  if (form === "quoted") return `${quote}${value}${quote}`;
-  if (form === "regex") return `/${value}/`;
-  return value;
+function writeValue(term: Term): string {
+  if (term.form === "quoted") return `${term.quote}${term.value}${term.quote}`;
+  if (term.form === "regex") return `/${term.value}/`;
+  return term.value;
 }

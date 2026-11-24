@@ -45,6 +45,21 @@ describe("s (set)", () => {
     expect(await printings('"pestilence demon" -s:r_oe')).toEqual(["Pestilence Demon proe 124★"]);
   });
 
+  it("reads a set code or name without a dot, a dash, a quote mark or a space in quotes (#608)", async () => {
+    // Scryfall: t:dragon s:d.tk, s:"d tk", s:‘d—tk’, s:d'tk and S:D.TK give s:dtk's 26
+    // cards, and s:"dragons of tarkir" and s:dragons.of.tarkir too; s:d,tk and s:d:tk
+    // find nothing; t:elf s:"duel decks elves vs goblins" gives dd1's 19, and
+    // s:"Duel Decks: Elves vs. Goblins" and s:"duel decks: elves vs goblins" nothing, as
+    // the colon stays (Nov 24, 2026).
+    for (const text of ["s:1.0e", 's:"1 0e"', "e:‘1—0e’", "s:10e.", "S:1'0E"]) {
+      expect(await printings(text), text).toEqual(["Cloud Sprite 10e 75"]);
+    }
+    expect(await printings("s:Rise.of.the.Eldrazi")).toEqual(["Pestilence Demon roe 124"]);
+    expect(await printings('"pestilence demon" -s:r.oe')).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await names("s:1,0e")).toEqual([]);
+    expect(await names('s:"Rise: of the Eldrazi"')).toEqual([]);
+  });
+
   it("takes a set's whole name too, whatever its capitals", async () => {
     // Scryfall: s:zendikar gives zen's 269 printings, e:"rise of the eldrazi" roe's
     // 248, and s:zendi nothing (Oct 30, 2026).
@@ -272,6 +287,13 @@ describe("st (set type)", () => {
     expect(await printings("set_type:duel_deck")).toEqual(["Cloud Sprite tdd s1"]);
     expect(await printings("settype:duel-deck")).toEqual(["Cloud Sprite tdd s1"]);
     expect(await printings("-st:-duel-deck s:tdd")).toEqual([]);
+    // Scryfall: t:dragon st:"duel deck", st:duel.deck, st:duel—deck and st:‘duel deck’
+    // give st:dueldeck's 17 cards, and st:duel,deck is ignored ("Unknown set type"; Nov
+    // 24, 2026, #608).
+    for (const text of ['st:"duel deck"', "st:duel.deck", "st:duel—deck", "st:‘Duel Deck’"]) {
+      expect(await printings(text), text).toEqual(["Cloud Sprite tdd s1"]);
+    }
+    await expectIgnored("st:duel,deck", 'unknown value "duel,deck" for st:');
     expect(await names("st:draftinnovation")).toEqual([]);
   });
 

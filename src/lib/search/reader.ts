@@ -9,13 +9,18 @@ export type Comparison = ":" | "=" | "!=" | "<" | "<=" | ">" | ">=";
 
 type ValueForm = "plain" | "quoted" | "regex";
 
+type ReadTerm = Omit<Term, "type" | "span" | "treatment" | "form"> & {
+  form: ValueForm;
+  quote?: Quote;
+};
+
 // A stretch of the search text, from `start` up to but not including `end`.
 export interface Span {
   start: number;
   end: number;
 }
 
-export interface Term {
+export type Term = {
   type: "term";
   // The canonical search word (`t` for `type:`), or the word as typed when we don't
   // know it. Plain words, quoted phrases and exact names are `name`.
@@ -25,15 +30,16 @@ export interface Term {
   comparison: Comparison;
   // Without its quotes or slashes. A pattern keeps its escapes, such as `\/`.
   value: string;
-  form: ValueForm;
-  // A quoted value's kind of quote mark, as its straight mark: `"` or `'`.
-  quote?: Quote;
   // `!` before a name: the whole name, not a part of it.
   exact: boolean;
   negated: boolean;
   span: Span;
   treatment: Treatment;
-}
+} & Written;
+
+// How a term's value was written. A quoted value keeps its kind of quote mark, as its
+// straight mark (`"` or `'`), for the writer to write it back with.
+type Written = { form: "plain" | "regex" } | { form: "quoted"; quote: Quote };
 
 export type Join = "and" | "or";
 
@@ -81,7 +87,9 @@ const MAX_SEARCH_CHARACTERS = 1000;
 
 export function readSearch(text: string): SearchReading | Refused {
   // Scryfall refuses a search with a NUL character in it, HTTP 400 (measured Nov 23,
-  // 2026, #551), and PostgreSQL text can't hold one.
+  // 2026, #551), and PostgreSQL text can't hold one. Checked first, so a text over the
+  // limit that holds a NUL is refused for the NUL, as Scryfall answers 1,000 characters
+  // then a NUL with the page it gives any NUL (Nov 24, 2026).
   if (text.includes("\0")) {
     return {
       ok: false,
@@ -145,6 +153,15 @@ const QUOTES = [
   ["'", "'‘’"],
 ] as const;
 type Quote = (typeof QUOTES)[number][0];
+
+// What an is:, has: or not: value holds, as Scryfall reads it: letters, digits, `_` and
+// `-` but two together, which it reads as an em dash. Any other character ends the value
+// and starts more search text: t:dragon date<2026-11-01 is:b.a.b is is:b and the name
+// .a.b, ignoring is:b and giving .a.b's 7 cards; is:surgefoil., is:surgefoil-- and
+// -is:surgefoil. are is:surgefoil's 11 and -is:surgefoil's 467; and is:zz+, is:zzé
+// and is:zz★ ignore is:zz (Nov 24, 2026). A value that starts with such a character
+// is ignored whole (is:.surgefoil, "Unknown keyword “is”").
+const IS_VALUE = /^(?:[A-Za-z0-9_]|-(?!-))+/;
 
 // `not:x` is `-is:x`, so the word itself negates the term.
 export function isNegatingWord(typed: string): boolean {
@@ -258,11 +275,13 @@ class Reader {
 
   private term(start: number, negated: boolean): Term | null {
     const rest = this.text.slice(this.pos);
-    const make = (fields: Omit<Term, "type" | "span" | "treatment">): Term => ({
+    // `value` reads a quote mark with every quoted value.
+    const make = ({ form, quote, ...fields }: ReadTerm): Term => ({
       type: "term",
       ...fields,
+      ...(form === "quoted" ? { form, quote: quote! } : { form }),
       span: { start, end: this.pos },
-      treatment: treatTerm(fields),
+      treatment: treatTerm({ ...fields, form }),
     });
 
     if (rest.startsWith("!")) {
@@ -316,7 +335,21 @@ class Reader {
       const value = leading ?? read.value;
       const flipped = isNegatingWord(typed) ? !negated : negated;
       const comparison = keyed[2] as Comparison;
-      return make({ word, typed, comparison, value, form, quote, exact: false, negated: flipped });
+      // With any other comparison Scryfall's is: finds nothing, so where its value ends
+      // can't be seen: (is>zz. or t:legendary) gives t:legendary's 137 cards.
+      const cut = word === "is" && form === "plain" && (comparison === ":" || comparison === "=");
+      const kept = cut ? (IS_VALUE.exec(value)?.[0] ?? value) : value;
+      this.pos -= value.length - kept.length;
+      return make({
+        word,
+        typed,
+        comparison,
+        value: kept,
+        form,
+        quote,
+        exact: false,
+        negated: flipped,
+      });
     }
 
     const read = this.value(false);

@@ -74,6 +74,27 @@ describe("in: with a set", () => {
     }
   });
 
+  it("reads its value without a dot, a dash, a quote mark or a space in quotes (#608)", async () => {
+    // Scryfall: t:dragon in:l.ea, in:"l e a", in:'l—ea' and in:“l ea” give in:lea's 2
+    // cards, in:"dragons of tarkir" in:dtk's 26, in:"are na" in:arena's 222, in:"duel
+    // deck" in:dueldeck's 17 and in:"m y t h i c" in:mythic's 118; in:l,ea and in:l:ea
+    // find nothing (Nov 24, 2026).
+    for (const text of [
+      "in:l.ea",
+      'in:"l e a"',
+      "in:'l—ea'",
+      "in:“l ea”",
+      'in:"Limited Edition. Alpha"',
+    ]) {
+      expect(await names(text), text).toEqual([SHIVAN]);
+    }
+    expect(await names('in:"are na"')).toEqual(await names("in:arena"));
+    expect(await names('in:"un common"')).toEqual(await names("in:uncommon"));
+    expect(await names("-in:l.ea")).toEqual([HAG, LANDING, WHITEOUT]);
+    expect((await find('in:"l e a"')).warnings).toEqual([]);
+    await expectIgnored("in:l,ea", `in: "l,ea" isn't a set, set type, game, rarity or language`);
+  });
+
   it("takes Scryfall's set nicknames and a set's squashed name, as s: does (#167)", async () => {
     // Scryfall: in:alpha, in:a and in:"limited edition alpha" find in:lea's 289 cards,
     // in:fe in:fem's 102, and in:timespiral in:tsp's 286 (Nov 3, 2026).

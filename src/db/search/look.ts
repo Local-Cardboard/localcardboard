@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldName } from "@/db/fold";
+import { foldName, holdsControlCharacter } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { canonicalValue, frameEditionsOf } from "@/lib/search/words";
@@ -52,6 +52,7 @@ const timeshifted: SQL = sql`${cardPrinting.frame} = '1997'
 // artist names every face's, so either face matches. A value with no letter or digit
 // left matches every printing, as on Scryfall (t:pest a:"&"; Oct 30, 2026).
 function artistCondition(term: Term): SQL {
+  if (holdsControlCharacter(term.value)) return sql`FALSE`;
   const folded = foldName(sql`${term.value}::text`);
   return sql`${cardPrinting.foldedArtist} LIKE '%' || ${folded} || '%'`;
 }

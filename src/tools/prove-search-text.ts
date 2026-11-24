@@ -59,7 +59,9 @@ const PIECES = [
   "c:", // a colour word, whose value is plain text from a slash too
   "cn:8", // a number word, whose value is cut off where its number ends
   "pow=x", // a lone X, which ends a number word's value as a number does
-  "not:x", // a word that negates its own term
+  // A word that negates its own term, over an is: value, which ends at any mark but `_`
+  // or a lone `-`: `not:x'a`, `not:x--` and `not:x++` read the rest as more text.
+  "not:x",
   "order:cmc",
   // A value that ends at its closing quote or slash, so text can follow it with no space.
   'order:"cmc"',

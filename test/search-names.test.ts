@@ -81,6 +81,23 @@ describe("searching names", () => {
     );
   });
 
+  // Scryfall keeps a control character in the word it touches, and no name holds one:
+  // bolt then U+0001, U+001F, U+007F or U+009F, bo U+0001 lt, U+0001 bolt, "lightning
+  // U+0001 bolt" and name:bolt U+0001 find nothing, and t:goblin date<2026-11-01 -goblin
+  // U+0001 the 547 cards of t:goblin date<2026-11-01. Bolt then a tab, a line feed, a
+  // vertical tab, a form feed, a carriage return or U+0085 finds bolt's 40 (Nov 23 and
+  // 24, 2026).
+  it("matches no name with a word holding a control character", async () => {
+    const words = ["bolt\x01", "bolt\x1f", "bolt\x7f", "bolt\x9f", "bo\x01lt", "\x01bolt"];
+    for (const text of [...words, '"lightning\x01bolt"', "name:bolt\x01"]) {
+      expect(await names(text), JSON.stringify(text)).toEqual([]);
+    }
+    expect(await names("bolt -bolt\x01")).toEqual(BOLTS);
+    for (const text of ["bolt\t", "bolt\n", "bolt\v", "bolt\f", "bolt\r", "bolt\x85"]) {
+      expect(await names(text), JSON.stringify(text)).toEqual(BOLTS);
+    }
+  });
+
   // Scryfall reads `--` as an em dash, not as a minus sign: t:pest --blex and ---blex give
   // Blex, as —blex does, where -blex and -—blex give the other 7 Pests, and t:pest pest --
   // gives t:pest pest's 6 (Nov 24, 2026).
