@@ -665,6 +665,17 @@ describe("refusals", () => {
     });
   });
 
+  it.each(["goblin\0", "t:gob\0lin", "o:/a\0/", "lightening\0 bolt", "s:\0", "lang:ja\0"])(
+    "refuse %j, which holds a NUL character, as Scryfall does (#551)",
+    async (text) => {
+      expect(await search(database.db, { text })).toMatchObject({
+        ok: false,
+        refusal: "nul-character",
+        warnings: [],
+      });
+    },
+  );
+
   it.runIf(hasRealPostgres)(
     "stop during a term check when the checks together take the search's time",
     async () => {

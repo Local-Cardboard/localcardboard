@@ -131,7 +131,13 @@ export function isKeptWarning({ kind }: SearchWarning): boolean {
   return KEPT_TERM_WARNINGS.some((kept) => kept === kind);
 }
 
-type Refusal = "too-long" | "empty" | "all-ignored" | "option-in-brackets" | "timed-out";
+type Refusal =
+  | "too-long"
+  | "nul-character"
+  | "empty"
+  | "all-ignored"
+  | "option-in-brackets"
+  | "timed-out";
 
 export type SearchResult =
   | {
@@ -181,7 +187,7 @@ export async function searchWithTimeLimit(
 
   const reading = readSearch(text);
   if (!reading.ok) {
-    return { ok: false, refusal: "too-long", message: reading.message, warnings: [] };
+    return { ok: false, refusal: reading.reason, message: reading.message, warnings: [] };
   }
   const displayOptions = displayOptionsOf(reading);
   const kept: SearchWarning[] = [];
