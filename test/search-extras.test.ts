@@ -147,9 +147,27 @@ describe("extras", () => {
     // Scryfall: t:goblin or is:token, artseries, planar, dfc, oversized or playtest finds
     // every extra Goblin, and so does t:goblin -is:token (and the others); t:goblin
     // -is:funny doesn't (Oct 30, 2026). t:pest or is:thick gives 100 cards, is:thick's
-    // 89 and t:pest's 11 with extras, and t:pest -is:thick 11 (Nov 23, 2026).
+    // 89 and t:pest's 11 with extras, and t:pest -is:thick 11 (Nov 23, 2026). With
+    // date<2026-11-01, t:dragon is:surgefoil gives 11 and t:dragon -is:surgefoil 467,
+    // t:dragon's 428 with extras, as do is:surge, is:surge_foil, has:surgefoil and
+    // not:surgefoil; t:pest or is:glossy gives 18, is:glossy's 7 and t:pest's 11 with
+    // extras, and t:pest -is:glossy 11; t:pest or is:draculaseries 29, and t:pest
+    // -is:draculaseries 11 (Nov 24, 2026).
     const lhurgoyf = ["Lhurgoyf"];
-    const showing = ["token", "artseries", "planar", "dfc", "oversized", "playtest", "thick"];
+    const showing = [
+      "token",
+      "artseries",
+      "planar",
+      "dfc",
+      "oversized",
+      "playtest",
+      "thick",
+      "surgefoil",
+      "surge",
+      "surge_foil",
+      "glossy",
+      "draculaseries",
+    ];
     for (const word of [...showing, "funny"]) {
       expect(await names(`!Lhurgoyf or is:${word}`), word).toEqual(
         expect.arrayContaining(lhurgoyf),
