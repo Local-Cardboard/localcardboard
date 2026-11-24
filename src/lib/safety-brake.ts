@@ -84,8 +84,8 @@ export function safetyBrake(
   const tripped = checks
     .map(({ limit, shares }) => ({ limit, shares: shares.filter((share) => trips(share, limit)) }))
     .filter(({ shares }) => shares.length > 0);
-  const shares = tripped.flatMap((check) => check.shares);
-  if (shares.length > 0 && !allowMissing) {
+  const overLimit = tripped.flatMap((check) => check.shares);
+  if (overLimit.length > 0 && !allowMissing) {
     const stops = tripped.map(({ limit, shares }) => {
       const described = shares.map(describeShare).join(" and ");
       return limit.found ? `the run found ${described}` : `${described} would go`;
@@ -94,10 +94,10 @@ export function safetyBrake(
     throw new BrakeError(
       `safety brake: ${stops.join(" and ")}, so nothing was changed. If ${check} is real, ` +
         `rerun with --allow-missing.`,
-      { brakeStopped: shares },
+      { brakeStopped: overLimit },
     );
   }
-  return shares;
+  return overLimit;
 }
 
 // What a run's counts carry of the shares --allow-missing let through: `brakeOverridden`,
