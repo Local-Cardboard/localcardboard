@@ -69,7 +69,7 @@ describe("otag", () => {
   });
 
   it("ignores a tag name holding a control character, as a name we don't have", async () => {
-    // Scryfall: otag:ram U+0001 p finds nothing, with no warning (Nov 24, 2026).
+    // As Scryfall's otag:ram U+0001 p finds nothing, with no warning (Nov 24, 2026).
     await expectIgnored("otag:bu\x01rn", 'no function tag is named "bu\x01rn"');
     await expectIgnored("art:squ\x01irrel", 'no art tag is named "squ\x01irrel"');
   });

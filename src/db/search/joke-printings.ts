@@ -24,7 +24,6 @@ const jokePrinting = sql`${joke.legalities}->>'vintage' = 'not_legal' AND (
   OR ${playtest}
   OR (${joke.borderColor} = 'silver' AND ${joke.layout} <> 'token'))`;
 
-// The oracle IDs of the printings `which` picks, each read as `joke`, its set as `joke_set`.
 function jokeCards(which: SQL): SQL {
   return sql`SELECT ${joke.oracleId}
   FROM ${cardPrinting} AS joke LEFT JOIN ${cardSet} AS joke_set ON ${jokeSet.code} = ${joke.setCode}
@@ -36,11 +35,11 @@ function jokeCards(which: SQL): SQL {
 const everyJokeCard = jokeCards(jokePrinting);
 export const funnyPrinting: SQL = sql`${cardPrinting.oracleId} IN (${everyJokeCard})`;
 
-// funnyPrinting for is:funny, never null: false for a printing with no oracle ID
-// (decision 47), and no null in the list, so -is:funny keeps every other printing. The
-// IN can then be a join on the oracle ID index, which COALESCE around it rules out:
-// is:funny took 74 ms to COALESCE's 132, and -is:funny 1,198 to 1,203, nine warm
-// runs each under load on the full card database (Nov 24, 2026).
+// is:funny's test, never null: false for a printing with no oracle ID (decision 47),
+// and no null in the list, so -is:funny keeps every other printing. The IN can then be
+// a join on the oracle ID index, which COALESCE around it rules out: is:funny took 74 ms
+// to COALESCE's 132, and -is:funny stayed at 1.2 s, on the full card database (nine
+// warm runs of each form, taken in turn with the server fully busy; Nov 24, 2026).
 const jokeCardsWithIds = jokeCards(sql`${joke.oracleId} IS NOT NULL AND ${jokePrinting}`);
 export const funnyCard: SQL = sql`(${cardPrinting.oracleId} IS NOT NULL
   AND ${cardPrinting.oracleId} IN (${jokeCardsWithIds}))`;

@@ -59,7 +59,7 @@ describe("a (artist)", () => {
   });
 
   it("matches no artist with a value holding a control character", async () => {
-    // Scryfall: a:rk U+0001 post finds nothing (Nov 24, 2026).
+    // As Scryfall's a:rk U+0001 post finds nothing (Nov 24, 2026).
     expect(await names("a:av\x01on")).toEqual([]);
     expect(await names('a:"john\x01avon"')).toEqual([]);
   });

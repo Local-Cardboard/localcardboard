@@ -358,7 +358,6 @@ describe("writing search text", () => {
       treatment: { kind: "searched" },
     };
     expect(writeSearch(term)).toBe("o:'enters tapped'");
-    // Without its mark it would be written as `o:undefinedenters tappedundefined` (#583).
     expectTypeOf({ ...term, quote: undefined }).not.toExtend<Term>();
   });
 

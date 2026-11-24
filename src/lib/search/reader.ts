@@ -10,7 +10,6 @@ export type Comparison = ":" | "=" | "!=" | "<" | "<=" | ">" | ">=";
 
 type ValueForm = "plain" | "quoted" | "regex";
 
-// A term's fields as the reader reads them, with a quoted value's mark beside its form.
 type ReadTerm = Omit<Term, "type" | "span" | "treatment" | "form"> & {
   form: ValueForm;
   quote?: Quote;
@@ -91,7 +90,7 @@ export function readSearch(text: string): SearchReading | Refused {
   // Scryfall refuses a search with a NUL character in it, HTTP 400 (measured Nov 23,
   // 2026, #551), and PostgreSQL text can't hold one. Checked first, so a text over the
   // limit that holds a NUL is refused for the NUL, as Scryfall answers 1,000 characters
-  // and a NUL with the same page it gives any NUL (Nov 24, 2026).
+  // then a NUL with the page it gives any NUL (Nov 24, 2026).
   if (text.includes("\0")) {
     return {
       ok: false,
