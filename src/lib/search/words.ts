@@ -83,8 +83,8 @@ interface WordSpec extends ValueSpec {
 
 const UNDERSCORES_AND_HYPHENS = /[_-]/g;
 // A `_`, or a `-` with no `-` beside it: Scryfall reads two together as an em dash,
-// where an is: value ends (the reader's IS_VALUE), and keeps them in one that starts
-// with them, as it ignores is:--surgefoil (“is:—surgefoil”; Nov 24, 2026).
+// which ends an is: value (the reader's IS_VALUE) but stays in one that starts with it:
+// it ignores is:--surgefoil (“is:—surgefoil”; Nov 24, 2026).
 const UNDERSCORES_AND_LONE_HYPHENS = /_|(?<!-)-(?!-)/g;
 // What layout:, st:, s: and in: drop, and prefer: but the space: `_`, `-`, `.`, an en
 // or em dash, the quote marks and the space (t:dragon layout:trans.form,
