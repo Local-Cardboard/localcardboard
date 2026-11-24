@@ -67,15 +67,22 @@ interface WordSpec extends ValueSpec {
   // with a minus sign or without (include:), rather than the last term counting.
   switches?: boolean;
   valueProblem?: (value: string, comparison: Comparison) => string | undefined;
-  // Where Scryfall drops every `_` and `-` typed, anywhere: from the word's name
+  // Where Scryfall drops each `_` and `-` typed, anywhere: from the word's name
   // (`flavor_text:` and `flavor-text:` are `ft:`), from its value (`is:surge_foil` is
   // `is:surgefoil`, `s:dt_k` is `s:dtk`), or from both. Any other word keeps them, as do
   // its values: `po_w=1` is an unknown word, `r:my_thic` an unknown rarity (research
-  // note §2, "Underscores, hyphens and short spellings").
+  // note §2, "Underscores, hyphens and short spellings"). It reads two hyphens together
+  // as an em dash first, which no word's name holds (the reader's SEARCH_WORD).
   dropsUnderscoresAndHyphens?: "name" | "value" | "both";
+  // true for a word whose value keeps that em dash, as is:'s does: Scryfall finds nothing
+  // for t:dragon is:surge--foil, and ignores is:--surgefoil (“is:—surgefoil”), where
+  // `s:d--tk` is `s:dtk` and `frame:extended--art` `frame:extendedart` (Nov 24, 2026).
+  keepsDoubleHyphens?: true;
 }
 
 const UNDERSCORES_AND_HYPHENS = /[_-]/g;
+// A `_`, or a `-` with no `-` beside it.
+const UNDERSCORES_AND_LONE_HYPHENS = /_|(?<!-)-(?!-)/g;
 
 function withoutUnderscoresAndHyphens(text: string): string {
   return text.replace(UNDERSCORES_AND_HYPHENS, "");
@@ -546,6 +553,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     comparisons: EQUALS,
     takesQuotes: false,
     dropsUnderscoresAndHyphens: "value",
+    keepsDoubleHyphens: true,
   },
   // Tags
   // Art tags (#118): as function tags, Scryfall finds nothing for art!=, art> and
@@ -732,7 +740,9 @@ function dropsFrom(word: string, part: "name" | "value"): boolean {
 // The value as `word` reads it: without its underscores and hyphens where Scryfall
 // drops them from the word's values (`s:dt_k` is `s:dtk`), else as typed.
 export function valueAsRead(word: string, value: string): string {
-  return dropsFrom(word, "value") ? withoutUnderscoresAndHyphens(value) : value;
+  if (!dropsFrom(word, "value")) return value;
+  if (!wordSpec(word)?.keepsDoubleHyphens) return withoutUnderscoresAndHyphens(value);
+  return value.replace(UNDERSCORES_AND_LONE_HYPHENS, "");
 }
 
 const wordSpellings = spellings(searchWords, (spelling) => spelling);
