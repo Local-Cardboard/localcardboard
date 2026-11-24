@@ -28,6 +28,32 @@ export function foldName(text: SQL): SQL {
   return sql`regexp_replace(${unaccentedLower(text)}, '[^a-z0-9]', '', 'g')`;
 }
 
+// What Scryfall drops from a name word and from the name it is matched with: a space,
+// every ASCII mark but # + = ^ and ~, … « » ¿ ¡ ® ꞉, the dashes, the curly quote marks,
+// U+0085 and a zero-width space. It keeps every other character, so the name must hold
+// it too: on Scryfall `+` finds +2 Mace alone, `drag…on` the 151 cards of t:dragon
+// date<2026-11-01 `dragon`, and `drag·on`, `drag★on`, `drag©on` and `drag` U+00AD `on`
+// nothing (research note §2, "Marks in a name word"; Nov 24, 2026).
+const DROPPED_FROM_NAMES = ` !"$%&'()*,-./:;<>?@[\\]_\`{|}…«»¿¡®꞉–—‘’“”\u0085\u200b`;
+const DROPPED = new Set(DROPPED_FROM_NAMES);
+
+// A typed name word as Scryfall matches it: unaccentedLower's fold, without what it drops.
+export function nameWordAsMatched(value: string): string {
+  const lowered = value
+    .replace(/[Ææ]/g, "ae")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return [...lowered]
+    .filter((character) => !DROPPED.has(character) && !/\s/.test(character))
+    .join("");
+}
+
+// A name as Scryfall matches a name word with it. Names hold no space but the plain one.
+export function nameAsMatched(text: SQL): SQL {
+  return sql`translate(${unaccentedLower(text)}, ${DROPPED_FROM_NAMES}, '')`;
+}
+
 // Whether a typed value holds a control character Scryfall keeps in the word it touches,
 // which the folds above would drop: a name word, an artist, a keyword or a tag name
 // holding one names nothing (bolt then U+0001 finds no card; Nov 23, 2026). Not a tab, a

@@ -249,12 +249,6 @@ class Reader {
     // Two hyphens together are no minus sign: Scryfall reads them as an em dash, so
     // `--blex` is a name word, as `—blex` is (Nov 24, 2026).
     if (this.text[this.pos] === "-" && this.text[this.pos + 1] !== "-") {
-      const next = this.text[this.pos + 1];
-      if (next === undefined || next === ")" || SPACE.test(next)) {
-        this.skip(start, start + 1, "has nothing after it");
-        this.pos += 1;
-        return null;
-      }
       negated = true;
       this.pos += 1;
     }
@@ -285,10 +279,15 @@ class Reader {
       treatment: treatTerm({ ...fields, form }),
     });
 
+    // A lone `!` is a name word of nothing, which matches every name, as on Scryfall:
+    // t:dragon date<2026-11-01 (! or t:legendary) gives its 428 cards. It ignores `!""`
+    // (Nov 24, 2026; #620).
     if (rest.startsWith("!")) {
       this.pos += 1;
       const read = this.value(false);
-      if (read.value === "") return this.skip(start, this.pos, "has no name after it");
+      if (read.value === "" && read.form === "quoted") {
+        return this.skip(start, this.pos, "has no name after it");
+      }
       return make({ word: "name", typed: "", comparison: ":", ...read, exact: true, negated });
     }
 
@@ -353,8 +352,11 @@ class Reader {
       });
     }
 
+    // Nothing but quotes is no word, and nothing after a lone minus sign a name word of
+    // nothing, negated, which matches no name, as on Scryfall: t:dragon date<2026-11-01
+    // `- dragon` and `(dragon -)` find nothing (Nov 24, 2026; #620).
     const read = this.value(false);
-    if (read.value === "") return this.skip(start, this.pos, "is empty");
+    if (read.value === "" && read.form === "quoted") return this.skip(start, this.pos, "is empty");
     return make({ word: "name", typed: "", comparison: ":", ...read, exact: false, negated });
   }
 

@@ -127,10 +127,12 @@ describe("searching names", () => {
     ]) {
       expect(await names(text), text).toEqual([]);
     }
-    for (const mark of ["#", "=", "^", "~", "·", "•", "★", "†", "×", "°", "©", "™", "・", "→"]) {
+    for (const mark of ["#", "^", "~", "·", "•", "★", "†", "×", "°", "©", "™", "・", "→"]) {
       expect(await names(`bo${mark}lt`), mark).toEqual([]);
       expect(await names(`bolt${mark}`), mark).toEqual([]);
     }
+    // bo=lt is a search word, bo, as on Scryfall, where drag=on is ignored.
+    expect(await names("=bolt")).toEqual([]);
     expect(await names("shock -+")).toEqual(["Shock"]);
     expect(await names("mace -+")).toEqual([]);
   });
