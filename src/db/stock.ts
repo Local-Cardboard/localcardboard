@@ -9,6 +9,7 @@ import {
   finishes,
   shop,
   stockLine,
+  takesShopPrice,
 } from "./schema";
 import {
   countedShopOrder,
@@ -56,18 +57,33 @@ export interface ShopStock {
 // Returns how many lines were written. A line the stock
 // table refuses (its checks: condition, finish, language, a count of 0 or more, a shop
 // price that is a number above 0), a shop price that isn't text, a printing that isn't
-// stored, or one line listed twice fails the whole write, and nothing changes.
+// stored, or one line listed twice fails the whole write, and nothing changes. A count
+// that isn't a whole number, and a shop price that isn't text or that the table would
+// refuse, are refused here first, naming the line and the value.
 export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> {
+  const refuse = (line: ShopStockLine, problem: string) =>
+    new Error(
+      `${problem} (${stock.shop}'s stock line of printing ${line.scryfallId}: ` +
+        `${line.finish}, ${line.condition}, ${line.lang})`,
+    );
   // JSON would turn a count that isn't a whole number into no count at all, so the
   // write would quietly keep the line as just "in stock" (Greptile on #188), and a
   // price passed as the number NaN into no price (#583).
   for (const line of stock.lines) {
     if ("quantity" in line && !Number.isSafeInteger(line.quantity)) {
-      throw new Error(`a stock line's count must be a whole number, not ${line.quantity}`);
+      throw refuse(line, `a stock line's count must be a whole number, not ${line.quantity}`);
     }
     if (line.shopPrice !== null && typeof line.shopPrice !== "string") {
-      throw new Error(`a stock line's shop price must be text, not ${line.shopPrice}`);
+      throw refuse(line, `a stock line's shop price must be text, not ${line.shopPrice}`);
     }
+  }
+  const refusedPrice = await firstRefusedShopPrice(db, stock.lines);
+  if (refusedPrice) {
+    throw refuse(
+      refusedPrice,
+      "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
+        `to the cent, not ${refusedPrice.shopPrice}`,
+    );
   }
   const lines = stock.lines.map((line) => {
     const quantity = "quantity" in line ? line.quantity : null;
@@ -116,6 +132,29 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
         RETURNING 1`,
     );
   });
+}
+
+// The first of the lines whose shop price the stock table would refuse: text Postgres
+// can't read as the column's type, or a value its check refuses. The table's own refusal
+// reaches the caller as drizzle's failed statement, naming neither the line nor the price.
+async function firstRefusedShopPrice(
+  db: Db,
+  lines: readonly ShopStockLine[],
+): Promise<ShopStockLine | undefined> {
+  const prices = JSON.stringify(lines.map((line) => line.shopPrice));
+  const columnType = stockLine.shopPrice.getSQLType();
+  const asColumnType = sql.raw(columnType);
+  const taken = takesShopPrice(sql`price::${asColumnType}`);
+  const [refused] = await rows<{ index: number }>(
+    db,
+    sql`SELECT (place - 1)::int AS index
+      FROM jsonb_array_elements_text(${prices}::text::jsonb) WITH ORDINALITY AS line (price, place)
+      WHERE price IS NOT NULL
+        AND NOT CASE WHEN pg_input_is_valid(price, ${columnType}) THEN ${taken} ELSE false END
+      ORDER BY place
+      LIMIT 1`,
+  );
+  return refused && lines[refused.index];
 }
 
 // The stock lines that count (decisions 49, 60, 74 and 77): in stock, at a counted shop
