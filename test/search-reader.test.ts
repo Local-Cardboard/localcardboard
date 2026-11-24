@@ -845,6 +845,55 @@ describe("underscores, hyphens and short spellings", () => {
     }
   });
 
+  it("reads two hyphens together as an em dash, which a word's name and an is: value keep", () => {
+    // Scryfall reads `--` as an em dash, pairing hyphens from the left: it ignores
+    // is:--surgefoil as “is:—surgefoil” and is:---surgefoil as “is:—-surgefoil”. So
+    // t:pest flavor--text:x, flavor---text:x, t--:legendary, __flavor--text__:x and
+    // --t:legendary find nothing, as a name would, and -flavor--text:x and -t--:legendary
+    // give the 8 Pests; t:pest --blex and ---blex give Blex, as —blex does (Nov 24, 2026).
+    const names = [
+      "flavor--text:x",
+      "flavor---text:x",
+      "t--:legendary",
+      "__flavor--text__:x",
+      "--t:legendary",
+      "---t:legendary",
+      "--blex",
+      "---blex",
+    ];
+    for (const text of names) {
+      expect(only(text), text).toMatchObject({ word: "name", value: text, negated: false });
+    }
+    expect(only("-t--:legendary")).toMatchObject({ word: "name", value: "t--:legendary" });
+    expect(only("-t--:legendary").negated).toBe(true);
+    expect(only("-—blex")).toMatchObject({ word: "name", value: "—blex", negated: true });
+    // Scryfall: t:dragon date<2026-11-01 is:surge--foil and is:surge---foil find nothing,
+    // and is:--surge__foil-- is ignored (“is:—surge__foil—”).
+    const unknown = [
+      "is:surge--foil",
+      "is:surge---foil",
+      "is:--surge__foil--",
+      "not:surge--foil",
+      "has:surgefoil--",
+    ];
+    for (const text of unknown) {
+      expect(only(text).treatment.kind, text).toBe("unknown");
+    }
+    // Scryfall: t:dragon frame:extended---art and frame:extended----art give
+    // frame:extendedart's 75 cards, layout:trans---form layout:transform's 8 and
+    // st:duel---deck st:dueldeck's 17, and !"Lightning Bolt" prefer:old---est is taken.
+    const read: [string, string, string][] = [
+      ["frame:extended--art", "frame", "extendedart"],
+      ["frame:extended----art", "frame", "extendedart"],
+      ["layout:trans---form", "layout", "transform"],
+      ["st:duel---deck", "st", "duel_deck"],
+      ["prefer:old---est", "prefer", "oldest"],
+    ];
+    for (const [text, word, value] of read) {
+      expect(canonicalValue(word, only(text).value), text).toBe(value);
+    }
+  });
+
   it("takes Scryfall's other spellings of is: values", () => {
     // Scryfall: each gives the same count as its word, and nothing with a minus sign
     // before its word: is:wpn and is:wizardsplaynetwork 99 cards, is:bab and
