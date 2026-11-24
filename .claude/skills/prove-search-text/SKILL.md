@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 29 pieces (732,541 generated texts). The pieces cover reader syntax and display options, including `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 30 pieces (837,931 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #573 (Nov 23, 2026) is the last change to search behavior covered here. It checked all eight properties on 732,541 generated texts, and with `--deep` on 21,243,690.
+PR #607 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 837,931 generated texts, and with `--deep` on 25,137,931.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -45,13 +45,13 @@ See the newest change to the covered code:
 git log --oneline -3 -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
 ```
 
-Check any entries newer than #573. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
+Check any entries newer than #607. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
 
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 732,541 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 21,243,690 generated texts
+npm run prove:search-text                      # up to 4 pieces, 837,931 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 25,137,931 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 ```
 
