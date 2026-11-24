@@ -55,6 +55,24 @@ describe("in: with a set", () => {
     expect(await names("-in:lea")).toEqual([HAG, LANDING, WHITEOUT]);
   });
 
+  it("reads its value without underscores and hyphens, whatever it names", async () => {
+    // Scryfall: t:dragon in:le_a gives in:lea's 2 cards, in:dragons_of_tarkir
+    // in:dtk's 26, in:duel-deck in:dueldeck's 17, in:are_na in:arena's 222 and
+    // in:my_thic in:mythic's 118, though r:my_thic and game:are_na are ignored as
+    // unknown; and t:dragon i_n:lea gives in:lea's 2 (Nov 23, 2026).
+    expect(await names("in:le_a")).toEqual([SHIVAN]);
+    expect(await names("in:L-E-A")).toEqual([SHIVAN]);
+    expect(await names("in:limited_edition_alpha")).toEqual([SHIVAN]);
+    expect(await names("in:from-the-vault")).toEqual([SHIVAN]);
+    expect(await names("in:are_na")).toEqual(await names("in:arena"));
+    expect(await names("in:un-common")).toEqual(await names("in:uncommon"));
+    expect(await names("-in:le_a")).toEqual([HAG, LANDING, WHITEOUT]);
+    expect(await names("i_n:lea")).toEqual([SHIVAN]);
+    for (const text of ["in:le_a", "in:are_na", "in:un-common"]) {
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+  });
+
   it("takes Scryfall's set nicknames and a set's squashed name, as s: does (#167)", async () => {
     // Scryfall: in:alpha, in:a and in:"limited edition alpha" find in:lea's 289 cards,
     // in:fe in:fem's 102, and in:timespiral in:tsp's 286 (Nov 3, 2026).

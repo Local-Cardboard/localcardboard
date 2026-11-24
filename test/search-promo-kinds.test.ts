@@ -57,6 +57,13 @@ const ALIASES: Record<string, string> = {
   playerrewards: "player_rewards",
   mediainsert: "media_insert",
   setpromo: "set_promo",
+  bab: "buyabox",
+  buy_a_box: "buyabox",
+  fridaynightmagic: "fnm",
+  planeswalkerstamp: "stamped",
+  pwstamp: "stamped",
+  "judge-gift": "judge_gift",
+  "Planeswalker-Deck": "planeswalker_deck",
 };
 
 describe("the kinds of promo", () => {
@@ -80,7 +87,11 @@ describe("the kinds of promo", () => {
 
   it("read Scryfall's other spellings as their word", async () => {
     // Scryfall: is:judgegift, arenaleague, setpromo, playerrewards and mediainsert
-    // give what their underscored words do (Oct 30, 2026).
+    // give what their underscored words do (Oct 30, 2026); is:bab gives is:buyabox's 96
+    // cards, is:fridaynightmagic is:fnm's 226, is:planeswalkerstamp and is:pwstamp
+    // is:stamped's 2,568, each with a minus sign before its word nothing, and with
+    // t:dragon date<2026-11-01, is:buy_a_box and is:judge-gift give what is:buyabox and
+    // is:judge_gift do (Nov 23, 2026).
     for (const [alias, word] of Object.entries(ALIASES)) {
       expect(await everyPrinting(`is:${alias}`), alias).toEqual(FOUND[word]);
     }

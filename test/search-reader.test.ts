@@ -604,6 +604,254 @@ describe("search words", () => {
   });
 });
 
+// Scryfall drops every `_` and `-` from some words' names and some words' values, and
+// takes short spellings of some is: values (research note §2, "Underscores, hyphens and
+// short spellings"; measured Nov 23, 2026, #581).
+describe("underscores, hyphens and short spellings", () => {
+  it("reads the name of a word Scryfall reads without them", () => {
+    // Scryfall: t:pest flavor_text:x, flavor-text:x, fla_vor:x, _flavor:x and flavor-:x
+    // give ft:x's 2 cards; t:pest ty-pe:legendary and t-:legendary t:legendary's 3;
+    // t:pest set_type:expansion, set-type:expansion and settype:expansion st:expansion's 7.
+    const read: [string, string][] = [
+      ["na_me:signal", "name"],
+      ["ty_pe:legendary", "t"],
+      ["ty-pe:legendary", "t"],
+      ["t-:legendary", "t"],
+      ["o_:dies", "o"],
+      ["ora_cle:dies", "o"],
+      ["full_oracle:dies", "fo"],
+      ["key_word:flying", "kw"],
+      ["flavor_text:x", "ft"],
+      ["flavor-text:x", "ft"],
+      ["fla_vor:x", "ft"],
+      ["_flavor:x", "ft"],
+      ["flavor-:x", "ft"],
+      ["s_et:dtk", "s"],
+      ["bl_ock:ktk", "b"],
+      ["gr_oup:ecc", "g"],
+      ["s_t:expansion", "st"],
+      ["set_type:expansion", "st"],
+      ["set-type:expansion", "st"],
+      ["settype:expansion", "st"],
+      ["oracle_id:724f3d2f-0513-4efd-961f-56a7ea7b5731", "oracleid"],
+      ["f_:modern", "f"],
+      ["for_mat:modern", "f"],
+      ["ban_ned:commander", "banned"],
+      ["re_stricted:vintage", "restricted"],
+      ["ga_me:arena", "game"],
+      ["art_ist:avon", "a"],
+      ["wa_termark:orzhov", "wm"],
+      ["bor_der:borderless", "border"],
+      ["fra_me:showcase", "frame"],
+      ["sta_mp:triangle", "stamp"],
+      ["ne_w:art", "new"],
+      ["i_n:lea", "in"],
+      ["lay_out:transform", "layout"],
+      ["a_tag:fire", "art"],
+      ["o_tag:removal", "function"],
+      ["la_ng:ja", "lang"],
+      ["chea_pest:usd", "cheapest"],
+      ["FLAVOR_TEXT:x", "ft"],
+    ];
+    for (const [text, word] of read) {
+      const term = only(text);
+      expect(term.word, text).toBe(word);
+      expect(term.treatment, text).toEqual({ kind: "searched" });
+    }
+    for (const text of ["cu_be:vintage", "lo_re:pest"]) {
+      expect(only(text).treatment.kind, text).toBe("no-data");
+    }
+  });
+
+  it("ignores the name of any other word with them in it, as an unknown word", () => {
+    // Scryfall: "Unknown keyword “po_w”", and so on; mana_value=3 and cm_c=3 are ignored
+    // with "The value must be a number"; an unknown word with > or < finds nothing.
+    const unknown = [
+      "i_d:b",
+      "c_:b",
+      "co_lor:b",
+      "colo-r:b",
+      "ma_na:b",
+      "devo_tion:b",
+      "pro_duces:w",
+      "po_w=1",
+      "pow_er=1",
+      "to_u=1",
+      "p_t=2",
+      "lo_y=3",
+      "mana_value=3",
+      "cm_c=3",
+      "collector_number:1",
+      "c_n>280",
+      "ra_rity:mythic",
+      "ed_hrec<1000",
+      "y_ear>2020",
+      "da_te>2020",
+      "us_d>1",
+      "usd_foil>1",
+      "pri_nts>20",
+      "se_ts>3",
+      "paper-sets>10",
+      "illus_trations>1",
+      "art_ists>1",
+      "h_as:surgefoil",
+      "n-ot:surgefoil",
+      "i-s:surgefoil",
+      "_is:surgefoil",
+      "is_:surgefoil",
+      "incl_ude:extras",
+      "uni_que:prints",
+      "or_der:cmc",
+      "dir_ection:desc",
+      "pre_fer:oldest",
+      "dis_play:text",
+    ];
+    for (const text of unknown) {
+      const term = only(text);
+      const typed = text.split(/[:=<>]/)[0]!;
+      expect(term.negated, text).toBe(false);
+      expect(term.treatment, text).toEqual({
+        kind: "unknown",
+        reason: `unknown search word "${typed.toLowerCase()}"`,
+      });
+    }
+  });
+
+  it("reads the value of a word Scryfall reads without them", () => {
+    // Scryfall: t:dragon is:surge_foil, surge-foil, _surgefoil, surgefoil_, surge__foil,
+    // s-u-r-g-e-f-o-i-l, Surge_Foil, has:surge_foil and is=surge_foil give
+    // is:surgefoil's 11 cards; t:dragon layout:trans_form and layout:-transform
+    // layout:transform's 8; frame:extended-art frame:extendedart's 75; st:duel-deck and
+    // st:du_el_deck st:dueldeck's 1,248; prefer:old_est and prefer:u-s-d-low no warning.
+    const read: [string, string, string][] = [
+      ["is:surge_foil", "is", "surgefoil"],
+      ["is:surge-foil", "is", "surgefoil"],
+      ["is:_surgefoil", "is", "surgefoil"],
+      ["is:surgefoil_", "is", "surgefoil"],
+      ["is:surge__foil", "is", "surgefoil"],
+      ["is:s-u-r-g-e-f-o-i-l", "is", "surgefoil"],
+      ["is:Surge_Foil", "is", "surgefoil"],
+      ["IS:SURGE-FOIL", "is", "surgefoil"],
+      ["has:surge_foil", "is", "surgefoil"],
+      ["not:surge_foil", "is", "surgefoil"],
+      ["-is:surge_foil", "is", "surgefoil"],
+      ["is=surge_foil", "is", "surgefoil"],
+      ["is:buy_a_box", "is", "buyabox"],
+      ["is:promo-pack", "is", "promopack"],
+      ["is:ser_ial_ized", "is", "serialized"],
+      ["is:judge-gift", "is", "judge_gift"],
+      ["is:full_art", "is", "full"],
+      ["is:first-print", "is", "firstprint"],
+      ["is:universes-beyond", "is", "universesbeyond"],
+      ["is:shock-land", "is", "shockland"],
+      ["is:w_p_n", "is", "wizardsplaynetwork"],
+      ["is:b-a-b", "is", "buyabox"],
+      ["layout:trans_form", "layout", "transform"],
+      ["layout:-transform", "layout", "transform"],
+      ["layout:modal-dfc", "layout", "modal_dfc"],
+      ["layout:modaldfc", "layout", "modal_dfc"],
+      ["layout:to-ken", "layout", "token"],
+      ["frame:extended_art", "frame", "extendedart"],
+      ["frame:extended-art", "frame", "extendedart"],
+      ["frame:show_case", "frame", "showcase"],
+      ["frame:20_15", "frame", "2015"],
+      ["frame:o_ld", "frame", "old"],
+      ["frame:ret-ro", "frame", "old"],
+      ["st:duel-deck", "st", "duel_deck"],
+      ["st:du_el_deck", "st", "duel_deck"],
+      ["st:dueldeck", "st", "duel_deck"],
+      ["st:expan_sion", "st", "expansion"],
+      ["prefer:old_est", "prefer", "oldest"],
+      ["prefer:usd_low", "prefer", "usd-low"],
+      ["prefer:u-s-d-low", "prefer", "usd-low"],
+      ["prefer:usdlow", "prefer", "usd-low"],
+    ];
+    for (const [text, word, value] of read) {
+      const term = only(text);
+      expect(term.treatment, text).toEqual({ kind: "searched" });
+      expect(canonicalValue(word, term.value), text).toBe(value);
+    }
+  });
+
+  it("keeps them in the value of any other word, and keeps every other mark", () => {
+    // Scryfall: r:my_thic "Unknown rarity", game:are_na "Unknown game", f:mod_ern and
+    // f:t15 "Unknown game format", stamp:tri_angle "Unknown security stamp", order:c_mc
+    // "Unknown order choice", unique:pr_ints "Unknown unique mode", cheapest:u_sd
+    // "Unknown currency", is:surge_foi "not supported"; is:surge.foil, is:surge+foil
+    // and is:surge/foil find nothing.
+    const unknown = [
+      "r:my_thic",
+      "r:myth-ic",
+      "r:m_",
+      "game:are_na",
+      "game:ar-ena",
+      "f:mod_ern",
+      "f:standard-brawl",
+      "f:t15",
+      "banned:com_mander",
+      "restricted:vin-tage",
+      "stamp:tri_angle",
+      "new:ar_t",
+      "order:c_mc",
+      "order:mana_value",
+      "direction:de_sc",
+      "unique:pr_ints",
+      "include:ex_tras",
+      "cheapest:u_sd",
+      "is:surge_foi",
+      "is:surge.foil",
+      "is:surge+foil",
+      "is:surge/foil",
+    ];
+    for (const text of unknown) {
+      expect(only(text).treatment.kind, text).toBe("unknown");
+    }
+    expect(only("f:t1.5").treatment).toEqual({ kind: "searched" });
+  });
+
+  it("takes Scryfall's other spellings of is: values", () => {
+    // Scryfall: each gives the same count as its word, and nothing with a minus sign
+    // before its word: is:wpn and is:wizardsplaynetwork 99 cards, is:bab and
+    // is:buyabox 96, is:surge and is:surgefoil 1,853, is:canopy and is:canopyland 6.
+    const spellings: Record<string, string> = {
+      wpn: "wizardsplaynetwork",
+      bab: "buyabox",
+      baf: "bringafriend",
+      fridaynightmagic: "fnm",
+      planeswalkerstamp: "stamped",
+      pwstamp: "stamped",
+      surge: "surgefoil",
+      galaxy: "galaxyfoil",
+      fracture: "fracturefoil",
+      halo: "halofoil",
+      ripple: "ripplefoil",
+      raised: "raisedfoil",
+      rainbow: "rainbowfoil",
+      confetti: "confettifoil",
+      dragonscale: "dragonscalefoil",
+      firstplace: "firstplacefoil",
+      chocobotrack: "chocobotrackfoil",
+      oilslickfoil: "oilslick",
+      doublerainbowfoil: "doublerainbow",
+      embossedfoil: "embossed",
+      metalfoil: "metal",
+      etchedfoil: "etched",
+      canopy: "canopyland",
+    };
+    for (const [spelling, value] of Object.entries(spellings)) {
+      expect(only(`is:${spelling}`).treatment, spelling).toEqual({ kind: "searched" });
+      expect(canonicalValue("is", spelling), spelling).toBe(value);
+    }
+    // Scryfall: "Checking if cards are “silver” is not supported", and so on.
+    const unknown = `silver singularity cosmic dazzle facet mana neon invisible
+      texturedfoil gildedfoil pp bf jg gd sld pwd serial shock fetch check pain bike bond
+      tango tri`;
+    for (const spelling of unknown.trim().split(/\s+/)) {
+      expect(only(`is:${spelling}`).treatment.kind, spelling).toBe("unknown");
+    }
+  });
+});
+
 describe("the length limit", () => {
   it("refuses text over 1,000 characters (decision 71)", () => {
     expect(readSearch("a".repeat(1000)).ok).toBe(true);
