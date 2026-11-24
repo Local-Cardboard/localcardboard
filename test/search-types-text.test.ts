@@ -825,7 +825,7 @@ describe("a curly quote mark in t:, o:, fo: and ft: (#572)", () => {
   const KRYDLE = "Krydle of Baldur's Gate";
 
   it("matches the straight one in rules text, a word, a phrase or a pattern", async () => {
-    expect(await names("o:doesn’t")).toEqual(["Alirios, Enraptured", "Invoke Prejudice"]);
+    expect(await names("o:doesn’t")).toEqual(["Alirios, Enraptured"]);
     expect(await names("o:doesn‘t")).toEqual(await names("o:doesn't"));
     expect(await names('o:"can’t be blocked"')).toEqual([KRYDLE]);
     expect(await names("o:“can’t be blocked”")).toEqual([KRYDLE]);

@@ -1,5 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import { foldName } from "@/db/fold";
+import { foldName, straightQuoteMarks } from "@/db/fold";
 import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
@@ -31,10 +31,10 @@ export const textWords: WordGroup = {
 // `t:legend` finds Legendary: a word or quoted phrase matches inside the type line,
 // whatever its capitals, " // " and "—" included (Scryfall: t:"creature — elf" finds
 // 644 cards, t:"creature elf" none; Oct 30, 2026). Type lines hold only ASCII and
-// "—", so nothing is folded. A run of spaces counts as one, as on Scryfall
-// (t:"legendary  creature" finds 3,617 cards, as t:"legendary creature" does). A
-// pattern runs over that same line (q12: `!"Westvale Abbey" t:/land.*creature/`
-// matches).
+// "—", so nothing is folded but a curly quote mark (textMatches). A run of spaces
+// counts as one, as on Scryfall (t:"legendary  creature" finds 3,617 cards, as
+// t:"legendary creature" does). A pattern runs over that same line (q12:
+// `!"Westvale Abbey" t:/land.*creature/` matches).
 //
 // But a word or phrase that names a type Scryfall knows matches only that whole type:
 // t:land doesn't find a Lander, t:bat no Battle, t:human no Inhuman (Scryfall: t:land
@@ -48,7 +48,7 @@ function typeCondition(term: Term): SQL {
   const inside = textMatches(cardPrinting.typeLine, term);
   if (term.form === "regex") return inside;
   // Whatever its capitals and however many spaces it has: t:"time  lord" is Time Lord.
-  const type = term.value.replace(/\s+/g, " ").trim().toLowerCase();
+  const type = straightQuoteMarks(term.value).replace(/\s+/g, " ").trim().toLowerCase();
   const types = type === URZA ? [type, ...FOUND_BY_URZA] : [type];
   // With card_type empty (before the first import), no type is known, so t: matches
   // inside longer words, as before #101.
@@ -118,12 +118,15 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
 
 // True when the text matches the term: a pattern runs over it as written, and a word
 // or phrase matches inside it, whatever its capitals, a run of spaces counting as one.
+// In both, a curly quote mark matches the straight one: on Scryfall o:don’t t:instant
+// date<2026-11-01 finds the 88 cards o:don't does (Nov 23, 2026).
 function textMatches(text: SQLWrapper, term: Term): SQL {
+  const typed = straightQuoteMarks(term.value);
   if (term.form === "regex") {
-    const pattern = postgresPattern(term.value);
+    const pattern = postgresPattern(typed);
     return sql`${text} ~ ${pattern}`;
   }
-  const inside = `%${likeEscaped(term.value.replace(/\s+/g, " "))}%`;
+  const inside = `%${likeEscaped(typed.replace(/\s+/g, " "))}%`;
   return sql`${text} ILIKE ${inside}`;
 }
 
