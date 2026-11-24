@@ -1021,4 +1021,10 @@ describe("the length limit", () => {
     expect(readSearch("🔥".repeat(1000)).ok).toBe(true);
     expect(readSearch("🔥".repeat(1001)).ok).toBe(false);
   });
+
+  it("refuses text over 1,000 characters that holds a NUL for the NUL", () => {
+    for (const text of [`${"a".repeat(1000)}\0`, `\0${"a".repeat(1000)}`]) {
+      expect(readSearch(text)).toMatchObject({ ok: false, reason: "nul-character" });
+    }
+  });
 });

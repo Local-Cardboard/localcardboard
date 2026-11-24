@@ -89,7 +89,9 @@ const MAX_SEARCH_CHARACTERS = 1000;
 
 export function readSearch(text: string): SearchReading | Refused {
   // Scryfall refuses a search with a NUL character in it, HTTP 400 (measured Nov 23,
-  // 2026, #551), and PostgreSQL text can't hold one.
+  // 2026, #551), and PostgreSQL text can't hold one. Checked first, so a text over the
+  // limit that holds a NUL is refused for the NUL, as Scryfall answers 1,000 characters
+  // and a NUL with the same page it gives any NUL (Nov 24, 2026).
   if (text.includes("\0")) {
     return {
       ok: false,
