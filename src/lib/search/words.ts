@@ -11,6 +11,7 @@ import { readLanguage } from "./languages";
 import { readDevotion, readManaCost } from "./mana";
 import { problemOf, type Read } from "./read";
 import {
+  isOutOfRange,
   isStat,
   MANA_VALUE_ALIASES,
   NUMBER,
@@ -699,6 +700,9 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   if (isPlusSignedNumber(word, value)) {
     if (comparison !== ":" && comparison !== "=") return treatment(spec);
     return { kind: "unknown", reason: `${word}: "${value}" has a plus sign` };
+  }
+  if (spec.comparesNumbers && term.form === "plain" && isOutOfRange(value)) {
+    return { kind: "unknown", reason: `${word}: "${value}" is out of range` };
   }
   const problem = spec.valueProblem?.(value, comparison);
   if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };

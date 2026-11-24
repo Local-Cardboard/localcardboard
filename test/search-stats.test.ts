@@ -448,6 +448,39 @@ describe("stat values", () => {
   });
 });
 
+describe("a number out of Scryfall's range", () => {
+  // Scryfall: t:pest pow=99999999999, and pow= or mv= with 400 nines, find the 8 Pests
+  // with "Invalid expression “pow=99999999999” was ignored. Value out of range"; so do
+  // tou<2461449601 and power>-2461449601, and -pow=2461449601, which it ignores as
+  // "Unknown keyword “-pow”" (Nov 23, 2026; research note §2).
+  it("is ignored with a warning, and the rest of the search runs", async () => {
+    for (const [text, reason] of [
+      ["pow=99999999999", 'pow: "99999999999" is out of range'],
+      [`mv=${"9".repeat(400)}`, `mv: "${"9".repeat(400)}" is out of range`],
+      ["tou<2461449601", 'tou: "2461449601" is out of range'],
+      ["power>-2461449601", 'pow: "-2461449601" is out of range'],
+      ["-pow=2461449601", 'pow: "2461449601" is out of range'],
+    ] as const) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      const span = placeAfter("!shock ", text);
+      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
+    }
+  });
+
+  it("is searched up to 2,461,449,600 either side of 0", async () => {
+    // Scryfall: t:pest pow<2461449600 and tou>-2461449600 find all 8 Pests, and
+    // pow=2461449600 none, each with no warning.
+    expect(await names('!"Sprouting Thrinax" pow<2461449600')).toEqual(["Sprouting Thrinax"]);
+    expect(await names('!"Sprouting Thrinax" tou>-2461449600')).toEqual(["Sprouting Thrinax"]);
+    expect((await find('!"Sprouting Thrinax" pow=2461449600')).warnings).toEqual([]);
+    expect(await names('!"Sprouting Thrinax" pow=2461449600')).toEqual([]);
+  });
+});
+
 describe("a number with a plus sign", () => {
   // Scryfall: !"Signal Pest" pow=+0, tou=+1, pt=+1 and Jace Beleren's loy=+3 are
   // ignored ("Unknown keyword “pow”"), !"Sol Ring" mv=+1 too ("The value must be a
