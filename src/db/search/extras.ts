@@ -82,11 +82,14 @@ const EXTRA_TYPES = new Set([
 
 // The is: words that show extras, negated too (-is:token shows them), but for is:funny,
 // which shows them only unnegated. is:doublesided is is:dfc on Scryfall. is:extra finds
-// them, and -is:fbb shows them though is:fbb finds none (#132). Of the promo types, only
-// is:thick does: t:pest or is:thick gives is:thick's 89 cards and t:pest's 11 with
-// extras, and t:pest -is:thick 11 (#559). Six field words do too, as has: and not:
-// (has:watermark, not:related), though the other field words don't (has:flavor,
-// has:artist; #159, #163).
+// them, and -is:fbb shows them though is:fbb finds none (#132). Of the promo types,
+// is:playtest, is:thick, is:surgefoil, is:glossy and is:draculaseries do, and no other
+// does with a minus sign: t:pest or is:thick gives is:thick's 89 cards and t:pest's 11
+// with extras, and t:pest -is:thick 11 (#559); with date<2026-11-01, t:dragon
+// -is:surgefoil gives t:dragon's 467 with extras (428 without), and t:pest -is:glossy
+// and -is:draculaseries t:pest's 11 with extras (#605, #621). Six field words do too,
+// as has: and not: (has:watermark, not:related), though the other field words don't
+// (has:flavor, has:artist; #159, #163).
 const EXTRA_IS_WORDS = new Set([
   "token",
   "artseries",
@@ -96,6 +99,9 @@ const EXTRA_IS_WORDS = new Set([
   "oversized",
   "playtest",
   "thick",
+  "surgefoil",
+  "glossy",
+  "draculaseries",
   "extra",
   "fbb",
   "watermark",
