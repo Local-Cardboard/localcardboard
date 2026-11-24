@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet } from "@/db/schema";
 import type { Part, Term } from "@/lib/search/reader";
-import { canonicalValue } from "@/lib/search/words";
+import { canonicalValue, valueAsRead } from "@/lib/search/words";
 import { blockCondition, setGroupCondition } from "./blocks";
 import { inList } from "./compare";
 import { funnyPrinting } from "./joke-printings";
@@ -172,7 +172,7 @@ function termShows(term: Term, negated: boolean): true | SQL[] {
 function namedSetShows(term: Term, matches: SQL): SQL {
   const hasExtra = sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
   if (term.word !== "s") return hasExtra;
-  const code = sql`lower(${term.value})`;
+  const code = sql`lower(${valueAsRead(term.word, term.value)})`;
   const byCode = sql`(EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${code})
     OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = ${code}))`;
   return sql`(${byCode} AND ${hasExtra})`;

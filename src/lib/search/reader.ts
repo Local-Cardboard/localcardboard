@@ -122,8 +122,10 @@ export function readAnyLength(text: string): SearchReading {
   };
 }
 
-// A search word and its comparison, e.g. `usd>=`.
-const SEARCH_WORD = /^([A-Za-z_]+)(!=|<=|>=|:|=|<|>)/;
+// A search word and its comparison, e.g. `usd>=`. A hyphen after the word's first
+// character is part of it, as on Scryfall: `flavor-text:x` is `ft:x`, and `colo-r:b` an
+// unknown word (Nov 23, 2026; the words module says which words drop it).
+const SEARCH_WORD = /^([A-Za-z_][A-Za-z_-]*)(!=|<=|>=|:|=|<|>)/;
 // "or" and "and" as words of their own, not the start of a longer word.
 const CONNECTOR = /^(or|and)(?=[\s()]|$)/i;
 // `++` and `@@`, Scryfall's old spellings of unique:prints and unique:art, typed alone.
