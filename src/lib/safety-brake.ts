@@ -1,6 +1,6 @@
 // The safety brake the Scryfall, price and tag imports share, with no database: a run
-// that would take away too much at once, or finds too much of its file it can't store,
-// stops, changing nothing, until a person checks that is real and reruns with
+// that would take away too much at once, or that finds too much of its file it can't
+// store, stops, changing nothing, until a person checks that is real and reruns with
 // --allow-missing. Each of the three calls it inside its run's transaction.
 
 // A part of what is stored that a run would take away, e.g. 12 of 200 function tags,
