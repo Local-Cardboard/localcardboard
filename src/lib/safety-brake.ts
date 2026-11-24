@@ -1,6 +1,7 @@
-// The safety brake every import shares, with no database: a run that would take away
-// too much at once stops, changing nothing, until a person checks the drop is real and
-// reruns with --allow-missing. Each import calls it inside its run's transaction.
+// The safety brake the Scryfall, price and tag imports share, with no database: a run
+// that would take away too much at once stops, changing nothing, until a person checks
+// the drop is real and reruns with --allow-missing. Each of the three calls it inside
+// its run's transaction.
 
 // A part of what is stored that a run would take away, e.g. 12 of 200 function tags.
 // It is also the one shape the run log keeps of a brake: `brakeStopped` on a failed
@@ -77,7 +78,7 @@ export function letThroughCounts(shares: BrakeShare[]): { brakeOverridden?: Brak
   return shares.length > 0 ? { brakeOverridden: shares } : {};
 }
 
-// A share --allow-missing let through, as every import prints it.
+// A share --allow-missing let through, as the Scryfall, price and tag imports print it.
 export function describeLetThrough(share: BrakeShare): string {
   return `--allow-missing let ${describeShare(share)} go`;
 }
