@@ -79,6 +79,98 @@ describe("searching names", () => {
     expect(await names("lightning // bolt")).toEqual(
       BOLTS.filter((name) => name.includes("Lightning")),
     );
+    // Scryfall: t:dragon date<2026-11-01 with …, «, », ¿, ¡ or ® gives its 428 cards, and
+    // drag…on the 151 of dragon (Nov 24, 2026; #620).
+    for (const mark of ["…", "«", "»", "¿", "¡", "®"]) {
+      expect(await names(`bolt ${mark}`), mark).toEqual(BOLTS);
+      expect(await names(`bo${mark}lt`), mark).toEqual(BOLTS);
+      expect(await names(`name:${mark}${mark} bolt`), mark).toEqual(BOLTS);
+    }
+  });
+
+  // Scryfall keeps # + = ^ ~ in a name word, and · • ★ † × ° © ™ ・ →, so the name must
+  // hold them: date<2026-11-01 + and +2 find +2 Mace alone, +1, +mace and 2+ nothing, and
+  // t:dragon date<2026-11-01 drag#on, drag·on or dragon~ nothing. It drops the other
+  // marks first, so +.2 and +… find +2 Mace (Nov 24, 2026; #615, #620).
+  it("keeps the marks Scryfall keeps in a name word, so the name must hold them", async () => {
+    const mace = editedLine(searchLine("Shock"), 30, {
+      name: "+2 Mace",
+      oracle_id: "00000000-0000-4000-8000-0000000000b1",
+    });
+    await loadPrintings(database, [mace]);
+    const found = [
+      "+",
+      "+2",
+      "+2mace",
+      "+2 mace",
+      "+.2",
+      "+…",
+      "+*",
+      "name:+",
+      "NAME=+2",
+      "+2 MÂCE",
+    ];
+    for (const text of found) expect(await names(text), text).toEqual(["+2 Mace"]);
+    for (const text of [
+      "+1",
+      "+mace",
+      "mace+",
+      "2+",
+      "+2+",
+      "+#",
+      "+·",
+      "+★",
+      "#",
+      "~",
+      "^",
+      "=",
+    ]) {
+      expect(await names(text), text).toEqual([]);
+    }
+    for (const mark of ["#", "=", "^", "~", "·", "•", "★", "†", "×", "°", "©", "™", "・", "→"]) {
+      expect(await names(`bo${mark}lt`), mark).toEqual([]);
+      expect(await names(`bolt${mark}`), mark).toEqual([]);
+    }
+    expect(await names("shock -+")).toEqual(["Shock"]);
+    expect(await names("mace -+")).toEqual([]);
+  });
+
+  // Scryfall: a flavour name holding a mark it keeps is matched with the mark too.
+  it("keeps those marks when matching a flavour name", async () => {
+    const mace = editedLine(searchLine("Shock"), 31, { flavor_name: "+2 Mace" });
+    await loadPrintings(database, [mace]);
+    expect(await names("+2")).toEqual(["Shock"]);
+    expect(await names("+mace")).toEqual([]);
+  });
+
+  // Scryfall: t:dragon date<2026-11-01 ! and !! give its 428 cards, and so do !%, !"…"
+  // and !" ", and (! or t:legendary); !+ and !# find nothing. A lone minus sign matches no
+  // name: t:dragon date<2026-11-01 - and - dragon find nothing, and (- or t:legendary)
+  // t:legendary's 137 (Nov 24, 2026; #620).
+  it("reads a lone ! as a name of nothing, matching every name, and a lone minus sign as none", async () => {
+    for (const text of [
+      "bolt !",
+      "bolt !!",
+      "bolt !%",
+      'bolt !"…"',
+      'bolt !" "',
+      "(! or shock) bolt",
+    ]) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(BOLTS);
+      expect(result.warnings, text).toEqual([]);
+    }
+    expect(await names("bolt !+")).toEqual([]);
+    expect(await names("bolt -!")).toEqual([]);
+    for (const text of ["bolt -", "- bolt", "(bolt -)"]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+    expect(await names("(- or shock)")).toEqual(["Shock"]);
   });
 
   // Scryfall keeps a control character in the word it touches, and no name holds one:
