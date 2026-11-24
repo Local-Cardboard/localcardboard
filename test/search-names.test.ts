@@ -173,6 +173,22 @@ describe("searching names", () => {
     expect(await names("name:/lim–dûl/")).toEqual([]);
   });
 
+  // Scryfall (Nov 24, 2026; #609): name:/human--time/, name:/--/ and !"Human--Time Lord
+  // Meta-Crisis" find Human—Time Lord Meta-Crisis, as name:/human—time/ and its exact
+  // name do, and so do human--time and "human--time", which drop the marks.
+  it("matches two hyphens in a name as the em dash", async () => {
+    const crisis = editedLine(searchLine("Shock"), 9, {
+      name: "Human—Time Lord Meta-Crisis",
+      oracle_id: "9d3a4e5f-6c7b-4a8d-9f0e-1a2b3c4d5e6f",
+    });
+    await loadPrintings(database, [crisis]);
+    expect(await names("name:/human--time/")).toEqual(["Human—Time Lord Meta-Crisis"]);
+    expect(await names("name:/--/")).toEqual(["Human—Time Lord Meta-Crisis"]);
+    expect(await names('!"Human--Time Lord Meta-Crisis"')).toEqual(["Human—Time Lord Meta-Crisis"]);
+    expect(await names("human--time")).toEqual(["Human—Time Lord Meta-Crisis"]);
+    expect(await names('"human--time"')).toEqual(["Human—Time Lord Meta-Crisis"]);
+  });
+
   // Each worked out on Scryfall, Oct 30, 2026: name:/^lightning bolt$/ gave Lightning
   // Bolt alone, name:/fire \/\/ ice/ gave Fire // Ice, and name:/lim-dul/ nothing.
   it("runs a name: pattern over the whole name, as written", async () => {

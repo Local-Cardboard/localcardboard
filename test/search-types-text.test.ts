@@ -959,3 +959,59 @@ describe("dashes in t:, o:, fo: and ft: (#598)", () => {
     expect(await names('o:"–x: exile"')).toEqual([]);
   });
 });
+
+// Scryfall (Nov 24, 2026, research note §2, "Other typed marks"): two hyphens together
+// are an em dash, paired from the left, plain, quoted or in a pattern. With
+// date<2026-11-01, o:"landfall -- whenever" and o:/landfall -- whenever/ find the 185
+// cards o:"landfall — whenever" does; t:dragon o:/---?/ finds the 43 of t:dragon o:"—",
+// and t:dragon o:/[a--]/ 425 cards, as a pattern [a—]; and o:"--3" finds nothing.
+describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
+  const EDGAR = "Edgar Markov";
+  const KRYDLE = "Krydle of Baldur's Gate";
+  const TAMIYO = "Tamiyo, Compleated Sage";
+
+  beforeEach(async () => {
+    const tamiyo = statManaRuleLines.find((line) => line.includes(`"name": "${TAMIYO}"`))!;
+    await loadPrintings(database, [tamiyo]);
+  });
+
+  it("matches two hyphens with the em dash", async () => {
+    // Edgar Markov: "Eminence — Whenever you cast another Vampire spell, …"
+    expect(await names('o:"eminence -- whenever"')).toEqual([EDGAR]);
+    expect(await names("o:/eminence -- whenever/")).toEqual([EDGAR]);
+    expect(await names('fo:"eminence -- whenever"')).toEqual([EDGAR]);
+    expect(await names("o:--")).toEqual(await names("o:—"));
+    expect(await names("o:—")).toContain(EDGAR);
+    // A Good Day to Die: "…\n—Klingon proverb"
+    expect(await names('ft:"--klingon"')).toEqual(["A Good Day to Die"]);
+    expect(await names("ft:/--klingon/")).toEqual(["A Good Day to Die"]);
+    expect(await names('t:"creature -- human elf"')).toEqual([KRYDLE]);
+    expect(await names("t:/creature -- human elf/")).toEqual([KRYDLE]);
+  });
+
+  it("matches them whatever the capitals, with =, or negated", async () => {
+    expect(await names('O:"EMINENCE -- WHENEVER"')).toEqual([EDGAR]);
+    expect(await names('o="eminence -- whenever"')).toEqual([EDGAR]);
+    expect(await names(`!"${EDGAR}" -o:"eminence -- whenever"`)).toEqual([]);
+  });
+
+  it("pairs hyphens from the left", async () => {
+    // ---? is —-?, and ----? is ——?.
+    expect(await names("o:/eminence ---? whenever/")).toEqual([EDGAR]);
+    expect(await names("o:/eminence ----? whenever/")).toEqual([EDGAR]);
+    expect(await names('o:"eminence --- whenever"')).toEqual([]);
+  });
+
+  it("checks a pattern as it reads it", async () => {
+    const result = await find("o:/eminence [a--] whenever/");
+    expect(result.cards.map((card) => card.name)).toEqual([EDGAR]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("leaves a lone hyphen as it was", async () => {
+    // Tamiyo, Compleated Sage: "−X: Exile target nonland permanent card …"
+    expect(await names('o:"-x: exile"')).toEqual([TAMIYO]);
+    expect(await names('o:"--x: exile"')).toEqual([]);
+    expect(await names('o:"eminence - whenever"')).toEqual([]);
+  });
+});
