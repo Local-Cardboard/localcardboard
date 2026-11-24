@@ -282,6 +282,19 @@ describe("as number words", () => {
       expect(result.warnings, text).toEqual([]);
     }
   });
+
+  it("ignore a value in quotes with : or =, and find nothing with it otherwise", async () => {
+    // Scryfall (Nov 24, 2026): t:pest usd="1" is ignored ("Unknown keyword “usd”"), and
+    // usd>"1", usd>'1' and usd>“1” find nothing, with no warning, as do usd<"1" and
+    // usd!="1".
+    await expectIgnored('usd="1.93"', 'usd: "1.93" is in quotes');
+    await expectIgnored("shopprice:'1.93'", 'shopprice: "1.93" is in quotes');
+    for (const text of ['shock usd>"1"', "shock usd>'1'", "shock shopprice>“1”"]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
 });
 
 describe("negation and or", () => {
