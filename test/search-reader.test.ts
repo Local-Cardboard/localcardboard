@@ -419,6 +419,27 @@ describe("writing search text", () => {
     expectTypeOf({ ...term, quote: undefined }).not.toExtend<Term>();
   });
 
+  it("reads no plain name word starting with one minus sign, which no text could write", () => {
+    // A name word -x built by hand is written -(--x), which reads as not --x. No text
+    // reads as that term: a minus sign before a name word negates it, and two keep both.
+    // Every text of up to five of these pieces holds none.
+    const pieces = ["-", "x", " ", "(", ")", '"', "'", "!", "o:", "‑"];
+    const startsWithOneMinus: string[] = [];
+    let texts = [""];
+    for (let length = 1; length <= 5; length++) {
+      texts = texts.flatMap((text) => pieces.map((piece) => text + piece));
+      for (const text of texts) {
+        const term = read(text).terms.find(
+          ({ typed, form, exact, value }) =>
+            typed === "" && form === "plain" && !exact && /^-(?!-)/.test(value),
+        );
+        if (term) startsWithOneMinus.push(text);
+      }
+    }
+    expect(texts).toHaveLength(10 ** 5);
+    expect(startsWithOneMinus).toEqual([]);
+  });
+
   it("writes a term whose minus sign a minus sign before its brackets undid so it reads back", () => {
     // Read after a minus sign, these are a name word or, a name word -a, collector
     // number 8a: bare they would be a connector, "not a", and cn:8 then a.
