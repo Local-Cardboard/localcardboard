@@ -92,8 +92,8 @@ export interface DidYouMean {
 
 // The name or face name most like the search's typed name words, among the shown
 // printings the search's `extras` rule allows, for a search that found no card at all,
-// and `text`, the search `search` was read from, corrected to it. `search` is the search
-// as typed less the terms it ignored, display options included. Undefined without name
+// and `text`, the search `search` was read from, corrected to it. `search` has every
+// term, the display options and the ignored terms too. Undefined without name
 // words, when no name comes close enough, or when the words alone match such a
 // printing, as then the rest of the search found nothing, which no spelling fixes. A
 // card's faces are each a name, so `emeritus of conflct` gets Emeritus of Conflict.
@@ -108,8 +108,16 @@ export async function suggestCorrection(
   if (words.length === 0) return undefined;
   const name = await suggestedName(read, words, extras);
   if (name === undefined) return undefined;
-  const rest = topParts(search).filter((part) => !words.includes(part as Term));
+  const rest = topParts(search).filter((part) => !words.includes(part as Term) && !leftOut(part));
   return { name, search: correctedSearch(text, rest, name) };
+}
+
+// Whether the link leaves the part out: a term the search ignored, but for one a later
+// one of its word replaces, which can still count (unique:art's extras,
+// display-options.ts); or brackets of only such terms.
+function leftOut(part: Part): boolean {
+  if (part.type === "group") return part.parts.every(leftOut);
+  return part.treatment.kind !== "searched" && part.treatment.kind !== "replaced";
 }
 
 async function suggestedName(
@@ -156,8 +164,9 @@ async function suggestedName(
 // `lightning bolt t:instant -t:creature c:r`. Each other part of the search's top "and"
 // stays as typed, joined by a space: an `and` typed between them goes, as in Scryfall's
 // link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`; Nov 4),
-// and so does a term the search ignored (`lightening bolt kw:fly`). The display options
-// stay, where Scryfall's link drops them or Scryfall offers none (decision 102).
+// and so does a term the search ignored (`lightening bolt kw:fly`), as leftOut says. The
+// display options stay, where Scryfall's link drops them or Scryfall offers none
+// (decision 102).
 function correctedSearch(text: string, rest: Part[], name: string): string {
   const kept = rest.map(({ span }) => text.slice(span.start, span.end));
   return [spelledForLink(name), ...kept].join(" ");

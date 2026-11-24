@@ -234,9 +234,9 @@ export async function searchWithTimeLimit(
       page,
       pageSize,
     });
-    // With the display options `filter` lacks (#549); not null, as `filter` isn't.
+    // The search as read, ignored terms too (#549); not null, as `filter` isn't.
     const didYouMean = foundNothing(found)
-      ? await suggestionIfInTime(read, withoutIgnored(reading.root)!, extras, text)
+      ? await suggestionIfInTime(read, reading.root!, extras, text)
       : undefined;
     return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
   } catch (error) {
