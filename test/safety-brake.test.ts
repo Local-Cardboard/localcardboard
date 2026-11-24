@@ -4,6 +4,7 @@ import {
   BrakeError,
   describeLetThrough,
   safetyBrake,
+  type BrakeLimit,
   type BrakeShare,
 } from "@/lib/safety-brake";
 
@@ -11,10 +12,7 @@ import {
 // That the Scryfall, price and tag imports each stop inside their run's transaction,
 // changing nothing, is shown in their own import tests.
 
-const stopped = (
-  shares: readonly BrakeShare[],
-  limit: (typeof BRAKE_LIMITS)[keyof typeof BRAKE_LIMITS],
-) => {
+const stopped = (shares: readonly BrakeShare[], limit: BrakeLimit) => {
   try {
     safetyBrake(shares, limit, { allowMissing: false });
   } catch (error) {
@@ -119,5 +117,41 @@ describe("the message", () => {
     expect(describeLetThrough({ what: "TCGplayer prices", wouldGo: 2, outOf: 37 })).toBe(
       "--allow-missing let 2 of 37 TCGplayer prices (5.4%) go",
     );
+  });
+
+  it("says the run found prices linked to no printing, which take nothing away", () => {
+    const unlinked = {
+      what: "TCGplayer prices linked to no printing",
+      wouldGo: 1507,
+      outOf: 150_673,
+    };
+    expect(stopped([unlinked], BRAKE_LIMITS.unlinkedPrices).message).toBe(
+      "safety brake: the run found 1507 of 150673 TCGplayer prices linked to no printing " +
+        "(1.0002%), so nothing was changed. If that is real, rerun with --allow-missing.",
+    );
+  });
+
+  const rowCounts = {
+    testPriceFile: 37,
+    thousand: 1000,
+    issue583Example: 150_673,
+    lastRealPriceFile: 155_081,
+    aMillionthOverOnePercent: 1_000_099,
+  };
+
+  it("never shows a share over its limit as the limit", () => {
+    const limits: [string, BrakeLimit][] = Object.entries(BRAKE_LIMITS);
+    const shownAsLimit: string[] = [];
+    for (const [source, limit] of limits) {
+      for (const outOf of Object.values(rowCounts)) {
+        const wouldGo = Math.max(Math.floor(outOf * limit.share) + 1, limit.atLeast ?? 0);
+        const share = { what: "rows", wouldGo, outOf };
+        for (const message of [stopped([share], limit).message, describeLetThrough(share)]) {
+          const percent = Number(/\(([\d.]+)%\)/.exec(message)?.[1]);
+          if (!(percent > limit.share * 100)) shownAsLimit.push(`${source}: ${message}`);
+        }
+      }
+    }
+    expect(shownAsLimit).toEqual([]);
   });
 });

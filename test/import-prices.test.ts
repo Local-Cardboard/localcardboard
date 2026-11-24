@@ -488,8 +488,8 @@ describe("importPrices: the merge and the brake", () => {
       tokenIdentifiers: [tokenIdentifierLines[0]!],
     };
     const nothingLinked =
-      "safety brake: 37 of 37 TCGplayer prices linked to no printing (100.0%) would go, " +
-      "so nothing was changed. If the drop is real, rerun with --allow-missing.";
+      "safety brake: the run found 37 of 37 TCGplayer prices linked to no printing (100.0%), " +
+      "so nothing was changed. If that is real, rerun with --allow-missing.";
 
     it("stops a first run whose ID lists link none of its prices to a printing", async () => {
       expect(await fail(fakeMtgjson(headerOnlyIdLists))).toBe(nothingLinked);
