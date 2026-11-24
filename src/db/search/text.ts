@@ -97,13 +97,24 @@ function rulesTextFaces(term: Term) {
 // ft:doves and ft:purse find them by their backs). An adventure card's flavour text
 // is on its first face. A card without flavour text has nothing to match, so -ft:
 // keeps it.
+//
+// The flavour text column's first entry is a card's own when it has no faces, and its
+// front face's when that has flavour text, as a card with faces holds flavour text of
+// its own only as an adventure, the same as its first face's. So data is read only for
+// a card with faces, named with " // ", whose first entry matches: 5,168 printings
+// have faces, each so named, and 124 of them, all adventures, flavour text of their own
+// (Nov 4, 2026's card data). Read for every printing, data took ft:/peat-filled/ past
+// the 5-second limit under load; this way ft:/./ takes under a second (Nov 24, 2026).
 function flavourTextCondition(term: Term): SQL {
   if (term.form !== "regex") return someFaceMatches(cardPrinting.faceFlavorText, term);
   const firstFace = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
   const wholeCard = sql`${cardPrinting.data}->>'flavor_text'`;
   const front = sql`coalesce(${firstFace}, ${wholeCard})`;
+  const firstEntry = textMatches(sql`(${cardPrinting.faceFlavorText})[1]`, term);
+  const withFaces = sql`${cardPrinting.name} LIKE '% // %'`;
   const match = textMatches(front, term);
-  return sql`(${front} IS NOT NULL AND ${match})`;
+  return sql`(COALESCE(${firstEntry}, false)
+    AND (NOT ${withFaces} OR (${front} IS NOT NULL AND ${match})))`;
 }
 
 // True when one face's text, from a column holding each face's text, matches the
