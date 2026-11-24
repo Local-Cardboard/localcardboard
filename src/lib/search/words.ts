@@ -52,6 +52,9 @@ interface WordSpec extends ValueSpec {
   // ignores one, as Scryfall does: "Unknown regular expression keyword “cn”", and
   // “is” for is:, not: and has: (Oct 30, 2026).
   patterns?: boolean;
+  // false for a word that ignores a quoted value, as Scryfall's is:, has: and not: do:
+  // is:"foil" is ignored with "Unknown keyword “is”" (Nov 23, 2026).
+  takesQuotes?: false;
   // Whether it compares numbers. Scryfall's reader cuts a number word's plain value off
   // where its number ends (reader.ts, splitsAtNumber). Its number words take no plus
   // sign: with : or = they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other
@@ -541,6 +544,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     aliases: ["has", "not"],
     values: isValues,
     comparisons: EQUALS,
+    takesQuotes: false,
     dropsUnderscoresAndHyphens: "value",
   },
   // Tags
@@ -806,6 +810,9 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   }
   if (term.form === "regex" && !spec.patterns) {
     return { kind: "unknown", reason: `${word}: takes no pattern` };
+  }
+  if (term.form === "quoted" && spec.takesQuotes === false) {
+    return { kind: "unknown", reason: `${word}: takes no quoted value` };
   }
   if (isPlusSignedNumber(word, value)) {
     if (comparison !== ":" && comparison !== "=") return treatment(spec);
