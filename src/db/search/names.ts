@@ -167,7 +167,8 @@ function correctedSearch(text: string, rest: Part[], name: string): string {
 // words even when typed in quotes, and without the name's own `"` and `:`, so Henzie
 // "Toolbox" Torre gives `henzie toolbox torre` and Circle of Protection: Red gives
 // `circle of protection red`. In quotes when plain words would still read as something
-// else.
+// else, or when a word starts with `'`, which a mark in the rest of the search would
+// close: `light 'em up -o:don't` reads `'em up -o:don'` as one phrase (#558).
 function spelledForLink(name: string): string {
   const lower = name.toLowerCase().replace(/[":]/g, "");
   const { root, skipped } = readAnyLength(lower);
@@ -185,6 +186,7 @@ function spelledForLink(name: string): string {
     )
     .map((term) => term.value);
   const plain =
+    !/(^|\s)'/.test(lower) &&
     skipped.length === 0 &&
     words.length === parts.length &&
     words.join(" ") === lower.split(/\s+/).join(" ");
