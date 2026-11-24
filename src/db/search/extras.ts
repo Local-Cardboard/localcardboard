@@ -164,11 +164,12 @@ function termShows(term: Term, negated: boolean): true | SQL[] {
 }
 
 // Whether the set the term names has an extra printing among those the term matches:
-// for s:, a set it names by its code, the set table's or a printing's when the set
-// table doesn't list it; for b: and g:, by any name. Scryfall's s:sld gives 1,827
+// for s:, a set it names by its code as typed, the set table's or a printing's when the
+// set table doesn't list it; for b: and g:, by any name. Scryfall's s:sld gives 1,827
 // cards, s:secretlair and s:"secret lair drop" 1,793 (1,827 with extras); b:sld,
 // b:secretlair and b:"secret lair drop" 1,827; g:sld, g:secretlair and g:"secret lair
-// drop" 1,941 (Nov 3, 2026; #167).
+// drop" 1,941 (Nov 3, 2026; #167). s:SLD and s:"sld" give s:sld's 1,859 cards, and
+// s:s_ld, which finds sld's printings, 1,822 (Nov 24, 2026).
 function namedSetShows(term: Term, matches: SQL): SQL {
   const hasExtra = sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
   if (term.word !== "s") return hasExtra;

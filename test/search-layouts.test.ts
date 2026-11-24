@@ -157,6 +157,19 @@ describe("layout:", () => {
     expect(await names("layout=Split")).toEqual(await names("layout:split"));
   });
 
+  it("takes a layout with underscores or hyphens anywhere in it", async () => {
+    // Scryfall: t:dragon layout:trans_form and layout:-transform give
+    // layout:transform's 8 cards, and t:dragon layout:to-ken layout:token's 21 (Nov 23,
+    // 2026).
+    expect(await names("layout:modal-dfc")).toEqual(await names("layout:modal_dfc"));
+    expect(await names("layout:mo-dal_dfc")).toEqual(await names("layout:modal_dfc"));
+    expect(await names("layout:double-faced-token")).toEqual(
+      await names("layout:double_faced_token"),
+    );
+    expect(await names("layout:-Split_")).toEqual(await names("layout:split"));
+    expect(await names("lay_out:split")).toEqual(await names("layout:split"));
+  });
+
   it("finds nothing for a layout no printing has, with no warning", async () => {
     for (const text of ["layout:battle", "layout:case", "layout:saga"]) {
       const result = await find(withExtras(text));

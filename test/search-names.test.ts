@@ -79,6 +79,16 @@ describe("searching names", () => {
     );
   });
 
+  // Scryfall reads `--` as an em dash, not as a minus sign: t:pest --blex and ---blex give
+  // Blex, as —blex does, where -blex and -—blex give the other 7 Pests, and t:pest pest --
+  // gives t:pest pest's 6 (Nov 24, 2026).
+  it("reads two hyphens before a word as part of the word, not as a minus sign", async () => {
+    expect(await names("--bolt")).toEqual(BOLTS);
+    expect(await names("---bolt")).toEqual(BOLTS);
+    expect(await names("bolt --")).toEqual(BOLTS);
+    expect(await names("-—bolt")).toEqual(await names("-bolt"));
+  });
+
   // As on Scryfall, `protection: red` is the name words `protection` and `red`, and
   // `goblin t:` counts as `goblin t` (measured Nov 4, 2026, #184). With another
   // comparison and no value Scryfall finds nothing, so ours still ignores it.
