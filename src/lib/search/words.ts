@@ -798,8 +798,7 @@ export function isSwitchOption(word: string): boolean {
 }
 
 // A number word's value Scryfall takes as no number: one in quotes, as "1", or with a
-// plus sign, as +1. treatTerm ignores the term with : or =, and with any other comparison
-// its search condition finds nothing (engine.ts), with no warning.
+// plus sign, as +1.
 export function readsNoNumber(term: Pick<Term, "word" | "value" | "form">): boolean {
   const spec = wordSpec(term.word);
   if (spec?.comparesNumbers !== true || spec.readsAsText?.(term.value)) return false;
