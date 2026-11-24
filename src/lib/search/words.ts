@@ -93,10 +93,10 @@ const UNDERSCORES_AND_LONE_HYPHENS = /_|(?<!-)-(?!-)/g;
 // ignored ("Unknown set type").
 const DOTS_DASHES_QUOTE_MARKS_AND_SPACES = /[ _\-.–—'"‘’“”]/g;
 const DOTS_DASHES_AND_QUOTE_MARKS = /[_\-.–—'"‘’“”]/g;
-// What frame: drops: the space, every ASCII mark but # + = ^ and ~, an en or em dash and
-// the curly quote marks (t:dragon frame:show!case, frame:show,case and frame:"show(case" give
-// frame:showcase's 73 cards, and frame:show+case and frame:show·case are ignored,
-// "Unknown frame"; Nov 24, 2026).
+// What frame: drops: the space, every ASCII mark but # + = ^ and ~, an en or em dash
+// and the curly quote marks (t:dragon frame:show!case, frame:show,case and
+// frame:"show(case" give frame:showcase's 73 cards, and frame:show+case and
+// frame:show·case are ignored, "Unknown frame"; Nov 24, 2026).
 const FRAME_MARKS = /[ !"$%&'()*,\-./:;<>?@[\\\]_`{|}–—‘’“”]/g;
 
 function withoutUnderscoresAndHyphens(text: string): string {

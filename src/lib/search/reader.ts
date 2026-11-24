@@ -329,7 +329,7 @@ class Reader {
       // With any other comparison Scryfall's is: finds nothing, so where its value ends
       // can't be seen: (is>zz. or t:legendary) gives t:legendary's 137 cards.
       const cut = word === "is" && form === "plain" && (comparison === ":" || comparison === "=");
-      const kept = (cut && IS_VALUE.exec(value)?.[0]) || value;
+      const kept = cut ? (IS_VALUE.exec(value)?.[0] ?? value) : value;
       this.pos -= value.length - kept.length;
       return make({
         word,
