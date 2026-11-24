@@ -61,6 +61,7 @@ const PIECES = [
   "not:x", // a word that negates its own term
   "order:cmc",
   // A value that ends at its closing quote or slash, so text can follow it with no space.
+  // Search ignores both, as order: takes neither, and setting the sort writes over them.
   'order:"cmc"',
   "order:/cmc/",
   "sort=usd", // order: by its alias, with another comparison
