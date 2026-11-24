@@ -63,9 +63,9 @@ const URZA = "urza";
 const FOUND_BY_URZA = ["urza's", "urzan"];
 
 // `o:` and `fo:` match a word or quoted phrase inside one face's rules text, whatever
-// its capitals, punctuation and accents as written (Scryfall: o:"flying haste" finds
-// nothing, o:khârn finds Khârn the Betrayer and o:kharn nothing; Oct 30, 2026). A run
-// of spaces counts as one, as on Scryfall (o:"draw  a card" finds what o:"draw a card"
+// its capitals, punctuation and accents as written but for a curly quote mark
+// (textMatches; Scryfall: o:"flying haste" finds nothing, o:khârn finds Khârn the
+// Betrayer and o:kharn nothing; Oct 30, 2026). A run of spaces counts as one, as on Scryfall (o:"draw  a card" finds what o:"draw a card"
 // does). `o:` reads the text without reminder text, `fo:` with it. A pattern runs
 // over one face at a time too, so it can't run from one face into the other (q38:
 // `!"Westvale Abbey" o:/token(.|\n)*indestructible/` matches nothing).
