@@ -119,6 +119,29 @@ describe("searching names", () => {
     expect(await names("!'Lightning Bolt'")).toEqual(bolts);
   });
 
+  // Scryfall (Nov 23, 2026): 'cause or bolt finds the 47 cards cause or bolt finds.
+  it("reads a quote mark with no mark of its kind after it as part of the word", async () => {
+    expect(await names("'cause or bolt")).toEqual(BOLTS);
+    expect(await names("“cause or bolt")).toEqual(BOLTS);
+  });
+
+  // Scryfall (Nov 23, 2026): !‘Henzie “Toolbox” Torre’ and !'Henzie “Toolbox” Torre'
+  // find Henzie "Toolbox" Torre, and !“Urza’s Saga” finds Urza's Saga.
+  it("matches a curly quote mark in an exact name as the straight one", async () => {
+    const henzie = editedLine(searchLine("Shock"), 7, {
+      name: 'Henzie "Toolbox" Torre',
+      oracle_id: "7a1e2c3d-4b5f-4e6a-8c7d-9e0f1a2b3c4d",
+    });
+    const saga = editedLine(searchLine("Shock"), 8, {
+      name: "Urza's Saga",
+      oracle_id: "8c2f3d4e-5b6a-4f7c-9e8d-0f1a2b3c4d5e",
+    });
+    await loadPrintings(database, [henzie, saga]);
+    expect(await names("!‘Henzie “Toolbox” Torre’")).toEqual(['Henzie "Toolbox" Torre']);
+    expect(await names("!'Henzie “Toolbox” Torre'")).toEqual(['Henzie "Toolbox" Torre']);
+    expect(await names("!“Urza’s Saga”")).toEqual(["Urza's Saga"]);
+  });
+
   // Each worked out on Scryfall, Oct 30, 2026: name:/^lightning bolt$/ gave Lightning
   // Bolt alone, name:/fire \/\/ ice/ gave Fire // Ice, and name:/lim-dul/ nothing.
   it("runs a name: pattern over the whole name, as written", async () => {
