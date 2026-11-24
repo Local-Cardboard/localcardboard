@@ -267,7 +267,7 @@ describe("reading search text", () => {
   });
 
   it("reads a colour word's value as plain text, a slash too, up to the next space", () => {
-    // Scryfall (Nov 23, 2026): t:dragon c:/b/u gives c:bu's 24 cards and c:/b r/ c:b r's
+    // Scryfall (Nov 23, 2026): t:dragon c:/b/u gives c:bu's 24 cards and c:/b u/ c:b u's
     // 45, so a slash starts no pattern there; o:/b r/ is one pattern.
     expect(outline(read("c:/b/u").root)).toBe("c:/b/u");
     expect(outline(read("c:/b r/").root)).toBe("and(c:/b, name:r/)");

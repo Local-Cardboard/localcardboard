@@ -450,7 +450,7 @@ describe("a colour word's value", () => {
   });
 
   // Scryfall: t:pest c:. and c:/ give all 8 cards, c=. the colourless one, as c=0 does,
-  // c>. the 7 others, and -c:. and -c:/ none; id:. gives id:c's 1; t:land
+  // c>. the 7 others, and -c:. and -c:/ none; id:. gives 1; t:land
   // date<2026-11-01 produces:. gives all 1,224 and -produces:. none (Nov 23, 2026).
   it("of marks alone is no colours", async () => {
     const bolts = await names("bolt");
@@ -466,14 +466,17 @@ describe("a colour word's value", () => {
   });
 
   // Scryfall: t:pest c:/b#/, c:/b+/ and c:/^b$/ are ignored with "Unknown color" naming
-  // “#”, “+” and “^”, c:/x/ naming “x”, and t:land produces:/w#/ naming “#” (Nov 23,
-  // 2026).
-  it("with any other mark is ignored, with a warning naming it", async () => {
+  // “#”, “+” and “^”, c:/x/, c:.z, c:z. and id:z/ naming the letter, and t:land
+  // date<2026-11-01 produces:/w#/ naming “#” (Nov 23 and 24, 2026).
+  it("with any other character is ignored, with a warning naming it, not a mark it drops", async () => {
     for (const [text, reason] of [
       ["c:/r#/", 'c: unknown colour "#"'],
       ["c:/r+/", 'c: unknown colour "+"'],
       ["c:/^r$/", 'c: unknown colour "^"'],
       ["c:/x/", 'c: unknown colour "x"'],
+      ["c:.z", 'c: unknown colour "z"'],
+      ["c:z.", 'c: unknown colour "z"'],
+      ["id:z/", 'id: unknown colour "z"'],
       ["produces:/w#/", 'produces: unknown mana colour "#"'],
     ] as const) {
       const result = await find(`!shock ${text}`);
