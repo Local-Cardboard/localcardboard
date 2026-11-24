@@ -928,6 +928,14 @@ describe("dashes in t:, o:, fo: and ft: (#598)", () => {
     expect(await names('o:"[-12]: take"')).toEqual([GAUNTLET]);
   });
 
+  it("reads it so for a pattern that holds no hyphen or minus sign of its own", async () => {
+    // Scryfall, with date<2026-11-01 (Nov 24, 2026): o:/\u002d3:/ finds the 103 cards
+    // o:/-3:/ does, and o:/\u22123:/ none.
+    expect(await names("o:/\\u002dx: exile/")).toEqual([TAMIYO]);
+    expect(await names("o:/\\u2212x: exile/")).toEqual([]);
+    expect(await names("fo:/\\u2212x: exile/")).toEqual([TAMIYO]);
+  });
+
   it("matches a minus sign whatever its capitals, with =, or negated", async () => {
     expect(await names('O:"-X: EXILE"')).toEqual([TAMIYO]);
     expect(await names('o="-x: exile"')).toEqual([TAMIYO]);
