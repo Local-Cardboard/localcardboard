@@ -73,7 +73,8 @@ describe("b (block)", () => {
 
   it("keeps a set code's underscores and hyphens, unlike s:, but not the word's", async () => {
     // Scryfall: t:dragon b:kt_k and g:ec_c find nothing, with no warning; t:dragon
-    // bl_ock:ktk gives b:ktk's 38 cards and gr_oup:ecc g:ecc's 502 (Nov 23, 2026).
+    // bl_ock:ktk gives t:dragon b:ktk's 38 cards, and gr_oup:ecc alone g:ecc's 502 (Nov
+    // 23, 2026).
     expect(await names("b:e_cc")).toEqual([]);
     expect((await find("b:e_cc")).warnings).toEqual([]);
     expect(await names("g:e-cc")).toEqual([]);

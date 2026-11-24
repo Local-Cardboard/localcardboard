@@ -255,7 +255,7 @@ describe("prefer:", () => {
   it("reads its value without underscores and hyphens, but not its name", () => {
     // Scryfall: !"Lightning Bolt" prefer:old_est shows prefer:oldest's lea 161, and
     // prefer:usd_low and prefer:u-s-d-low prefer:usd-low's plst CLB-187, with no
-    // warning; pre_fer:oldest is ignored as an unknown keyword (Nov 23, 2026).
+    // warning; pre_fer:oldest is ignored ("Unknown keyword “pre_fer”"; Nov 23, 2026).
     expect(readDisplayOptions("bolt prefer:old_est").prefer).toBe("oldest");
     expect(readDisplayOptions("bolt prefer:usd_low").prefer).toBe("usd-low");
     expect(readDisplayOptions("bolt prefer:U-S-D-Low").prefer).toBe("usd-low");

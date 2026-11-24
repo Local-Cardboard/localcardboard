@@ -604,9 +604,9 @@ describe("search words", () => {
   });
 });
 
-// Scryfall drops every `_` and `-` from some words' names and some words' values, and
-// takes short spellings of some is: values (research note §2, "Underscores, hyphens and
-// short spellings"; measured Nov 23, 2026, #581).
+// Scryfall drops each `_` and `-` from some words' names and some words' values, but
+// not two hyphens together, and takes short spellings of some is: values (research note
+// §2, "Underscores, hyphens and short spellings"; measured Nov 23 and 24, 2026, #581).
 describe("underscores, hyphens and short spellings", () => {
   it("reads the name of a word Scryfall reads without them", () => {
     // Scryfall: t:pest flavor_text:x, flavor-text:x, fla_vor:x, _flavor:x and flavor-:x
