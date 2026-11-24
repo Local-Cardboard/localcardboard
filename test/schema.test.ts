@@ -3,7 +3,13 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
-import { criteriaLines, editedLine, loadPrintings, searchLine } from "./search-fixtures";
+import {
+  criteriaLines,
+  editedLine,
+  loadPrintings,
+  printingId,
+  searchLine,
+} from "./search-fixtures";
 
 let database: TestDatabase;
 
@@ -98,6 +104,33 @@ describe("the migrated database", () => {
       if (!expected.has(key)) problems.push(`${key}: not in the schema; run npm run db:generate`);
     }
     expect(problems).toEqual([]);
+  });
+});
+
+describe("the price table", () => {
+  beforeEach(async () => {
+    await resetScryfall(database);
+    await loadPrintings(database, [searchLine("Shock")]);
+  });
+
+  const insert = (price: string) =>
+    database.rows(sql`INSERT INTO card_price (scryfall_id, provider, finish, price, currency, price_date)
+      VALUES (${printingId("Shock")}, 'tcgplayer', 'nonfoil', ${price}, 'USD', '2026-11-24')`);
+
+  it("takes a price above 0", async () => {
+    await insert("0.01");
+    expect(await database.rows(sql`SELECT price FROM card_price`)).toEqual([{ price: "0.01" }]);
+  });
+
+  it.each([
+    ["0.00", /card_price_price/],
+    ["-1.00", /card_price_price/],
+    ["NaN", /card_price_price/],
+    ["Infinity", /numeric field overflow/],
+  ])("refuses a price of %s", async (price, refusal) => {
+    await expect(insert(price)).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(refusal) },
+    });
   });
 });
 

@@ -1,0 +1,1 @@
+ALTER TABLE "card_price" DROP CONSTRAINT "card_price_price", ADD CONSTRAINT "card_price_price" CHECK ("price" > 0 AND "price" <> 'NaN');
