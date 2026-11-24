@@ -15,4 +15,8 @@ Advanced search fills its boxes only from searched terms joined by plain "and", 
 
 **Considered options:**
 
-- Rejected: building the popup on the writer's word-level edits (`setTerm`, `addTerm`, `removeTerm`). They were made for display options, which apply to the whole search wherever they sit, so they ignore "and" and "or".
+- Rejected: building the popup on the word-level edits made for display options (`setDisplayOption` and `clearDisplayOption` in `src/lib/search/display-options.ts`). Display options apply to the whole search wherever they sit, so these edits ignore "and" and "or".
+
+**Changes:**
+
+- Nov 23, 2026, corrected the names in the rejected option: #173 (Nov 4, 2026) moved the writer's `setTerm`, `addTerm` and `removeTerm` into `src/lib/search/display-options.ts` as `setDisplayOption` and `clearDisplayOption`. They still ignore "and" and "or": clearing `order:` from `(t:goblin or order:cmc) c:g` gives `(t:goblin) c:g`.
