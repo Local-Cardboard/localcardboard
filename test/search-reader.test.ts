@@ -232,6 +232,57 @@ describe("reading search text", () => {
     expect(name!.span).toEqual({ start: 5, end: 6 });
   });
 
+  it("ends a number word's value after a lone star or X, as after a number", () => {
+    // Scryfall, each t:creature date<2026-11-01 (Nov 23 and 24, 2026; research note §2):
+    // pow=xx and pow=x x give the same 44 cards, pow=*x and pow=* x 44, pow=x1 and
+    // pow=x 1 none, pow=x-1 and pow=x -1 1,029, pow=xt:goblin and pow=x t:goblin 19,
+    // usd>x1 and usd>x 1 5, cn=xs and cn=x s 1; s:plst cn:XLN-178 finds nothing, where
+    // cn:"XLN-178" finds Blossom Dryad.
+    expect(outline(read("pow=xx").root)).toBe("and(pow=x, name:x)");
+    expect(outline(read("pow=*x").root)).toBe("and(pow=*, name:x)");
+    expect(outline(read("pow=**").root)).toBe("and(pow=*, name:*)");
+    expect(outline(read("POW=XX").root)).toBe("and(pow=X, name:X)");
+    expect(outline(read("pow=x1").root)).toBe("and(pow=x, name:1)");
+    expect(outline(read("pow=x-1").root)).toBe("and(pow=x, -name:1)");
+    expect(outline(read("pow=xt:goblin").root)).toBe("and(pow=x, t:goblin)");
+    expect(outline(read("cn:XLN-178").root)).toBe("and(cn:X, name:LN-178)");
+    // Scryfall: prints>xa and prints>x a give 14,718 cards, and so do year>xa, sets>xa,
+    // paperprints>xa, papersets>xa, illustrations>xa, artists>xa and cn>xa (Nov 24,
+    // 2026). A star ends a value as an X does (pow=*x above).
+    const numberWords = [
+      ...["mv", "pow", "tou", "pt", "loy", "cn", "year", "edhrec", "usd", "usdfoil"],
+      ...["shopprice", "eur", "tix", "prints", "sets", "paperprints", "papersets"],
+      ...["illustrations", "artists"],
+    ];
+    for (const word of numberWords) {
+      expect(outline(read(`${word}>xa`).root), word).toBe(`and(${word}>x, name:a)`);
+      expect(outline(read(`${word}>=*a`).root), word).toBe(`and(${word}>=*, name:a)`);
+    }
+    const [stat, name] = read("pow=xx").terms;
+    expect(stat!.span).toEqual({ start: 0, end: 5 });
+    expect(name!.span).toEqual({ start: 5, end: 6 });
+  });
+
+  it("ends a stat's or the mana value's value after the stat it names, by its longest spelling", () => {
+    // Scryfall, each t:creature date<2026-11-01 (Nov 24, 2026): pow>toux and pow>tou x
+    // give 163 cards, as do pow>toughnessx and pow>toughness x; pow>touc and pow>tou c
+    // 1,512; pow>powtoux and pow>pt x 1; pow>loyal and pow>loy al none; tou>powerx and
+    // tou>power x 216; pow>cmca and pow>cmc a 1,109; mv>powx and mv>pow x 492; pow>xtou
+    // and pow>x tou 28.
+    expect(outline(read("pow>toux").root)).toBe("and(pow>tou, name:x)");
+    expect(outline(read("pow>toughnessx").root)).toBe("and(pow>toughness, name:x)");
+    expect(outline(read("pow>touc").root)).toBe("and(pow>tou, name:c)");
+    expect(outline(read("pow>powtoux").root)).toBe("and(pow>powtou, name:x)");
+    expect(outline(read("pow>loyal").root)).toBe("and(pow>loy, name:al)");
+    expect(outline(read("tou>powerx").root)).toBe("and(tou>power, name:x)");
+    expect(outline(read("pow>TOUx").root)).toBe("and(pow>TOU, name:x)");
+    expect(outline(read("pow>cmca").root)).toBe("and(pow>cmc, name:a)");
+    expect(outline(read("mv>powx").root)).toBe("and(mv>pow, name:x)");
+    expect(outline(read("pow>xtou").root)).toBe("and(pow>x, name:tou)");
+    // Only the stats and the mana value take a stat as their value.
+    expect(outline(read("usd>toux").root)).toBe("usd>toux");
+  });
+
   it("keeps whole a value Scryfall doesn't split", () => {
     // Scryfall (Oct 30, 2026): !"Shivan Dragon" s:10e, b:10e, g:10e and date=10e find
     // it, as do !"Dark Confidant" s:2xm, oracleid:4457ed35-… (Lightning Bolt),
@@ -254,6 +305,11 @@ describe("reading search text", () => {
       "edhrec<1.5",
       "cn:a10",
       "mv=even",
+      // Scryfall ignores pow=-xx and pow=?x ("Unknown keyword “pow”") and mv=evenx ("The
+      // value must be a number, or “even”/“odd”"), each whole (Nov 23 and 24, 2026).
+      "pow=-xx",
+      "pow=?x",
+      "mv=evenx",
     ]) {
       expect(read(text).terms, text).toHaveLength(1);
     }
@@ -263,6 +319,7 @@ describe("reading search text", () => {
     // Scryfall (Oct 30, 2026): s:atq -cn:84a gives 99 printings, leaving out 84a alone,
     // and t:pest -mv=2e is ignored with "The value must be a number".
     expect(outline(read("-cn:84a").root)).toBe("-cn:84a");
+    expect(outline(read("-pow=xx").root)).toBe("-pow=xx");
     expect(outline(read("-mv=2e").root)).toBe("-mv=2e");
   });
 
@@ -626,6 +683,31 @@ describe("search words", () => {
     // A quoted collector number is matched whole: Scryfall's cn:"2461449601" finds
     // nothing, with no warning.
     expect(only('cn:"2461449601"').treatment).toEqual({ kind: "searched" });
+  });
+
+  it("reads a lone star or X as a number in every number word", () => {
+    // Scryfall reads one as 0, each t:creature date<2026-11-01 (Nov 24, 2026): usd>x,
+    // USD>X and usd>* give the 18,281 cards usd>0 does, edhrec>x the 18,025 of edhrec>0,
+    // usdfoil>x the 15,836 of usdfoil>0, cn=x and cn:x the 1 of cn=0, and year>x,
+    // prints>x, sets>x, paperprints>x, papersets>x, artists>x and illustrations>x all
+    // 18,288. usd>-x finds nothing there, with no warning; we ignore it, as we do
+    // usd>abc (research note §2).
+    const typedWords = [
+      ...["mv", "cmc", "pow", "power", "tou", "pt", "loy", "cn", "number", "year"],
+      ...["edhrec", "prints", "sets", "paperprints", "papersets", "artists", "illustrations"],
+      ...["usd", "USD", "usdfoil", "shopprice"],
+    ];
+    for (const typed of typedWords) {
+      for (const value of ["x", "X", "*"]) {
+        expect(only(`${typed}>${value}`).treatment, `${typed}>${value}`).toEqual({
+          kind: "searched",
+        });
+      }
+    }
+    expect(only("usd>-x").treatment).toEqual({
+      kind: "unknown",
+      reason: 'usd: "-x" isn\'t a number',
+    });
   });
 
   it("reads is=, has= and not= as is:, has: and not:, as Scryfall does", () => {
