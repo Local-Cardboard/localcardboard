@@ -562,8 +562,8 @@ describe("a colour word's value", () => {
     }
   });
 
-  // Scryfall: t:pest c=" " gives c=0's 1 card, -c:" " none, and t:land date<2026-11-01
-  // -produces:" " none (Nov 24, 2026).
+  // Scryfall: t:pest c:" " gives all 8 cards, c=" " c=0's 1, -c:" " none, and t:land
+  // date<2026-11-01 -produces:" " none (Nov 24, 2026).
   it("of spaces alone in quotes is no colours", async () => {
     const bolts = await names("bolt");
     expect(await names('bolt c:" "')).toEqual(bolts);
