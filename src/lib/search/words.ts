@@ -68,22 +68,36 @@ interface WordSpec extends ValueSpec {
   // with a minus sign or without (include:), rather than the last term counting.
   switches?: boolean;
   valueProblem?: (value: string, comparison: Comparison) => string | undefined;
-  // Where Scryfall drops each `_` and `-` typed, anywhere: from the word's name
-  // (`flavor_text:` and `flavor-text:` are `ft:`), from its value (`is:surge_foil` is
-  // `is:surgefoil`, `s:dt_k` is `s:dtk`), or from both. Any other word keeps them, as do
-  // its values: `po_w=1` is an unknown word, `r:my_thic` an unknown rarity (research
-  // note §2, "Underscores, hyphens and short spellings"). It reads two hyphens together
-  // as an em dash first, which no word's name holds (the reader's SEARCH_WORD).
-  dropsUnderscoresAndHyphens?: "name" | "value" | "both";
-  // true for a word whose value keeps that em dash, as is:'s does: Scryfall finds nothing
-  // for t:dragon is:surge--foil, and ignores is:--surgefoil (“is:—surgefoil”), where
-  // `s:d---tk` is `s:dtk` and `frame:extended---art` `frame:extendedart` (Nov 24, 2026).
-  keepsDoubleHyphens?: true;
+  // Whether Scryfall drops each `_` and `-` typed anywhere in the word's name
+  // (`flavor_text:` and `flavor-text:` are `ft:`). Any other word keeps them: `po_w=1`
+  // is an unknown word (research note §2, "Underscores, hyphens and short spellings").
+  // It reads two hyphens together as an em dash first, which no word's name holds (the
+  // reader's SEARCH_WORD).
+  dropsFromName?: true;
+  // The marks Scryfall drops wherever they are typed in the word's value, in quotes too
+  // (`is:surge_foil` is `is:surgefoil`, `s:d.tk` is `s:dtk`, `frame:"show case"` is
+  // `frame:showcase`). Any other word's value keeps them: `r:my_thic` is an unknown
+  // rarity (research note §2, "Marks in a value").
+  dropsFromValue?: RegExp;
 }
 
 const UNDERSCORES_AND_HYPHENS = /[_-]/g;
-// A `_`, or a `-` with no `-` beside it.
+// A `_`, or a `-` with no `-` beside it: Scryfall reads two together as an em dash,
+// where an is: value ends (the reader's IS_VALUE), and keeps them in one that starts
+// with them, as it ignores is:--surgefoil (“is:—surgefoil”; Nov 24, 2026).
 const UNDERSCORES_AND_LONE_HYPHENS = /_|(?<!-)-(?!-)/g;
+// What layout:, st:, s: and in: drop, and prefer: but the space: `_`, `-`, `.`, an en
+// or em dash, the quote marks and the space (t:dragon layout:trans.form,
+// layout:trans–form and layout:"trans form" give layout:transform's 8 cards; Nov 24,
+// 2026). Every other mark stays: layout:trans,form finds nothing, and st:duel·deck is
+// ignored ("Unknown set type").
+const DOTS_DASHES_QUOTE_MARKS_AND_SPACES = /[ _\-.–—'"‘’“”]/g;
+const DOTS_DASHES_AND_QUOTE_MARKS = /[_\-.–—'"‘’“”]/g;
+// What frame: drops: the space, every ASCII mark but # + = ^ and ~, an en or em dash and
+// the curly quote marks (t:dragon frame:show!case, frame:show,case and frame:"show(case" give
+// frame:showcase's 73 cards, and frame:show+case and frame:show·case are ignored,
+// "Unknown frame"; Nov 24, 2026).
+const FRAME_MARKS = /[ !"$%&'()*,\-./:;<>?@[\\\]_`{|}–—‘’“”]/g;
 
 function withoutUnderscoresAndHyphens(text: string): string {
   return text.replace(UNDERSCORES_AND_HYPHENS, "");
@@ -129,7 +143,7 @@ const textWords = Object.fromEntries(
       built: true,
       comparisons: EQUALS,
       patterns: word !== "kw",
-      dropsUnderscoresAndHyphens: "name",
+      dropsFromName: true,
     },
   ]),
 );
@@ -394,7 +408,7 @@ const isValues: Record<string, ValueSpec> = {
 export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Plain words, quoted phrases and `!` exact names are name words too. Scryfall takes
   // name= as name:, and finds nothing for name!=, name> and name< (Nov 23, 2026).
-  name: { built: true, comparisons: EQUALS, patterns: true, dropsUnderscoresAndHyphens: "name" },
+  name: { built: true, comparisons: EQUALS, patterns: true, dropsFromName: true },
   // Scryfall takes colour: and colours: as c:, and ci: and commander: as id: (Nov 23,
   // 2026).
   c: {
@@ -425,7 +439,8 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     aliases: ["e", "set", "edition"],
     built: true,
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "both",
+    dropsFromName: true,
+    dropsFromValue: DOTS_DASHES_QUOTE_MARKS_AND_SPACES,
   },
   // Scryfall takes collector: and collectornumber: as cn: (Nov 23, 2026).
   cn: {
@@ -440,19 +455,20 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     values: setTypes,
     built: true,
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "both",
+    dropsFromName: true,
+    dropsFromValue: DOTS_DASHES_QUOTE_MARKS_AND_SPACES,
   },
   oracleid: {
     built: true,
     comparisons: EQUALS,
     valueProblem: oracleIdProblem,
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
   },
 
   // Blocks and set groups (#71): Scryfall finds nothing for b and g with any other
   // comparison (Oct 30, 2026).
-  b: { aliases: ["block"], built: true, comparisons: EQUALS, dropsUnderscoresAndHyphens: "name" },
-  g: { aliases: ["group"], built: true, comparisons: EQUALS, dropsUnderscoresAndHyphens: "name" },
+  b: { aliases: ["block"], built: true, comparisons: EQUALS, dropsFromName: true },
+  g: { aliases: ["group"], built: true, comparisons: EQUALS, dropsFromName: true },
 
   r: { aliases: ["rarity"], values: rarities, built: true },
   edhrec: {
@@ -470,16 +486,16 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     values: formats,
     built: true,
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
   },
-  banned: { values: formats, built: true, comparisons: EQUALS, dropsUnderscoresAndHyphens: "name" },
+  banned: { values: formats, built: true, comparisons: EQUALS, dropsFromName: true },
   restricted: {
     values: formats,
     built: true,
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
   },
-  game: { values: games, built: true, comparisons: EQUALS, dropsUnderscoresAndHyphens: "name" },
+  game: { values: games, built: true, comparisons: EQUALS, dropsFromName: true },
 
   year: { built: true, comparesNumbers: true },
   date: { built: true, valueProblem: dateProblem },
@@ -487,7 +503,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Who drew a printing and how it looks (#41, built in three parts from #78). Artists
   // (#78): Scryfall finds nothing for a with any other comparison (a>avon; Oct 30,
   // 2026), and ignores artists:abc.
-  a: { aliases: ["artist"], built: true, comparisons: EQUALS, dropsUnderscoresAndHyphens: "name" },
+  a: { aliases: ["artist"], built: true, comparisons: EQUALS, dropsFromName: true },
   artists: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   // Watermarks, borders and stamps (#79): Scryfall finds nothing for these with any
   // other comparison (wm!=orzhov, border>black, stamp!=oval; Oct 30, 2026).
@@ -495,23 +511,24 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     aliases: ["watermark"],
     built: true,
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
   },
   // Scryfall finds nothing for an unknown border, with no warning (border:pink).
-  border: { built: true, comparisons: EQUALS, dropsUnderscoresAndHyphens: "name" },
+  border: { built: true, comparisons: EQUALS, dropsFromName: true },
   // Frames (#80): Scryfall finds nothing for frame with any other comparison
   // (frame!=2015, frame>2003; Oct 30, 2026).
   frame: {
     values: { ...frameEditions, ...frameEras, ...frameEffects },
     built: true,
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "both",
+    dropsFromName: true,
+    dropsFromValue: FRAME_MARKS,
   },
   stamp: {
     values: securityStamps,
     built: true,
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
   },
   // A card's printing history (#42, built in parts from #123). Print counts (#123):
   // Scryfall ignores prints:abc ("Unknown keyword “prints”"; Nov 2, 2026).
@@ -528,7 +545,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
       language: { noData: ALL_LANGUAGES },
     },
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
   },
   // in: (#124): a set code or name, set type, game or rarity, or a language, which we
   // can't answer. Scryfall finds nothing for in!=lea, and ignores a pattern ("Unknown
@@ -540,12 +557,19 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     otherValues: true,
     built: true,
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "both",
+    dropsFromName: true,
+    dropsFromValue: DOTS_DASHES_QUOTE_MARKS_AND_SPACES,
   },
   // Layouts (#559): Scryfall finds nothing for layout!=token, layout>token and
   // layout:tok, and ignores a pattern ("Unknown regular expression keyword “layout”";
   // Nov 23, 2026).
-  layout: { values: layouts, built: true, comparisons: EQUALS, dropsUnderscoresAndHyphens: "both" },
+  layout: {
+    values: layouts,
+    built: true,
+    comparisons: EQUALS,
+    dropsFromName: true,
+    dropsFromValue: DOTS_DASHES_QUOTE_MARKS_AND_SPACES,
+  },
   // `not:x` is a negated `is:x`. Scryfall reads is=partner as is:partner (#130; Ronny,
   // Nov 2, 2026: match it), and finds nothing for is!=, is> and is<.
   is: {
@@ -553,8 +577,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     values: isValues,
     comparisons: EQUALS,
     takesQuotes: false,
-    dropsUnderscoresAndHyphens: "value",
-    keepsDoubleHyphens: true,
+    dropsFromValue: UNDERSCORES_AND_LONE_HYPHENS,
   },
   // Tags
   // Art tags (#118): as function tags, Scryfall finds nothing for art!=, art> and
@@ -563,7 +586,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     aliases: ["atag", "arttag"],
     built: true,
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
   },
   // Function tags (#117): Scryfall finds nothing for otag!=, otag> and otag<, and
   // ignores a pattern ("Unknown regular expression keyword “otag”"; Nov 2, 2026).
@@ -571,7 +594,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     aliases: ["otag", "oracletag"],
     built: true,
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
   },
   // Copy words (the fitting copy rule, docs/agents/search-words.md), our own `shop:` and
   // `shopprice` among them (decision 68); the finishes are is: words. Languages (#108):
@@ -582,7 +605,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     built: true,
     comparisons: EQUALS,
     valueProblem: valueProblemOf(readLanguage),
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
   },
   // Prices (#109): usd is TCGplayer's market price, shopprice the shop's price for its copy.
   usd: { built: true, comparesNumbers: true, valueProblem: numberProblem },
@@ -599,12 +622,12 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // `shop:"gaming hoard"`.
   shop: { built: true, comparisons: EQUALS },
   // No data for these
-  cube: { noData: "Scryfall doesn't publish its cube lists", dropsUnderscoresAndHyphens: "name" },
+  cube: { noData: "Scryfall doesn't publish its cube lists", dropsFromName: true },
   // Scryfall's lore: reads names, rules text, flavour text and the type line (#559;
   // research note §2, "layout:, usdfoil, the other promo types and lore:").
   lore: {
     noData: "we can't answer it as Scryfall does: it reads card names otherwise than name: does",
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
   },
   eur: { noData: NO_EUROS, comparesNumbers: true },
   tix: { noData: NO_TIX, comparesNumbers: true },
@@ -652,7 +675,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   },
   prefer: {
     kind: "display-option",
-    dropsUnderscoresAndHyphens: "value",
+    dropsFromValue: DOTS_DASHES_AND_QUOTE_MARKS,
     // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”") and finds nothing for
     // prefer>oldest, with no warning (Nov 2, 2026).
     comparisons: [":"],
@@ -692,7 +715,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // with no warning (Nov 2, 2026).
   cheapest: {
     comparisons: EQUALS,
-    dropsUnderscoresAndHyphens: "name",
+    dropsFromName: true,
     values: { usd: { built: true }, eur: { noData: NO_EUROS }, tix: { noData: NO_TIX } },
   },
   include: {
@@ -733,17 +756,11 @@ function wordSpec(word: string): WordSpec | undefined {
   return Object.hasOwn(searchWords, word) ? searchWords[word] : undefined;
 }
 
-function dropsFrom(word: string, part: "name" | "value"): boolean {
-  const where = wordSpec(word)?.dropsUnderscoresAndHyphens;
-  return where === part || where === "both";
-}
-
-// The value as `word` reads it: without its underscores and hyphens where Scryfall
-// drops them from the word's values (`s:dt_k` is `s:dtk`), else as typed.
+// The value as `word` reads it: without the marks Scryfall drops from the word's values
+// (`s:d.tk` is `s:dtk`), else as typed.
 export function valueAsRead(word: string, value: string): string {
-  if (!dropsFrom(word, "value")) return value;
-  if (!wordSpec(word)?.keepsDoubleHyphens) return withoutUnderscoresAndHyphens(value);
-  return value.replace(UNDERSCORES_AND_LONE_HYPHENS, "");
+  const marks = wordSpec(word)?.dropsFromValue;
+  return marks ? value.replace(marks, "") : value;
 }
 
 const wordSpellings = spellings(searchWords, (spelling) => spelling);
@@ -761,7 +778,7 @@ export function canonicalWord(typed: string): string | undefined {
   const word = wordSpellings.get(lower);
   if (word !== undefined) return word;
   const dropped = wordSpellings.get(withoutUnderscoresAndHyphens(lower));
-  return dropped !== undefined && dropsFrom(dropped, "name") ? dropped : undefined;
+  return dropped !== undefined && wordSpec(dropped)?.dropsFromName ? dropped : undefined;
 }
 
 // The listed value of `word` that `typed` spells (`edh` gives `commander` for f:,

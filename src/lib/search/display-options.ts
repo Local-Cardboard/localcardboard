@@ -281,7 +281,9 @@ function deletions(reading: SearchReading, doomed: Set<Term>): Edit[] {
 // which needs none. A term written over a quoted value or a pattern, which ends at its
 // closing mark, is followed by a space where the text runs straight on: its plain value
 // runs to the next space or bracket, and `order:usd-t:warrior` has the value
-// `usd-t:warrior`.
+// `usd-t:warrior`. And a term written right after a letter, digit, `_` or `-` is set
+// apart from it, as an is: value would run on into it: `not:x++` is not:x and ++, and
+// setting unique:art there gives `not:x unique:art`, not the is: value `xunique`.
 function edit(text: string, edits: Edit[]): string {
   const merged: Edit[] = [];
   for (const next of [...edits].sort((a, b) => a.span.start - b.span.start)) {
@@ -298,11 +300,14 @@ function edit(text: string, edits: Edit[]): string {
       replacement === ""
         ? joins(result[span.start - 1], next)
         : next !== undefined && !ENDS_A_PLAIN_VALUE.test(next);
-    return result.slice(0, span.start) + replacement + (spaced ? " " : "") + result.slice(span.end);
+    const apart = replacement !== "" && RUNS_ON.test(result[span.start - 1] ?? "");
+    const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
+    return result.slice(0, span.start) + written + result.slice(span.end);
   }, text);
 }
 
 const ENDS_A_PLAIN_VALUE = /[\s()]/;
+const RUNS_ON = /[A-Za-z0-9_-]/;
 
 function joins(before: string | undefined, after: string | undefined): boolean {
   if (before === undefined || after === undefined || before === "(" || after === ")") {

@@ -57,7 +57,9 @@ const PIECES = [
   "/", // with o: before it, the start or end of a pattern
   "o:",
   "cn:8", // a number word, whose value is cut off where its number ends
-  "not:x", // a word that negates its own term
+  // A word that negates its own term, and whose value ends at any mark, the rest read as
+  // more text: `not:x'a`, `not:x--` and `not:x++` (an is: value, reader.ts IS_VALUE).
+  "not:x",
   "order:cmc",
   // A value that ends at its closing quote or slash, so text can follow it with no space.
   'order:"cmc"',
