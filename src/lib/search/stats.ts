@@ -41,11 +41,12 @@ export const PLUS_SIGNED = new RegExp(`^\\+${UNSIGNED}`);
 
 // Scryfall ignores a number word's value past 2,461,449,600 either side of 0, read
 // exactly: "Value out of range" for 2461449600.0000000001, none for 2461449600.0 (Nov
-// 23, 2026; research note §2). `number` matches NUMBER.
+// 23, 2026; research note §2).
 const LARGEST_NUMBER = 2_461_449_600n;
 
-export function isOutOfRange(number: string): boolean {
-  const [whole, fraction = ""] = number.replace(/^-/, "").split(".");
+export function isOutOfRange(value: string): boolean {
+  if (!NUMBER.test(value)) return false;
+  const [whole, fraction = ""] = value.replace(/^-/, "").split(".");
   const size = BigInt(whole || "0");
   return size > LARGEST_NUMBER || (size === LARGEST_NUMBER && /[1-9]/.test(fraction));
 }

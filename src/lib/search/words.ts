@@ -702,7 +702,7 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
     if (comparison !== ":" && comparison !== "=") return treatment(spec);
     return { kind: "unknown", reason: `${word}: "${value}" has a plus sign` };
   }
-  if (spec.comparesNumbers && term.form === "plain" && NUMBER.test(value) && isOutOfRange(value)) {
+  if (spec.comparesNumbers && term.form === "plain" && isOutOfRange(value)) {
     return { kind: "unknown", reason: `${word}: "${value}" is out of range` };
   }
   const problem = spec.valueProblem?.(value, comparison);
