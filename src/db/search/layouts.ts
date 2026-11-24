@@ -48,7 +48,7 @@ export const layoutWords: WordGroup = {
 };
 
 function meldRoleIs(role: "meld_part" | "meld_result"): () => SQL {
-  return () => sql`${cardPrinting.meldRole} = ${role}`;
+  return () => sql`${cardPrinting.meldRole} IS NOT DISTINCT FROM ${role}`;
 }
 
 function layoutIs(...layouts: string[]): () => SQL {

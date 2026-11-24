@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rows } from "@/db/query";
 import { search, searchWithTimeLimit, type SearchRequest } from "@/db/search/engine";
+import { readDisplayOptions } from "@/lib/search/display-options";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { placeAfter } from "./search-data";
 import {
@@ -178,6 +179,9 @@ describe("searching names", () => {
 // "Did you mean" (decision 61, #49): a name search that finds no card at all suggests
 // the closest card name, or one face's name.
 describe("did you mean", () => {
+  const allInGoodTime = extrasLines.find(
+    (line) => (JSON.parse(line) as { name: string }).name === "All in Good Time",
+  )!;
   const suggestion = async (text: string) => {
     const result = await search(database.db, { text });
     return result.ok ? result.didYouMean?.name : `refused (${result.refusal})`;
@@ -304,10 +308,7 @@ describe("did you mean", () => {
     await markMissing(database, [printingId("Shock")]);
     expect(await suggestion("shockk")).toBeUndefined();
     // An extra, unless the search shows extras.
-    const scheme = extrasLines.find(
-      (line) => (JSON.parse(line) as { name: string }).name === "All in Good Time",
-    );
-    await loadPrintings(database, [scheme!]);
+    await loadPrintings(database, [allInGoodTime]);
     expect(await suggestion("all in god time")).toBeUndefined();
     expect(await suggestion("all in god time include:extras")).toBe("All in Good Time");
   });
@@ -351,6 +352,59 @@ describe("did you mean", () => {
 
     it("leaves out a term search ignores, as Scryfall's link does", async () => {
       expect((await corrected("lightening bolt kw:fly"))?.search).toBe("lightning bolt");
+      expect((await corrected("lightening bolt display:grid order:nonsense"))?.search).toBe(
+        "lightning bolt",
+      );
+    });
+
+    it("keeps an ignored term in brackets with a term the search uses, and drops brackets of only ignored terms", async () => {
+      expect(
+        (await corrected("lightening bolt (kw:fly or t:instant) include:unstocked order:usd"))
+          ?.search,
+      ).toBe("lightning bolt (kw:fly or t:instant) include:unstocked order:usd");
+      expect((await corrected("lightening bolt (kw:fly or kw:swim)"))?.search).toBe(
+        "lightning bolt",
+      );
+    });
+
+    // #549.
+    it("keeps the display options as typed, in their place, those a later one replaces too", async () => {
+      const shownAs = (text: string) => {
+        const { order, direction, prefer, unique, unstockedShown, extrasShown } =
+          readDisplayOptions(text);
+        return { order, direction, prefer, unique, unstockedShown, extrasShown };
+      };
+      const offered = {
+        "lightening bolt include:unstocked order:usd": "lightning bolt include:unstocked order:usd",
+        "lightening include:unstocked bolt order:usd": "lightning bolt include:unstocked order:usd",
+        "lightening bolt direction:desc unique:prints prefer:oldest":
+          "lightning bolt direction:desc unique:prints prefer:oldest",
+        "-include:unstocked lightening bolt ++ include:extras":
+          "lightning bolt -include:unstocked ++ include:extras",
+        "lightening bolt unique:art unique:prints": "lightning bolt unique:art unique:prints",
+        "lightening bolt order:usd order:cmc": "lightning bolt order:usd order:cmc",
+      };
+      for (const [text, link] of Object.entries(offered)) {
+        const correction = await corrected(text);
+        expect(correction?.search, text).toBe(link);
+        expect(shownAs(correction!.search), text).toEqual(shownAs(text));
+      }
+    });
+
+    it("offers a search that finds a card no shop has", async () => {
+      const correction = await corrected("lightening bolt include:unstocked order:usd");
+      const result = await search(database.db, { text: correction!.search });
+      expect(result.ok && result.cards.map((card) => card.name)).toContain("Lightning Bolt");
+    });
+
+    // A replaced unique:art still shows extras (display-options.ts), so the link keeps it.
+    it("offers a search that shows the extras the typed one shows", async () => {
+      await loadPrintings(database, [allInGoodTime]);
+      const correction = await corrected(
+        "all in god time include:unstocked unique:art unique:prints",
+      );
+      const result = await search(database.db, { text: correction!.search });
+      expect(result.ok && result.cards.map((card) => card.name)).toEqual(["All in Good Time"]);
     });
 
     it("offers none for name words in brackets, as Scryfall offers none", async () => {

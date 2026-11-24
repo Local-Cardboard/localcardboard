@@ -23,11 +23,11 @@ export const PRICE_STAGING = {
 // What the reading step found, before anything is linked to printings.
 type ReadingCounts = ReturnType<MtgjsonTally["summary"]> & {
   mtgjsonVersion: string;
-  // Set when --allow-missing let a large drop through.
-  brakeOverridden?: BrakeShare[];
 };
 
 export type PriceCounts = ReadingCounts & {
+  // Set when --allow-missing let a large drop through.
+  brakeOverridden?: BrakeShare[];
   // Price rows whose MTGJSON ID isn't linked to a printing in our catalogue.
   notInCatalogue: number;
   // Printing and finish pairs dropped because the printing doesn't come in that finish.

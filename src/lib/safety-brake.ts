@@ -27,6 +27,10 @@ export const BRAKE_LIMITS = {
   // More than 5% fewer TCGplayer prices than the last successful run. The worst
   // normal day in 90 was 0.2% (decision 45).
   prices: { share: 0.05 },
+  // More than 1% of the price file's TCGplayer prices, and at least 10, linked to no
+  // printing. The four builds loaded by Nov 4, 2026 left 2 to 5 of about 155,000; the
+  // token ID list alone links 1.2% (decision 98).
+  unlinkedPrices: { share: 0.01, atLeast: 10 },
   // More than 5% of a file's stored tags or taggings removed. The two builds compared
   // in the research note (§5) removed at most 0.04% of the taggings (decision 72).
   tags: { share: 0.05 },
