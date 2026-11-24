@@ -26,7 +26,10 @@ function nameCondition(term: Term): SQL {
   }
   const value = sql`${term.value}::text`;
   if (term.exact) {
-    const folded = unaccentedLower(value);
+    // A curly quote mark matches the straight one, which is the only kind card names use:
+    // on Scryfall !‘Henzie “Toolbox” Torre’ and !“Urza’s Saga” find the card (Nov 23, 2026).
+    const straight = term.value.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+    const folded = unaccentedLower(sql`${straight}::text`);
     return sql`${cardPrinting.exactNames} @> ARRAY[${folded}]`;
   }
   // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds

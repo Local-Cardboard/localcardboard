@@ -1,6 +1,5 @@
 import {
   isNegatingWord,
-  QUOTES,
   readAnyLength,
   SHORTHANDS,
   type Join,
@@ -43,7 +42,7 @@ function writeTerm(term: Term): string {
 function writeBare(term: Term): string {
   if (SHORTHANDS.has(term.typed)) return term.typed;
   const head = term.exact ? "!" : term.typed === "" ? "" : term.typed + term.comparison;
-  return head + writeValue(term.value, term.form);
+  return head + writeValue(term);
 }
 
 function readsBackAs(text: string, term: Term): boolean {
@@ -52,13 +51,21 @@ function readsBackAs(text: string, term: Term): boolean {
 }
 
 // What a term reads as; its treatment follows from these.
-const TERM_FIELDS = ["word", "typed", "comparison", "value", "form", "exact", "negated"] as const;
+const TERM_FIELDS = [
+  "word",
+  "typed",
+  "comparison",
+  "value",
+  "form",
+  "quote",
+  "exact",
+  "negated",
+] as const;
 
-function writeValue(value: string, form: Term["form"]): string {
-  if (form === "quoted") {
-    const quote = [...QUOTES[0]].some((mark) => value.includes(mark)) ? "'" : '"';
-    return `${quote}${value}${quote}`;
-  }
+// A quoted value in its own kind of quote mark: which marks close it, and which plain
+// values before it start a quote, depend on the kind.
+function writeValue({ value, form, quote }: Term): string {
+  if (form === "quoted") return `${quote}${value}${quote}`;
   if (form === "regex") return `/${value}/`;
   return value;
 }

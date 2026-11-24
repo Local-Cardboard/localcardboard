@@ -42,10 +42,13 @@ const PIECES = [
   "-",
   '"',
   // Quote marks of both kinds, straight and curly: a value opened with one closes at the
-  // next of its kind and holds the other kind's.
+  // next of its kind and holds the other kind's, and one with none of its kind after it
+  // is part of a plain value.
   "'",
   "”",
   "‘",
+  "'a", // a name word that starts with an apostrophe
+  "o:'a", // a value that starts with one
   "!",
   "/", // with o: before it, the start or end of a pattern
   "o:",

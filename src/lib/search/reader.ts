@@ -27,6 +27,8 @@ export interface Term {
   // Without its quotes or slashes. A pattern keeps its escapes, such as `\/`.
   value: string;
   form: ValueForm;
+  // A quoted value's kind of quote mark, as its straight mark: `"` or `'`.
+  quote?: Quote;
   // `!` before a name: the whole name, not a part of it.
   exact: boolean;
   negated: boolean;
@@ -107,7 +109,7 @@ export function readAnyLength(text: string): SearchReading {
     terms,
     skipped: reader.skipped.sort((a, b) => a.span.start - b.span.start),
     brackets: reader.brackets,
-    unclosed: reader.openQuote + ")".repeat(reader.openBrackets),
+    unclosed: (reader.openQuote ? '"' : "") + ")".repeat(reader.openBrackets),
   };
 }
 
@@ -125,8 +127,13 @@ const SPACE = /\s/;
 // The two kinds of quote mark, as Scryfall reads them (measured Nov 23, 2026, research
 // note §2, "Quote marks"): a value opened with any mark of a kind closes at the next
 // mark of the same kind, so `!“Lightning Bolt"` is an exact name and `!'Urza's Saga'`
-// ends after Urza. A mark of the other kind is part of the value.
-export const QUOTES = ['"“”', "'‘’"] as const;
+// ends after Urza. A mark of the other kind is part of the value, and a mark no mark of
+// its kind follows is part of a plain value: `'cause or bolt` is `'cause` or `bolt`.
+const QUOTES = [
+  ['"', '"“”'],
+  ["'", "'‘’"],
+] as const;
+type Quote = (typeof QUOTES)[number][0];
 
 // `not:x` is `-is:x`, so the word itself negates the term.
 export function isNegatingWord(typed: string): boolean {
@@ -139,7 +146,7 @@ class Reader {
   pos = 0;
   skipped: Skipped[] = [];
   brackets: Span[] = [];
-  openQuote = "";
+  openQuote = false;
   openBrackets = 0;
 
   constructor(private readonly text: string) {}
@@ -247,10 +254,9 @@ class Reader {
 
     if (rest.startsWith("!")) {
       this.pos += 1;
-      const { value, form } = this.value(false);
-      if (value === "") return this.skip(start, this.pos, "has no name after it");
-      const name = { word: "name", typed: "", comparison: ":" as const, value, form };
-      return make({ ...name, exact: true, negated });
+      const read = this.value(false);
+      if (read.value === "") return this.skip(start, this.pos, "has no name after it");
+      return make({ word: "name", typed: "", comparison: ":", ...read, exact: true, negated });
     }
 
     const shorthand = SHORTHAND.exec(rest);
@@ -284,7 +290,7 @@ class Reader {
       }
       if (read.value === "") return this.skip(start, this.pos, "has no value");
       const word = canonicalWord(typed) ?? typed.toLowerCase();
-      const { form } = read;
+      const { form, quote } = read;
       // A number word's plain value (the words module's comparesNumbers) is cut off where
       // its number ends, as Scryfall's reader does, and what follows read as more search
       // text: `cn:84a` is `cn:84 a`, and `pow=0-1` is `pow=0 -1`. Scryfall keeps every
@@ -297,26 +303,31 @@ class Reader {
       const value = splits ? number : read.value;
       const flipped = isNegatingWord(typed) ? !negated : negated;
       const comparison = keyed[2] as Comparison;
-      return make({ word, typed, comparison, value, form, exact: false, negated: flipped });
+      return make({ word, typed, comparison, value, form, quote, exact: false, negated: flipped });
     }
 
-    const { value, form } = this.value(false);
-    if (value === "") return this.skip(start, this.pos, "is empty");
-    return make({ word: "name", typed: "", comparison: ":", value, form, exact: false, negated });
+    const read = this.value(false);
+    if (read.value === "") return this.skip(start, this.pos, "is empty");
+    return make({ word: "name", typed: "", comparison: ":", ...read, exact: false, negated });
   }
 
   // A value: in quotes, a pattern between slashes (where `patterns` allows one), or
   // everything up to the next space or bracket.
-  private value(patterns: boolean): { value: string; form: ValueForm } {
+  private value(patterns: boolean): { value: string; form: ValueForm; quote?: Quote } {
     const { text } = this;
-    const quotes = QUOTES.find((kind) => kind.includes(text[this.pos]!));
-    if (quotes) {
+    const kind = QUOTES.find(([, marks]) => marks.includes(text[this.pos]!));
+    if (kind) {
+      const [quote, marks] = kind;
       let close = this.pos + 1;
-      while (close < text.length && !quotes.includes(text[close]!)) close += 1;
-      const value = text.slice(this.pos + 1, close);
-      if (close === text.length) this.openQuote = quotes[0]!;
-      this.pos = Math.min(close + 1, text.length);
-      return { value, form: "quoted" };
+      while (close < text.length && !marks.includes(text[close]!)) close += 1;
+      // Unlike any other mark, a `"` with none of its kind after it runs to the end of the
+      // text, which the writer and the display options module close (#165).
+      if (close < text.length || text[this.pos] === '"') {
+        const value = text.slice(this.pos + 1, close);
+        if (close === text.length) this.openQuote = true;
+        this.pos = Math.min(close + 1, text.length);
+        return { value, form: "quoted", quote };
+      }
     }
     if (patterns && text[this.pos] === "/") {
       // `\` escapes the next character, so `\/` doesn't end the pattern.
