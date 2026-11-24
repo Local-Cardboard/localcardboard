@@ -44,11 +44,13 @@ function hasField(field: PresentField): SQL {
 
 // Every printing of a card one of whose printings lists related cards: Scryfall's
 // is:related finds Dragon Fodder's ps11 98, which lists none, as its ala 97 lists its
-// Goblin token (Oct 30, 2026).
+// Goblin token (Oct 30, 2026). EXISTS, not IN: one printing with no oracle ID
+// (decision 47) listing related cards would put a null in the list, and -is:related
+// would find nothing.
 const related = alias(cardPrinting, "related");
-const relatedCard = sql`${cardPrinting.oracleId} IN (SELECT ${related.oracleId}
-  FROM ${cardPrinting} AS related
-  WHERE ${related.presentFields} @> ARRAY['all_parts']::text[])`;
+const relatedCard = sql`EXISTS (SELECT FROM ${cardPrinting} AS related
+  WHERE ${related.oracleId} = ${cardPrinting.oracleId}
+    AND ${related.presentFields} @> ARRAY['all_parts']::text[])`;
 
 // The card back nearly every printing has (103,109 of 110,579 on Oct 30, 2026). A
 // two-faced printing has no card back of its own, so no non-standard one, and

@@ -7,10 +7,12 @@ import {
   markMissing,
   setListLines,
   setsLines,
+  twoCardReversibleLine,
 } from "./search-fixtures";
 import {
   EMERITUS,
   database,
+  everyPrinting,
   expectIgnored,
   find,
   names,
@@ -270,6 +272,14 @@ describe("oracleid", () => {
     expect(await names(`oracleid:${PESTILENCE_DEMON}`)).toEqual(["Pestilence Demon"]);
     expect(await names(`oracleid=${PESTILENCE_DEMON.toUpperCase()}`)).toEqual(["Pestilence Demon"]);
     expect(await names("oracleid:00000000-0000-4000-8000-000000000000")).toEqual([]);
+  });
+
+  it("keeps a printing with no oracle ID when negated", async () => {
+    // A reversible card whose sides are different cards has none (decision 47).
+    await loadPrintings(database, [twoCardReversibleLine()]);
+    expect(await everyPrinting(`-oracleid:${PESTILENCE_DEMON}`)).toContain(
+      "Mechtitan // Mechtitan sld s189",
+    );
   });
 
   it("ignores a value that isn't an oracle ID, with a warning", async () => {
