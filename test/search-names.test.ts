@@ -292,6 +292,114 @@ describe("searching names", () => {
   });
 });
 
+// A name word also matches a printing's flavour name (#614). Made-up printings stand in
+// for those measured on Scryfall, Nov 24, 2026: Shock for Barrowgoyf's sld 2702 printing
+// "Feral Felix", Wasteland for Ensnaring Bridge's ltc 350 "Bridge of Khazad-dûm", and
+// Invasion of Zendikar for Birds of Paradise's sld 1675, whose faces are "African
+// Swallow" and "European Swallow".
+describe("searching flavour names", () => {
+  const felix = editedLine(searchLine("Shock"), 20, { flavor_name: "Feral Felix" });
+  const felixId = (JSON.parse(felix) as { id: string }).id;
+
+  function withFaceFlavorNames(line: string, n: number, flavorNames: string[]): string {
+    const { card_faces: faces } = JSON.parse(line) as { card_faces: object[] };
+    return editedLine(line, n, {
+      card_faces: faces.map((face, index) => ({ ...face, flavor_name: flavorNames[index] })),
+    });
+  }
+
+  it("matches a plain word, a quoted phrase and name: inside it, ignoring accents and capitals", async () => {
+    const bridge = editedLine(searchLine("Wasteland"), 21, { flavor_name: "Bridge of Khazad-dûm" });
+    await loadPrintings(database, [felix, bridge]);
+    for (const text of ["felix", "FELIX", "feral felix", '"feral felix"', "feralfelix"]) {
+      expect(await names(text), text).toEqual(["Shock"]);
+    }
+    expect(await names("name:felix")).toEqual(["Shock"]);
+    expect(await names('name:"feral felix"')).toEqual(["Shock"]);
+    expect(await names("khazaddum")).toEqual(["Wasteland"]);
+  });
+
+  it("matches ! with the whole flavour name, ignoring capitals and accents", async () => {
+    const bridge = editedLine(searchLine("Wasteland"), 21, { flavor_name: "Bridge of Khazad-dûm" });
+    await loadPrintings(database, [felix, bridge]);
+    expect(await names('!"Feral Felix"')).toEqual(["Shock"]);
+    expect(await names('!"feral felix"')).toEqual(["Shock"]);
+    expect(await names('!"bridge of khazad-dum"')).toEqual(["Wasteland"]);
+  });
+
+  // Scryfall: felix shows Barrowgoyf by sld 2702, and felix unique:prints gives that one
+  // of its printings; t:lhurgoyf -felix still finds Barrowgoyf, and with unique:prints
+  // gives t:lhurgoyf's 69 printings but sld 2702.
+  it("matches each printing by its own flavour name", async () => {
+    await loadPrintings(database, [felix]);
+    expect((await find("felix")).cards.map((card) => card.printing.scryfallId)).toEqual([felixId]);
+    const prints = async (text: string) =>
+      (await find(`${text} unique:prints`)).cards.map((card) => card.printing.scryfallId);
+    expect(await prints("felix")).toEqual([felixId]);
+    expect(await prints("shock")).toHaveLength(2);
+    expect(await prints("shock -felix")).toEqual([printingId("Shock")]);
+    expect(await names("shock -felix")).toEqual(["Shock"]);
+  });
+
+  // Scryfall: t:creature date<2026-11-01 pow=x x finds Barrowgoyf by sld 2702, and
+  // t:dragon date<2026-11-01 a.b Traxos, Scourge of Kroog by fca 20, "Giant of Babil".
+  it("matches a word of one or two letters inside it", async () => {
+    await loadPrintings(database, [felix]);
+    expect(await names("x")).toEqual(["Lim-Dûl's Hex", "Shock", "Sprouting Thrinax"]);
+    expect(await names("ix")).toEqual(["Shock"]);
+    expect(await names('"ix"')).toEqual(["Shock"]);
+    const prints = async (text: string) =>
+      (await find(`${text} unique:prints`)).cards.map((card) => card.printing.scryfallId);
+    expect(await prints("shock -ix")).toEqual([printingId("Shock")]);
+  });
+
+  // Scryfall: barrowgoyf feral finds Barrowgoyf, goyfferal nothing, and felix or t:pest
+  // the 8 pests, Barrowgoyf and Felix Five-Boots.
+  it("lets each word match the name or the flavour name, but not the two run together", async () => {
+    await loadPrintings(database, [felix]);
+    expect(await names("shock feral")).toEqual(["Shock"]);
+    expect(await names("shockferal")).toEqual([]);
+    expect(await names("felix or fire")).toEqual(["Firebolt", "Fire // Ice", "Shock"]);
+  });
+
+  // Scryfall: europeanswallow, european swallow and swalloweuropean find Birds of
+  // Paradise by sld 1675, as "african swallow" and !"african swallow // european
+  // swallow" do; "european swallow", "african swallow // european swallow", !"african
+  // swallow" and !"european swallow" find nothing.
+  it("reads every face's for a plain word, the front face's for a quoted phrase, and the whole for !", async () => {
+    const invasion = "Invasion of Zendikar // Awakened Skyclave";
+    const swallows = withFaceFlavorNames(searchLine(invasion), 22, [
+      "African Swallow",
+      "European Swallow",
+    ]);
+    await loadPrintings(database, [swallows]);
+    for (const text of [
+      "europeanswallow",
+      "european swallow",
+      "swalloweuropean",
+      '"african swallow"',
+      '!"african swallow // european swallow"',
+    ]) {
+      expect(await names(text), text).toEqual([invasion]);
+    }
+    for (const text of [
+      '"european swallow"',
+      '"african swallow // european swallow"',
+      '!"african swallow"',
+      '!"european swallow"',
+    ]) {
+      expect(await names(text), text).toEqual([]);
+    }
+  });
+
+  // Scryfall: name:/feral felix/ finds nothing, and name:/felix/ only Felix Five-Boots.
+  it("is never read by a name: pattern", async () => {
+    await loadPrintings(database, [felix]);
+    expect(await names("name:/felix/")).toEqual([]);
+    expect(await names("name:/^feral felix$/")).toEqual([]);
+  });
+});
+
 // "Did you mean" (decision 61, #49): a name search that finds no card at all suggests
 // the closest card name, or one face's name.
 describe("did you mean", () => {
