@@ -131,13 +131,19 @@ describe("the message", () => {
     );
   });
 
-  // The fewest rows that trip each limit, out of 37 (the tests' price file) up to
-  // 1,000,099, where the 10,001 rows that trip 1% are 1.000001%.
+  const rowCounts = {
+    testPriceFile: 37,
+    thousand: 1000,
+    issue583Example: 150_673,
+    lastRealPriceFile: 155_081,
+    aMillionthOverOnePercent: 1_000_099,
+  };
+
   it("never shows a share over its limit as the limit", () => {
     const limits: [string, BrakeLimit][] = Object.entries(BRAKE_LIMITS);
     const shownAsLimit: string[] = [];
     for (const [source, limit] of limits) {
-      for (const outOf of [37, 1000, 150_673, 155_081, 1_000_099]) {
+      for (const outOf of Object.values(rowCounts)) {
         const wouldGo = Math.max(Math.floor(outOf * limit.share) + 1, limit.atLeast ?? 0);
         const share = { what: "rows", wouldGo, outOf };
         for (const message of [stopped([share], limit).message, describeLetThrough(share)]) {

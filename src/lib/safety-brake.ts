@@ -57,13 +57,10 @@ function trips({ wouldGo, outOf }: BrakeShare, limit: BrakeLimit): boolean {
 
 // "12 of 200 function tags (6.0%)"
 function describeShare({ what, wouldGo, outOf }: BrakeShare): string {
-  return `${wouldGo} of ${outOf} ${what} (${percentage(wouldGo, outOf)}%)`;
+  return `${wouldGo} of ${outOf} ${what} (${percentNotRoundedToWhole(wouldGo, outOf)}%)`;
 }
 
-// To one decimal, unless that would show a whole percentage the share isn't: then to its
-// first digit that isn't 0, so a share over a limit never shows as the limit
-// (1507 of 150673 is 1.0002, not 1.0).
-function percentage(part: number, whole: number): string {
+function percentNotRoundedToWhole(part: number, whole: number): string {
   const percent = (part / whole) * 100;
   const isWhole = (part * 100) % whole === 0;
   let digits = 1;

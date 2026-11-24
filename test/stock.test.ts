@@ -290,7 +290,6 @@ describe("the stock table's rules, on a write", () => {
     ["a negative shop price", shock({ shopPrice: "-1.00" })],
     ["a shop price that isn't a number", shock({ shopPrice: "NaN" })],
     ["an endless shop price", shock({ shopPrice: "Infinity" })],
-    // JSON would turn this into no price at all (#583).
     ["a shop price passed as the number NaN", shock({ shopPrice: Number.NaN as never })],
     ["a condition outside the five", shock({ condition: "mint" as "damaged" })],
     ["a language that isn't a Scryfall code", shock({ lang: "xx" })],
