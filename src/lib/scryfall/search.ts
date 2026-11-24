@@ -93,8 +93,8 @@ export async function searchScryfall(
   if (options.unique) url.searchParams.set("unique", options.unique);
   if (options.includeExtras) url.searchParams.set("include_extras", "true");
 
-  const body = await client.getText(String(url), "application/json");
-  const answer = parseOrThrow(answerShape, readAnswer(body), "Scryfall search");
+  const response = await client.getResponse(String(url), "application/json");
+  const answer = parseOrThrow(answerShape, await readAnswer(response), "Scryfall search");
   if (answer.object === "error") {
     return {
       total: 0,
@@ -117,12 +117,16 @@ export async function searchScryfall(
 
 // Scryfall answers a query it can't read, such as one holding a NUL character, with
 // HTTP 400 and an HTML page titled "Bad Request" instead of an error object (Nov 23 and
-// 24, 2026). That is a refusal too, so a side-by-side run goes on past it.
-function readAnswer(body: string): unknown {
-  if (body.includes("<title>Bad Request ")) {
+// 24, 2026). That is a refusal too, so a side-by-side run goes on past it. The page
+// comes as text/html, and Scryfall's answers, its 400 error objects too, as
+// application/json; charset=utf-8 (Nov 24, 2026).
+async function readAnswer(response: Response): Promise<unknown> {
+  const isJson = response.headers.get("content-type")?.startsWith("application/json");
+  if (response.status === 400 && !isJson) {
+    await response.body?.cancel();
     return { object: "error", status: 400, details: "Bad Request" };
   }
-  return JSON.parse(body);
+  return response.json();
 }
 
 export interface TurnOptions {
