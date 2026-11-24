@@ -53,11 +53,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # No path filter on the workflow: a required check that a filter skips
-      # never reports, and the PR can't merge. Every change runs every step but
-      # the search text prover, so a PR, docs-only included, runs the full suite
-      # before it reaches main (decision 21). The prover runs when the files the
-      # change touches include code it loads.
+      # No path filter on the workflow. Every change runs every step but the
+      # search text prover, so a PR, docs-only included, runs the full suite
+      # before it reaches main. With no merge queue, a PR's own run is the only
+      # one before it merges (decision 21). If main ever requires this check
+      # again, a filter would also stop it reporting on a PR the filter skips,
+      # and that PR could not merge. The prover runs when the files the change
+      # touches include code it loads.
       - name: Detect what changed
         id: changes
         env:

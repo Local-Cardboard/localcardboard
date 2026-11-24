@@ -64,8 +64,8 @@ export interface ImportSource<
   // The run log's name for it, e.g. "scryfall-function-tags".
   name: string;
   staging: Readonly<Record<string, StagingTable>>;
-  // Finds today's file, before anything is downloaded. A source that looks up more
-  // after learning the file notes it first, so a failure after that still logs it.
+  // Finds today's file, which `read` then downloads or opens. A source that looks up
+  // more after learning the file notes it first, so a failure after that still logs it.
   find(note?: (file: SourceFile) => void): Promise<File>;
   // Reads the file, handing its rows to `stage`: the run's connection stages them before
   // its transaction opens; `--check` drains them. It never gets the connection.

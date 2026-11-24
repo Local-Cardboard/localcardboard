@@ -40,6 +40,22 @@ describe("each source's limit", () => {
     // Prices: more than 5% fewer TCGplayer prices than the last successful run (decision 45).
     { source: "prices", what: "TCGplayer prices", outOf: 100, under: 5, over: 6 },
     { source: "prices", what: "TCGplayer prices", outOf: 37, under: 1, over: 2 },
+    // Prices: more than 1% of the file's TCGplayer prices, and at least 10, linked to no
+    // printing (decision 98). 155,081 was the last real night's count.
+    {
+      source: "unlinkedPrices",
+      what: "TCGplayer prices linked to no printing",
+      outOf: 155_081,
+      under: 1550,
+      over: 1551,
+    },
+    {
+      source: "unlinkedPrices",
+      what: "TCGplayer prices linked to no printing",
+      outOf: 37,
+      under: 9,
+      over: 10,
+    },
     // Tags: more than 5% of a file's stored tags or taggings (decision 72).
     { source: "tags", what: "function tags", outOf: 100, under: 5, over: 6 },
     { source: "tags", what: "art taggings", outOf: 25, under: 1, over: 2 },
