@@ -20,7 +20,7 @@ import {
   type Span,
   type Term,
 } from "@/lib/search/reader";
-import { canonicalValue, isPlusSignedNumber, type Treatment } from "@/lib/search/words";
+import { canonicalValue, readsNoNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
 import { cardShapeWords } from "./card-shapes";
 import { cheapestWords } from "./cheapest";
@@ -473,9 +473,9 @@ function copySide(copyCondition: CopyCondition, side: Side): SQL {
 }
 
 function termCondition(term: Term, side: Side, context: SearchContext): SQL {
-  // A number word's value with a plus sign: the words module ignored it with : or =,
-  // and with any other comparison it finds nothing, as on Scryfall.
-  if (isPlusSignedNumber(term.word, term.value)) return sql`false`;
+  // A number word's value in quotes or with a plus sign: the words module ignored it with
+  // : or =, and with any other comparison it finds nothing, as on Scryfall.
+  if (readsNoNumber(term)) return sql`false`;
   const makeCopyCondition = copyConditionMaker(term);
   if (makeCopyCondition) return copySide(makeCopyCondition(term), side);
   const makeCondition = groupEntry(term, groupConditions, groupIsWords);

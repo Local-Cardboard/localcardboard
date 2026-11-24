@@ -64,9 +64,9 @@ interface WordSpec extends ValueSpec {
   // sign: with : or = they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other
   // comparison `pow>=+0` finds nothing, with no warning (Oct 30, 2026; research note §2).
   comparesNumbers?: boolean;
-  // Whether a number word accepts a value with a plus sign, reading it as any other
-  // value, as cn: does (`cn=+5` finds nothing, with no warning; research note §2).
-  acceptsPlusSign?: boolean;
+  // Which of a number word's values it reads as text, in quotes or with a plus sign too,
+  // where Scryfall takes any other such value as no number (readsNoNumber).
+  readsAsText?: (value: string) => boolean;
   // Whether a display option's values are switches that each count, wherever they sit,
   // with a minus sign or without (include:), rather than the last term counting.
   switches?: boolean;
@@ -434,6 +434,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     built: true,
     comparesNumbers: true,
     valueProblem: valueProblemOf(readManaValue),
+    // Scryfall reads even and odd in quotes too: t:pest mv:"odd" finds the 7 mv:odd
+    // does, and mv="ev" is ignored (Nov 24, 2026).
+    readsAsText: (value) => /^(even|odd)$/i.test(value),
   },
   devotion: { built: true, valueProblem: valueProblemOf(readDevotion) },
   produces: {
@@ -458,7 +461,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     aliases: ["number", "collector", "collectornumber"],
     built: true,
     comparesNumbers: true,
-    acceptsPlusSign: true,
+    // Any value, as a whole collector number: `cn:"84a"` finds 84a alone, and `cn=+5`
+    // nothing, with no warning (research note §2).
+    readsAsText: () => true,
   },
   // Scryfall takes settype: as st: (Nov 23, 2026).
   st: {
@@ -820,11 +825,12 @@ export function isSwitchOption(word: string): boolean {
   return wordSpec(word)?.switches === true;
 }
 
-// A number word's value with a plus sign, as +1, which Scryfall takes as no number: the
-// search condition for it, with a comparison other than : or =, finds nothing.
-export function isPlusSignedNumber(word: string, value: string): boolean {
-  const spec = wordSpec(word);
-  return spec?.comparesNumbers === true && !spec.acceptsPlusSign && PLUS_SIGNED.test(value);
+// A number word's value Scryfall takes as no number: one in quotes, as "1", or with a
+// plus sign, as +1.
+export function readsNoNumber(term: Pick<Term, "word" | "value" | "form">): boolean {
+  const spec = wordSpec(term.word);
+  if (spec?.comparesNumbers !== true || spec.readsAsText?.(term.value)) return false;
+  return term.form === "quoted" || PLUS_SIGNED.test(term.value);
 }
 
 // Whether Scryfall's reader cuts the canonical word's plain value off where its number
@@ -859,9 +865,10 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   if (term.form === "quoted" && spec.takesQuotes === false) {
     return { kind: "unknown", reason: `${word}: takes no quoted value` };
   }
-  if (isPlusSignedNumber(word, value)) {
+  if (readsNoNumber(term)) {
     if (comparison !== ":" && comparison !== "=") return treatment(spec);
-    return { kind: "unknown", reason: `${word}: "${value}" has a plus sign` };
+    const why = term.form === "quoted" ? "is in quotes" : "has a plus sign";
+    return { kind: "unknown", reason: `${word}: "${value}" ${why}` };
   }
   if (spec.comparesNumbers && term.form === "plain" && isOutOfRange(value)) {
     return { kind: "unknown", reason: `${word}: "${value}" is out of range` };
