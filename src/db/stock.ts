@@ -55,8 +55,8 @@ export interface ShopStock {
 // finish, condition and language: the table's key), which the newer stock takes over.
 // Returns how many lines were written. A line the stock
 // table refuses (its checks: condition, finish, language, a count of 0 or more, a shop
-// price above 0), a printing that isn't stored, or one line listed twice fails the whole
-// write, and nothing changes.
+// price that is a number above 0), a printing that isn't stored, or one line listed
+// twice fails the whole write, and nothing changes.
 export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> {
   // JSON would turn a count that isn't a whole number into no count at all, so the
   // write would quietly keep the line as just "in stock" (Greptile on #188).

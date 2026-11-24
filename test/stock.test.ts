@@ -288,6 +288,8 @@ describe("the stock table's rules, on a write", () => {
     ["a count that isn't whole", shock({ quantity: 1.5 })],
     ["a shop price of zero", shock({ shopPrice: "0.00" })],
     ["a negative shop price", shock({ shopPrice: "-1.00" })],
+    ["a shop price that isn't a number", shock({ shopPrice: "NaN" })],
+    ["an endless shop price", shock({ shopPrice: "Infinity" })],
     ["a condition outside the five", shock({ condition: "mint" as "damaged" })],
     ["a language that isn't a Scryfall code", shock({ lang: "xx" })],
     [
