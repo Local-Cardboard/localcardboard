@@ -162,6 +162,30 @@ describe("c: (colour)", () => {
     expect(await names("c=0")).toEqual(COLOURLESS);
   });
 
+  // Scryfall reads a number of colours as one digit from 0 to 5, and ignores any other
+  // number with "Unknown color": c=6, c=05, id<10, and c= and id= with 400 nines each
+  // find every card (32,887 with date<2026-11-01; Nov 23, 2026).
+  it("ignores a number of colours other than one digit from 0 to 5, with a warning", async () => {
+    const nines = "9".repeat(400);
+    for (const [text, reason] of [
+      ["c=6", 'c: unknown colour "6"'],
+      ["c=05", 'c: unknown colour "0"'],
+      ["id<10", 'id: unknown colour "1"'],
+      [`c=${nines}`, 'c: unknown colour "9"'],
+      [`id=${nines}`, 'id: unknown colour "9"'],
+    ]) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(
+        result.warnings.map((warning) => warning.reason),
+        text,
+      ).toEqual([reason]);
+    }
+  });
+
   it("ignores a value that isn't a colour, with a warning, and searches the rest", async () => {
     for (const [text, reason] of [
       ["c:xyz", 'c: unknown colour "x"'],
