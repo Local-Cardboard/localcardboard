@@ -94,6 +94,19 @@ describe("m: (mana cost)", () => {
     expect(await names('!"Colorless Ultimatum" m={2}{C}{C}{C}')).toEqual([]);
   });
 
+  // Scryfall reads generic mana of any size: m:, m:{…} and m= with 400 nines find
+  // nothing, and m< with 400 nines the 1,465 cards m<=99 does (date<2026-11-01; Nov 23,
+  // 2026).
+  it("reads generic mana of any size", async () => {
+    const nines = "9".repeat(400);
+    expect(await names(`m:${nines}`)).toEqual([]);
+    expect(await names(`m:{${nines}}`)).toEqual([]);
+    expect(await names(`m=${nines}`)).toEqual([]);
+    const upToNinetyNine = await names("m<=99");
+    expect(upToNinetyNine).toContain("Wasteland");
+    expect(await names(`m<${nines}`)).toEqual(upToNinetyNine);
+  });
+
   it("takes the shorthand 2WW for unsplit symbols, in any case", async () => {
     const greenTwos = [
       INVASION,

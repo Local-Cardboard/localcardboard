@@ -12,7 +12,7 @@ export const COLOURLESS_MANA_BIT = 32;
 export type ColourValue =
   // Exactly these colours, as bits; 0 is colourless.
   | { kind: "colours"; bits: number }
-  // A number of colours, as in c=2.
+  // A number of colours, as in c=2: one digit from 0 to 5, as Scryfall reads it.
   | { kind: "count"; count: number }
   // m or multicolor: two colours or more.
   | { kind: "multicolour" };
@@ -80,6 +80,11 @@ function namedBits(value: string): number | undefined {
 
 export function readColours(typed: string): Read<ColourValue> {
   const value = typed.toLowerCase();
+  // Scryfall reads a number of colours only as one digit from 0 to 5, and any other
+  // number as colour letters it doesn't know (c=6, c=10).
+  if (/^\d+$/.test(value) && !/^[0-5]$/.test(value)) {
+    return { ok: false, problem: `unknown colour "${value[0]}"` };
+  }
   if (/^\d+$/.test(value)) return { ok: true, value: { kind: "count", count: Number(value) } };
   if (MULTICOLOUR.has(value)) return { ok: true, value: { kind: "multicolour" } };
   if (COLOURLESS.has(value)) return { ok: true, value: { kind: "colours", bits: 0 } };
