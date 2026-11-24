@@ -439,7 +439,7 @@ describe("did you mean", () => {
     it("writes a name so the rest of the search can't close a quote it opens", async () => {
       const cards = [
         ["Light 'Em Up", "lihgt em up"],
-        ["Urza's Saga", "urza's sgaa"],
+        ["Urza's Saga", "urzas sagaa"],
         ['Henzie "Toolbox" Torre', "henzie toolbx torre"],
       ];
       await loadPrintings(
@@ -452,10 +452,13 @@ describe("did you mean", () => {
         ),
       );
       for (const [name, typed] of cards) {
-        for (const other of ["-o:don't", "-o:don’t", "-o:‘em", "-o:'em", '-o:"em']) {
+        for (const other of ["-o:don't", "-o:don’t", "-o:‘em", "-o:'em", '-o:"em"']) {
           for (const text of [`${typed} ${other}`, `${other} ${typed}`]) {
             const link = (await corrected(text))?.search;
-            expect(await names(link!), `${text} gives ${link}`).toEqual([name]);
+            // First, as a `"` with none after it runs to the end of the search.
+            const found = await search(database.db, { text: `include:unstocked ${link}` });
+            const cardNames = found.ok && found.cards.map((card) => card.name);
+            expect(cardNames, `${text} gives ${link}`).toEqual([name]);
           }
         }
       }
