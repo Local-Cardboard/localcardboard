@@ -54,7 +54,10 @@ interface WordSpec extends ValueSpec {
   // “is” for is:, not: and has: (Oct 30, 2026).
   patterns?: boolean;
   // false for a word that ignores a quoted value, as Scryfall's is:, has: and not: do:
-  // is:"foil" is ignored with "Unknown keyword “is”" (Nov 23, 2026).
+  // is:"foil" is ignored with "Unknown keyword “is”" (Nov 23, 2026). So do unique:,
+  // order:, direction: and include:, which keep the quote marks in the value, and none of
+  // their values holds one: t:pest unique:"prints" gives t:pest's 8 cards, with "Unknown
+  // unique mode “"prints"” was ignored", not unique:prints' 14 (Nov 24, 2026, #597).
   takesQuotes?: false;
   // Whether its value is plain text even where it starts with a slash, as Scryfall reads
   // the colour words': t:dragon c:/b/u is c:bu, and c:/b r/ is c:/b and r/ (Nov 23, 2026).
@@ -623,6 +626,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   order: {
     aliases: ["sort"],
     kind: "display-option",
+    takesQuotes: false,
     // Scryfall ignores order=cmc ("Unknown keyword “order”") and finds nothing for
     // order>cmc, with no warning (Nov 2, 2026).
     comparisons: [":"],
@@ -658,6 +662,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   direction: {
     aliases: ["dir"],
     kind: "display-option",
+    takesQuotes: false,
     comparisons: [":"],
     values: listed("asc desc", { built: true }),
   },
@@ -685,6 +690,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   },
   unique: {
     kind: "display-option",
+    takesQuotes: false,
     // Scryfall ignores unique=prints ("Unknown keyword “unique”") and finds nothing for
     // unique>prints, with no warning (Nov 2, 2026).
     comparisons: [":"],
@@ -709,6 +715,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   include: {
     kind: "display-option",
     switches: true,
+    takesQuotes: false,
     // include:extras (#99) can't be negated: -include:extras is include:extras, as on
     // Scryfall.
     values: { extras: { built: true, aliases: ["extra"] }, unstocked: { built: true } },
