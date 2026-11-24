@@ -55,7 +55,8 @@ function setTypeCondition(term: Term): SQL {
     AND replace(${cardSet.setType}, '_', '') = ${wanted})`;
 }
 
-// `oracleid:` finds the card with that oracle ID, whatever its capitals.
+// `oracleid:` finds the card with that oracle ID, whatever its capitals. False for a
+// printing with none (decision 47), through the oracle ID index.
 function oracleIdCondition(term: Term): SQL {
-  return sql`${cardPrinting.oracleId} = ${term.value}::uuid`;
+  return sql`(${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ${term.value}::uuid)`;
 }
