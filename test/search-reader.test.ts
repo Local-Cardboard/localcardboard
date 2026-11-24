@@ -266,6 +266,17 @@ describe("reading search text", () => {
     expect(outline(read("-mv=2e").root)).toBe("-mv=2e");
   });
 
+  it("reads a colour word's value as plain text, a slash too, up to the next space", () => {
+    // Scryfall (Nov 23, 2026): t:dragon c:/b/u gives c:bu's 24 cards and c:/b r/ c:b r's
+    // 45, so a slash starts no pattern there; o:/b r/ is one pattern.
+    expect(outline(read("c:/b/u").root)).toBe("c:/b/u");
+    expect(outline(read("c:/b r/").root)).toBe("and(c:/b, name:r/)");
+    for (const text of ["c:/b/", "colour:/b/", "ID:/B/", "ci=/b/", "produces>=/wu/", "-c:/"]) {
+      expect(only(text).form, text).toBe("plain");
+    }
+    expect(only("o:/b r/")).toMatchObject({ value: "b r", form: "regex" });
+  });
+
   it("reads not:x as a negated is:x, and has:x as is:x", () => {
     expect(only("not:foil")).toMatchObject({
       word: "is",
