@@ -43,7 +43,7 @@ const PIECES = [
   // Two hyphens together: no minus sign, and in a word's name no part of it (Scryfall
   // reads them as an em dash).
   "--",
-  "‑", // a non-breaking hyphen, which the reader reads as a hyphen
+  "\u2011", // a non-breaking hyphen, which the reader reads as a hyphen
   "t-:b", // a search word with a hyphen in its name
   '"',
   // Quote marks of both kinds, straight and curly: a value opened with one closes at the
