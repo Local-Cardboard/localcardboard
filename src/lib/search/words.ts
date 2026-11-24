@@ -821,8 +821,9 @@ export function readsNoNumber(term: Pick<Term, "word" | "value" | "form">): bool
 // whole: a number word's after its first number, and a stat's or the mana value's after
 // the stat it names when no number comes first. We differ (#628): Scryfall ends every
 // number word's value after a stat's name, as it compares any number word with a stat
-// (`usd>toux` and `usd>tou x` give 223 cards there), where only the stats and the mana
-// value take a stat here, so `usd>toux` stays whole and is ignored.
+// (`t:creature date<2026-11-01 usd>toux` and `usd>tou x` give 223 cards there), where
+// only the stats and the mana value take a stat here, so `usd>toux` stays whole and is
+// ignored.
 export function leadingValue(word: string, value: string): string | undefined {
   if (wordSpec(word)?.comparesNumbers !== true) return undefined;
   const leading = LEADING_NUMBER.exec(value) ?? (isSide(word) ? LEADING_SIDE.exec(value) : null);
