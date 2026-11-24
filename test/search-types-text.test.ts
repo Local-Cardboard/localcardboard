@@ -889,10 +889,10 @@ describe("a curly quote mark in t:, o:, fo: and ft: (#572)", () => {
 
 // Scryfall (Nov 24, 2026, research note §2, "Other typed marks"): a typed en dash
 // matches the em dash, plain, quoted or in a pattern; and o:, but not fo:, reads a
-// minus sign as a hyphen, anywhere in the text.
-// With date<2026-11-01, o:"landfall – whenever" finds the 185 cards o:"landfall —
-// whenever" does, o:"-3:" 103 and o:"−3:" none, fo:"−3:" 103 and fo:"-3:" none; and
-// o:"[-12]: take" finds Ichormoon Gauntlet.
+// minus sign as a hyphen, anywhere in the text. With date<2026-11-01,
+// o:"landfall – whenever" finds the 185 cards o:"landfall — whenever" does, o:"-3:" 103
+// and o:"−3:" none, fo:"−3:" 103 and fo:"-3:" none; and o:"[-12]: take" finds
+// Ichormoon Gauntlet.
 describe("dashes in t:, o:, fo: and ft: (#598)", () => {
   const EDGAR = "Edgar Markov";
   const KRYDLE = "Krydle of Baldur's Gate";
