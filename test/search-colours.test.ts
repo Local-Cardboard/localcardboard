@@ -510,6 +510,68 @@ describe("a colour word's value", () => {
     }
   });
 
+  // Scryfall: t:dragon c:"b r", c:'b r', c:“b r”, c:‘b r’, c:"b   r", c:" br ",
+  // C:"B R", COLOR:"B R" and c:"rak dos" give c:br's 43, with a tab, a line break, a
+  // no-break space or an ideographic space between too; c="b r", c>="b r", c<="b r",
+  // c>"b r", c<"b r" and c!="b r" give c=br's 12, c>=br's 43, c<=br's 226, c>br's 31,
+  // c<br's 214 and c!=br's 416, and -c:"b r" -c:br's 385; id:"b r" and ci:"b r" give
+  // id:br's 222, id:"gru ul" id:gruul's 222 and -id:"b r" -id:br's 206; t:pest
+  // c:"/b g/" gives c:bg's 4, c:"multi color" c:m's 4, c:"color less" c:c's 1 and
+  // c=" 1" c=1's 3; t:land date<2026-11-01 produces:"w u" and PRODUCES:"W U" give
+  // produces:wu's 223, produces="w u" produces=wu's 41, -produces:"w u" -produces:wu's
+  // 1,001 and produces=" 2" produces=2's 402 (Nov 24, 2026).
+  it("is read without the spaces in quotes", async () => {
+    for (const [text, same] of [
+      ['c:"r g"', "c:rg"],
+      ["c:'r g'", "c:rg"],
+      ["c:“r g”", "c:rg"],
+      ["c:‘r g’", "c:rg"],
+      ['c:"r   g"', "c:rg"],
+      ['c:" rg "', "c:rg"],
+      ['c:"r\tg"', "c:rg"],
+      ['c:"r\ng"', "c:rg"],
+      ['c:"r\u00a0g"', "c:rg"],
+      ['c:"r\u3000g"', "c:rg"],
+      ['C:"R G"', "c:rg"],
+      ['colour:"r g"', "c:rg"],
+      ['c="b r"', "c=br"],
+      ['c>="r g"', "c>=rg"],
+      ['c<="r g"', "c<=rg"],
+      ['c!="r g"', "c!=rg"],
+      ['-c:"r g"', "-c:rg"],
+      ['c:"/r g/"', "c:rg"],
+      ['c:"gol gari"', "c:golgari"],
+      ['c:"multi color"', "c:m"],
+      ['c:"color less"', "c:c"],
+      ['c=" 2"', "c=2"],
+      ['id:"b g"', "id:bg"],
+      ['ci:"b g"', "id:bg"],
+      ['-id:"b g"', "-id:bg"],
+      ['produces:"w u"', "produces:wu"],
+      ['PRODUCES:"W U"', "produces:wu"],
+      ['produces="w u"', "produces=wu"],
+      ['-produces:"w u"', "-produces:wu"],
+      ['produces=" 2"', "produces=2"],
+    ] as const) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(await names(same));
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
+  // Scryfall: t:pest c=" " gives c=0's 1 card, -c:" " none, and t:land date<2026-11-01
+  // -produces:" " none (Nov 24, 2026).
+  it("of spaces alone in quotes is no colours", async () => {
+    const bolts = await names("bolt");
+    expect(await names('bolt c:" "')).toEqual(bolts);
+    expect(await names('c=" "')).toEqual(await names("c=0"));
+    expect(await names('bolt -c:" "')).toEqual([]);
+    expect(await names('bolt -produces:" "')).toEqual([]);
+  });
+
   // Scryfall: t:pest c:. and c:/ give all 8 cards, c=. the colourless one, as c=0 does,
   // c>. the 7 others, and -c:. and -c:/ none; id:. gives 1; t:land
   // date<2026-11-01 produces:. gives all 1,224 and -produces:. none (Nov 23, 2026).
@@ -528,7 +590,8 @@ describe("a colour word's value", () => {
 
   // Scryfall: t:pest c:/b#/, c:/b+/ and c:/^b$/ are ignored with "Unknown color" naming
   // “#”, “+” and “^”, c:/x/, c:.z, c:z. and id:z/ naming the letter, and t:land
-  // date<2026-11-01 produces:/w#/ naming “#” (Nov 23 and 24, 2026).
+  // date<2026-11-01 produces:/w#/ naming “#” (Nov 23 and 24, 2026). t:dragon c:"b x"
+  // names “x”, c:"b #r" “#”, and t:pest c:"1 2" “1”, never the space (Nov 24, 2026).
   it("with any other character is ignored, with a warning naming it, not a mark it drops", async () => {
     for (const [text, reason] of [
       ["c:/r#/", 'c: unknown colour "#"'],
@@ -539,6 +602,9 @@ describe("a colour word's value", () => {
       ["c:z.", 'c: unknown colour "z"'],
       ["id:z/", 'id: unknown colour "z"'],
       ["produces:/w#/", 'produces: unknown mana colour "#"'],
+      ['c:"r x"', 'c: unknown colour "x"'],
+      ['c:"r #g"', 'c: unknown colour "#"'],
+      ['c:"1 2"', 'c: unknown colour "1"'],
     ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
