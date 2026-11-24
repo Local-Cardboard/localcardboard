@@ -2,9 +2,11 @@ import { spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { runsTestsOnCardDatabase } from "../.claude/hooks/card-database-tests.mjs";
 
-// The guard and the call.mjs it reads the call with, run as Claude Code runs a
-// PreToolUse hook: the tool call as JSON on stdin, exit 2 and stderr to stop it.
+// The guard run as Claude Code runs a PreToolUse hook: the tool call as JSON on stdin,
+// exit 2 and stderr to stop it. Each run starts Node, about 40 ms here and several
+// times that on a busy server, so the rule's cases ask it directly.
 describe("the bash-guard hook", () => {
   const hook = resolve(".claude/hooks/bash-guard.mjs");
   const run = (input: string) => {
@@ -14,6 +16,15 @@ describe("the bash-guard hook", () => {
   const bash = (command: string) =>
     run(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
   const passes = { code: 0, said: "" };
+
+  it("stops a test run pointed at the card database with the rule, and lets another through", () => {
+    const cardTests = "DATABASE_URL=postgresql:///localcardboard npm test";
+    const rule =
+      "Tests reset the tables they touch: never point DATABASE_URL at localcardboard. Leave it unset and `npm test` makes a database of its own\n";
+    expect(bash(cardTests)).toEqual({ code: 2, said: rule });
+    expect(bash("npm test")).toEqual(passes);
+  });
+
   it("lets through what the removed rules used to stop", () => {
     for (const command of [
       "gh issue view 41",
@@ -21,13 +32,11 @@ describe("the bash-guard hook", () => {
       "npm run -s lint",
       "npm run lint | tail -5",
     ]) {
-      expect(bash(command), command).toEqual(passes);
+      expect(runsTestsOnCardDatabase(command), command).toBe(false);
     }
   });
 
   it("stops tests pointed at the card database, set in front or exported ahead", () => {
-    const throwaway =
-      "Tests reset the tables they touch: never point DATABASE_URL at localcardboard. Leave it unset and `npm test` makes a database of its own\n";
     for (const command of [
       "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm test",
       "export DATABASE_URL=postgresql:///localcardboard && npm run test -- test/x.test.ts",
@@ -48,7 +57,7 @@ describe("the bash-guard hook", () => {
       "DATABASE_URL=postgresql:///localcardboard npm tst",
       "DATABASE_URL=postgresql:///localcardboard npm run-script test",
     ]) {
-      expect.soft(bash(command), command).toEqual({ code: 2, said: throwaway });
+      expect.soft(runsTestsOnCardDatabase(command), command).toBe(true);
     }
     for (const command of [
       "PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard_test npm test",
@@ -73,18 +82,17 @@ describe("the bash-guard hook", () => {
       // Set for the search only, then tests on PGlite.
       "DATABASE_URL=postgresql:///localcardboard npm run search -- bolt && npm test",
     ]) {
-      expect(bash(command)).toEqual(passes);
+      expect(runsTestsOnCardDatabase(command), command).toBe(false);
     }
   });
 
   it("reads a command inside $( ) or after a heredoc, and not one that is only quoted words", () => {
     const cardTests = "DATABASE_URL=postgresql:///localcardboard npm test";
-    expect(bash(`git commit -m "${cardTests}" -m 'a | ${cardTests}'`)).toEqual(passes);
-    expect(bash(`gh issue create --body-file - <<EOF\n${cardTests}\nEOF\necho done`)).toEqual(
-      passes,
-    );
-    expect(bash(`x="$(${cardTests})"`).code).toBe(2);
-    expect(bash(`cat <<-EOF\n\tbody\n\tEOF\n${cardTests}`).code).toBe(2);
+    const stops = runsTestsOnCardDatabase;
+    expect(stops(`git commit -m "${cardTests}" -m 'a | ${cardTests}'`)).toBe(false);
+    expect(stops(`gh issue create --body-file - <<EOF\n${cardTests}\nEOF\necho done`)).toBe(false);
+    expect(stops(`x="$(${cardTests})"`)).toBe(true);
+    expect(stops(`cat <<-EOF\n\tbody\n\tEOF\n${cardTests}`)).toBe(true);
   });
 
   it("lets a call it can't read through, with no message", () => {
