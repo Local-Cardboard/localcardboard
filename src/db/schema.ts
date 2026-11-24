@@ -309,7 +309,9 @@ const flavorTexts = faceTexts("flavor_text");
 
 // A printing's flavour name as Scryfall's name words read it (#614; research note §2,
 // "Flavour names"). The folded flavour name index is built on `folded` where `present`,
-// so a condition that spells either any other way misses it (decision 120).
+// so a condition that spells either any other way misses it (decision 120). `folded`
+// tests `present` first, from the row: Postgres may compute it, leaving `present` out,
+// for every printing another index returns.
 export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWrapper }) {
   const { data, presentFields } = printing;
   const faces = Array.from({ length: MOST_FACES }, (_, number) => {
@@ -318,11 +320,12 @@ export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWra
   });
   const joinedFaces = sql`NULLIF(substr(${sql.join(faces, sql` || `)}, 5), '')`;
   const whole = sql`COALESCE(${data}->>'flavor_name', ${joinedFaces})`;
+  const present = sql`${presentFields} @> ARRAY['flavor_name']::text[]`;
   return {
-    present: sql`${presentFields} @> ARRAY['flavor_name']::text[]`,
+    present,
     whole,
     front: sql`COALESCE(${data}->>'flavor_name', ${data}->'card_faces'->0->>'flavor_name')`,
-    folded: foldName(whole),
+    folded: sql`CASE WHEN ${present} THEN ${foldName(whole)} END`,
   };
 }
 
@@ -611,7 +614,7 @@ export const cardPrinting = pgTable(
     index("card_printing_exact_names_idx").using("gin", table.exactNames),
     // And a name word match inside flavour names (decision 120).
     index("card_printing_folded_flavor_name_idx")
-      .using("gin", sql`${flavorNameOf(table).folded} gin_trgm_ops`)
+      .using("gin", sql`(${flavorNameOf(table).folded}) gin_trgm_ops`)
       .where(flavorNameOf(table).present),
     // And an a: word match inside artists.
     index("card_printing_folded_artist_idx").using("gin", table.foldedArtist.op("gin_trgm_ops")),

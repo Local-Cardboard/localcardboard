@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "fd43e77f-7a45-44a0-a68e-84c1309f8db1",
+  "id": "e582f651-c5d0-44d9-b535-29d84e14b439",
   "prevIds": [
     "8562cf79-e6a3-42eb-8392-fd9ee4335d18"
   ],
@@ -37,7 +37,7 @@
         "nameExplicit": true,
         "columns": [
           {
-            "value": "regexp_replace(lower(regexp_replace(normalize(regexp_replace(COALESCE(\"data\"->>'flavor_name', NULLIF(substr(COALESCE(' // ' || (\"data\"->'card_faces'->0->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->1->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->2->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->3->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->4->>'flavor_name'), ''), 5), '')), '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), '[^a-z0-9]', '', 'g') gin_trgm_ops",
+            "value": "(CASE WHEN \"present_fields\" @> ARRAY['flavor_name']::text[] THEN regexp_replace(lower(regexp_replace(normalize(regexp_replace(COALESCE(\"data\"->>'flavor_name', NULLIF(substr(COALESCE(' // ' || (\"data\"->'card_faces'->0->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->1->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->2->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->3->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->4->>'flavor_name'), ''), 5), '')), '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), '[^a-z0-9]', '', 'g') END) gin_trgm_ops",
             "isExpression": true,
             "asc": true,
             "nullsFirst": false,

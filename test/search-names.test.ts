@@ -341,6 +341,18 @@ describe("searching flavour names", () => {
     expect(await names("shock -felix")).toEqual(["Shock"]);
   });
 
+  // Scryfall: t:creature date<2026-11-01 pow=x x finds Barrowgoyf by sld 2702, and
+  // t:dragon date<2026-11-01 a.b Traxos, Scourge of Kroog by fca 20, "Giant of Babil".
+  it("matches a word of one or two letters inside it", async () => {
+    await loadPrintings(database, [felix]);
+    expect(await names("x")).toEqual(["Lim-Dûl's Hex", "Shock", "Sprouting Thrinax"]);
+    expect(await names("ix")).toEqual(["Shock"]);
+    expect(await names('"ix"')).toEqual(["Shock"]);
+    const prints = async (text: string) =>
+      (await find(`${text} unique:prints`)).cards.map((card) => card.printing.scryfallId);
+    expect(await prints("shock -ix")).toEqual([printingId("Shock")]);
+  });
+
   // Scryfall: barrowgoyf feral finds Barrowgoyf, goyfferal nothing, and felix or t:pest
   // the 8 pests, Barrowgoyf and Felix Five-Boots.
   it("lets each word match the name or the flavour name, but not the two run together", async () => {

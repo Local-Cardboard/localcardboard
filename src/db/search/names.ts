@@ -48,9 +48,24 @@ function nameCondition(term: Term): SQL {
   if (PUNCTUATION_ONLY.test(read)) return sql`TRUE`;
   const folded = foldName(value);
   const inFront = sql`${foldName(flavorName.front)} LIKE '%' || ${folded} || '%'`;
-  const inFlavorName = flavorNameHolds(folded, term.form === "quoted" ? inFront : sql`TRUE`);
+  const holds = flavorNameHolds(folded, term.form === "quoted" ? inFront : sql`TRUE`);
+  const inFlavorName = hasTrigram(read) ? holds : foundOnce(holds);
   return sql`(${folded} <> '' AND (${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'
     OR ${inFlavorName}))`;
+}
+
+// A word of fewer than three letters and digits has no trigram, so the folded name index
+// returns every printing for it, and testing each one's flavour name there took about
+// half as long again as finding the flavour names once (decision 120).
+function hasTrigram(read: string): boolean {
+  return read.normalize("NFD").replace(/[^a-z0-9]/gi, "").length >= 3;
+}
+
+// The printings that meet `condition`, found once, which Postgres does through the
+// present fields index.
+function foundOnce(condition: SQL): SQL {
+  return sql`${cardPrinting.scryfallId} IN (
+    SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting} WHERE ${condition})`;
 }
 
 const flavorName = flavorNameOf(cardPrinting);
