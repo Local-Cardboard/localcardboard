@@ -61,10 +61,11 @@ const ALIASES: Record<string, string> = {
 
 describe("the kinds of promo", () => {
   it("each read a promo type every fixture printing set has among them", () => {
-    // The local full-card database holds all 22 (Oct 30, 2026; research note §2).
+    // The local full-card database holds all 22 (Oct 30, 2026; research note §2). The
+    // other promo types are search-promo-types.test.ts's.
     const fixtureTypes = new Set(printings.flatMap((printing) => printing.promo_types ?? []));
-    expect(Object.keys(PROMO_TYPES).sort()).toEqual(Object.keys(FOUND).sort());
-    for (const [word, promoType] of Object.entries(PROMO_TYPES)) {
+    for (const word of Object.keys(FOUND)) {
+      const promoType = PROMO_TYPES[word]!;
       expect(fixtureTypes.has(promoType), `${word}: ${promoType}`).toBe(true);
     }
   });

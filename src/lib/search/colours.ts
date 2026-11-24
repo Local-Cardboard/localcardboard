@@ -61,15 +61,30 @@ const namedColours: Record<string, string> = {
   artifice: "WUBR",
 };
 
+// Scryfall's spellings of multicolour and of colourless: t:pest c:multicolour, c:multi,
+// c:multicolored and c:multicoloured give c:m's 4 cards, c:colourless c:c's 1, and
+// c:multicolors is ignored (Nov 23, 2026).
+const MULTICOLOUR = new Set([
+  "m",
+  "multi",
+  "multicolor",
+  "multicolour",
+  "multicolored",
+  "multicoloured",
+]);
+const COLOURLESS = new Set(["c", "colorless", "colourless"]);
+
+function namedBits(value: string): number | undefined {
+  return Object.hasOwn(namedColours, value) ? bitsOf(namedColours[value]!) : undefined;
+}
+
 export function readColours(typed: string): Read<ColourValue> {
   const value = typed.toLowerCase();
   if (/^\d+$/.test(value)) return { ok: true, value: { kind: "count", count: Number(value) } };
-  if (value === "m" || value === "multicolor") return { ok: true, value: { kind: "multicolour" } };
-  if (value === "c" || value === "colorless") {
-    return { ok: true, value: { kind: "colours", bits: 0 } };
-  }
-  const named = Object.hasOwn(namedColours, value) ? namedColours[value] : undefined;
-  if (named) return { ok: true, value: { kind: "colours", bits: bitsOf(named) } };
+  if (MULTICOLOUR.has(value)) return { ok: true, value: { kind: "multicolour" } };
+  if (COLOURLESS.has(value)) return { ok: true, value: { kind: "colours", bits: 0 } };
+  const named = namedBits(value);
+  if (named !== undefined) return { ok: true, value: { kind: "colours", bits: named } };
   const unknown = [...value].find((letter) => !"wubrgc".includes(letter));
   if (unknown !== undefined || value === "") {
     return { ok: false, problem: `unknown colour "${unknown ?? ""}"` };
@@ -80,13 +95,30 @@ export function readColours(typed: string): Read<ColourValue> {
   return { ok: true, value: { kind: "colours", bits: bitsOf(value.toUpperCase()) } };
 }
 
-// A value of produces:, in colour letters, with c for colourless mana.
-export function readProducedMana(typed: string): Read<number> {
+export type ProducedMana =
+  // Exactly these kinds of mana, as bits, colourless among them.
+  | { kind: "mana"; bits: number }
+  // A number of kinds of mana, as typed, as in produces=2.
+  | { kind: "count"; count: string }
+  // m or multicolour: two kinds of mana or more.
+  | { kind: "multicolour" };
+
+// A value of produces:, in colour letters, with c for colourless mana, a colour's or
+// colour group's name, a number of kinds of mana, colourless counting as one, or m.
+// Scryfall's produces:white gives produces:w's 416 lands and produces:azorius
+// produces:wu's 223, but produces:colorless and produces:colourless are ignored;
+// !"Coral Atoll" ({U} and {C}) is produces=2 and produces:m (Nov 23, 2026).
+export function readProducedMana(typed: string): Read<ProducedMana> {
   const value = typed.toLowerCase();
+  if (/^\d+$/.test(value)) return { ok: true, value: { kind: "count", count: value } };
+  if (MULTICOLOUR.has(value)) return { ok: true, value: { kind: "multicolour" } };
+  const named = namedBits(value);
+  if (named !== undefined) return { ok: true, value: { kind: "mana", bits: named } };
   const unknown = [...value].find((letter) => !"wubrgc".includes(letter));
   if (unknown !== undefined || value === "") {
     return { ok: false, problem: `unknown mana colour "${unknown ?? ""}"` };
   }
   const colours = bitsOf(value.replaceAll("c", "").toUpperCase());
-  return { ok: true, value: value.includes("c") ? colours | COLOURLESS_MANA_BIT : colours };
+  const bits = value.includes("c") ? colours | COLOURLESS_MANA_BIT : colours;
+  return { ok: true, value: { kind: "mana", bits } };
 }

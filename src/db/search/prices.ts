@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { marketPriceMeets, printingMarketPriceMeets } from "@/db/prices";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, type Finish } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { operator } from "./compare";
 import { copy } from "./copies";
@@ -9,6 +9,7 @@ import { NEEDS_A_COPY, type CopyCondition, type WordGroup } from "./word-group";
 // The price words (#109): copy words, so a shop counts only when one copy fits the
 // price with the rest of the search (decisions 65 and 68). Research note §2, "Prices".
 export const priceWords: WordGroup = {
+  conditions: { usdfoil: usdFoilCondition },
   copyConditions: {
     usd: usdCondition,
     shopprice: shopPriceCondition,
@@ -33,6 +34,17 @@ function usdCondition(term: Term): CopyCondition {
 function shopPriceCondition(term: Term): CopyCondition {
   const meets = comparison(copy.shopPrice, term);
   return { pair: sql`coalesce(${meets}, false)`, printing: NEEDS_A_COPY };
+}
+
+const FOIL: Finish = "foil";
+
+// `usdfoil<5` compares the printing's foil market price, as Scryfall's does: a fact of
+// the printing, so every copy of it fits, nonfoil too (decision 99). A printing with no
+// foil price meets no comparison, so a minus sign finds it.
+function usdFoilCondition(term: Term): SQL {
+  return marketPriceMeets(cardPrinting.scryfallId, sql`${FOIL}`, (price) =>
+    comparison(price, term),
+  );
 }
 
 function comparison(marketOrShopPrice: SQL, term: Term): SQL {

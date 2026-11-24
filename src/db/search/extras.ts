@@ -82,9 +82,11 @@ const EXTRA_TYPES = new Set([
 
 // The is: words that show extras, negated too (-is:token shows them), but for is:funny,
 // which shows them only unnegated. is:doublesided is is:dfc on Scryfall. is:extra finds
-// them, and -is:fbb shows them though is:fbb finds none (#132). Six field words do too,
-// as has: and not: (has:watermark, not:related), though the other field words don't
-// (has:flavor, has:artist; #159, #163).
+// them, and -is:fbb shows them though is:fbb finds none (#132). Of the promo types, only
+// is:thick does: t:pest or is:thick gives is:thick's 89 cards and t:pest's 11 with
+// extras, and t:pest -is:thick 11 (#559). Six field words do too, as has: and not:
+// (has:watermark, not:related), though the other field words don't (has:flavor,
+// has:artist; #159, #163).
 const EXTRA_IS_WORDS = new Set([
   "token",
   "artseries",
@@ -93,6 +95,7 @@ const EXTRA_IS_WORDS = new Set([
   "doublesided",
   "oversized",
   "playtest",
+  "thick",
   "extra",
   "fbb",
   "watermark",
@@ -103,9 +106,10 @@ const EXTRA_IS_WORDS = new Set([
   "cardmarket",
 ]);
 
-// The words that show extras whatever their value, negated too: watermarks and artists
-// (wm:nothing, -a:zzzzq; #159, #162). artists>=1 doesn't.
-const EXTRA_WORDS = new Set(["wm", "a"]);
+// The words that show extras whatever their value, negated too: watermarks, artists
+// and layouts (wm:nothing, -a:zzzzq; #159, #162; t:pest layout:normal finds the playtest
+// Bin Chicken, and t:pest -layout:token too, #559). artists>=1 doesn't.
+const EXTRA_WORDS = new Set(["wm", "a", "layout"]);
 
 // The set words that show extras when the set they name has an extra printing (s:hho,
 // b:dmu, -s:tdmu), negated too: s: by its code alone (s:"Happy Holidays" doesn't), b: and

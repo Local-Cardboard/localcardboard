@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { database, find, namesWithExtras as names, searchData, withExtras } from "./search-data";
+import {
+  database,
+  expectIgnored,
+  find,
+  namesWithExtras as names,
+  searchData,
+  withExtras,
+} from "./search-data";
 import {
   criteriaLines,
   layoutLines,
@@ -116,6 +123,60 @@ describe("the layout words", () => {
     for (const word of ["split", "token", "meld", "planar", "augment", "tdfc", "adventure"]) {
       expect(await names(`has:${word}`), word).toEqual(await names(`is:${word}`));
     }
+  });
+});
+
+// layout: (#559), as Scryfall matches it (research note §2, "layout:, usdfoil, the other
+// promo types and lore:"). Scryfall, Nov 23, 2026, --unique prints --extras:
+// layout:token 3,095 printings, layout:token -is:token none, is:token -layout:token
+// 127; layout:modal_dfc and layout:modaldfc 261, layout:double_faced_token and
+// layout:doublefacedtoken 121, layout:art_series and layout:artseries 2,841;
+// layout:adventure is:reversible the 3 Omens; t:pest layout=token 2, layout!=token
+// and layout:tok nothing, layout:/tok/ ignored; layout:battle nothing.
+describe("layout:", () => {
+  it("matches the printings of that layout, or with a face of that layout", async () => {
+    expect(await names("layout:split")).toEqual(["Cut // Ribbons", "Fire // Ice"]);
+    expect(await names("layout:token")).toEqual([MECHTITAN, "Soldier"]);
+    expect(await names("layout:double_faced_token")).toEqual(["The Ring // The Ring Tempts You"]);
+    expect(await names("layout:emblem")).toEqual(["Ajani Resolute Emblem"]);
+    expect(await names("layout:host")).toEqual(["Gnome-Made Engine"]);
+    expect(await names("layout:augment")).toEqual(["Half-Kitten, Half-"]);
+    expect(await names("layout:adventure is:reversible")).toEqual([REVERSIBLE_BLOOMVINE]);
+    expect(await names("layout:adventure")).toEqual(await names("is:adventure"));
+    expect(await names("layout:reversible_card")).toEqual(await names("is:reversible"));
+  });
+
+  it("takes a layout without its underscores, whatever its capitals, and =", async () => {
+    expect(await names("layout:modaldfc")).toEqual(await names("layout:modal_dfc"));
+    expect(await names("layout:modaldfc")).toEqual(["Tangled Florahedron // Tangled Vale"]);
+    expect(await names("layout:DoubleFacedToken")).toEqual(
+      await names("layout:double_faced_token"),
+    );
+    expect(await names("layout:artseries")).toEqual(await names("layout:art_series"));
+    expect(await names("layout:reversiblecard")).toEqual(await names("layout:reversible_card"));
+    expect(await names("layout=Split")).toEqual(await names("layout:split"));
+  });
+
+  it("finds nothing for a layout no printing has, with no warning", async () => {
+    for (const text of ["layout:battle", "layout:case", "layout:saga"]) {
+      const result = await find(withExtras(text));
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
+  it("leaves out a layout's printings when negated", async () => {
+    const all = await names("-is:contentwarning");
+    expect(await names("-layout:split")).toEqual(
+      all.filter((name) => !["Cut // Ribbons", "Fire // Ice"].includes(name)),
+    );
+  });
+
+  it("ignores a value that isn't a layout, another comparison or a pattern, with a warning", async () => {
+    await expectIgnored("layout:xyz", 'unknown value "xyz" for layout:');
+    await expectIgnored("layout:tdfc", 'unknown value "tdfc" for layout:');
+    await expectIgnored("layout!=split", 'layout: takes only ":", "="');
+    await expectIgnored("layout:/split/", "layout: takes no pattern");
   });
 });
 

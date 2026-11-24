@@ -66,6 +66,16 @@ describe("c: (colour)", () => {
     expect(await names("colors:rg")).toEqual(["Glint-Eye Nephilim", "Sprouting Thrinax"]);
   });
 
+  it("takes colour: and colours: as c:", async () => {
+    // Scryfall: t:pest colour:b and colours:b give the 5 cards c:b does, and t:dragon
+    // colour>=br 43 and colour=2 64, as c>=br and c=2 (Nov 23, 2026).
+    expect(await names("colour:rg")).toEqual(await names("c:rg"));
+    expect(await names("colours:RG")).toEqual(await names("c:rg"));
+    expect(await names("colour>=br")).toEqual(await names("c>=br"));
+    expect(await names("colour=2")).toEqual(await names("c=2"));
+    expect((await find("colour:rg")).warnings).toEqual([]);
+  });
+
   it("takes colour names and the names of colour groups", async () => {
     const golgari = ["Abrupt Decay", "Glint-Eye Nephilim", "Sprouting Thrinax"];
     expect(await names("c:green")).toEqual(await names("c:g"));
@@ -117,6 +127,20 @@ describe("c: (colour)", () => {
     expect(await names("c=m")).toEqual(multicolour);
   });
 
+  it("takes Scryfall's other spellings of multicolour and colourless", async () => {
+    // Scryfall: t:pest c:multicolour, c:multi, c:multicolored and c:multicoloured give
+    // the 4 cards c:m does, t:dragon c<multi the 304 c<m does, and c:colourless the 20
+    // c:c does; c:multicolors and c:grey are ignored (Nov 23, 2026).
+    for (const spelling of ["multicolour", "multi", "multicolored", "MultiColoured"]) {
+      expect(await names(`c:${spelling}`), spelling).toEqual(await names("c:m"));
+    }
+    expect(await names("bolt c<multi")).toEqual(await names("bolt c<m"));
+    expect(await names("c:colourless")).toEqual(COLOURLESS);
+    expect(await names("id:multicolour")).toEqual(await names("id:m"));
+    expect(await names("id:colourless")).toEqual(await names("id:c"));
+    expect((await find("c:multicolour")).warnings).toEqual([]);
+  });
+
   // Scryfall reads m as multicolour with every comparison: c>m and c>=m find the
   // multicolour cards, as c=m does; c<m and c!=m the others; c<=m every card (c>m and
   // c=m both found 4,691 cards, c<m and c!=m 29,391, and c<=m all 34,025; Oct 30, 2026).
@@ -142,7 +166,7 @@ describe("c: (colour)", () => {
     for (const [text, reason] of [
       ["c:xyz", 'c: unknown colour "x"'],
       ["color:rc", "c: a card can't be both coloured and colourless"],
-      ["produces:green", 'produces: unknown mana colour "e"'],
+      ["produces:colorless", 'produces: unknown mana colour "o"'],
       ["id:/g/", "id: takes no pattern"],
     ] as const) {
       const result = await find(`!shock ${text}`);
@@ -191,6 +215,17 @@ describe("id: (colour identity)", () => {
     expect(await names("id<=bg")).toEqual(golgariDeck);
     expect(await names("id:golgari")).toEqual(golgariDeck);
     expect(await names("identity:BG")).toEqual(golgariDeck);
+  });
+
+  it("takes ci: and commander: as id:", async () => {
+    // Scryfall: t:pest ci:b and commander:b give the 1 card id:b does, t:dragon ci>=br
+    // 46 and commander=br 13, as id>=br and id=br; cid: and cmd: are unknown (Nov 23,
+    // 2026).
+    expect(await names("ci:bg")).toEqual(await names("id:bg"));
+    expect(await names("commander:BG")).toEqual(await names("id:bg"));
+    expect(await names("ci>bg")).toEqual(await names("id>bg"));
+    expect(await names("commander=wu")).toEqual(await names("id=wu"));
+    expect((await find("ci:bg")).warnings).toEqual([]);
   });
 
   it("takes the other comparisons, colourless, multicolour and numbers", async () => {
@@ -256,6 +291,86 @@ describe("produces:", () => {
     ]);
     expect(await names("produces<wuc")).toEqual(["Azorius Signet", "Wasteland", WESTVALE]);
     expect(await names("produces:w produces!=wu")).toEqual(["Adarkar Wastes", INVASION]);
+  });
+
+  it("takes colour names and the names of colour groups, but not colourless", async () => {
+    // Scryfall: produces:white t:land date<2026-11-01 gives the 416 cards produces:w
+    // does, produces:azorius the 223 produces:wu does, produces:bant the 168 produces:wug
+    // does, and produces=white the 53 produces=w does; produces:colorless and
+    // produces:colourless are ignored with "Unknown color “e”" (Nov 23, 2026).
+    expect(await names("produces:white")).toEqual(await names("produces:w"));
+    expect(await names("produces:Blue")).toEqual(await names("produces:u"));
+    expect(await names("produces:azorius")).toEqual(await names("produces:wu"));
+    expect(await names("produces=azorius")).toEqual(["Azorius Signet"]);
+    expect(await names("produces>white")).toEqual(await names("produces>w"));
+    expect(await names("produces:bant")).toEqual(await names("produces:wug"));
+    expect((await find("produces:white")).warnings).toEqual([]);
+    const result = await find("!shock produces:colourless");
+    expect(result.warnings.map((warning) => warning.reason)).toEqual([
+      'produces: unknown mana colour "o"',
+    ]);
+  });
+
+  // Scryfall, Nov 23, 2026, t:land date<2026-11-01: produces=2 and produces:2 give 402
+  // cards, produces>=2 and produces>1 657, produces=1 515, produces=0 and produces<1 52,
+  // produces!=1 709; !Wastes produces=1, !"Coral Atoll" ({U} and {C}) produces=2 and
+  // !"Shimmering Grotto" produces=6 find them. produces:m, multi and multicolour give
+  // the 657, as do produces=m, >m and >=m; produces<m and !=m the 515 that make one kind;
+  // produces<=m the 1,172 that make any. produces:2w and produces=1.5 are ignored.
+  it("takes a number of kinds of mana, colourless among them", async () => {
+    const twoKinds = ["Azorius Signet", ULVENWALD];
+    expect(await names("produces=2")).toEqual(twoKinds);
+    expect(await names("produces:2")).toEqual(twoKinds);
+    expect(await names("produces>=2")).toEqual([
+      "Adarkar Wastes",
+      "Azorius Signet",
+      INVASION,
+      ULVENWALD,
+    ]);
+    expect(await names("produces=1")).toEqual(["Wasteland", WESTVALE]);
+    expect(await names("produces=5")).toEqual([INVASION]);
+    const bolts = [
+      "Boltwing Marauder",
+      "Emeritus of Conflict // Lightning Bolt",
+      "Firebolt",
+      "Lightning Bolt",
+    ];
+    expect(await names("bolt produces=0")).toEqual(bolts);
+    expect(await names("bolt produces<1")).toEqual(bolts);
+    expect(await names("bolt produces!=1")).toEqual(bolts);
+  });
+
+  it("takes m as two kinds of mana or more, and leaves out a card that makes none", async () => {
+    const multicolour = ["Adarkar Wastes", "Azorius Signet", INVASION, ULVENWALD];
+    for (const text of ["produces:m", "produces:multi", "produces:multicolour", "produces=m"]) {
+      expect(await names(text), text).toEqual(multicolour);
+    }
+    expect(await names("produces>m")).toEqual(multicolour);
+    expect(await names("produces>=m")).toEqual(multicolour);
+    expect(await names("produces<m")).toEqual(["Wasteland", WESTVALE]);
+    expect(await names("produces!=m")).toEqual(["Wasteland", WESTVALE]);
+    expect(await names("produces<=m")).toEqual([
+      "Adarkar Wastes",
+      "Azorius Signet",
+      INVASION,
+      ULVENWALD,
+      "Wasteland",
+      WESTVALE,
+    ]);
+    expect(await names("bolt produces<=m")).toEqual([]);
+  });
+
+  it("ignores a number with letters or decimals, with a warning", async () => {
+    for (const [text, reason] of [
+      ["produces:2w", 'produces: unknown mana colour "2"'],
+      ["produces=1.5", 'produces: unknown mana colour "1"'],
+    ] as const) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.warnings.map((warning) => warning.reason),
+        text,
+      ).toEqual([reason]);
+    }
   });
 
   it("finds a card that makes no mana with != only", async () => {
