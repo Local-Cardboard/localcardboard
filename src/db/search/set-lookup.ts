@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { straightQuoteMarks } from "@/db/fold";
 import { cardPrinting, cardSet } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { inList } from "./compare";
@@ -37,12 +38,13 @@ const squashedName = (set: typeof cardSet | typeof named): SQL =>
 
 // True of a `set` (the set table, or `named`) that `value` names by its code or its
 // whole name, whatever its capitals, by its name squashed, or by one of Scryfall's set
-// nicknames (#167; set-nicknames.ts).
+// nicknames (#167; set-nicknames.ts). A curly quote mark is the straight one.
 function isNamed(set: typeof cardSet | typeof named, value: string): SQL {
-  const squashedValue = squashed(value);
-  const byName = sql`${set.code} = lower(${value}) OR lower(${set.name}) = lower(${value})
+  const typed = straightQuoteMarks(value);
+  const squashedValue = squashed(typed);
+  const byName = sql`${set.code} = lower(${typed}) OR lower(${set.name}) = lower(${typed})
     OR ${squashedName(set)} = ${squashedValue}`;
-  const nicknamed = setNicknameOf(value);
+  const nicknamed = setNicknameOf(typed);
   return nicknamed === undefined
     ? sql`(${byName})`
     : sql`(${byName} OR ${set.code} = ${nicknamed})`;
