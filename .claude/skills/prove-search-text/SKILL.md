@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 25 pieces (406,901 generated texts). The pieces cover reader syntax and display options, including `direction:desc` and `prefer:oldest`. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 27 pieces (551,881 generated texts). The pieces cover reader syntax and display options, including `direction:desc` and `prefer:oldest`. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #573 (Nov 23, 2026) is the last change to search behavior covered here. It checked all eight properties on 406,901 generated texts, and with `--deep` on 10,172,526.
+PR #573 (Nov 23, 2026) is the last change to search behavior covered here. It checked all eight properties on 551,881 generated texts, and with `--deep` on 14,900,788.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -50,8 +50,8 @@ Check any entries newer than #573. A patch that only changes comments leaves the
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 406,901 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 10,172,526 generated texts
+npm run prove:search-text                      # up to 4 pieces, 551,881 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 14,900,788 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 ```
 
