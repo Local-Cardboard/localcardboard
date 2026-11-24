@@ -608,8 +608,15 @@ describe("search words", () => {
         }
       }
     }
-    const read = ['cn:"84a"', 'number="2461449601"', 'cn>"104"', 'date:"2021"', 'mv:"EVEN"'];
-    for (const text of [...read, "cmc='odd'", 'mv!="even"']) {
+    for (const text of [
+      'cn:"84a"',
+      'number="2461449601"',
+      'cn>"104"',
+      'date:"2021"',
+      'mv:"EVEN"',
+      "cmc='odd'",
+      'mv!="even"',
+    ]) {
       expect(only(text).treatment, text).toEqual({ kind: "searched" });
     }
     expect(only('mv="ev"').treatment).toEqual({ kind: "unknown", reason: 'mv: "ev" is in quotes' });

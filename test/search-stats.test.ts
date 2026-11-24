@@ -570,7 +570,10 @@ describe("a number in quotes", () => {
     for (const text of ['mv:"odd"', "mv:“ODD”", "cmc='odd'"]) {
       const result = await find(`!shock ${text}`);
       expect(result.warnings, text).toEqual([]);
-      expect(await names(`!shock ${text}`), text).toEqual(["Shock"]);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
     }
     expect(await names('!shock mv="even"')).toEqual([]);
   });
