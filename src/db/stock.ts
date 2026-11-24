@@ -54,12 +54,12 @@ export interface ShopStock {
 // the source: a line the new stock no longer lists is deleted, and the shop's lines from
 // other sources are untouched, except a line for the same copies (shop, printing,
 // finish, condition and language: the table's key), which the newer stock takes over.
-// Returns how many lines were written. A line the stock
-// table refuses (its checks: condition, finish, language, a count of 0 or more, a shop
-// price that is a number above 0), a shop price that isn't text, a printing that isn't
-// stored, or one line listed twice fails the whole write, and nothing changes. A count
-// that isn't a whole number, and a shop price that isn't text or that the table would
-// refuse, are refused here first, naming the line and the value.
+// Returns how many lines were written. A line the stock table refuses (its checks:
+// condition, finish, language, a count of 0 or more, a shop price that is a number above
+// 0), a count that isn't a whole number, a shop price that isn't text, a printing that
+// isn't stored, or one line listed twice fails the whole write, and nothing changes. A
+// count that isn't a whole number and any refused shop price are named with their line
+// and value.
 export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> {
   const refuse = (line: ShopStockLine, problem: string) =>
     new Error(

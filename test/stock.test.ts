@@ -304,8 +304,6 @@ describe("the stock table's rules, on a write", () => {
     expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
   });
 
-  // What the write says when it refuses a line: the shop's stock line, by the table's key,
-  // and the value it refused.
   async function refusal(lines: ShopStockLine[]): Promise<string> {
     try {
       await write(lines);

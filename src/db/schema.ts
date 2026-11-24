@@ -796,10 +796,9 @@ export type Condition = (typeof conditions)[number];
 const conditionList = quoted(conditions);
 const languageList = quoted(scryfallLanguages);
 
-// The stock table's check on a shop price, stock_line_shop_price, which the stock module
-// also asks of each line before a write, to name a line it would refuse. Postgres sorts
-// NaN above every number, so `> 0` alone lets it in (#561). The column's precision
-// already refuses Infinity.
+// The stock table's check on a shop price, stock_line_shop_price. Postgres sorts NaN
+// above every number, so `> 0` alone lets it in (#561). The column's precision already
+// refuses Infinity.
 export const takesShopPrice = (price: SQLWrapper): SQL => sql`${price} > 0 AND ${price} <> 'NaN'`;
 
 // One row per stock line: what one shop has of one printing, in one finish,
