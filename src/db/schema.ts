@@ -777,7 +777,9 @@ export const cardPrice = pgTable(
   (table) => [
     primaryKey({ columns: [table.scryfallId, table.provider, table.finish] }),
     check("card_price_finish", sql`${table.finish} IN (${finishList})`),
-    check("card_price_price", sql`${table.price} > 0`),
+    // Postgres sorts NaN above every number, so `> 0` alone lets it in (#583). The
+    // column's precision already refuses Infinity.
+    check("card_price_price", sql`${table.price} > 0 AND ${table.price} <> 'NaN'`),
   ],
 );
 

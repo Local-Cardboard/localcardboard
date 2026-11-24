@@ -1,0 +1,38 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "8562cf79-e6a3-42eb-8392-fd9ee4335d18",
+  "prevIds": [
+    "00f66dac-3a28-4d77-ac61-774d311e1423"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "card_price"
+      ],
+      "writes": [
+        "s|ck|public.card_price.card_price_price"
+      ],
+      "reads": [
+        "n|tbl|public.card_price",
+        "n|sch|public",
+        "n|col|public.card_price.price",
+        "e|col|public.card_price.price"
+      ],
+      "sqlHash": "e1ec15335e4683b1"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"card_price\",\"card_price_price\"]",
+      "set": {
+        "value": "\"price\" > 0 AND \"price\" <> 'NaN'"
+      }
+    }
+  ]
+}
