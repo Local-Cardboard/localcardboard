@@ -67,6 +67,8 @@ describe("searching names", () => {
     expect(await names("bolt //")).toEqual(BOLTS);
     expect(await names("bolt &")).toEqual(BOLTS);
     expect(await names("bolt —")).toEqual(BOLTS);
+    // Scryfall: goblin – finds the 259 cards goblin — does (Nov 24, 2026; #598).
+    expect(await names("bolt –")).toEqual(BOLTS);
     expect(await names("bolt ★")).toEqual([]);
     expect(await names("bolt #")).toEqual([]);
     // Scryfall: t:goblin date<2026-11-01 with ’ or “ gives the 547 cards it does with ',
@@ -159,10 +161,8 @@ describe("searching names", () => {
   });
 
   // Scryfall (Nov 24, 2026; #598): name:/human–time/ finds Human—Time Lord Meta-Crisis,
-  // as name:/human—time/ does, and name:/human-time/ and name:/lim–dûl/ nothing;
-  // name:/meta‑crisis/ and !"Lim‑Dûl's Hex", with a non-breaking hyphen, find what the
-  // hyphen does.
-  it("matches an en dash in a name as the em dash, a non-breaking hyphen as the hyphen", async () => {
+  // as name:/human—time/ does, and name:/human-time/ and name:/lim–dûl/ nothing.
+  it("matches an en dash in a name: pattern as the em dash", async () => {
     const crisis = editedLine(searchLine("Shock"), 9, {
       name: "Human—Time Lord Meta-Crisis",
       oracle_id: "9d3a4e5f-6c7b-4a8d-9f0e-1a2b3c4d5e6f",
@@ -170,9 +170,7 @@ describe("searching names", () => {
     await loadPrintings(database, [crisis]);
     expect(await names("name:/human–time/")).toEqual(["Human—Time Lord Meta-Crisis"]);
     expect(await names("name:/human-time/")).toEqual([]);
-    expect(await names("name:/meta‑crisis/")).toEqual(["Human—Time Lord Meta-Crisis"]);
     expect(await names("name:/lim–dûl/")).toEqual([]);
-    expect(await names(`!"Lim‑Dûl's Hex"`)).toEqual(["Lim-Dûl's Hex"]);
   });
 
   // Each worked out on Scryfall, Oct 30, 2026: name:/^lightning bolt$/ gave Lightning

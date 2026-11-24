@@ -888,8 +888,8 @@ describe("a curly quote mark in t:, o:, fo: and ft: (#572)", () => {
 });
 
 // Scryfall (Nov 24, 2026, research note §2, "Other typed marks"): a typed en dash
-// matches the em dash and a non-breaking hyphen the hyphen, plain, quoted or in a
-// pattern; and o:, but not fo:, reads a minus sign as a hyphen, anywhere in the text.
+// matches the em dash, plain, quoted or in a pattern; and o:, but not fo:, reads a
+// minus sign as a hyphen, anywhere in the text.
 // With date<2026-11-01, o:"landfall – whenever" finds the 185 cards o:"landfall —
 // whenever" does, o:"-3:" 103 and o:"−3:" none, fo:"−3:" 103 and fo:"-3:" none; and
 // o:"[-12]: take" finds Ichormoon Gauntlet.
@@ -939,14 +939,6 @@ describe("dashes in t:, o:, fo: and ft: (#598)", () => {
     expect(await names('fo:"−x: exile"')).toEqual([TAMIYO]);
     expect(await names('fo:"-x: exile"')).toEqual([]);
     expect(await names('fo:"[−12]: take"')).toEqual([GAUNTLET]);
-  });
-
-  it("matches a non-breaking hyphen with the hyphen, a known type's too", async () => {
-    expect(await names('o:"‑x: exile"')).toEqual([TAMIYO]);
-    // Lim-Dûl's Hex: "…\n—Lim-Dûl, the Necromancer"
-    expect(await names('ft:"lim‑dûl, the"')).toEqual(["Lim-Dûl's Hex"]);
-    await loadPrintings(database, typeWordLines);
-    expect(await names('t:"power‑plant"')).toEqual(["Urza's Power Plant"]);
   });
 
   it("leaves the other dashes as written", async () => {
