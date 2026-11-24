@@ -190,6 +190,31 @@ describe("searchScryfall", () => {
     expect(calls[0]!.headers["Accept"]).toBe("application/json");
   });
 
+  it("reads a Bad Request page by its status and type, whatever its title", async () => {
+    const { fetch } = recording(
+      () =>
+        new Response("<title>Bad Request</title>", {
+          status: 400,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        }),
+    );
+
+    const answer = await searchScryfall("goblin\0", { fetch, sleep: async () => {} });
+
+    expect(answer).toMatchObject({ total: 0, details: "Bad Request", refused: true });
+  });
+
+  it("reads an answer whose warning holds the Bad Request page's title", async () => {
+    const warning = "Unknown keyword “<title>Bad Request ”";
+    const { fetch } = recording(() =>
+      json({ object: "list", total_cards: 0, warnings: [warning], data: [] }),
+    );
+
+    const answer = await searchScryfall("kw:x", { fetch, sleep: async () => {} });
+
+    expect(answer).toEqual({ total: 0, warnings: [warning], names: [], printings: [] });
+  });
+
   it("fails on any other error", async () => {
     const { fetch } = recording(() => json({ object: "error", status: 422, details: "?" }, 422));
 
