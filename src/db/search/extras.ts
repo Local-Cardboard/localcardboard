@@ -86,9 +86,9 @@ const EXTRA_TYPES = new Set([
 // is:playtest, is:thick, is:surgefoil, is:glossy and is:draculaseries do, and no other
 // does with a minus sign: t:pest or is:thick gives is:thick's 89 cards and t:pest's 11
 // with extras, and t:pest -is:thick 11 (#559); with date<2026-11-01, t:dragon
-// -is:surgefoil gives 467, t:dragon's 428 with extras, and t:pest -is:glossy and
-// -is:draculaseries 11, t:pest's 8 with extras (#605, #621). Six field words do too, as
-// has: and not: (has:watermark, not:related), though the other field words don't
+// -is:surgefoil gives t:dragon's 467 with extras (428 without), and t:pest -is:glossy
+// and -is:draculaseries t:pest's 11 with extras (#605, #621). Six field words do too,
+// as has: and not: (has:watermark, not:related), though the other field words don't
 // (has:flavor, has:artist; #159, #163).
 const EXTRA_IS_WORDS = new Set([
   "token",
