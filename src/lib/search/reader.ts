@@ -10,13 +10,19 @@ export type Comparison = ":" | "=" | "!=" | "<" | "<=" | ">" | ">=";
 
 type ValueForm = "plain" | "quoted" | "regex";
 
+// A term's fields as the reader reads them, with a quoted value's mark beside its form.
+type ReadTerm = Omit<Term, "type" | "span" | "treatment" | "form"> & {
+  form: ValueForm;
+  quote?: Quote;
+};
+
 // A stretch of the search text, from `start` up to but not including `end`.
 export interface Span {
   start: number;
   end: number;
 }
 
-export interface Term {
+export type Term = {
   type: "term";
   // The canonical search word (`t` for `type:`), or the word as typed when we don't
   // know it. Plain words, quoted phrases and exact names are `name`.
@@ -26,15 +32,16 @@ export interface Term {
   comparison: Comparison;
   // Without its quotes or slashes. A pattern keeps its escapes, such as `\/`.
   value: string;
-  form: ValueForm;
-  // A quoted value's kind of quote mark, as its straight mark: `"` or `'`.
-  quote?: Quote;
   // `!` before a name: the whole name, not a part of it.
   exact: boolean;
   negated: boolean;
   span: Span;
   treatment: Treatment;
-}
+} & Written;
+
+// How a term's value was written. A quoted value keeps its kind of quote mark, as its
+// straight mark (`"` or `'`), for the writer to write it back with.
+type Written = { form: "plain" | "regex" } | { form: "quoted"; quote: Quote };
 
 export type Join = "and" | "or";
 
@@ -259,11 +266,13 @@ class Reader {
 
   private term(start: number, negated: boolean): Term | null {
     const rest = this.text.slice(this.pos);
-    const make = (fields: Omit<Term, "type" | "span" | "treatment">): Term => ({
+    // `value` reads a quote mark with every quoted value.
+    const make = ({ form, quote, ...fields }: ReadTerm): Term => ({
       type: "term",
       ...fields,
+      ...(form === "quoted" ? { form, quote: quote! } : { form }),
       span: { start, end: this.pos },
-      treatment: treatTerm(fields),
+      treatment: treatTerm({ ...fields, form }),
     });
 
     if (rest.startsWith("!")) {
