@@ -12,11 +12,14 @@ import { readDevotion, readManaCost } from "./mana";
 import { problemOf, type Read } from "./read";
 import {
   isOutOfRange,
+  isSide,
   isStat,
+  LEADING_NUMBER,
+  LEADING_SIDE,
   MANA_VALUE_ALIASES,
-  NUMBER,
   PLUS_SIGNED,
   readManaValue,
+  readNumber,
   readStatValue,
   STAT_WORDS,
 } from "./stats";
@@ -57,7 +60,7 @@ interface WordSpec extends ValueSpec {
   // is:"foil" is ignored with "Unknown keyword “is”" (Nov 23, 2026).
   takesQuotes?: false;
   // Whether it compares numbers. Scryfall's reader cuts a number word's plain value off
-  // where its number ends (reader.ts, splitsAtNumber). Its number words take no plus
+  // where its number ends (leadingValue, below). Its number words take no plus
   // sign: with : or = they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other
   // comparison `pow>=+0` finds nothing, with no warning (Oct 30, 2026; research note §2).
   comparesNumbers?: boolean;
@@ -175,9 +178,7 @@ const rarities = listed("common/c uncommon/u rare/r special/s mythic/m bonus/b",
 
 // Scryfall ignores `edhrec:abc` and `artists:abc`, and takes a decimal (`edhrec<1.5`
 // finds Sol Ring; Oct 30, 2026).
-function numberProblem(value: string): string | undefined {
-  return NUMBER.test(value) ? undefined : `"${value}" isn't a number`;
-}
+const numberProblem = valueProblemOf(readNumber);
 
 // The formats in Scryfall's card data (its legalities), each with the shortcuts
 // Scryfall's f:, banned: and restricted: still take (measured Oct 30, 2026; research
@@ -799,10 +800,14 @@ export function isPlusSignedNumber(word: string, value: string): boolean {
   return spec?.comparesNumbers === true && !spec.acceptsPlusSign && PLUS_SIGNED.test(value);
 }
 
-// Whether Scryfall's reader cuts the canonical word's plain value off where its number
-// ends: a number word's (reader.ts).
-export function splitsAtNumber(word: string): boolean {
-  return wordSpec(word)?.comparesNumbers === true;
+// Where Scryfall's reader ends the canonical word's plain value, when it ends it at all:
+// a number word's after its first number (stats.ts, LEADING_NUMBER), and a stat's or the
+// mana value's after the stat it names, when it names no number first (LEADING_SIDE). The
+// reader reads the rest as more search text. Every other word keeps its value whole.
+export function leadingValue(word: string, value: string): string | undefined {
+  if (wordSpec(word)?.comparesNumbers !== true) return undefined;
+  const leading = LEADING_NUMBER.exec(value) ?? (isSide(word) ? LEADING_SIDE.exec(value) : null);
+  return leading?.[0];
 }
 
 // How search treats a term, from its canonical search word (or the word as typed

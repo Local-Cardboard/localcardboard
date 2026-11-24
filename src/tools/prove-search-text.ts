@@ -57,6 +57,7 @@ const PIECES = [
   "/", // with o: before it, the start or end of a pattern
   "o:",
   "cn:8", // a number word, whose value is cut off where its number ends
+  "pow=x", // a lone X, which ends a number word's value as a number does
   "not:x", // a word that negates its own term
   "order:cmc",
   // A value that ends at its closing quote or slash, so text can follow it with no space.

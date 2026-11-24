@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet } from "@/db/schema";
 import { readDate } from "@/lib/search/dates";
 import type { Term } from "@/lib/search/reader";
+import { readNumber } from "@/lib/search/stats";
 import { operator } from "./compare";
 import type { ValueCheck, WordGroup } from "./word-group";
 
@@ -19,10 +20,12 @@ export const dateWords: WordGroup = {
 
 // `year<=1994` compares the printing's release year. A value that isn't a number finds
 // nothing, with no warning, as on Scryfall (`t:pest or year>=abc` finds the 8 Pests;
-// Oct 30, 2026).
+// Oct 30, 2026). A lone star or X is 0, as there (`t:creature date<2026-11-01 year>x`
+// finds every card; Nov 24, 2026).
 function yearCondition(term: Term): SQL {
-  if (!/^\d+$/.test(term.value)) return sql`false`;
-  return sql`extract(year from ${cardPrinting.releasedAt}) ${operator(term.comparison)} ${term.value}::numeric`;
+  const year = readNumber(term.value);
+  if (!year.ok || !/^\d+$/.test(year.value)) return sql`false`;
+  return sql`extract(year from ${cardPrinting.releasedAt}) ${operator(term.comparison)} ${year.value}::numeric`;
 }
 
 // `date>=2021-04-23` compares the printing's release date. A year or a year and month

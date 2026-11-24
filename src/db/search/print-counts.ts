@@ -9,7 +9,7 @@ import {
   printCount,
   setCount,
 } from "./card-printings";
-import { operator } from "./compare";
+import { numberIn, operator } from "./compare";
 import type { WordGroup } from "./word-group";
 
 // The print counts (#123), as Scryfall counts a card's printings (research note §2,
@@ -33,5 +33,5 @@ export const printCountWords: WordGroup = {
 const illustrationCount = sql`count(DISTINCT ${frontArt})`;
 
 function countIs(count: SQL, term: Term): SQL {
-  return sql`${count} ${operator(term.comparison)} ${term.value}::numeric`;
+  return sql`${count} ${operator(term.comparison)} ${numberIn(term)}`;
 }
