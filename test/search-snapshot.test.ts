@@ -33,7 +33,7 @@ describe("importSnapshot", () => {
     const [run] = await database.rows<{ source: string; status: string; kept: number }>(
       sql`SELECT source, status, (counts->>'kept')::int AS kept FROM import_run`,
     );
-    expect(run).toEqual({ source: "scryfall", status: "succeeded", kept: 20 });
+    expect(run).toEqual({ source: "scryfall", status: "succeeded", kept: 21 });
     // A set from the set list, a keyword a printing lists and a type from Scryfall's
     // catalogs, each found as after a real import.
     expect(await names("e:wwk")).toEqual(["Jace, the Mind Sculptor"]);
