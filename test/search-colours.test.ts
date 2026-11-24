@@ -206,6 +206,33 @@ describe("c: (colour)", () => {
       expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
   });
+
+  // Scryfall's answers with t:pest (Nov 23, 2026).
+  it("names the unknown character lowest in upper case, by code point, in lower case", async () => {
+    for (const [text, reason] of [
+      ["c:a^", 'c: unknown colour "a"'],
+      ["c:^a", 'c: unknown colour "a"'],
+      ["c:z^", 'c: unknown colour "z"'],
+      ["c:a=", 'c: unknown colour "="'],
+      ["c:^~", 'c: unknown colour "^"'],
+      ["c:🔥ａ", 'c: unknown colour "ａ"'],
+      ["c:ß^", 'c: unknown colour "s"'],
+      ["c:ı^", 'c: unknown colour "i"'],
+      ["c:µǧ", 'c: unknown colour "ǧ"'],
+      ["id:z^", 'id: unknown colour "z"'],
+      ["produces:z^", 'produces: unknown mana colour "z"'],
+    ]) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(
+        result.warnings.map((warning) => warning.reason),
+        text,
+      ).toEqual([reason]);
+    }
+  });
 });
 
 describe("cards with two faces", () => {
