@@ -38,7 +38,7 @@ const squashedName = (set: typeof cardSet | typeof named): SQL =>
 
 // True of a `set` (the set table, or `named`) that `value` names by its code or its
 // whole name, whatever its capitals, by its name squashed, or by one of Scryfall's set
-// nicknames (#167; set-nicknames.ts). A curly quote mark is the straight one.
+// nicknames (#167; set-nicknames.ts).
 function isNamed(set: typeof cardSet | typeof named, value: string): SQL {
   const straight = straightQuoteMarks(value);
   const squashedValue = squashed(straight);

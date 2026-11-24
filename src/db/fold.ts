@@ -7,10 +7,9 @@ export function unaccentedLower(text: SQL): SQL {
     '[\\u0300-\\u036f]', '', 'g'))`;
 }
 
-// A typed value with each curly quote mark made straight, for a word that compares it
-// with text as written: card names, type lines, rules text and flavour text hold only
-// straight marks, and Scryfall matches a curly one as the straight one, in a plain
-// value, a quoted one or a pattern (research note §2, "Quote marks").
+// Card names, type lines, rules text and flavour text hold only straight quote marks,
+// and Scryfall reads a typed curly one as the straight one (research note §2, "Quote
+// marks").
 export function straightQuoteMarks(value: string): string {
   return value.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
 }
