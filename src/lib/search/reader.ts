@@ -147,6 +147,15 @@ const QUOTES = [
 ] as const;
 type Quote = (typeof QUOTES)[number][0];
 
+// What an is:, has: or not: value holds, as Scryfall reads it: letters, digits, `_` and
+// `-` but two together, which it reads as an em dash. Any other character ends the value
+// and starts more search text: t:dragon date<2026-11-01 is:b.a.b is is:b and the name
+// .a.b, ignoring is:b and giving .a.b's 7 cards; is:surgefoil., is:surgefoil-- and
+// -is:surgefoil. are is:surgefoil's 11 and -is:surgefoil's 467; and is:zz+, is:zzé
+// and is:zz★ ignore is:zz (Nov 24, 2026). A value that starts with such a character
+// is ignored whole (is:.surgefoil, "Unknown keyword “is”").
+const IS_VALUE = /^(?:[A-Za-z0-9_]|-(?!-))+/;
+
 // `not:x` is `-is:x`, so the word itself negates the term.
 export function isNegatingWord(typed: string): boolean {
   return typed.toLowerCase() === "not";
@@ -317,7 +326,21 @@ class Reader {
       const value = splits ? number : read.value;
       const flipped = isNegatingWord(typed) ? !negated : negated;
       const comparison = keyed[2] as Comparison;
-      return make({ word, typed, comparison, value, form, quote, exact: false, negated: flipped });
+      // With any other comparison Scryfall's is: finds nothing, so where its value ends
+      // can't be seen: (is>zz. or t:legendary) gives t:legendary's 137 cards.
+      const cut = word === "is" && form === "plain" && (comparison === ":" || comparison === "=");
+      const kept = cut ? (IS_VALUE.exec(value)?.[0] ?? value) : value;
+      this.pos -= value.length - kept.length;
+      return make({
+        word,
+        typed,
+        comparison,
+        value: kept,
+        form,
+        quote,
+        exact: false,
+        negated: flipped,
+      });
     }
 
     const read = this.value(false);
