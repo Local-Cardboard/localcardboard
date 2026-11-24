@@ -1,11 +1,12 @@
 // The safety brake the Scryfall, price and tag imports share, with no database: a run
-// that would take away too much at once stops, changing nothing, until a person checks
-// the drop is real and reruns with --allow-missing. Each of the three calls it inside
-// its run's transaction.
+// that would take away too much at once, or finds too much of its file it can't store,
+// stops, changing nothing, until a person checks that is real and reruns with
+// --allow-missing. Each of the three calls it inside its run's transaction.
 
-// A part of what is stored that a run would take away, e.g. 12 of 200 function tags.
-// It is also the one shape the run log keeps of a brake: `brakeStopped` on a failed
-// run's row, `brakeOverridden` on a run --allow-missing let through.
+// A part of what is stored that a run would take away, e.g. 12 of 200 function tags,
+// or for a `found` limit, of the file's rows that the run found it can't store. It is
+// also the one shape the run log keeps of a brake: `brakeStopped` on a failed run's row,
+// `brakeOverridden` on a run --allow-missing let through.
 export interface BrakeShare {
   // What is counted, as the message names it: "printings", "function tags".
   what: string;
@@ -14,10 +15,13 @@ export interface BrakeShare {
 }
 
 // A share trips the brake when more than `share` of what is stored would go, and at
-// least `atLeast` rows.
+// least `atLeast` rows. Each limit is a whole percentage.
 export interface BrakeLimit {
   share: number;
   atLeast?: number;
+  // The share counts rows of the file the run found it can't store, not rows that
+  // would go, and the stop says so.
+  found?: true;
 }
 
 export const BRAKE_LIMITS = {
@@ -30,7 +34,7 @@ export const BRAKE_LIMITS = {
   // More than 1% of the price file's TCGplayer prices, and at least 10, linked to no
   // printing. The four builds loaded by Nov 4, 2026 left 2 to 5 of about 155,000; the
   // token ID list alone links 1.2% (decision 98).
-  unlinkedPrices: { share: 0.01, atLeast: 10 },
+  unlinkedPrices: { share: 0.01, atLeast: 10, found: true },
   // More than 5% of a file's stored tags or taggings removed. The two builds compared
   // in the research note (§5) removed at most 0.04% of the taggings (decision 72).
   tags: { share: 0.05 },
@@ -53,7 +57,18 @@ function trips({ wouldGo, outOf }: BrakeShare, limit: BrakeLimit): boolean {
 
 // "12 of 200 function tags (6.0%)"
 function describeShare({ what, wouldGo, outOf }: BrakeShare): string {
-  return `${wouldGo} of ${outOf} ${what} (${((wouldGo / outOf) * 100).toFixed(1)}%)`;
+  return `${wouldGo} of ${outOf} ${what} (${percentage(wouldGo, outOf)}%)`;
+}
+
+// To one decimal, unless that would show a whole percentage the share isn't: then to its
+// first digit that isn't 0, so a share over a limit never shows as the limit
+// (1507 of 150673 is 1.0002, not 1.0).
+function percentage(part: number, whole: number): string {
+  const percent = (part / whole) * 100;
+  const isWhole = (part * 100) % whole === 0;
+  let digits = 1;
+  while (!isWhole && Number.isInteger(Number(percent.toFixed(digits)))) digits++;
+  return percent.toFixed(digits);
 }
 
 // Stops the run when any share is over the source's limit, naming those shares in one
@@ -66,10 +81,13 @@ export function safetyBrake(
 ): BrakeShare[] {
   const tripped = shares.filter((share) => trips(share, limit));
   if (tripped.length > 0 && !allowMissing) {
-    const described = tripped.map(describeShare);
+    const described = tripped.map(describeShare).join(" and ");
+    const [stop, check] = limit.found
+      ? [`the run found ${described}`, "that"]
+      : [`${described} would go`, "the drop"];
     throw new BrakeError(
-      `safety brake: ${described.join(" and ")} would go, so nothing was ` +
-        `changed. If the drop is real, rerun with --allow-missing.`,
+      `safety brake: ${stop}, so nothing was changed. If ${check} is real, rerun with ` +
+        `--allow-missing.`,
       { brakeStopped: tripped },
     );
   }
