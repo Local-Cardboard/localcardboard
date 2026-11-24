@@ -69,6 +69,11 @@ describe("searching names", () => {
     expect(await names("bolt —")).toEqual(BOLTS);
     expect(await names("bolt ★")).toEqual([]);
     expect(await names("bolt #")).toEqual([]);
+    // Scryfall: t:goblin date<2026-11-01 with ’ or “ gives the 547 cards it does with ',
+    // and with ʼ none (Nov 23, 2026; #572).
+    expect(await names("bolt ’")).toEqual(BOLTS);
+    expect(await names("bolt “")).toEqual(BOLTS);
+    expect(await names("bolt ʼ")).toEqual([]);
     expect(await names("lightning // bolt")).toEqual(
       BOLTS.filter((name) => name.includes("Lightning")),
     );
@@ -160,6 +165,8 @@ describe("searching names", () => {
     expect(await names("name:/fire \\/\\/ ice/")).toEqual(["Fire // Ice"]);
     expect(await names("name:/LIM-DÛL/")).toEqual(["Lim-Dûl's Hex", "Lim-Dûl the Necromancer"]);
     expect(await names("name:/lim-dul/")).toEqual([]);
+    // Scryfall: name:/urza’s/ finds the 38 cards name:/urza's/ does (Nov 23, 2026; #572).
+    expect(await names("name:/lim-dûl’s/")).toEqual(["Lim-Dûl's Hex"]);
     expect(await names("name:/\\bbolt\\b/")).toEqual([
       "Emeritus of Conflict // Lightning Bolt",
       "Lightning Bolt",

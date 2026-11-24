@@ -838,3 +838,51 @@ describe("rules text, keyword and flavour text words", () => {
     }
   });
 });
+
+// Scryfall (Nov 23, 2026, research note §2, "Quote marks"): a curly quote mark in a
+// value matches the straight one, plain, quoted or in a pattern. With date<2026-11-01,
+// o:don’t t:instant finds the 88 cards o:don't t:instant does, o:"can’t be blocked" the
+// 550 of o:"can't be blocked", o:'has “{t}: add' the 26 of o:'has "{t}: add', and
+// o:donʼt t:instant none; t:urza’s finds the 8 of t:urza's.
+describe("a curly quote mark in t:, o:, fo: and ft: (#572)", () => {
+  const KRYDLE = "Krydle of Baldur's Gate";
+
+  it("matches the straight one in rules text, a word, a phrase or a pattern", async () => {
+    expect(await names("o:doesn’t")).toEqual(["Alirios, Enraptured"]);
+    expect(await names("o:doesn‘t")).toEqual(await names("o:doesn't"));
+    expect(await names('o:"can’t be blocked"')).toEqual([KRYDLE]);
+    expect(await names("o:“can’t be blocked”")).toEqual([KRYDLE]);
+    expect(await names("o:/can’t be blocked/")).toEqual([KRYDLE]);
+    // Agents of HYDRA says it only in reminder text.
+    expect(await names('fo:"can’t be blocked"')).toEqual(["Agents of HYDRA", KRYDLE]);
+    expect(await names("fo:/can’t be blocked/")).toEqual(["Agents of HYDRA", KRYDLE]);
+  });
+
+  it("matches the straight one in flavour text, a double mark too", async () => {
+    // Firebolt: "There's more where that came from!"
+    expect(await names("ft:there’s")).toEqual(["Firebolt"]);
+    expect(await names("ft:'“there'")).toEqual(["Firebolt"]);
+    expect(await names("ft:/^“there’s/")).toEqual(["Firebolt"]);
+  });
+
+  it("matches the straight one in the type line, a known type's too", async () => {
+    await loadPrintings(database, typeWordLines);
+    const urzas = ["Urza's Mine", "Urza's Power Plant"];
+    expect(await names("t:urza’s")).toEqual(urzas);
+    expect(await names("t:“urza’s”")).toEqual(urzas);
+    expect(await names("t:/urza’s/")).toEqual(urzas);
+    expect(await names("t:land -t:urza’s")).toEqual(await names("t:land -t:urza's"));
+  });
+
+  it("matches whatever its capitals, with =, or negated", async () => {
+    expect(await names('O:"CAN’T BE BLOCKED"')).toEqual([KRYDLE]);
+    expect(await names('o="can’t be blocked"')).toEqual([KRYDLE]);
+    expect(await names(`!"${KRYDLE}" -o:"can’t be blocked"`)).toEqual([]);
+    expect(await names(`!"${KRYDLE}" -o:"can't be blocked"`)).toEqual([]);
+  });
+
+  it("leaves a mark that isn't a quote mark as written", async () => {
+    expect(await names('o:"canʼt be blocked"')).toEqual([]);
+    expect(await names('o:"can`t be blocked"')).toEqual([]);
+  });
+});
