@@ -53,8 +53,6 @@ function readsBackAs(text: string, term: Term): boolean {
 // What a term reads as; its treatment follows from these.
 const TERM_FIELDS = ["word", "typed", "comparison", "value", "form", "exact", "negated"] as const;
 
-// A quoted value goes back in its own kind of mark, which decides where it ends and
-// whether a lone mark before it opens a quote.
 function writeValue({ value, form, quote }: Term): string {
   if (form === "quoted") return `${quote}${value}${quote}`;
   if (form === "regex") return `/${value}/`;
