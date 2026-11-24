@@ -53,9 +53,12 @@ Check any entries newer than #619. A patch that only changes comments leaves the
 npm run prove:search-text                      # up to 4 pieces, 1,222,981 generated texts
 npm run prove:search-text -- --deep            # up to 5 pieces, 40,358,374 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
+npm run prove:search-text -- --workers 4       # on 4 worker threads
 ```
 
-The usual and deep scopes use up to four available CPUs. `--text` checks one text directly.
+The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. `--text` checks one text directly.
+
+Only one `--deep` run at a time is practical on this server. With 4 workers it took about 48 minutes alone, and five at the same time took three hours on Nov 24, 2026. Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
 
 Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. It is not part of `npm test`. CI runs the usual scope when a change touches `src/lib/search/`, `src/lib/scryfall/languages.ts` or this tool, and fails on a `BROKEN` line; a pass there doesn't replace `--deep`.
 
