@@ -90,8 +90,11 @@ describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
   });
 
   it("drops a typed curly apostrophe too", async () => {
-    // Scryfall: s:"urza’s saga" and s:"urza’ssaga" give usg's 335 cards (Nov 3, 2026).
+    // Scryfall: s:"urza’s saga" and s:"urza’ssaga" give usg's 335 cards (Nov 3, 2026),
+    // and so do s:"urza‘s saga" and s:urza‘ssaga (Nov 23, 2026; #572).
     expect(await names('s:"rise of the’eldrazi"')).toEqual(["Pestilence Demon"]);
+    expect(await names('s:"rise of the‘eldrazi"')).toEqual(["Pestilence Demon"]);
+    expect(await names('in:"rise of the‘eldrazi"')).toEqual(["Pestilence Demon"]);
   });
 
   it("squashes a set's name without its slashes and ampersands, but not its brackets", async () => {
