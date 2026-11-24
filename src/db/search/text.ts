@@ -124,11 +124,15 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
 // o:"landfall – whenever" date<2026-11-01 the 185 of o:"landfall — whenever". And o:
 // reads the text's minus signs as hyphens, so o:"-3:" date<2026-11-01 finds 103 cards
 // and o:"−3:" none, where fo:"−3:" finds the 103 and fo:"-3:" none (Nov 24, 2026). Only
-// a value holding a hyphen or a minus sign reads the text so, as replace() over every
-// printing's rules text costs about 20 ms (translate() about 115; Nov 24, 2026).
+// a pattern, or a word or phrase holding a hyphen or a minus sign, reads the text so, as
+// replace() over every printing's rules text costs about 20 ms (translate() about 115;
+// Nov 24, 2026). No other word or phrase can tell the two apart, but a pattern can
+// without holding either: on Scryfall o:/\u002d3:/ date<2026-11-01 finds the 103 cards
+// and o:/\u22123:/ date<2026-11-01 none (Nov 24, 2026).
 function textMatches(text: SQLWrapper, term: Term): SQL {
   const value = marksAsRead(term.value);
-  const searched = term.word === "o" && /[-−]/.test(value) ? sql`replace(${text}, '−', '-')` : text;
+  const reachesMinusSigns = term.form === "regex" || /[-−]/.test(value);
+  const searched = term.word === "o" && reachesMinusSigns ? sql`replace(${text}, '−', '-')` : text;
   if (term.form === "regex") {
     const pattern = postgresPattern(value);
     return sql`${searched} ~ ${pattern}`;
