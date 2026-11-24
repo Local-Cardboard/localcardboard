@@ -134,10 +134,9 @@ export function readAnyLength(text: string): SearchReading {
 // `o:non‑human date<2026-11-01` the 33 of `o:non-human`, where `t:goblin ‐c:r`
 // (U+2010), `‒c:r` (U+2012) and `−c:r` (U+2212) find nothing (Nov 24, 2026, #616). Nor
 // does it pair with a hyphen into an em dash, as two hyphens do: `t:dragon o:"‑‑"` and
-// `o:"-‑"` find nothing, where `o:"--"` finds 43 cards. Ours reads two hyphens together
-// as the em dash wherever it reads them, so one beside a hyphen stays a mark of its own
-// here (research note §2, "A non-breaking hyphen"; #642). It is one UTF-16 unit, as a
-// hyphen is, so each stretch of text stays where it was.
+// `o:"-‑"` find nothing, where `o:"--"` finds 43 cards. Ours reads any two hyphens as an
+// em dash, so one beside a hyphen stays a mark of its own (research note §2, "A
+// non-breaking hyphen"; #642).
 const NON_BREAKING_HYPHEN = /(?<![-\u2011])\u2011(?![-\u2011])/g;
 
 export function textAsRead(text: string): string {

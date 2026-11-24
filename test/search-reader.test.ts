@@ -1299,7 +1299,6 @@ describe("a non-breaking hyphen (#616)", () => {
   it("never pairs one with a hyphen into an em dash", () => {
     // Scryfall finds nothing for t:dragon o:"‑‑", o:"-‑", o:‑‑ or o:/‑‑/, where
     // o:"--" finds 43 cards, and t:pest -‑blex gives the 7 Pests but Blex (Nov 24, 2026).
-    // Ours reads two hyphens together as an em dash, so one beside a hyphen stays a mark.
     const pair = `${NON_BREAKING_HYPHEN}${NON_BREAKING_HYPHEN}`;
     expect(only(`o:"${pair}"`).value).toBe(pair);
     expect(only(`o:"-${NON_BREAKING_HYPHEN}"`).value).toBe(`-${NON_BREAKING_HYPHEN}`);
