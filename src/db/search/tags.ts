@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { holdsControlCharacter } from "@/db/fold";
 import { cardPrinting, tag, tagging } from "@/db/schema";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import type { Term } from "@/lib/search/reader";
@@ -73,8 +74,10 @@ function namedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]): SQ
   const value = squashed(sql`${term.value}::text`);
   const name = squashed(sql`name`);
   const shown = notHidden(tag.id, hiddenTags);
+  const nameable = holdsControlCharacter(term.value) ? sql`FALSE` : sql`TRUE`;
   return sql`SELECT ${tag.id} FROM ${tag}
     WHERE ${tag.kind} = ${kind}
+      AND ${nameable}
       AND ${shown}
       AND ${value} IN (
         SELECT ${name} FROM unnest(ARRAY[${tag.slug}, ${tag.label}] || ${tag.aliases}) AS name)`;

@@ -1,5 +1,4 @@
-import { sql } from "drizzle-orm";
-import { funnyPrinting } from "./joke-printings";
+import { funnyCard } from "./joke-printings";
 import { setTypeIs } from "./set-lookup";
 import type { WordGroup } from "./word-group";
 
@@ -12,7 +11,6 @@ export const setKindWords: WordGroup = {
     alchemy: () => setTypeIs("alchemy"),
     masterpiece: () => setTypeIs("masterpiece"),
     memorabilia: () => setTypeIs("memorabilia"),
-    // False for a printing with no oracle ID (decision 47), so -is:funny keeps it.
-    funny: () => sql`COALESCE(${funnyPrinting}, false)`,
+    funny: () => funnyCard,
   },
 };

@@ -1,5 +1,5 @@
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   clearDisplayOption,
   displayOptionsOf,
@@ -341,6 +341,24 @@ describe("writing search text", () => {
       const first = read(text).root;
       expect(withoutSpans(read(writeSearch(first)).root), text).toEqual(withoutSpans(first));
     }
+  });
+
+  it("writes a quoted term built outside the reader with its kind of quote mark", () => {
+    const term: Term = {
+      type: "term",
+      word: "o",
+      typed: "o",
+      comparison: ":",
+      value: "enters tapped",
+      form: "quoted",
+      quote: "'",
+      exact: false,
+      negated: false,
+      span: { start: 0, end: 0 },
+      treatment: { kind: "searched" },
+    };
+    expect(writeSearch(term)).toBe("o:'enters tapped'");
+    expectTypeOf({ ...term, quote: undefined }).not.toExtend<Term>();
   });
 
   it("writes a term whose minus sign a minus sign before its brackets undid so it reads back", () => {
@@ -1162,5 +1180,11 @@ describe("the length limit", () => {
     expect(readSearch("û".repeat(1000)).ok).toBe(true);
     expect(readSearch("🔥".repeat(1000)).ok).toBe(true);
     expect(readSearch("🔥".repeat(1001)).ok).toBe(false);
+  });
+
+  it("refuses text over 1,000 characters that holds a NUL for the NUL", () => {
+    for (const text of [`${"a".repeat(1000)}\0`, `\0${"a".repeat(1000)}`]) {
+      expect(readSearch(text)).toMatchObject({ ok: false, reason: "nul-character" });
+    }
   });
 });
