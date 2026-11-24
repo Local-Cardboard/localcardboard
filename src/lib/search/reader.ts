@@ -1,5 +1,5 @@
 import { LEADING_NUMBER } from "./stats";
-import { canonicalWord, splitsAtNumber, treatTerm, type Treatment } from "./words";
+import { canonicalWord, readsPlainValue, splitsAtNumber, treatTerm, type Treatment } from "./words";
 
 // Reads search text into parts: terms, joined into groups by "and" and "or", each
 // remembering the stretch of text it came from, so the writer can change one part
@@ -295,7 +295,8 @@ class Reader {
     if (keyed) {
       const typed = keyed[1]!;
       this.pos += keyed[0].length;
-      const read = this.value(true);
+      const word = canonicalWord(typed) ?? typed.toLowerCase();
+      const read = this.value(!readsPlainValue(word));
       // A word and a colon with nothing after them is a name word, as on Scryfall:
       // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured Nov 4,
       // 2026, #184). With another comparison Scryfall finds nothing, so it is skipped.
@@ -312,7 +313,6 @@ class Reader {
         });
       }
       if (read.value === "") return this.skip(start, this.pos, "has no value");
-      const word = canonicalWord(typed) ?? typed.toLowerCase();
       const { form, quote } = read;
       // A number word's plain value (the words module's comparesNumbers) is cut off where
       // its number ends, as Scryfall's reader does, and what follows read as more search

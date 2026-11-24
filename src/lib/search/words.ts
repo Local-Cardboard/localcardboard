@@ -5,7 +5,7 @@
 // ignored as "not built yet" and names the ticket that builds it (`ticket: 42`); since
 // M8 every word is built or has no data. Building a word marks it `built`;
 // docs/agents/search-words.md has the steps and the pieces to reuse.
-import { readColours, readProducedMana } from "./colours";
+import { readColours, readProducedMana, withoutMarks } from "./colours";
 import { readDate } from "./dates";
 import { readLanguage } from "./languages";
 import { readDevotion, readManaCost } from "./mana";
@@ -56,6 +56,9 @@ interface WordSpec extends ValueSpec {
   // false for a word that ignores a quoted value, as Scryfall's is:, has: and not: do:
   // is:"foil" is ignored with "Unknown keyword “is”" (Nov 23, 2026).
   takesQuotes?: false;
+  // Whether its value is plain text even where it starts with a slash, as Scryfall reads
+  // the colour words': t:dragon c:/b/u is c:bu, and c:/b r/ is c:/b and r/ (Nov 23, 2026).
+  plainValue?: boolean;
   // Whether it compares numbers. Scryfall's reader cuts a number word's plain value off
   // where its number ends (reader.ts, splitsAtNumber). Its number words take no plus
   // sign: with : or = they ignore `pow=+1` ("Unknown keyword “pow”"), and with any other
@@ -108,6 +111,8 @@ function valueProblemOf(
 ): WordSpec["valueProblem"] {
   return (value, comparison) => problemOf(reader(value, comparison));
 }
+
+const colourProblem = valueProblemOf((value) => readColours(withoutMarks(value)));
 
 const EQUALS: Comparison[] = [":", "="];
 
@@ -414,12 +419,14 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   c: {
     aliases: ["color", "colors", "colour", "colours"],
     built: true,
-    valueProblem: valueProblemOf(readColours),
+    plainValue: true,
+    valueProblem: colourProblem,
   },
   id: {
     aliases: ["identity", "ci", "commander"],
     built: true,
-    valueProblem: valueProblemOf(readColours),
+    plainValue: true,
+    valueProblem: colourProblem,
   },
   m: { aliases: ["mana"], built: true, valueProblem: valueProblemOf(readManaCost) },
   mv: {
@@ -429,7 +436,11 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     valueProblem: valueProblemOf(readManaValue),
   },
   devotion: { built: true, valueProblem: valueProblemOf(readDevotion) },
-  produces: { built: true, valueProblem: valueProblemOf(readProducedMana) },
+  produces: {
+    built: true,
+    plainValue: true,
+    valueProblem: valueProblemOf((value) => readProducedMana(withoutMarks(value))),
+  },
   ...statWords,
   ...textWords,
   // Sets, rarity, formats and dates (#40, built in five parts: #70 to #74), one
@@ -820,6 +831,12 @@ export function isPlusSignedNumber(word: string, value: string): boolean {
 // ends: a number word's (reader.ts).
 export function splitsAtNumber(word: string): boolean {
   return wordSpec(word)?.comparesNumbers === true;
+}
+
+// Whether the reader reads the canonical word's value as plain text where it starts
+// with a slash, not as a pattern (reader.ts).
+export function readsPlainValue(word: string): boolean {
+  return wordSpec(word)?.plainValue === true;
 }
 
 // How search treats a term, from its canonical search word (or the word as typed

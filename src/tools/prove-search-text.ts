@@ -56,6 +56,7 @@ const PIECES = [
   "!",
   "/", // with o: before it, the start or end of a pattern
   "o:",
+  "c:", // a colour word, whose value is plain text from a slash too
   "cn:8", // a number word, whose value is cut off where its number ends
   // A word that negates its own term, over an is: value, which ends at any mark but `_`
   // or a lone `-`: `not:x'a`, `not:x--` and `not:x++` read the rest as more text.
