@@ -417,8 +417,8 @@ describe("produces:", () => {
     }
   });
 
-  // Scryfall drops "." from a colour value, so its produces=1.5 names “1” (Nov 23,
-  // 2026); we name the lowest character, “.” (#580).
+  // Scryfall's produces=1.5 names “1”, reading past the "." (Nov 23, 2026); ours names
+  // the lowest character, “.” (#580).
   it("ignores a number with letters or decimals, with a warning", async () => {
     for (const [text, reason] of [
       ["produces:2w", 'produces: unknown mana colour "2"'],

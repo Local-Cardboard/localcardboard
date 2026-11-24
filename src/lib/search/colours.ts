@@ -116,9 +116,9 @@ export type ProducedMana =
 // colour group's name, a number of kinds of mana, colourless counting as one, or m.
 // Scryfall's produces:white gives produces:w's 416 lands and produces:azorius
 // produces:wu's 223, but produces:colorless and produces:colourless are ignored;
-// !"Coral Atoll" ({U} and {C}) is produces=2 and produces:m. It reads any other number
-// than one digit from 0 to 6 as colour letters it doesn't know (produces=7,
-// produces=05; Nov 23, 2026).
+// !"Coral Atoll" ({U} and {C}) is produces=2 and produces:m. A number of kinds is one
+// digit from 0 to 6: Scryfall reads any other number as colour letters it doesn't know
+// (produces=7, produces=05; Nov 23, 2026).
 export function readProducedMana(typed: string): Read<ProducedMana> {
   const value = typed.toLowerCase();
   if (/^[0-6]$/.test(value)) return { ok: true, value: { kind: "count", count: Number(value) } };
