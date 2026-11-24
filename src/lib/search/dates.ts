@@ -22,7 +22,7 @@ export function readDate(value: string): Period | "invalid" | undefined {
   const day = match[3] === undefined ? undefined : Number(match[3]);
   if (month !== undefined && (month < 1 || month > 12)) return "invalid";
   if (day !== undefined && (day < 1 || day > 31)) return "invalid";
-  if (month === undefined) return { first: `${year}-01-01`, last: `${year}-12-31` };
+  if (month === undefined) return { first: isoDay(year, 1, 1), last: isoDay(year, 12, 31) };
   if (day === undefined) {
     return { first: isoDay(year, month, 1), last: isoDay(year, month + 1, 0) };
   }
