@@ -279,6 +279,8 @@ describe("reading search text", () => {
     expect(outline(read("pow>cmca").root)).toBe("and(pow>cmc, name:a)");
     expect(outline(read("mv>powx").root)).toBe("and(mv>pow, name:x)");
     expect(outline(read("pow>xtou").root)).toBe("and(pow>x, name:tou)");
+    // We differ (#628): Scryfall reads usd>toux as usd>tou x (223 cards each), as it
+    // compares any number word with a stat; here only the stats and mv take one.
     expect(outline(read("usd>toux").root)).toBe("usd>toux");
   });
 
