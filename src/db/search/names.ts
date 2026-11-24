@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { foldName, holdsControlCharacter, marksAsRead, unaccentedLower } from "@/db/fold";
 import { rows, type TimedRead } from "@/db/query";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, flavorNameOf } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readAnyLength, type Part, type Term } from "@/lib/search/reader";
@@ -22,6 +22,12 @@ export const nameWords: WordGroup = {
 // each, a typed mark is read as Scryfall reads it (marksAsRead): on Scryfall !“Urza’s
 // Saga” finds Urza's Saga (Nov 23, 2026), and name:/human–time/ Human—Time Lord
 // Meta-Crisis (Nov 24, 2026).
+//
+// Each but a pattern also matches the printing's flavour name, as on Scryfall (research
+// note §2, "Flavour names"; #614): `felix` finds Barrowgoyf by its sld 2702 printing,
+// "Feral Felix". A plain word matches inside the whole flavour name, every face's, and
+// a quoted phrase inside the front face's alone; an exact name is the whole flavour
+// name, not one face's.
 function nameCondition(term: Term): SQL {
   const read = marksAsRead(term.value);
   if (term.form === "regex") {
@@ -31,7 +37,9 @@ function nameCondition(term: Term): SQL {
   const value = sql`${read}::text`;
   if (term.exact) {
     const folded = unaccentedLower(value);
-    return sql`${cardPrinting.exactNames} @> ARRAY[${folded}]`;
+    const isFlavorName = sql`${unaccentedLower(flavorName.whole)} = ${folded}`;
+    const inFlavorName = flavorNameHolds(foldName(value), isFlavorName);
+    return sql`(${cardPrinting.exactNames} @> ARRAY[${folded}] OR ${inFlavorName})`;
   }
   if (holdsControlCharacter(read)) return sql`FALSE`;
   // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds
@@ -39,7 +47,20 @@ function nameCondition(term: Term): SQL {
   // digits left matches none.
   if (PUNCTUATION_ONLY.test(read)) return sql`TRUE`;
   const folded = foldName(value);
-  return sql`(${folded} <> '' AND ${cardPrinting.foldedName} LIKE '%' || ${folded} || '%')`;
+  const inFront = sql`${foldName(flavorName.front)} LIKE '%' || ${folded} || '%'`;
+  const inFlavorName = flavorNameHolds(folded, term.form === "quoted" ? inFront : sql`TRUE`);
+  return sql`(${folded} <> '' AND (${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'
+    OR ${inFlavorName}))`;
+}
+
+const flavorName = flavorNameOf(cardPrinting);
+
+// Whether the printing has a flavour name, its folded whole holds `folded`, and `test`
+// holds. The folded flavour name index answers the first two, which every flavour name
+// `test` accepts passes.
+function flavorNameHolds(folded: SQL, test: SQL): SQL {
+  return sql`(${flavorName.present} AND ${flavorName.folded} LIKE '%' || ${folded} || '%'
+    AND ${test})`;
 }
 
 // Punctuation, as Scryfall drops it from a name word: ASCII marks and the three others

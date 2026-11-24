@@ -1,4 +1,4 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import {
   boolean,
   char,
@@ -307,6 +307,27 @@ const nameLowered = unaccentedLower(sql`data->>'name'`);
 // Each face's flavour text, null for a face without, for the flavour text column.
 const flavorTexts = faceTexts("flavor_text");
 
+// A printing's flavour name as name words read it (#614; research note §2, "Flavour
+// names"): `whole` is the card's own, else its faces' joined by " // " as its name joins
+// them, a face without one left out; `front` is the card's own, else its first face's.
+// `folded` is `whole` folded as plain name words fold, the expression the folded flavour
+// name index holds. `present`, read from the row, says whether the printing has one.
+export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWrapper }) {
+  const { data, presentFields } = printing;
+  const faces = Array.from({ length: MOST_FACES }, (_, number) => {
+    const face = sql.raw(String(number));
+    return sql`COALESCE(' // ' || (${data}->'card_faces'->${face}->>'flavor_name'), '')`;
+  });
+  const joinedFaces = sql`NULLIF(substr(${sql.join(faces, sql` || `)}, 5), '')`;
+  const whole = sql`COALESCE(${data}->>'flavor_name', ${joinedFaces})`;
+  return {
+    present: sql`${presentFields} @> ARRAY['flavor_name']::text[]`,
+    whole,
+    front: sql`COALESCE(${data}->>'flavor_name', ${data}->'card_faces'->0->>'flavor_name')`,
+    folded: foldName(whole),
+  };
+}
+
 // One row per paper printing in Scryfall's Default Cards file. Never deleted:
 // a printing that disappears from the file gets `missing_since` instead.
 export const cardPrinting = pgTable(
@@ -590,6 +611,12 @@ export const cardPrinting = pgTable(
     // Trigrams let a word match inside names without reading every row.
     index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
     index("card_printing_exact_names_idx").using("gin", table.exactNames),
+    // And a flavour name, on the printings that have one (711 of 110,861 in the Nov 4,
+    // 2026 card data): an index, not a column, which would rewrite every printing
+    // (decision 120).
+    index("card_printing_folded_flavor_name_idx")
+      .using("gin", sql`${flavorNameOf(table).folded} gin_trgm_ops`)
+      .where(flavorNameOf(table).present),
     // And an a: word match inside artists.
     index("card_printing_folded_artist_idx").using("gin", table.foldedArtist.op("gin_trgm_ops")),
     // And a wm: word find its watermark.

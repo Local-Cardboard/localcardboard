@@ -327,9 +327,9 @@ describe("searching flavour names", () => {
     expect(await names('!"bridge of khazad-dum"')).toEqual(["Wasteland"]);
   });
 
-  // Scryfall: felix shows Barrowgoyf by sld 2702, felix unique:prints gives that one of
-  // its printings, and t:lhurgoyf -felix still finds Barrowgoyf, its 69 printings but
-  // sld 2702 with unique:prints.
+  // Scryfall: felix shows Barrowgoyf by sld 2702, and felix unique:prints gives that one
+  // of its printings; t:lhurgoyf -felix still finds Barrowgoyf, and with unique:prints
+  // gives t:lhurgoyf's 69 printings but sld 2702.
   it("matches each printing by its own flavour name", async () => {
     await loadPrintings(database, [felix]);
     expect((await find("felix")).cards.map((card) => card.printing.scryfallId)).toEqual([felixId]);
