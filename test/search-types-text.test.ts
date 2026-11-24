@@ -654,6 +654,22 @@ describe("kw: (keyword abilities)", () => {
     }
   });
 
+  it("ignores a keyword holding a control character, with a warning", async () => {
+    // Scryfall: kw:fly U+0001 ing finds every card, warning "Unknown keyword “fly U+0001
+    // ing”" (Nov 24, 2026).
+    const text = "kw:fly\x01ing";
+    const result = await find(`${text} t:lizard`);
+    expect(result.cards.map((card) => card.name)).toEqual(["Sprouting Thrinax"]);
+    expect(result.warnings).toEqual([
+      {
+        text,
+        kind: "unknown",
+        reason: 'unknown keyword "fly\x01ing"',
+        span: { start: 0, end: text.length },
+      },
+    ]);
+  });
+
   it("ignores spaces, hyphens and other marks in a keyword, as Scryfall does", async () => {
     // Scryfall gives kw:firststrike, kw:first_strike and kw:"first-strike" the same 398
     // cards as kw:"first strike" (Oct 30, 2026).

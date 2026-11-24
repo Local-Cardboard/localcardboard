@@ -58,6 +58,12 @@ describe("a (artist)", () => {
     }
   });
 
+  it("matches no artist with a value holding a control character", async () => {
+    // Scryfall: a:rk U+0001 post finds nothing (Nov 24, 2026).
+    expect(await names("a:av\x01on")).toEqual([]);
+    expect(await names('a:"john\x01avon"')).toEqual([]);
+  });
+
   it("matches any of a printing's artists, on either face", async () => {
     // Scryfall: !"Ojer Kaslem, Deepest Growth" a:mendoza and a:lockwood find lci 318,
     // whose faces have different artists; a:"avon & david" finds Illusion // Reality,
