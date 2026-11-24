@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #619 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,222,981 generated texts, and with `--deep` on 40,358,374.
+PR #648 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,222,981 generated texts. It changed which characters a colour word's value drops (`withoutMarks`), so which colour terms are searched, not where any term or value begins or ends; PR #619 checked them with `--deep` on 40,358,374.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ See the newest change to the covered code:
 git log --oneline -3 -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
 ```
 
-Check any entries newer than #619. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
+Check any entries newer than #648. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
 
 ## Run it
 
