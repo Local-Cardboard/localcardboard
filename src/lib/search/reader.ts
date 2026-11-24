@@ -136,13 +136,13 @@ export function readAnyLength(text: string): SearchReading {
 // does it pair with a hyphen into an em dash, as two hyphens do: `t:dragon o:"‑‑"` and
 // `o:"-‑"` find nothing, where `o:"--"` finds 43 cards. Ours reads two hyphens together
 // as the em dash wherever it reads them, so one beside a hyphen stays a mark of its own
-// here (research note §2, "Other typed marks"). It is one UTF-16 unit, as a hyphen is,
-// so each stretch of text stays where it was.
+// here (research note §2, "A non-breaking hyphen"; #642). It is one UTF-16 unit, as a
+// hyphen is, so each stretch of text stays where it was.
+const NON_BREAKING_HYPHEN = /(?<![-\u2011])\u2011(?![-\u2011])/g;
+
 export function textAsRead(text: string): string {
   return text.replace(NON_BREAKING_HYPHEN, "-");
 }
-
-const NON_BREAKING_HYPHEN = /(?<![-\u2011])\u2011(?![-\u2011])/g;
 
 // A search word and its comparison, e.g. `usd>=`. A hyphen after the word's first
 // character is part of it, as on Scryfall: `flavor-text:x` is `ft:x`, and `colo-r:b` an
