@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { straightQuoteMarks } from "@/db/fold";
 import { cardPrinting, cardSet } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { inList } from "./compare";
@@ -39,10 +40,11 @@ const squashedName = (set: typeof cardSet | typeof named): SQL =>
 // whole name, whatever its capitals, by its name squashed, or by one of Scryfall's set
 // nicknames (#167; set-nicknames.ts).
 function isNamed(set: typeof cardSet | typeof named, value: string): SQL {
-  const squashedValue = squashed(value);
-  const byName = sql`${set.code} = lower(${value}) OR lower(${set.name}) = lower(${value})
+  const straight = straightQuoteMarks(value);
+  const squashedValue = squashed(straight);
+  const byName = sql`${set.code} = lower(${straight}) OR lower(${set.name}) = lower(${straight})
     OR ${squashedName(set)} = ${squashedValue}`;
-  const nicknamed = setNicknameOf(value);
+  const nicknamed = setNicknameOf(straight);
   return nicknamed === undefined
     ? sql`(${byName})`
     : sql`(${byName} OR ${set.code} = ${nicknamed})`;

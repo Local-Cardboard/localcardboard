@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldName, unaccentedLower } from "@/db/fold";
+import { foldName, straightQuoteMarks, unaccentedLower } from "@/db/fold";
 import { rows, type TimedRead } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
@@ -18,24 +18,24 @@ export const nameWords: WordGroup = {
 // name (`!`) is a whole name or one face's name, ignoring only accents and capitals,
 // so `!wasteland` doesn't find Waste Land. A pattern runs over the whole name as
 // written, faces joined by " // " and accents kept: on Scryfall
-// name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/ nothing.
+// name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/ nothing. In
+// each, a curly quote mark is the straight one: on Scryfall !“Urza’s Saga” finds Urza's
+// Saga (Nov 23, 2026).
 function nameCondition(term: Term): SQL {
+  const straight = straightQuoteMarks(term.value);
   if (term.form === "regex") {
-    const pattern = postgresPattern(term.value);
+    const pattern = postgresPattern(straight);
     return sql`${cardPrinting.name} ~ ${pattern}`;
   }
-  const value = sql`${term.value}::text`;
+  const value = sql`${straight}::text`;
   if (term.exact) {
-    // A curly quote mark matches the straight one, which is the only kind card names use:
-    // on Scryfall !‘Henzie “Toolbox” Torre’ and !“Urza’s Saga” find the card (Nov 23, 2026).
-    const straight = term.value.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
-    const folded = unaccentedLower(sql`${straight}::text`);
+    const folded = unaccentedLower(value);
     return sql`${cardPrinting.exactNames} @> ARRAY[${folded}]`;
   }
   // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds
   // Fire // Ice and Sword of Fire and Ice (#184). Any other word with no letters or
   // digits left matches none.
-  if (PUNCTUATION_ONLY.test(term.value)) return sql`TRUE`;
+  if (PUNCTUATION_ONLY.test(straight)) return sql`TRUE`;
   const folded = foldName(value);
   return sql`(${folded} <> '' AND ${cardPrinting.foldedName} LIKE '%' || ${folded} || '%')`;
 }
