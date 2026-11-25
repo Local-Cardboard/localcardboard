@@ -11,7 +11,7 @@ A typed name word drops only the characters Scryfall was measured dropping (`nam
 
 - Folding the stored names so in a column would add a generated column to `card_printing`, which rewrites every printing in one statement (decision 120).
 - Words that keep such a character are rare, and so are the names that could match one: of the names in the full card database, two hold one, +2 Mace and Bosses + Events, each a `+`, and no flavour name in a Latin script does. A word with a letter or a digit is looked up through the index first: `+2` took 0.09 s on a copy of the full card database (Nov 24, 2026).
-- Scryfall keeps the characters it wasn't measured dropping: every mark outside ASCII it was asked about but `… « » ¿ ¡ ® ꞉`, the dashes, the curly quote marks, U+0085, U+200B and U+FEFF, and the dashes U+2010, U+2012 and U+2212 inside a word (#643), and a word in Japanese finds the printing whose flavour name holds it (#637). So the list holds what is dropped, and a character found dropped later joins it.
+- Scryfall keeps the characters it wasn't measured dropping. Of the characters outside ASCII it was asked about, it drops only `… « » ¿ ¡ ® ꞉`, an en or em dash, the curly quote marks, U+0085, U+200B, U+FEFF and a non-breaking hyphen, which it reads as a hyphen (#616). It keeps U+2010, U+2012 and U+2212 inside a word (#643), and a word in Japanese finds the printing whose flavour name holds it (#637). So the list holds what is dropped, and a character found dropped later joins it.
 
 **Considered options:**
 

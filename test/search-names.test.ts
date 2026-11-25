@@ -81,6 +81,9 @@ describe("searching names", () => {
     );
     // Scryfall: t:dragon date<2026-11-01 with …, «, », ¿, ¡ or ® gives its 428 cards, and
     // drag…on the 151 of dragon (Nov 24, 2026; #620).
+    // Scryfall: lim‑dul, with a non-breaking hyphen, finds the 8 cards lim-dul does
+    // (Nov 24, 2026; #616, #643).
+    expect(await names("lim‑dul")).toEqual(await names("lim-dul"));
     for (const mark of ["…", "«", "»", "¿", "¡", "®"]) {
       expect(await names(`bolt ${mark}`), mark).toEqual(BOLTS);
       expect(await names(`bo${mark}lt`), mark).toEqual(BOLTS);

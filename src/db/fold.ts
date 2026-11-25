@@ -30,11 +30,12 @@ export function foldName(text: SQL): SQL {
 
 // What Scryfall drops from a name word and from the name it is matched with: a space,
 // every ASCII mark but # + = ^ and ~, … « » ¿ ¡ ® ꞉, the dashes, the curly quote marks,
-// U+0085 and a zero-width space. It keeps every other character, so the name must hold
-// it too: on Scryfall `+` finds +2 Mace alone, `drag…on` the 151 cards of t:dragon
-// date<2026-11-01 `dragon`, and `drag·on`, `drag★on`, `drag©on` and `drag` U+00AD `on`
-// nothing (research note §2, "Marks in a name word"; Nov 24, 2026).
-const DROPPED_FROM_NAMES = ` !"$%&'()*,-./:;<>?@[\\]_\`{|}…«»¿¡®꞉–—‘’“”\u0085\u200b`;
+// U+0085, a zero-width space, and a non-breaking hyphen, which it reads as a hyphen
+// (#616). It keeps every other character, so the name must hold it too: on Scryfall `+`
+// finds +2 Mace alone, `drag…on` the 151 cards of t:dragon date<2026-11-01 `dragon`, and
+// `drag·on`, `drag★on`, `drag©on` and `drag` U+00AD `on` nothing (research note §2,
+// "Marks in a name word"; Nov 24, 2026).
+const DROPPED_FROM_NAMES = ` !"$%&'()*,-./:;<>?@[\\]_\`{|}…«»¿¡®꞉–—‘’“”\u0085\u200b\u2011`;
 const DROPPED = new Set(DROPPED_FROM_NAMES);
 
 // A typed name word as Scryfall matches it: unaccentedLower's fold, without what it drops.
