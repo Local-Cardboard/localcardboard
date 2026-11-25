@@ -46,14 +46,39 @@ export const LEADING_SIDE = new RegExp(`^(${longestFirst.join("|")})`, "i");
 // +0e or +x, which Scryfall keeps whole (research note §2).
 export const PLUS_SIGNED = /^\+[\d.*x]/i;
 
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57;
+}
+
+function isAsciiDigitOrDot(code: number): boolean {
+  return (code >= 48 && code <= 57) || code === 46;
+}
+
 // Where Scryfall ends a number word's plain value: after its number's run of digits and
 // dots, a lone star or X counting as one. The reader reads the rest as more search text:
 // cn:84a is cn:84 a, pow=xx pow=x x, prints>xa prints>x a and pow=.x pow=. x (research
 // note §2).
-export const LEADING_NUMBER = /^(-?[\d.]+|[*x])/i;
-
-function isAsciiDigit(code: number): boolean {
-  return code >= 48 && code <= 57;
+export function leadingNumber(value: string): string | undefined {
+  const len = value.length;
+  if (len === 0) return undefined;
+  const first = value.charCodeAt(0);
+  if (isAsciiDigitOrDot(first)) {
+    let i = 1;
+    while (i < len && isAsciiDigitOrDot(value.charCodeAt(i))) i += 1;
+    return i === len ? value : value.slice(0, i);
+  }
+  if (first === 45) {
+    if (len > 1 && isAsciiDigitOrDot(value.charCodeAt(1))) {
+      let i = 2;
+      while (i < len && isAsciiDigitOrDot(value.charCodeAt(i))) i += 1;
+      return i === len ? value : value.slice(0, i);
+    }
+    return undefined;
+  }
+  if (first === 42 || first === 120 || first === 88) {
+    return len === 1 ? value : value[0]!;
+  }
+  return undefined;
 }
 
 // A lone star or X reads as 0 in every number word, as the lookup columns read a * or X
