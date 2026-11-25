@@ -1,0 +1,223 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  type DocReference,
+  docReferences,
+  isCodeFile,
+  isMissing,
+  type Repository,
+  topLevelNames,
+} from "./doc-names";
+
+// The docs name files and code in backticks, and a file moved or a function renamed
+// leaves the doc pointing at nothing, without anything else failing.
+
+const example: Repository = {
+  has: (path) =>
+    ["src/lib", "src/lib/http-client.ts", "src/tools/prove-search-text.ts"].includes(path),
+  declares: (name) => ["createHttpClient", "searchSetData"].includes(name),
+};
+
+function cited(text: string, file = "docs/agents/example.md"): string[] {
+  return docReferences(file, text).map(({ raw }) => raw);
+}
+
+function missing(text: string, file = "docs/agents/example.md"): string[] {
+  return docReferences(file, text)
+    .filter((reference) => isMissing(reference, example))
+    .map(({ raw }) => raw);
+}
+
+function adr(status: string, body: string): string {
+  return `---\nstatus: ${status}\ndate: Nov 1, 2026\n---\n\n# A decision\n\n${body}`;
+}
+
+describe("a doc's names", () => {
+  it("finds a path the repository lacks, with its line", () => {
+    const text = "# Example\n\nReads `src/lib/http-client.ts`, not `src/lib/does-not-exist.ts`.";
+    expect(
+      docReferences("docs/agents/example.md", text).filter((reference) =>
+        isMissing(reference, example),
+      ),
+    ).toEqual([
+      {
+        kind: "path",
+        file: "docs/agents/example.md",
+        line: 3,
+        raw: "src/lib/does-not-exist.ts",
+        path: "src/lib/does-not-exist.ts",
+      },
+    ]);
+  });
+
+  it("reads a folder, a :line and a code file without its extension as the path they name", () => {
+    expect(
+      missing("`src/lib/`, `src/lib/http-client.ts:52`, `src/tools/prove-search-text`"),
+    ).toEqual([]);
+    expect(missing("`src/lib/http-client` and `src/lib/gone/`")).toEqual(["src/lib/gone/"]);
+  });
+
+  it("finds a code name no code file declares", () => {
+    expect(missing("Tests call `searchSetData()` and `nonExistentRepoHelper()`.")).toEqual([
+      "nonExistentRepoHelper()",
+    ]);
+    expect(
+      missing("`createHttpClient` and `missingHelper` (`src/lib/http-client.ts`) fetch."),
+    ).toEqual(["missingHelper"]);
+  });
+
+  it("reads a bare name as code only in a sentence that names a code file", () => {
+    expect(cited("`useEffect` runs after `getBoundingClientRect` measures.")).toEqual([]);
+    expect(cited("`fetchJson` is in `src/lib/http-client.ts`. `PageProps` isn't.")).toEqual([
+      "fetchJson",
+      "src/lib/http-client.ts",
+    ]);
+    expect(cited("`autoMemoryEnabled` in `.claude/settings.json`")).toEqual([
+      ".claude/settings.json",
+    ]);
+    expect(
+      cited("`readsAnswer` prints `Did you mean? Search: x` (`src/lib/http-client.ts`)"),
+    ).toEqual(["readsAnswer", "src/lib/http-client.ts"]);
+  });
+
+  it("takes camelCase, PascalCase of two words or more and CONSTANT_CASE as code names", () => {
+    const shaped = "`cardKey`, `WordGroup`, `LEADING_NUMBER`, `WordSpec<T>` and `readDate(text)`";
+    const unshaped =
+      "`search`, `Read<T>`, `pg_trgm`, `copy.finish`, `vi.stubGlobal`, `COALESCE(x, y)`";
+    expect(cited(`${shaped} (\`src/lib/http-client.ts\`)`)).toEqual([
+      "cardKey",
+      "WordGroup",
+      "LEADING_NUMBER",
+      "WordSpec<T>",
+      "readDate(text)",
+      "src/lib/http-client.ts",
+    ]);
+    expect(cited(`${unshaped} (\`src/lib/http-client.ts\`)`)).toEqual(["src/lib/http-client.ts"]);
+  });
+
+  it("leaves out globs, placeholders and commands", () => {
+    expect(
+      cited(
+        "`src/imports/*.ts`, `test/search-<group>.test.ts`, `src/{a,b}.ts`, `src/a?.ts`, `src/tools/pre-push.ts --no-verify`",
+      ),
+    ).toEqual([]);
+  });
+
+  it("leaves out fenced code blocks", () => {
+    const text = [
+      "```sh",
+      "cat `src/lib/gone.ts` # `nonExistentRepoHelper()`",
+      "```",
+      "",
+      "`src/lib/also-gone.ts`",
+    ].join("\n");
+    expect(docReferences("docs/agents/example.md", text)).toEqual([
+      {
+        kind: "path",
+        file: "docs/agents/example.md",
+        line: 5,
+        raw: "src/lib/also-gone.ts",
+        path: "src/lib/also-gone.ts",
+      },
+    ]);
+  });
+
+  it("reads an ADR only while it is accepted", () => {
+    const body = "Uses `src/lib/gone.ts`.\n\n**Why:** a reason.\n";
+    expect(missing(adr("accepted", body), "docs/adr/0999-example.md")).toEqual(["src/lib/gone.ts"]);
+    expect(cited(adr("withdrawn", body), "docs/adr/0999-example.md")).toEqual([]);
+    expect(cited(adr("superseded by 0095", body), "docs/adr/0999-example.md")).toEqual([]);
+  });
+
+  it("reads an ADR's decision, not the history its Why and Changes keep", () => {
+    const body = [
+      "`src/lib/http-client.ts` stays.",
+      "",
+      "**Why:**",
+      "",
+      "- `test/dev/motion-inspector/video-capture.test.ts` left `window` set.",
+      "",
+      "**Changes:**",
+      "",
+      "- Nov 23, 2026: `src/dev` went with the motion inspector.",
+    ].join("\n");
+    expect(cited(adr("accepted", body), "docs/adr/0999-example.md")).toEqual([
+      "src/lib/http-client.ts",
+    ]);
+    expect(cited(body, "docs/agents/example.md")).toEqual([
+      "src/lib/http-client.ts",
+      "test/dev/motion-inspector/video-capture.test.ts",
+      "src/dev",
+    ]);
+  });
+});
+
+describe("a code file's top-level names", () => {
+  it("are what it declares outside any function or class, exported or not", () => {
+    const source = [
+      'import { join } from "node:path";',
+      "export function createHttpClient() { const inner = join(); return inner; }",
+      "function readNumber() {}",
+      "const isValues = {}, LEADING_NUMBER = 1;",
+      "export type Read<T> = T;",
+      "interface WordSpec {}",
+      "export class Stager { stage() {} }",
+      "enum Kind { Shown }",
+      'export { readNumber as readAnyLength } from "./stats";',
+    ].join("\n");
+    expect(topLevelNames("src/example.ts", source)).toEqual([
+      "createHttpClient",
+      "readNumber",
+      "isValues",
+      "LEADING_NUMBER",
+      "Read",
+      "WordSpec",
+      "Stager",
+      "Kind",
+      "readAnyLength",
+    ]);
+  });
+});
+
+function filesUnder(path: string): string[] {
+  if (!existsSync(path)) return [];
+  if (!statSync(path).isDirectory()) return [path];
+  return readdirSync(path).flatMap((name) => filesUnder(join(path, name)));
+}
+
+describe("the docs' names", () => {
+  const docs = [
+    "docs/architecture.md",
+    ...filesUnder("docs/agents"),
+    ...filesUnder("docs/adr"),
+  ].filter((path) => path.endsWith(".md"));
+  const references = docs.flatMap((path) => docReferences(path, readFileSync(path, "utf8")));
+  const declared = new Set(
+    ["src", "test", ".claude/hooks"]
+      .flatMap(filesUnder)
+      .filter(isCodeFile)
+      .flatMap((path) => topLevelNames(path, readFileSync(path, "utf8"))),
+  );
+  const repository: Repository = { has: existsSync, declares: (name) => declared.has(name) };
+  const where = ({ file, line, raw }: DocReference) => `${file}:${line}: ${raw}`;
+
+  it("are all in the repository", () => {
+    expect(references.filter((reference) => isMissing(reference, repository)).map(where)).toEqual(
+      [],
+    );
+  });
+
+  it("are read from each kind of doc, paths and code names both", () => {
+    const read = references.map(({ file, raw }) => `${file}: ${raw}`);
+    expect(read).toEqual(
+      expect.arrayContaining([
+        "docs/architecture.md: src/db/stock.ts",
+        "docs/agents/domain.md: test/decision-references.test.ts",
+        "docs/agents/search-words.md: stockSummaryOfShown",
+        "docs/agents/search-words.md: searchSetData()",
+        "docs/adr/0088-tailwind-styles-the-site.md: test/lint-design.test.ts",
+      ]),
+    );
+  });
+});
