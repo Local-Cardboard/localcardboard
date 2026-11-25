@@ -5,10 +5,12 @@ import {
   marksAsRead,
   nameAsMatched,
   nameWordAsMatched,
+  phraseAsMatched,
+  phraseCaseFolded,
   unaccentedLower,
 } from "@/db/fold";
 import { rows, type TimedRead } from "@/db/query";
-import { cardPrinting, flavorNameOf } from "@/db/schema";
+import { cardPrinting, exactNamesOf, flavorNameOf } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readAnyLength, type Part, type Term } from "@/lib/search/reader";
@@ -19,16 +21,18 @@ export const nameWords: WordGroup = {
   conditions: { name: nameCondition },
 };
 
-// Name words, as Scryfall matches them (research note §2). A plain word or a quoted
-// phrase matches inside names, ignoring accents, capitals, spaces and the marks Scryfall
-// drops (nameWordAsMatched), so `limdul` finds Lim-Dûl the Necromancer and `bolt` finds
+// Name words, as Scryfall matches them (research note §2). A plain word matches inside
+// names, ignoring accents, capitals, spaces and the marks Scryfall drops
+// (nameWordAsMatched), so `limdul` finds Lim-Dûl the Necromancer and `bolt` finds
 // Boltwing Marauder, while `+` finds +2 Mace alone. An exact name (`!`) is a whole name
-// or one face's name, ignoring only accents and capitals, so `!wasteland` doesn't find
-// Waste Land. A pattern runs over the whole name as written, faces joined by " // " and
-// accents kept: on Scryfall name:/^lightning bolt$/ finds only Lightning Bolt, and
-// name:/lim-dul/ nothing. In each, a typed mark is read as Scryfall reads it
-// (marksAsRead): on Scryfall !“Urza’s Saga” finds Urza's Saga (Nov 23, 2026), and
-// name:/human–time/ Human—Time Lord Meta-Crisis (Nov 24, 2026).
+// or one face's name, read the same way, so `!"lim dul's hex"` finds Lim-Dûl's Hex and
+// `!wasteland` Waste Land too. A quoted phrase matches inside the whole name as written,
+// capitals aside (phraseAsMatched), so `"lim-dul"` and `"lim dûl"` find nothing. A
+// pattern runs over the whole name as written, faces joined by " // " and accents kept:
+// on Scryfall name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/
+// nothing. In each, a typed mark is read as Scryfall reads it (marksAsRead): on Scryfall
+// !“Urza’s Saga” finds Urza's Saga (Nov 23, 2026), and name:/human–time/ Human—Time Lord
+// Meta-Crisis (Nov 24, 2026). Research note §2, "Exact names and quoted phrases" (#617).
 //
 // Each but a pattern also matches the printing's flavour name, as on Scryfall (research
 // note §2, "Flavour names"; #614): `felix` finds Barrowgoyf by its sld 2702 printing,
@@ -41,48 +45,56 @@ function nameCondition(term: Term): SQL {
     const pattern = postgresPattern(read);
     return sql`${cardPrinting.name} ~ ${pattern}`;
   }
-  const value = sql`${read}::text`;
   const matched = nameWordAsMatched(read);
-  // A word of nothing but what a name word drops matches every name, exact or not:
+  if (term.form === "quoted" && !term.exact) return phraseCondition(read, matched);
+  const value = sql`${read}::text`;
+  // A word or an exact name of nothing but what a name word drops matches every name:
   // `fire // ice` finds Fire // Ice and Sword of Fire and Ice (#184), and on Scryfall
-  // t:dragon date<2026-11-01 `…`, `!` and `!"%"` give its 428 cards, and `" "` too. A
-  // quoted phrase keeps its marks there, and most are in no name, so until #617 matches
-  // them as written, one of such marks alone matches none: there `"%"` and `"…"` find
-  // nothing, and `"'"` the 14 whose names hold one (Nov 24, 2026; #620).
-  if (matched === "") {
-    const marksInQuotes = term.form === "quoted" && !term.exact && read.trim() !== "";
-    return marksInQuotes ? sql`FALSE` : sql`TRUE`;
-  }
+  // t:dragon date<2026-11-01 `…`, `!` and `!"%"` give its 428 cards (Nov 24, 2026; #620).
+  if (matched === "") return sql`TRUE`;
   if (term.exact) {
-    const folded = unaccentedLower(value);
-    const isFlavorName = sql`${unaccentedLower(flavorName.whole)} = ${folded}`;
+    const isName = sql`${exactNamesOf(cardPrinting)} @> ARRAY[${matched}::text]`;
+    const isFlavorName = sql`${nameAsMatched(flavorName.whole)} = ${matched}`;
     const inFlavorName = flavorNameHolds(foldName(value), isFlavorName);
-    return sql`(${cardPrinting.exactNames} @> ARRAY[${folded}] OR ${inFlavorName})`;
+    return sql`(${isName} OR ${inFlavorName})`;
   }
   if (holdsControlCharacter(read)) return sql`FALSE`;
   const folded = foldName(value);
   const holdsMoreThanLettersAndDigits = /[^a-z0-9]/.test(matched);
-  const within = (text: SQL) =>
-    holdsMoreThanLettersAndDigits
-      ? sql`strpos(${nameAsMatched(text)}, ${matched}) > 0`
-      : sql`${foldName(text)} LIKE '%' || ${folded} || '%'`;
+  const within = (text: SQL) => sql`strpos(${nameAsMatched(text)}, ${matched}) > 0`;
   const inName = sql`${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'`;
   const nameMatches = holdsMoreThanLettersAndDigits
     ? sql`(${inName} AND ${within(sql`${cardPrinting.name}`)})`
     : inName;
-  const wholeOrFront = term.form === "quoted" ? flavorName.front : flavorName.whole;
-  const test =
-    term.form === "quoted" || holdsMoreThanLettersAndDigits ? within(wholeOrFront) : sql`TRUE`;
+  const test = holdsMoreThanLettersAndDigits ? within(flavorName.whole) : sql`TRUE`;
   const flavorNameMatches = flavorNameHolds(folded, test);
-  const inFlavorName = hasTrigram(read) ? flavorNameMatches : foundOnce(flavorNameMatches);
+  const inFlavorName = hasTrigram(matched) ? flavorNameMatches : foundOnce(flavorNameMatches);
   return sql`(${nameMatches} OR ${inFlavorName})`;
+}
+
+// A phrase of spaces alone matches every name: on Scryfall t:dragon date<2026-11-01 " "
+// gives its 428 cards (Nov 24, 2026; #620).
+function phraseCondition(read: string, matched: string): SQL {
+  const phrase = phraseAsMatched(read);
+  if (phrase.trim() === "") return sql`TRUE`;
+  const folded = foldName(sql`${read}::text`);
+  const typed = phraseCaseFolded(sql`${phrase}::text`);
+  const holds = (text: SQL) => sql`strpos(${phraseCaseFolded(text)}, ${typed}) > 0`;
+  const inName = sql`(${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'
+    AND ${holds(sql`${cardPrinting.name}`)})`;
+  // Null for a printing whose back face alone has a flavour name, which a minus sign
+  // would otherwise leave out.
+  const inFront = sql`COALESCE(${holds(flavorName.front)}, FALSE)`;
+  const flavorNameMatches = flavorNameHolds(folded, inFront);
+  const inFlavorName = hasTrigram(matched) ? flavorNameMatches : foundOnce(flavorNameMatches);
+  return sql`(${inName} OR ${inFlavorName})`;
 }
 
 // A word of fewer than three letters and digits has no trigram, so the folded name index
 // returns every printing for it, and testing each one's flavour name there took about
 // half as long again as finding the flavour names once (decision 120).
-function hasTrigram(read: string): boolean {
-  return read.normalize("NFD").replace(/[^a-z0-9]/gi, "").length >= 3;
+function hasTrigram(matched: string): boolean {
+  return matched.replace(/[^a-z0-9]/g, "").length >= 3;
 }
 
 // The printings that meet `condition`, found once, which Postgres does through the

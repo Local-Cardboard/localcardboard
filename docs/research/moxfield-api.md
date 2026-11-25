@@ -238,7 +238,7 @@ The other fields on every `card` are `set_name`, `cmc`, `type`, `colors`, `color
 | Scryfall's migration row for the old id | Finds the printing: `sld` 1543 and `sld` 1541 | Measured |
 | Set code and collector number | No match. Our rows are `sld` 1543 and `sld` 1541, without the star. 1,973 of our printings have a ★ in their collector number, so dropping the star is not a rule that holds for all | Measured |
 | `tcgplayer_id` | No match. Moxfield sends 537698 and 537695. Our rows hold 537386 and 537385 | Measured |
-| Name | Finds the card, not the printing. `card_printing.exact_names` holds each face name and the full name. `krark, the thumbless` finds 4 printings and `sakashima of a thousand faces` finds 5, each with one oracle ID | Measured |
+| Name | Finds the card, not the printing. The exact names index (`exactNamesOf` in `src/db/schema.ts`) holds each face name and the full name. `krark, the thumbless` finds 4 printings and `sakashima of a thousand faces` finds 5, each with one oracle ID | Measured |
 
 Moxfield still describes the two as foil-only printings (`foil: true`, `nonfoil: false`), and both entries have `finish: "foil"`. Our `sld` 1543 and `sld` 1541 rows list `nonfoil` and `foil` (measured).
 

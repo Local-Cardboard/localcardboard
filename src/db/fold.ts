@@ -28,17 +28,22 @@ export function foldName(text: SQL): SQL {
   return sql`regexp_replace(${unaccentedLower(text)}, '[^a-z0-9]', '', 'g')`;
 }
 
-// What a name word drops, and the name it is matched with. What Scryfall drops: a space,
-// every ASCII mark but # + = ^ and ~, … « » ¿ ¡ ® ꞉, the dashes, the curly quote marks,
-// and a non-breaking hyphen, which it reads as a hyphen (#616). And U+0085 and a
-// zero-width space, which Scryfall reads as a space, so bo U+0085 lt and bo U+200B lt
-// find the 60 cards of bo lt there and bolt's 40 here (#633, not followed; #654). Every
-// other character stays, so the name must hold it too: on Scryfall `+` finds +2 Mace
-// alone, `drag…on` the 151 cards of t:dragon date<2026-11-01 `dragon`, and `drag·on`,
-// `drag★on`, `drag©on` and `drag` U+00AD `on` nothing (research note §2, "Marks in a
-// name word"; Nov 24, 2026).
-const DROPPED_FROM_NAMES = ` !"$%&'()*,-./:;<>?@[\\]_\`{|}…«»¿¡®꞉–—‘’“”\u0085\u200b\u2011`;
+// What a name word and an exact name drop, and the name they are matched with. What
+// Scryfall drops: a space, every ASCII mark but # + = ^ and ~, … « » ¿ ¡ ® ꞉ 、, the
+// dashes, the curly quote marks, and a non-breaking hyphen, which it reads as a hyphen
+// (#616). And U+0085 and a zero-width space, which Scryfall reads as a space, so bo
+// U+0085 lt and bo U+200B lt find the 60 cards of bo lt there and bolt's 40 here (#633,
+// not followed; #654). Every other character stays, so the name must hold it too: on
+// Scryfall `+` finds +2 Mace alone, `drag…on` the 151 cards of t:dragon date<2026-11-01
+// `dragon`, and `drag·on`, `drag★on`, `drag©on` and `drag` U+00AD `on` nothing, and
+// 仲間を導くものガルク finds Pack Leader by its flavour name 仲間を導くもの、ガルク
+// (research note §2, "Marks in a name word" and "Exact names and quoted phrases"; Nov
+// 24, 2026).
+const DROPPED_FROM_NAMES = ` !"$%&'()*,-./:;<>?@[\\]_\`{|}…«»¿¡®꞉、–—‘’“”\u0085\u200b\u2011`;
 const DROPPED = new Set(DROPPED_FROM_NAMES);
+// Written out, not sent as a value, so the exact names index can be built on it; a change
+// to the list needs a migration building that index again (decision 123).
+const DROPPED_IN_SQL = sql.raw(`'${DROPPED_FROM_NAMES.replaceAll("'", "''")}'`);
 
 // A typed name word as Scryfall matches it: composed, each letter folded as
 // unaccentedLower folds it, and without what it drops. A mark that stands apart from a
@@ -62,10 +67,30 @@ export function nameWordAsMatched(value: string): string {
     .join("");
 }
 
-// A name as Scryfall matches a name word with it (decision 121). Names hold no space but
-// the plain one.
+// A name as Scryfall matches a name word or an exact name with it (decisions 121 and
+// 123). Names hold no space but the plain one.
 export function nameAsMatched(text: SQL): SQL {
-  return sql`translate(${unaccentedLower(text)}, ${DROPPED_FROM_NAMES}, '')`;
+  return sql`translate(${unaccentedLower(text)}, ${DROPPED_IN_SQL}, '')`;
+}
+
+// A typed quoted phrase as Scryfall matches it with a name, keeping its marks and
+// accents: composed, a `\` making the character after it plain, and each run of spaces
+// one space, U+0085 and U+200B among them. On Scryfall "lightn\ing bolt" and "lightning
+// bolt" with two spaces or a U+200B between the words find Lightning Bolt, "lightning
+// bolt\" nothing, and goblin then a U+200B in quotes goblin's 259 cards (Nov 24, 2026;
+// #617).
+export function phraseAsMatched(value: string): string {
+  return value
+    .normalize("NFC")
+    .replace(/\\(.)/gsu, "$1")
+    .replace(/[\s\u0085\u200b]+/gu, " ");
+}
+
+// A name, or a typed phrase, with its capitals and Æ folded, as Scryfall folds them for a
+// quoted phrase: there "æther vial" and "ÆTHER VIAL" find Aether Vial, and "lim-dul"
+// none of the 8 Lim-Dûl cards that "LIM-DÛL" finds (Nov 24, 2026; #617).
+export function phraseCaseFolded(text: SQL): SQL {
+  return sql`replace(lower(${text}), 'æ', 'ae')`;
 }
 
 // Whether a typed value holds a control character Scryfall keeps in the word it touches,

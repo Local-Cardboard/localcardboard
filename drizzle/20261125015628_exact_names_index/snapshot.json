@@ -1,0 +1,69 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "0d9fc2f4-6ab2-438a-b0f2-03ac361b175a",
+  "prevIds": [
+    "e582f651-c5d0-44d9-b535-29d84e14b439"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "exact_names"
+      ],
+      "writes": [
+        "s|col|public.card_printing.exact_names",
+        "n|col|public.card_printing.exact_names",
+        "e|col|public.card_printing.exact_names"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_exact_names_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_exact_names_idx",
+        "n|idx|public.card_printing_exact_names_idx",
+        "e|idx|public.card_printing_exact_names_idx",
+        "n|rel|public.card_printing_exact_names_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"exact_names\"]"
+    },
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"card_printing_exact_names_idx\"]",
+      "set": {
+        "columns": [
+          {
+            "value": "(string_to_array(translate(lower(regexp_replace(normalize(regexp_replace(replace(\"name\", ' // ', E'\\x1f'), '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), ' !\"$%&''()*,-./:;<>?@[\\]_`{|}…«»¿¡®꞉、–—‘’“”​‑', ''), E'\\x1f') || translate(lower(regexp_replace(normalize(regexp_replace(\"name\", '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), ' !\"$%&''()*,-./:;<>?@[\\]_`{|}…«»¿¡®꞉、–—‘’“”​‑', ''))",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ]
+      }
+    }
+  ]
+}

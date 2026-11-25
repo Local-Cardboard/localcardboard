@@ -23,7 +23,7 @@ import { scryfallLanguages } from "../lib/scryfall/languages";
 import { MOST_FACES, TAG_KINDS, type TagKind } from "../lib/scryfall/shapes";
 import { COLOUR_BITS, COLOURLESS_MANA_BIT } from "../lib/search/colours";
 import { eventFormats, inventoryRoutes, type Hours } from "../lib/shop-file";
-import { foldName, unaccentedLower } from "./fold";
+import { foldName, nameAsMatched, unaccentedLower } from "./fold";
 import { geographyPoint } from "./geography";
 
 // The extensions migration (written by hand) enables postgis and pg_trgm.
@@ -303,7 +303,6 @@ const anyPermanentType = permanentTypes.join("|");
 const permanentWithCost = `@.mana_cost != "" && @.type_line like_regex "^[^—]*(${anyPermanentType})"`;
 
 const keywordsLowered = unaccentedLower(sql`data->>'keywords'`);
-const nameLowered = unaccentedLower(sql`data->>'name'`);
 // Each face's flavour text, null for a face without, for the flavour text column.
 const flavorTexts = faceTexts("flavor_text");
 
@@ -329,6 +328,17 @@ export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWra
   };
 }
 
+const FACE_BREAK = sql.raw("E'\\x1f'");
+
+// Each face's name and the whole name as an exact name (`!`) matches them (nameAsMatched),
+// a card with several faces being named after them joined by " // " (Fire // Ice). The
+// exact names index is built on it, so a condition that spells it any other way misses
+// the index (decision 123).
+export function exactNamesOf(printing: { name: SQLWrapper }): SQL {
+  const faces = sql`replace(${printing.name}, ' // ', ${FACE_BREAK})`;
+  return sql`(string_to_array(${nameAsMatched(faces)}, ${FACE_BREAK}) || ${nameAsMatched(sql`${printing.name}`)})`;
+}
+
 // One row per paper printing in Scryfall's Default Cards file. Never deleted:
 // a printing that disappears from the file gets `missing_since` instead.
 export const cardPrinting = pgTable(
@@ -352,15 +362,6 @@ export const cardPrinting = pgTable(
     foldedName: text("folded_name")
       .notNull()
       .generatedAlwaysAs(foldName(sql`data->>'name'`)),
-    // The whole name and each face's name, for exact names (`!`). A card with several
-    // faces is named after them, joined by " // " (Fire // Ice).
-    exactNames: text("exact_names")
-      .array()
-      .notNull()
-      .generatedAlwaysAs(
-        sql`string_to_array(${nameLowered}, ' // ')
-          || ${nameLowered}`,
-      ),
     // Search leaves these printings out entirely (decision 49).
     contentWarning: boolean("content_warning").notNull().generatedAlwaysAs(flag("content_warning")),
     // The colours of each face, as bits, so a colour word can match either face
@@ -611,7 +612,7 @@ export const cardPrinting = pgTable(
     index("card_printing_oracle_id_idx").on(table.oracleId),
     // Trigrams let a word match inside names without reading every row.
     index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
-    index("card_printing_exact_names_idx").using("gin", table.exactNames),
+    index("card_printing_exact_names_idx").using("gin", exactNamesOf(table)),
     // And a name word match inside flavour names (decision 120).
     index("card_printing_folded_flavor_name_idx")
       .using("gin", sql`(${flavorNameOf(table).folded}) gin_trgm_ops`)
