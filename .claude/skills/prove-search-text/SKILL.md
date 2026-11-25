@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #636 (Nov 24, 2026) is the last change covered here: it added the `pow>tou` piece and checked all eight properties on 1,376,831 generated texts, with PR #648, the last change to search behavior, in place. #648 changed which characters a colour word's value drops (`withoutMarks`), so which colour terms are searched, not where any term or value begins or ends; PR #619 checked them with `--deep` on 40,358,374 texts of 33 pieces.
+PR #653 (Nov 24, 2026) is the last change covered here: it checked all eight properties on 1,376,831 generated texts of 34 pieces, among them the `pow>tou` piece PR #636 added. It reads a lone `!` as an exact name of nothing and a lone minus sign as a negated name word of nothing, which the reader skipped before, so it makes a term where it made none, and no other term or value begins or ends elsewhere; PR #619 checked them with `--deep` on 40,358,374 texts of 33 pieces.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ See the newest change to the covered code:
 git log --oneline -3 -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
 ```
 
-Check any entries newer than #648. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
+Check any entries newer than #653. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
 
 ## Run it
 
