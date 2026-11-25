@@ -46,7 +46,7 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | A claim that a failure (git, GitHub, file system, database) is harmless has a test making that call fail, as #346's turned-down finding lacked | reviewer |
 | Code, tests, comments and `docs/agents` use `GLOSSARY.md`'s words | `test/glossary.test.ts`; reviewer for the words its `UNCHECKED` lists |
 | A term settled with Ronny goes into `GLOSSARY.md`, and a decision with a real trade-off into `docs/adr/`, in the same PR (`docs/agents/domain.md`) | reviewer; `test/decision-references.test.ts` for an ADR's layout and citations; `test/doc-names.test.ts` for paths and code names in docs |
-| A test file restores the environment variables, globals, spies and connections it changes, as files share their worker's modules (decision 93); a failure in a shuffled order is fixed in the file that leaked, never by a retry or a longer timeout | Vitest's shuffled order, new each run; reviewer |
+| A test file restores the environment variables, globals, spies and connections it changes, as files share their worker's modules (decision 93); a failure in a shuffled order is fixed in the file that leaked, never by a retry or a longer timeout | `test/worker-database-setup.ts` for env, globals, spies, argv, cwd, exitCode and timers; Vitest's shuffled order, new each run; reviewer for connections |
 | CI considers both paths of a renamed file when choosing checks | `test/ci-change-detection.test.ts` |
 | CI runs the search text prover whenever a file it loads changes | `test/ci-change-detection.test.ts` |
 | A change reaches `main` only through a PR whose current head, rebased on current `main`, has a green CI run (no merge queue, decision 21) | reviewer |
