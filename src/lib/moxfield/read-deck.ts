@@ -121,25 +121,16 @@ export function readMoxfieldDeck(rawBody: unknown, expectedPublicId?: string): R
   if (!body.success) return wrongShape(describeProblem(body.error));
   const { name, format, boards } = body.data;
 
-  const read = new Map<DeckSection, Map<string, MoxfieldEntry>>();
+  const read: { section: DeckSection; entry: MoxfieldEntry; printings: DeckEntry[] }[] = [];
   for (const section of DECK_SECTIONS) {
     const key = BOARDS[section];
-    if (boards[key] === undefined) continue;
     const board = boardShape.safeParse(boards[key]);
     if (!board.success) return wrongShape(`boards.${key}: ${describeProblem(board.error)}`);
-    read.set(section, new Map(Object.entries(board.data.cards)));
+    for (const entry of Object.values(board.data.cards)) {
+      read.push({ section, entry, printings: printingsOf(section, entry) });
+    }
   }
-
-  const companions = read.get("companion") ?? new Map<string, MoxfieldEntry>();
-  const entries = [...read].flatMap(([section, cards]) =>
-    [...cards].flatMap(([key, entry]) => {
-      const printings = printingsOf(section, entry);
-      const companion = companions.get(key);
-      return section === "sideboard" && entry.isCompanion && companion
-        ? withoutCompanion(printings, printingsOf("companion", companion))
-        : printings;
-    }),
-  );
+  const source = { kind: "moxfield", publicId, name, format, visibility } as const;
   const leftOut = Object.entries(boards)
     .filter(([key]) => !MOXFIELD_BOARDS.has(key))
     .map(([key, board]): DeckLeftOut => ({
@@ -148,11 +139,18 @@ export function readMoxfieldDeck(rawBody: unknown, expectedPublicId?: string): R
       detail: unreadBoardDetail(board),
     }));
 
-  const deck = deckListShape.safeParse({
-    source: { kind: "moxfield", publicId, name, format, visibility },
-    entries,
-    leftOut,
+  const asSent = { source, entries: read.flatMap(({ printings }) => printings), leftOut };
+  const sent = deckListShape.safeParse(asSent);
+  if (!sent.success) return wrongShape(describeProblem(sent.error));
+
+  const companions = read.filter(({ section }) => section === "companion");
+  const entries = read.flatMap(({ section, entry, printings }) => {
+    const companion = companions.find((other) => other.entry.card.name === entry.card.name);
+    return section === "sideboard" && entry.isCompanion && companion
+      ? withoutCompanion(printings, companion.printings)
+      : printings;
   });
+  const deck = deckListShape.safeParse({ source, entries, leftOut });
   if (!deck.success) return wrongShape(describeProblem(deck.error));
   return { ok: true, deck: deck.data };
 }
@@ -181,15 +179,18 @@ function printingsOf(section: DeckSection, entry: MoxfieldEntry): DeckEntry[] {
   }));
 }
 
-// Moxfield lists a companion in companions and again, under the same key, in the
-// sideboard, whose count holds it.
+// Moxfield lists a companion in companions and again in the sideboard, whose count
+// holds it.
 function withoutCompanion(sideboard: DeckEntry[], companion: DeckEntry[]): DeckEntry[] {
-  const ids = new Set(companion.map(({ scryfallId }) => scryfallId));
-  const isCompanionPrinting = ({ scryfallId }: DeckEntry) => Number(ids.has(scryfallId));
-  const companionPrintingFirst = sideboard.toSorted(
-    (a, b) => isCompanionPrinting(b) - isCompanionPrinting(a),
-  );
-  return takeCopies(companionPrintingFirst, copiesIn(companion));
+  const likeness = (entry: DeckEntry) =>
+    Math.max(
+      ...companion.map(
+        ({ scryfallId, finish }) =>
+          2 * Number(scryfallId === entry.scryfallId) + Number(finish === entry.finish),
+      ),
+    );
+  const likestFirst = sideboard.toSorted((a, b) => likeness(b) - likeness(a));
+  return takeCopies(likestFirst, copiesIn(companion));
 }
 
 function takeCopies(entries: DeckEntry[], copies: number): DeckEntry[] {

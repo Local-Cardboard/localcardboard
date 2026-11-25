@@ -116,10 +116,55 @@ describe("a companion in companions and the sideboard", () => {
     ]);
   });
 
+  it("takes off the companion's finish first when the sideboard holds its printing in two", () => {
+    const deck = body();
+    const mirror = deck.boards.sideboard.cards.Yx1bG;
+    const printingData = [
+      { ...mirror, quantity: 1, finish: "foil", isFoil: true },
+      { ...mirror, quantity: 1 },
+    ];
+    Object.assign(mirror, { quantity: 2, printingData });
+    deck.boards.sideboard.count = 4;
+    const lurrus = read(deck).entries.filter(({ name }) => name === "Lurrus of the Dream-Den");
+    expect(lurrus.map(({ section, finish }) => `${section} ${finish}`)).toEqual([
+      "companion nonfoil",
+      "sideboard foil",
+    ]);
+  });
+
+  it("finds the companion by its name when the sideboard files it under another key", () => {
+    const deck = body();
+    const { Yx1bG, ...others } = deck.boards.sideboard.cards;
+    const sideboard = { count: 3, cards: { ...others, elsewhere: Yx1bG } };
+    const lurrus = read({ ...deck, boards: { ...deck.boards, sideboard } }).entries.filter(
+      ({ name }) => name === "Lurrus of the Dream-Den",
+    );
+    expect(lurrus.map(({ section }) => section)).toEqual(["companion"]);
+  });
+
+  it("finds the companion by its name when the sideboard holds another printing of it", () => {
+    const deck = body();
+    const mirror = deck.boards.sideboard.cards.Yx1bG;
+    mirror.card = { ...mirror.card, scryfall_id: "00000000-0000-4000-8000-000000000002" };
+    const lurrus = read(deck).entries.filter(({ name }) => name === "Lurrus of the Dream-Den");
+    expect(lurrus.map(({ section }) => section)).toEqual(["companion"]);
+  });
+
   it("checks the sideboard's count with the companion still in it", () => {
     const deck = body();
     deck.boards.sideboard.count = 2;
     expect(why(deck)).toBe("shape");
+  });
+
+  it("checks the sideboard's copies against the bounds before the companion's come off", () => {
+    const badId = body();
+    badId.boards.sideboard.cards.Yx1bG.card.scryfall_id = "Yx1bG";
+    expect(why(badId)).toBe("shape");
+
+    const tooMany = body();
+    tooMany.boards.sideboard.cards.Yx1bG.quantity = 1_000;
+    tooMany.boards.sideboard.count = 1_002;
+    expect(why(tooMany)).toBe("shape");
   });
 });
 
@@ -202,16 +247,24 @@ describe("readMoxfieldDeck's finishes", () => {
   });
 });
 
-describe("boards readMoxfieldDeck doesn't know", () => {
-  it("are left out and named, and a missing board reads as empty", () => {
+describe("readMoxfieldDeck's boards", () => {
+  it("leaves out and names a board it doesn't know", () => {
     const deck = body();
-    Reflect.deleteProperty(deck.boards, "schemes");
     const holidays = { count: 2, cards: {} };
     const result = read({ ...deck, boards: { ...deck.boards, holidays } });
     expect(result.leftOut).toEqual([
       { kind: "unknown-board", label: "holidays", detail: "2 copies, not read" },
     ]);
     expect(result.entries).toEqual(read(body()).entries);
+  });
+
+  it("refuses a deck missing one of the twelve, even an empty one", () => {
+    for (const board of ["mainboard", "schemes"]) {
+      const deck = body();
+      Reflect.deleteProperty(deck.boards, board);
+      expect(why(deck)).toBe("shape");
+    }
+    expect(why({ ...body(), boards: {} })).toBe("shape");
   });
 });
 
