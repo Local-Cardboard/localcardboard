@@ -90,8 +90,7 @@ describe("searching names", () => {
       expect(await names(`name:${mark}${mark} bolt`), mark).toEqual(BOLTS);
     }
     // Scryfall keeps them in quotes, where t:dragon date<2026-11-01 "%", "…" and "&" find
-    // nothing; ours matches no name with a phrase of only marks a name word drops, until
-    // #617, and every name with " ", as Scryfall does.
+    // nothing, and " " every name.
     for (const text of ['bolt "%"', 'bolt "…"', 'bolt "&"', 'bolt name:"%"']) {
       expect(await names(text), text).toEqual([]);
     }
@@ -388,14 +387,148 @@ describe("searching names", () => {
     ]);
   });
 
-  it("keeps spaces and punctuation in an exact name", async () => {
+  // Scryfall leaves out of an exact name what it leaves out of a name word, spaces too:
+  // !"Lim Dûl's Hex", !"LimDûlsHex", !"Lim_Dûl's Hex", !"Lim.Dûl's Hex", !"Lim–Dûl's Hex",
+  // !"Lim,Dûl's Hex" and !"lim dul's hex" find Lim-Dûl's Hex, !"Lightning-Bolt" and
+  // !"LightningBolt" the 2 cards of !"Lightning Bolt", and !"fire ice" Fire // Ice. It
+  // keeps what a name word keeps: !"Lim#Dûl's Hex", !"Lim+Dûl's Hex", !"Lim·Dûl's Hex",
+  // !"Lim−Dûl's Hex" and !"Lim-Dul" U+0302 "'s Hex" find nothing (Nov 24, 2026; #617).
+  it("matches ! as a name word matches, leaving out spaces and the marks a name word drops", async () => {
+    const hex = ["Lim-Dûl's Hex"];
+    for (const text of [
+      `!"Lim Dûl's Hex"`,
+      `!"LimDûlsHex"`,
+      `!"Lim_Dûl's Hex"`,
+      `!"Lim.Dûl's Hex"`,
+      `!"Lim–Dûl's Hex"`,
+      `!"Lim—Dûl's Hex"`,
+      `!"Lim--Dûl's Hex"`,
+      `!"Lim,Dûl's Hex"`,
+      `!"Lim&Dûl's Hex"`,
+      `!"Lim…Dûl's Hex"`,
+      `!"Lim\u00a0Dûl's Hex"`,
+      `!"lim dul's hex"`,
+      `!" Lim-Dûl's Hex "`,
+      `!"Lim-Du\u0302l's Hex"`,
+    ]) {
+      expect(await names(text), text).toEqual(hex);
+    }
+    for (const text of [
+      `!"Lim#Dûl's Hex"`,
+      `!"Lim+Dûl's Hex"`,
+      `!"Lim~Dûl's Hex"`,
+      `!"Lim·Dûl's Hex"`,
+      `!"Lim−Dûl's Hex"`,
+      `!"Lim‐Dûl's Hex"`,
+      `!"Lim-Dul\u0302's Hex"`,
+      `!"lightning b\u0301olt"`,
+    ]) {
+      expect(await names(text), text).toEqual([]);
+    }
+    const bolts = ["Emeritus of Conflict // Lightning Bolt", "Lightning Bolt"];
+    for (const text of [
+      `!"Lightning-Bolt"`,
+      `!"LightningBolt"`,
+      `!"Lightning_Bolt"`,
+      `!lightningbolt`,
+    ]) {
+      expect(await names(text), text).toEqual(bolts);
+    }
+    for (const text of [`!"fire ice"`, `!"fireice"`, `!"fire//ice"`, `!"Fire-Ice"`, `!"ice"`]) {
+      expect(await names(text), text).toEqual(["Fire // Ice"]);
+    }
+    expect(await names(`bolt -!"Lightning-Bolt"`)).toEqual(["Boltwing Marauder", "Firebolt"]);
+  });
+
+  // Scryfall, with extras: !wasteland and !"waste land" find Wasteland, Waste Land and
+  // Wasteland // Wasteland, and !"Monster Mashup" Monster Mashup and Monster Mash-Up;
+  // !"Human-Time Lord Meta-Crisis" and !"Human Time Lord MetaCrisis" find Human—Time Lord
+  // Meta-Crisis; !"+2 Mace" finds +2 Mace, and !"2 Mace" nothing (Nov 24, 2026; #617).
+  it("matches ! with a name whatever spaces and dropped marks either holds", async () => {
     const wasteLand = editedLine(searchLine("Wasteland"), 1, {
       name: "Waste Land",
       oracle_id: "00000000-0000-4000-8000-0000000000a1",
     });
-    await loadPrintings(database, [wasteLand]);
+    const crisis = editedLine(searchLine("Shock"), 9, {
+      name: "Human—Time Lord Meta-Crisis",
+      oracle_id: "9d3a4e5f-6c7b-4a8d-9f0e-1a2b3c4d5e6f",
+    });
+    const mace = editedLine(searchLine("Shock"), 30, {
+      name: "+2 Mace",
+      oracle_id: "00000000-0000-4000-8000-0000000000b1",
+    });
+    await loadPrintings(database, [wasteLand, crisis, mace]);
     expect(await names("wasteland")).toEqual(["Waste Land", "Wasteland"]);
-    expect(await names("!wasteland")).toEqual(["Wasteland"]);
+    for (const text of ["!wasteland", `!"waste land"`, `!"Waste-Land"`]) {
+      expect(await names(text), text).toEqual(["Waste Land", "Wasteland"]);
+    }
+    for (const text of [
+      `!"Human-Time Lord Meta-Crisis"`,
+      `!"Human---Time Lord Meta-Crisis"`,
+      `!"Human Time Lord MetaCrisis"`,
+    ]) {
+      expect(await names(text), text).toEqual(["Human—Time Lord Meta-Crisis"]);
+    }
+    expect(await names(`!"+2 Mace"`)).toEqual(["+2 Mace"]);
+    expect(await names(`!"2 Mace"`)).toEqual([]);
+  });
+
+  // Scryfall matches a quoted phrase inside the name with its marks and accents as
+  // written, capitals aside: "lim-dûl" and "LIM-DÛL" find the 8 Lim-Dûl cards, and
+  // "lim-dul", "lim dûl", "limdûl", "lim_dûl" and "lim–dûl" nothing. A run of spaces is one
+  // space, U+200B and U+0085 among them, and `\` makes the next character plain: "lightning
+  // bolt" with two spaces and "lightn\ing bolt" find its 2 cards, " lightning bolt"
+  // Emeritus of Conflict // Lightning Bolt alone, and "lightning bolt " and "lightning
+  // bolt\" nothing. "e // i" finds 3 cards, Fire // Ice among them, and "æther vial"
+  // Aether Vial (Nov 24, 2026; #617).
+  it("matches a quoted phrase inside the name as written, capitals aside", async () => {
+    const limDul = ["Lim-Dûl's Hex", "Lim-Dûl the Necromancer"];
+    for (const text of [`"lim-dûl"`, `"LIM-DÛL"`, `name:"lim-dûl"`, `"lim-du\u0302l"`]) {
+      expect(await names(text), text).toEqual(limDul);
+    }
+    for (const text of [
+      `"lim-dul"`,
+      `"lim dûl"`,
+      `"limdûl"`,
+      `"lim_dûl"`,
+      `"lim–dûl"`,
+      `"lim-dul\u0302"`,
+      `name:"lim-dul"`,
+      `"lim-dûls"`,
+    ]) {
+      expect(await names(text), text).toEqual([]);
+    }
+    expect(await names(`"'"`)).toEqual(["Lim-Dûl's Hex"]);
+    expect(await names(`limdul -"lim-dûl's"`)).toEqual(["Lim-Dûl the Necromancer"]);
+    expect(await names(`limdul -"lim dûl"`)).toEqual(limDul);
+    const bolts = ["Emeritus of Conflict // Lightning Bolt", "Lightning Bolt"];
+    for (const text of [
+      `"lightning  bolt"`,
+      `"lightning\u00a0bolt"`,
+      `"lightning\u200bbolt"`,
+      `"lightning\u0085bolt"`,
+      `"lightn\\ing bolt"`,
+      `"lightning\\ bolt"`,
+    ]) {
+      expect(await names(text), JSON.stringify(text)).toEqual(bolts);
+    }
+    expect(await names(`" lightning bolt"`)).toEqual(["Emeritus of Conflict // Lightning Bolt"]);
+    for (const text of [
+      `"lightning bolt "`,
+      `"lightning bolt\\"`,
+      `"lightning bolt\\\\"`,
+      `"lightningbolt"`,
+      `"lightning-bolt"`,
+    ]) {
+      expect(await names(text), text).toEqual([]);
+    }
+    expect(await names(`"e // i"`)).toEqual(["Fire // Ice"]);
+    expect(await names(`"fire ice"`)).toEqual([]);
+    expect(await names(`"æther vial"`)).toEqual(["Aether Vial"]);
+    expect(await names(`"ÆTHER VIAL"`)).toEqual(["Aether Vial"]);
+    // Scryfall: goblin then U+200B or two spaces in quotes gives goblin's 259 cards.
+    expect(await names(`bolt "\u200b"`)).toEqual(BOLTS);
+    expect(await names(`bolt "  "`)).toEqual(BOLTS);
   });
 
   it("combines words with and, or, brackets and minus signs, and binds and tighter than or", async () => {
@@ -430,7 +563,11 @@ describe("searching flavour names", () => {
   const felix = editedLine(searchLine("Shock"), 20, { flavor_name: "Feral Felix" });
   const felixId = (JSON.parse(felix) as { id: string }).id;
 
-  function withFaceFlavorNames(line: string, n: number, flavorNames: string[]): string {
+  function withFaceFlavorNames(
+    line: string,
+    n: number,
+    flavorNames: (string | undefined)[],
+  ): string {
     const { card_faces: faces } = JSON.parse(line) as { card_faces: object[] };
     return editedLine(line, n, {
       card_faces: faces.map((face, index) => ({ ...face, flavor_name: flavorNames[index] })),
@@ -454,6 +591,46 @@ describe("searching flavour names", () => {
     expect(await names('!"Feral Felix"')).toEqual(["Shock"]);
     expect(await names('!"feral felix"')).toEqual(["Shock"]);
     expect(await names('!"bridge of khazad-dum"')).toEqual(["Wasteland"]);
+    // Scryfall: !"bridge of khazad dum" and !"bridge of khazaddum" find Ensnaring Bridge
+    // by ltc 350, and !"slash evil turtle from dimension x" Pirated Copy by sld 2363
+    // (Nov 24, 2026; #617).
+    expect(await names('!"bridge of khazad dum"')).toEqual(["Wasteland"]);
+    expect(await names('!"Bridge of Khazad_dûm"')).toEqual(["Wasteland"]);
+    expect(await names("!bridgeofkhazaddum")).toEqual(["Wasteland"]);
+  });
+
+  // Scryfall: "khazad-dûm" finds Ensnaring Bridge by ltc 350 and Troll of Khazad-dûm, and
+  // "khazad dûm", "slash evil turtle" and "henneth annun" (Reflecting Pool by ltc 403,
+  // "Henneth Annûn") nothing (Nov 24, 2026; #617).
+  it("matches a quoted phrase inside the front face's flavour name as written, capitals aside", async () => {
+    const bridge = editedLine(searchLine("Wasteland"), 21, { flavor_name: "Bridge of Khazad-dûm" });
+    await loadPrintings(database, [felix, bridge]);
+    expect(await names('"khazad-dûm"')).toEqual(["Wasteland"]);
+    expect(await names('"KHAZAD-DÛM"')).toEqual(["Wasteland"]);
+    for (const text of ['"khazad-dum"', '"khazad dûm"', '"khazaddûm"', '"feralfelix"']) {
+      expect(await names(text), text).toEqual([]);
+    }
+  });
+
+  // Scryfall: !"仲間を導くものガルク", !"仲間を導くもの ガルク", !"仲間を導くもの,ガルク",
+  // 仲間を導くものガルク, もの、ガルク and "仲間を導くもの、ガルク" find Pack Leader by sld 7056,
+  // whose flavour name is 仲間を導くもの、ガルク; "仲間を導くものガルク" and
+  // !"仲間を導くもの・ガルク" find nothing (Nov 24, 2026; #617).
+  it("drops 、 from a name word and an exact name, and keeps it in a quoted phrase", async () => {
+    const garuk = editedLine(searchLine("Shock"), 24, { flavor_name: "仲間を導くもの、ガルク" });
+    await loadPrintings(database, [garuk]);
+    for (const text of [
+      "仲間を導くものガルク",
+      "もの、ガルク",
+      '!"仲間を導くものガルク"',
+      '!"仲間を導くもの ガルク"',
+      '!"仲間を導くもの、ガルク"',
+      '"仲間を導くもの、ガルク"',
+    ]) {
+      expect(await names(text), text).toEqual(["Shock"]);
+    }
+    expect(await names('"仲間を導くものガルク"')).toEqual([]);
+    expect(await names('!"仲間を導くもの・ガルク"')).toEqual([]);
   });
 
   // Scryfall: felix shows Barrowgoyf by sld 2702, and felix unique:prints gives that one
@@ -519,6 +696,18 @@ describe("searching flavour names", () => {
     ]) {
       expect(await names(text), text).toEqual([]);
     }
+  });
+
+  it("keeps a printing whose back face alone has a flavour name holding a negated quoted phrase", async () => {
+    const invasion = "Invasion of Zendikar // Awakened Skyclave";
+    const backside = withFaceFlavorNames(searchLine(invasion), 23, [undefined, "Secret Backside"]);
+    await loadPrintings(database, [backside]);
+    const backsideId = (JSON.parse(backside) as { id: string }).id;
+    const prints = async (text: string) =>
+      (await find(`${text} unique:prints`)).cards.map((card) => card.printing.scryfallId);
+    expect(await prints("secretbackside")).toEqual([backsideId]);
+    expect(await prints('"secret backside"')).toEqual([]);
+    expect(await prints('invasion -"secret backside"')).toContain(backsideId);
   });
 
   // Scryfall: name:/feral felix/ finds nothing, and name:/felix/ only Felix Five-Boots.
