@@ -244,7 +244,6 @@ function termKey(term: Term): string {
   return `${negated ? "not " : ""}[${word}] ${head}${written}`;
 }
 
-// Structural equality for two terms with caller-supplied negation, matching termKey.
 function sameTerm(a: Term, b: Term, aNegated: boolean, bNegated: boolean): boolean {
   if (
     aNegated !== bNegated ||
@@ -267,7 +266,6 @@ function outline(part: Part | null): string {
   return `${part.negated ? "not " : ""}${part.join}(${parts.join(", ")})`;
 }
 
-// Structural equality for two parts, matching outline(a) === outline(b).
 function samePart(a: Part | null, b: Part | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -352,11 +350,8 @@ function groupHasLive(
   return false;
 }
 
-// Set by unwrapWithout before returning, avoiding a pair allocation on the hot path.
 let unwrappedNegated = false;
 
-// Unwraps single-live-child groups, pushing negation through them, down to null, a live
-// term, or a group with at least two live children.
 function unwrapWithout(
   group: Group,
   word: string,
@@ -412,8 +407,6 @@ function sameUnwrapped(
   const bLen = bParts.length;
   let ai = 0;
   let bi = 0;
-  // Fast prefix scan for the common case where both groups hold live terms for other
-  // words in lockstep (e.g. appending a display option at the end of an and-group).
   while (ai < aLen && bi < bLen) {
     const aPart = aParts[ai]!;
     const bPart = bParts[bi]!;
@@ -517,8 +510,6 @@ function sameWithoutGroupsFallback(
   return sameUnwrapped(aNode, bNode, word, value, isSwitch);
 }
 
-// Structural equality for two parts after removing a display option's terms, matching
-// without(a, word, value, isSwitch) === without(b, word, value, isSwitch).
 function sameWithout(
   a: Part | null,
   b: Part | null,
@@ -560,17 +551,12 @@ function sameWithout(
       aNode !== null && aNode.type === "term" && sameTerm(aNode, b, unwrappedNegated, b.negated)
     );
   }
-  // When both groups share join and negation and their live children match pairwise,
-  // they agree whether 0, 1, or 2+ children survive. Only a mismatch can hide an
-  // unwrapping case (e.g. a 1-live-child group matching a 2-live-child group), so
-  // fall back to full unwrapping then.
   if (a.negated === b.negated && a.join === b.join && sameUnwrapped(a, b, word, value, isSwitch)) {
     return true;
   }
   return sameWithoutGroupsFallback(a, b, word, value, isSwitch);
 }
 
-// The display options in effect that the display option set or cleared doesn't own.
 function optionsBesides(
   displayOptions: DisplayOptions,
   word: string,
@@ -623,8 +609,6 @@ function sameOtherTerms(
   }
 }
 
-// Structural equality matching optionsBesides(before, word, value, isSwitch) ===
-// optionsBesides(after, word, value, isSwitch).
 function sameOptionsBesides(
   before: DisplayOptions,
   after: DisplayOptions,
@@ -697,8 +681,6 @@ function describeEdit(action: "set" | "clear", word: string, value: string | und
   return value === undefined ? `${action} ${word}:` : `${action} ${word}:${value}`;
 }
 
-// Set by checkReader before returning a reading: bitmask of display option words seen in
-// reading.terms, plus BIT_UNKNOWN so any unmapped word still runs countFor.
 let readingWordMask = BIT_UNKNOWN;
 
 function checkReader(text: string): SearchReading | null {
@@ -953,18 +935,10 @@ function unitCountFor(most: number): number {
   return most >= 2 ? 1 + PIECES.length * PIECES.length : 1;
 }
 
-// Checks prefix and every extension of 1..remaining pieces, reusing each prefix string
-// instead of rebuilding it from an index.
 function checkExtensions(prefix: string, remaining: number): number {
   checkText(prefix);
   if (remaining === 0) return 1;
   const count = PIECES.length;
-  if (remaining === 1) {
-    for (let i = 0; i < count; i += 1) {
-      checkText(prefix + PIECES[i]!);
-    }
-    return 1 + count;
-  }
   if (remaining === 2) {
     for (let i = 0; i < count; i += 1) {
       const p1 = prefix + PIECES[i]!;
@@ -996,10 +970,6 @@ function checkExtensions(prefix: string, remaining: number): number {
   return checked;
 }
 
-// Unit 0 checks "" and every 1-piece text (or only "" when most < 1). Each unit
-// 1..(PIECES.length^2) owns one 2-piece prefix and every extension up to most pieces.
-// Two-piece prefixes run backward from the end of PIECES so the display-option prefixes
-// (which take the longest) are claimed first and workers finish together.
 function checkUnit(unit: number, most: number): number {
   if (unit === 0) {
     checkText("");

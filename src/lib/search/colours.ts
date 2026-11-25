@@ -157,10 +157,6 @@ function lowestUnknownUnicode(value: string): string | undefined {
   return bestChar?.toLowerCase();
 }
 
-// Reads a colour-letter string into its W/U/B/R/G/C bitmask, or returns the lowest
-// unknown character (lower-cased) when any character isn't a colour letter. When `named`
-// is provided and the string contains uppercase or non-ASCII characters within named-value
-// length bounds, resolves a case-folded named value first.
 function readColourLetters<T>(
   typed: string,
   named: Map<string, Read<T>>,

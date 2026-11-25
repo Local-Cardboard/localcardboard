@@ -84,9 +84,7 @@ export function readDisplayOptions(text: string): DisplayOptions {
   return displayOptionsOf(readAnyLength(text));
 }
 
-// Escapes regex metacharacters so a spelling or shorthand matches literally, and lets a
-// hyphen match a non-breaking hyphen too, as textAsRead reads one.
-function escapePattern(text: string): string {
+function spellingPattern(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("-", "[-\\u2011]");
 }
 
@@ -95,7 +93,6 @@ const SIMPLE_VALUE = /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/;
 
 interface FastValue {
   canonical: string;
-  // Preallocated `word:canonical` text when both word and value are plain.
   plainTerm: string | undefined;
   plainTermLen: number;
   plainTermLastCode: number;
@@ -105,13 +102,9 @@ interface FastValue {
 interface DisplayOptionInfo {
   switches: boolean;
   mention: RegExp | undefined;
-  // Exact listed spellings (lowercase) mapped to their canonical value, preallocated
-  // plain term text, and switch mention pattern.
   fastValues: Map<string, FastValue>;
 }
 
-// For each display option, its mention patterns and precomputed value tables. When its
-// mention pattern doesn't match, readAnyLength(text) can hold no term for that word.
 const DISPLAY_OPTION_INFO = new Map<string, DisplayOptionInfo>();
 let minDisplayOptionLength = Infinity;
 for (const [word, spec] of Object.entries(searchWords)) {
@@ -120,9 +113,9 @@ for (const [word, spec] of Object.entries(searchWords)) {
   let mention: RegExp | undefined;
   let canBePlain = false;
   if (!spec.dropsFromName) {
-    const spellings = [word, ...(spec.aliases ?? [])].map(escapePattern);
+    const spellings = [word, ...(spec.aliases ?? [])].map(spellingPattern);
     if (word === "unique") {
-      for (const shorthand of SHORTHANDS.keys()) spellings.push(escapePattern(shorthand));
+      for (const shorthand of SHORTHANDS.keys()) spellings.push(spellingPattern(shorthand));
     }
     mention = new RegExp(spellings.join("|"), "i");
     canBePlain = !spec.comparesNumbers && SIMPLE_WORD.test(word);
@@ -137,7 +130,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
       const plainTermLen = plainTerm ? plainTerm.length : 0;
       const plainTermLastCode = plainTerm ? plainTerm.charCodeAt(plainTerm.length - 1) : -1;
       const switchMention = buildSwitchMention
-        ? new RegExp(spellings.map(escapePattern).join("|"), "iu")
+        ? new RegExp(spellings.map(spellingPattern).join("|"), "iu")
         : undefined;
       const entry: FastValue = {
         canonical,
@@ -380,10 +373,6 @@ function isBracketed(reading: SearchReading, term: Term): boolean {
   return false;
 }
 
-// Whether `text` already ends with `plainTerm` outside quotes and brackets, with no
-// earlier mention of the display option — the common case when setting a display option
-// that is already set. Caller has already checked `text.length >= plainTerm.length`
-// and the trailing character code.
 function alreadyAtEnd(
   text: string,
   info: DisplayOptionInfo,
@@ -392,6 +381,7 @@ function alreadyAtEnd(
 ): boolean {
   const len = text.length;
   const termLen = plainTerm.length;
+  if (len < termLen) return false;
   if (len === termLen) return text === plainTerm;
   const before = len - termLen - 1;
   if (text.charCodeAt(before) !== 32) return false;
@@ -627,15 +617,18 @@ function endsPlainValueAt(text: string, index: number): boolean {
   return code >= 128 && SPACE.test(text[index]!);
 }
 
-// Matches [A-Za-z0-9_-] and U+2011 (non-breaking hyphen, read as `-` when standalone).
+const HYPHEN_CODE = 45;
+const UNDERSCORE_CODE = 95;
+const NON_BREAKING_HYPHEN_CODE = 8209;
+
 function runsOnCode(code: number): boolean {
   const lower = code | 32;
   return (
     (lower >= 97 && lower <= 122) ||
     (code >= 48 && code <= 57) ||
-    code === 95 ||
-    code === 45 ||
-    code === 8209
+    code === UNDERSCORE_CODE ||
+    code === HYPHEN_CODE ||
+    code === NON_BREAKING_HYPHEN_CODE
   );
 }
 

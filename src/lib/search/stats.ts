@@ -117,8 +117,7 @@ function readNumber(typed: string): string | undefined {
   }
   if (i === len) return end === len ? typed : "0";
   for (; i < len; i += 1) {
-    const code = typed.charCodeAt(i);
-    if (!isAsciiDigit(code) && code !== 46) return undefined;
+    if (!isAsciiDigitOrDot(typed.charCodeAt(i))) return undefined;
   }
   return end === 0 ? "0" : typed.slice(0, end);
 }

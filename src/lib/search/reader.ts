@@ -1,5 +1,7 @@
 import {
   leadingValue,
+  PACKED_WORD_BASE,
+  PACKED_WORD_MAX_LEN,
   resolveSearchWord,
   SEARCHED,
   SHORT_ARRAY_SPELLINGS,
@@ -69,10 +71,10 @@ export interface SearchReading {
   root: Part | null;
   // Every term, in the order of the text.
   terms: Term[];
-  skipped: Skipped[];
+  skipped: readonly Skipped[];
   // The stretch of each bracketed part, from its minus sign or opening bracket to its
   // closing one.
-  brackets: Span[];
+  brackets: readonly Span[];
   // What the text leaves open at its end, as the characters that would close it:
   // a quote, brackets, or both.
   unclosed: string;
@@ -113,8 +115,8 @@ export function readSearch(text: string): SearchReading | Refused {
   return readAnyLength(text);
 }
 
-const EMPTY_SKIPPED = Object.freeze([]) as unknown as Skipped[];
-const EMPTY_BRACKETS = Object.freeze([]) as unknown as Span[];
+const EMPTY_SKIPPED: readonly Skipped[] = Object.freeze([]);
+const EMPTY_BRACKETS: readonly Span[] = Object.freeze([]);
 
 function formatUnclosed(openQuote: boolean, openBrackets: number): string {
   if (!openQuote && openBrackets === 0) return "";
@@ -138,16 +140,15 @@ export function readSyntax(text: string): SearchReading {
 function readInternal(text: string, withTreatment: boolean): SearchReading {
   const reader = new Reader(textAsRead(text), withTreatment);
   const root = reader.level(0);
-  const skipped = reader.skipped ?? EMPTY_SKIPPED;
-  if (skipped.length > 1) {
-    skipped.sort((a, b) => a.span.start - b.span.start);
+  if (reader.skipped !== null && reader.skipped.length > 1) {
+    reader.skipped.sort((a, b) => a.span.start - b.span.start);
   }
   return {
     ok: true,
     text,
     root,
     terms: reader.terms,
-    skipped,
+    skipped: reader.skipped ?? EMPTY_SKIPPED,
     brackets: reader.brackets ?? EMPTY_BRACKETS,
     unclosed: formatUnclosed(reader.openQuote, reader.openBrackets),
   };
@@ -186,7 +187,6 @@ export const SHORTHANDS = new Map([
 ]);
 const SPACE = /\s/;
 
-// Bit flags for ASCII character codes (0..127).
 const CHAR_SPACE = 1;
 const CHAR_PLAIN_END = 2;
 const CHAR_WORD = 4;
@@ -249,8 +249,8 @@ function cutIsValueEnd(text: string, start: number, end: number): number {
   return i === start ? end : i;
 }
 
-// Returns the end index (> start) if a closed quote was read, -1 if an unclosed straight
-// double quote ran to the end, or `start` if the quote mark didn't open a quoted value.
+const UNCLOSED_QUOTE = -1;
+
 function scanQuotedValue(text: string, start: number, first: number): number {
   const len = text.length;
   if (first === 34 || first === 8220 || first === 8221) {
@@ -264,7 +264,7 @@ function scanQuotedValue(text: string, start: number, first: number): number {
       if (code === 34 || code === 8220 || code === 8221) return close + 1;
       close += 1;
     }
-    return first === 34 ? -1 : start;
+    return first === 34 ? UNCLOSED_QUOTE : start;
   }
   if (first === 39 || first === 8216 || first === 8217) {
     let close = start + 1;
@@ -281,7 +281,6 @@ function scanQuotedValue(text: string, start: number, first: number): number {
   return start;
 }
 
-// Returns the end index (> start) if a `/.../` pattern closed, or `start` otherwise.
 function scanRegexValue(text: string, start: number): number {
   const len = text.length;
   for (let i = start + 1; i < len;) {
@@ -292,7 +291,6 @@ function scanRegexValue(text: string, start: number): number {
   return start;
 }
 
-// Advances past one non-pattern value at `start`; returns -1 on an unclosed straight quote.
 function scanPlainOrQuotedValue(text: string, start: number): number {
   const len = text.length;
   if (start >= len) return start;
@@ -379,7 +377,7 @@ function unclosedSlow(text: string): string {
     if (first === 33) {
       pos += 1;
       const next = scanPlainOrQuotedValue(s, pos);
-      if (next < 0) {
+      if (next === UNCLOSED_QUOTE) {
         openQuote = true;
         break;
       }
@@ -425,7 +423,7 @@ function unclosedSlow(text: string): string {
         }
         if (valFirst === 34 || valFirst === 39 || valFirst >= 8216) {
           const quotedEnd = scanQuotedValue(s, valStart, valFirst);
-          if (quotedEnd < 0) {
+          if (quotedEnd === UNCLOSED_QUOTE) {
             openQuote = true;
             break;
           }
@@ -445,7 +443,7 @@ function unclosedSlow(text: string): string {
           }
         }
         let end = valStart + 1;
-        let hasSpecial = false;
+        let hasQuoteOrSlash = false;
         while (end < len) {
           const code = s.charCodeAt(end);
           if (code > 47 && code < 128) {
@@ -453,14 +451,12 @@ function unclosedSlow(text: string): string {
             continue;
           }
           if (isPlainEndCode(code, s, end)) break;
-          if (code === 34 || code === 39 || code === 47 || code >= 8216) hasSpecial = true;
+          if (code === 34 || code === 39 || code === 47 || code >= 8216) hasQuoteOrSlash = true;
           end += 1;
         }
         const wordStart = pos;
         pos = end;
-        // Rewinding a plain value can only open a quote or consume a bracket via a quote
-        // mark or regex slash inside the plain value; skip word lookup when none appear.
-        if (hasSpecial) {
+        if (hasQuoteOrSlash) {
           const spec = resolveSearchWord(s.slice(wordStart, wordEnd), pureLower);
           if (spec !== undefined) {
             if (!negated && spec.comparesNumbers) {
@@ -480,7 +476,7 @@ function unclosedSlow(text: string): string {
     }
 
     const next = scanPlainOrQuotedValue(s, pos);
-    if (next < 0) {
+    if (next === UNCLOSED_QUOTE) {
       openQuote = true;
       break;
     }
@@ -522,8 +518,8 @@ class Reader {
     const { text } = this;
     const len = text.length;
     let firstPart: Part | null = null;
+    let parts: Part[] | null = null;
     let items: Item[] | null = null;
-    let hasConnector = false;
     for (;;) {
       let pos = this.pos;
       let first = 0;
@@ -555,8 +551,10 @@ class Reader {
         (pos + 2 === len || isPlainEndCode(text.charCodeAt(pos + 2), text, pos + 2))
       ) {
         const span = { start: pos, end: pos + 2 };
-        if (!items) items = firstPart ? [firstPart] : [];
-        hasConnector = true;
+        if (!items) {
+          items = parts ?? (firstPart ? [firstPart] : []);
+          parts = null;
+        }
         items.push({ type: "connector", connector: "or", span });
         this.pos = pos + 2;
         continue;
@@ -569,8 +567,10 @@ class Reader {
         (pos + 3 === len || isPlainEndCode(text.charCodeAt(pos + 3), text, pos + 3))
       ) {
         const span = { start: pos, end: pos + 3 };
-        if (!items) items = firstPart ? [firstPart] : [];
-        hasConnector = true;
+        if (!items) {
+          items = parts ?? (firstPart ? [firstPart] : []);
+          parts = null;
+        }
         items.push({ type: "connector", connector: "and", span });
         this.pos = pos + 3;
         continue;
@@ -578,13 +578,14 @@ class Reader {
       const part = first === 45 || first === 40 ? this.unary(depth) : this.term(pos, false, first);
       if (part) {
         if (items) items.push(part);
-        else if (firstPart) items = [firstPart, part];
+        else if (parts) parts.push(part);
+        else if (firstPart) parts = [firstPart, part];
         else firstPart = part;
       }
     }
-    if (!items) return firstPart;
-    if (!hasConnector) return group("and", items as Part[]);
-    return this.combine(items);
+    if (items) return this.combine(items);
+    if (parts) return group("and", parts);
+    return firstPart;
   }
 
   // "or" splits the items into alternatives; within one, parts are joined by "and".
@@ -732,7 +733,9 @@ class Reader {
     while (wordEnd < len) {
       const code = text.charCodeAt(wordEnd);
       if (code >= 97 && code <= 122) {
-        if (pureLower && wordEnd - pos < 6) smi = smi * 27 + (code - 96);
+        if (pureLower && wordEnd - pos < PACKED_WORD_MAX_LEN) {
+          smi = smi * PACKED_WORD_BASE + (code - 96);
+        }
         wordEnd += 1;
         continue;
       }
@@ -781,7 +784,7 @@ class Reader {
       const wordLen = wordEnd - pos;
       let typed: string;
       let spec: ReturnType<typeof resolveSearchWord>;
-      if (pureLower && wordLen <= 6) {
+      if (pureLower && wordLen <= PACKED_WORD_MAX_LEN) {
         const entry = wordLen <= 2 ? SHORT_ARRAY_SPELLINGS[smi] : SHORT_MAP_SPELLINGS.get(smi);
         if (entry !== undefined) {
           typed = entry.typed;
@@ -795,7 +798,6 @@ class Reader {
         spec = resolveSearchWord(typed, pureLower);
       }
       const word = spec ? spec.word : pureLower ? typed : typed.toLowerCase();
-      // Plain ASCII value fast path: skips this.value(), quote/regex checks, and empty checks.
       if (opEnd < len) {
         const valFirst = text.charCodeAt(opEnd);
         if (valFirst > 47 && valFirst < 128) {
@@ -833,7 +835,7 @@ class Reader {
           }
           const treatment =
             !this.withTreatment ||
-            (spec?.isSimpleEquals && (comparison === ":" || comparison === "="))
+            (spec?.alwaysSearchedOnEquals && (comparison === ":" || comparison === "="))
               ? SEARCHED
               : treatTerm(word, spec, comparison, value, "plain");
           const term: Term = {
@@ -854,8 +856,6 @@ class Reader {
       }
       return this.keyedSlow(start, pos, opEnd, negated, typed, spec, word, comparison);
     }
-    // No comparison followed: `[pos, wordEnd)` are already valid plain-value chars, so
-    // finish the plain name word from `wordEnd` without rescanning from `pos`.
     let end = wordEnd;
     if (opCode !== -1 && opCode !== 32 && opCode !== 40 && opCode !== 41) {
       while (end < len && !isPlainEndCode(text.charCodeAt(end), text, end)) end += 1;
@@ -937,7 +937,8 @@ class Reader {
       }
     }
     const treatment =
-      !this.withTreatment || (spec?.isSimpleEquals && (comparison === ":" || comparison === "="))
+      !this.withTreatment ||
+      (spec?.alwaysSearchedOnEquals && (comparison === ":" || comparison === "="))
         ? SEARCHED
         : treatTerm(word, spec, comparison, value, form);
     return this.makeTerm(
@@ -1024,8 +1025,7 @@ class Reader {
   }
 
   // A value: in quotes, a pattern between slashes (where `patterns` allows one), or
-  // everything up to the next space or bracket. Sets `this.valueForm` (and
-  // `this.valueQuote` when quoted) and returns the value string.
+  // everything up to the next space or bracket.
   private value(patterns: boolean): string {
     const { text } = this;
     const len = text.length;

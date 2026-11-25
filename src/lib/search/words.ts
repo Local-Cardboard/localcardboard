@@ -810,14 +810,18 @@ interface ValueTable {
   maxLen: number;
 }
 
+const COMP_ANY = 0;
+const COMP_EQUALS = 1;
+const COMP_COLON = 2;
+const COMP_LIST = 3;
+type ComparisonKind = typeof COMP_ANY | typeof COMP_EQUALS | typeof COMP_COLON | typeof COMP_LIST;
+
 interface CompiledWord {
   word: string;
   defaultTreatment: Treatment;
   noData: boolean;
-  // True when ":" or "=" always yields SEARCHED regardless of value or form.
-  isSimpleEquals: boolean;
-  // 0: any comparison, 1: ":" or "=", 2: ":" only, 3: other list in `comparisons`.
-  comparisonKind: 0 | 1 | 2 | 3;
+  alwaysSearchedOnEquals: boolean;
+  comparisonKind: ComparisonKind;
   comparisons: Comparison[] | undefined;
   badComparison: Treatment | undefined;
   patterns: boolean;
@@ -833,11 +837,13 @@ interface CompiledWord {
   dropsFromName: boolean;
 }
 
-function comparisonKindOf(comparisons: Comparison[] | undefined): 0 | 1 | 2 | 3 {
-  if (!comparisons) return 0;
-  if (comparisons.length === 2 && comparisons[0] === ":" && comparisons[1] === "=") return 1;
-  if (comparisons.length === 1 && comparisons[0] === ":") return 2;
-  return 3;
+function comparisonKindOf(comparisons: Comparison[] | undefined): ComparisonKind {
+  if (!comparisons) return COMP_ANY;
+  if (comparisons.length === 2 && comparisons[0] === ":" && comparisons[1] === "=") {
+    return COMP_EQUALS;
+  }
+  if (comparisons.length === 1 && comparisons[0] === ":") return COMP_COLON;
+  return COMP_LIST;
 }
 
 function badComparisonOf(
@@ -862,7 +868,6 @@ function buildValueTable(values: Record<string, ValueSpec>, marks: RegExp | unde
   return { spellings: spellingMap, treatments, marks, minLen, maxLen };
 }
 
-// The table's own entries only, so `constructor:` isn't taken for a search word.
 const compiledWords = new Map<string, CompiledWord>();
 const displayOptionWords = new Set<string>();
 const switchOptionWords = new Set<string>();
@@ -893,9 +898,9 @@ for (const [word, spec] of Object.entries(searchWords)) {
     word,
     defaultTreatment,
     noData,
-    isSimpleEquals:
+    alwaysSearchedOnEquals:
       !noData &&
-      comparisonKind === 1 &&
+      comparisonKind === COMP_EQUALS &&
       patterns &&
       takesQuotes &&
       !comparesNumbers &&
@@ -955,8 +960,6 @@ function lookupValue<T>(
     const direct = map.get(typed);
     if (direct !== undefined) return direct;
   }
-  // None of the dropsFromValue patterns match lowercase ASCII letters or digits, so a
-  // pure [a-z0-9] string is unchanged by both readValue and toLowerCase.
   if (isLowerAsciiAlnum(typed)) return undefined;
   const read = readValue(marks, typed);
   if (read.length < minLen || read.length > maxLen) return undefined;
@@ -1001,26 +1004,24 @@ interface CompiledSpelling {
   spec: CompiledWord;
 }
 
-// Base-27 bijective encoding for 1..6 lowercase ASCII letters (`a`=1..`z`=26, max 27^6-1,
-// which fits in a 31-bit SMI), so the reader resolves known short words without slicing
-// or string hashing.
+export const PACKED_WORD_BASE = 27;
+export const PACKED_WORD_MAX_LEN = 6;
+
 function packLowerAscii(text: string): number {
   let code = 0;
   for (let i = 0; i < text.length; i += 1) {
-    code = code * 27 + (text.charCodeAt(i) - 96);
+    code = code * PACKED_WORD_BASE + (text.charCodeAt(i) - 96);
   }
   return code;
 }
 
-// Direct lookup table for 1..2 letter lowercase ASCII search words (indices 1..728).
 export const SHORT_ARRAY_SPELLINGS: (CompiledSpelling | undefined)[] = new Array<
   CompiledSpelling | undefined
->(27 * 27);
-// SMI-keyed lookup map for 3..6 letter lowercase ASCII search words.
+>(PACKED_WORD_BASE * PACKED_WORD_BASE);
 export const SHORT_MAP_SPELLINGS = new Map<number, CompiledSpelling>();
 
 for (const [spelling, spec] of compiledSpellings) {
-  if (spelling.length > 6) continue;
+  if (spelling.length > PACKED_WORD_MAX_LEN) continue;
   let allLower = true;
   for (let i = 0; i < spelling.length; i += 1) {
     const c = spelling.charCodeAt(i);
@@ -1037,16 +1038,18 @@ for (const [spelling, spec] of compiledSpellings) {
 }
 
 // The compiled search word for a word as typed (`type` gives `t`, and `flavor_text`
-// `ft`), if there is one. When `pureLower` is true, the caller has checked that every
-// character in `typed` is `[a-z]`, so no case folding or mark stripping can match.
-export function resolveSearchWord(typed: string, pureLower = false): CompiledWord | undefined {
+// `ft`), if there is one.
+export function resolveSearchWord(
+  typed: string,
+  asciiLettersOnly = false,
+): CompiledWord | undefined {
   const len = typed.length;
   if (len === 0) return undefined;
   if (len <= maxWordLength) {
     const direct = compiledSpellings.get(typed);
     if (direct !== undefined) return direct;
   }
-  if (pureLower) return undefined;
+  if (asciiLettersOnly) return undefined;
   let hasUpper = false;
   let hasMark = false;
   for (let i = 0; i < len; i += 1) {
@@ -1132,13 +1135,13 @@ export function treatTerm(
   form: Term["form"],
 ): Treatment {
   if (!spec) return { kind: "unknown", reason: `unknown search word "${word}"` };
-  if (spec.isSimpleEquals && (comparison === ":" || comparison === "=")) return SEARCHED;
+  if (spec.alwaysSearchedOnEquals && (comparison === ":" || comparison === "=")) return SEARCHED;
   if (spec.noData) return spec.defaultTreatment;
-  if (spec.comparisonKind !== 0) {
+  if (spec.comparisonKind !== COMP_ANY) {
     const accepted =
-      spec.comparisonKind === 1
+      spec.comparisonKind === COMP_EQUALS
         ? comparison === ":" || comparison === "="
-        : spec.comparisonKind === 2
+        : spec.comparisonKind === COMP_COLON
           ? comparison === ":"
           : spec.comparisons!.includes(comparison);
     if (!accepted) return spec.badComparison!;
