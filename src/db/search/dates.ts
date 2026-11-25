@@ -3,8 +3,7 @@ import { cardPrinting, cardSet } from "@/db/schema";
 import { readDate } from "@/lib/search/dates";
 import type { Term } from "@/lib/search/reader";
 import { readNumberValue } from "@/lib/search/stats";
-import { operator } from "./compare";
-import { compared } from "./stats";
+import { compared, operator } from "./compare";
 import type { ValueCheck, WordGroup } from "./word-group";
 
 // Dates (#74), as Scryfall matches them (research note §1.5 and §2). A set's release

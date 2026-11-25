@@ -12,7 +12,7 @@ import {
   printingsWhoseTotal,
   setCount,
 } from "./card-printings";
-import { compared, numberValue } from "./stats";
+import { compared, numberValue } from "./compare";
 import type { WordGroup } from "./word-group";
 
 // The print counts (#123), as Scryfall counts a card's printings (research note §2,

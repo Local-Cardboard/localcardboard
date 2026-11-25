@@ -7,8 +7,8 @@ import {
 } from "@/db/prices";
 import { cardPrinting, type Finish } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
+import { compared, numberValue } from "./compare";
 import { copy } from "./copies";
-import { compared, numberValue } from "./stats";
 import { NEEDS_A_COPY, type CopyCondition, type WordGroup } from "./word-group";
 
 // The price words (#109): copy words, so a shop counts only when one copy fits the

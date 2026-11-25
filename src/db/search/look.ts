@@ -3,7 +3,7 @@ import { foldName, holdsControlCharacter } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { canonicalValue, frameEditionsOf } from "@/lib/search/words";
-import { compared, numberValue } from "./stats";
+import { compared, numberValue } from "./compare";
 import { borderless, hasFrameEffect, inFrames } from "./printing-look";
 import type { WordGroup } from "./word-group";
 

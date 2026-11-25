@@ -3,8 +3,8 @@ import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { readNumberValue } from "@/lib/search/stats";
 import { canonicalValue, valueAsRead } from "@/lib/search/words";
+import { compared } from "./compare";
 import { member, named, setsOf, setTypeIs } from "./set-lookup";
-import { compared } from "./stats";
 import type { WordGroup } from "./word-group";
 
 // Sets, collector numbers, set types and oracle IDs (#70), as Scryfall matches them

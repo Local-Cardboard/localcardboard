@@ -1,9 +1,8 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
-import { operator } from "./compare";
+import { compared, numberValue, operator } from "./compare";
 import { RARITIES, rarityPlace } from "./rarities";
-import { compared, numberValue } from "./stats";
 import type { WordGroup } from "./word-group";
 
 // Rarity and EDHREC rank (#72), as Scryfall matches them (research note §1.7 and §2).
