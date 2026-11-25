@@ -180,6 +180,16 @@ A tag switched off by us. Its own name and taggings stop counting; the child tag
 **Nickname**:
 A search word for a named group of cards that Scryfall doesn't define publicly, e.g. `is:fetchland` or `is:commander`.
 
+### Decks
+
+**Deck list**:
+The cards of one deck a player brings us, each with its quantity and its board (main deck, commander, sideboard, maybeboard and the rest), read from a Moxfield deck or from pasted text. We never save one.
+_Avoid_: decklist
+
+**Check a deck**:
+What a player does with a deck list: we find each of its cards and show which counted shops have copies of them in stock. A Moxfield deck is read once for it. Turning a board on or off, or asking for exact printings, checks the same deck list again without asking Moxfield.
+_Avoid_: deck import (an import loads Scryfall, MTGJSON or shop data on a schedule)
+
 ### Shops
 
 **Slug**:

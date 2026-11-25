@@ -1,6 +1,6 @@
 # Moxfield's deck API: what the website calls and what our server gets back
 
-Checked on 2026-11-24. There are two sources. The first is a HAR file that Ronny exported from Chrome 158 while he opened three public decks on moxfield.com, logged out. The second is 16 requests sent from the dev server with the user-agent Moxfield issued us ([`architecture.md`](../architecture.md), section 6): the main session's probe from the evening before, ten by this research between 01:15 and 01:31 Chicago time, three by reviewers, two at 01:47 and one at 08:38, and two at 09:20 for an unlisted and a private deck of Ronny's own. Every line says **confirmed**, with the HAR entry or the request that showed it, or **inferred**. Nothing here is a decision.
+Checked on 2026-11-24. There are two sources. The first is a HAR file that Ronny exported from Chrome 158 while he opened three public decks on moxfield.com, logged out. The second is 16 requests sent from the dev server with the user-agent Moxfield issued us ([`architecture.md`](../architecture.md), section 6): the main session's probe from the evening before, ten by this research between 01:15 and 01:31 Chicago time, three by reviewers, two at 01:47 and one at 08:38, and two at 09:20 for an unlisted and a private deck of Ronny's own. Every line says **confirmed**, with the HAR entry or the request that showed it, or **inferred**. Nothing here is a decision. A fifth deck, built on 2026-11-24 to test what the others lacked and captured in a browser without our user-agent, is in [The unlisted test deck](#the-unlisted-test-deck). Decisions 124, 125, 126 and 127 rest on these facts.
 
 `HAR 0` to `HAR 8` are the nine entries of the HAR, in order. `R1` to `R16` are the requests in [The requests sent](#the-requests-sent). The tools, the HAR and every raw response are outside the repo, in `~/moxfield-research/` on the dev server. [How to rerun the checks](#how-to-rerun-the-checks) lists the commands.
 
@@ -244,6 +244,66 @@ Moxfield still describes the two as foil-only printings (`foil: true`, `nonfoil:
 
 7. **How Moxfield names a reversible card is inferred from those two dead printings.** Moxfield sends `Krark, the Thumbless`. Scryfall's name for the printing it was merged into is `Krark, the Thumbless // Krark, the Thumbless`. What Scryfall called the dead printing can no longer be asked, and no reversible card that Scryfall still has is in the samples. The 20 other two-faced printings in the samples carry the same name as Scryfall, such as `Slicer, Hired Muscle // Slicer, High-Speed Antagonist` (confirmed).
 
+## The unlisted test deck
+
+On 2026-11-24 Ronny had a fifth deck built on his Moxfield account, to hold what the first four lacked: three printings of one card, an etched finish, a Japanese printing, a companion, split, adventure, flip, meld and reversible cards, an attraction, a sticker sheet and one card in two boards. It is unlisted, in the format `commander`. Its id and address are not on this page. Two files hold it, both outside the repo, and no request was sent to Moxfield for them:
+
+- A HAR of the deck page, loaded logged out in Chrome with the cache off. It has 1,017 entries. Cookies and authorization headers were taken out before it reached us.
+- The deck call's body from that page load, saved on its own. It equals the HAR's copy byte for byte (measured).
+
+Everything in this section was measured from those two files, and from the local card database, on 2026-11-25. The deck's text exports are in [`decklist-formats.md`](decklist-formats.md#moxfield).
+
+### What the page called
+
+- The page made one deck call, `GET https://api2.moxfield.com/v3/decks/all/{publicId}`. It returned 200 with `content-encoding: br` and `cache-control: no-store`, and its body is 154,171 bytes once decoded (measured).
+- The page's only other calls to `api2.moxfield.com` were `/v1/startup/anonymous` and `/v1/affiliates/tcgplayer/articles`, as in HAR 0 to 8. Each of the three has an `OPTIONS` entry beside it that returned 204, and all six used HTTP/2 (measured). The first HAR held XHR entries only, so it showed no `OPTIONS` request.
+
+### Several printings of one card
+
+- The main deck holds four Plains as three printings: two of `m21` 309, one of `rex` 21 and one Japanese `neo` 293 in foil. The deck's `enableMultiplePrintings` is `false` all the same (measured).
+- `boards.mainboard.cards` holds one entry for the four, with `quantity` 4, `finish` `nonFoil` and the `m21` 309 printing as its `card`. The three printings are in that entry's `printingData`, a list with one element for each printing (measured).
+- The elements' quantities add up to the entry's: 2 + 1 + 1 = 4. The board's `count`, 12, counts the four once (measured).
+- Each element carries `quantity`, `finish`, `isFoil`, `isAlter`, `isProxy` and `card`, as a board entry does. It also carries its own `set`, `cn`, `lang`, `rarity`, `prices`, store links and a few more keys. The `neo` element has `finish: "foil"` and `isFoil: true` (measured).
+- No other entry has `printingData`. Code that reads only each entry's `card` would count four `m21` 309 Plains and lose two printings (inferred).
+
+### A companion
+
+- Lurrus of the Dream-Den is in `boards.companions` and again in `boards.sideboard`, under the same map key. Both entries have `isCompanion: true`, and no other entry has that key (measured).
+- `boards.sideboard.count` is 3: Duress, a Swamp and Lurrus. So the sideboard's count holds the companion (measured), and code that reads both boards counts Lurrus twice (inferred).
+
+### Finishes, languages and card types
+
+| Fact | Evidence |
+| --- | --- |
+| Path to Exile (`acr` 178) has `finish: "etched"` and `isFoil: false`. Its `card` has `etched: true`, and `foil` and `nonfoil` false. Our `acr` 178 row lists `etched` only | Measured |
+| Plains `neo` 293 and Swords to Plowshares `sta` 10 have `lang: "ja"`, with the English `name` | Measured |
+| The reversible Plains `rex` 21 has the `name` `Plains`, where Scryfall's is `Plains // Plains`. Its `type_line` is there and empty, `""`, and each of its two `card_faces` holds `Basic Land — Plains`. This confirms point 7 of [From a Moxfield printing to a Scryfall id](#from-a-moxfield-printing-to-a-scryfall-id) on a printing Scryfall still has | Measured |
+| The split, adventure, flip and meld cards carry Scryfall's whole name: `Revival // Revenge`, `Order of Midnight // Alter Fate`, `Nezumi Graverobber // Nighteyes the Desecrator` and `Graf Rats` | Measured against `card_printing` |
+| The attraction The Superlatorium (`unf` 230a), in `attractions`, has `type: "6"` and `acorn: true` | Measured |
+| The sticker sheet Carnival Elephant Meteor (`sunf` 7), in `stickers`, has `type: "11"` and `type_line: "Stickers"`. In the first three decks `type` was a digit from 2 to 8 | Measured |
+| The Swamp `scd` 344 is in `mainboard` and in `sideboard`, one copy in each | Measured |
+| Every entry has `isAlter` and `isProxy` `false`. Dark Ritual and the main deck's Swamp were meant as an altered copy and a proxy, but whoever built the deck found no control for either on the deck page | Measured; the builder's report |
+| `planes`, `schemes`, `tokens`, `signatureSpells` and `contraptions` are empty | Measured |
+
+### Top-level `tokens`
+
+`tokens` holds 10 printings. None of them is in the deck list. It mixes:
+
+- a token, Balloon (`tunf` 7);
+- helper cards typed `Card`: Eldritch Moon Checklist (`temn` CH1) and On an Adventure (`teld` 20);
+- other printings of cards in the deck: Order of Midnight // Alter Fate (`eld` 288) and The Superlatorium (`unf` 230b to 230f);
+- an online-only printing, Tome of the Infinite (`j21` 13, `digital: true`).
+
+Only Balloon and the two helper cards have `isToken: true` (measured).
+
+### Against our card data
+
+With `printingData` expanded, the deck has 19 board entries, Lurrus counted in both boards. They were looked up, read only, in the local `localcardboard` database, which held 110,861 printings from the import of 2026-11-04:
+
+- 18 of the 19 `scryfall_id` values are in `card_printing` (measured). They include the Japanese Plains `neo` 293, which our card data holds in Japanese only, and the reversible Plains `rex` 21.
+- The Japanese Swords to Plowshares (`sta` 10) is in neither `card_printing` nor `digital_printing`. Our card data holds `sta` 10 in English only. Its set code and collector number find that one printing, and its name matches (measured). Scryfall's Default Cards file holds a printing in English, or in its printed language when that is its only one ([`scryfall-card-data.md`](scryfall-card-data.md)), which would explain the miss (inferred).
+- None of the 19 is in `digital_printing` (measured).
+
 ## Not tested
 
 - **Anything from the production server.** Every request came from the dev server's home address. The production server is not built yet, so this stays open until it is (Ronny, 2026-11-24).
@@ -251,10 +311,10 @@ Moxfield still describes the two as foil-only printings (`foil: true`, `nonfoil:
 - **A request without our user-agent, or with another one.** This must never be sent. Moxfield's approval covers only requests that carry the user-agent it issued, and a request without it would put the API access at risk (Ronny, 2026-11-24). That the user-agent is what lets our server in therefore stays inferred.
 - **A TLS hello that offers `h2`.** Chrome's hello does, and Chrome gets the deck, but Chrome differs from our clients in more than that.
 - **The hello of a second connection from one process, and a reused keep-alive connection.** Every request came from a new process that opened one connection.
-- **A deck with `enableMultiplePrintings: true`.** All three have `false`. One map key for each card cannot hold two printings of that card, so the map may look different there.
-- **An etched finish, a proxy, an altered printing, and a board entry in another language.** None is in the samples.
-- **One card in two boards of one deck.**
-- **Card names for layouts that are not in the samples.** No split, adventure, flip or meld card is in them, and no reversible card that Scryfall still has.
+- **A deck with `enableMultiplePrintings: true`.** Every deck seen has `false`. The test deck holds three printings of one card all the same, inside one entry's `printingData` ([Several printings of one card](#several-printings-of-one-card)). Whether `true` changes that shape is not known.
+- **A proxy and an altered printing.** None is in the samples. The test deck's builder found no control for either. An etched finish, a board entry in another language and one card in two boards are in [The unlisted test deck](#the-unlisted-test-deck).
+- **Entries in `planes`, `schemes`, `tokens`, `signatureSpells` and `contraptions`.** Those boards are empty in every deck seen.
+- **Card names for layouts that are not in the samples.** Split, adventure, flip, meld and reversible cards are in [The unlisted test deck](#the-unlisted-test-deck). Other layouts are not.
 - **Other forms of a deck's page address.** The capture shows `https://moxfield.com/decks/{publicId}` only. An address with `www.`, with a path after the id such as `/primer`, or with a query string is not in it.
 - **How large a deck can get.**
 - **The short deck `id` in place of `publicId`.**
