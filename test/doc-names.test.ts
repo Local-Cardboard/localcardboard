@@ -165,6 +165,7 @@ describe("a code file's top-level names", () => {
       "export class Stager { stage() {} }",
       "enum Kind { Shown }",
       'export { readNumber as readAnyLength } from "./stats";',
+      'const base = process.env.VERSION_BUMP_BASE ?? env.DATABASE_URL ?? process.env["PR_BODY"];',
     ].join("\n");
     expect(topLevelNames("src/example.ts", source)).toEqual([
       "createHttpClient",
@@ -176,6 +177,10 @@ describe("a code file's top-level names", () => {
       "Stager",
       "Kind",
       "readAnyLength",
+      "base",
+      "VERSION_BUMP_BASE",
+      "DATABASE_URL",
+      "PR_BODY",
     ]);
   });
 });

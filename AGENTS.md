@@ -37,13 +37,13 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | An import's command line, connection and exit go through `runImportCommand` | lint |
 | Staging tables and `COPY` live in `src/db/staging.ts` | lint |
 | An import reuses `OddRecordList`, `parseOrThrow`, `runImport` and `safetyBrake` instead of its own | reviewer |
-| Imports follow decisions 33, 34, 35, 36, 39 and 46 (`docs/adr/`); code that departs from one cites it | reviewer |
+| Imports follow decisions 33, 34, 35, 36, 39 and 46 (`docs/adr/`); code that departs from one cites it | reviewer; `test/version-bump.test.ts` for decision 36's version bump |
 | Each import's usage comment names its script and every flag it takes | `test/import-command.test.ts` |
 | That comment is accurate about what the import loads, when it runs and when each flag is used | reviewer |
 | Name a piece before putting it in a query or template literal | lint for a call nested in a `sql` call or a list joined in place; reviewer for other inline building |
 | A claim that a failure (git, GitHub, file system, database) is harmless has a test making that call fail, as #346's turned-down finding lacked | reviewer |
 | Code, tests, comments and `docs/agents` use `GLOSSARY.md`'s words | `test/glossary.test.ts`; reviewer for the words its `UNCHECKED` lists |
-| A term settled with Ronny goes into `GLOSSARY.md`, and a decision with a real trade-off into `docs/adr/`, in the same PR (`docs/agents/domain.md`) | reviewer; `test/decision-references.test.ts` for an ADR's layout and citations |
+| A term settled with Ronny goes into `GLOSSARY.md`, and a decision with a real trade-off into `docs/adr/`, in the same PR (`docs/agents/domain.md`) | reviewer; `test/decision-references.test.ts` for an ADR's layout and citations; `test/doc-names.test.ts` for paths and code names in docs |
 | A test file restores the environment variables, globals, spies and connections it changes, as files share their worker's modules (decision 93); a failure in a shuffled order is fixed in the file that leaked, never by a retry or a longer timeout | Vitest's shuffled order, new each run; reviewer |
 | CI considers both paths of a renamed file when choosing checks | `test/ci-change-detection.test.ts` |
 | CI runs the search text prover whenever a file it loads changes | `test/ci-change-detection.test.ts` |

@@ -40,10 +40,14 @@ function withoutWrappers(argv) {
   let i = 0;
   for (;;) {
     if (argv[i] === "env") {
-      for (i++; argv[i]?.startsWith("-"); i++) if (argv[i] === "-u") i++;
+      for (i++; argv[i]?.startsWith("-"); i++) {
+        if (/^(-[uC]|--unset|--chdir)$/.test(argv[i])) i++;
+      }
       while (/^\w+=/.test(argv[i] ?? "")) i++;
     } else if (argv[i] === "timeout") {
-      for (i++; argv[i]?.startsWith("-"); i++) if (/^-[ks]$/.test(argv[i])) i++;
+      for (i++; argv[i]?.startsWith("-"); i++) {
+        if (/^(-[ks]|--kill-after|--signal)$/.test(argv[i])) i++;
+      }
       i++;
     } else return argv.slice(i);
   }

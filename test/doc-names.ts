@@ -89,10 +89,11 @@ export function isMissing(reference: DocReference, repository: Repository): bool
 }
 
 // Exported or not: a doc cites a module's own helpers too, as `readNumber` in
-// src/lib/search/stats.ts.
+// src/lib/search/stats.ts, and environment variables read from `process.env` or `env`,
+// as `VERSION_BUMP_BASE` in test/version-bump.test.ts.
 export function topLevelNames(file: string, source: string): string[] {
-  const { statements } = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
-  return statements.flatMap((statement) => {
+  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const declared = sourceFile.statements.flatMap((statement) => {
     if (ts.isVariableStatement(statement)) {
       return statement.declarationList.declarations.flatMap(({ name }) =>
         ts.isIdentifier(name) ? [name.text] : [],
@@ -115,4 +116,27 @@ export function topLevelNames(file: string, source: string): string[] {
     }
     return [];
   });
+  const envVars: string[] = [];
+  const ENV_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+  const isEnvObject = (node: ts.Expression): boolean =>
+    (ts.isIdentifier(node) && node.text === "env") ||
+    (ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "process" &&
+      node.name.text === "env");
+  const visit = (node: ts.Node) => {
+    if (ts.isPropertyAccessExpression(node) && isEnvObject(node.expression)) {
+      if (ENV_NAME.test(node.name.text)) envVars.push(node.name.text);
+    } else if (
+      ts.isElementAccessExpression(node) &&
+      isEnvObject(node.expression) &&
+      ts.isStringLiteral(node.argumentExpression) &&
+      ENV_NAME.test(node.argumentExpression.text)
+    ) {
+      envVars.push(node.argumentExpression.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return [...declared, ...envVars];
 }
