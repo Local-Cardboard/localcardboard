@@ -154,13 +154,23 @@ interface PropertyBreaks {
 
 const breaks = new Map<Property, PropertyBreaks>();
 
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function addBreaks(property: Property, more: PropertyBreaks): void {
   const found = breaks.get(property) ?? { count: 0, unknown: 0, shortest: [] };
   breaks.set(property, found);
   found.count += more.count;
   found.unknown += more.unknown;
   found.shortest.push(...more.shortest);
-  found.shortest.sort((a, b) => Number(a.known) - Number(b.known) || a.text.length - b.text.length);
+  found.shortest.sort(
+    (a, b) =>
+      Number(a.known) - Number(b.known) ||
+      a.text.length - b.text.length ||
+      compareStrings(a.text, b.text) ||
+      compareStrings(a.detail, b.detail),
+  );
   found.shortest.splice(5);
 }
 
@@ -617,39 +627,103 @@ function checkText(text: string): void {
   }
 }
 
-interface TextRange {
-  start: number;
-  end: number;
+interface WorkQueue {
+  most: number;
+  nextUnit: SharedArrayBuffer;
+  unitCount: number;
 }
 
 // What src/tools/prove-search-text.mjs gives the proof it starts, and what the proof
 // gives each worker thread it starts.
 type ProofData =
   | { mode: "main"; inputsSha256: string; inputFiles: string[] }
-  | ({ mode: "range" } & TextRange);
+  | ({ mode: "work" } & WorkQueue);
 type MainData = Extract<ProofData, { mode: "main" }>;
 
-function checkRange({ start, end }: TextRange) {
-  let checked = 0;
-  for (let index = start; index < end; index += 1) {
-    let text = "";
-    let prefixIndex = index;
-    while (prefixIndex > 0) {
-      const extensionOffset = prefixIndex - 1;
-      text = PIECES[extensionOffset % PIECES.length]! + text;
-      prefixIndex = Math.floor(extensionOffset / PIECES.length);
+function unitCountFor(most: number): number {
+  return most >= 2 ? 1 + PIECES.length * PIECES.length : 1;
+}
+
+// Checks prefix and every extension of 1..remaining pieces, reusing each prefix string
+// instead of rebuilding it from an index.
+function checkExtensions(prefix: string, remaining: number): number {
+  checkText(prefix);
+  if (remaining === 0) return 1;
+  const count = PIECES.length;
+  if (remaining === 1) {
+    for (let i = 0; i < count; i += 1) {
+      checkText(prefix + PIECES[i]!);
     }
-    checkText(text);
-    checked += 1;
+    return 1 + count;
+  }
+  if (remaining === 2) {
+    for (let i = 0; i < count; i += 1) {
+      const p1 = prefix + PIECES[i]!;
+      checkText(p1);
+      for (let j = 0; j < count; j += 1) {
+        checkText(p1 + PIECES[j]!);
+      }
+    }
+    return 1 + count + count * count;
+  }
+  if (remaining === 3) {
+    for (let i = 0; i < count; i += 1) {
+      const p1 = prefix + PIECES[i]!;
+      checkText(p1);
+      for (let j = 0; j < count; j += 1) {
+        const p2 = p1 + PIECES[j]!;
+        checkText(p2);
+        for (let k = 0; k < count; k += 1) {
+          checkText(p2 + PIECES[k]!);
+        }
+      }
+    }
+    return 1 + count + count * count + count * count * count;
+  }
+  let checked = 1;
+  for (let i = 0; i < count; i += 1) {
+    checked += checkExtensions(prefix + PIECES[i]!, remaining - 1);
+  }
+  return checked;
+}
+
+// Unit 0 checks "" and every 1-piece text (or only "" when most < 1). Each unit
+// 1..(PIECES.length^2) owns one 2-piece prefix and every extension up to most pieces.
+// Two-piece prefixes run backward from the end of PIECES so the display-option prefixes
+// (which take the longest) are claimed first and workers finish together.
+function checkUnit(unit: number, most: number): number {
+  if (unit === 0) {
+    checkText("");
+    if (most < 1) return 1;
+    const count = PIECES.length;
+    for (let i = 0; i < count; i += 1) {
+      checkText(PIECES[i]!);
+    }
+    return 1 + count;
+  }
+  const count = PIECES.length;
+  const pair = count * count - unit;
+  const a = Math.floor(pair / count);
+  const b = pair % count;
+  return checkExtensions(PIECES[a]! + PIECES[b]!, most - 2);
+}
+
+function checkWorkQueue({ most, nextUnit, unitCount }: WorkQueue) {
+  const cursor = new Int32Array(nextUnit);
+  let checked = 0;
+  for (;;) {
+    const unit = Atomics.add(cursor, 0, 1);
+    if (unit >= unitCount) break;
+    checked += checkUnit(unit, most);
   }
   return { checked, breaks };
 }
 
-type Summary = ReturnType<typeof checkRange>;
+type Summary = ReturnType<typeof checkWorkQueue>;
 
-async function checkInWorker(range: TextRange): Promise<Summary> {
+async function checkInWorker(work: WorkQueue): Promise<Summary> {
   const worker = new Worker(new URL(import.meta.url), {
-    workerData: { mode: "range", ...range } satisfies ProofData,
+    workerData: { mode: "work", ...work } satisfies ProofData,
   });
   let summary: Summary | undefined;
   worker.once("message", (result: Summary) => {
@@ -669,18 +743,22 @@ async function checkScope(most: number, one: string | undefined, workers: number
     checkText(one);
     return 1;
   }
-  let total = 1;
-  for (let depth = 0; depth < most; depth += 1) total = 1 + total * PIECES.length;
-  const threads = Math.min(workers, total);
-  if (threads === 1) return checkRange({ start: 0, end: total }).checked;
+  const unitCount = unitCountFor(most);
+  const threads = Math.min(workers, unitCount);
+  if (threads === 1) {
+    let checked = 0;
+    for (let unit = 0; unit < unitCount; unit += 1) {
+      checked += checkUnit(unit, most);
+    }
+    return checked;
+  }
 
-  const ranges = Array.from({ length: threads }, (_, i) => ({
-    start: Math.floor((i * total) / threads),
-    end: Math.floor(((i + 1) * total) / threads),
-  }));
-  const summariesInRangeOrder = await Promise.all(ranges.map(checkInWorker));
+  const nextUnit = new SharedArrayBuffer(4);
+  Atomics.store(new Int32Array(nextUnit), 0, 0);
+  const work: WorkQueue = { most, nextUnit, unitCount };
+  const summaries = await Promise.all(Array.from({ length: threads }, () => checkInWorker(work)));
   let checked = 0;
-  for (const summary of summariesInRangeOrder) {
+  for (const summary of summaries) {
     checked += summary.checked;
     for (const [property, more] of summary.breaks) addBreaks(property, more);
   }
@@ -837,5 +915,5 @@ async function main(data: MainData): Promise<void> {
 }
 
 const data = workerData as ProofData;
-if (data.mode === "range") parentPort!.postMessage(checkRange(data));
+if (data.mode === "work") parentPort!.postMessage(checkWorkQueue(data));
 else await main(data);
