@@ -3,8 +3,7 @@ import { lintAs } from "./lint";
 
 // oxlint.config.ts holds every import to the shared code the Scryfall and MTGJSON
 // imports share: HTTP through createHttpClient, the command line through
-// runImportCommand, staging through src/db/staging.ts. Moxfield's calls go through its
-// own transport, and only getMoxfieldDeck calls that (decisions 124, 125).
+// runImportCommand, staging through src/db/staging.ts.
 
 const HTTP = expect.stringContaining(
   "Fetch through createHttpClient (src/lib/http-client/index.ts)",

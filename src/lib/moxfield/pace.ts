@@ -2,12 +2,10 @@ import { eq, sql, type SQLWrapper } from "drizzle-orm";
 import type { Db } from "@/db/query";
 import { moxfieldPace } from "@/db/schema";
 
-// The moxfield_pace row, taken and released in two short transactions around each call,
-// so no connection is held while the call is out (decision 125). Times come from
-// clock_timestamp(), the database's clock as each statement runs: one clock for every
-// process, and a wait for the row lock doesn't make it stale as now() would be.
+// Times come from clock_timestamp(), the database's clock as each statement runs: one
+// clock for every process, and a wait for the row lock doesn't make it stale as now()
+// would be.
 
-// Longer than a call can take: the transport gives up at 5 seconds.
 const LEASE_MS = 8_000;
 
 const theRow = eq(moxfieldPace.id, 1);

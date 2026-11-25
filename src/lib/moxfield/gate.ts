@@ -5,19 +5,14 @@ import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";
 import { claimMoxfieldSlot, finishMoxfieldSlot } from "@/lib/moxfield/pace";
 
 // Moxfield bans our address and revokes our user-agent past one call a second (decision
-// 125). In this process, a call starts no sooner than GAP_MS after the last one ended, on
-// the monotonic clock; across processes and restarts, the moxfield_pace row must agree.
-// A second request for a deck already waiting or in flight shares its answer, which is
-// never kept once the call ends: Moxfield answers no-store.
+// 125). A second request for a deck already waiting or in flight shares its answer, which
+// is never kept once the call ends: Moxfield answers no-store.
 
 const GAP_MS = 1_100;
 const MAX_WAITING = 4;
 const MAX_WAIT_MS = 5_000;
-// No call for this long after trouble: a 5xx, a timeout, a status or body the transport
-// doesn't expect. After a 429 or a 403, for the longer of REFUSED_MS and Retry-After.
 const TROUBLE_MS = 30_000;
 const REFUSED_MS = 900_000;
-// How often a call that waits on another process's call asks the row again.
 const LEASE_POLL_MS = 100;
 
 export type GateAnswer =
@@ -26,7 +21,6 @@ export type GateAnswer =
   | { kind: "busy" }
   | { kind: "aborted" };
 
-// The requests that share one call. A call still waiting is dropped once all have gone.
 interface Call {
   requests: number;
   sent: boolean;
@@ -145,7 +139,6 @@ async function run(
   }
 }
 
-// Takes the moxfield_pace row, waiting while another process's call is out or just ended.
 async function claimSlot(
   gate: Gate,
   db: Db,
@@ -198,7 +191,6 @@ function waitForTurn(
   });
 }
 
-// Starts the first waiting call once none is running and the gap since the last has passed.
 function letNextIn(gate: Gate): void {
   if (gate.running || gate.timer || gate.waiting.length === 0) return;
   const waitMs = gate.lastEndedAt + GAP_MS - performance.now();

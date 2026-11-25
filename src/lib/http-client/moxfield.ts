@@ -6,22 +6,20 @@ import { brotliDecompress, gunzip } from "node:zlib";
 import { z } from "zod";
 import { errorMessage } from "@/lib/error-message";
 
-// The one module that sends to Moxfield (decision 124). It holds the user-agent Moxfield
-// issued us, sends with node:https so its TLS hello carries no ALPN, and opens a new
-// connection for every call (agent: false) so every hello is the one Cloudflare let
-// through. It sends one request a call: no retry, no redirect. Spacing calls is the
-// gate's job (src/lib/moxfield/gate.ts, decision 125).
+// Sends with node:https so its TLS hello carries no ALPN, and opens a new connection for
+// every call (agent: false) so every hello is the one Cloudflare let through (decision
+// 124).
 
 const MOXFIELD_HOST = "api2.moxfield.com";
-const TIMEOUT_MS = 5_000;
+export const TIMEOUT_MS = 5_000;
 const MAX_DECODED_BYTES = 10 * 1024 * 1024;
 const MAX_COMPRESSED_BYTES = 4 * 1024 * 1024;
 
 const brotli = promisify(brotliDecompress);
 const unzip = promisify(gunzip);
 
-// How each content-encoding Moxfield may answer with is read: deflate is asked for, as
-// the tested request did, but never decoded, nor a list of encodings.
+// Deflate is asked for, as the tested request did, but never decoded, nor a list of
+// encodings.
 const ENCODINGS = {
   br: {
     rawLimit: MAX_COMPRESSED_BYTES,
@@ -35,10 +33,8 @@ const ENCODINGS = {
 };
 type Encoding = keyof typeof ENCODINGS;
 
-// Printable ASCII, 1 to 256 characters, with no space at either end.
 const USER_AGENT = /^(?! )[\x20-\x7E]{1,256}(?<! )$/;
 
-// What a deck page's address ends in: 22 characters in every id seen, wider here.
 const DECK_ID = /^[A-Za-z0-9_-]{10,40}$/;
 
 export type MoxfieldDeckId = string & { readonly brand: "MoxfieldDeckId" };
@@ -88,7 +84,6 @@ function readUserAgent(): { ok: true; value: string } | { ok: false; problem: st
   return { ok: true, value };
 }
 
-// What arrived before the connection closed.
 interface Received {
   response?: IncomingMessage;
   head?: Head;
@@ -99,7 +94,6 @@ interface Received {
   error?: string;
 }
 
-// The answer the status line and headers already give, or the body still to read.
 type Head = { answer: MoxfieldAnswer } | { status: 200 | 404; encoding: Encoding };
 
 export function sendDeckRequest(
@@ -171,7 +165,6 @@ function lookupAt(address: LoopbackEndpoint["host"]): LookupFunction {
   };
 }
 
-// The status comes first: a 429 or a 403 counts whatever its body is.
 function readHead(status: number | undefined, headers: IncomingHttpHeaders): Head {
   if (status === 429) {
     return { answer: { kind: "limited", retryAfterMs: retryAfterMs(headers["retry-after"]) } };
@@ -221,7 +214,6 @@ function trouble(problem: string): MoxfieldAnswer {
   return { kind: "trouble", problem };
 }
 
-// Whole seconds or an HTTP date; undefined when it says neither.
 function retryAfterMs(header: string | undefined): number | undefined {
   if (!header) return undefined;
   const seconds = Number(header);

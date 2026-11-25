@@ -3,10 +3,6 @@ import { lstatSync, readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-// Where Moxfield's secret, host and calls may be named (decisions 124, 125), read from the
-// source itself: it catches a name built by hand, a require or a script that lint's
-// import rules can't see.
-
 const THIS_FILE = "test/moxfield-fences.test.ts";
 const TRANSPORT = "src/lib/http-client/moxfield.ts";
 const CALLER = "src/lib/moxfield/deck.ts";
@@ -22,13 +18,10 @@ const sources = files.filter(
 );
 const text = new Map(files.map((path) => [path, readFileSync(path, "utf8")]));
 
-// The files whose text matches, outside the ones allowed to.
 function namedOutside(paths: string[], pattern: RegExp, allowed: string[]): string[] {
   return paths.filter((path) => !allowed.includes(path) && pattern.test(text.get(path)!));
 }
 
-// The code files that use a name as code, not in a comment or a string, outside the
-// ones allowed to.
 function usedOutside(name: string, allowed: string[]): string[] {
   return sources.filter((path) => {
     if (allowed.includes(path) || !text.get(path)!.includes(name)) return false;

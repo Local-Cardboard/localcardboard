@@ -35,9 +35,6 @@ const globalFetch = ["globalThis", "window", "self"].map((object) => ({
   message: FETCH_MESSAGE,
 }));
 
-// Moxfield's calls go through src/lib/http-client/moxfield.ts, on node:https, and only
-// src/lib/moxfield/deck.ts calls it, through the gate that spaces them (decisions 124,
-// 125). Node's network modules and undici stay out of the rest of src/.
 const NETWORK_MESSAGE =
   "Send through createHttpClient (src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): Node's network modules stay in src/lib/http-client/moxfield.ts.";
 const networkModules = ["http", "https", "http2", "tls", "net", "undici"]
@@ -54,7 +51,6 @@ const TRANSPORT_IMPORTS = {
     },
   ],
 };
-// import() of a name worked out as the code runs, which no import rule can read.
 const computedImport = {
   selector: "ImportExpression[source.type!='Literal']",
   message: "Import a module by its name written out, so lint can check what it is.",
@@ -326,7 +322,6 @@ export default defineConfig({
       rules: { "no-restricted-imports": ["error", TRANSPORT_IMPORTS] },
     },
     {
-      // The transport's one caller.
       files: ["src/lib/moxfield/deck.ts"],
       rules: { "no-restricted-imports": ["error", { paths: TRANSPORT_IMPORTS.paths }] },
     },

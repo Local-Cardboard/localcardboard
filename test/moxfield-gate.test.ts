@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";
+import { TIMEOUT_MS, type MoxfieldAnswer } from "@/lib/http-client/moxfield";
 import { getMoxfieldDeck, parseMoxfieldDeckUrl } from "@/lib/moxfield/deck";
 import { callMoxfield, resetMoxfieldGate, type GateAnswer } from "@/lib/moxfield/gate";
 import { claimMoxfieldSlot, finishMoxfieldSlot } from "@/lib/moxfield/pace";
@@ -45,7 +45,6 @@ afterEach(() => {
 const call = (publicId: string, send: () => Promise<MoxfieldAnswer>, signal?: AbortSignal) =>
   callMoxfield(database.db, publicId, send, signal);
 
-// A send that takes 20 ms and notes when it ran.
 function timed(answer: MoxfieldAnswer = notFound) {
   const runs: { start: number; end: number }[] = [];
   const send = vi.fn(async () => {
@@ -57,7 +56,6 @@ function timed(answer: MoxfieldAnswer = notFound) {
   return { runs, send };
 }
 
-// A send that answers once it is let go.
 function held(answer: MoxfieldAnswer = notFound) {
   let letGo = () => {};
   const going = new Promise<void>((resolve) => (letGo = resolve));
@@ -232,10 +230,17 @@ describe("the gate", () => {
 });
 
 describe("the moxfield_pace row", () => {
+  it("leases the row for longer than the transport lets a call run", async () => {
+    expect((await claimMoxfieldSlot(database.db)).ok).toBe(true);
+    const [row] = await database.rows<{ lease_ms: number }>(sql`
+      SELECT (extract(epoch FROM in_flight_until - clock_timestamp()) * 1000)::float8 AS lease_ms
+      FROM moxfield_pace`);
+    expect(row!.lease_ms).toBeGreaterThan(TIMEOUT_MS + 1_000);
+  });
+
   it("clears only its own lease", async () => {
     const claim = await claimMoxfieldSlot(database.db);
     if (!claim.ok) throw new Error(`no slot: ${claim.why}`);
-    // Another process takes the row once this lease has run out.
     await database.rows(
       sql`UPDATE moxfield_pace SET in_flight_until = clock_timestamp() + interval '8 seconds'`,
     );
@@ -353,7 +358,6 @@ describe("getMoxfieldDeck", () => {
   );
 });
 
-// Runs getMoxfieldDeck in a process of its own, with its own gate and connection.
 function inChild(endpoint: string): Promise<string> {
   const deckModule = pathToFileURL(resolve("src/lib/moxfield/deck.ts")).href;
   const script = `

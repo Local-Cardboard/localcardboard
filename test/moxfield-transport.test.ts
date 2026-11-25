@@ -42,7 +42,6 @@ function answerWith(status: number, headers: Record<string, string>, body: Buffe
 
 const json = { "content-type": "application/json; charset=utf-8" };
 
-// A body that decodes to 200 MB of zeros from 317 bytes, made without holding 200 MB.
 async function brotliBomb(): Promise<Buffer> {
   const compress = createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
   const chunks: Buffer[] = [];

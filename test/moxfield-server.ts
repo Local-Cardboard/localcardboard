@@ -8,10 +8,6 @@ import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
 
-// A stand-in for Moxfield on 127.0.0.1, so the transport's real requests are tested and
-// nothing leaves the machine. Its certificate covers *.moxfield.com and only the
-// transport's test endpoint trusts it. A proxy in front reads each connection's TLS hello.
-
 interface Hello {
   ciphers: number;
   extensions: number[];

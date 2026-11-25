@@ -85,7 +85,6 @@ export async function resetTags(database: TestDatabase): Promise<void> {
   await database.rows(sql`DELETE FROM import_run WHERE source IN (${sources})`);
 }
 
-// Empties the Moxfield call slot: no lease, no pause, no wait.
 export async function resetMoxfieldPace(database: TestDatabase): Promise<void> {
   await database.rows(sql`TRUNCATE moxfield_pace`);
 }
