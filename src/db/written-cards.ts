@@ -1,14 +1,16 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import type { DeckEntry, DeckSection } from "@/lib/deck/deck-list";
-import { marksAsRead, nameAsMatched, nameWordAsMatched } from "./fold";
+import { foldName, marksAsRead, nameAsMatched, nameWordAsMatched } from "./fold";
 import { rows, type Db } from "./query";
-import { cardPrinting, digitalPrinting, exactNamesOf } from "./schema";
+import { cardPrinting, cardSet, digitalPrinting, exactNamesOf, flavorNameOf } from "./schema";
 import { extraPrinting } from "./search/extras";
 import { cardKey, cardKeyOf, isOfCard, isShown } from "./shown-printings";
 
 // The cards a deck list's entries are written as, found in the printings we hold
 // (decision 127): each by the first of four ways that answers, its Scryfall ID, a
-// digital-only printing's ID, its set code and collector number, or its name.
+// digital-only printing's ID, its set code and collector number, or its name: a card's
+// name, then a printing's flavour name, then for a name MTG Arena writes with A-, the
+// paper card's name it rebalances.
 
 // The printing an entry names, when its ID or its set code and collector number found a
 // shown one: only it counts when the player asks for exact printings.
@@ -18,7 +20,12 @@ interface ProvenPrinting {
   collectorNumber: string;
 }
 
-type FoundBy = "id" | "digital-id" | "set-and-number" | "name";
+interface NamedCard {
+  cardKey: string;
+  name: string;
+}
+
+type FoundBy = "id" | "digital-id" | "set-and-number" | "name" | "flavor-name" | "rebalanced-name";
 
 export type WrittenCard =
   | {
@@ -29,7 +36,7 @@ export type WrittenCard =
       printing: ProvenPrinting | null;
     }
   // A name with several cards, none first: The Superlatorium's six attractions.
-  | { found: "several"; cards: { cardKey: string; name: string }[] }
+  | { found: "several"; cards: NamedCard[] }
   // A printing with a content warning (decision 49), or a missing one whose card has
   // no shown printing.
   | { found: "not-shown" }
@@ -57,8 +64,13 @@ interface Answers {
   by_digital: { card_key: string } | null;
   shown_name: string | null;
   by_number: PrintingFound | null;
-  by_name: { cardKey: string; name: string }[] | null;
+  by_name: NamedCard[] | null;
+  by_flavor_name: NamedCard[] | null;
+  by_rebalanced_name: NamedCard[] | null;
 }
+
+// "A-Sorcerer Class": Arena's rebalanced card, which shops sell as the paper card.
+const REBALANCED = /^A-/i;
 
 // Each entry's card, in the entries' order, from one query.
 export async function findWrittenCards(
@@ -72,24 +84,30 @@ export async function findWrittenCards(
       scryfall_id: entry.scryfallId ?? null,
       set_code: entry.setCode ?? null,
       collector_number: entry.collectorNumber ?? null,
-      name: nameWordAsMatched(marksAsRead(entry.name)) || null,
+      name: asMatched(entry.name),
+      unrebalanced: REBALANCED.test(entry.name) ? asMatched(entry.name.slice(2)) : null,
       extras: SECTIONS_WITH_EXTRAS.has(entry.section),
     })),
   );
   const found = await rows<{ [K in keyof Answers]: string | null }>(
     db,
-    sql`SELECT to_jsonb(by_id)::text AS by_id, to_jsonb(by_digital)::text AS by_digital,
+    sql`WITH set_alias AS MATERIALIZED (${setAliases})
+      SELECT to_jsonb(by_id)::text AS by_id, to_jsonb(by_digital)::text AS by_digital,
         shown_card.name AS shown_name, to_jsonb(by_number)::text AS by_number,
-        by_name.cards::text AS by_name
+        by_name.cards::text AS by_name, by_flavor_name.cards::text AS by_flavor_name,
+        by_rebalanced_name.cards::text AS by_rebalanced_name
       FROM jsonb_to_recordset(${written}::text::jsonb) AS entry (
         place integer, scryfall_id uuid, set_code text, collector_number text, name text,
-        extras boolean
+        unrebalanced text, extras boolean
       )
       LEFT JOIN LATERAL (${byId}) AS by_id ON true
       LEFT JOIN LATERAL (${byDigitalId}) AS by_digital ON true
       LEFT JOIN LATERAL (${shownCard}) AS shown_card ON true
+      LEFT JOIN LATERAL (${entrySets}) AS entry_set ON true
       LEFT JOIN LATERAL (${bySetAndNumber}) AS by_number ON true
       LEFT JOIN LATERAL (${byName}) AS by_name ON true
+      LEFT JOIN LATERAL (${byFlavorName}) AS by_flavor_name ON true
+      LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON true
       ORDER BY entry.place`,
   );
   return found.map((row) =>
@@ -99,15 +117,22 @@ export async function findWrittenCards(
       shown_name: row.shown_name,
       by_number: parsed(row.by_number),
       by_name: parsed(row.by_name),
+      by_flavor_name: parsed(row.by_flavor_name),
+      by_rebalanced_name: parsed(row.by_rebalanced_name),
     }),
   );
+}
+
+function asMatched(name: string): string | null {
+  return nameWordAsMatched(marksAsRead(name)) || null;
 }
 
 function parsed<T>(json: string | null): T | null {
   return json === null ? null : (JSON.parse(json) as T);
 }
 
-function writtenCard({ by_id, by_digital, shown_name, by_number, by_name }: Answers): WrittenCard {
+function writtenCard(answers: Answers): WrittenCard {
+  const { by_id, by_digital, shown_name, by_number } = answers;
   if (by_id) {
     if (by_id.content_warning) return { found: "not-shown" };
     if (by_id.shown) return card("id", by_id, provenBy(by_id));
@@ -118,10 +143,18 @@ function writtenCard({ by_id, by_digital, shown_name, by_number, by_name }: Answ
     return card("digital-id", { card_key: by_digital.card_key, name: shown_name }, null);
   }
   if (by_number) return card("set-and-number", by_number, provenBy(by_number));
-  const [only, ...others] = by_name ?? [];
+  const [by, cards] = namedBy(answers);
+  const [only, ...others] = cards;
   if (!only) return { found: "none" };
   if (others.length > 0) return { found: "several", cards: [only, ...others] };
-  return card("name", { card_key: only.cardKey, name: only.name }, null);
+  return card(by, { card_key: only.cardKey, name: only.name }, null);
+}
+
+function namedBy({ by_name, by_flavor_name, by_rebalanced_name }: Answers): [FoundBy, NamedCard[]] {
+  if (by_name) return ["name", by_name];
+  if (by_flavor_name) return ["flavor-name", by_flavor_name];
+  if (by_rebalanced_name) return ["rebalanced-name", by_rebalanced_name];
+  return ["name", []];
 }
 
 function card(
@@ -147,6 +180,12 @@ const printingFound = sql`${cardKey}::text AS card_key, ${cardPrinting.name} AS 
 // Its exact names (decision 123) hold the entry's name, folded as a typed `!` name is.
 const isNamed = sql`${exactNamesOf(cardPrinting)} @> ARRAY[entry.name]`;
 
+// 16 printings have a flavour name only on their faces (Nov 25, 2026), as Huntmaster of
+// the Fells' lmar 3 has Colonel John Jameson // Man-Wolf.
+const flavorName = flavorNameOf(cardPrinting);
+const flavorNames = exactNamesOf({ name: flavorName.whole });
+const isFlavorNamed = sql`(${flavorName.present} AND ${flavorNames} @> ARRAY[entry.name])`;
+
 const answeredById = sql`by_id.scryfall_id IS NOT NULL`;
 const answeredByDigitalId = sql`by_digital.card_key IS NOT NULL`;
 
@@ -167,30 +206,66 @@ const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
     AND (${answeredById} OR ${answeredByDigitalId}) AND ${ofFoundCard} AND ${isShown}
   LIMIT 1`;
 
+// 23 sets have an MTG Arena or Magic Online code not their own, Mercadian Masques' mmq
+// being mm on both (Nov 25, 2026).
+const setAliases = sql`SELECT ${cardSet.code} AS code,
+    ${cardSet.data}->>'arena_code' AS arena_code, ${cardSet.data}->>'mtgo_code' AS mtgo_code
+  FROM ${cardSet}
+  WHERE ${cardSet.data}->>'arena_code' <> ${cardSet.code}
+    OR ${cardSet.data}->>'mtgo_code' <> ${cardSet.code}`;
+
+// dd1's Arena and Magic Online codes are evg, Duel Decks Anthology's own code, so a set's
+// own code comes first.
+const enteredCode = sql`lower(entry.set_code)`;
+const entrySets = sql`SELECT ARRAY[${enteredCode}]
+    || ARRAY(SELECT code FROM set_alias WHERE arena_code = ${enteredCode})
+    || ARRAY(SELECT code FROM set_alias WHERE mtgo_code = ${enteredCode}) AS codes
+  WHERE entry.set_code IS NOT NULL`;
+const inEntrySets = sql`${cardPrinting.setCode} = ANY(entry_set.codes)`;
+
 // The collector number as written comes before one in other capitals. An ID of a
 // Japanese printing, which we don't hold, finds the one we hold with its number here
 // (Swords to Plowshares sta 10).
 const sameNumber = sql`${cardPrinting.collectorNumber} = entry.collector_number`;
 const bySetAndNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
-  WHERE NOT ${answeredById} AND NOT ${answeredByDigitalId}
-    AND ${cardPrinting.setCode} = lower(entry.set_code)
+  WHERE NOT ${answeredById} AND NOT ${answeredByDigitalId} AND ${inEntrySets}
     AND (${sameNumber} OR lower(${cardPrinting.collectorNumber}) = lower(entry.collector_number))
-    AND ${isShown} AND ${isNamed}
-  ORDER BY ${sameNumber} DESC
+    AND ${isShown} AND (${isNamed} OR ${isFlavorNamed})
+  ORDER BY array_position(entry_set.codes, ${cardPrinting.setCode}), ${sameNumber} DESC
   LIMIT 1`;
 
-// The cards with a shown printing of the entry's name: a whole name before a face's
-// (Swords to Plowshares is a face of Emeritus of Truce too), then with a printing in the
-// entry's set, if it gives one. Extras only on a board that takes them: Plains has 23
-// art-series printings.
-const isWholeName = sql`${nameAsMatched(sql`${cardPrinting.name}`)} = entry.name`;
-const inEntrySet = sql`COALESCE(${cardPrinting.setCode} = lower(entry.set_code), false)`;
-const named = sql`SELECT ${cardKey}::text AS card_key, ${cardPrinting.name} AS name,
-    rank() OVER (ORDER BY ${isWholeName} DESC, ${inEntrySet} DESC) AS rank
-  FROM ${cardPrinting}
-  WHERE NOT ${answeredById} AND NOT ${answeredByDigitalId} AND by_number.card_key IS NULL
-    AND ${isNamed} AND ${isShown} AND (entry.extras OR NOT ${extraPrinting})`;
-const byName = sql`SELECT jsonb_agg(jsonb_build_object('cardKey', card_key, 'name', name)
-    ORDER BY name, card_key) AS cards
-  FROM (SELECT card_key, min(name) AS name FROM (${named}) AS named
-    WHERE rank = 1 GROUP BY card_key) AS cards`;
+// A whole name before a face's (Swords to Plowshares is a face of Emeritus of Truce too),
+// then a printing in one of the entry's sets. Extras only on a board that takes them:
+// Plains has 23 art-series printings.
+function cardsNamed(name: SQL, { names, whole }: { names: SQL; whole: SQL }, when: SQL): SQL {
+  const inEntrySet = sql`COALESCE(${inEntrySets}, false)`;
+  const named = sql`SELECT ${cardKey}::text AS card_key, ${cardPrinting.name} AS name,
+      rank() OVER (ORDER BY ${nameAsMatched(whole)} = ${name} DESC, ${inEntrySet} DESC) AS rank
+    FROM ${cardPrinting}
+    WHERE ${when} AND ${names} @> ARRAY[${name}] AND ${isShown}
+      AND (entry.extras OR NOT ${extraPrinting})`;
+  return sql`SELECT jsonb_agg(jsonb_build_object('cardKey', card_key, 'name', name)
+      ORDER BY name, card_key) AS cards
+    FROM (SELECT card_key, min(name) AS name FROM (${named}) AS named
+      WHERE rank = 1 GROUP BY card_key) AS cards`;
+}
+
+const cardNames = { names: exactNamesOf(cardPrinting), whole: sql`${cardPrinting.name}` };
+const unanswered = sql`NOT ${answeredById} AND NOT ${answeredByDigitalId}
+  AND by_number.card_key IS NULL`;
+const byName = cardsNamed(sql`entry.name`, cardNames, unanswered);
+
+const inFlavorNameIndex = sql`${flavorName.folded} LIKE '%' || ${foldName(sql`entry.name`)} || '%'`;
+const byFlavorName = cardsNamed(
+  sql`entry.name`,
+  { names: flavorNames, whole: flavorName.whole },
+  sql`${unanswered} AND by_name.cards IS NULL AND ${flavorName.present} AND ${inFlavorNameIndex}`,
+);
+
+// A name with A- that no card or flavour name has: A-Town is a paper card's (unk RL01e).
+const byRebalancedName = cardsNamed(
+  sql`entry.unrebalanced`,
+  cardNames,
+  sql`${unanswered} AND by_name.cards IS NULL AND by_flavor_name.cards IS NULL
+    AND entry.unrebalanced IS NOT NULL`,
+);

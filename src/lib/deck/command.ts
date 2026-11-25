@@ -2,10 +2,14 @@
 //   npm run deck -- --saved deck.json --include maybe,tokens --mode exact
 //   npm run deck -- --saved deck.json --place 36.154,-95.9928 --miles 15
 //   npm run deck -- --saved deck.json --include maybe --include planes --parse-only
+//   npm run deck -- --paste deck.txt
+//   pbpaste | npm run deck -- --paste -
 //
 // Checks a deck (decision 127) on the database DATABASE_URL names: finds each counted
 // entry's card and ranks the counted shops by the copies they cover. --saved names a
-// file holding the JSON body of Moxfield's deck call. --include adds optional boards to
+// file holding the JSON body of Moxfield's deck call; --paste, instead, a file holding a
+// deck list as text, as Moxfield, MTG Arena, Magic Online or Archidekt exports it, or -
+// to read it from standard input. --include adds optional boards to
 // the ones that count: maybe, tokens, planes or schemes, comma-separated or repeated.
 // --mode any (the default) counts any printing, cheapest copies first; --mode exact only
 // the printing the entry names. --place (latitude,longitude) and --miles set a search
@@ -29,6 +33,7 @@ import {
   type DeckSection,
   type OptionalSection,
 } from "@/lib/deck/deck-list";
+import { readPastedDeck } from "@/lib/deck/read-paste";
 import { errorMessage } from "@/lib/error-message";
 import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";
 
@@ -55,9 +60,17 @@ function readMode(flag = "any") {
   return parsed.data;
 }
 
-function readSaved(path: string | undefined): DeckList {
-  if (path === undefined) throw new Error("--saved names the saved Moxfield deck to read");
-  const result = readMoxfieldDeck(JSON.parse(readFileSync(path, "utf8")));
+function readDeck(saved: string | undefined, paste: string | undefined): DeckList {
+  if (saved !== undefined && paste !== undefined) {
+    throw new Error("--saved and --paste each name a deck to read: give one");
+  }
+  if (saved === undefined && paste === undefined) {
+    throw new Error("--saved or --paste names the deck to read");
+  }
+  const result =
+    paste === undefined
+      ? readMoxfieldDeck(JSON.parse(readFileSync(saved!, "utf8")))
+      : readPastedDeck(readFileSync(paste === "-" ? process.stdin.fd : paste, "utf8"));
   if (!result.ok) throw new Error(result.message);
   return result.deck;
 }
@@ -122,6 +135,10 @@ function describeFound(card: WrittenCard, entry: DeckEntry): string {
       if (card.by === "id") return ": by ID";
       if (card.by === "digital-id") return `: by a digital-only printing's ID${as}`;
       if (card.by === "name") return `: by name${as}`;
+      if (card.by === "flavor-name") return `: by flavour name${as}`;
+      if (card.by === "rebalanced-name") {
+        return `: by the paper card's name, Arena's A- marking it rebalanced${as}`;
+      }
       const { setCode, collectorNumber, scryfallId } = card.printing!;
       return `: by set and number, as ${setCode} ${collectorNumber} ${scryfallId}`;
     }
@@ -166,6 +183,7 @@ try {
   const { values } = parseArgs({
     options: {
       saved: { type: "string" },
+      paste: { type: "string" },
       include: { type: "string", multiple: true },
       mode: { type: "string" },
       place: { type: "string" },
@@ -180,7 +198,7 @@ try {
   if (area && !(Number.isFinite(area.miles) && area.miles > 0)) {
     throw new Error(`--miles takes a distance above 0, not ${area.miles}`);
   }
-  const deck = readSaved(values.saved);
+  const deck = readDeck(values.saved, values.paste);
   if (values["parse-only"]) {
     console.log(describe(deck, sections).join("\n"));
   } else {
