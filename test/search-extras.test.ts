@@ -303,6 +303,44 @@ describe("extras", () => {
     expect(await names("e:h_ho")).toEqual([]);
     expect(await names("set:h-ho include:extras")).toEqual(["Gifts Given", "Treasure"]);
   });
+
+  it("show for each set s: names by its code between commas (#635)", async () => {
+    // Scryfall: s:sld,m19 gives 2,125 cards and s:secretlair,m19 2,088, the 37 fewer
+    // that s:secretlair gives than s:sld; s:sld, gives s:sld's 1,859 (Nov 24, 2026).
+    for (const text of ["s:hho,ugl", "s:ugl,hho", "s:HHO,"]) {
+      expect(
+        (await names(text)).filter((name) => name !== "Blacker Lotus"),
+        text,
+      ).toEqual(["Gifts Given", "Treasure"]);
+    }
+    expect(await names("s:ugl,hho")).toContain("Blacker Lotus");
+    expect(await names('s:"Happy Holidays,ugl"')).toEqual(["Blacker Lotus"]);
+    expect(await names("s:h_ho,ugl")).toEqual(["Blacker Lotus"]);
+  });
+
+  it("show for a set s: names by its code with spaces around it (#635)", async () => {
+    // Scryfall: t:pest s:"stx, tstx", s:'stx, tstx', e:"stx, tstx", edition:"stx ,tstx"
+    // and s:"stx,.,tstx" give 2 cards, as s:stx,tstx does, and s:" tstx", s:"tstx ",
+    // s:" tstx " and set:" tstx" 1; t:pest -s:" tdtk" and -s:"m19, tdtk" give 11, as
+    // -s:tdtk,m19 does (Nov 24, 2026).
+    for (const text of [
+      's:"ugl, hho"',
+      "s:'ugl, hho'",
+      'e:"hho ,ugl"',
+      's:"ugl,.,hho"',
+      's:" hho"',
+      's:"hho "',
+      'set:" hho "',
+      's:"ugl,\thho"',
+    ]) {
+      expect(
+        (await names(text)).filter((name) => name !== "Blacker Lotus"),
+        text,
+      ).toEqual(["Gifts Given", "Treasure"]);
+    }
+    expect(await names('!Lhurgoyf -s:" tust"')).toEqual(["Lhurgoyf"]);
+    expect(await names('!Lhurgoyf -s:"ugl, tust"')).toEqual(["Lhurgoyf"]);
+  });
 });
 
 describe("include:extras", () => {
