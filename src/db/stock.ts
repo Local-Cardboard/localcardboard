@@ -18,13 +18,14 @@ import {
   type FoundShopJson,
   readFoundShop,
 } from "./shops";
-import { isOfCard, isShown } from "./shown-printings";
+import { cardKey, isOfCard, isOfCards, isShown } from "./shown-printings";
 
 // The stock module: the only code that names the stock table besides the schema
 // (decisions 7 and 62). Every stock line is written here, one shop's whole stock from
 // one source at a time, and read here: search reads stock only through its summary
 // (stockSummaryOfShown), and a card's page through cardStock, so a later change to the
-// table touches only this module, and the two never disagree about which lines count.
+// table touches only this module, and the two never disagree about which lines count. A
+// deck check reads a set of cards' lines through cardsStock.
 
 // One stock line as a source gives it: what the shop has of one printing in one finish,
 // condition and language. A count, or when the source says only whether the shop has
@@ -272,4 +273,78 @@ export async function cardStock(
     lastUpdated: new Date(line.last_updated),
     shop: readFoundShop(JSON.parse(line.shop) as FoundShopJson),
   }));
+}
+
+// One stock line that counts, of one of several cards, for checking a deck (decision 127).
+export interface CopiesAtShop {
+  // The counted shop's slug.
+  shop: string;
+  // The card's key (cardKey) and the shown printing the line is of.
+  cardKey: string;
+  scryfallId: string;
+  setCode: string;
+  collectorNumber: string;
+  finish: Finish;
+  condition: Condition;
+  lang: string;
+  // Null when the shop says only that it has the printing in stock.
+  quantity: number | null;
+  // Null when the shop gives no price. A whole number, read as float8: the column's
+  // highest shop price is past an integer's range in cents.
+  shopPriceCents: number | null;
+}
+
+// A deck's cards can be in stock on far more lines than a check should read (Plains has
+// over a thousand printings).
+const MOST_CARDS_STOCK_LINES = 20_000;
+
+// The stock lines that count of the cards with these keys, shop by shop in the counted
+// shops' order, then in cardStockOrder. Past `most` lines, the shop the read stopped in is
+// left out whole, as are the shops after it, so no shop's copies are half counted.
+export async function cardsStock(
+  db: Db,
+  cardKeys: readonly string[],
+  { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
+): Promise<{ copies: CopiesAtShop[]; truncated: boolean }> {
+  if (cardKeys.length === 0) return { copies: [], truncated: false };
+  const lines = countingLines(area);
+  const ofCards = isOfCards(cardKeys);
+  const found = await rows<{
+    shop: string;
+    card_key: string;
+    scryfall_id: string;
+    set_code: string;
+    collector_number: string;
+    finish: Finish;
+    condition: Condition;
+    lang: string;
+    quantity: number | null;
+    shop_price_cents: number | null;
+  }>(
+    db,
+    sql`SELECT counted.slug AS shop, ${cardKey}::text AS card_key,
+        ${stockLine.scryfallId}::text AS scryfall_id, ${cardPrinting.setCode} AS set_code,
+        ${cardPrinting.collectorNumber} AS collector_number, ${stockLine.finish} AS finish,
+        ${stockLine.condition} AS condition, ${stockLine.lang} AS lang,
+        ${stockLine.quantity} AS quantity,
+        (${stockLine.shopPrice} * 100)::float8 AS shop_price_cents
+      ${lines} AND ${ofCards}
+      ORDER BY ${cardStockOrder}
+      LIMIT ${most + 1}`,
+  );
+  const cut = found[most]?.shop;
+  const kept = cut === undefined ? found : found.filter(({ shop }) => shop !== cut);
+  const copies = kept.map((line) => ({
+    shop: line.shop,
+    cardKey: line.card_key,
+    scryfallId: line.scryfall_id,
+    setCode: line.set_code,
+    collectorNumber: line.collector_number,
+    finish: line.finish,
+    condition: line.condition,
+    lang: line.lang,
+    quantity: line.quantity,
+    shopPriceCents: line.shop_price_cents,
+  }));
+  return { copies, truncated: cut !== undefined };
 }

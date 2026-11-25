@@ -332,7 +332,7 @@ describe("includedSections", () => {
   });
 });
 
-describe("npm run deck", () => {
+describe("npm run deck --parse-only", () => {
   const deck = (...args: string[]) => {
     const ran = spawnSync(
       resolve("node_modules/.bin/tsx"),
@@ -343,7 +343,7 @@ describe("npm run deck", () => {
   };
 
   it("prints the saved deck's counted boards and the optional boards left out", () => {
-    const { status, out } = deck("--saved", FIXTURE);
+    const { status, out } = deck("--saved", FIXTURE, "--parse-only");
     expect(status).toBe(0);
     expect(out.slice(0, 6)).toEqual([
       "Fixture Test Deck (commander, unlisted)",
@@ -360,7 +360,7 @@ describe("npm run deck", () => {
   });
 
   it("counts the optional boards --include names", () => {
-    const { status, out } = deck("--saved", FIXTURE, "--include", "maybe,tokens");
+    const { status, out } = deck("--saved", FIXTURE, "--include", "maybe,tokens", "--parse-only");
     expect(status).toBe(0);
     expect(out[1]).toBe("Counted: 19 copies in 18 entries");
     expect(out.slice(-2)).toEqual(["maybe: 1 copy in 1 entry", "  1 Vindicate (trc 482)"]);

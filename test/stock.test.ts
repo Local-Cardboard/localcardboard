@@ -6,6 +6,7 @@ import type { Area } from "@/db/geography";
 import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import {
+  cardsStock,
   cardStock,
   type ShopStock,
   type ShopStockLine,
@@ -443,6 +444,109 @@ describe("a card's stock, nearest first", () => {
   });
 });
 
+describe("a set of cards' stock, for checking a deck", () => {
+  const keys = [cardKey("Shock"), cardKey("Lightning Bolt", "m11")];
+
+  it("gives each line's shop, card, printing and copies, its shop price in cents", async () => {
+    await write([
+      shock({ condition: "lightly_played", quantity: 3, shopPrice: "0.80" }),
+      shock({ finish: "foil", inStock: true, shopPrice: null }),
+      firebolt(),
+    ]);
+    await write([shock({ shopPrice: "99999999.99" })], { shop: "test-midtown" });
+    const shockLine = {
+      cardKey: cardKey("Shock"),
+      scryfallId: printingId("Shock"),
+      setCode: "m21",
+      collectorNumber: "159",
+      lang: "en",
+    };
+    expect(await cardsStock(database.db, keys)).toEqual({
+      copies: [
+        {
+          ...shockLine,
+          shop: "test-downtown",
+          finish: "nonfoil",
+          condition: "lightly_played",
+          quantity: 3,
+          shopPriceCents: 80,
+        },
+        {
+          ...shockLine,
+          shop: "test-downtown",
+          finish: "foil",
+          condition: "near_mint",
+          quantity: null,
+          shopPriceCents: null,
+        },
+        {
+          ...shockLine,
+          shop: "test-midtown",
+          finish: "nonfoil",
+          condition: "near_mint",
+          quantity: 1,
+          shopPriceCents: 9_999_999_999,
+        },
+      ],
+      truncated: false,
+    });
+  });
+
+  it("past its most lines, leaves out the shop it stopped in and those after, whole", async () => {
+    const bolt = shock({ scryfallId: printingId("Lightning Bolt", "m11") });
+    for (const shop of ["test-downtown", "test-midtown", "test-oklahoma-city"]) {
+      await write([shock(), bolt], { shop });
+    }
+    const shopsRead = async (most: number) => {
+      const { copies, truncated } = await cardsStock(database.db, keys, { most });
+      return {
+        shops: [...new Set(copies.map((line) => line.shop))],
+        lines: copies.length,
+        truncated,
+      };
+    };
+    expect(await shopsRead(6)).toEqual({
+      shops: ["test-downtown", "test-midtown", "test-oklahoma-city"],
+      lines: 6,
+      truncated: false,
+    });
+    expect(await shopsRead(5)).toEqual({
+      shops: ["test-downtown", "test-midtown"],
+      lines: 4,
+      truncated: true,
+    });
+    expect(await shopsRead(4)).toEqual({
+      shops: ["test-downtown", "test-midtown"],
+      lines: 4,
+      truncated: true,
+    });
+    expect(await shopsRead(1)).toEqual({ shops: [], lines: 0, truncated: true });
+  });
+
+  it("reads the shops nearest first with a search area, farthest left out first", async () => {
+    for (const shop of ["test-oklahoma-city", "test-midtown", "test-downtown"]) {
+      await write([shock()], { shop });
+    }
+    const area = { ...tulsaArea, miles: 300 };
+    const { copies } = await cardsStock(database.db, keys, { area, most: 2 });
+    expect(copies.map((line) => line.shop)).toEqual(["test-downtown", "test-midtown"]);
+  });
+
+  it("reads nothing for no cards", async () => {
+    await write([shock()]);
+    expect(await cardsStock(database.db, [])).toEqual({ copies: [], truncated: false });
+  });
+
+  it("finds a reversible card whose sides are different cards by its printing's ID (decision 47)", async () => {
+    await loadPrintings(database, [twoCardReversibleLine()]);
+    await write([shock({ scryfallId: TWO_CARD_REVERSIBLE_ID }), firebolt()]);
+    const { copies } = await cardsStock(database.db, [TWO_CARD_REVERSIBLE_ID]);
+    expect(copies.map((line) => [line.cardKey, line.scryfallId])).toEqual([
+      [TWO_CARD_REVERSIBLE_ID, TWO_CARD_REVERSIBLE_ID],
+    ]);
+  });
+});
+
 // The stock lines each read counts, as "shop name set finish", for the cards these
 // tests stock.
 const STOCKED: [string, string?][] = [["Shock"], ["Lightning Bolt", "m11"], ["Invoke Prejudice"]];
@@ -483,6 +587,16 @@ const reads: [string, (area?: Area) => Promise<string[]>][] = [
       )
         .map(({ line }) => line)
         .sort(),
+  ],
+  [
+    "a set of cards' stock",
+    async (area) => {
+      const names = new Map(STOCKED.map(([name, set]) => [cardKey(name, set), name]));
+      const { copies } = await cardsStock(database.db, [...names.keys()], { area });
+      return copies
+        .map((line) => `${line.shop} ${names.get(line.cardKey)} ${line.setCode} ${line.finish}`)
+        .sort();
+    },
   ],
   [
     "a card's stock",

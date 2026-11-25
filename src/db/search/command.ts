@@ -29,8 +29,7 @@
 // The development database has stock only after `npm run dev-stock`.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
-import type { Area } from "@/db/geography";
-import { commandArgs } from "@/lib/command-args";
+import { commandArgs, readArea } from "@/lib/command-args";
 import { everyBuiltListedValue } from "@/lib/search/words";
 import {
   isKeptWarning,
@@ -95,16 +94,6 @@ function describeShops({ inStock, shops }: SearchCard): string {
       return `${slug}${shopPrice}${distance}`;
     })
     .join(", ");
-}
-
-function readArea(place: string | undefined, miles: string | undefined): Area | undefined {
-  if (place === undefined && miles === undefined) return undefined;
-  const [lat, lng, ...rest] = (place ?? "").split(",").map(Number);
-  if (lat === undefined || lng === undefined || rest.length > 0 || [lat, lng].some(Number.isNaN)) {
-    throw new Error("--place takes latitude,longitude, such as 36.154,-95.9928");
-  }
-  if (miles === undefined) throw new Error("--place needs --miles");
-  return { place: { lat, lng }, miles: Number(miles) };
 }
 
 function isSlow(result: SearchResult, ms: number): boolean {

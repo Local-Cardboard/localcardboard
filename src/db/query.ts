@@ -19,7 +19,22 @@ export type TimedRead = <T>(
   options?: { maxMs: number; setting: { name: string; value: string } },
 ) => Promise<T>;
 
-export class DeadlineExceeded extends Error {}
+class DeadlineExceeded extends Error {}
+
+// Whether a read stopped at its deadline, or Postgres stopped its statement past the
+// timeout with "query_canceled" (57014).
+export function isTimedOut(error: unknown): boolean {
+  return error instanceof DeadlineExceeded || causeWithCode(error, "57014") !== undefined;
+}
+
+// The error, or one of its causes, with the Postgres error code. Drizzle wraps the
+// driver's error in its own, so look through the causes.
+export function causeWithCode(error: unknown, code: string): Error | undefined {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if ((cause as { code?: unknown }).code === code) return cause;
+  }
+  return undefined;
+}
 
 // PostgreSQL restarts statement_timeout on every statement. Charge each read to the
 // same performance.now() deadline, including time spent waiting for its connection.

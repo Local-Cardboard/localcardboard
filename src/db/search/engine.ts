@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { marksAsRead } from "@/db/fold";
 import type { Area } from "@/db/geography";
-import { DeadlineExceeded, readsBefore, rows, type Db, type TimedRead } from "@/db/query";
+import { causeWithCode, isTimedOut, readsBefore, rows, type Db, type TimedRead } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import {
   cardKey,
@@ -247,7 +247,7 @@ export async function searchWithTimeLimit(
       : undefined;
     return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
   } catch (error) {
-    if (!isSearchTimeout(error)) throw error;
+    if (!isTimedOut(error)) throw error;
     return {
       ok: false,
       refusal: "timed-out",
@@ -273,7 +273,7 @@ async function suggestionIfInTime(
   try {
     return await suggestCorrection(read, typed, extras, text);
   } catch (error) {
-    if (!isSearchTimeout(error)) throw error;
+    if (!isTimedOut(error)) throw error;
     return undefined;
   }
 }
@@ -604,18 +604,4 @@ async function findCards(
   });
 }
 
-// Postgres stops a statement past its timeout with "query_canceled" (57014).
-function isSearchTimeout(error: unknown): boolean {
-  return error instanceof DeadlineExceeded || causeWithCode(error, "57014") !== undefined;
-}
-
 const INVALID_REGULAR_EXPRESSION = "2201B";
-
-// The error, or one of its causes, with the Postgres error code. Drizzle wraps the
-// driver's error in its own, so look through the causes.
-function causeWithCode(error: unknown, code: string): Error | undefined {
-  for (let cause = error; cause instanceof Error; cause = cause.cause) {
-    if ((cause as { code?: unknown }).code === code) return cause;
-  }
-  return undefined;
-}
