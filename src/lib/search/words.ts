@@ -459,6 +459,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     comparisons: EQUALS,
     dropsFromName: true,
     dropsFromValue: DOTS_DASHES_QUOTE_MARKS_AND_SPACES,
+    valueProblem: (value) => problemOf(setsNamed(value)),
   },
   // Scryfall takes collector: and collectornumber: as cn: (Nov 23, 2026).
   cn: {
@@ -785,6 +786,18 @@ function wordSpec(word: string): WordSpec | undefined {
 export function valueAsRead(word: string, value: string): string {
   const marks = wordSpec(word)?.dropsFromValue;
   return marks ? value.replace(marks, "") : value;
+}
+
+// The sets an s: value names, as Scryfall reads it: without the marks s: drops, split at
+// its commas, a comma at the end left out. t:dragon s:dtk,m19 gives s:dtk's 26 cards and
+// s:m19's 13, 39 in all, and s:dtk, and s:dtk,. give 26; a comma with no set before it
+// names none, and Scryfall ignores the term: s:,dtk, s:dtk,,m19 and s:, give t:dragon's
+// 428, "You must provide at least one set code" (Nov 24, 2026; #635).
+export function setsNamed(value: string): Read<string[]> {
+  const sets = valueAsRead("s", value).split(",");
+  while (sets.at(-1) === "") sets.pop();
+  if (sets.length > 0 && !sets.includes("")) return { ok: true, value: sets };
+  return { ok: false, problem: `"${value}" has a comma with no set before it` };
 }
 
 const wordSpellings = spellings(searchWords, (spelling) => spelling);
