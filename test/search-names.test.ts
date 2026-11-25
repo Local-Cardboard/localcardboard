@@ -479,8 +479,8 @@ describe("searching names", () => {
   // space, U+200B and U+0085 among them, and `\` makes the next character plain: "lightning
   // bolt" with two spaces and "lightn\ing bolt" find its 2 cards, " lightning bolt"
   // Emeritus of Conflict // Lightning Bolt alone, and "lightning bolt " and "lightning
-  // bolt\" nothing. "e // i" finds Fire // Ice, and "æther vial" Aether Vial (Nov 24, 2026;
-  // #617).
+  // bolt\" nothing. "e // i" finds 3 cards, Fire // Ice among them, and "æther vial"
+  // Aether Vial (Nov 24, 2026; #617).
   it("matches a quoted phrase inside the name as written, capitals aside", async () => {
     const limDul = ["Lim-Dûl's Hex", "Lim-Dûl the Necromancer"];
     for (const text of [`"lim-dûl"`, `"LIM-DÛL"`, `name:"lim-dûl"`, `"lim-du\u0302l"`]) {
@@ -602,7 +602,7 @@ describe("searching flavour names", () => {
   // Scryfall: "khazad-dûm" finds Ensnaring Bridge by ltc 350 and Troll of Khazad-dûm, and
   // "khazad dûm", "slash evil turtle" and "henneth annun" (Reflecting Pool by ltc 403,
   // "Henneth Annûn") nothing (Nov 24, 2026; #617).
-  it("matches a quoted phrase inside the front face's as written, capitals aside", async () => {
+  it("matches a quoted phrase inside the front face's flavour name as written, capitals aside", async () => {
     const bridge = editedLine(searchLine("Wasteland"), 21, { flavor_name: "Bridge of Khazad-dûm" });
     await loadPrintings(database, [felix, bridge]);
     expect(await names('"khazad-dûm"')).toEqual(["Wasteland"]);
@@ -612,9 +612,10 @@ describe("searching flavour names", () => {
     }
   });
 
-  // Scryfall: !"仲間を導くものガルク", !"仲間を導くもの ガルク" and 仲間を導くものガルク find
-  // Pack Leader by sld 7056, "仲間を導くもの、ガルク", as !"仲間を導くもの、ガルク" does;
-  // "仲間を導くものガルク" and !"仲間を導くもの・ガルク" find nothing (Nov 24, 2026; #617).
+  // Scryfall: !"仲間を導くものガルク", !"仲間を導くもの ガルク", !"仲間を導くもの,ガルク",
+  // 仲間を導くものガルク, もの、ガルク and "仲間を導くもの、ガルク" find Pack Leader by sld 7056,
+  // whose flavour name is 仲間を導くもの、ガルク; "仲間を導くものガルク" and
+  // !"仲間を導くもの・ガルク" find nothing (Nov 24, 2026; #617).
   it("drops 、 from a name word and an exact name, and keeps it in a quoted phrase", async () => {
     const garuk = editedLine(searchLine("Shock"), 24, { flavor_name: "仲間を導くもの、ガルク" });
     await loadPrintings(database, [garuk]);
@@ -697,8 +698,6 @@ describe("searching flavour names", () => {
     }
   });
 
-  // A quoted phrase reads the front face's flavour name alone, so a minus sign before one
-  // that only the back face's holds leaves the printing in.
   it("keeps a printing whose back face alone has a flavour name holding a negated quoted phrase", async () => {
     const invasion = "Invasion of Zendikar // Awakened Skyclave";
     const backside = withFaceFlavorNames(searchLine(invasion), 23, [undefined, "Secret Backside"]);

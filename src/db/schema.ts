@@ -328,7 +328,6 @@ export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWra
   };
 }
 
-// A character no name holds and nameAsMatched keeps, standing between faces' names.
 const FACE_BREAK = sql.raw("E'\\x1f'");
 
 // Each face's name and the whole name as an exact name (`!`) matches them (nameAsMatched),
@@ -613,7 +612,6 @@ export const cardPrinting = pgTable(
     index("card_printing_oracle_id_idx").on(table.oracleId),
     // Trigrams let a word match inside names without reading every row.
     index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
-    // And an exact name find its card (decision 123).
     index("card_printing_exact_names_idx").using("gin", exactNamesOf(table)),
     // And a name word match inside flavour names (decision 120).
     index("card_printing_folded_flavor_name_idx")

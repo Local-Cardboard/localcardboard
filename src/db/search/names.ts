@@ -72,10 +72,8 @@ function nameCondition(term: Term): SQL {
   return sql`(${nameMatches} OR ${inFlavorName})`;
 }
 
-// A quoted phrase inside the whole name or the front face's flavour name, first found
-// through their folded name indexes by its letters a to z and digits, which a name
-// holding the phrase holds too. A phrase of spaces alone matches every name: on Scryfall
-// t:dragon date<2026-11-01 " " gives its 428 cards (Nov 24, 2026; #620).
+// A phrase of spaces alone matches every name: on Scryfall t:dragon date<2026-11-01 " "
+// gives its 428 cards (Nov 24, 2026; #620).
 function phraseCondition(read: string, matched: string): SQL {
   const phrase = phraseAsMatched(read);
   if (phrase.trim() === "") return sql`TRUE`;
@@ -94,8 +92,7 @@ function phraseCondition(read: string, matched: string): SQL {
 
 // A word of fewer than three letters and digits has no trigram, so the folded name index
 // returns every printing for it, and testing each one's flavour name there took about
-// half as long again as finding the flavour names once (decision 120). `matched` is the
-// word as nameWordAsMatched reads it, with Æ already ae, as the index's fold has it.
+// half as long again as finding the flavour names once (decision 120).
 function hasTrigram(matched: string): boolean {
   return matched.replace(/[^a-z0-9]/g, "").length >= 3;
 }
