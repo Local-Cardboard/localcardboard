@@ -297,6 +297,61 @@ describe("as number words", () => {
   });
 });
 
+// Scryfall compares a price with a stat or the mana value, each face's (Nov 24, 2026):
+// t:creature date<2026-11-01 usd>tou gives 4,354 cards, usd<tou 16,406, usd=tou 31,
+// usd>mv 3,745 and usdfoil>tou 5,504; !"Westvale Abbey" (a land, back 9/7) is found by
+// usd<pow, not by usd<pt.
+describe("against a stat", () => {
+  // Agent Venom is 2/3 with mana value 3, Boltwing Marauder 5/4 with 5, and Westvale
+  // Abbey's back 9/7, with mana value 0. Agents of HYDRA (1/1) has no price.
+  const venom = printingId("Agent Venom");
+  const boltwing = printingId("Boltwing Marauder");
+  const westvale = printingId("Westvale Abbey // Ormendahl, Profane Prince");
+  const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
+
+  beforeEach(async () => {
+    await loadPrices(database, [
+      { scryfallId: venom, finish: "nonfoil", price: "2.50" },
+      { scryfallId: venom, finish: "foil", price: "4.00" },
+      { scryfallId: boltwing, finish: "nonfoil", price: "5.00" },
+      { scryfallId: westvale, finish: "nonfoil", price: "1.00" },
+    ]);
+  });
+
+  it("compares a printing's price with each face's stat", async () => {
+    const creatures = "t:creature include:unstocked";
+    expect(await names(`${creatures} usd>tou`)).toEqual(["Boltwing Marauder"]);
+    expect(await names(`${creatures} usd<toughness`)).toEqual(["Agent Venom", WESTVALE]);
+    expect(await names(`${creatures} usd>=MV`)).toEqual(["Boltwing Marauder", WESTVALE]);
+    expect(await names(`${creatures} usd=pow`)).toEqual(["Boltwing Marauder"]);
+    expect(await names(`${creatures} usd!=pow`)).toEqual(["Agent Venom", WESTVALE]);
+    expect(await names('!"Westvale Abbey" usd<pow include:unstocked')).toEqual([WESTVALE]);
+    expect(await names('!"Westvale Abbey" usd<pt include:unstocked')).toEqual([]);
+    // A minus sign means "not", so a printing with no price meets -usd>tou.
+    expect(await names(`agent ${creatures} -usd>tou`)).toEqual(["Agent Venom", "Agents of HYDRA"]);
+  });
+
+  it("compares the foil price with each face's stat", async () => {
+    expect(await names("t:creature usdfoil>tou include:unstocked")).toEqual(["Agent Venom"]);
+    expect(await names("t:creature usdfoil<tou include:unstocked")).toEqual([]);
+  });
+
+  it("compares a copy's price with its printing's stat", async () => {
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: venom, finish: "nonfoil", shopPrice: "2.00" },
+      { shop: "test-midtown", scryfallId: venom, finish: "foil", shopPrice: "6.00" },
+    ]);
+    expect(await shown("agent venom usd>tou")).toEqual([["Agent Venom", true, ["test-midtown"]]]);
+    expect(await shown("agent venom usd<tou")).toEqual([["Agent Venom", true, ["test-downtown"]]]);
+    expect(await shown("agent venom shopprice>tou")).toEqual([
+      ["Agent Venom", true, ["test-midtown"]],
+    ]);
+    expect(await shown("agent venom shopprice<=pow")).toEqual([
+      ["Agent Venom", true, ["test-downtown"]],
+    ]);
+  });
+});
+
 describe("negation and or", () => {
   it("work pair by pair", async () => {
     await loadPrices(database, [
