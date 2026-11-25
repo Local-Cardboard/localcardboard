@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 34 pieces (1,376,831 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 35 pieces (1,544,761 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, a stat's name after a stat (`pow>tou`), which ends its value too, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #644 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,376,831 generated texts of 34 pieces; its `--deep` run is the landing's. PR #619 checked 33 pieces with `--deep`, on 40,358,374.
+PR #644 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,544,761 generated texts of 35 pieces. A `--deep` run on this code together with PR #645's and without the `pow>tou` piece (35 pieces, 54,066,636 texts) held all eight on Nov 24, 2026; PR #619's, on 40,358,374 texts of 33 pieces, is the last on `main` itself.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -50,12 +50,15 @@ Check any entries newer than #644. A patch that only changes comments leaves the
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 1,376,831 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 46,812,255 generated texts
+npm run prove:search-text                      # up to 4 pieces, 1,544,761 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 54,066,636 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
+npm run prove:search-text -- --workers 4       # on 4 worker threads
 ```
 
-The usual and deep scopes use up to four available CPUs. `--text` checks one text directly.
+The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. On Nov 24, 2026 the usual scope of 33 pieces took 116.0 s with 8 workers and 136.6 s with 4, both while another `--deep` run loaded the server, so they are not a clean before and after. `--text` checks one text directly.
+
+Only one `--deep` run at a time is practical on this server. With 4 workers it took about 48 minutes alone, and five at the same time took three hours on Nov 24, 2026. Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
 
 Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. It is not part of `npm test`. CI runs the usual scope when a change touches `src/lib/search/`, `src/lib/scryfall/languages.ts` or this tool, and fails on a `BROKEN` line; a pass there doesn't replace `--deep`.
 

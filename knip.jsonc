@@ -18,9 +18,11 @@
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
   "ignoreDependencies": ["@ui-sdk/core", "@ui-sdk/react", "tsrs"],
   "ignoreIssues": {
-    // The types for chromium.mjs, which TypeScript finds by its name: its callers
-    // import chromium.mjs, so Knip sees neither the file nor its exports used.
+    // The types for chromium.mjs and the hooks' modules, which TypeScript finds by
+    // name: their callers import the .mjs, so Knip sees neither the file nor its
+    // exports used.
     "src/tools/chromium.d.mts": ["files", "exports"],
+    ".claude/hooks/*.d.mts": ["files", "exports"],
     // A component's exports wait for the page that uses them.
     "src/components/ui/*.tsx": ["exports", "types"],
     // They import the server's global Playwright by its full path, for its WebKit
