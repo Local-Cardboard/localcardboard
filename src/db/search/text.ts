@@ -101,22 +101,23 @@ function rulesTextFaces(term: Term) {
 // Reading the front face's flavour text from the printing's JSON (`data`) for every
 // printing took ft:/peat-filled/ past the 5-second limit with the server busy, so the
 // JSON is read only where it can change the answer. The flavour text column's first
-// entry is a card's own when the card has no faces, which a name without " // " shows,
-// and is the front face's when that face has flavour text. A card with faces has none
-// of its own beside its faces', but for adventures, whose own is the first face's.
-// In Nov 4, 2026's card data, 5,168 printings have faces, each named with " // ", and
-// 124 with faces, all adventures, have flavour text of their own. This way ft:/./ took
-// under a second with the server fully busy (Nov 24, 2026).
+// entry is a card's own when the card has no faces, and is the front face's when that
+// face has flavour text. A card with faces has none of its own beside its faces', but
+// for adventures, whose own is the first face's. A printing whose layout is normal has
+// one face ("A standard Magic card with one face", Scryfall's layout docs), so its first
+// entry decides; any other has its front read from the JSON. In Nov 4, 2026's card data,
+// 100,859 of 110,861 printings are normal, and ft:/./ reads the JSON of 1,140. This way
+// it took under a second with the server fully busy, where asking every printing's JSON
+// whether it has faces took 2 seconds (Nov 24, 2026).
 function flavourTextCondition(term: Term): SQL {
   if (term.form !== "regex") return someFaceMatches(cardPrinting.faceFlavorText, term);
   const firstFace = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
   const wholeCard = sql`${cardPrinting.data}->>'flavor_text'`;
   const front = sql`coalesce(${firstFace}, ${wholeCard})`;
   const firstEntry = textMatches(sql`(${cardPrinting.faceFlavorText})[1]`, term);
-  const withFaces = sql`${cardPrinting.name} LIKE '% // %'`;
-  const match = textMatches(front, term);
-  return sql`(COALESCE(${firstEntry}, false)
-    AND (NOT ${withFaces} OR (${front} IS NOT NULL AND ${match})))`;
+  return sql`(CASE WHEN NOT COALESCE(${firstEntry}, false) THEN false
+    WHEN ${cardPrinting.layout} = 'normal' THEN true
+    ELSE COALESCE(${textMatches(front, term)}, false) END)`;
 }
 
 // True when one face's text, from a column holding each face's text, matches the

@@ -32,18 +32,27 @@ function run(runs: FakeRun[], args: string[] = [], ghFails = false) {
           completed_at: new Date(Date.parse("2026-11-14T10:00:00Z") + test * 1000).toISOString(),
         },
   ]);
+  steps.forEach((runSteps, index) => {
+    writeFileSync(
+      join(dir, `jobs-${index + 1}.json`),
+      JSON.stringify({ jobs: [{ steps: runSteps }] }),
+    );
+  });
+  for (let page = 1; page <= Math.floor(list.length / 100) + 1; page++) {
+    const runsOnPage = list.slice((page - 1) * 100, page * 100);
+    writeFileSync(join(dir, `page-${page}.json`), JSON.stringify({ workflow_runs: runsOnPage }));
+  }
   const file = join(dir, "gh");
   writeFileSync(
     file,
-    `#!/usr/bin/env node
-const path = process.argv[3];
-if (${JSON.stringify(ghFails)}) { console.error("gh: not found\\nmore"); process.exit(1); }
-const job = path.match(/runs\\/(\\d+)\\/jobs$/);
-const page = path.match(/workflows\\/ci\\.yml\\/runs\\?status=success&per_page=100&page=(\\d+)$/);
-if (job) console.log(JSON.stringify({ jobs: [{ steps: ${JSON.stringify(steps)}[job[1] - 1] }] }));
-else if (page)
-  console.log(JSON.stringify({ workflow_runs: ${JSON.stringify(list)}.slice((page[1] - 1) * 100, page[1] * 100) }));
-else process.exit(1);
+    `#!/bin/sh
+${ghFails ? 'printf "gh: not found\\nmore\\n" >&2; exit 1' : ""}
+case "$2" in
+  */runs/*/jobs) run=\${2%/jobs}; answer=jobs-\${run##*/} ;;
+  */workflows/ci.yml/runs\\?status=success\\&per_page=100\\&page=*) answer=page-\${2##*=} ;;
+  *) exit 1 ;;
+esac
+exec cat '${dir}'/"$answer".json
 `,
   );
   chmodSync(file, 0o755);
@@ -96,23 +105,15 @@ describe("npm run ci:times", () => {
     expect(lines.at(-1)).toBe("Median of 2: 85 s (80 to 90 s)");
   });
 
-  // This one starts the fake gh about a hundred times, which takes close to five
-  // seconds alone and longer beside a full run: it timed out twice at the default.
-  it(
-    "reads on past GitHub's first page of 100 runs when runs that skipped the tests thinned it out",
-    {
-      timeout: 20_000,
-    },
-    () => {
-      const { lines } = run(
-        [{ branch: "main", test: "skipped" }, ...Array(100).fill({ branch: "main", test: 80 })],
-        ["100"],
-      );
+  it("reads on past GitHub's first page of 100 runs when runs that skipped the tests thinned it out", () => {
+    const { lines } = run(
+      [{ branch: "main", test: "skipped" }, ...Array(100).fill({ branch: "main", test: 80 })],
+      ["100"],
+    );
 
-      expect(lines).toHaveLength(101);
-      expect(lines.at(-1)).toBe("Median of 100: 80 s (80 to 80 s)");
-    },
-  );
+    expect(lines).toHaveLength(101);
+    expect(lines.at(-1)).toBe("Median of 100: 80 s (80 to 80 s)");
+  });
 
   it("says so when no run ran the tests", () => {
     const { status, lines } = run([{ branch: "main", test: "skipped" }]);
