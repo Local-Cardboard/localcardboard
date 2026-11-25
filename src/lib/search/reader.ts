@@ -32,8 +32,8 @@ export type Term = {
 
 // How a term's value was written. A quoted value keeps its kind of quote mark, as its
 // straight mark (`"` or `'`), for the writer to write it back with.
+type Quote = '"' | "'";
 type Written = { form: "plain" | "regex" } | { form: "quoted"; quote: Quote };
-const PLAIN: Written = { form: "plain" };
 
 export type Join = "and" | "or";
 
@@ -92,13 +92,15 @@ export function readSearch(text: string): SearchReading | Refused {
       message: "A search can't include a NUL character (U+0000); this one does.",
     };
   }
-  const characters = [...text].length;
-  if (characters > MAX_SEARCH_CHARACTERS) {
-    return {
-      ok: false,
-      reason: "too-long",
-      message: `A search can be up to ${MAX_SEARCH_CHARACTERS.toLocaleString("en-US")} characters; this one has ${characters.toLocaleString("en-US")}.`,
-    };
+  if (text.length > MAX_SEARCH_CHARACTERS) {
+    const characters = [...text].length;
+    if (characters > MAX_SEARCH_CHARACTERS) {
+      return {
+        ok: false,
+        reason: "too-long",
+        message: `A search can be up to ${MAX_SEARCH_CHARACTERS.toLocaleString("en-US")} characters; this one has ${characters.toLocaleString("en-US")}.`,
+      };
+    }
   }
   return readAnyLength(text);
 }
@@ -107,20 +109,22 @@ export function readSearch(text: string): SearchReading | Refused {
 export function readAnyLength(text: string): SearchReading {
   const reader = new Reader(textAsRead(text));
   const root = reader.level(0);
-  const terms: Term[] = [];
-  const collect = (part: Part | null) => {
-    if (part?.type === "term") terms.push(part);
-    else part?.parts.forEach(collect);
-  };
-  collect(root);
+  if (reader.skipped.length > 1) {
+    reader.skipped.sort((a, b) => a.span.start - b.span.start);
+  }
+  const unclosed =
+    reader.openQuote || reader.openBrackets > 0
+      ? (reader.openQuote ? '"' : "") +
+        (reader.openBrackets === 1 ? ")" : ")".repeat(reader.openBrackets))
+      : "";
   return {
     ok: true,
     text,
     root,
-    terms,
-    skipped: reader.skipped.sort((a, b) => a.span.start - b.span.start),
+    terms: reader.terms,
+    skipped: reader.skipped,
     brackets: reader.brackets,
-    unclosed: (reader.openQuote ? '"' : "") + ")".repeat(reader.openBrackets),
+    unclosed,
   };
 }
 
@@ -132,36 +136,50 @@ export function readAnyLength(text: string): SearchReading {
 // `o:"-‑"` find nothing, where `o:"--"` finds 43 cards. Ours reads any two hyphens as an
 // em dash, so one beside a hyphen stays a mark of its own (research note §2, "A
 // non-breaking hyphen"; #642).
-const NON_BREAKING_HYPHEN = /(?<![-\u2011])\u2011(?![-\u2011])/g;
-
 export function textAsRead(text: string): string {
-  return text.replace(NON_BREAKING_HYPHEN, "-");
+  let i = text.indexOf("\u2011");
+  if (i === -1) return text;
+  const len = text.length;
+  let out = "";
+  let copied = 0;
+  while (i !== -1) {
+    const prev = i > 0 ? text.charCodeAt(i - 1) : 0;
+    const next = i + 1 < len ? text.charCodeAt(i + 1) : 0;
+    if (prev !== 45 && prev !== 8209 && next !== 45 && next !== 8209) {
+      out += text.slice(copied, i) + "-";
+      copied = i + 1;
+    }
+    i = text.indexOf("\u2011", i + 1);
+  }
+  return copied === 0 ? text : out + text.slice(copied);
 }
 
-// A search word and its comparison, e.g. `usd>=`. A hyphen after the word's first
-// character is part of it, as on Scryfall: `flavor-text:x` is `ft:x`, and `colo-r:b` an
-// unknown word (Nov 23, 2026; the words module says which words drop it). Two together
-// aren't: Scryfall reads `--` as an em dash, so `flavor--text:x` is a name (Nov 24).
-const SEARCH_WORD = /^([A-Za-z_](?:[A-Za-z_]|-(?!-))*)(!=|<=|>=|:|=|<|>)/;
-// "or" and "and" as words of their own, not the start of a longer word.
-const CONNECTOR = /^(or|and)(?=[\s()]|$)/i;
 // `++` and `@@`, Scryfall's old spellings of unique:prints and unique:art, typed alone.
-const SHORTHAND = /^(\+\+|@@)(?=[\s()]|$)/;
 export const SHORTHANDS = new Map([
   ["++", "prints"],
   ["@@", "art"],
 ]);
 const SPACE = /\s/;
-// The two kinds of quote mark, as Scryfall reads them (measured Nov 23, 2026, research
-// note §2, "Quote marks"): a value opened with any mark of a kind closes at the next
-// mark of the same kind, so `!“Lightning Bolt"` is an exact name and `!'Urza's Saga'`
-// ends after Urza. A mark of the other kind is part of the value, and a mark no mark of
-// its kind follows is part of a plain value: `'cause or bolt` is `'cause` or `bolt`.
-const QUOTES = [
-  ['"', '"“”'],
-  ["'", "'‘’"],
-] as const;
-type Quote = (typeof QUOTES)[number][0];
+
+function isSpaceCode(code: number, text: string, pos: number): boolean {
+  if (code === 32) return true;
+  if (code > 32 && code < 128) return false;
+  if (code >= 9 && code <= 13) return true;
+  return code >= 128 && SPACE.test(text[pos]!);
+}
+
+function isPlainEndCode(code: number, text: string, pos: number): boolean {
+  if (code > 41 && code < 128) return false;
+  if (code === 32 || code === 40 || code === 41) return true;
+  if (code > 32 && code < 40) return false;
+  if (code >= 9 && code <= 13) return true;
+  return code >= 128 && SPACE.test(text[pos]!);
+}
+
+function isWordChar(code: number): boolean {
+  const lower = code | 32;
+  return (lower >= 97 && lower <= 122) || code === 95;
+}
 
 // What an is:, has: or not: value holds, as Scryfall reads it: letters, digits, `_` and
 // `-` but two together, which it reads as an em dash. Any other character ends the value
@@ -170,101 +188,168 @@ type Quote = (typeof QUOTES)[number][0];
 // -is:surgefoil. are is:surgefoil's 11 and -is:surgefoil's 467; and is:zz+, is:zzé
 // and is:zz★ ignore is:zz (Nov 24, 2026). A value that starts with such a character
 // is ignored whole (is:.surgefoil, "Unknown keyword “is”").
-const IS_VALUE = /^(?:[A-Za-z0-9_]|-(?!-))+/;
+function cutIsValue(value: string): string {
+  const len = value.length;
+  let i = 0;
+  while (i < len) {
+    const code = value.charCodeAt(i);
+    if (isWordChar(code) || (code >= 48 && code <= 57)) {
+      i += 1;
+    } else if (code === 45 && (i + 1 >= len || value.charCodeAt(i + 1) !== 45)) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return i === 0 || i === len ? value : value.slice(0, i);
+}
 
 // `not:x` is `-is:x`, so the word itself negates the term.
 export function isNegatingWord(typed: string): boolean {
-  return typed.toLowerCase() === "not";
+  return (
+    typed.length === 3 &&
+    (typed.charCodeAt(0) | 32) === 110 &&
+    (typed.charCodeAt(1) | 32) === 111 &&
+    (typed.charCodeAt(2) | 32) === 116
+  );
 }
 
-type Item = Part | { connector: Join; span: Span };
+type Item = Part | { type: "connector"; connector: Join; span: Span };
 
 class Reader {
   pos = 0;
+  terms: Term[] = [];
   skipped: Skipped[] = [];
   brackets: Span[] = [];
   openQuote = false;
   openBrackets = 0;
+  private valueForm: "plain" | "regex" | "quoted" = "plain";
+  private valueQuote: Quote = '"';
 
   constructor(private readonly text: string) {}
 
   // Parts up to the end of the text, or the `)` that closes the current bracket.
   level(depth: number): Part | null {
-    const items: Item[] = [];
+    const { text } = this;
+    const len = text.length;
+    let firstPart: Part | null = null;
+    let items: Item[] | null = null;
+    let hasConnector = false;
     for (;;) {
-      this.skipSpaces();
-      if (this.pos >= this.text.length) break;
-      if (this.text[this.pos] === ")") {
+      let pos = this.pos;
+      while (pos < len && isSpaceCode(text.charCodeAt(pos), text, pos)) pos += 1;
+      this.pos = pos;
+      if (pos >= len) break;
+      const first = text.charCodeAt(pos);
+      if (first === 41) {
         if (depth > 0) break;
-        this.skip(this.pos, this.pos + 1, "has no opening bracket");
-        this.pos += 1;
+        this.skip(pos, pos + 1, "has no opening bracket");
+        this.pos = pos + 1;
         continue;
       }
-      const connector = CONNECTOR.exec(this.text.slice(this.pos));
-      if (connector) {
-        const span = { start: this.pos, end: this.pos + connector[0].length };
-        items.push({ connector: connector[1]!.toLowerCase() as Join, span });
-        this.pos = span.end;
+      // "or" and "and" as words of their own, not the start of a longer word.
+      const lower = first | 32;
+      if (
+        lower === 111 &&
+        pos + 2 <= len &&
+        (text.charCodeAt(pos + 1) | 32) === 114 &&
+        (pos + 2 === len || isPlainEndCode(text.charCodeAt(pos + 2), text, pos + 2))
+      ) {
+        const span = { start: pos, end: pos + 2 };
+        if (!items) items = firstPart ? [firstPart] : [];
+        hasConnector = true;
+        items.push({ type: "connector", connector: "or", span });
+        this.pos = pos + 2;
         continue;
       }
-      const part = this.unary(depth);
-      if (part) items.push(part);
+      if (
+        lower === 97 &&
+        pos + 3 <= len &&
+        (text.charCodeAt(pos + 1) | 32) === 110 &&
+        (text.charCodeAt(pos + 2) | 32) === 100 &&
+        (pos + 3 === len || isPlainEndCode(text.charCodeAt(pos + 3), text, pos + 3))
+      ) {
+        const span = { start: pos, end: pos + 3 };
+        if (!items) items = firstPart ? [firstPart] : [];
+        hasConnector = true;
+        items.push({ type: "connector", connector: "and", span });
+        this.pos = pos + 3;
+        continue;
+      }
+      const part = first === 45 || first === 40 ? this.unary(depth) : this.term(pos, false);
+      if (part) {
+        if (items) items.push(part);
+        else if (firstPart) items = [firstPart, part];
+        else firstPart = part;
+      }
     }
+    if (!items) return firstPart;
+    if (!hasConnector) return group("and", items as Part[]);
     return this.combine(items);
   }
 
   // "or" splits the items into alternatives; within one, parts are joined by "and".
   // A connector with nothing on one side is skipped.
   private combine(items: Item[]): Part | null {
-    const alternatives: Part[][] = [];
+    let alternatives: Part[] | undefined;
     let current: Part[] = [];
     let lastOr: Span | undefined;
     let pendingAnd: Span | undefined;
-    const dangling = (span: Span) => this.skip(span.start, span.end, "has nothing on one side");
 
-    for (const item of items) {
-      if (!("connector" in item)) {
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (item.type !== "connector") {
         current.push(item);
         pendingAnd = undefined;
       } else if (item.connector === "and") {
-        if (current.length === 0 || pendingAnd) dangling(item.span);
-        else pendingAnd = item.span;
-      } else {
-        if (pendingAnd) dangling(pendingAnd);
-        pendingAnd = undefined;
-        if (current.length === 0) {
-          dangling(item.span);
+        if (current.length === 0 || pendingAnd) {
+          this.skip(item.span.start, item.span.end, "has nothing on one side");
         } else {
-          alternatives.push(current);
+          pendingAnd = item.span;
+        }
+      } else {
+        if (pendingAnd) {
+          this.skip(pendingAnd.start, pendingAnd.end, "has nothing on one side");
+          pendingAnd = undefined;
+        }
+        if (current.length === 0) {
+          this.skip(item.span.start, item.span.end, "has nothing on one side");
+        } else {
+          const grouped = group("and", current)!;
+          if (alternatives) alternatives.push(grouped);
+          else alternatives = [grouped];
           current = [];
           lastOr = item.span;
         }
       }
     }
-    if (pendingAnd) dangling(pendingAnd);
-    if (current.length > 0) alternatives.push(current);
-    else if (lastOr) dangling(lastOr);
-
-    return group(
-      "or",
-      alternatives.map((parts) => group("and", parts)!),
-    );
+    if (pendingAnd) {
+      this.skip(pendingAnd.start, pendingAnd.end, "has nothing on one side");
+    }
+    if (!alternatives) return group("and", current);
+    if (current.length > 0) alternatives.push(group("and", current)!);
+    else if (lastOr) {
+      this.skip(lastOr.start, lastOr.end, "has nothing on one side");
+    }
+    return group("or", alternatives);
   }
 
   private unary(depth: number): Part | null {
+    const { text } = this;
+    const len = text.length;
     const start = this.pos;
     let negated = false;
     // Two hyphens together are no minus sign: Scryfall reads them as an em dash, so
     // `--blex` is a name word, as `—blex` is (Nov 24, 2026).
-    if (this.text[this.pos] === "-" && this.text[this.pos + 1] !== "-") {
+    if (text.charCodeAt(start) === 45 && (start + 1 >= len || text.charCodeAt(start + 1) !== 45)) {
       negated = true;
-      this.pos += 1;
+      this.pos = start + 1;
     }
-    if (this.text[this.pos] !== "(") return this.term(start, negated);
+    if (this.pos >= len || text.charCodeAt(this.pos) !== 40) return this.term(start, negated);
 
     this.pos += 1;
     const inner = this.level(depth + 1);
-    if (this.text[this.pos] === ")") this.pos += 1;
+    if (this.pos < len && text.charCodeAt(this.pos) === 41) this.pos += 1;
     else this.openBrackets += 1;
     if (!inner) {
       this.skip(start, this.pos, "has nothing inside");
@@ -273,7 +358,9 @@ class Reader {
     // The brackets and the minus sign belong to the part's stretch of text.
     const span = { start, end: this.pos };
     this.brackets.push(span);
-    return { ...inner, negated: inner.negated !== negated, span };
+    inner.negated = inner.negated !== negated;
+    inner.span = span;
+    return inner;
   }
 
   private makeTerm(
@@ -282,140 +369,289 @@ class Reader {
     typed: string,
     comparison: Comparison,
     value: string,
-    written: Written,
+    form: "plain" | "regex" | "quoted",
+    quote: Quote,
     exact: boolean,
     negated: boolean,
   ): Term {
     const span: Span = { start, end: this.pos };
-    const treatment = treatTerm({ word, comparison, value, form: written.form });
-    if (written.form === "quoted") {
-      return {
-        type: "term",
-        word,
-        typed,
-        comparison,
-        value,
-        exact,
-        negated,
-        form: "quoted",
-        quote: written.quote,
-        span,
-        treatment,
-      };
-    }
-    return {
-      type: "term",
-      word,
-      typed,
-      comparison,
-      value,
-      exact,
-      negated,
-      form: written.form,
-      span,
-      treatment,
-    };
+    const treatment = treatTerm({ word, comparison, value, form });
+    const term: Term =
+      form === "quoted"
+        ? {
+            type: "term",
+            word,
+            typed,
+            comparison,
+            value,
+            exact,
+            negated,
+            form: "quoted",
+            quote,
+            span,
+            treatment,
+          }
+        : {
+            type: "term",
+            word,
+            typed,
+            comparison,
+            value,
+            exact,
+            negated,
+            form,
+            span,
+            treatment,
+          };
+    this.terms.push(term);
+    return term;
   }
 
   private term(start: number, negated: boolean): Term | null {
-    const rest = this.text.slice(this.pos);
+    const { text } = this;
+    const len = text.length;
+    const pos = this.pos;
+
+    // Nothing after a lone minus sign is a name word of nothing, negated, which matches
+    // no name, as on Scryfall: t:dragon date<2026-11-01 `- dragon` and `(dragon -)` find
+    // nothing (Nov 24, 2026; #620).
+    if (pos >= len) {
+      return this.makeTerm(start, "name", "", ":", "", "plain", '"', false, negated);
+    }
+
+    const first = text.charCodeAt(pos);
 
     // A lone `!` is a name word of nothing, which matches every name, as on Scryfall:
     // t:dragon date<2026-11-01 (! or t:legendary) gives its 428 cards. It ignores `!""`
     // (Nov 24, 2026; #620).
-    if (rest.startsWith("!")) {
-      this.pos += 1;
-      const read = this.value(false);
-      if (read.value === "" && read.form === "quoted") {
+    if (first === 33) {
+      this.pos = pos + 1;
+      const value = this.value(false);
+      if (value === "" && this.valueForm === "quoted") {
         return this.skip(start, this.pos, "has no name after it");
       }
-      return this.makeTerm(start, "name", "", ":", read.value, read, true, negated);
+      return this.makeTerm(
+        start,
+        "name",
+        "",
+        ":",
+        value,
+        this.valueForm,
+        this.valueQuote,
+        true,
+        negated,
+      );
     }
 
-    const shorthand = SHORTHAND.exec(rest);
-    if (shorthand) {
-      const typed = shorthand[1]!;
-      this.pos += typed.length;
-      const value = SHORTHANDS.get(typed)!;
-      return this.makeTerm(start, "unique", typed, ":", value, PLAIN, false, negated);
+    if (
+      (first === 43 || first === 64) &&
+      pos + 2 <= len &&
+      text.charCodeAt(pos + 1) === first &&
+      (pos + 2 === len || isPlainEndCode(text.charCodeAt(pos + 2), text, pos + 2))
+    ) {
+      this.pos = pos + 2;
+      const typed = first === 43 ? "++" : "@@";
+      const value = first === 43 ? "prints" : "art";
+      return this.makeTerm(start, "unique", typed, ":", value, "plain", '"', false, negated);
     }
 
-    const keyed = SEARCH_WORD.exec(rest);
-    if (keyed) {
-      const typed = keyed[1]!;
-      this.pos += keyed[0].length;
-      const word = canonicalWord(typed) ?? typed.toLowerCase();
-      const read = this.value(!readsPlainValue(word));
-      // A word and a colon with nothing after them is a name word, as on Scryfall:
-      // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured Nov 4,
-      // 2026, #184). With another comparison Scryfall finds nothing, so it is skipped.
-      if (read.value === "" && read.form === "plain" && keyed[2] === ":") {
-        return this.makeTerm(start, "name", "", ":", keyed[0], PLAIN, false, negated);
+    // A search word and its comparison, e.g. `usd>=`. A hyphen after the word's first
+    // character is part of it, as on Scryfall: `flavor-text:x` is `ft:x`, and `colo-r:b`
+    // an unknown word (Nov 23, 2026; the words module says which words drop it). Two
+    // together aren't: Scryfall reads `--` as an em dash, so `flavor--text:x` is a name
+    // (Nov 24).
+    if (isWordChar(first)) {
+      let wordEnd = pos + 1;
+      while (wordEnd < len) {
+        const code = text.charCodeAt(wordEnd);
+        if (isWordChar(code)) {
+          wordEnd += 1;
+        } else if (code === 45 && (wordEnd + 1 >= len || text.charCodeAt(wordEnd + 1) !== 45)) {
+          wordEnd += 1;
+        } else {
+          break;
+        }
       }
-      if (read.value === "") return this.skip(start, this.pos, "has no value");
-      const { form } = read;
-      // A number word's plain value ends early (leadingValue), as Scryfall's reader ends
-      // it, and what follows is read as more search text: `cn:84a` is `cn:84 a`,
-      // `pow=0-1` is `pow=0 -1`, `pow=xx` is `pow=x x`, and `pow>toux` is `pow>tou x`.
-      // Scryfall keeps every other word's value whole (`s:10e`, `date=2011e`, `m:3ww`),
-      // and a number word's after its own minus sign (`-cn:84a`). Measured Oct 30 and
-      // Nov 24, 2026 (research note §2, "Sets, collector numbers, set types and oracle
-      // IDs" and "Where a number word's value ends").
-      const leading = form === "plain" && !negated ? leadingValue(word, read.value) : undefined;
-      if (leading !== undefined) this.pos -= read.value.length - leading.length;
-      const value = leading ?? read.value;
-      const flipped = isNegatingWord(typed) ? !negated : negated;
-      const comparison = keyed[2] as Comparison;
-      // With any other comparison Scryfall's is: finds nothing, so where its value ends
-      // can't be seen: (is>zz. or t:legendary) gives t:legendary's 137 cards.
-      const cut = word === "is" && form === "plain" && (comparison === ":" || comparison === "=");
-      const kept = cut ? (IS_VALUE.exec(value)?.[0] ?? value) : value;
-      this.pos -= value.length - kept.length;
-      return this.makeTerm(start, word, typed, comparison, kept, read, false, flipped);
+      let comparison: Comparison | undefined;
+      let opEnd = wordEnd;
+      if (wordEnd < len) {
+        const opCode = text.charCodeAt(wordEnd);
+        if (opCode === 58) {
+          comparison = ":";
+          opEnd = wordEnd + 1;
+        } else if (opCode === 61) {
+          comparison = "=";
+          opEnd = wordEnd + 1;
+        } else if (opCode === 60) {
+          if (wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
+            comparison = "<=";
+            opEnd = wordEnd + 2;
+          } else {
+            comparison = "<";
+            opEnd = wordEnd + 1;
+          }
+        } else if (opCode === 62) {
+          if (wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
+            comparison = ">=";
+            opEnd = wordEnd + 2;
+          } else {
+            comparison = ">";
+            opEnd = wordEnd + 1;
+          }
+        } else if (opCode === 33 && wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
+          comparison = "!=";
+          opEnd = wordEnd + 2;
+        }
+      }
+      if (comparison !== undefined) {
+        const typed = text.slice(pos, wordEnd);
+        this.pos = opEnd;
+        const word = canonicalWord(typed) ?? typed.toLowerCase();
+        const rawValue = this.value(!readsPlainValue(word));
+        const form = this.valueForm;
+        const quote = this.valueQuote;
+        // A word and a colon with nothing after them is a name word, as on Scryfall:
+        // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured
+        // Nov 4, 2026, #184). With another comparison Scryfall finds nothing, so it is
+        // skipped.
+        if (rawValue === "" && form === "plain" && comparison === ":") {
+          return this.makeTerm(
+            start,
+            "name",
+            "",
+            ":",
+            text.slice(pos, opEnd),
+            "plain",
+            '"',
+            false,
+            negated,
+          );
+        }
+        if (rawValue === "") return this.skip(start, this.pos, "has no value");
+        // A number word's plain value ends early (leadingValue), as Scryfall's reader
+        // ends it, and what follows is read as more search text: `cn:84a` is `cn:84 a`,
+        // `pow=0-1` is `pow=0 -1`, `pow=xx` is `pow=x x`, and `pow>toux` is `pow>tou x`.
+        // Scryfall keeps every other word's value whole (`s:10e`, `date=2011e`,
+        // `m:3ww`), and a number word's after its own minus sign (`-cn:84a`). Measured
+        // Oct 30 and Nov 24, 2026 (research note §2, "Sets, collector numbers, set types
+        // and oracle IDs" and "Where a number word's value ends").
+        const leading = form === "plain" && !negated ? leadingValue(word, rawValue) : undefined;
+        if (leading !== undefined) this.pos -= rawValue.length - leading.length;
+        const value = leading ?? rawValue;
+        const flipped = isNegatingWord(typed) ? !negated : negated;
+        // With any other comparison Scryfall's is: finds nothing, so where its value
+        // ends can't be seen: (is>zz. or t:legendary) gives t:legendary's 137 cards.
+        const cut = word === "is" && form === "plain" && (comparison === ":" || comparison === "=");
+        const kept = cut ? cutIsValue(value) : value;
+        if (kept.length !== value.length) this.pos -= value.length - kept.length;
+        return this.makeTerm(start, word, typed, comparison, kept, form, quote, false, flipped);
+      }
+      // No comparison followed: `[pos, wordEnd)` are already valid plain-value chars, so
+      // finish the plain name word from `wordEnd` without rescanning from `pos`.
+      let end = wordEnd;
+      while (end < len && !isPlainEndCode(text.charCodeAt(end), text, end)) end += 1;
+      this.pos = end;
+      return this.makeTerm(
+        start,
+        "name",
+        "",
+        ":",
+        text.slice(pos, end),
+        "plain",
+        '"',
+        false,
+        negated,
+      );
     }
 
     // Nothing but quotes is no word, and nothing after a lone minus sign a name word of
-    // nothing, negated, which matches no name, as on Scryfall: t:dragon date<2026-11-01
-    // `- dragon` and `(dragon -)` find nothing (Nov 24, 2026; #620).
-    const read = this.value(false);
-    if (read.value === "" && read.form === "quoted") return this.skip(start, this.pos, "is empty");
-    return this.makeTerm(start, "name", "", ":", read.value, read, false, negated);
+    // nothing, negated, which matches no name.
+    const value = this.value(false);
+    if (value === "" && this.valueForm === "quoted") return this.skip(start, this.pos, "is empty");
+    return this.makeTerm(
+      start,
+      "name",
+      "",
+      ":",
+      value,
+      this.valueForm,
+      this.valueQuote,
+      false,
+      negated,
+    );
   }
 
   // A value: in quotes, a pattern between slashes (where `patterns` allows one), or
-  // everything up to the next space or bracket.
-  private value(patterns: boolean): { value: string } & Written {
+  // everything up to the next space or bracket. Sets `this.valueForm` (and
+  // `this.valueQuote` when quoted) and returns the value string.
+  private value(patterns: boolean): string {
     const { text } = this;
-    const kind = QUOTES.find(([, marks]) => marks.includes(text[this.pos]!));
-    if (kind) {
-      const [quote, marks] = kind;
-      let close = this.pos + 1;
-      while (close < text.length && !marks.includes(text[close]!)) close += 1;
-      // Unlike any other mark, a `"` with none of its kind after it runs to the end of the
-      // text, which the writer and the display options module close (#165).
-      if (close < text.length || text[this.pos] === '"') {
-        const value = text.slice(this.pos + 1, close);
-        if (close === text.length) this.openQuote = true;
-        this.pos = Math.min(close + 1, text.length);
-        return { value, form: "quoted", quote };
-      }
-    }
-    if (patterns && text[this.pos] === "/") {
-      // `\` escapes the next character, so `\/` doesn't end the pattern.
-      for (let i = this.pos + 1; i < text.length; i += text[i] === "\\" ? 2 : 1) {
-        if (text[i] !== "/") continue;
-        const value = text.slice(this.pos + 1, i);
-        this.pos = i + 1;
-        return { value, form: "regex" };
-      }
-    }
+    const len = text.length;
     const start = this.pos;
-    while (this.pos < text.length && !/[\s()]/.test(text[this.pos]!)) this.pos += 1;
-    return { value: text.slice(start, this.pos), form: "plain" };
-  }
-
-  private skipSpaces(): void {
-    while (this.pos < this.text.length && SPACE.test(this.text[this.pos]!)) this.pos += 1;
+    if (start >= len) {
+      this.valueForm = "plain";
+      return "";
+    }
+    const first = text.charCodeAt(start);
+    // The two kinds of quote mark, as Scryfall reads them (measured Nov 23, 2026,
+    // research note §2, "Quote marks"): a value opened with any mark of a kind closes at
+    // the next mark of the same kind, so `!“Lightning Bolt"` is an exact name and
+    // `!'Urza's Saga'` ends after Urza. A mark of the other kind is part of the value,
+    // and a mark no mark of its kind follows is part of a plain value: `'cause or bolt`
+    // is `'cause` or `bolt`.
+    if (first === 34 || first === 39 || first >= 8216) {
+      if (first === 34 || first === 8220 || first === 8221) {
+        let close = start + 1;
+        while (close < len) {
+          const code = text.charCodeAt(close);
+          if (code === 34 || code === 8220 || code === 8221) break;
+          close += 1;
+        }
+        // Unlike any other mark, a `"` with none of its kind after it runs to the end of
+        // the text, which the writer and the display options module close (#165).
+        if (close < len || first === 34) {
+          if (close === len) this.openQuote = true;
+          this.pos = close < len ? close + 1 : len;
+          this.valueForm = "quoted";
+          this.valueQuote = '"';
+          return text.slice(start + 1, close);
+        }
+      } else if (first === 39 || first === 8216 || first === 8217) {
+        let close = start + 1;
+        while (close < len) {
+          const code = text.charCodeAt(close);
+          if (code === 39 || code === 8216 || code === 8217) break;
+          close += 1;
+        }
+        if (close < len) {
+          this.pos = close + 1;
+          this.valueForm = "quoted";
+          this.valueQuote = "'";
+          return text.slice(start + 1, close);
+        }
+      }
+    }
+    if (patterns && first === 47) {
+      // `\` escapes the next character, so `\/` doesn't end the pattern.
+      for (let i = start + 1; i < len;) {
+        const code = text.charCodeAt(i);
+        if (code === 47) {
+          this.pos = i + 1;
+          this.valueForm = "regex";
+          return text.slice(start + 1, i);
+        }
+        i += code === 92 ? 2 : 1;
+      }
+    }
+    if (isPlainEndCode(first, text, start)) {
+      this.valueForm = "plain";
+      return "";
+    }
+    let end = start + 1;
+    while (end < len && !isPlainEndCode(text.charCodeAt(end), text, end)) end += 1;
+    this.pos = end;
+    this.valueForm = "plain";
+    return text.slice(start, end);
   }
 
   private skip(start: number, end: number, reason: string): null {
@@ -427,6 +663,6 @@ class Reader {
 // Parts joined into a group; a single part stands alone, and none makes nothing.
 function group(join: Join, parts: Part[]): Part | null {
   if (parts.length <= 1) return parts[0] ?? null;
-  const span = { start: parts[0]!.span.start, end: parts.at(-1)!.span.end };
+  const span = { start: parts[0]!.span.start, end: parts[parts.length - 1]!.span.end };
   return { type: "group", join, parts, negated: false, span };
 }
