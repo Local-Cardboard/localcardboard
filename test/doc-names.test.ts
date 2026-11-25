@@ -207,10 +207,17 @@ function filesUnder(path: string): string[] {
 }
 
 describe("the docs' names", () => {
+  // Vendor skill copied from @ui-sdk/react: its docs/*.md paths live under node_modules.
+  const vendorSkills = [".claude/skills/ui-sdk/"];
   const docs = [
+    "AGENTS.md",
+    "DESIGN.md",
     "docs/architecture.md",
     ...filesUnder("docs/agents"),
     ...filesUnder("docs/adr"),
+    ...filesUnder(".claude/skills").filter(
+      (path) => !vendorSkills.some((vendor) => path.startsWith(vendor)),
+    ),
   ].filter((path) => path.endsWith(".md"));
   const references = docs.flatMap((path) => docReferences(path, readFileSync(path, "utf8")));
   const declaredByFile = new Map(
@@ -237,11 +244,14 @@ describe("the docs' names", () => {
     const read = references.map(({ file, raw }) => `${file}: ${raw}`);
     expect(read).toEqual(
       expect.arrayContaining([
+        "AGENTS.md: src/lib/http-client.ts",
+        "DESIGN.md: src/app/globals.css",
         "docs/architecture.md: src/db/stock.ts",
         "docs/agents/domain.md: test/decision-references.test.ts",
         "docs/agents/search-words.md: stockSummaryOfShown",
         "docs/agents/search-words.md: searchSetData()",
         "docs/adr/0088-tailwind-styles-the-site.md: test/lint-design.test.ts",
+        ".claude/skills/verify-localcardboard/SKILL.md: src/db/search/command.ts",
       ]),
     );
   });

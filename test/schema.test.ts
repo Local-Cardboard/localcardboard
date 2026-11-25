@@ -1,6 +1,9 @@
-import { is, sql } from "drizzle-orm";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { is, sql, type SQL } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { rows } from "@/db/query";
 import * as schema from "@/db/schema";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
@@ -10,6 +13,51 @@ import {
   printingId,
   searchLine,
 } from "./search-fixtures";
+
+function splitSqlStatements(ddl: string): string[] {
+  const statements: string[] = [];
+  let start = 0;
+  let quote: "'" | '"' | undefined;
+  let escapeString = false;
+  for (let i = 0; i < ddl.length; i++) {
+    const ch = ddl[i];
+    if (quote) {
+      if (escapeString && ch === "\\") {
+        i++;
+      } else if (ch === quote) {
+        if (ddl[i + 1] === quote) i++;
+        else {
+          quote = undefined;
+          escapeString = false;
+        }
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      const prev = ddl[i - 1] ?? "";
+      const beforePrev = ddl[i - 2] ?? "";
+      escapeString =
+        ch === "'" && (prev === "E" || prev === "e") && !/[A-Za-z0-9_$]/.test(beforePrev);
+    } else if (ch === ";") {
+      const statement = ddl.slice(start, i).trim();
+      if (statement) statements.push(statement);
+      start = i + 1;
+    }
+  }
+  const rest = ddl.slice(start).trim();
+  if (rest) statements.push(rest);
+  return statements;
+}
+
+function schemaDdlStatements(): string[] {
+  const drizzleKit = join("node_modules", ".bin", "drizzle-kit");
+  const ddl = execFileSync(drizzleKit, ["export"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return splitSqlStatements(ddl);
+}
 
 let database: TestDatabase;
 
@@ -104,6 +152,236 @@ describe("the migrated database", () => {
       if (!expected.has(key)) problems.push(`${key}: not in the schema; run npm run db:generate`);
     }
     expect(problems).toEqual([]);
+  });
+
+  // Expression indexes (exactNamesOf, flavorNameOf), CHECK constraints, column types,
+  // defaults, enums and generated formulas can drift from src/db/schema.ts without
+  // changing any column's name or nullability.
+  it("matches src/db/schema.ts on every column type, default, enum, index, constraint and generated expression", async () => {
+    const tables = [
+      ...new Set([...schemaColumns().keys()].map((key) => key.split(".")[0]!)),
+    ].sort();
+    const tableList = sql.join(
+      tables.map((table) => sql`${table}`),
+      sql`, `,
+    );
+    const statements = schemaDdlStatements();
+    const expectedSchema = "schema_expected";
+    const normalize = (text: string) => text.replaceAll(`${expectedSchema}.`, "public.");
+
+    interface NamedDef {
+      key: string;
+      def: string;
+    }
+
+    const readCatalog = async (query: <T>(statement: SQL) => Promise<T[]>, namespace: string) => {
+      const columnTypes = await query<NamedDef>(sql`
+        SELECT c.relname || '.' || a.attname AS key, format_type(a.atttypid, a.atttypmod) AS def
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
+          AND a.attnum > 0 AND NOT a.attisdropped
+        ORDER BY 1`);
+      const defaults = await query<NamedDef>(sql`
+        SELECT c.relname || '.' || a.attname AS key, pg_get_expr(d.adbin, d.adrelid) AS def
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+        WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
+          AND a.attgenerated = '' AND NOT a.attisdropped
+        ORDER BY 1`);
+      const enums = await query<NamedDef>(sql`
+        SELECT t.typname AS key, string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder) AS def
+        FROM pg_type t
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        JOIN pg_enum e ON e.enumtypid = t.oid
+        WHERE n.nspname = ${namespace} AND t.typtype = 'e'
+        GROUP BY t.typname
+        ORDER BY 1`);
+      const indexes = await query<NamedDef>(sql`
+        SELECT c.relname || '.' || i.relname AS key, pg_get_indexdef(i.oid) AS def
+        FROM pg_index idx
+        JOIN pg_class i ON i.oid = idx.indexrelid
+        JOIN pg_class c ON c.oid = idx.indrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
+        ORDER BY 1`);
+      const constraints = await query<NamedDef>(sql`
+        SELECT c.relname || '.' || con.conname AS key, pg_get_constraintdef(con.oid) AS def
+        FROM pg_constraint con
+        JOIN pg_class c ON c.oid = con.conrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
+        ORDER BY 1`);
+      const generated = await query<NamedDef>(sql`
+        SELECT c.relname || '.' || a.attname AS key, pg_get_expr(d.adbin, d.adrelid) AS def
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+        WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
+          AND a.attgenerated = 's' AND NOT a.attisdropped
+        ORDER BY 1`);
+      const asMap = (list: NamedDef[]) =>
+        new Map(list.map(({ key, def }) => [key, normalize(def)]));
+      return {
+        columnTypes: asMap(columnTypes),
+        defaults: asMap(defaults),
+        enums: asMap(enums),
+        indexes: asMap(indexes),
+        constraints: asMap(constraints),
+        generated: asMap(generated),
+      };
+    };
+
+    const diff = (kind: string, actual: Map<string, string>, expected: Map<string, string>) => {
+      const issues: string[] = [];
+      for (const [key, want] of expected) {
+        const got = actual.get(key);
+        if (got === undefined) {
+          issues.push(`${kind} ${key}: missing from migrations; run npm run db:generate`);
+        } else if (got !== want) {
+          issues.push(
+            `${kind} ${key}: differs from src/db/schema.ts; run npm run db:generate\n  migrated: ${got}\n  schema:   ${want}`,
+          );
+        }
+      }
+      for (const key of actual.keys()) {
+        if (!expected.has(key)) {
+          issues.push(`${kind} ${key}: in migrations only; run npm run db:generate`);
+        }
+      }
+      return issues;
+    };
+
+    const problems = await database.db.transaction(async (tx) => {
+      const query = <T>(statement: SQL) => rows<T>(tx, statement);
+      const actual = await readCatalog(query, "public");
+      await tx.execute(sql.raw(`CREATE SCHEMA "${expectedSchema}"`));
+      await tx.execute(sql.raw(`SET LOCAL search_path TO "${expectedSchema}", public`));
+      for (const statement of statements) {
+        await tx.execute(sql.raw(statement));
+      }
+      const expected = await readCatalog(query, expectedSchema);
+      await tx.execute(sql.raw(`DROP SCHEMA "${expectedSchema}" CASCADE`));
+      return [
+        ...diff("column type", actual.columnTypes, expected.columnTypes),
+        ...diff("default", actual.defaults, expected.defaults),
+        ...diff("enum", actual.enums, expected.enums),
+        ...diff("index", actual.indexes, expected.indexes),
+        ...diff("constraint", actual.constraints, expected.constraints),
+        ...diff("generated column", actual.generated, expected.generated),
+      ];
+    });
+    expect(problems).toEqual([]);
+  });
+
+  // Postgres sorts 'NaN'::numeric above every finite number, so `price > 0` alone lets
+  // NaN in (#561, #583). Every CHECK constraint on a numeric column must refuse 'NaN',
+  // including multi-column constraints where another branch could still satisfy the CHECK.
+  it("refuses 'NaN' in every CHECK constraint on a numeric column", async () => {
+    const checks = await database.rows<{
+      table_name: string;
+      constraint_name: string;
+      column_name: string;
+      definition: string;
+      sibling_columns: { name: string; type: string; enum_first: string | null }[];
+    }>(sql`
+      SELECT c.relname AS table_name, con.conname AS constraint_name,
+             a.attname AS column_name, pg_get_constraintdef(con.oid) AS definition,
+             COALESCE((
+               SELECT json_agg(json_build_object(
+                 'name', sib.attname,
+                 'type', format_type(sib.atttypid, sib.atttypmod),
+                 'enum_first', (
+                   SELECT e.enumlabel FROM pg_enum e
+                   WHERE e.enumtypid = sib.atttypid
+                   ORDER BY e.enumsortorder LIMIT 1
+                 )
+               ) ORDER BY sib.attnum)
+               FROM pg_attribute sib
+               WHERE sib.attrelid = con.conrelid
+                 AND sib.attnum = ANY(con.conkey)
+                 AND sib.attnum <> a.attnum
+             ), '[]'::json) AS sibling_columns
+      FROM pg_constraint con
+      JOIN pg_class c ON c.oid = con.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
+      WHERE n.nspname = 'public' AND con.contype = 'c' AND a.atttypid = 'numeric'::regtype
+      ORDER BY 1, 2, 3`);
+    expect(checks.map(({ constraint_name }) => constraint_name)).toEqual(
+      expect.arrayContaining(["card_price_price", "stock_line_shop_price"]),
+    );
+
+    const probeValuesFor = (sibling: {
+      name: string;
+      type: string;
+      enum_first: string | null;
+    }): string[] => {
+      const { type, enum_first: enumFirst } = sibling;
+      if (enumFirst !== null) {
+        return [`NULL::${type}`, `'${enumFirst.replaceAll("'", "''")}'::${type}`];
+      }
+      if (/^(?:numeric|integer|bigint|smallint|real|double precision)/.test(type)) {
+        return [`NULL::${type}`, `0::${type}`, `1::${type}`, `-1::${type}`];
+      }
+      if (type === "boolean") return ["NULL::boolean", "true", "false"];
+      if (/^(?:text|character)/.test(type)) return [`NULL::${type}`, `''::${type}`, `'x'::${type}`];
+      if (/^(?:date|timestamp)/.test(type)) return [`NULL::${type}`, `'2026-01-01'::${type}`];
+      return [`NULL::${type}`];
+    };
+
+    const acceptsNaN = async (
+      definition: string,
+      columnName: string,
+      siblings: { name: string; type: string; enum_first: string | null }[],
+    ): Promise<boolean> => {
+      const quoteId = (name: string) => `"${name.replaceAll('"', '""')}"`;
+      const expr = definition.replace(/^CHECK\s*\(([\s\S]+)\)$/, "$1");
+      const fromParts = [`(VALUES ('NaN'::numeric)) AS p0(${quoteId(columnName)})`];
+      for (let i = 0; i < siblings.length; i++) {
+        const sibling = siblings[i]!;
+        const valueList = probeValuesFor(sibling)
+          .map((value) => `(${value})`)
+          .join(", ");
+        fromParts.push(`(VALUES ${valueList}) AS p${i + 1}(${quoteId(sibling.name)})`);
+      }
+      const fromClause = fromParts.join(" CROSS JOIN ");
+      const probe = sql.raw(
+        `SELECT bool_or((${expr}) IS NOT FALSE) AS accepts_nan FROM ${fromClause}`,
+      );
+      const [row] = await database.rows<{ accepts_nan: boolean }>(probe);
+      return Boolean(row?.accepts_nan);
+    };
+
+    // Guard the multi-column evaluator itself against disjunctions like (a <> 'NaN' OR b > 0).
+    expect(
+      await acceptsNaN("CHECK (((price <> 'NaN'::numeric) OR (quantity > 0)))", "price", [
+        { name: "quantity", type: "integer", enum_first: null },
+      ]),
+    ).toBe(true);
+    expect(
+      await acceptsNaN(
+        "CHECK (((price <> 'NaN'::numeric) AND ((quantity IS NULL) OR (quantity > 0))))",
+        "price",
+        [{ name: "quantity", type: "integer", enum_first: null }],
+      ),
+    ).toBe(false);
+
+    const accepting: string[] = [];
+    for (const check of checks) {
+      const col = `"${check.column_name.replaceAll('"', '""')}"`;
+      const siblings = Array.isArray(check.sibling_columns) ? check.sibling_columns : [];
+      if (await acceptsNaN(check.definition, check.column_name, siblings)) {
+        accepting.push(
+          `${check.table_name}.${check.constraint_name} accepts 'NaN'::numeric on ${check.column_name}; add AND ${col} <> 'NaN'`,
+        );
+      }
+    }
+    expect(accepting).toEqual([]);
   });
 });
 

@@ -71,9 +71,18 @@ export const printings = async (text: string) => (await find(text)).cards.map(pr
 
 // Every fixture printing `text` finds, as "name set number", sorted: unique:prints shows
 // each printing rather than one a card, and include:extras shows the extras (#98) too.
-export async function everyPrinting(text: string): Promise<string[]> {
-  const result = await find(`(${text}) unique:prints include:extras`);
-  // find returns one page.
+export async function everyPrinting(
+  text: string,
+  { includeUnstocked = true, expectNoWarnings = false } = {},
+): Promise<string[]> {
+  const searched = includeUnstocked
+    ? `(${text}) unique:prints include:extras include:unstocked`
+    : `(${text}) unique:prints include:extras`;
+  const result = await search(database.db, { text: searched });
+  expectPlaced(searched, result.warnings);
+  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+  if (expectNoWarnings) expect(result.warnings, text).toEqual([]);
+  // search returns one page.
   expect(result.cards).toHaveLength(result.total);
   return result.cards.map(printingLine).sort();
 }

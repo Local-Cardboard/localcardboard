@@ -478,10 +478,210 @@ const reactClassDisplayName = {
   },
 };
 
+// Single-owner database boundaries (oxlint.config.ts): keeps tables (import_run,
+// card_price, stock_line) and shared filters (isShown, countedShops) inside the module
+// that owns their invariants.
+const SCHEMA_SOURCE = /(?:^|\/)schema(?:\.ts)?$/;
+
+function matchesFilePath(filename, target) {
+  return filename === target || filename.endsWith(`/${target}`);
+}
+
+function matchesPrefix(filename, prefix) {
+  return filename.startsWith(prefix) || filename.includes(`/${prefix}`);
+}
+
+function propertyName(node) {
+  if (!node.computed && node.property.type === "Identifier") return node.property.name;
+  if (
+    node.computed &&
+    node.property.type === "Literal" &&
+    typeof node.property.value === "string"
+  ) {
+    return node.property.value;
+  }
+  return undefined;
+}
+
+function exportedName(node) {
+  return node.type === "Identifier" ? node.name : String(node.value);
+}
+
+const dbBoundaries = {
+  meta: {
+    type: "problem",
+    docs: { description: "Database tables and filters that belong to a single module" },
+    schema: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          under: { type: "string" },
+          allowed: { type: "array", items: { type: "string" } },
+          symbols: { type: "array", items: { type: "string" } },
+          properties: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { object: { type: "string" }, property: { type: "string" } },
+              required: ["object", "property"],
+              additionalProperties: false,
+            },
+          },
+          sqlPattern: { type: "string" },
+          message: { type: "string" },
+        },
+        required: ["message"],
+        additionalProperties: false,
+      },
+    },
+  },
+  create(context) {
+    const filename = context.filename.replaceAll("\\", "/");
+    const active = context.options
+      .filter((rule) => {
+        if (rule.under && !matchesPrefix(filename, rule.under)) return false;
+        if (rule.allowed?.some((path) => matchesFilePath(filename, path))) return false;
+        return true;
+      })
+      .map((rule) => ({
+        symbols: new Set(rule.symbols ?? []),
+        properties: rule.properties ?? [],
+        sqlRegex: rule.sqlPattern ? new RegExp(rule.sqlPattern) : undefined,
+        message: rule.message,
+      }));
+    if (active.length === 0) return {};
+
+    const { sourceCode } = context;
+    const schemaNamespaces = new Set();
+    const schemaBindings = new Map();
+
+    const declaredVariable = (node, name) =>
+      sourceCode.getDeclaredVariables(node).find((variable) => variable.name === name);
+
+    const resolveVariable = (idNode) => variableNamed(sourceCode, idNode, idNode.name);
+
+    const isSchemaNamespace = (node) =>
+      node.type === "Identifier" && schemaNamespaces.has(resolveVariable(node));
+
+    const resolveBoundSchemaName = (node) => {
+      if (node.type === "Identifier") return schemaBindings.get(resolveVariable(node));
+      if (node.type === "MemberExpression" && isSchemaNamespace(node.object)) {
+        return propertyName(node);
+      }
+      return undefined;
+    };
+
+    const reportSymbol = (node, name) => {
+      for (const rule of active) {
+        if (rule.symbols.has(name)) context.report({ node, message: rule.message });
+      }
+    };
+
+    const reportProperty = (node, target, prop) => {
+      for (const rule of active) {
+        if (
+          rule.properties.some(({ object, property }) => object === target && property === prop)
+        ) {
+          context.report({ node, message: rule.message });
+        }
+      }
+    };
+
+    const checkText = (node, text) => {
+      if (typeof text !== "string") return;
+      for (const rule of active) {
+        if (rule.sqlRegex?.test(text)) context.report({ node, message: rule.message });
+      }
+    };
+
+    return {
+      ImportDeclaration(node) {
+        if (!SCHEMA_SOURCE.test(String(node.source.value))) return;
+        for (const specifier of node.specifiers) {
+          const variable = declaredVariable(specifier, specifier.local.name);
+          if (specifier.type === "ImportNamespaceSpecifier") {
+            if (variable) schemaNamespaces.add(variable);
+          } else if (specifier.type === "ImportSpecifier") {
+            const imported = exportedName(specifier.imported);
+            reportSymbol(specifier, imported);
+            if (variable) schemaBindings.set(variable, imported);
+          }
+        }
+      },
+      ExportNamedDeclaration(node) {
+        if (!node.source || !SCHEMA_SOURCE.test(String(node.source.value))) return;
+        for (const specifier of node.specifiers) {
+          reportSymbol(specifier, exportedName(specifier.local));
+        }
+      },
+      ExportAllDeclaration(node) {
+        if (!SCHEMA_SOURCE.test(String(node.source.value))) return;
+        for (const rule of active) {
+          if (rule.symbols.size > 0) context.report({ node, message: rule.message });
+        }
+      },
+      VariableDeclarator(node) {
+        if (!node.init) return;
+        if (node.id.type === "ObjectPattern") {
+          if (isSchemaNamespace(node.init)) {
+            for (const property of node.id.properties) {
+              if (property.type !== "Property" || property.computed) continue;
+              const key = exportedName(property.key);
+              reportSymbol(property, key);
+              if (property.value.type === "Identifier") {
+                const variable = declaredVariable(node, property.value.name);
+                if (variable) schemaBindings.set(variable, key);
+              }
+            }
+            return;
+          }
+          const target = resolveBoundSchemaName(node.init);
+          if (target) {
+            for (const property of node.id.properties) {
+              if (property.type !== "Property" || property.computed) continue;
+              reportProperty(property, target, exportedName(property.key));
+            }
+          }
+          return;
+        }
+        if (node.id.type === "Identifier") {
+          const variable = declaredVariable(node, node.id.name);
+          if (!variable) return;
+          if (isSchemaNamespace(node.init)) {
+            schemaNamespaces.add(variable);
+            return;
+          }
+          const bound = resolveBoundSchemaName(node.init);
+          if (bound) schemaBindings.set(variable, bound);
+        }
+      },
+      MemberExpression(node) {
+        const prop = propertyName(node);
+        if (!prop) return;
+        const isDbQuery =
+          node.object.type === "MemberExpression" && propertyName(node.object) === "query";
+        if (isSchemaNamespace(node.object) || isDbQuery) {
+          reportSymbol(node, prop);
+        }
+        const target = resolveBoundSchemaName(node.object);
+        if (target) reportProperty(node, target, prop);
+      },
+      Literal(node) {
+        checkText(node, node.value);
+      },
+      TemplateElement(node) {
+        checkText(node, node.value.raw);
+      },
+    };
+  },
+};
+
 const local = {
   meta: { name: "local" },
   rules: {
     "ban-ts-comment": banTsComment,
+    "db-boundaries": dbBoundaries,
     "exit-code-only": exitCodeOnly,
     "react-class-display-name": reactClassDisplayName,
     "react-no-deprecated": reactNoDeprecated,

@@ -86,12 +86,12 @@
       "post-rewrite"
     ],
     "pre-push": "if [ -f src/tools/pre-push.ts ]; then node src/tools/pre-push.ts \"$@\"; else echo 'pre-push: this checkout has no src/tools/pre-push.ts, so nothing is checked.'; fi",
-    "pre-commit": "npx next typegen && npx lint-staged && if git diff --cached --no-renames --name-only --diff-filter=D | grep -q '\\.md$'; then npx vitest run test/decision-references.test.ts; fi"
+    "pre-commit": "npx next typegen && npx lint-staged && if [ -n \"$(git diff --cached --no-renames --name-only --diff-filter=D)\" ]; then npx vitest run test/decision-references.test.ts test/doc-names.test.ts; fi"
   },
   "lint-staged": {
     "*": "oxfmt --check --no-error-on-unmatched-pattern",
     "*.{ts,tsx,js,mjs}": "oxlint --type-aware --max-warnings 0 --no-error-on-unmatched-pattern",
-    "*.md": "vitest run test/decision-references.test.ts"
+    "*.md": "vitest run test/decision-references.test.ts test/doc-names.test.ts"
   },
   "overrides": {
     "minimatch@^10.0.0": "^11.0.1"
