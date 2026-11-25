@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { findWrittenCards } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
@@ -9,10 +10,12 @@ import {
   editedLine,
   extrasLines,
   loadPrintings,
+  loadSets,
   markMissing,
   printingId,
   searchLine,
   searchLines,
+  setListLines,
 } from "./search-fixtures";
 
 let database: TestDatabase;
@@ -30,6 +33,48 @@ const otherSuperlatorium = editedLine(superlatorium, 302, {
 });
 const shockInCapitals = editedLine(shock, 304, { set: "zzz", collector_number: "S304" });
 
+// Sets as Scryfall lists them: dd1's Arena and Magic Online codes are evg, the code of
+// Duel Decks Anthology's evg, and Mercadian Masques' are mm. zmo has a Magic Online code
+// alone.
+const setLine = (n: number, code: string, codes: { arena_code?: string; mtgo_code?: string }) =>
+  JSON.stringify({
+    ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
+    id: syntheticId(n),
+    code,
+    name: code,
+    arena_code: undefined,
+    mtgo_code: undefined,
+    ...codes,
+  });
+const sets = [
+  setLine(310, "dd1", { arena_code: "evg", mtgo_code: "evg" }),
+  setLine(311, "evg", {}),
+  setLine(312, "mmq", { arena_code: "mm", mtgo_code: "mm" }),
+  setLine(313, "zmo", { mtgo_code: "mo" }),
+];
+const shockIn = (n: number, set: string, collector_number: string) =>
+  editedLine(shock, n, { set, collector_number });
+const shockInDd1 = shockIn(320, "dd1", "1");
+const shockInEvg = shockIn(321, "evg", "1");
+const shockOnlyInDd1 = shockIn(322, "dd1", "26");
+const shockInMmq = shockIn(323, "mmq", "77");
+const shockInZmo = shockIn(324, "zmo", "5");
+
+// A paper card whose name starts with A- (A-Town is one, unk RL01e), and a printing with
+// a card's name as its flavour name.
+const aLightningBolt = editedLine(searchLine("Lightning Bolt", "m11"), 330, {
+  name: "A-Lightning Bolt",
+  oracle_id: syntheticId(331),
+});
+const boltFlavoredShock = editedLine(shock, 332, { flavor_name: "Lightning Bolt" });
+
+// Crystalline Giant's iko 387, flavour-named on the card, and Voldaren Bloodcaster's vow
+// 338, on its faces alone: Dracula, Lord of Blood // Dracula, Lord of Bats.
+const crystallineGiant = criteriaLines.find((line) =>
+  line.includes('"Mechagodzilla, the Weapon"'),
+)!;
+const dracula = readFileSync("test/fixtures/face-flavor-name.jsonl", "utf8").trim();
+
 const NOT_OURS = syntheticId(999);
 
 beforeAll(async () => {
@@ -38,9 +83,25 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await resetScryfall(database);
+  await loadSets(database, sets);
   await loadPrintings(
     database,
-    [...searchLines, ...extrasLines, superlatorium, otherSuperlatorium, shockInCapitals],
+    [
+      ...searchLines,
+      ...extrasLines,
+      superlatorium,
+      otherSuperlatorium,
+      shockInCapitals,
+      shockInDd1,
+      shockInEvg,
+      shockOnlyInDd1,
+      shockInMmq,
+      shockInZmo,
+      aLightningBolt,
+      boltFlavoredShock,
+      crystallineGiant,
+      dracula,
+    ],
     { digital: [digitalShock, ...digitalKeywordLines] },
   );
 });
@@ -123,6 +184,33 @@ describe("an entry's set code and collector number", () => {
       card("Shock", "set-and-number", shockInCapitals, { setCode: "zzz", collectorNumber: "S304" }),
     );
   });
+
+  it("name a set by its own code before one whose Arena or Magic Online code it is", async () => {
+    const at = (setCode: string, collectorNumber: string) =>
+      found({ name: "Shock", setCode, collectorNumber });
+    const printing = (line: string) => {
+      const { set, collector_number } = JSON.parse(line) as Record<string, string>;
+      return card("Shock", "set-and-number", line, {
+        setCode: set!,
+        collectorNumber: collector_number!,
+      });
+    };
+    expect(await at("EVG", "1")).toEqual(printing(shockInEvg));
+    expect(await at("DD1", "1")).toEqual(printing(shockInDd1));
+    expect(await at("EVG", "26")).toEqual(printing(shockOnlyInDd1));
+    expect(await at("MM", "77")).toEqual(printing(shockInMmq));
+    expect(await at("MO", "5")).toEqual(printing(shockInZmo));
+  });
+
+  it("find a printing by its flavour name", async () => {
+    const written = { setCode: "IKO", collectorNumber: "387" };
+    expect(await found({ name: "Mechagodzilla, the Weapon", ...written })).toEqual(
+      card("Crystalline Giant", "set-and-number", crystallineGiant, {
+        setCode: "iko",
+        collectorNumber: "387",
+      }),
+    );
+  });
 });
 
 describe("an entry's name", () => {
@@ -162,6 +250,44 @@ describe("an entry's name", () => {
     expect(await found({ ...attraction, setCode: "zzz" })).toEqual(
       card("The Superlatorium", "name", otherSuperlatorium, null),
     );
+  });
+
+  it("finds a split card written with one slash, as Magic Online writes it", async () => {
+    expect(await found({ name: "Fire/Ice" })).toEqual(
+      card("Fire // Ice", "name", searchLine("Fire // Ice"), null),
+    );
+  });
+
+  it("finds a card by a printing's flavour name, the whole or one face's", async () => {
+    expect(await found({ name: "Mechagodzilla, the Weapon" })).toEqual(
+      card("Crystalline Giant", "flavor-name", crystallineGiant, null),
+    );
+    const voldaren = card(
+      "Voldaren Bloodcaster // Bloodbat Summoner",
+      "flavor-name",
+      dracula,
+      null,
+    );
+    expect(await found({ name: "Dracula, Lord of Bats" })).toEqual(voldaren);
+    expect(await found({ name: "dracula lord of blood" })).toEqual(voldaren);
+    expect(await found({ name: "Dracula, Lord of Blood // Dracula, Lord of Bats" })).toEqual(
+      voldaren,
+    );
+  });
+
+  it("finds a card by its name before a printing with that flavour name", async () => {
+    expect(await found({ name: "Lightning Bolt" })).toEqual(
+      card("Lightning Bolt", "name", searchLine("Lightning Bolt", "m11"), null),
+    );
+  });
+
+  it("finds Arena's rebalanced card as the paper card, after a card named with A-", async () => {
+    expect(await found({ name: "A-Shock" })).toEqual(card("Shock", "rebalanced-name", shock, null));
+    expect(await found({ name: "a-shock" })).toEqual(card("Shock", "rebalanced-name", shock, null));
+    expect(await found({ name: "A-Lightning Bolt" })).toEqual(
+      card("A-Lightning Bolt", "name", aLightningBolt, null),
+    );
+    expect(await found({ name: "A-Not A Card" })).toEqual({ found: "none" });
   });
 
   it("finds nothing for a name no shown printing has", async () => {

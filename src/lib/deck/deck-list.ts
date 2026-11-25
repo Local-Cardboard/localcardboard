@@ -21,11 +21,11 @@ export type OptionalSection = (typeof OPTIONAL_SECTIONS)[number];
 
 const MAX_ENTRIES = 1_000;
 const MAX_COPIES = 999;
-const MAX_NAME_LENGTH = 200;
+export const MAX_TEXT_LENGTH = 200;
 
 const text = z
   .string()
-  .max(MAX_NAME_LENGTH)
+  .max(MAX_TEXT_LENGTH)
   .refine((value) => !value.includes("\0"), "holds a NUL character");
 const name = text.trim().min(1);
 
