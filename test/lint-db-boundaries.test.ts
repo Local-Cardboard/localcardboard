@@ -6,6 +6,9 @@ const IMPORT_RUN = expect.stringContaining(
 );
 const PRICES = expect.stringContaining("Read and write market prices through src/db/prices.ts");
 const STOCK = expect.stringContaining("Read and write stock through src/db/stock.ts");
+const PACE = expect.stringContaining(
+  "Take and give back the Moxfield call slot through src/lib/moxfield/pace.ts",
+);
 const SHOWN = expect.stringContaining(
   "Check whether a printing is shown through isShown (src/db/shown-printings.ts)",
 );
@@ -35,6 +38,13 @@ const stockBypass = [
   "export const q = (db: { query: { stockLine: unknown } }) => db.query.stockLine;",
   "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`DELETE FROM stock_line`;",
 ];
+const paceBypass = [
+  'import { moxfieldPace } from "@/db/schema";\nexport const table = moxfieldPace;',
+  'import * as schema from "@/db/schema";\nexport const table = schema.moxfieldPace;',
+  'export { moxfieldPace } from "@/db/schema";',
+  "export const q = (db: { query: { moxfieldPace: unknown } }) => db.query.moxfieldPace;",
+  "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`UPDATE moxfield_pace SET blocked_until = NULL`;",
+];
 const reexportAllSchema = 'export * from "@/db/schema";';
 const shownBypass = [
   'import { cardPrinting } from "@/db/schema";\nexport const check = () => cardPrinting.contentWarning;',
@@ -59,7 +69,12 @@ const shopBypass = [
 const allowedCases = [
   { path: "src/db/import-run.ts", code: importRunBypass[0]! },
   { path: "src/db/import-run.ts", code: importRunBypass[5]! },
-  { path: "src/db/schema.ts", code: 'export const t = "import_run card_price stock_line";' },
+  {
+    path: "src/db/schema.ts",
+    code: 'export const t = "import_run card_price stock_line moxfield_pace";',
+  },
+  { path: "src/lib/moxfield/pace.ts", code: paceBypass[0]! },
+  { path: "src/lib/moxfield/pace.ts", code: paceBypass[4]! },
   { path: "src/db/prices.ts", code: priceBypass[0]! },
   { path: "src/db/prices.ts", code: priceBypass[4]! },
   { path: "src/db/stock.ts", code: stockBypass[0]! },
@@ -105,6 +120,8 @@ const cases = [
   ...importRunBypass.map((code) => ({ path: "src/imports/stock.ts", code })),
   ...priceBypass.map((code) => ({ path: "src/db/search/prices.ts", code })),
   ...stockBypass.map((code) => ({ path: "src/db/search/stock.ts", code })),
+  ...paceBypass.map((code) => ({ path: "src/lib/moxfield/gate.ts", code })),
+  ...paceBypass.map((code) => ({ path: "src/imports/scryfall.ts", code })),
   { path: "src/lib/reexport.ts", code: reexportAllSchema },
   ...shownBypass.map((code) => ({ path: "src/db/search/flags.ts", code })),
   ...shopBypass.map((code) => ({ path: "src/db/search/shops.ts", code })),
@@ -136,8 +153,21 @@ describe("single-owner database boundaries", () => {
     expect(errors("src/db/search/stock.ts", code)).toEqual([STOCK]);
   });
 
+  it.each(paceBypass)(
+    "refuses direct moxfield_pace use outside src/lib/moxfield/pace.ts: %s",
+    (code) => {
+      expect(errors("src/lib/moxfield/gate.ts", code)).toEqual([PACE]);
+      expect(errors("src/imports/scryfall.ts", code)).toEqual([PACE]);
+    },
+  );
+
   it("refuses export * from schema outside owning modules", () => {
-    expect(errors("src/lib/reexport.ts", reexportAllSchema)).toEqual([IMPORT_RUN, PRICES, STOCK]);
+    expect(errors("src/lib/reexport.ts", reexportAllSchema)).toEqual([
+      IMPORT_RUN,
+      PRICES,
+      STOCK,
+      PACE,
+    ]);
   });
 
   it.each(shownBypass)("refuses raw shown-printing checks in src/db/search: %s", (code) => {

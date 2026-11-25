@@ -922,3 +922,22 @@ export const tagging = pgTable(
     check("tagging_one_id", sql`num_nonnulls(${table.oracleId}, ${table.illustrationId}) = 1`),
   ],
 );
+
+// When the next Moxfield call may start, across every process and restart: one row,
+// taken and released by src/lib/moxfield/pace.ts in two short transactions so no
+// connection is held while a call is out (decision 125).
+export const moxfieldPace = pgTable(
+  "moxfield_pace",
+  {
+    id: smallint().primaryKey(),
+    nextAllowedAt: timestamp("next_allowed_at", { withTimezone: true }).notNull().defaultNow(),
+    // The lease of the call in flight. A process that dies mid-call holds the row only
+    // until it ends.
+    inFlightUntil: timestamp("in_flight_until", { withTimezone: true }),
+    // No call before this, after a 429, Cloudflare's 403, a 5xx or a timeout.
+    blockedUntil: timestamp("blocked_until", { withTimezone: true }),
+    lastReason: text("last_reason"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check("moxfield_pace_single_row", sql`${table.id} = 1`)],
+);

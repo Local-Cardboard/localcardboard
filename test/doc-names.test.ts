@@ -244,7 +244,7 @@ describe("the docs' names", () => {
     const read = references.map(({ file, raw }) => `${file}: ${raw}`);
     expect(read).toEqual(
       expect.arrayContaining([
-        "AGENTS.md: src/lib/http-client.ts",
+        "AGENTS.md: src/lib/http-client/index.ts",
         "DESIGN.md: src/app/globals.css",
         "docs/architecture.md: src/db/stock.ts",
         "docs/agents/domain.md: test/decision-references.test.ts",

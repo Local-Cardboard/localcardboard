@@ -12,8 +12,9 @@
   // The hooks' exports too. Knip leaves the pages and test files its plugins find
   // alone; Oxlint keeps their exports to what Next reads, and none (oxlint.config.ts).
   "includeEntryExports": true,
-  // simple-git-hooks' preserveUnused names git hooks, not commands.
-  "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite"],
+  // simple-git-hooks' preserveUnused names git hooks, not commands. openssl is the
+  // system's: the Moxfield stand-in (test/moxfield-server.ts) makes its certificate with it.
+  "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite", "openssl"],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
   "ignoreDependencies": ["@ui-sdk/core", "@ui-sdk/react", "tsrs"],

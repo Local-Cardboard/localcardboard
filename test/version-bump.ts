@@ -7,7 +7,7 @@ import { join } from "node:path";
 export const EXEMPTION = "no version bump: nothing Scryfall or MTGJSON can see changed";
 const exemption = new RegExp(EXEMPTION.replaceAll(" ", "\\s+"), "i");
 const TALKS_TO_SCRYFALL_OR_MTGJSON =
-  /^(src\/lib\/http-client\.ts$|src\/lib\/scryfall\/|src\/lib\/mtgjson\/|src\/imports\/(?:scryfall|prices|tags)\.ts$)/;
+  /^(src\/lib\/http-client\/index\.ts$|src\/lib\/scryfall\/|src\/lib\/mtgjson\/|src\/imports\/(?:scryfall|prices|tags)\.ts$)/;
 
 type VersionBumpResult =
   | { kind: "not-triggered" }

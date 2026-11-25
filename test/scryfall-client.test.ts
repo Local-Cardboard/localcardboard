@@ -159,6 +159,29 @@ describe("Scryfall client", () => {
     expect(waited).toEqual([1000, 2000, 4000]);
   });
 
+  it("sends nothing to Moxfield, and leaves the address out of the error (decision 124)", async () => {
+    const { fetch, calls } = scripted([]);
+    const client = createHttpClient({ fetch });
+    for (const address of [
+      "https://moxfield.com/decks/aDeckThatIsUnlisted01",
+      "https://www.moxfield.com/decks/aDeckThatIsUnlisted01",
+      "https://deck.moxfield.com/v3/decks/all/aDeckThatIsUnlisted01",
+      "https://MOXFIELD.COM./decks/aDeckThatIsUnlisted01",
+    ]) {
+      const refused = client.getJson(address);
+      await expect(refused).rejects.toThrow(/^Not sent: Moxfield calls go through/);
+      await expect(refused).rejects.not.toThrow(/aDeckThatIsUnlisted01/);
+      await expect(client.download(address, "/nowhere", { bytes: 1 })).rejects.toThrow(/^Not sent/);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("sends to a host that only ends in moxfield.com", async () => {
+    const { fetch, calls } = scripted([() => Response.json({})]);
+    await createHttpClient({ fetch }).getJson("https://notmoxfield.com/x");
+    expect(calls).toEqual(["https://notmoxfield.com/x"]);
+  });
+
   it("doesn't retry a 404", async () => {
     const { fetch, calls } = scripted([() => new Response("nope", { status: 404 })]);
     const client = createScryfallClient({ fetch, minApiIntervalMs: 0 });

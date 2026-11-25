@@ -26,14 +26,39 @@ const joinedInPlace = {
 
 // The server code's HTTP goes through createHttpClient, which sends our User-Agent and
 // an Accept header and keeps to Scryfall's rate limits. Any use of the global fetch counts,
-// options.fetch ?? fetch included, the way a second client would copy http-client.ts.
+// options.fetch ?? fetch included, the way a second client would copy http-client/index.ts.
 const FETCH_MESSAGE =
-  "Fetch through createHttpClient (src/lib/http-client.ts): it sends our User-Agent and Accept header and keeps to the rate limits.";
+  "Fetch through createHttpClient (src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits.";
 const globalFetch = ["globalThis", "window", "self"].map((object) => ({
   object,
   property: "fetch",
   message: FETCH_MESSAGE,
 }));
+
+// Moxfield's calls go through src/lib/http-client/moxfield.ts, on node:https, and only
+// src/lib/moxfield/deck.ts calls it, through the gate that spaces them (decisions 124,
+// 125). Node's network modules and undici stay out of the rest of src/.
+const NETWORK_MESSAGE =
+  "Send through createHttpClient (src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): Node's network modules stay in src/lib/http-client/moxfield.ts.";
+const networkModules = ["http", "https", "http2", "tls", "net", "undici"]
+  .flatMap((name) => [name, `node:${name}`])
+  .map((name) => ({ name, message: NETWORK_MESSAGE }));
+const TRANSPORT_IMPORTS = {
+  paths: networkModules,
+  patterns: [
+    {
+      group: ["@/lib/http-client/moxfield", "**/http-client/moxfield"],
+      message:
+        "Call Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): it keeps calls more than a second apart and stops after a 429.",
+      allowTypeImports: true,
+    },
+  ],
+};
+// import() of a name worked out as the code runs, which no import rule can read.
+const computedImport = {
+  selector: "ImportExpression[source.type!='Literal']",
+  message: "Import a module by its name written out, so lint can check what it is.",
+};
 
 // Staging tables and COPY belong to src/db/staging.ts (decision 35), as the Scryfall and
 // MTGJSON imports each had their own until #19. A staging table is made IF NOT EXISTS and
@@ -73,6 +98,13 @@ const dbBoundaries = [
     sqlPattern: String.raw`\bstock_line\b`,
     message:
       "Read and write stock through src/db/stock.ts (writeShopStock, stockSummaryOfShown, cardStock).",
+  },
+  {
+    allowed: ["src/db/schema.ts", "src/lib/moxfield/pace.ts"],
+    symbols: ["moxfieldPace"],
+    sqlPattern: String.raw`\bmoxfield_pace\b`,
+    message:
+      "Take and give back the Moxfield call slot through src/lib/moxfield/pace.ts (claimMoxfieldSlot, finishMoxfieldSlot).",
   },
   {
     under: "src/db/search/",
@@ -283,11 +315,24 @@ export default defineConfig({
     },
     {
       files: ["src/**"],
-      rules: { "local/db-boundaries": ["error", ...dbBoundaries] },
+      rules: {
+        "local/db-boundaries": ["error", ...dbBoundaries],
+        "local/restricted-syntax": ["error", nestedSql, joinedInPlace, computedImport],
+      },
+    },
+    {
+      files: ["src/**"],
+      excludeFiles: ["src/lib/http-client/moxfield.ts", "src/lib/moxfield/deck.ts"],
+      rules: { "no-restricted-imports": ["error", TRANSPORT_IMPORTS] },
+    },
+    {
+      // The transport's one caller.
+      files: ["src/lib/moxfield/deck.ts"],
+      rules: { "no-restricted-imports": ["error", { paths: TRANSPORT_IMPORTS.paths }] },
     },
     {
       files: ["src/{lib,db,imports}/**"],
-      excludeFiles: ["src/lib/http-client.ts"],
+      excludeFiles: ["src/lib/http-client/index.ts"],
       rules: {
         "local/restricted-globals": ["error", { name: "fetch", message: FETCH_MESSAGE }],
         "no-restricted-properties": ["error", ...globalFetch],
@@ -296,7 +341,9 @@ export default defineConfig({
     {
       files: ["src/{lib,db,imports}/**"],
       excludeFiles: ["src/db/staging.ts"],
-      rules: { "local/restricted-syntax": ["error", nestedSql, joinedInPlace, ownStaging] },
+      rules: {
+        "local/restricted-syntax": ["error", nestedSql, joinedInPlace, ownStaging, computedImport],
+      },
     },
     {
       files: ["src/imports/**"],
@@ -311,14 +358,19 @@ export default defineConfig({
             message: COMMAND_MESSAGE,
           })),
         ],
+        // This replaces the src/** rule here, so the transport's imports are spread in.
         "no-restricted-imports": [
           "error",
           {
             paths: [
               { name: "node:util", importNames: ["parseArgs"], message: COMMAND_MESSAGE },
               { name: "postgres", message: COMMAND_MESSAGE },
+              ...TRANSPORT_IMPORTS.paths,
             ],
-            patterns: [{ group: ["@/db/client", "**/db/client"], message: COMMAND_MESSAGE }],
+            patterns: [
+              { group: ["@/db/client", "**/db/client"], message: COMMAND_MESSAGE },
+              ...TRANSPORT_IMPORTS.patterns,
+            ],
           },
         ],
       },
@@ -326,7 +378,13 @@ export default defineConfig({
     {
       files: ["src/app/**/{page,layout,template,default}.tsx"],
       rules: {
-        "local/restricted-syntax": ["error", nestedSql, joinedInPlace, ...pageExports],
+        "local/restricted-syntax": [
+          "error",
+          nestedSql,
+          joinedInPlace,
+          computedImport,
+          ...pageExports,
+        ],
       },
     },
     {
