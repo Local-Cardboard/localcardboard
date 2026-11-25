@@ -39,8 +39,8 @@ export function setCodeCondition(term: Term): SQL {
 // with any other comparison (s:unh cn>="104" and s:unh cn>abc find nothing, with no
 // warning). A plain number may have a minus sign or decimals, but not a plus sign:
 // s:unh cn>-1 finds the whole set, s:unh cn=5.0 finds 5, and s:unh cn=+5 nothing. A
-// stat's name compares the number with each face's stat (t:creature date<2026-11-01
-// cn:tou finds 195 cards; Nov 24, 2026).
+// stat's name compares the number with each face's stat: Scryfall's t:creature
+// date<2026-11-01 cn:tou finds 195 cards, as ours does (Nov 24, 2026).
 function collectorNumberCondition(term: Term): SQL {
   const number = term.form === "plain" ? readNumberValue(term.value) : undefined;
   if (number?.ok) return compared(collectorNumberValue, term.comparison, number.value);

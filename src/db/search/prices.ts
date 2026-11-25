@@ -58,8 +58,7 @@ function usdFoilCondition(term: Term): SQL {
 
 // A market price against the term's value: `meets` tests it against a number in one
 // list of prices, hashed once. A stat is the printing's own, which that list can't read,
-// so against one the price is looked up for each printing and copy, `lookup` (0.56 s of
-// t:creature usd>tou on the full card database, where usd>4 takes 0.19 s; Nov 24, 2026).
+// so against one the price is looked up for each printing or copy instead (`lookup`).
 function priceIs(term: Term, lookup: SQL, meets: (test: (price: SQL) => SQL) => SQL): SQL {
   const value = numberValue(term);
   if (value.kind === "stat") return compared(lookup, term.comparison, value);
