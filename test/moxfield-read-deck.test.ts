@@ -1,0 +1,328 @@
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { deckListShape, includedSections, type DeckList } from "@/lib/deck/deck-list";
+import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";
+import fixture from "./fixtures/moxfield-deck.json";
+
+const FIXTURE = "test/fixtures/moxfield-deck.json";
+const PUBLIC_ID = "testDeck00000000000001";
+
+const body = () => structuredClone(fixture);
+
+function read(rawBody: unknown, expectedPublicId?: string): DeckList {
+  const result = readMoxfieldDeck(rawBody, expectedPublicId);
+  if (!result.ok) throw new Error(result.message);
+  return result.deck;
+}
+
+const why = (rawBody: unknown, expectedPublicId?: string) => {
+  const result = readMoxfieldDeck(rawBody, expectedPublicId);
+  return result.ok ? "read" : result.why;
+};
+
+const lines = ({ entries }: DeckList) =>
+  entries.map(
+    ({ section, quantity, name, setCode, collectorNumber, finish, lang }) =>
+      `${section} ${quantity} ${name} ${setCode} ${collectorNumber} ${finish} ${lang}`,
+  );
+
+const copiesIn = (deck: DeckList, sections: ReadonlySet<string>) =>
+  deck.entries
+    .filter(({ section }) => sections.has(section))
+    .reduce((copies, { quantity }) => copies + quantity, 0);
+
+describe("readMoxfieldDeck on the test deck", () => {
+  it("reads every board's printings, the companion once, and nothing from tokens or main", () => {
+    expect(lines(read(body()))).toEqual([
+      "main 2 Plains m21 309 nonfoil en",
+      "main 1 Plains rex 21 nonfoil en",
+      "main 1 Plains neo 293 foil ja",
+      "main 1 Swamp scd 344 nonfoil en",
+      "main 1 Order of Midnight // Alter Fate eld 99 nonfoil en",
+      "main 1 Dark Ritual sum 99 nonfoil en",
+      "main 1 Swords to Plowshares sta 10 nonfoil ja",
+      "main 1 Nezumi Graverobber // Nighteyes the Desecrator chk 129 nonfoil en",
+      "main 1 Graf Rats emn 91 nonfoil en",
+      "main 1 Revival // Revenge rna 228 nonfoil en",
+      "main 1 Path to Exile acr 178 etched en",
+      "commander 1 Ayli, Eternal Pilgrim fdn 652 nonfoil en",
+      "companion 1 Lurrus of the Dream-Den iko 226 nonfoil en",
+      "sideboard 1 Swamp scd 344 nonfoil en",
+      "sideboard 1 Duress ema 86 nonfoil en",
+      "attractions 1 The Superlatorium unf 230a nonfoil en",
+      "stickers 1 Carnival Elephant Meteor sunf 7 nonfoil en",
+      "maybe 1 Vindicate trc 482 nonfoil en",
+    ]);
+  });
+
+  it("counts 18 copies in 17 entries by default and 19 with the maybeboard", () => {
+    const deck = read(body());
+    const counted = includedSections();
+    expect(deck.entries.filter(({ section }) => counted.has(section))).toHaveLength(17);
+    expect(copiesIn(deck, counted)).toBe(18);
+    expect(copiesIn(deck, includedSections(new Set(["maybe"])))).toBe(19);
+  });
+
+  it("keeps each printing's own Scryfall id, the reversible Plains with its empty type line too", () => {
+    const plains = read(body()).entries.filter(({ name }) => name === "Plains");
+    expect(plains.map(({ scryfallId }) => scryfallId)).toEqual([
+      "2f6778ff-6c1c-498a-bbfa-46c35b77a72a",
+      "6620b5f4-b1e5-4d1b-bbf2-c6ad9c8284c5",
+      "ca8fb179-7e81-4b20-8b81-ea1aa97afe58",
+    ]);
+  });
+
+  it("names the deck by its name, format and visibility, from its public id", () => {
+    expect(read(body(), PUBLIC_ID).source).toEqual({
+      kind: "moxfield",
+      publicId: PUBLIC_ID,
+      name: "Fixture Test Deck",
+      format: "commander",
+      visibility: "unlisted",
+    });
+  });
+
+  it("reads the same deck list whatever tokens, main and the price fields hold", () => {
+    const noisy = { ...body(), tokens: "x", main: null, tokensToCards: 1, prices: [] };
+    expect(read(noisy)).toEqual(read(body()));
+  });
+});
+
+describe("a companion in companions and the sideboard", () => {
+  it("leaves a second copy played in the sideboard there", () => {
+    const deck = body();
+    deck.boards.sideboard.cards.Yx1bG.quantity = 2;
+    deck.boards.sideboard.count = 4;
+    const lurrus = read(deck).entries.filter(({ name }) => name === "Lurrus of the Dream-Den");
+    expect(lurrus.map(({ section, quantity }) => `${section} ${quantity}`)).toEqual([
+      "companion 1",
+      "sideboard 1",
+    ]);
+  });
+
+  it("takes the companion's own printing first when the sideboard's entry holds several", () => {
+    const deck = body();
+    const mirror = deck.boards.sideboard.cards.Yx1bG;
+    const other = { ...mirror.card, scryfall_id: "00000000-0000-4000-8000-000000000001", cn: "1" };
+    const printingData = [other, mirror.card].map((card) => ({ ...mirror, quantity: 1, card }));
+    Object.assign(mirror, { quantity: 2, printingData });
+    deck.boards.sideboard.count = 4;
+    const sideboard = read(deck).entries.filter(({ section }) => section === "sideboard");
+    expect(sideboard.map(({ name, collectorNumber }) => `${name} ${collectorNumber}`)).toEqual([
+      "Swamp 344",
+      "Duress 86",
+      "Lurrus of the Dream-Den 1",
+    ]);
+  });
+
+  it("checks the sideboard's count with the companion still in it", () => {
+    const deck = body();
+    deck.boards.sideboard.count = 2;
+    expect(why(deck)).toBe("shape");
+  });
+});
+
+describe("readMoxfieldDeck refuses", () => {
+  it("another deck than the one asked for", () => {
+    expect(why(body(), "someOtherDeck000000001")).toBe("mismatch");
+  });
+
+  it("a private deck, and a visibility it doesn't know", () => {
+    expect(why({ ...body(), visibility: "private" })).toBe("private");
+    expect(why({ ...body(), visibility: "friends" })).toBe("shape");
+    expect(why({ ...body(), visibility: "public" })).toBe("read");
+  });
+
+  it("a board whose count isn't its entries' copies", () => {
+    const deck = body();
+    deck.boards.mainboard.count = 11;
+    expect(why(deck)).toBe("shape");
+  });
+
+  it("printings whose copies aren't their entry's", () => {
+    const deck = body();
+    deck.boards.mainboard.cards.EbPg6.printingData[0]!.quantity = 3;
+    expect(why(deck)).toBe("shape");
+  });
+
+  it("a body that isn't a deck, or a board that isn't a board", () => {
+    const deck = body();
+    expect([null, [], "deck", { ...deck, boards: undefined }].map((value) => why(value))).toEqual([
+      "shape",
+      "shape",
+      "shape",
+      "shape",
+    ]);
+    expect(why({ ...deck, boards: { ...deck.boards, mainboard: { count: -1, cards: {} } } })).toBe(
+      "shape",
+    );
+    expect(why({ ...deck, boards: { ...deck.boards, sideboard: { count: 0 } } })).toBe("shape");
+  });
+
+  it("a deck past the deck list's bounds", () => {
+    const deck = body();
+    const [plains] = Object.values(deck.boards.mainboard.cards);
+    const cards = Object.fromEntries(
+      Array.from({ length: 1_001 }, (_, index) => [
+        `card${index}`,
+        { ...plains, printingData: [] },
+      ]),
+    );
+    const mainboard = { count: 4 * 1_001, cards };
+    expect(why({ ...deck, boards: { ...deck.boards, mainboard } })).toBe("shape");
+  });
+});
+
+describe("readMoxfieldDeck's finishes", () => {
+  const finishOf = (change: Record<string, unknown>) => {
+    const deck = body();
+    Object.assign(deck.boards.mainboard.cards.EJ51g, change);
+    const result = readMoxfieldDeck(deck);
+    if (!result.ok) return result.why;
+    return result.deck.entries.find(({ name }) => name === "Dark Ritual")?.finish;
+  };
+
+  it("reads nonFoil and nonfoil as nonfoil, and foil and etched as they are", () => {
+    expect(["nonFoil", "nonfoil", "foil", "etched"].map((finish) => finishOf({ finish }))).toEqual([
+      "nonfoil",
+      "nonfoil",
+      "foil",
+      "etched",
+    ]);
+  });
+
+  it("goes by isFoil when there is no finish", () => {
+    expect(finishOf({ finish: null, isFoil: true })).toBe("foil");
+    expect(finishOf({ finish: undefined, isFoil: false })).toBe("nonfoil");
+  });
+
+  it("refuses a finish it doesn't know", () => {
+    expect(finishOf({ finish: "shiny" })).toBe("shape");
+  });
+});
+
+describe("boards readMoxfieldDeck doesn't know", () => {
+  it("are left out and named, and a missing board reads as empty", () => {
+    const deck = body();
+    Reflect.deleteProperty(deck.boards, "schemes");
+    const holidays = { count: 2, cards: {} };
+    const result = read({ ...deck, boards: { ...deck.boards, holidays } });
+    expect(result.leftOut).toEqual([
+      { kind: "unknown-board", label: "holidays", detail: "2 copies, not read" },
+    ]);
+    expect(result.entries).toEqual(read(body()).entries);
+  });
+});
+
+describe("deckListShape", () => {
+  const entry = { section: "main", quantity: 1, name: "Plains" };
+  const deckList = (entries: object[]) => ({ source: { kind: "paste" }, entries, leftOut: [] });
+  const fits = (entries: object[]) => deckListShape.safeParse(deckList(entries)).success;
+
+  it("takes up to 1,000 entries", () => {
+    expect(fits(Array.from({ length: 1_000 }, () => entry))).toBe(true);
+    expect(fits(Array.from({ length: 1_001 }, () => entry))).toBe(false);
+  });
+
+  it("takes 1 to 999 copies of an entry", () => {
+    expect([0, 1, 999, 1_000, 1.5].map((quantity) => fits([{ ...entry, quantity }]))).toEqual([
+      false,
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it("takes a name of 1 to 200 characters, trimmed", () => {
+    const names = ["", "   ", "a".repeat(200), "a".repeat(201)];
+    expect(names.map((name) => fits([{ ...entry, name }]))).toEqual([false, false, true, false]);
+    const parsed = deckListShape.parse(deckList([{ ...entry, name: "  Plains " }]));
+    expect(parsed.entries[0]?.name).toBe("Plains");
+  });
+
+  it("refuses a NUL character in any text", () => {
+    expect(fits([{ ...entry, name: "Pla\0ins" }])).toBe(false);
+    expect(fits([{ ...entry, setCode: "m2\0" }])).toBe(false);
+  });
+
+  it("takes a Scryfall id only in its UUID shape", () => {
+    const scryfallId = "2f6778ff-6c1c-498a-bbfa-46c35b77a72a";
+    expect(fits([{ ...entry, scryfallId }])).toBe(true);
+    expect(fits([{ ...entry, scryfallId: "EPKwp" }])).toBe(false);
+  });
+
+  it("refuses a field it doesn't name", () => {
+    expect(fits([{ ...entry, price: 1 }])).toBe(false);
+  });
+});
+
+describe("includedSections", () => {
+  it("counts eight boards by default, and adds the optional boards asked for", () => {
+    const defaults = [
+      "main",
+      "commander",
+      "companion",
+      "signature_spell",
+      "sideboard",
+      "attractions",
+      "stickers",
+      "contraptions",
+    ];
+    expect([...includedSections()]).toEqual(defaults);
+    expect([...includedSections(new Set(["maybe", "tokens"]))]).toEqual([
+      ...defaults,
+      "maybe",
+      "tokens",
+    ]);
+  });
+});
+
+describe("npm run deck", () => {
+  const deck = (...args: string[]) => {
+    const ran = spawnSync(
+      resolve("node_modules/.bin/tsx"),
+      [resolve("src/lib/deck/command.ts"), ...args],
+      { encoding: "utf8" },
+    );
+    return { status: ran.status, out: ran.stdout.trim().split("\n"), error: ran.stderr.trim() };
+  };
+
+  it("prints the saved deck's counted boards and the optional boards left out", () => {
+    const { status, out } = deck("--saved", FIXTURE);
+    expect(status).toBe(0);
+    expect(out.slice(0, 6)).toEqual([
+      "Fixture Test Deck (commander, unlisted)",
+      "Counted: 18 copies in 17 entries",
+      "main: 12 copies in 11 entries",
+      "  2 Plains (m21 309)",
+      "  1 Plains (rex 21)",
+      "  1 Plains (neo 293) foil ja",
+    ]);
+    expect(out).toContain("  1 Path to Exile (acr 178) etched");
+    expect(out).toContain("companion: 1 copy in 1 entry");
+    expect(out).toContain("sideboard: 2 copies in 2 entries");
+    expect(out.at(-1)).toBe("Not counted: maybe, 1 copy; add --include maybe");
+  });
+
+  it("counts the optional boards --include names", () => {
+    const { status, out } = deck("--saved", FIXTURE, "--include", "maybe,tokens");
+    expect(status).toBe(0);
+    expect(out[1]).toBe("Counted: 19 copies in 18 entries");
+    expect(out.slice(-2)).toEqual(["maybe: 1 copy in 1 entry", "  1 Vindicate (trc 482)"]);
+  });
+
+  it("exits with 1 on a board --include doesn't know, or with no --saved", () => {
+    expect(deck("--saved", FIXTURE, "--include", "side")).toEqual({
+      status: 1,
+      out: [""],
+      error: 'deck: --include takes maybe, tokens, planes, schemes, not "side"',
+    });
+    expect(deck()).toEqual({
+      status: 1,
+      out: [""],
+      error: "deck: --saved names the saved Moxfield deck to read",
+    });
+  });
+});
