@@ -1,11 +1,13 @@
 import postgres from "postgres";
 import type { TestProject } from "vitest/node";
+import { acquireLocalPostgresLock, needsLocalPostgresLock } from "./local-postgres-lock";
 import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database";
 
 // On Postgres, each vitest worker runs its test files on a database of its own, named for
 // the base database and the worker's VITEST_POOL_ID (ci becomes ci_w1), so files run in
 // parallel without emptying each other's tables. The base database only holds the
 // connection that makes and drops them. A "local" run makes its base too, and drops it.
+// A run on this machine's Postgres waits for any other to finish (local-postgres-lock.ts).
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -91,10 +93,22 @@ export default async function setup(project: TestProject) {
   const testDatabase = project.getProvidedContext().testDatabase;
   if (testDatabase.kind === "pglite") return;
   const base = testDatabase.url;
-  if (testDatabase.kind === "local") await createLocalBase(base);
-  await dropWorkerDatabases(base);
-  return async () => {
+  const lock = needsLocalPostgresLock(testDatabase, process.env)
+    ? await acquireLocalPostgresLock()
+    : undefined;
+  try {
+    if (testDatabase.kind === "local") await createLocalBase(base);
     await dropWorkerDatabases(base);
-    if (testDatabase.kind === "local") await dropLocalBase(base);
+  } catch (error) {
+    await lock?.release();
+    throw error;
+  }
+  return async () => {
+    try {
+      await dropWorkerDatabases(base);
+      if (testDatabase.kind === "local") await dropLocalBase(base);
+    } finally {
+      await lock?.release();
+    }
   };
 }

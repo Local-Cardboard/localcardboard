@@ -1,0 +1,75 @@
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database";
+
+// A test run on this machine's Postgres holds this lock from its global setup to its
+// teardown, so two runs at once can't need more than the server's 20 connections. A run
+// waits in flock, with no connection open, and the kernel frees the lock when the run
+// ends, killed included: the shell under flock reads the run's pipe until it closes.
+// Not under tmpdir(): each Antigravity session has a TMPDIR of its own.
+const DEFAULT_LOCK_PATH = "/tmp/localcardboard-local-postgres-tests.lock";
+
+export function needsLocalPostgresLock(
+  choice: TestDatabaseChoice,
+  env: Record<string, string | undefined>,
+): boolean {
+  if (choice.kind !== "given") return choice.kind === "local";
+  // Where postgres.js connects: ?host=, else the URL's own host, else PGHOST.
+  const { hostname, searchParams } = new URL(choice.url);
+  const host = searchParams.get("host") || decodeURIComponent(hostname) || env.PGHOST;
+  return host === LOCAL_SOCKET_DIRECTORY;
+}
+
+type LockHandle = { release: () => Promise<void> };
+
+// Without flock (macOS has none) a run goes ahead unlocked.
+const NO_LOCK: LockHandle = { release: async () => {} };
+
+export function acquireLocalPostgresLock({
+  lockPath = DEFAULT_LOCK_PATH,
+  flockBin = "flock",
+  notifyAfterMs = 1500,
+  onWait = (path: string) => {
+    process.stderr.write(`Waiting for another test run on local Postgres to finish (${path})\n`);
+  },
+}: {
+  lockPath?: string;
+  flockBin?: string;
+  notifyAfterMs?: number;
+  onWait?: (lockPath: string) => void;
+} = {}): Promise<LockHandle> {
+  const holder = spawn(flockBin, [lockPath, "sh", "-c", "echo ready; read -r _"]);
+  const notice = setTimeout(() => onWait(lockPath), notifyAfterMs).unref();
+  const taken = new Promise<LockHandle>((resolve, reject) => {
+    let stdout = "";
+    let stderr = "";
+    holder.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+      if (stdout.startsWith("ready\n")) resolve(heldBy(holder));
+    });
+    holder.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    holder.on("error", (error: NodeJS.ErrnoException) =>
+      error.code === "ENOENT" ? resolve(NO_LOCK) : reject(error),
+    );
+    // After the lock is taken this rejects a settled promise, which does nothing.
+    holder.on("close", (code, signal) =>
+      reject(new Error(`${flockBin} ${lockPath} ended (${signal ?? code}): ${stderr.trim()}`)),
+    );
+  });
+  return taken.finally(() => clearTimeout(notice));
+}
+
+// Closing flock's stdin ends the shell's read, so both exit and the lock is free.
+function heldBy(holder: ChildProcessWithoutNullStreams): LockHandle {
+  let released: Promise<void> | undefined;
+  const release = () =>
+    new Promise<void>((resolve) => {
+      if (holder.exitCode !== null || holder.signalCode !== null) return resolve();
+      const stuck = setTimeout(() => holder.kill("SIGKILL"), 5_000);
+      holder.once("close", () => {
+        clearTimeout(stuck);
+        resolve();
+      });
+      holder.stdin.end();
+    });
+  return { release: () => (released ??= release()) };
+}
