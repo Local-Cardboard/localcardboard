@@ -2,12 +2,6 @@ import { z } from "zod";
 import type { Finish } from "@/db/schema";
 import { scryfallId } from "@/lib/scryfall/shapes";
 
-// A deck list (glossary): what a Moxfield deck or pasted text becomes, and the one shape
-// both stages of checking a deck share (decision 126). The second stage gets it back from
-// the player's page, so deckListShape bounds every field.
-
-// The boards that count when a player checks a deck, then the ones the player can add
-// (decision 127).
 const DEFAULT_INCLUDED_SECTIONS = [
   "main",
   "commander",
@@ -19,7 +13,8 @@ const DEFAULT_INCLUDED_SECTIONS = [
   "contraptions",
 ] as const;
 export const OPTIONAL_SECTIONS = ["maybe", "tokens", "planes", "schemes"] as const;
-const deckSection = z.enum([...DEFAULT_INCLUDED_SECTIONS, ...OPTIONAL_SECTIONS]);
+export const DECK_SECTIONS = [...DEFAULT_INCLUDED_SECTIONS, ...OPTIONAL_SECTIONS] as const;
+const deckSection = z.enum(DECK_SECTIONS);
 
 export type DeckSection = z.infer<typeof deckSection>;
 export type OptionalSection = (typeof OPTIONAL_SECTIONS)[number];

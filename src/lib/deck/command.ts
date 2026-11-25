@@ -1,8 +1,3 @@
-// Reads a saved Moxfield deck call body into a deck list and prints it: the deck's name,
-// format and visibility, the copies in each board that counts, each printing, the
-// optional boards left out, and anything the reader left out. It sends nothing to
-// Moxfield.
-//
 //   npm run deck -- --saved deck.json
 //   npm run deck -- --saved deck.json --include maybe,tokens
 //   npm run deck -- --saved deck.json --include maybe --include planes

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Finish } from "@/db/schema";
 import {
+  DECK_SECTIONS,
   deckListShape,
   type DeckEntry,
   type DeckLeftOut,
@@ -9,25 +10,24 @@ import {
 } from "@/lib/deck/deck-list";
 import { describeProblem } from "@/lib/parse";
 
-// Reads the body of Moxfield's deck call into a deck list (docs/research/moxfield-api.md).
 // The deck list is in boards alone: tokens, main and the other top-level fields name
-// printings the deck doesn't hold, so nothing reads them.
+// printings the deck doesn't hold, so nothing reads them (docs/research/moxfield-api.md).
 
-// Moxfield's boards, in the order of our sections.
-const BOARDS = new Map<string, DeckSection>([
-  ["mainboard", "main"],
-  ["commanders", "commander"],
-  ["companions", "companion"],
-  ["signatureSpells", "signature_spell"],
-  ["sideboard", "sideboard"],
-  ["attractions", "attractions"],
-  ["stickers", "stickers"],
-  ["contraptions", "contraptions"],
-  ["maybeboard", "maybe"],
-  ["tokens", "tokens"],
-  ["planes", "planes"],
-  ["schemes", "schemes"],
-]);
+const BOARDS = {
+  main: "mainboard",
+  commander: "commanders",
+  companion: "companions",
+  signature_spell: "signatureSpells",
+  sideboard: "sideboard",
+  attractions: "attractions",
+  stickers: "stickers",
+  contraptions: "contraptions",
+  maybe: "maybeboard",
+  tokens: "tokens",
+  planes: "planes",
+  schemes: "schemes",
+} as const satisfies Record<DeckSection, string>;
+const MOXFIELD_BOARDS = new Set<string>(Object.values(BOARDS));
 
 const FINISHES = new Map<string, Finish>([
   ["nonFoil", "nonfoil"],
@@ -54,8 +54,6 @@ const printingShape = z.object({
   }),
 });
 
-// An entry with several printings of one card lists them in printingData, whatever the
-// deck's enableMultiplePrintings says.
 const entryShape = printingShape
   .extend({
     isCompanion: z.boolean().optional(),
@@ -124,7 +122,8 @@ export function readMoxfieldDeck(rawBody: unknown, expectedPublicId?: string): R
   const { name, format, boards } = body.data;
 
   const read = new Map<DeckSection, Map<string, MoxfieldEntry>>();
-  for (const [key, section] of BOARDS) {
+  for (const section of DECK_SECTIONS) {
+    const key = BOARDS[section];
     if (boards[key] === undefined) continue;
     const board = boardShape.safeParse(boards[key]);
     if (!board.success) return wrongShape(`boards.${key}: ${describeProblem(board.error)}`);
@@ -142,7 +141,7 @@ export function readMoxfieldDeck(rawBody: unknown, expectedPublicId?: string): R
     }),
   );
   const leftOut = Object.entries(boards)
-    .filter(([key]) => !BOARDS.has(key))
+    .filter(([key]) => !MOXFIELD_BOARDS.has(key))
     .map(([key, board]): DeckLeftOut => ({
       kind: "unknown-board",
       label: key,
@@ -183,19 +182,25 @@ function printingsOf(section: DeckSection, entry: MoxfieldEntry): DeckEntry[] {
 }
 
 // Moxfield lists a companion in companions and again, under the same key, in the
-// sideboard, whose count holds it. Its copies come off the sideboard's entry, from the
-// companion's own printing first, so a second copy played in the sideboard stays.
+// sideboard, whose count holds it.
 function withoutCompanion(sideboard: DeckEntry[], companion: DeckEntry[]): DeckEntry[] {
   const ids = new Set(companion.map(({ scryfallId }) => scryfallId));
-  const isCompanion = ({ scryfallId }: DeckEntry) => ids.has(scryfallId);
-  let left = copiesIn(companion);
-  return [...sideboard.filter(isCompanion), ...sideboard.filter((entry) => !isCompanion(entry))]
-    .map((entry) => {
-      const taken = Math.min(left, entry.quantity);
-      left -= taken;
-      return { ...entry, quantity: entry.quantity - taken };
-    })
-    .filter(({ quantity }) => quantity > 0);
+  const isCompanionPrinting = ({ scryfallId }: DeckEntry) => Number(ids.has(scryfallId));
+  const companionPrintingFirst = sideboard.toSorted(
+    (a, b) => isCompanionPrinting(b) - isCompanionPrinting(a),
+  );
+  return takeCopies(companionPrintingFirst, copiesIn(companion));
+}
+
+function takeCopies(entries: DeckEntry[], copies: number): DeckEntry[] {
+  const kept: DeckEntry[] = [];
+  let left = copies;
+  for (const entry of entries) {
+    const taken = Math.min(left, entry.quantity);
+    left -= taken;
+    if (entry.quantity > taken) kept.push({ ...entry, quantity: entry.quantity - taken });
+  }
+  return kept;
 }
 
 function unreadBoardDetail(board: unknown): string {
