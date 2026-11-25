@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-`coverage.json`, beside this file, holds the coverage record: for each scope (`usual`, `deep`), the last run in which all eight properties held. The tool writes it; change it only by running the tool. An entry gives the run's `date`, what it checked (`pieces`, `maxPieces`, `texts`, `properties`, `knownBreaks`), and `inputsSha256`, a SHA-256 over the path and bytes of every file the proof runs: the four below, the files in `src/lib/search/` and `src/lib/scryfall/languages.ts` they import, and the tool's two files. Any edit to one of them changes the hash, an edit to a comment too.
+`coverage.json`, beside this file, holds the coverage record: for each scope (`usual`, `deep`), the last run in which all eight properties held. The tool writes it; change it only by running the tool. An entry gives the run's `date`, what it checked (`pieces`, `maxPieces`, `texts`, `properties`, `knownBreaks`), and `inputsSha256`. That hash is a SHA-256 over the path and bytes of every file the proof runs: the four below, the files in `src/lib/search/` and `src/lib/scryfall/languages.ts` they import, and the tool's two files. Any edit to one of them changes the hash, an edit to a comment too.
 
 | Checked | File | Functions |
 | --- | --- | --- |
