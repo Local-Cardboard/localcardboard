@@ -284,6 +284,31 @@ describe("reading search text", () => {
     expect(outline(read("usd>toux").root)).toBe("usd>toux");
   });
 
+  it("ends a number word's value where its run of digits and dots ends", () => {
+    // Scryfall, each t:creature date<2026-11-01 (Nov 24, 2026): pow=.x gives the 44 cards
+    // pow=x x does, pow=.a the 809 of pow=x a, pow=..x and pow=-.x 44, pow=.-1 and pow=. -1
+    // 1,029, pow>.tou and pow>. tou 28, and pow=1..x the 98 of pow=1. x; pow=..5,
+    // pow=0..5 and pow=0.0.5 give pow=0's 1,029 and pow=0.5.5 Little Girl, where pow=. .5,
+    // pow=0.0 .5 and pow=0.5 .5 find nothing.
+    expect(outline(read("pow=.x").root)).toBe("and(pow=., name:x)");
+    expect(outline(read("pow=-.x").root)).toBe("and(pow=-., name:x)");
+    expect(outline(read("pow=..x").root)).toBe("and(pow=.., name:x)");
+    expect(outline(read("pow=.-1").root)).toBe("and(pow=., -name:1)");
+    expect(outline(read("pow>.tou").root)).toBe("and(pow>., name:tou)");
+    expect(outline(read("pow=1..x").root)).toBe("and(pow=1.., name:x)");
+    for (const text of ["pow=..5", "pow=0..5", "pow=0.0.5", "pow=0.5.5", "pow=-..5", "cn=..5"]) {
+      expect(read(text).terms, text).toHaveLength(1);
+    }
+    const numberWords = [
+      ...["mv", "pow", "tou", "pt", "loy", "cn", "year", "edhrec", "usd", "usdfoil"],
+      ...["shopprice", "eur", "tix", "prints", "sets", "paperprints", "papersets"],
+      ...["illustrations", "artists"],
+    ];
+    for (const word of numberWords) {
+      expect(outline(read(`${word}>.a`).root), word).toBe(`and(${word}>., name:a)`);
+    }
+  });
+
   it("keeps whole a value Scryfall doesn't split", () => {
     // Scryfall (Oct 30, 2026): !"Shivan Dragon" s:10e, b:10e, g:10e and date=10e find
     // it, as do !"Dark Confidant" s:2xm, oracleid:4457ed35-… (Lightning Bolt),
@@ -795,6 +820,35 @@ describe("search words", () => {
       kind: "unknown",
       reason: 'usd: "-x" isn\'t a number',
     });
+  });
+
+  it("reads a run of digits and dots as a number in every number word", () => {
+    // Scryfall reads the run's leading number, or 0 where it has none, each t:creature
+    // date<2026-11-01 (Nov 24, 2026): usd>. and usd>..5 give the 18,281 cards usd>0
+    // does, edhrec>. the 18,025 of edhrec>0, usdfoil>. the 15,836 of usdfoil>0, cn=.,
+    // cn=-. and cn=..5 the 1 of cn=0, and year>., year>-. and artists>. all 18,288;
+    // prints<=., sets<=., paperprints<=., papersets<=. and illustrations<=. find nothing.
+    // t:pest pow=99999999999.5.5 and pow=2461449600.1.1 are ignored with "Value out of
+    // range", and pow=2461449600.0.1 finds nothing, with no warning.
+    const typedWords = [
+      ...["mv", "cmc", "pow", "power", "tou", "pt", "loy", "cn", "number", "year"],
+      ...["edhrec", "prints", "sets", "paperprints", "papersets", "artists", "illustrations"],
+      ...["usd", "USD", "usdfoil", "shopprice"],
+    ];
+    for (const typed of typedWords) {
+      for (const value of [".", "-.", "..", "..5", "0.5.5"]) {
+        expect(only(`${typed}<=${value}`).treatment, `${typed}<=${value}`).toEqual({
+          kind: "searched",
+        });
+      }
+    }
+    for (const value of ["99999999999.5.5", "2461449600.1.1"]) {
+      expect(only(`pow=${value}`).treatment, value).toEqual({
+        kind: "unknown",
+        reason: `pow: "${value}" is out of range`,
+      });
+    }
+    expect(only("pow=2461449600.0.1").treatment).toEqual({ kind: "searched" });
   });
 
   it("reads is=, has= and not= as is:, has: and not:, as Scryfall does", () => {
