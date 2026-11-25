@@ -20,15 +20,15 @@ export const nameWords: WordGroup = {
 };
 
 // Name words, as Scryfall matches them (research note §2). A plain word or a quoted
-// phrase matches inside names, ignoring accents, capitals, spaces and punctuation, so
-// `limdul` finds Lim-Dûl the Necromancer and `bolt` finds Boltwing Marauder. An exact
-// name (`!`) is a whole name or one face's name, ignoring only accents and capitals,
-// so `!wasteland` doesn't find Waste Land. A pattern runs over the whole name as
-// written, faces joined by " // " and accents kept: on Scryfall
-// name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/ nothing. In
-// each, a typed mark is read as Scryfall reads it (marksAsRead): on Scryfall !“Urza’s
-// Saga” finds Urza's Saga (Nov 23, 2026), and name:/human–time/ Human—Time Lord
-// Meta-Crisis (Nov 24, 2026).
+// phrase matches inside names, ignoring accents, capitals, spaces and the marks Scryfall
+// drops (nameWordAsMatched), so `limdul` finds Lim-Dûl the Necromancer and `bolt` finds
+// Boltwing Marauder, while `+` finds +2 Mace alone. An exact name (`!`) is a whole name
+// or one face's name, ignoring only accents and capitals, so `!wasteland` doesn't find
+// Waste Land. A pattern runs over the whole name as written, faces joined by " // " and
+// accents kept: on Scryfall name:/^lightning bolt$/ finds only Lightning Bolt, and
+// name:/lim-dul/ nothing. In each, a typed mark is read as Scryfall reads it
+// (marksAsRead): on Scryfall !“Urza’s Saga” finds Urza's Saga (Nov 23, 2026), and
+// name:/human–time/ Human—Time Lord Meta-Crisis (Nov 24, 2026).
 //
 // Each but a pattern also matches the printing's flavour name, as on Scryfall (research
 // note §2, "Flavour names"; #614): `felix` finds Barrowgoyf by its sld 2702 printing,
@@ -45,8 +45,14 @@ function nameCondition(term: Term): SQL {
   const matched = nameWordAsMatched(read);
   // A word of nothing but what Scryfall drops matches every name, exact or not: `fire //
   // ice` finds Fire // Ice and Sword of Fire and Ice (#184), and on Scryfall t:dragon
-  // date<2026-11-01 `…`, `!` and `!"%"` give its 428 cards (Nov 24, 2026; #620).
-  if (matched === "") return sql`TRUE`;
+  // date<2026-11-01 `…`, `!` and `!"%"` give its 428 cards, and `" "` too. A quoted
+  // phrase keeps its marks there, and most are in no name, so until #617 matches them as
+  // written, one of marks alone matches none: there `"%"` and `"…"` find nothing, and
+  // `"'"` the 14 whose names hold one (Nov 24, 2026; #620).
+  if (matched === "") {
+    const marksInQuotes = term.form === "quoted" && !term.exact && read.trim() !== "";
+    return marksInQuotes ? sql`FALSE` : sql`TRUE`;
+  }
   if (term.exact) {
     const folded = unaccentedLower(value);
     const isFlavorName = sql`${unaccentedLower(flavorName.whole)} = ${folded}`;

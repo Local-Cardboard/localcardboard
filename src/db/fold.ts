@@ -49,7 +49,8 @@ export function nameWordAsMatched(value: string): string {
     .join("");
 }
 
-// A name as Scryfall matches a name word with it. Names hold no space but the plain one.
+// A name as Scryfall matches a name word with it (decision 121). Names hold no space but
+// the plain one.
 export function nameAsMatched(text: SQL): SQL {
   return sql`translate(${unaccentedLower(text)}, ${DROPPED_FROM_NAMES}, '')`;
 }
