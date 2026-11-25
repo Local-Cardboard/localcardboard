@@ -1,4 +1,5 @@
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database";
 
 // A test run on this machine's Postgres holds this lock from its global setup to its
@@ -7,6 +8,22 @@ import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database
 // ends, killed included: the shell under flock reads the run's pipe until it closes.
 // Not under tmpdir(): each Antigravity session has a TMPDIR of its own.
 const DEFAULT_LOCK_PATH = "/tmp/localcardboard-local-postgres-tests.lock";
+const DEFAULT_FLOCK_BIN = "flock";
+
+export function isFlockAvailable(flockBin = DEFAULT_FLOCK_BIN): boolean {
+  return spawnSync(flockBin, ["--version"]).error === undefined;
+}
+
+// Strips trailing slashes and resolves symlinks (e.g. /var/run/postgresql -> /run/postgresql).
+function normalizeSocketHost(host: string): string {
+  const trimmed = host.replace(/\/+$/, "") || "/";
+  if (!trimmed.startsWith("/")) return trimmed;
+  try {
+    return realpathSync(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
 
 export function needsLocalPostgresLock(
   choice: TestDatabaseChoice,
@@ -16,7 +33,8 @@ export function needsLocalPostgresLock(
   // Where postgres.js connects: ?host=, else the URL's own host, else PGHOST.
   const { hostname, searchParams } = new URL(choice.url);
   const host = searchParams.get("host") || decodeURIComponent(hostname) || env.PGHOST;
-  return host === LOCAL_SOCKET_DIRECTORY;
+  if (!host) return false;
+  return normalizeSocketHost(host) === normalizeSocketHost(LOCAL_SOCKET_DIRECTORY);
 }
 
 type LockHandle = { release: () => Promise<void> };

@@ -7,14 +7,16 @@ export const CARD_DATABASE_RULE =
 const settings = String.raw`(?:\w+=\S*\s+)*`;
 // The env wrapper and timeout with its duration, each with its own options
 // (`env -i`, `timeout -k 5 600`) and followed by assignments.
-const wrappers = String.raw`(?:env\s+(?:-u\s+\S+\s+|-\S+\s+)*${settings}|timeout\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*\S+\s+${settings})*`;
-const flags = String.raw`(?:-\S+\s+)*`;
+const bin = String.raw`(?:\S*\/)?`;
+const wrappers = String.raw`(?:${bin}env\s+(?:(?:-[uC]|--unset|--chdir)\s+\S+\s+|-\S+\s+)*${settings}|${bin}timeout\s+(?:(?:-[ks]|--kill-after|--signal)\s+\S+\s+|-\S+\s+)*\S+\s+${settings})*`;
+const pmFlags = String.raw`(?:(?:-[Cw]|--prefix|--userconfig|--workspace|--cwd|--dir)\s+\S+\s+|-\S+\s+)*`;
+const nodeFlags = String.raw`(?:(?:-[rCe]|--import|--require|--loader|--conditions|--env-file|--eval)\s+\S+\s+|-\S+\s+)*`;
 // npm's test command and its aliases, a package manager's test script, and Vitest
 // by npx, by node or by its path.
 const runners = [
-  String.raw`npm\s+${flags}(?:t|tst)`,
-  String.raw`(?:npm|pnpm|yarn|bun)\s+${flags}(?:run(?:-script)?\s+${flags})?test`,
-  String.raw`(?:npx\s+${flags}|node\s+)?(?:\S*\/)?vitest(?:\.mjs)?`,
+  String.raw`${bin}npm\s+${pmFlags}(?:t|tst)`,
+  String.raw`${bin}(?:npm|pnpm|yarn|bun)\s+${pmFlags}(?:run(?:-script)?\s+${pmFlags})?test`,
+  String.raw`(?:${bin}npx\s+${pmFlags}|${bin}node\s+${nodeFlags})?(?:\S*\/)?vitest(?:\.mjs)?`,
 ].join("|");
 const testCommand = new RegExp(String.raw`^${settings}${wrappers}(?:${runners})(?=\s|$)`);
 
@@ -39,12 +41,13 @@ export function isTestArgv(argv) {
 function withoutWrappers(argv) {
   let i = 0;
   for (;;) {
-    if (argv[i] === "env") {
+    const command = argv[i]?.replace(/^.*\//, "");
+    if (command === "env") {
       for (i++; argv[i]?.startsWith("-"); i++) {
         if (/^(-[uC]|--unset|--chdir)$/.test(argv[i])) i++;
       }
       while (/^\w+=/.test(argv[i] ?? "")) i++;
-    } else if (argv[i] === "timeout") {
+    } else if (command === "timeout") {
       for (i++; argv[i]?.startsWith("-"); i++) {
         if (/^(-[ks]|--kill-after|--signal)$/.test(argv[i])) i++;
       }

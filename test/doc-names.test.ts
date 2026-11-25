@@ -13,10 +13,16 @@ import {
 // The docs name files and code in backticks, and a file moved or a function renamed
 // leaves the doc pointing at nothing, without anything else failing.
 
+const exampleFiles: Record<string, string[]> = {
+  "src/lib/http-client.ts": ["createHttpClient"],
+  "src/tools/prove-search-text.ts": ["searchSetData"],
+  "test/test-database.ts": ["chooseTestDatabase"],
+};
+
 const example: Repository = {
-  has: (path) =>
-    ["src/lib", "src/lib/http-client.ts", "src/tools/prove-search-text.ts"].includes(path),
-  declares: (name) => ["createHttpClient", "searchSetData"].includes(name),
+  has: (path) => path === "src/lib" || path in exampleFiles,
+  declares: (name) => Object.values(exampleFiles).some((names) => names.includes(name)),
+  declaresIn: (path, name) => exampleFiles[path]?.includes(name) ?? false,
 };
 
 function cited(text: string, file = "docs/agents/example.md"): string[] {
@@ -65,6 +71,15 @@ describe("a doc's names", () => {
     expect(
       missing("`createHttpClient` and `missingHelper` (`src/lib/http-client.ts`) fetch."),
     ).toEqual(["missingHelper"]);
+    expect(missing("`createHttpClient` lives in `test/test-database.ts`.")).toEqual([
+      "createHttpClient",
+    ]);
+    expect(missing("`createHttpClient` (`test/test-database.ts`)")).toEqual(["createHttpClient"]);
+    expect(missing("`searchSetData()` from `test/test-database.ts`")).toEqual(["searchSetData()"]);
+    expect(
+      missing("`createHttpClient` and `chooseTestDatabase` (`src/lib/http-client.ts`)"),
+    ).toEqual(["chooseTestDatabase"]);
+    expect(missing("`createHttpClient`; `test/test-database.ts` checks it.")).toEqual([]);
   });
 
   it("reads a bare name as code only in a sentence that names a code file", () => {
@@ -198,13 +213,18 @@ describe("the docs' names", () => {
     ...filesUnder("docs/adr"),
   ].filter((path) => path.endsWith(".md"));
   const references = docs.flatMap((path) => docReferences(path, readFileSync(path, "utf8")));
-  const declared = new Set(
+  const declaredByFile = new Map(
     ["src", "test", ".claude/hooks"]
       .flatMap(filesUnder)
       .filter(isCodeFile)
-      .flatMap((path) => topLevelNames(path, readFileSync(path, "utf8"))),
+      .map((path) => [path, new Set(topLevelNames(path, readFileSync(path, "utf8")))]),
   );
-  const repository: Repository = { has: existsSync, declares: (name) => declared.has(name) };
+  const declared = new Set([...declaredByFile.values()].flatMap((names) => [...names]));
+  const repository: Repository = {
+    has: existsSync,
+    declares: (name) => declared.has(name),
+    declaresIn: (path, name) => declaredByFile.get(path)?.has(name) ?? false,
+  };
   const where = ({ file, line, raw }: DocReference) => `${file}:${line}: ${raw}`;
 
   it("are all in the repository", () => {

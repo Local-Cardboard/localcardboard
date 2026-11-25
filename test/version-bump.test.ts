@@ -19,20 +19,25 @@ describe("checkVersionBump", () => {
       "src/lib/scryfall-search.ts",
       "src/lib/http-client.test.ts",
       "src/tools/scryfall-search.ts",
+      "src/imports/shops.ts",
       "test/http-client.test.ts",
       "docs/adr/0036-user-agent.md",
     ];
     expect(checkVersionBump({ ...unchanged, changedFiles })).toEqual({ kind: "not-triggered" });
   });
 
-  it.each(["src/lib/http-client.ts", "src/lib/scryfall/api.ts", "src/lib/mtgjson/files.ts"])(
-    "asks for a new version when %s changes",
-    (file) => {
-      expect(
-        checkVersionBump({ ...unchanged, changedFiles: [file, "src/lib/search/reader.ts"] }),
-      ).toEqual({ kind: "missing-bump", files: [file], version: "0.5.2" });
-    },
-  );
+  it.each([
+    "src/lib/http-client.ts",
+    "src/lib/scryfall/api.ts",
+    "src/lib/mtgjson/files.ts",
+    "src/imports/prices.ts",
+    "src/imports/scryfall.ts",
+    "src/imports/tags.ts",
+  ])("asks for a new version when %s changes", (file) => {
+    expect(
+      checkVersionBump({ ...unchanged, changedFiles: [file, "src/lib/search/reader.ts"] }),
+    ).toEqual({ kind: "missing-bump", files: [file], version: "0.5.2" });
+  });
 
   it.each([
     ["0.5.2", "0.5.3"],

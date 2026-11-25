@@ -1,15 +1,19 @@
 import ts from "typescript";
 
 // A repository path or code name a doc writes in backticks, and where.
+// When prose attributes a symbol to a file ("`foo` in `src/x.ts`", "`foo` from `src/x.ts`",
+// "`foo` (`src/x.ts`)"), `inFile` pins the check to that file.
 export type DocReference =
   | { kind: "path"; file: string; line: number; raw: string; path: string }
-  | { kind: "symbol"; file: string; line: number; raw: string; name: string };
+  | { kind: "symbol"; file: string; line: number; raw: string; name: string; inFile?: string };
 
 export interface Repository {
   // A file or folder at this path, from the top of the repository.
   has(path: string): boolean;
-  // A code file declares this name at its top level.
+  // Any code file declares this name at its top level (or reads it as an env var).
   declares(name: string): boolean;
+  // This specific code file declares the name (or reads it as an env var).
+  declaresIn(path: string, name: string): boolean;
 }
 
 const CODE_EXTENSIONS = [".ts", ".tsx", ".mts", ".mjs", ".js"];
@@ -55,15 +59,23 @@ function asPath(raw: string): string {
   return raw.replace(/:\d+$/, "").replace(/\/$/, "");
 }
 
+// Connectors between a code name (or a short list of code names) and the file it lives in.
+const FILE_LINK = /^(?:\s*\(\s*|\s+(?:(?:is|are|lives|live)\s+)?(?:in|from)\s+)$/;
+const NAME_LIST_SEP = /^(?:\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+)$/;
+
 // A line is one paragraph, list item or table row. A bare code name is a reference only in
 // a sentence that names a code file, as "`setsOf` in `src/db/search/set-lookup.ts`" does:
 // elsewhere a camelCase word is as likely a browser's, a library's or a config file's.
 // Written as a call with nothing in its brackets, it is one anywhere.
+// When prose directly attributes a name (or list of names) to a file (`in`, `from`, or
+// parenthetical `(<file>)`), the check pins that name to that file.
 function lineReferences(file: string, line: number, text: string): DocReference[] {
   const masked = text.replace(CODE_SPAN, (span) => "x".repeat(span.length));
   const ends = [...masked.matchAll(SENTENCE_END)].map(({ index }) => index);
   const spans = [...text.matchAll(CODE_SPAN)].map((match) => ({
     raw: match[2]!.trim(),
+    start: match.index,
+    end: match.index + match[0].length,
     sentence: ends.filter((end) => end < match.index).length,
   }));
   const besideCode = new Set(
@@ -71,19 +83,50 @@ function lineReferences(file: string, line: number, text: string): DocReference[
       .filter(({ raw }) => REPO_PATH.test(raw) && isCodeFile(asPath(raw)))
       .map(({ sentence }) => sentence),
   );
-  return spans.flatMap(({ raw, sentence }): DocReference[] => {
+  // Map each symbol span index to its directly attributed code file, walking back across
+  // "`a`, `b` and `c` (`src/file.ts`)" lists.
+  const attributedFile = new Map<number, string>();
+  for (let i = 1; i < spans.length; i++) {
+    const target = spans[i]!;
+    if (!REPO_PATH.test(target.raw)) continue;
+    const targetPath = asPath(target.raw);
+    if (!isCodeFile(targetPath)) continue;
+    const prev = spans[i - 1]!;
+    const between = text.slice(prev.end, target.start);
+    if (!FILE_LINK.test(between)) continue;
+    let cursor = i - 1;
+    while (cursor >= 0) {
+      const candidate = spans[cursor]!;
+      const [, name] = CODE_NAME.exec(candidate.raw) ?? [];
+      if (!name || !CODE_SHAPED.test(name)) break;
+      attributedFile.set(cursor, targetPath);
+      if (cursor === 0) break;
+      const sep = text.slice(spans[cursor - 1]!.end, candidate.start);
+      if (!NAME_LIST_SEP.test(sep)) break;
+      cursor--;
+    }
+  }
+  return spans.flatMap(({ raw, sentence }, index): DocReference[] => {
     if (REPO_PATH.test(raw)) return [{ kind: "path", file, line, raw, path: asPath(raw) }];
     const [, name, after] = CODE_NAME.exec(raw) ?? [];
     if (!name || !CODE_SHAPED.test(name)) return [];
     if (after !== "()" && !besideCode.has(sentence)) return [];
-    return [{ kind: "symbol", file, line, raw, name }];
+    const inFile = attributedFile.get(index);
+    return [{ kind: "symbol", file, line, raw, name, ...(inFile && { inFile }) }];
   });
 }
 
 // A path may leave off a code file's extension: "either `src/tools/prove-search-text`
 // file (`.mjs` or `.ts`)".
 export function isMissing(reference: DocReference, repository: Repository): boolean {
-  if (reference.kind === "symbol") return !repository.declares(reference.name);
+  if (reference.kind === "symbol") {
+    if (reference.inFile) {
+      return !["", ...CODE_EXTENSIONS].some((extension) =>
+        repository.declaresIn(reference.inFile! + extension, reference.name),
+      );
+    }
+    return !repository.declares(reference.name);
+  }
   const { path } = reference;
   return !["", ...CODE_EXTENSIONS].some((extension) => repository.has(path + extension));
 }
