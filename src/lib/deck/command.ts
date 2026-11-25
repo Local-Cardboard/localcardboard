@@ -140,7 +140,7 @@ function describeShop(cover: ShopCover<FoundShop>, counted: number): string[] {
   const { shop, covered, pricedSubtotalCents, unpricedCopies, mayHaveMore } = cover;
   const notes = [
     `${covered} of ${copyCount(counted)}`,
-    dollars(pricedSubtotalCents),
+    covered > unpricedCopies ? dollars(pricedSubtotalCents) : undefined,
     unpricedCopies > 0 ? `${copyCount(unpricedCopies)} with no shop price` : undefined,
     mayHaveMore ? "may have more" : undefined,
     shop.distanceMiles === undefined ? undefined : `${shop.distanceMiles.toFixed(1)} mi`,
