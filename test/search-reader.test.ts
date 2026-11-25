@@ -5,7 +5,17 @@ import {
   displayOptionsOf,
   setDisplayOption,
 } from "@/lib/search/display-options";
-import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
+import {
+  readAnyLength,
+  readSearch,
+  readSyntax,
+  SHORTHANDS,
+  type Part,
+  type SearchReading,
+  type SyntaxReading,
+  type SyntaxTerm,
+  type Term,
+} from "@/lib/search/reader";
 import { canonicalValue, valueAsRead } from "@/lib/search/words";
 import { writeSearch } from "@/lib/search/writer";
 import { researchNoteIsWords, researchNoteWords } from "./search-words";
@@ -1428,6 +1438,30 @@ describe("the length limit", () => {
   it("refuses text over 1,000 characters that holds a NUL for the NUL", () => {
     for (const text of [`${"a".repeat(1000)}\0`, `\0${"a".repeat(1000)}`]) {
       expect(readSearch(text)).toMatchObject({ ok: false, reason: "nul-character" });
+    }
+  });
+});
+
+describe("syntax readings and shorthands", () => {
+  it("reads every shorthand in SHORTHANDS as its listed word and value", () => {
+    for (const [shorthand, target] of SHORTHANDS) {
+      expect(only(shorthand)).toMatchObject({
+        word: target.word,
+        typed: shorthand,
+        value: target.value,
+      });
+    }
+  });
+
+  it("narrows readSyntax to SyntaxReading without treatment while preserving quote typing", () => {
+    expectTypeOf(readSyntax('o:"enters tapped"')).toEqualTypeOf<SyntaxReading>();
+    expectTypeOf(readSyntax("bolt")).not.toExtend<SearchReading>();
+    expectTypeOf(readAnyLength("bolt")).toEqualTypeOf<SearchReading>();
+    const term = readSyntax('o:"enters tapped"').terms[0]!;
+    expectTypeOf(term).toEqualTypeOf<SyntaxTerm>();
+    if (term.form === "quoted") {
+      expectTypeOf(term.quote).toEqualTypeOf<'"' | "'">();
+      expect(term.quote).toBe('"');
     }
   });
 });

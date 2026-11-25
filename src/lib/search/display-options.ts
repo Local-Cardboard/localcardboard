@@ -91,6 +91,22 @@ function spellingPattern(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("-", "[-\\u2011]");
 }
 
+// Finds a text that may hold one of the spellings, as a word or a value, in any case.
+// Using `iu` uniformly keeps word and value prefilters consistent without coupling to
+// ASCII-only word scanning; values require `u` because canonicalValue lower-cases U+212A
+// (Kelvin sign) to `k`.
+function mentionOf(spellings: string[]): RegExp {
+  return new RegExp(spellings.map(spellingPattern).join("|"), "iu");
+}
+
+function shorthandsOf(word: string, value?: string): string[] {
+  const out: string[] = [];
+  for (const [typed, term] of SHORTHANDS) {
+    if (term.word === word && (value === undefined || term.value === value)) out.push(typed);
+  }
+  return out;
+}
+
 const SIMPLE_WORD = /^[A-Za-z_](?:[A-Za-z_]|-(?!-))*$/;
 const SIMPLE_VALUE = /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/;
 
@@ -116,13 +132,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
   let mention: RegExp | undefined;
   let canBePlain = false;
   if (!spec.dropsFromName) {
-    const spellings = [word, ...(spec.aliases ?? [])].map(spellingPattern);
-    if (word === "unique") {
-      for (const shorthand of SHORTHANDS.keys()) spellings.push(spellingPattern(shorthand));
-    }
-    // Reader.term only accepts ASCII [A-Za-z_-] in search word names (plus U+2011 via
-    // spellingPattern), so ASCII case-folding ("i") matches it without Unicode regex cost.
-    mention = new RegExp(spellings.join("|"), "i");
+    mention = mentionOf([word, ...(spec.aliases ?? []), ...shorthandsOf(word)]);
     canBePlain = !spec.comparesNumbers && SIMPLE_WORD.test(word);
   }
   const fastValues = new Map<string, FastValue>();
@@ -135,7 +145,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
       const plainTermLen = plainTerm ? plainTerm.length : 0;
       const plainTermLastCode = plainTerm ? plainTerm.charCodeAt(plainTerm.length - 1) : -1;
       const switchMention = buildSwitchMention
-        ? new RegExp(spellings.map(spellingPattern).join("|"), "iu")
+        ? mentionOf([...spellings, ...shorthandsOf(word, canonical)])
         : undefined;
       const entry: FastValue = {
         canonical,

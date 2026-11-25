@@ -23,7 +23,7 @@ export interface Span {
   end: number;
 }
 
-export type Term = {
+export type SyntaxTerm = {
   type: "term";
   // The canonical search word (`t` for `type:`), or the word as typed when we don't
   // know it. Plain words, quoted phrases and exact names are `name`.
@@ -37,8 +37,11 @@ export type Term = {
   exact: boolean;
   negated: boolean;
   span: Span;
-  treatment: Treatment;
 } & Written;
+
+export type Term = SyntaxTerm & {
+  treatment: Treatment;
+};
 
 // How a term's value was written. A quoted value keeps its kind of quote mark, as its
 // straight mark (`"` or `'`), for the writer to write it back with.
@@ -63,8 +66,6 @@ interface Skipped {
   span: Span;
   reason: string;
 }
-
-export type SyntaxTerm = Omit<Term, "treatment">;
 
 interface SyntaxGroup {
   type: "group";
@@ -160,6 +161,10 @@ export function readSyntax(text: string): SyntaxReading {
   return readInternal(text, false);
 }
 
+// Without treatment each term still holds SEARCHED, so the terms of both readings keep
+// one runtime shape; the false overload hides it at compile time as SyntaxReading.
+function readInternal(text: string, withTreatment: true): SearchReading;
+function readInternal(text: string, withTreatment: false): SyntaxReading;
 function readInternal(text: string, withTreatment: boolean): SearchReading {
   const reader = new Reader(textAsRead(text), withTreatment);
   const root = reader.level(0);
@@ -203,11 +208,31 @@ function textAsRead(text: string): string {
   return copied === 0 ? text : out + text.slice(copied);
 }
 
-// `++` and `@@`, Scryfall's old spellings of unique:prints and unique:art, typed alone.
-export const SHORTHANDS = new Map([
-  ["++", "prints"],
-  ["@@", "art"],
-]);
+// `++` and `@@`, Scryfall's old spellings of unique:prints and unique:art, typed alone:
+// each with the term it is read as.
+export const SHORTHANDS: ReadonlyMap<string, { readonly word: string; readonly value: string }> =
+  new Map([
+    ["++", { word: "unique", value: "prints" }],
+    ["@@", { word: "unique", value: "art" }],
+  ]);
+
+interface Shorthand {
+  typed: string;
+  word: string;
+  value: string;
+}
+
+const SHORTHANDS_BY_FIRST_CODE = new Array<Shorthand[] | undefined>(128).fill(undefined);
+for (const [typed, term] of SHORTHANDS) {
+  const code = typed.charCodeAt(0);
+  const entry: Shorthand = { typed, ...term };
+  const bucket = SHORTHANDS_BY_FIRST_CODE[code];
+  if (bucket) bucket.push(entry);
+  else SHORTHANDS_BY_FIRST_CODE[code] = [entry];
+}
+for (const bucket of SHORTHANDS_BY_FIRST_CODE) {
+  bucket?.sort((a, b) => b.typed.length - a.typed.length);
+}
 const SPACE = /\s/;
 
 const CHAR_SPACE = 1;
@@ -1006,27 +1031,31 @@ class Reader {
       );
     }
 
-    if (
-      (first === 43 || first === 64) &&
-      pos + 2 <= len &&
-      text.charCodeAt(pos + 1) === first &&
-      (pos + 2 === len || isPlainEndCode(text.charCodeAt(pos + 2), text, pos + 2))
-    ) {
-      this.pos = pos + 2;
-      const typed = first === 43 ? "++" : "@@";
-      const value = first === 43 ? "prints" : "art";
-      return this.makeTerm(
-        start,
-        "unique",
-        typed,
-        ":",
-        value,
-        "plain",
-        '"',
-        false,
-        negated,
-        SEARCHED,
-      );
+    const shorthands = first < 128 ? SHORTHANDS_BY_FIRST_CODE[first] : undefined;
+    if (shorthands !== undefined) {
+      for (let i = 0; i < shorthands.length; i += 1) {
+        const shorthand = shorthands[i]!;
+        const end = pos + shorthand.typed.length;
+        if (
+          end <= len &&
+          text.startsWith(shorthand.typed, pos) &&
+          (end === len || isPlainEndCode(text.charCodeAt(end), text, end))
+        ) {
+          this.pos = end;
+          return this.makeTerm(
+            start,
+            shorthand.word,
+            shorthand.typed,
+            ":",
+            shorthand.value,
+            "plain",
+            '"',
+            false,
+            negated,
+            SEARCHED,
+          );
+        }
+      }
     }
 
     // Nothing but quotes is no word, and nothing after a lone minus sign a name word of

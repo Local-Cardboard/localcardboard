@@ -120,21 +120,34 @@ const BOTH_COLOURED_AND_COLOURLESS: Read<ColourValue> = {
 const EMPTY_MANA: Read<ProducedMana> = { ok: true, value: { kind: "mana", bits: 0 } };
 const MULTICOLOUR_MANA: Read<ProducedMana> = { ok: true, value: { kind: "multicolour" } };
 
+// Every value read by its name. The one-letter spellings (m, c) are left out: a value of
+// one character is read before any name is looked up, and with them the shortest name
+// would be one letter, so every two-letter value (wu, br) would be looked up for nothing.
 const namedColourValues = new Map<string, Read<ColourValue>>();
 const namedManaValues = new Map<string, Read<ProducedMana>>();
 for (const word of MULTICOLOUR) {
-  if (word.length >= 3) {
+  if (word.length > 1) {
     namedColourValues.set(word, MULTICOLOUR_VALUE);
     namedManaValues.set(word, MULTICOLOUR_MANA);
   }
 }
 for (const word of COLOURLESS) {
-  if (word.length >= 3) namedColourValues.set(word, COLOURLESS_VALUE);
+  if (word.length > 1) namedColourValues.set(word, COLOURLESS_VALUE);
 }
 for (const [name, letters] of Object.entries(namedColours)) {
   const bits = bitsOf(letters);
   namedColourValues.set(name, { ok: true, value: { kind: "colours", bits } });
   namedManaValues.set(name, { ok: true, value: { kind: "mana", bits } });
+}
+
+const nameLengths = [...namedColourValues.keys(), ...namedManaValues.keys()].map(
+  (name) => name.length,
+);
+const MIN_NAME_LENGTH = Math.min(...nameLengths);
+const MAX_NAME_LENGTH = Math.max(...nameLengths);
+
+function canBeAName(length: number): boolean {
+  return length >= MIN_NAME_LENGTH && length <= MAX_NAME_LENGTH;
 }
 
 // Scryfall's warning names the lowest character that isn't a colour letter, not the
@@ -169,7 +182,7 @@ function readColourLetters<T>(
     let code = typed.charCodeAt(i);
     if (code >= 128) {
       const lower = typed.toLowerCase();
-      if (len >= 3 && len <= 13) {
+      if (canBeAName(len)) {
         const match = named.get(lower);
         if (match !== undefined) return match;
       }
@@ -188,7 +201,7 @@ function readColourLetters<T>(
     else if (code === 67) bits |= COLOURLESS_MANA_BIT;
     else if (code < minUnknown) minUnknown = code;
   }
-  if (hasUpper && len >= 3 && len <= 13) {
+  if (hasUpper && canBeAName(len)) {
     const match = named.get(typed.toLowerCase());
     if (match !== undefined) return match;
   }
@@ -219,7 +232,7 @@ export function readColours(typed: string): Read<ColourValue> {
       const lower = code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : typed;
       return { ok: false, problem: `unknown colour "${lower}"` };
     }
-  } else if (len >= 3 && len <= 13) {
+  } else if (canBeAName(len)) {
     const direct = namedColourValues.get(typed);
     if (direct !== undefined) return direct;
   }
@@ -265,7 +278,7 @@ export function readProducedMana(typed: string): Read<ProducedMana> {
       const lower = code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : typed;
       return { ok: false, problem: `unknown mana colour "${lower}"` };
     }
-  } else if (len >= 3 && len <= 13) {
+  } else if (canBeAName(len)) {
     const direct = namedManaValues.get(typed);
     if (direct !== undefined) return direct;
   }

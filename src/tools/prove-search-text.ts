@@ -1215,8 +1215,16 @@ async function main(data: MainData): Promise<void> {
   console.log(`Wrote the ${scope} entry to ${recordFile}.`);
 }
 
-const data = workerData as ProofData | null;
-if (data) {
-  if (data.mode === "work") parentPort!.postMessage(checkWorkQueue(data));
-  else await main(data);
+function isProofData(value: unknown): value is ProofData {
+  if (typeof value !== "object" || value === null || !("mode" in value)) return false;
+  return (
+    (value.mode === "work" && "nextUnit" in value) ||
+    (value.mode === "main" && "inputsSha256" in value)
+  );
+}
+
+// Nothing runs on import, nor when another tool's worker thread loads this file.
+if (isProofData(workerData)) {
+  if (workerData.mode === "work") parentPort!.postMessage(checkWorkQueue(workerData));
+  else await main(workerData);
 }

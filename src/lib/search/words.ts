@@ -14,7 +14,7 @@ import {
   isOutOfRange,
   isStat,
   leadingNumber,
-  LEADING_SIDE,
+  leadingSide,
   MANA_VALUE_ALIASES,
   PLUS_SIGNED,
   readManaValue,
@@ -1105,24 +1105,7 @@ export function readsNoNumber(term: Pick<Term, "word" | "value" | "form">): bool
 // as every number word compares with a stat (`t:creature date<2026-11-01 usd>toux` and
 // `usd>tou x` give 223 cards on Scryfall; #628).
 export function leadingValue(value: string): string | undefined {
-  const number = leadingNumber(value);
-  if (number !== undefined) return number;
-  if (value.length === 0) return undefined;
-  const first = value.charCodeAt(0);
-  if (
-    first === 116 &&
-    value.length >= 3 &&
-    value.charCodeAt(1) === 111 &&
-    value.charCodeAt(2) === 117 &&
-    (value.length === 3 || (value.charCodeAt(3) | 32) !== 103)
-  ) {
-    return value.length === 3 ? value : "tou";
-  }
-  const lower0 = first | 32;
-  if (lower0 === 112 || lower0 === 116 || lower0 === 108 || lower0 === 109 || lower0 === 99) {
-    return LEADING_SIDE.exec(value)?.[0];
-  }
-  return undefined;
+  return leadingNumber(value) ?? leadingSide(value);
 }
 
 // How search treats a term, from its canonical search word (or the word as typed

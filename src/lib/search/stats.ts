@@ -36,7 +36,17 @@ for (const spelling of ["mv", ...MANA_VALUE_ALIASES]) sideSpellings.set(spelling
 // Scryfall ends a number word's value: pow>toux is pow>tou x, pow>toughnessx
 // pow>toughness x, pow>touc pow>tou c and usd>toux usd>tou x (Nov 24, 2026).
 const longestFirst = [...sideSpellings.keys()].sort((a, b) => b.length - a.length);
-export const LEADING_SIDE = new RegExp(`^(${longestFirst.join("|")})`, "i");
+const LEADING_SIDE = new RegExp(`^(${longestFirst.join("|")})`, "i");
+const STARTS_A_SIDE = new Uint8Array(128);
+for (const spelling of longestFirst) {
+  STARTS_A_SIDE[spelling.toLowerCase().charCodeAt(0)] = 1;
+  STARTS_A_SIDE[spelling.toUpperCase().charCodeAt(0)] = 1;
+}
+
+export function leadingSide(value: string): string | undefined {
+  const first = value.charCodeAt(0);
+  return first < 128 && STARTS_A_SIDE[first] === 1 ? LEADING_SIDE.exec(value)?.[0] : undefined;
+}
 
 // A number as typed: a run of digits and dots, with an optional minus sign. Scryfall
 // reads the run's leading number, with its decimals, or 0 where it has none: pow=0.5.5
