@@ -1,5 +1,12 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldName, holdsControlCharacter, marksAsRead, unaccentedLower } from "@/db/fold";
+import {
+  foldName,
+  holdsControlCharacter,
+  marksAsRead,
+  nameAsMatched,
+  nameWordAsMatched,
+  unaccentedLower,
+} from "@/db/fold";
 import { rows, type TimedRead } from "@/db/query";
 import { cardPrinting, flavorNameOf } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
@@ -13,15 +20,15 @@ export const nameWords: WordGroup = {
 };
 
 // Name words, as Scryfall matches them (research note §2). A plain word or a quoted
-// phrase matches inside names, ignoring accents, capitals, spaces and punctuation, so
-// `limdul` finds Lim-Dûl the Necromancer and `bolt` finds Boltwing Marauder. An exact
-// name (`!`) is a whole name or one face's name, ignoring only accents and capitals,
-// so `!wasteland` doesn't find Waste Land. A pattern runs over the whole name as
-// written, faces joined by " // " and accents kept: on Scryfall
-// name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/ nothing. In
-// each, a typed mark is read as Scryfall reads it (marksAsRead): on Scryfall !“Urza’s
-// Saga” finds Urza's Saga (Nov 23, 2026), and name:/human–time/ Human—Time Lord
-// Meta-Crisis (Nov 24, 2026).
+// phrase matches inside names, ignoring accents, capitals, spaces and the marks Scryfall
+// drops (nameWordAsMatched), so `limdul` finds Lim-Dûl the Necromancer and `bolt` finds
+// Boltwing Marauder, while `+` finds +2 Mace alone. An exact name (`!`) is a whole name
+// or one face's name, ignoring only accents and capitals, so `!wasteland` doesn't find
+// Waste Land. A pattern runs over the whole name as written, faces joined by " // " and
+// accents kept: on Scryfall name:/^lightning bolt$/ finds only Lightning Bolt, and
+// name:/lim-dul/ nothing. In each, a typed mark is read as Scryfall reads it
+// (marksAsRead): on Scryfall !“Urza’s Saga” finds Urza's Saga (Nov 23, 2026), and
+// name:/human–time/ Human—Time Lord Meta-Crisis (Nov 24, 2026).
 //
 // Each but a pattern also matches the printing's flavour name, as on Scryfall (research
 // note §2, "Flavour names"; #614): `felix` finds Barrowgoyf by its sld 2702 printing,
@@ -35,6 +42,17 @@ function nameCondition(term: Term): SQL {
     return sql`${cardPrinting.name} ~ ${pattern}`;
   }
   const value = sql`${read}::text`;
+  const matched = nameWordAsMatched(read);
+  // A word of nothing but what a name word drops matches every name, exact or not:
+  // `fire // ice` finds Fire // Ice and Sword of Fire and Ice (#184), and on Scryfall
+  // t:dragon date<2026-11-01 `…`, `!` and `!"%"` give its 428 cards, and `" "` too. A
+  // quoted phrase keeps its marks there, and most are in no name, so until #617 matches
+  // them as written, one of such marks alone matches none: there `"%"` and `"…"` find
+  // nothing, and `"'"` the 14 whose names hold one (Nov 24, 2026; #620).
+  if (matched === "") {
+    const marksInQuotes = term.form === "quoted" && !term.exact && read.trim() !== "";
+    return marksInQuotes ? sql`FALSE` : sql`TRUE`;
+  }
   if (term.exact) {
     const folded = unaccentedLower(value);
     const isFlavorName = sql`${unaccentedLower(flavorName.whole)} = ${folded}`;
@@ -42,16 +60,22 @@ function nameCondition(term: Term): SQL {
     return sql`(${cardPrinting.exactNames} @> ARRAY[${folded}] OR ${inFlavorName})`;
   }
   if (holdsControlCharacter(read)) return sql`FALSE`;
-  // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds
-  // Fire // Ice and Sword of Fire and Ice (#184). Any other word with no letters or
-  // digits left matches none.
-  if (PUNCTUATION_ONLY.test(read)) return sql`TRUE`;
   const folded = foldName(value);
-  const inFront = sql`${foldName(flavorName.front)} LIKE '%' || ${folded} || '%'`;
-  const holds = flavorNameHolds(folded, term.form === "quoted" ? inFront : sql`TRUE`);
-  const inFlavorName = hasTrigram(read) ? holds : foundOnce(holds);
-  return sql`(${folded} <> '' AND (${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'
-    OR ${inFlavorName}))`;
+  const holdsMoreThanLettersAndDigits = /[^a-z0-9]/.test(matched);
+  const within = (text: SQL) =>
+    holdsMoreThanLettersAndDigits
+      ? sql`strpos(${nameAsMatched(text)}, ${matched}) > 0`
+      : sql`${foldName(text)} LIKE '%' || ${folded} || '%'`;
+  const inName = sql`${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'`;
+  const nameMatches = holdsMoreThanLettersAndDigits
+    ? sql`(${inName} AND ${within(sql`${cardPrinting.name}`)})`
+    : inName;
+  const wholeOrFront = term.form === "quoted" ? flavorName.front : flavorName.whole;
+  const test =
+    term.form === "quoted" || holdsMoreThanLettersAndDigits ? within(wholeOrFront) : sql`TRUE`;
+  const flavorNameMatches = flavorNameHolds(folded, test);
+  const inFlavorName = hasTrigram(read) ? flavorNameMatches : foundOnce(flavorNameMatches);
+  return sql`(${nameMatches} OR ${inFlavorName})`;
 }
 
 // A word of fewer than three letters and digits has no trigram, so the folded name index
@@ -76,11 +100,6 @@ function flavorNameHolds(folded: SQL, test: SQL): SQL {
   return sql`(${flavorName.present} AND ${flavorName.folded} LIKE '%' || ${folded} || '%'
     AND ${test})`;
 }
-
-// Punctuation, as Scryfall drops it from a name word: ASCII marks and the three others
-// card names use (꞉ ® —). Measured Nov 4, 2026 with `goblin <mark>`: `// & , . ? ... %
-// ꞉ ® —` find every goblin; `★ ☆ † ×` find nothing, and so does `#`, which no name uses.
-const PUNCTUATION_ONLY = /^[!-"$-/:-@[-`{-~꞉®—]+$/;
 
 // "Did you mean" (decision 61, spec #35 user story 4). The search's typed name words:
 // plain words and quoted phrases, not `name:`, `!` or a pattern, as Scryfall offers one
