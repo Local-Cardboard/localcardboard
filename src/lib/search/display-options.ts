@@ -1,9 +1,10 @@
 import {
   readAnyLength,
+  readSyntax,
   SHORTHANDS,
+  unclosedOf,
   type Part,
   type SearchReading,
-  textAsRead,
   type Span,
   type Term,
 } from "./reader";
@@ -92,37 +93,72 @@ function escapePattern(text: string): string {
 const SIMPLE_WORD = /^[A-Za-z_](?:[A-Za-z_]|-(?!-))*$/;
 const SIMPLE_VALUE = /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/;
 
-// For each display option whose name doesn't drop underscores or hyphens, a quick check
-// for whether any spelling of it (or shorthand, for unique:) appears in a text. When it
-// doesn't match, readAnyLength(text) can hold no term for that word.
-const DISPLAY_OPTION_MENTION = new Map<string, RegExp>();
-const SWITCH_VALUE_MENTION = new Map<string, Map<string, RegExp>>();
-const PLAIN_DISPLAY_OPTIONS = new Set<string>();
+interface DisplayOptionInfo {
+  switches: boolean;
+  mention: RegExp | undefined;
+  switchMentions: Map<string, RegExp> | undefined;
+  // Exact listed spellings (lowercase) mapped to their canonical value, avoiding
+  // lowercasing and mark-stripping on the common path.
+  fastValues: Map<string, string>;
+  // Canonical value mapped to its preallocated `word:canonical` string when both word
+  // and value are plain.
+  plainTerms: Map<string, string> | undefined;
+}
+
+// For each display option, its mention patterns and precomputed value tables. When its
+// mention pattern doesn't match, readAnyLength(text) can hold no term for that word.
+const DISPLAY_OPTION_INFO = new Map<string, DisplayOptionInfo>();
 for (const [word, spec] of Object.entries(searchWords)) {
   if (spec.kind !== "display-option") continue;
+  let mention: RegExp | undefined;
+  let plainTerms: Map<string, string> | undefined;
   if (!spec.dropsFromName) {
     const spellings = [word, ...(spec.aliases ?? [])].map(escapePattern);
     if (word === "unique") {
       for (const shorthand of SHORTHANDS.keys()) spellings.push(escapePattern(shorthand));
     }
-    DISPLAY_OPTION_MENTION.set(word, new RegExp(spellings.join("|"), "i"));
-    if (!spec.comparesNumbers && SIMPLE_WORD.test(word)) PLAIN_DISPLAY_OPTIONS.add(word);
-  }
-  if (spec.switches && !spec.dropsFromValue && spec.values) {
-    const values = new Map<string, RegExp>();
-    for (const [canonical, valueSpec] of Object.entries(spec.values)) {
-      const spellings = [canonical, ...(valueSpec.aliases ?? [])].map(escapePattern);
-      values.set(canonical, new RegExp(spellings.join("|"), "iu"));
+    mention = new RegExp(spellings.join("|"), "i");
+    if (!spec.comparesNumbers && SIMPLE_WORD.test(word) && spec.values) {
+      plainTerms = new Map();
+      for (const canonical of Object.keys(spec.values)) {
+        if (SIMPLE_VALUE.test(canonical)) plainTerms.set(canonical, `${word}:${canonical}`);
+      }
     }
-    SWITCH_VALUE_MENTION.set(word, values);
   }
+  const fastValues = new Map<string, string>();
+  let switchMentions: Map<string, RegExp> | undefined;
+  if (spec.values) {
+    if (spec.switches && !spec.dropsFromValue) switchMentions = new Map();
+    for (const [canonical, valueSpec] of Object.entries(spec.values)) {
+      const spellings = [canonical, ...(valueSpec.aliases ?? [])];
+      for (const spelling of spellings) fastValues.set(spelling, canonical);
+      if (switchMentions) {
+        switchMentions.set(canonical, new RegExp(spellings.map(escapePattern).join("|"), "iu"));
+      }
+    }
+  }
+  DISPLAY_OPTION_INFO.set(word, {
+    switches: spec.switches === true,
+    mention,
+    switchMentions,
+    fastValues,
+    plainTerms,
+  });
 }
 
-function mightMention(text: string, word: string, canonical: string | undefined): boolean {
-  const mention = DISPLAY_OPTION_MENTION.get(word);
-  if (mention && !mention.test(text)) return false;
-  if (canonical !== undefined) {
-    const valueMention = SWITCH_VALUE_MENTION.get(word)?.get(canonical);
+const ORDER_VALUES = DISPLAY_OPTION_INFO.get("order")!.fastValues;
+const DIRECTION_VALUES = DISPLAY_OPTION_INFO.get("direction")!.fastValues;
+const PREFER_VALUES = DISPLAY_OPTION_INFO.get("prefer")!.fastValues;
+const UNIQUE_VALUES = DISPLAY_OPTION_INFO.get("unique")!.fastValues;
+
+function mightMentionInfo(
+  text: string,
+  info: DisplayOptionInfo,
+  canonical: string | undefined,
+): boolean {
+  if (info.mention && !info.mention.test(text)) return false;
+  if (canonical !== undefined && info.switchMentions) {
+    const valueMention = info.switchMentions.get(canonical);
     if (valueMention && !valueMention.test(text)) return false;
   }
   return true;
@@ -132,23 +168,31 @@ function mightMention(text: string, word: string, canonical: string | undefined)
 // already: its `replaced` and `bracketed` are the reading's own terms.
 export function displayOptionsOf(reading: SearchReading): DisplayOptions {
   // Each word's last term, the one that counts.
-  let counted: Map<string, Term> | undefined;
+  let orderTerm: Term | undefined;
+  let directionTerm: Term | undefined;
+  let preferTerm: Term | undefined;
+  let uniqueTerm: Term | undefined;
+  let extraCounted: Map<string, Term> | undefined;
   let hasReplaced = false;
   let uniqueArt = false;
   let extrasShown = false;
   let unstocked: Term[] | undefined;
   const bracketed: Term[] = [];
   const hasBrackets = reading.brackets.length > 0;
+  const { terms } = reading;
 
-  for (const term of reading.terms) {
-    if (!isDisplayOption(term.word)) continue;
+  for (let i = 0; i < terms.length; i += 1) {
+    const term = terms[i]!;
+    const info = DISPLAY_OPTION_INFO.get(term.word);
+    if (!info) continue;
     if (hasBrackets && term.comparison === ":" && isBracketed(reading, term)) {
       bracketed.push(term);
     }
     if (term.treatment.kind !== "searched") continue;
-    if (isSwitchOption(term.word)) {
+    if (info.switches) {
       if (term.word === "include") {
-        const includeValue = canonicalValue("include", term.value);
+        const includeValue =
+          info.fastValues.get(term.value) ?? canonicalValue("include", term.value);
         if (includeValue === "unstocked") {
           unstocked ??= [];
           unstocked.push(term);
@@ -158,23 +202,59 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
       }
       continue;
     }
-    counted ??= new Map();
-    if (counted.has(term.word)) hasReplaced = true;
-    counted.set(term.word, term);
-    if (term.word === "unique" && !uniqueArt && canonicalValue("unique", term.value) === "art") {
-      uniqueArt = true;
+    switch (term.word) {
+      case "order":
+        if (orderTerm !== undefined) hasReplaced = true;
+        orderTerm = term;
+        break;
+      case "direction":
+        if (directionTerm !== undefined) hasReplaced = true;
+        directionTerm = term;
+        break;
+      case "prefer":
+        if (preferTerm !== undefined) hasReplaced = true;
+        preferTerm = term;
+        break;
+      case "unique":
+        if (uniqueTerm !== undefined) hasReplaced = true;
+        uniqueTerm = term;
+        if (
+          !uniqueArt &&
+          (info.fastValues.get(term.value) ?? canonicalValue("unique", term.value)) === "art"
+        ) {
+          uniqueArt = true;
+        }
+        break;
+      default:
+        extraCounted ??= new Map();
+        if (extraCounted.has(term.word)) hasReplaced = true;
+        extraCounted.set(term.word, term);
+        break;
     }
   }
 
-  const value = (word: string) => {
-    const term = counted?.get(word);
-    return term && canonicalValue(word, term.value);
-  };
-  const order = value("order") ?? "name";
+  const order =
+    (orderTerm &&
+      (ORDER_VALUES.get(orderTerm.value) ?? canonicalValue("order", orderTerm.value))) ??
+    "name";
+  const direction =
+    (directionTerm &&
+      ((DIRECTION_VALUES.get(directionTerm.value) ??
+        canonicalValue("direction", directionTerm.value)) as Direction | undefined)) ??
+    (order === "name" ? "asc" : defaultDirection(order));
+  const prefer = preferTerm
+    ? (PREFER_VALUES.get(preferTerm.value) ?? canonicalValue("prefer", preferTerm.value))
+    : undefined;
+  const unique =
+    (uniqueTerm &&
+      (UNIQUE_VALUES.get(uniqueTerm.value) ?? canonicalValue("unique", uniqueTerm.value))) ??
+    "cards";
+
   let unstockedShown = false;
   if (unstocked) {
     const undone = termsUnderMinus(reading.root);
-    for (const term of unstocked) {
+    for (let i = 0; i < unstocked.length; i += 1) {
+      const term = unstocked[i]!;
       if (term.negated === undone.has(term)) {
         unstockedShown = true;
         break;
@@ -182,17 +262,37 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     }
   }
   const replaced: Term[] = [];
-  if (hasReplaced && counted) {
-    for (const term of reading.terms) {
-      if (lastOneCounts(term) && counted.get(term.word) !== term) replaced.push(term);
+  if (hasReplaced) {
+    for (let i = 0; i < terms.length; i += 1) {
+      const term = terms[i]!;
+      if (!lastOneCounts(term)) continue;
+      let counted: Term | undefined;
+      switch (term.word) {
+        case "order":
+          counted = orderTerm;
+          break;
+        case "direction":
+          counted = directionTerm;
+          break;
+        case "prefer":
+          counted = preferTerm;
+          break;
+        case "unique":
+          counted = uniqueTerm;
+          break;
+        default:
+          counted = extraCounted?.get(term.word);
+          break;
+      }
+      if (counted !== term) replaced.push(term);
     }
   }
 
   return {
     order,
-    direction: (value("direction") as Direction | undefined) ?? defaultDirection(order),
-    prefer: value("prefer"),
-    unique: value("unique") ?? "cards",
+    direction,
+    prefer,
+    unique,
     unstockedShown,
     extrasShown: extrasShown || uniqueArt,
     replaced,
@@ -244,17 +344,21 @@ function isBracketed(reading: SearchReading, term: Term): boolean {
   return false;
 }
 
-// Whether `text` already ends with `word:canonical` outside quotes and brackets, with no
+// Whether `text` already ends with `plainTerm` outside quotes and brackets, with no
 // earlier mention of the display option — the common case when setting a display option
 // that is already set.
-function alreadyAtEnd(text: string, word: string, canonical: string, termText: string): boolean {
-  if (!PLAIN_DISPLAY_OPTIONS.has(word) || !SIMPLE_VALUE.test(canonical)) return false;
-  if (!text.endsWith(termText)) return false;
-  if (text.length === termText.length) return true;
-  const before = text.length - termText.length - 1;
+function alreadyAtEnd(
+  text: string,
+  info: DisplayOptionInfo,
+  canonical: string,
+  plainTerm: string,
+): boolean {
+  if (!text.endsWith(plainTerm)) return false;
+  if (text.length === plainTerm.length) return true;
+  const before = text.length - plainTerm.length - 1;
   if (text.charCodeAt(before) !== 32) return false;
   const prefix = text.slice(0, before);
-  return !prefix.includes('"') && !prefix.includes("(") && !mightMention(prefix, word, canonical);
+  return unclosedOf(prefix) === "" && !mightMentionInfo(prefix, info, canonical);
 }
 
 // Sets a display option, for M5's sort selector and "show cards no shop has" switch
@@ -268,18 +372,20 @@ function alreadyAtEnd(text: string, word: string, canonical: string, termText: s
 // where taking a term out would join its neighbours, or where the new term would run on
 // into the text after it; the search area is never written (decision 74).
 export function setDisplayOption(text: string, word: string, value: string): string {
-  const canonical = listedValue(word, value);
-  const termText = `${word}:${canonical}`;
-  if (!mightMention(text, word, canonical)) {
-    if (!text.includes('"') && !text.includes("(")) return appendText(text, "", termText);
-    return append(readAnyLength(text), termText);
+  const info = DISPLAY_OPTION_INFO.get(word);
+  const canonical = listedValue(info, word, value);
+  const plainTerm = info!.plainTerms?.get(canonical);
+  if (plainTerm !== undefined && alreadyAtEnd(text, info!, canonical, plainTerm)) return text;
+  const termText = plainTerm ?? `${word}:${canonical}`;
+  if (!mightMentionInfo(text, info!, canonical)) {
+    return appendText(text, unclosedOf(text), termText);
   }
-  if (alreadyAtEnd(text, word, canonical, termText)) return text;
-  const reading = readAnyLength(text);
+  const reading = readSyntax(text);
   let first: Term | undefined;
   let doomed: Set<Term> | undefined;
-  for (const term of reading.terms) {
-    if (!isFor(term, word, canonical)) continue;
+  for (let i = 0; i < reading.terms.length; i += 1) {
+    const term = reading.terms[i]!;
+    if (!isFor(term, word, info, canonical)) continue;
     if (first === undefined && !isBracketed(reading, term)) {
       first = term;
     } else {
@@ -288,11 +394,12 @@ export function setDisplayOption(text: string, word: string, value: string): str
     }
   }
   if (!first) {
-    const after = doomed ? readAnyLength(edit(text, deletions(reading, doomed))) : reading;
-    return append(after, termText);
+    if (!doomed) return appendText(text, reading.unclosed, termText);
+    const edited = edit(text, deletions(reading, doomed));
+    return appendText(edited, unclosedOf(edited), termText);
   }
   const typed = SHORTHANDS.has(first.typed) ? word : first.typed;
-  const replacementText = `${typed}:${canonical}`;
+  const replacementText = typed === word ? termText : `${typed}:${canonical}`;
   if (!doomed) return replaceOne(text, first.span, replacementText);
   const replacement = { span: first.span, text: replacementText };
   return edit(text, [replacement, ...deletions(reading, doomed)]);
@@ -303,15 +410,17 @@ export function setDisplayOption(text: string, word: string, value: string): str
 // spaces that joined each to its neighbours, leaving a space where they would touch.
 // Everything else stays as typed.
 export function clearDisplayOption(text: string, word: string, value?: string): string {
-  if (isSwitchOption(word) && value === undefined) {
+  const info = DISPLAY_OPTION_INFO.get(word);
+  if (info?.switches && value === undefined) {
     throw new Error(`clearing ${word}: needs the value to clear`);
   }
-  const canonical = value === undefined ? undefined : listedValue(word, value);
-  if (!mightMention(text, word, canonical)) return text;
-  const reading = readAnyLength(text);
+  const canonical = value === undefined ? undefined : listedValue(info, word, value);
+  if (info && !mightMentionInfo(text, info, canonical)) return text;
+  const reading = readSyntax(text);
   let doomed: Set<Term> | undefined;
-  for (const term of reading.terms) {
-    if (!isFor(term, word, canonical)) continue;
+  for (let i = 0; i < reading.terms.length; i += 1) {
+    const term = reading.terms[i]!;
+    if (!isFor(term, word, info, canonical)) continue;
     doomed ??= new Set();
     doomed.add(term);
   }
@@ -321,19 +430,24 @@ export function clearDisplayOption(text: string, word: string, value?: string): 
 
 // The value's canonical spelling. A word that's no display option, or a value it doesn't
 // list, is a programming mistake.
-function listedValue(word: string, value: string): string {
-  if (!isDisplayOption(word)) throw new Error(`${word}: is no display option`);
-  const canonical = canonicalValue(word, value);
+function listedValue(info: DisplayOptionInfo | undefined, word: string, value: string): string {
+  if (!info) throw new Error(`${word}: is no display option`);
+  const canonical = info.fastValues.get(value) ?? canonicalValue(word, value);
   if (canonical === undefined) throw new Error(`${word}:${value} is no listed value`);
   return canonical;
 }
 
 // Whether the term is one for the display option: any term of the word, typed with any
 // comparison; for a switch option (include:), only those with the value.
-function isFor(term: Term, word: string, value: string | undefined): boolean {
+function isFor(
+  term: Term,
+  word: string,
+  info: DisplayOptionInfo | undefined,
+  value: string | undefined,
+): boolean {
   if (term.word !== word) return false;
-  if (!isSwitchOption(word) || value === undefined) return true;
-  return canonicalValue(word, term.value) === value;
+  if (!info?.switches || value === undefined) return true;
+  return (info.fastValues.get(term.value) ?? canonicalValue(word, term.value)) === value;
 }
 
 // A stretch of text and what replaces it; "" deletes it.
@@ -342,20 +456,15 @@ interface Edit {
   text: string;
 }
 
-function append(reading: SearchReading, termText: string): string {
-  return appendText(reading.text, reading.unclosed, termText);
-}
-
 function appendText(text: string, unclosed: string, termText: string): string {
-  if (text.trim() === "") return termText;
-  const closed = unclosed === "" ? text : text + unclosed;
-  return SPACE_AT_END.test(closed) ? closed + termText : `${closed} ${termText}`;
+  if (isBlank(text)) return termText;
+  if (unclosed !== "") return `${text}${unclosed} ${termText}`;
+  return isSpaceAt(text, text.length - 1) ? text + termText : `${text} ${termText}`;
 }
 
 function replaceOne(text: string, span: Span, replacement: string): string {
-  const next = text[span.end];
-  const spaced = next !== undefined && !ENDS_A_PLAIN_VALUE.test(next);
-  const apart = span.start > 0 && RUNS_ON.test(textAsRead(text[span.start - 1]!));
+  const spaced = span.end < text.length && !endsPlainValueAt(text, span.end);
+  const apart = span.start > 0 && runsOnCode(text.charCodeAt(span.start - 1));
   if (
     !apart &&
     !spaced &&
@@ -367,8 +476,6 @@ function replaceOne(text: string, span: Span, replacement: string): string {
   const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
   return text.slice(0, span.start) + written + text.slice(span.end);
 }
-
-const SPACE_AT_END = /\s$/;
 
 // Whether a part goes entirely: a doomed term, or a group whose parts all go.
 function goes(part: Part, doomed: Set<Term>): boolean {
@@ -424,25 +531,61 @@ function edit(text: string, edits: Edit[]): string {
     }
   }
   return merged.reduceRight((result, { span, text: replacement }) => {
-    const next = result[span.end];
     const spaced =
       replacement === ""
-        ? joins(result[span.start - 1], next)
-        : next !== undefined && !ENDS_A_PLAIN_VALUE.test(next);
-    const apart = replacement !== "" && RUNS_ON.test(textAsRead(result[span.start - 1] ?? ""));
+        ? joins(result, span.start, span.end)
+        : span.end < result.length && !endsPlainValueAt(result, span.end);
+    const apart =
+      replacement !== "" && span.start > 0 && runsOnCode(result.charCodeAt(span.start - 1));
     const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
     return result.slice(0, span.start) + written + result.slice(span.end);
   }, text);
 }
 
-const ENDS_A_PLAIN_VALUE = /[\s()]/;
-const RUNS_ON = /[A-Za-z0-9_-]/;
+const SPACE = /\s/;
 
-function joins(before: string | undefined, after: string | undefined): boolean {
-  if (before === undefined || after === undefined || before === "(" || after === ")") {
-    return false;
-  }
-  return !SPACE.test(before) && !SPACE.test(after);
+function isSpaceAt(text: string, index: number): boolean {
+  const code = text.charCodeAt(index);
+  if (code === 32) return true;
+  if (code > 32 && code < 128) return false;
+  if (code >= 9 && code <= 13) return true;
+  return code >= 128 && SPACE.test(text[index]!);
 }
 
-const SPACE = /\s/;
+function isBlank(text: string): boolean {
+  const len = text.length;
+  if (len === 0) return true;
+  if (!isSpaceAt(text, 0)) return false;
+  if (len > 1 && !isSpaceAt(text, len - 1)) return false;
+  for (let i = 1; i < len - 1; i += 1) {
+    if (!isSpaceAt(text, i)) return false;
+  }
+  return true;
+}
+
+function endsPlainValueAt(text: string, index: number): boolean {
+  const code = text.charCodeAt(index);
+  if (code > 41 && code < 128) return false;
+  if (code === 32 || code === 40 || code === 41) return true;
+  if (code > 32 && code < 40) return false;
+  if (code >= 9 && code <= 13) return true;
+  return code >= 128 && SPACE.test(text[index]!);
+}
+
+// Matches [A-Za-z0-9_-] and U+2011 (non-breaking hyphen, read as `-` when standalone).
+function runsOnCode(code: number): boolean {
+  const lower = code | 32;
+  return (
+    (lower >= 97 && lower <= 122) ||
+    (code >= 48 && code <= 57) ||
+    code === 95 ||
+    code === 45 ||
+    code === 8209
+  );
+}
+
+function joins(text: string, start: number, end: number): boolean {
+  if (start === 0 || end >= text.length) return false;
+  if (text.charCodeAt(start - 1) === 40 || text.charCodeAt(end) === 41) return false;
+  return !isSpaceAt(text, start - 1) && !isSpaceAt(text, end);
+}

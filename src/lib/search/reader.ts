@@ -1,4 +1,11 @@
-import { canonicalWord, leadingValue, readsPlainValue, treatTerm, type Treatment } from "./words";
+import {
+  canonicalWord,
+  leadingValue,
+  readsPlainValue,
+  searchWords,
+  treatTerm,
+  type Treatment,
+} from "./words";
 
 // Reads search text into parts: terms, joined into groups by "and" and "or", each
 // remembering the stretch of text it came from, so the writer can change one part
@@ -105,18 +112,38 @@ export function readSearch(text: string): SearchReading | Refused {
   return readAnyLength(text);
 }
 
+const SKIPPED_TREATMENT: Treatment = { kind: "searched" };
+
+const NUMBER_WORDS = new Set<string>();
+for (const [word, spec] of Object.entries(searchWords)) {
+  if (spec.comparesNumbers === true) NUMBER_WORDS.add(word);
+}
+
+function formatUnclosed(openQuote: boolean, openBrackets: number): string {
+  if (!openQuote && openBrackets === 0) return "";
+  return (
+    (openQuote ? '"' : "") +
+    (openBrackets === 0 ? "" : openBrackets === 1 ? ")" : ")".repeat(openBrackets))
+  );
+}
+
 // The reader without the length limit, for the writer.
 export function readAnyLength(text: string): SearchReading {
-  const reader = new Reader(textAsRead(text));
+  return readInternal(text, true);
+}
+
+// Syntax-only reading, skipping term treatment for callers that never inspect it
+// (display-options and writer).
+export function readSyntax(text: string): SearchReading {
+  return readInternal(text, false);
+}
+
+function readInternal(text: string, withTreatment: boolean): SearchReading {
+  const reader = new Reader(textAsRead(text), withTreatment);
   const root = reader.level(0);
   if (reader.skipped.length > 1) {
     reader.skipped.sort((a, b) => a.span.start - b.span.start);
   }
-  const unclosed =
-    reader.openQuote || reader.openBrackets > 0
-      ? (reader.openQuote ? '"' : "") +
-        (reader.openBrackets === 1 ? ")" : ")".repeat(reader.openBrackets))
-      : "";
   return {
     ok: true,
     text,
@@ -124,7 +151,7 @@ export function readAnyLength(text: string): SearchReading {
     terms: reader.terms,
     skipped: reader.skipped,
     brackets: reader.brackets,
-    unclosed,
+    unclosed: formatUnclosed(reader.openQuote, reader.openBrackets),
   };
 }
 
@@ -136,7 +163,7 @@ export function readAnyLength(text: string): SearchReading {
 // `o:"-‑"` find nothing, where `o:"--"` finds 43 cards. Ours reads any two hyphens as an
 // em dash, so one beside a hyphen stays a mark of its own (research note §2, "A
 // non-breaking hyphen"; #642).
-export function textAsRead(text: string): string {
+function textAsRead(text: string): string {
   let i = text.indexOf("\u2011");
   if (i === -1) return text;
   const len = text.length;
@@ -188,20 +215,213 @@ function isWordChar(code: number): boolean {
 // -is:surgefoil. are is:surgefoil's 11 and -is:surgefoil's 467; and is:zz+, is:zzé
 // and is:zz★ ignore is:zz (Nov 24, 2026). A value that starts with such a character
 // is ignored whole (is:.surgefoil, "Unknown keyword “is”").
-function cutIsValue(value: string): string {
-  const len = value.length;
-  let i = 0;
-  while (i < len) {
-    const code = value.charCodeAt(i);
+function cutIsValueEnd(text: string, start: number, end: number): number {
+  let i = start;
+  while (i < end) {
+    const code = text.charCodeAt(i);
     if (isWordChar(code) || (code >= 48 && code <= 57)) {
       i += 1;
-    } else if (code === 45 && (i + 1 >= len || value.charCodeAt(i + 1) !== 45)) {
+    } else if (code === 45 && (i + 1 >= end || text.charCodeAt(i + 1) !== 45)) {
       i += 1;
     } else {
       break;
     }
   }
-  return i === 0 || i === len ? value : value.slice(0, i);
+  return i === start ? end : i;
+}
+
+// Returns the end index (> start) if a closed quote was read, -1 if an unclosed straight
+// double quote ran to the end, or `start` if the quote mark didn't open a quoted value.
+function scanQuotedValue(text: string, start: number, first: number): number {
+  const len = text.length;
+  if (first === 34 || first === 8220 || first === 8221) {
+    let close = start + 1;
+    while (close < len) {
+      const code = text.charCodeAt(close);
+      if (code === 34 || code === 8220 || code === 8221) return close + 1;
+      close += 1;
+    }
+    return first === 34 ? -1 : start;
+  }
+  if (first === 39 || first === 8216 || first === 8217) {
+    let close = start + 1;
+    while (close < len) {
+      const code = text.charCodeAt(close);
+      if (code === 39 || code === 8216 || code === 8217) return close + 1;
+      close += 1;
+    }
+  }
+  return start;
+}
+
+// Returns the end index (> start) if a `/.../` pattern closed, or `start` otherwise.
+function scanRegexValue(text: string, start: number): number {
+  const len = text.length;
+  for (let i = start + 1; i < len;) {
+    const code = text.charCodeAt(i);
+    if (code === 47) return i + 1;
+    i += code === 92 ? 2 : 1;
+  }
+  return start;
+}
+
+// Advances past one non-pattern value at `start`; returns -1 on an unclosed straight quote.
+function scanPlainOrQuotedValue(text: string, start: number): number {
+  const len = text.length;
+  if (start >= len) return start;
+  const first = text.charCodeAt(start);
+  if (first === 34 || first === 39 || first >= 8216) {
+    const quotedEnd = scanQuotedValue(text, start, first);
+    if (quotedEnd !== start) return quotedEnd;
+  }
+  if (isPlainEndCode(first, text, start)) return start;
+  let end = start + 1;
+  while (end < len && !isPlainEndCode(text.charCodeAt(end), text, end)) end += 1;
+  return end;
+}
+
+// What `readAnyLength(text).unclosed` returns, without building terms, groups or spans.
+export function unclosedOf(text: string): string {
+  if (!text.includes('"') && !text.includes("(")) return "";
+  const s = textAsRead(text);
+  const len = s.length;
+  let pos = 0;
+  let openQuote = false;
+  let openBrackets = 0;
+
+  while (pos < len) {
+    while (pos < len && isSpaceCode(s.charCodeAt(pos), s, pos)) pos += 1;
+    if (pos >= len) break;
+
+    let first = s.charCodeAt(pos);
+    if (first === 41) {
+      if (openBrackets > 0) openBrackets -= 1;
+      pos += 1;
+      continue;
+    }
+
+    let negated = false;
+    if (first === 45 && (pos + 1 >= len || s.charCodeAt(pos + 1) !== 45)) {
+      negated = true;
+      pos += 1;
+      if (pos >= len) break;
+      first = s.charCodeAt(pos);
+    }
+    if (first === 40) {
+      openBrackets += 1;
+      pos += 1;
+      continue;
+    }
+
+    if (first === 33) {
+      pos += 1;
+      const next = scanPlainOrQuotedValue(s, pos);
+      if (next < 0) {
+        openQuote = true;
+        break;
+      }
+      pos = next;
+      continue;
+    }
+
+    if (isWordChar(first)) {
+      let wordEnd = pos + 1;
+      while (wordEnd < len) {
+        const code = s.charCodeAt(wordEnd);
+        if (isWordChar(code)) {
+          wordEnd += 1;
+        } else if (code === 45 && (wordEnd + 1 >= len || s.charCodeAt(wordEnd + 1) !== 45)) {
+          wordEnd += 1;
+        } else {
+          break;
+        }
+      }
+      let opEnd = wordEnd;
+      let isColonOrEq = false;
+      if (wordEnd < len) {
+        const opCode = s.charCodeAt(wordEnd);
+        if (opCode === 58 || opCode === 61) {
+          opEnd = wordEnd + 1;
+          isColonOrEq = true;
+        } else if (opCode === 60 || opCode === 62) {
+          opEnd = wordEnd + (wordEnd + 1 < len && s.charCodeAt(wordEnd + 1) === 61 ? 2 : 1);
+        } else if (opCode === 33 && wordEnd + 1 < len && s.charCodeAt(wordEnd + 1) === 61) {
+          opEnd = wordEnd + 2;
+        }
+      }
+      if (opEnd > wordEnd) {
+        const valStart = opEnd;
+        if (valStart >= len) break;
+        const valFirst = s.charCodeAt(valStart);
+        if (isPlainEndCode(valFirst, s, valStart)) {
+          pos = valStart;
+          continue;
+        }
+        if (valFirst === 34 || valFirst === 39 || valFirst >= 8216) {
+          const quotedEnd = scanQuotedValue(s, valStart, valFirst);
+          if (quotedEnd < 0) {
+            openQuote = true;
+            break;
+          }
+          if (quotedEnd > valStart) {
+            pos = quotedEnd;
+            continue;
+          }
+        }
+        if (valFirst === 47) {
+          const word = canonicalWord(s.slice(pos, wordEnd));
+          if (word === undefined || !readsPlainValue(word)) {
+            const regexEnd = scanRegexValue(s, valStart);
+            if (regexEnd > valStart) {
+              pos = regexEnd;
+              continue;
+            }
+          }
+        }
+        let end = valStart + 1;
+        let hasSpecial = false;
+        while (end < len) {
+          const code = s.charCodeAt(end);
+          if (code > 47 && code < 128) {
+            end += 1;
+            continue;
+          }
+          if (isPlainEndCode(code, s, end)) break;
+          if (code === 34 || code === 39 || code === 47 || code >= 8216) hasSpecial = true;
+          end += 1;
+        }
+        const wordStart = pos;
+        pos = end;
+        // Rewinding a plain value can only open a quote or consume a bracket via a quote
+        // mark or regex slash inside the plain value; skip word lookup when none appear.
+        if (hasSpecial) {
+          const word = canonicalWord(s.slice(wordStart, wordEnd));
+          if (word !== undefined) {
+            if (!negated && NUMBER_WORDS.has(word)) {
+              const leading = leadingValue(word, s.slice(valStart, end));
+              if (leading !== undefined) pos = valStart + leading.length;
+            } else if (word === "is" && isColonOrEq) {
+              pos = cutIsValueEnd(s, valStart, end);
+            }
+          }
+        }
+        continue;
+      }
+      let end = wordEnd;
+      while (end < len && !isPlainEndCode(s.charCodeAt(end), s, end)) end += 1;
+      pos = end;
+      continue;
+    }
+
+    const next = scanPlainOrQuotedValue(s, pos);
+    if (next < 0) {
+      openQuote = true;
+      break;
+    }
+    pos = next;
+  }
+
+  return formatUnclosed(openQuote, openBrackets);
 }
 
 // `not:x` is `-is:x`, so the word itself negates the term.
@@ -226,7 +446,10 @@ class Reader {
   private valueForm: "plain" | "regex" | "quoted" = "plain";
   private valueQuote: Quote = '"';
 
-  constructor(private readonly text: string) {}
+  constructor(
+    private readonly text: string,
+    private readonly withTreatment: boolean,
+  ) {}
 
   // Parts up to the end of the text, or the `)` that closes the current bracket.
   level(depth: number): Part | null {
@@ -375,7 +598,9 @@ class Reader {
     negated: boolean,
   ): Term {
     const span: Span = { start, end: this.pos };
-    const treatment = treatTerm({ word, comparison, value, form });
+    const treatment = this.withTreatment
+      ? treatTerm({ word, comparison, value, form })
+      : SKIPPED_TREATMENT;
     const term: Term =
       form === "quoted"
         ? {
@@ -535,15 +760,19 @@ class Reader {
         // `m:3ww`), and a number word's after its own minus sign (`-cn:84a`). Measured
         // Oct 30 and Nov 24, 2026 (research note §2, "Sets, collector numbers, set types
         // and oracle IDs" and "Where a number word's value ends").
-        const leading = form === "plain" && !negated ? leadingValue(word, rawValue) : undefined;
+        const leading =
+          form === "plain" && !negated && NUMBER_WORDS.has(word)
+            ? leadingValue(word, rawValue)
+            : undefined;
         if (leading !== undefined) this.pos -= rawValue.length - leading.length;
         const value = leading ?? rawValue;
         const flipped = isNegatingWord(typed) ? !negated : negated;
         // With any other comparison Scryfall's is: finds nothing, so where its value
         // ends can't be seen: (is>zz. or t:legendary) gives t:legendary's 137 cards.
         const cut = word === "is" && form === "plain" && (comparison === ":" || comparison === "=");
-        const kept = cut ? cutIsValue(value) : value;
-        if (kept.length !== value.length) this.pos -= value.length - kept.length;
+        const cutEnd = cut ? cutIsValueEnd(value, 0, value.length) : value.length;
+        const kept = cutEnd === value.length ? value : value.slice(0, cutEnd);
+        if (cutEnd !== value.length) this.pos -= value.length - cutEnd;
         return this.makeTerm(start, word, typed, comparison, kept, form, quote, false, flipped);
       }
       // No comparison followed: `[pos, wordEnd)` are already valid plain-value chars, so

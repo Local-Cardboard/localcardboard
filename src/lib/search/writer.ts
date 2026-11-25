@@ -1,11 +1,4 @@
-import {
-  isNegatingWord,
-  readAnyLength,
-  SHORTHANDS,
-  type Join,
-  type Part,
-  type Term,
-} from "./reader";
+import { isNegatingWord, readSyntax, SHORTHANDS, type Join, type Part, type Term } from "./reader";
 
 // Writes a whole search from its parts. Changing one display option in the player's own
 // text, leaving the rest as typed, is the display options module's
@@ -48,7 +41,7 @@ function writeBare(term: Term): string {
 }
 
 function readsBackAs(text: string, term: Term): boolean {
-  const { root } = readAnyLength(text);
+  const { root } = readSyntax(text);
   return root?.type === "term" && TERM_FIELDS.every((field) => root[field] === term[field]);
 }
 
