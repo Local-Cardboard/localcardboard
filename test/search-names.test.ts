@@ -90,8 +90,8 @@ describe("searching names", () => {
       expect(await names(`name:${mark}${mark} bolt`), mark).toEqual(BOLTS);
     }
     // Scryfall keeps them in quotes, where t:dragon date<2026-11-01 "%", "…" and "&" find
-    // nothing; ours matches no name with a phrase of marks alone until #617, and every
-    // name with " ", as Scryfall does.
+    // nothing; ours matches no name with a phrase of only marks a name word drops, until
+    // #617, and every name with " ", as Scryfall does.
     for (const text of ['bolt "%"', 'bolt "…"', 'bolt "&"', 'bolt name:"%"']) {
       expect(await names(text), text).toEqual([]);
     }

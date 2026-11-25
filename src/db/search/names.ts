@@ -43,12 +43,12 @@ function nameCondition(term: Term): SQL {
   }
   const value = sql`${read}::text`;
   const matched = nameWordAsMatched(read);
-  // A word of nothing but what Scryfall drops matches every name, exact or not: `fire //
-  // ice` finds Fire // Ice and Sword of Fire and Ice (#184), and on Scryfall t:dragon
-  // date<2026-11-01 `…`, `!` and `!"%"` give its 428 cards, and `" "` too. A quoted
-  // phrase keeps its marks there, and most are in no name, so until #617 matches them as
-  // written, one of marks alone matches none: there `"%"` and `"…"` find nothing, and
-  // `"'"` the 14 whose names hold one (Nov 24, 2026; #620).
+  // A word of nothing but what a name word drops matches every name, exact or not:
+  // `fire // ice` finds Fire // Ice and Sword of Fire and Ice (#184), and on Scryfall
+  // t:dragon date<2026-11-01 `…`, `!` and `!"%"` give its 428 cards, and `" "` too. A
+  // quoted phrase keeps its marks there, and most are in no name, so until #617 matches
+  // them as written, one of such marks alone matches none: there `"%"` and `"…"` find
+  // nothing, and `"'"` the 14 whose names hold one (Nov 24, 2026; #620).
   if (matched === "") {
     const marksInQuotes = term.form === "quoted" && !term.exact && read.trim() !== "";
     return marksInQuotes ? sql`FALSE` : sql`TRUE`;
