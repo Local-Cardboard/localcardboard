@@ -34,7 +34,7 @@ function asRead(term: Term): Term {
 // type or rarity.
 function printedIn(typed: Term): SQL {
   const term = asRead(typed);
-  const inSet = setsOf(term, sql`${member.code} = ${named.code}`);
+  const inSet = setsOf(term.value, sql`${member.code} = ${named.code}`);
   const other = otherPlace(term);
   if (other === undefined) return inSet;
   return sql`CASE WHEN ${aSetNamed(term.value)} THEN ${inSet} ELSE ${other} END`;

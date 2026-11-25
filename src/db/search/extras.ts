@@ -1,13 +1,14 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet } from "@/db/schema";
+import { readValue } from "@/lib/search/read";
 import type { Part, Term } from "@/lib/search/reader";
-import { canonicalValue } from "@/lib/search/words";
+import { canonicalValue, setsNamed } from "@/lib/search/words";
 import { blockCondition, setGroupCondition } from "./blocks";
 import { inList } from "./compare";
 import { funnyPrinting } from "./joke-printings";
 import { layoutIn, token } from "./layout-lookup";
 import { setTypeIs } from "./set-lookup";
-import { setCodeCondition } from "./sets";
+import { setNamed } from "./sets";
 
 // Extras are left out of results unless the search names them, as on Scryfall (decision
 // 59; research note §2, "Extras", measured Oct 30, 2026), or says include:extras, which
@@ -117,11 +118,11 @@ const EXTRA_IS_WORDS = new Set([
 // Bin Chicken, and t:pest -layout:token too, #559). artists>=1 doesn't.
 const EXTRA_WORDS = new Set(["wm", "a", "layout"]);
 
-// The set words that show extras when the set they name has an extra printing (s:hho,
-// b:dmu, -s:tdmu), negated too: s: by its code alone (s:"Happy Holidays" doesn't), b: and
-// g: by any name (namedSetShows).
+// The block and set group words show extras when the set they name, by any name, has an
+// extra printing, negated too (b:dmu); s: is setCodesShow. Scryfall's b:sld, b:secretlair
+// and b:"secret lair drop" give 1,827 cards, and g:sld, g:secretlair and g:"secret lair
+// drop" 1,941 (Nov 3, 2026; #167).
 const SET_WORDS: Record<string, (term: Term) => SQL> = {
-  s: setCodeCondition,
   b: blockCondition,
   g: setGroupCondition,
 };
@@ -164,23 +165,28 @@ function termShows(term: Term, negated: boolean): true | SQL[] {
     if (isValue === "funny" && !negated) return true;
     if (isValue !== undefined && EXTRA_IS_WORDS.has(isValue)) return true;
   }
+  if (term.word === "s" && plain) return setCodesShow(term.value);
   const setCondition = SET_WORDS[term.word];
-  if (setCondition && plain) return [namedSetShows(term, setCondition(term))];
+  if (setCondition && plain) return [hasExtra(setCondition(term))];
   return [];
 }
 
-// Whether the set the term names has an extra printing among those the term matches:
-// for s:, a set it names by its code as typed, the set table's or a printing's when the
-// set table doesn't list it; for b: and g:, by any name. Scryfall's s:sld gives 1,827
-// cards, s:secretlair and s:"secret lair drop" 1,793 (1,827 with extras); b:sld,
-// b:secretlair and b:"secret lair drop" 1,827; g:sld, g:secretlair and g:"secret lair
-// drop" 1,941 (Nov 3, 2026; #167). s:SLD and s:"sld" give s:sld's 1,859 cards, and
-// s:s_ld, which finds sld's printings, 1,822 (Nov 24, 2026).
-function namedSetShows(term: Term, matches: SQL): SQL {
-  const hasExtra = sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
-  if (term.word !== "s") return hasExtra;
-  const code = sql`lower(${term.value})`;
-  const byCode = sql`(EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${code})
-    OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = ${code}))`;
-  return sql`(${byCode} AND ${hasExtra})`;
+function hasExtra(matches: SQL): SQL {
+  return sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
+}
+
+// s: shows the extras of each set it names (setsNamed) by its code as typed, never by its
+// name, negated too (s:hho, -s:tdmu). Scryfall's s:sld gives 1,827 cards and
+// s:secretlair and s:"secret lair drop" 1,793 (1,827 with extras; Nov 3, 2026; #167).
+// s:SLD and s:"sld" give s:sld's 1,859 cards, and s:s_ld, which finds sld's printings,
+// 1,822; s:sld,m19 gives 2,125, and s:secretlair,m19 2,088; t:pest s:"stx, tstx" gives 2
+// cards, as s:stx,tstx does, and s:" tstx" 1 (Nov 24, 2026; #635).
+function setCodesShow(value: string): SQL[] {
+  return readValue(setsNamed(value), "s").map((typed) => {
+    const code = sql`lower(${typed})`;
+    const byCode = sql`(EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${code})
+      OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = ${code}))`;
+    const shows = hasExtra(setNamed(typed));
+    return sql`(${byCode} AND ${shows})`;
+  });
 }

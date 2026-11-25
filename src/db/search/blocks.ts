@@ -12,7 +12,7 @@ export const blockWords: WordGroup = {
   },
 };
 
-// `b:` and `g:` name a set by its code, its name, its name squashed or a nickname
+// `b:` and `g:` name a set by its code, its name squashed or a nickname
 // (set-lookup.ts), whatever its capitals, as on Scryfall (b:"rise of the eldrazi" works
 // as b:roe; Oct 30, 2026). A set the set list doesn't have finds nothing, with no
 // warning (b:zzz and g:zzz on Scryfall).
@@ -22,7 +22,7 @@ export const blockWords: WordGroup = {
 // pecl and ecl, b:ecl ecl alone; Oct 30, 2026).
 export function blockCondition(term: Term): SQL {
   return setsOf(
-    term,
+    term.value,
     sql`${member.blockCode} = ${named.blockCode}
       OR (${named.blockCode} IS NULL AND ${member.code} IN (${named.code}, ${named.parentSetCode}))`,
   );
@@ -33,7 +33,7 @@ export function blockCondition(term: Term): SQL {
 // out tecc) nor a grandparent (g:tecc leaves out ecl).
 export function setGroupCondition(term: Term): SQL {
   return setsOf(
-    term,
+    term.value,
     sql`${member.code} IN (${named.code}, ${named.parentSetCode})
       OR ${member.parentSetCode} IN (${named.code}, ${named.parentSetCode})`,
   );
