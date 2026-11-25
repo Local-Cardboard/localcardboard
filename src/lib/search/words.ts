@@ -776,16 +776,50 @@ function spellings(
   return map;
 }
 
-// The table's own entry only, so `constructor:` isn't taken for a search word.
+// The table's own entries only, so `constructor:` isn't taken for a search word.
+const wordSpecs = new Map<string, WordSpec>(Object.entries(searchWords));
+
 function wordSpec(word: string): WordSpec | undefined {
-  return Object.hasOwn(searchWords, word) ? searchWords[word] : undefined;
+  return wordSpecs.get(word);
+}
+
+function readValue(marks: RegExp | undefined, value: string): string {
+  if (!marks) return value;
+  if (marks === UNDERSCORES_AND_LONE_HYPHENS && !value.includes("_") && !value.includes("-")) {
+    return value;
+  }
+  return value.replace(marks, "");
+}
+
+const displayOptionWords = new Set<string>();
+const switchOptionWords = new Set<string>();
+const plainValueWords = new Set<string>();
+const numberWords = new Set<string>();
+const valueMarks = new Map<string, RegExp>();
+const valueSpellings = new Map<
+  string,
+  { spellings: Map<string, string>; marks: RegExp | undefined }
+>();
+
+for (const [word, spec] of wordSpecs) {
+  if (spec.kind === "display-option") displayOptionWords.add(word);
+  if (spec.switches === true) switchOptionWords.add(word);
+  if (spec.plainValue === true) plainValueWords.add(word);
+  if (spec.comparesNumbers === true) numberWords.add(word);
+  if (spec.dropsFromValue) valueMarks.set(word, spec.dropsFromValue);
+  if (spec.values) {
+    const marks = spec.dropsFromValue;
+    valueSpellings.set(word, {
+      spellings: spellings(spec.values, (spelling) => readValue(marks, spelling)),
+      marks,
+    });
+  }
 }
 
 // The value as `word` reads it: without the marks Scryfall drops from the word's values
 // (`s:d.tk` is `s:dtk`), else as typed.
 export function valueAsRead(word: string, value: string): string {
-  const marks = wordSpec(word)?.dropsFromValue;
-  return marks ? value.replace(marks, "") : value;
+  return readValue(valueMarks.get(word), value);
 }
 
 // The sets an s: value names, as Scryfall reads it: split at its commas, the commas at the
@@ -804,12 +838,6 @@ export function setsNamed(value: string): Read<string[]> {
 }
 
 const wordSpellings = spellings(searchWords, (spelling) => spelling);
-const valueSpellings = new Map(
-  Object.entries(searchWords).map(([word, spec]) => [
-    word,
-    spellings(spec.values ?? {}, (spelling) => valueAsRead(word, spelling)),
-  ]),
-);
 
 // The canonical search word for a word as typed (`type` gives `t`, and `flavor_text`
 // `ft`), if there is one.
@@ -817,6 +845,7 @@ export function canonicalWord(typed: string): string | undefined {
   const lower = typed.toLowerCase();
   const word = wordSpellings.get(lower);
   if (word !== undefined) return word;
+  if (!lower.includes("_") && !lower.includes("-")) return undefined;
   const dropped = wordSpellings.get(withoutUnderscoresAndHyphens(lower));
   return dropped !== undefined && wordSpec(dropped)?.dropsFromName ? dropped : undefined;
 }
@@ -824,12 +853,9 @@ export function canonicalWord(typed: string): string | undefined {
 // The listed value of `word` that `typed` spells (`edh` gives `commander` for f:,
 // `surge_foil` `surgefoil` for is:), if there is one.
 export function canonicalValue(word: string, typed: string): string | undefined {
-  return valueSpellings.get(word)?.get(valueAsRead(word, typed).toLowerCase());
-}
-
-function listedValue(word: string, value: string): ValueSpec | undefined {
-  const canonical = canonicalValue(word, value);
-  return canonical === undefined ? undefined : wordSpec(word)?.values?.[canonical];
+  const table = valueSpellings.get(word);
+  if (!table) return undefined;
+  return table.spellings.get(readValue(table.marks, typed).toLowerCase());
 }
 
 const SEARCHED: Treatment = { kind: "searched" };
@@ -841,20 +867,25 @@ function treatment(spec: ValueSpec): Treatment {
 }
 
 export function isDisplayOption(word: string): boolean {
-  return wordSpec(word)?.kind === "display-option";
+  return displayOptionWords.has(word);
 }
 
 // Whether the canonical word is a display option whose values are switches (include:).
 export function isSwitchOption(word: string): boolean {
-  return wordSpec(word)?.switches === true;
+  return switchOptionWords.has(word);
+}
+
+function specReadsNoNumber(spec: WordSpec, value: string, form: Term["form"]): boolean {
+  if (spec.comparesNumbers !== true) return false;
+  if (form !== "quoted" && (value[0] !== "+" || !PLUS_SIGNED.test(value))) return false;
+  return !spec.readsAsText?.(value);
 }
 
 // A number word's value Scryfall takes as no number: one in quotes, as "1", or with a
 // plus sign, as +1.
 export function readsNoNumber(term: Pick<Term, "word" | "value" | "form">): boolean {
   const spec = wordSpec(term.word);
-  if (spec?.comparesNumbers !== true || spec.readsAsText?.(term.value)) return false;
-  return term.form === "quoted" || PLUS_SIGNED.test(term.value);
+  return spec !== undefined && specReadsNoNumber(spec, term.value, term.form);
 }
 
 // Where the reader ends the canonical word's plain value, or undefined where it keeps it
@@ -862,14 +893,14 @@ export function readsNoNumber(term: Pick<Term, "word" | "value" | "form">): bool
 // number comes first, as every number word compares with a stat (`t:creature
 // date<2026-11-01 usd>toux` and `usd>tou x` give 223 cards on Scryfall; #628).
 export function leadingValue(word: string, value: string): string | undefined {
-  if (wordSpec(word)?.comparesNumbers !== true) return undefined;
+  if (!numberWords.has(word)) return undefined;
   return (LEADING_NUMBER.exec(value) ?? LEADING_SIDE.exec(value))?.[0];
 }
 
 // Whether the reader reads the canonical word's value as plain text where it starts
 // with a slash, not as a pattern (reader.ts).
 export function readsPlainValue(word: string): boolean {
-  return wordSpec(word)?.plainValue === true;
+  return plainValueWords.has(word);
 }
 
 // How search treats a term, from its canonical search word (or the word as typed
@@ -892,7 +923,7 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   if (term.form === "quoted" && spec.takesQuotes === false) {
     return { kind: "unknown", reason: `${word}: takes no quoted value` };
   }
-  if (readsNoNumber(term)) {
+  if (specReadsNoNumber(spec, value, term.form)) {
     if (comparison !== ":" && comparison !== "=") return treatment(spec);
     const why = term.form === "quoted" ? "is in quotes" : "has a plus sign";
     return { kind: "unknown", reason: `${word}: "${value}" ${why}` };
@@ -903,7 +934,10 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
   const problem = spec.valueProblem?.(value, comparison);
   if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };
   if (!spec.values) return treatment(spec);
-  const valueSpec = listedValue(word, value);
+  const canonical = valueSpellings
+    .get(word)
+    ?.spellings.get(readValue(spec.dropsFromValue, value).toLowerCase());
+  const valueSpec = canonical === undefined ? undefined : spec.values[canonical];
   if (valueSpec) return treatment(valueSpec);
   if (spec.otherValues) return treatment(spec);
   return { kind: "unknown", reason: `unknown value "${value}" for ${word}:` };
