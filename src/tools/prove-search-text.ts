@@ -177,12 +177,45 @@ function termKey(term: Term): string {
   return `${negated ? "not " : ""}[${word}] ${head}${written}`;
 }
 
+// Structural equality for two terms with caller-supplied negation, matching termKey.
+function sameTerm(a: Term, b: Term, aNegated: boolean, bNegated: boolean): boolean {
+  if (
+    aNegated !== bNegated ||
+    a.word !== b.word ||
+    a.exact !== b.exact ||
+    a.form !== b.form ||
+    a.value !== b.value
+  ) {
+    return false;
+  }
+  if (a.exact) return true;
+  return a.typed === b.typed && (a.typed === "" || a.comparison === b.comparison);
+}
+
 // A part without its stretches of text, exactly as read.
 function outline(part: Part | null): string {
   if (!part) return "nothing";
   if (part.type === "term") return termKey(part);
   const parts = part.parts.map(outline);
   return `${part.negated ? "not " : ""}${part.join}(${parts.join(", ")})`;
+}
+
+// Structural equality for two parts, matching outline(a) === outline(b).
+function samePart(a: Part | null, b: Part | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.type === "term") {
+    return b.type === "term" && sameTerm(a, b, a.negated, b.negated);
+  }
+  if (b.type !== "group") return false;
+  if (a.negated !== b.negated || a.join !== b.join) return false;
+  const aParts = a.parts;
+  const bParts = b.parts;
+  if (aParts.length !== bParts.length) return false;
+  for (let i = 0; i < aParts.length; i += 1) {
+    if (!samePart(aParts[i]!, bParts[i]!)) return false;
+  }
+  return true;
 }
 
 // Whether the term is one for the display option, as the module counts them: any term of
@@ -203,18 +236,136 @@ function without(part: Part | null, word: string, value: string | undefined): st
       return termKey({ ...kept, negated: kept.negated !== flipped });
     }
     const negated = kept.negated !== flipped;
-    const live = kept.parts.filter((child) => keep(child, false) !== null);
-    if (live.length === 0) return null;
-    if (live.length === 1) return keep(live[0]!, negated);
-    const parts = live.map((child) => keep(child, false));
+    const parts: string[] = [];
+    let only: Part | null = null;
+    for (let i = 0; i < kept.parts.length; i += 1) {
+      const child = kept.parts[i]!;
+      const formatted = keep(child, false);
+      if (formatted === null) continue;
+      if (parts.length === 0) only = child;
+      parts.push(formatted);
+    }
+    if (parts.length === 0) return null;
+    if (parts.length === 1) return negated ? keep(only!, true) : parts[0]!;
     return `${negated ? "not " : ""}${kept.join}(${parts.join(", ")})`;
   };
   return keep(part, false) ?? "nothing";
 }
 
-// The display options in effect that the option set or cleared doesn't own.
-function optionsBesides(reading: SearchReading, word: string, value: string | undefined): string {
-  const { replaced, bracketed, ...options } = displayOptionsOf(reading);
+function hasLive(part: Part | null, word: string, value: string | undefined): boolean {
+  if (!part) return false;
+  if (part.type === "term") return !isFor(part, word, value);
+  const parts = part.parts;
+  for (let i = 0; i < parts.length; i += 1) {
+    if (hasLive(parts[i]!, word, value)) return true;
+  }
+  return false;
+}
+
+// Set by unwrapWithout before returning, avoiding a pair allocation on the hot path.
+let unwrappedNegated = false;
+
+// Unwraps single-live-child groups, pushing negation through them, down to null, a live
+// term, or a group with at least two live children.
+function unwrapWithout(part: Part | null, word: string, value: string | undefined): Part | null {
+  let node = part;
+  let negated = false;
+  while (node !== null) {
+    if (node.type === "term") {
+      if (isFor(node, word, value)) {
+        unwrappedNegated = false;
+        return null;
+      }
+      unwrappedNegated = node.negated !== negated;
+      return node;
+    }
+    const parts = node.parts;
+    let only: Part | null = null;
+    let live = 0;
+    for (let i = 0; i < parts.length; i += 1) {
+      const child = parts[i]!;
+      if (hasLive(child, word, value)) {
+        live += 1;
+        if (live === 1) only = child;
+        else break;
+      }
+    }
+    if (live === 0) {
+      unwrappedNegated = false;
+      return null;
+    }
+    negated = node.negated !== negated;
+    if (live === 1) {
+      node = only;
+      continue;
+    }
+    unwrappedNegated = negated;
+    return node;
+  }
+  unwrappedNegated = false;
+  return null;
+}
+
+function sameUnwrapped(
+  aNode: Part | null,
+  aNeg: boolean,
+  bNode: Part | null,
+  bNeg: boolean,
+  word: string,
+  value: string | undefined,
+): boolean {
+  if (aNode === null || bNode === null) return aNode === bNode;
+  if (aNode.type === "term") {
+    return bNode.type === "term" && sameTerm(aNode, bNode, aNeg, bNeg);
+  }
+  if (bNode.type !== "group") return false;
+  if (aNeg !== bNeg || aNode.join !== bNode.join) return false;
+  const aParts = aNode.parts;
+  const bParts = bNode.parts;
+  let ai = 0;
+  let bi = 0;
+  for (;;) {
+    let aChild: Part | null = null;
+    while (ai < aParts.length) {
+      aChild = unwrapWithout(aParts[ai]!, word, value);
+      ai += 1;
+      if (aChild !== null) break;
+    }
+    const aChildNeg = unwrappedNegated;
+    let bChild: Part | null = null;
+    while (bi < bParts.length) {
+      bChild = unwrapWithout(bParts[bi]!, word, value);
+      bi += 1;
+      if (bChild !== null) break;
+    }
+    const bChildNeg = unwrappedNegated;
+    if (aChild === null || bChild === null) return aChild === bChild;
+    if (!sameUnwrapped(aChild, aChildNeg, bChild, bChildNeg, word, value)) return false;
+  }
+}
+
+// Structural equality for two parts after removing a display option's terms, matching
+// without(a, word, value) === without(b, word, value).
+function sameWithout(
+  a: Part | null,
+  b: Part | null,
+  word: string,
+  value: string | undefined,
+): boolean {
+  const aNode = unwrapWithout(a, word, value);
+  const aNeg = unwrappedNegated;
+  const bNode = unwrapWithout(b, word, value);
+  const bNeg = unwrappedNegated;
+  return sameUnwrapped(aNode, aNeg, bNode, bNeg, word, value);
+}
+
+// The display options in effect that the display option set or cleared doesn't own.
+function optionsBesides(
+  displayOptions: DisplayOptions,
+  word: string,
+  value: string | undefined,
+): string {
+  const { replaced, bracketed, ...options } = displayOptions;
   // Without each term's own minus sign: the reader moves one from before the brackets onto
   // a term left alone in them (`-(x)` is `-x`), and what a minus sign means for a display
   // option is already in the options in effect.
@@ -237,11 +388,68 @@ function optionsBesides(reading: SearchReading, word: string, value: string | un
   });
 }
 
+function sameOtherTerms(a: Term[], b: Term[], word: string, value: string | undefined): boolean {
+  let ai = 0;
+  let bi = 0;
+  for (;;) {
+    while (ai < a.length && isFor(a[ai]!, word, value)) ai += 1;
+    while (bi < b.length && isFor(b[bi]!, word, value)) bi += 1;
+    if (ai === a.length || bi === b.length) {
+      return ai === a.length && bi === b.length;
+    }
+    if (!sameTerm(a[ai]!, b[bi]!, false, false)) return false;
+    ai += 1;
+    bi += 1;
+  }
+}
+
+// Structural equality matching optionsBesides(before, word, value) === optionsBesides(after, word, value).
+function sameOptionsBesides(
+  before: DisplayOptions,
+  after: DisplayOptions,
+  word: string,
+  value: string | undefined,
+): boolean {
+  if (word !== "order" && before.order !== after.order) return false;
+  if (word !== "order" && word !== "direction" && before.direction !== after.direction) {
+    return false;
+  }
+  if (word !== "prefer" && before.prefer !== after.prefer) return false;
+  if (word !== "unique" && before.unique !== after.unique) return false;
+  if (value !== "unstocked" && before.unstockedShown !== after.unstockedShown) return false;
+  if (word !== "unique" && value !== "extras" && before.extrasShown !== after.extrasShown) {
+    return false;
+  }
+  return (
+    sameOtherTerms(before.replaced, after.replaced, word, value) &&
+    sameOtherTerms(before.bracketed, after.bracketed, word, value)
+  );
+}
+
 function inEffect(options: DisplayOptions, word: string, value: string): boolean {
   if (word === "include") {
     return value === "unstocked" ? options.unstockedShown : options.extrasShown;
   }
   return options[word as "order" | "direction" | "unique"] === value;
+}
+
+function countFor(terms: Term[], word: string, value: string | undefined): number {
+  let count = 0;
+  for (let i = 0; i < terms.length; i += 1) {
+    if (isFor(terms[i]!, word, value)) count += 1;
+  }
+  return count;
+}
+
+function hasFor(terms: Term[], word: string, value: string | undefined): boolean {
+  for (let i = 0; i < terms.length; i += 1) {
+    if (isFor(terms[i]!, word, value)) return true;
+  }
+  return false;
+}
+
+function describeEdit(action: "set" | "clear", word: string, value: string | undefined): string {
+  return value === undefined ? `${action} ${word}:` : `${action} ${word}:${value}`;
 }
 
 function checkReader(text: string): SearchReading | null {
@@ -264,72 +472,131 @@ function checkReader(text: string): SearchReading | null {
 }
 
 function checkWriter(reading: SearchReading): void {
-  const first = outline(reading.root);
   const written = writeSearch(reading.root);
-  const again = outline(readAnyLength(written).root);
+  const reread = readAnyLength(written);
+  if (samePart(reading.root, reread.root)) return;
+  const first = outline(reading.root);
+  const again = outline(reread.root);
   if (again === first) return;
-  const detail = `read as ${first}, written as ${JSON.stringify(written)}, which reads as ${again}`;
+  const shown = JSON.stringify(written);
+  const detail = `read as ${first}, written as ${shown}, which reads as ${again}`;
   report("writes-back-the-same", reading.text, detail);
 }
 
 // What an edit must keep: the rest of the search as read, with each term as typed, and
 // the other display options in effect.
-function kept(reading: SearchReading, word: string, value: string | undefined): string[] {
-  return [without(reading.root, word, value), optionsBesides(reading, word, value)];
-}
-
-const KEPT_NAMES = ["the rest of the search", "the other display options"];
-
 function checkKept(
   property: Property,
   before: SearchReading,
+  beforeOptions: DisplayOptions,
   after: SearchReading,
-  did: string,
-  [word, value]: [string, string | undefined],
+  afterOptions: DisplayOptions,
+  action: "set" | "clear",
+  word: string,
+  value: string | undefined,
 ): void {
-  if (before === after) return;
-  const was = kept(before, word, value);
-  const now = kept(after, word, value);
-  was.forEach((one, index) => {
-    if (one === now[index]) return;
-    const gives = JSON.stringify(after.text);
-    const detail = `${did} gives ${gives}: ${KEPT_NAMES[index]} was ${one}, now ${now[index]}`;
-    report(property, before.text, detail);
-  });
-}
-
-function checkSet(before: SearchReading, word: string, value: string): void {
-  const { text } = before;
-  const did = `set ${word}:${value}`;
-  const result = setDisplayOption(text, word, value);
-  const gives = JSON.stringify(result);
-  const after = result === text ? before : readAnyLength(result);
-  const options = displayOptionsOf(after);
-  const sameWord = (term: Term) => isFor(term, word, value);
-  const left = after.terms.filter(sameWord).length;
-  let problem: string | null = null;
-  if (!inEffect(options, word, value)) problem = "it isn't in effect";
-  else if (left !== 1) problem = `${left} terms for it are left`;
-  else if (options.bracketed.some(sameWord)) problem = "its term is inside brackets";
-  if (problem) report("set-takes-effect", text, `${did} gives ${gives}: ${problem}`);
-  checkKept("set-keeps-the-search", before, after, did, [word, value]);
-  const twice = setDisplayOption(result, word, value);
-  if (twice !== result) {
-    report("set-twice-is-once", text, `${did} gives ${gives}, and again ${JSON.stringify(twice)}`);
+  if (!sameWithout(before.root, after.root, word, value)) {
+    const was = without(before.root, word, value);
+    const now = without(after.root, word, value);
+    if (was !== now) {
+      const did = describeEdit(action, word, value);
+      const gives = JSON.stringify(after.text);
+      const detail = `${did} gives ${gives}: the rest of the search was ${was}, now ${now}`;
+      report(property, before.text, detail);
+    }
+  }
+  if (!sameOptionsBesides(beforeOptions, afterOptions, word, value)) {
+    const was = optionsBesides(beforeOptions, word, value);
+    const now = optionsBesides(afterOptions, word, value);
+    if (was !== now) {
+      const did = describeEdit(action, word, value);
+      const gives = JSON.stringify(after.text);
+      const detail = `${did} gives ${gives}: the other display options was ${was}, now ${now}`;
+      report(property, before.text, detail);
+    }
   }
 }
 
-function checkClear(before: SearchReading, word: string, value: string | undefined): void {
+function checkSet(
+  before: SearchReading,
+  beforeOptions: DisplayOptions,
+  word: string,
+  value: string,
+): void {
   const { text } = before;
-  const did = value === undefined ? `clear ${word}:` : `clear ${word}:${value}`;
+  const result = setDisplayOption(text, word, value);
+  const changed = result !== text;
+  const after = changed ? readAnyLength(result) : before;
+  const afterOptions = changed ? displayOptionsOf(after) : beforeOptions;
+  let problem: string | null = null;
+  if (!inEffect(afterOptions, word, value)) {
+    problem = "it isn't in effect";
+  } else {
+    const left = countFor(after.terms, word, value);
+    if (left !== 1) problem = `${left} terms for it are left`;
+    else if (hasFor(afterOptions.bracketed, word, value)) {
+      problem = "its term is inside brackets";
+    }
+  }
+  if (problem) {
+    const did = describeEdit("set", word, value);
+    const gives = JSON.stringify(result);
+    report("set-takes-effect", text, `${did} gives ${gives}: ${problem}`);
+  }
+  if (changed) {
+    checkKept(
+      "set-keeps-the-search",
+      before,
+      beforeOptions,
+      after,
+      afterOptions,
+      "set",
+      word,
+      value,
+    );
+  }
+  const twice = setDisplayOption(result, word, value);
+  if (twice !== result) {
+    const did = describeEdit("set", word, value);
+    const gives = JSON.stringify(result);
+    const again = JSON.stringify(twice);
+    report("set-twice-is-once", text, `${did} gives ${gives}, and again ${again}`);
+  }
+}
+
+function checkClear(
+  before: SearchReading,
+  beforeOptions: DisplayOptions,
+  word: string,
+  value: string | undefined,
+): void {
+  const { text } = before;
   const result = clearDisplayOption(text, word, value);
-  const gives = JSON.stringify(result);
-  const after = result === text ? before : readAnyLength(result);
-  const left = after.terms.filter((term) => isFor(term, word, value)).length;
-  if (left > 0) report("clear-removes", text, `${did} gives ${gives}: ${left} terms are left`);
-  checkKept("clear-keeps-the-search", before, after, did, [word, value]);
+  const changed = result !== text;
+  const after = changed ? readAnyLength(result) : before;
+  const left = countFor(after.terms, word, value);
+  if (left > 0) {
+    const did = describeEdit("clear", word, value);
+    const gives = JSON.stringify(result);
+    report("clear-removes", text, `${did} gives ${gives}: ${left} terms are left`);
+  }
+  if (changed) {
+    const afterOptions = displayOptionsOf(after);
+    checkKept(
+      "clear-keeps-the-search",
+      before,
+      beforeOptions,
+      after,
+      afterOptions,
+      "clear",
+      word,
+      value,
+    );
+  }
   const twice = clearDisplayOption(result, word, value);
   if (twice !== result) {
+    const did = describeEdit("clear", word, value);
+    const gives = JSON.stringify(result);
     const again = JSON.stringify(twice);
     report("clear-twice-is-once", text, `${did} gives ${gives}, and again ${again}`);
   }
@@ -339,8 +606,15 @@ function checkText(text: string): void {
   const reading = checkReader(text);
   if (!reading) return;
   checkWriter(reading);
-  for (const [word, value] of SETS) checkSet(reading, word, value);
-  for (const [word, value] of CLEARS) checkClear(reading, word, value);
+  const beforeOptions = displayOptionsOf(reading);
+  for (let i = 0; i < SETS.length; i += 1) {
+    const [word, value] = SETS[i]!;
+    checkSet(reading, beforeOptions, word, value);
+  }
+  for (let i = 0; i < CLEARS.length; i += 1) {
+    const [word, value] = CLEARS[i]!;
+    checkClear(reading, beforeOptions, word, value);
+  }
 }
 
 interface TextRange {
