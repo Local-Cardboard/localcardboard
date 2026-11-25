@@ -7,7 +7,7 @@ import {
   type Span,
   type Term,
 } from "./reader";
-import { canonicalValue, isDisplayOption, isSwitchOption } from "./words";
+import { canonicalValue, isDisplayOption, isSwitchOption, searchWords } from "./words";
 
 // The display options in a search text (spec #174): the search words that change how
 // results are shown, not which cards match (GLOSSARY.md, "Display option"). Beside the
@@ -83,39 +83,120 @@ export function readDisplayOptions(text: string): DisplayOptions {
   return displayOptionsOf(readAnyLength(text));
 }
 
+// Escapes regex metacharacters so a spelling or shorthand matches literally, and lets a
+// hyphen match a non-breaking hyphen too, as textAsRead reads one.
+function escapePattern(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("-", "[-\\u2011]");
+}
+
+const SIMPLE_WORD = /^[A-Za-z_](?:[A-Za-z_]|-(?!-))*$/;
+const SIMPLE_VALUE = /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/;
+
+// For each display option whose name doesn't drop underscores or hyphens, a quick check
+// for whether any spelling of it (or shorthand, for unique:) appears in a text. When it
+// doesn't match, readAnyLength(text) can hold no term for that word.
+const DISPLAY_OPTION_MENTION = new Map<string, RegExp>();
+const SWITCH_VALUE_MENTION = new Map<string, Map<string, RegExp>>();
+const PLAIN_DISPLAY_OPTIONS = new Set<string>();
+for (const [word, spec] of Object.entries(searchWords)) {
+  if (spec.kind !== "display-option") continue;
+  if (!spec.dropsFromName) {
+    const spellings = [word, ...(spec.aliases ?? [])].map(escapePattern);
+    if (word === "unique") {
+      for (const shorthand of SHORTHANDS.keys()) spellings.push(escapePattern(shorthand));
+    }
+    DISPLAY_OPTION_MENTION.set(word, new RegExp(spellings.join("|"), "i"));
+    if (!spec.comparesNumbers && SIMPLE_WORD.test(word)) PLAIN_DISPLAY_OPTIONS.add(word);
+  }
+  if (spec.switches && !spec.dropsFromValue && spec.values) {
+    const values = new Map<string, RegExp>();
+    for (const [canonical, valueSpec] of Object.entries(spec.values)) {
+      const spellings = [canonical, ...(valueSpec.aliases ?? [])].map(escapePattern);
+      values.set(canonical, new RegExp(spellings.join("|"), "iu"));
+    }
+    SWITCH_VALUE_MENTION.set(word, values);
+  }
+}
+
+function mightMention(text: string, word: string, canonical: string | undefined): boolean {
+  const mention = DISPLAY_OPTION_MENTION.get(word);
+  if (mention && !mention.test(text)) return false;
+  if (canonical !== undefined) {
+    const valueMention = SWITCH_VALUE_MENTION.get(word)?.get(canonical);
+    if (valueMention && !valueMention.test(text)) return false;
+  }
+  return true;
+}
+
 // The display options in a reading, for the search engine, which has read the text
 // already: its `replaced` and `bracketed` are the reading's own terms.
 export function displayOptionsOf(reading: SearchReading): DisplayOptions {
   // Each word's last term, the one that counts.
-  const counted = new Map<string, Term>();
-  for (const term of reading.terms.filter(lastOneCounts)) counted.set(term.word, term);
+  let counted: Map<string, Term> | undefined;
+  let hasReplaced = false;
+  let uniqueArt = false;
+  let extrasShown = false;
+  let unstocked: Term[] | undefined;
+  const bracketed: Term[] = [];
+  const hasBrackets = reading.brackets.length > 0;
+
+  for (const term of reading.terms) {
+    if (!isDisplayOption(term.word)) continue;
+    if (hasBrackets && term.comparison === ":" && isBracketed(reading, term)) {
+      bracketed.push(term);
+    }
+    if (term.treatment.kind !== "searched") continue;
+    if (isSwitchOption(term.word)) {
+      if (term.word === "include") {
+        const includeValue = canonicalValue("include", term.value);
+        if (includeValue === "unstocked") {
+          unstocked ??= [];
+          unstocked.push(term);
+        } else if (includeValue === "extras") {
+          extrasShown = true;
+        }
+      }
+      continue;
+    }
+    counted ??= new Map();
+    if (counted.has(term.word)) hasReplaced = true;
+    counted.set(term.word, term);
+    if (term.word === "unique" && !uniqueArt && canonicalValue("unique", term.value) === "art") {
+      uniqueArt = true;
+    }
+  }
+
   const value = (word: string) => {
-    const term = counted.get(word);
+    const term = counted?.get(word);
     return term && canonicalValue(word, term.value);
   };
   const order = value("order") ?? "name";
-  const undone = termsUnderMinus(reading.root);
-  const uniqueArt = reading.terms.some(
-    (term) =>
-      lastOneCounts(term) &&
-      term.word === "unique" &&
-      canonicalValue("unique", term.value) === "art",
-  );
+  let unstockedShown = false;
+  if (unstocked) {
+    const undone = termsUnderMinus(reading.root);
+    for (const term of unstocked) {
+      if (term.negated === undone.has(term)) {
+        unstockedShown = true;
+        break;
+      }
+    }
+  }
+  const replaced: Term[] = [];
+  if (hasReplaced && counted) {
+    for (const term of reading.terms) {
+      if (lastOneCounts(term) && counted.get(term.word) !== term) replaced.push(term);
+    }
+  }
+
   return {
     order,
     direction: (value("direction") as Direction | undefined) ?? defaultDirection(order),
     prefer: value("prefer"),
     unique: value("unique") ?? "cards",
-    unstockedShown: includes(reading, "unstocked").some(
-      (term) => term.negated === undone.has(term),
-    ),
-    extrasShown: includes(reading, "extras").length > 0 || uniqueArt,
-    replaced: reading.terms.filter(
-      (term) => lastOneCounts(term) && counted.get(term.word) !== term,
-    ),
-    bracketed: reading.terms.filter(
-      (term) => isDisplayOption(term.word) && term.comparison === ":" && isBracketed(reading, term),
-    ),
+    unstockedShown,
+    extrasShown: extrasShown || uniqueArt,
+    replaced,
+    bracketed,
   };
 }
 
@@ -156,21 +237,24 @@ function termsUnderMinus(root: Part | null): Set<Term> {
   return under;
 }
 
-// The search's include: terms with the value, by any of its spellings, with a minus
-// sign or without.
-function includes(reading: SearchReading, value: string): Term[] {
-  return reading.terms.filter(
-    (term) =>
-      term.word === "include" &&
-      term.treatment.kind === "searched" &&
-      canonicalValue("include", term.value) === value,
-  );
+function isBracketed(reading: SearchReading, term: Term): boolean {
+  for (const { start, end } of reading.brackets) {
+    if (start <= term.span.start && term.span.end <= end) return true;
+  }
+  return false;
 }
 
-function isBracketed(reading: SearchReading, term: Term): boolean {
-  return reading.brackets.some(
-    ({ start, end }) => start <= term.span.start && term.span.end <= end,
-  );
+// Whether `text` already ends with `word:canonical` outside quotes and brackets, with no
+// earlier mention of the display option — the common case when setting a display option
+// that is already set.
+function alreadyAtEnd(text: string, word: string, canonical: string, termText: string): boolean {
+  if (!PLAIN_DISPLAY_OPTIONS.has(word) || !SIMPLE_VALUE.test(canonical)) return false;
+  if (!text.endsWith(termText)) return false;
+  if (text.length === termText.length) return true;
+  const before = text.length - termText.length - 1;
+  if (text.charCodeAt(before) !== 32) return false;
+  const prefix = text.slice(0, before);
+  return !prefix.includes('"') && !prefix.includes("(") && !mightMention(prefix, word, canonical);
 }
 
 // Sets a display option, for M5's sort selector and "show cards no shop has" switch
@@ -185,15 +269,32 @@ function isBracketed(reading: SearchReading, term: Term): boolean {
 // into the text after it; the search area is never written (decision 74).
 export function setDisplayOption(text: string, word: string, value: string): string {
   const canonical = listedValue(word, value);
+  const termText = `${word}:${canonical}`;
+  if (!mightMention(text, word, canonical)) {
+    if (!text.includes('"') && !text.includes("(")) return appendText(text, "", termText);
+    return append(readAnyLength(text), termText);
+  }
+  if (alreadyAtEnd(text, word, canonical, termText)) return text;
   const reading = readAnyLength(text);
-  const terms = reading.terms.filter((term) => isFor(term, word, canonical));
-  const first = terms.find((term) => !isBracketed(reading, term));
-  const doomed = new Set(terms.filter((term) => term !== first));
+  let first: Term | undefined;
+  let doomed: Set<Term> | undefined;
+  for (const term of reading.terms) {
+    if (!isFor(term, word, canonical)) continue;
+    if (first === undefined && !isBracketed(reading, term)) {
+      first = term;
+    } else {
+      doomed ??= new Set();
+      doomed.add(term);
+    }
+  }
   if (!first) {
-    return append(readAnyLength(edit(text, deletions(reading, doomed))), `${word}:${canonical}`);
+    const after = doomed ? readAnyLength(edit(text, deletions(reading, doomed))) : reading;
+    return append(after, termText);
   }
   const typed = SHORTHANDS.has(first.typed) ? word : first.typed;
-  const replacement = { span: first.span, text: `${typed}:${canonical}` };
+  const replacementText = `${typed}:${canonical}`;
+  if (!doomed) return replaceOne(text, first.span, replacementText);
+  const replacement = { span: first.span, text: replacementText };
   return edit(text, [replacement, ...deletions(reading, doomed)]);
 }
 
@@ -206,9 +307,16 @@ export function clearDisplayOption(text: string, word: string, value?: string): 
     throw new Error(`clearing ${word}: needs the value to clear`);
   }
   const canonical = value === undefined ? undefined : listedValue(word, value);
+  if (!mightMention(text, word, canonical)) return text;
   const reading = readAnyLength(text);
-  const doomed = reading.terms.filter((term) => isFor(term, word, canonical));
-  return edit(text, deletions(reading, new Set(doomed)));
+  let doomed: Set<Term> | undefined;
+  for (const term of reading.terms) {
+    if (!isFor(term, word, canonical)) continue;
+    doomed ??= new Set();
+    doomed.add(term);
+  }
+  if (!doomed) return text;
+  return edit(text, deletions(reading, doomed));
 }
 
 // The value's canonical spelling. A word that's no display option, or a value it doesn't
@@ -235,9 +343,29 @@ interface Edit {
 }
 
 function append(reading: SearchReading, termText: string): string {
-  if (reading.text.trim() === "") return termText;
-  const text = reading.text + reading.unclosed;
-  return SPACE_AT_END.test(text) ? text + termText : `${text} ${termText}`;
+  return appendText(reading.text, reading.unclosed, termText);
+}
+
+function appendText(text: string, unclosed: string, termText: string): string {
+  if (text.trim() === "") return termText;
+  const closed = unclosed === "" ? text : text + unclosed;
+  return SPACE_AT_END.test(closed) ? closed + termText : `${closed} ${termText}`;
+}
+
+function replaceOne(text: string, span: Span, replacement: string): string {
+  const next = text[span.end];
+  const spaced = next !== undefined && !ENDS_A_PLAIN_VALUE.test(next);
+  const apart = span.start > 0 && RUNS_ON.test(textAsRead(text[span.start - 1]!));
+  if (
+    !apart &&
+    !spaced &&
+    span.end - span.start === replacement.length &&
+    text.startsWith(replacement, span.start)
+  ) {
+    return text;
+  }
+  const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
+  return text.slice(0, span.start) + written + text.slice(span.end);
 }
 
 const SPACE_AT_END = /\s$/;
