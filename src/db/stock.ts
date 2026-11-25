@@ -289,8 +289,8 @@ export interface CopiesAtShop {
   lang: string;
   // Null when the shop says only that it has the printing in stock.
   quantity: number | null;
-  // Null when the shop gives no price. A whole number, read as float8: the column's
-  // highest shop price is past an integer's range in cents.
+  // Null when the shop gives no price. A whole number, read as float8: the column takes
+  // shop prices past an integer's range in cents.
   shopPriceCents: number | null;
 }
 

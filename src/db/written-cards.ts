@@ -37,7 +37,6 @@ export type WrittenCard =
   | { found: "digital-only" }
   | { found: "none" };
 
-// Extras are found by name only in these sections: a deck's tokens, planes and schemes.
 const SECTIONS_WITH_EXTRAS: ReadonlySet<DeckSection> = new Set(["tokens", "planes", "schemes"]);
 
 type WrittenEntry = Pick<
@@ -56,8 +55,6 @@ interface PrintingFound {
 interface Answers {
   by_id: (PrintingFound & { content_warning: boolean; shown: boolean }) | null;
   by_digital: { card_key: string } | null;
-  // A shown printing's name, of the card a printing found by ID that isn't shown, or a
-  // digital-only one, stands for.
   shown_name: string | null;
   by_number: PrintingFound | null;
   by_name: { cardKey: string; name: string }[] | null;
@@ -143,7 +140,6 @@ function provenBy(found: PrintingFound): ProvenPrinting {
   };
 }
 
-// The columns of a printing found, read through cardPrinting.
 const printingFound = sql`${cardKey}::text AS card_key, ${cardPrinting.name} AS name,
   ${cardPrinting.scryfallId}::text AS scryfall_id, ${cardPrinting.setCode} AS set_code,
   ${cardPrinting.collectorNumber} AS collector_number`;
@@ -151,16 +147,13 @@ const printingFound = sql`${cardKey}::text AS card_key, ${cardPrinting.name} AS 
 // Its exact names (decision 123) hold the entry's name, folded as a typed `!` name is.
 const isNamed = sql`${exactNamesOf(cardPrinting)} @> ARRAY[entry.name]`;
 
-// Each way after the first runs only for an entry the ways before it left unanswered.
 const answeredById = sql`by_id.scryfall_id IS NOT NULL`;
 const answeredByDigitalId = sql`by_digital.card_key IS NOT NULL`;
 
-// 1. The printing with the entry's Scryfall ID, shown or not.
 const byId = sql`SELECT ${printingFound}, ${cardPrinting.contentWarning} AS content_warning,
     ${isShown} AS shown
   FROM ${cardPrinting} WHERE ${cardPrinting.scryfallId} = entry.scryfall_id`;
 
-// 2. A digital-only printing with the entry's Scryfall ID: its card.
 const digitalCardKey = cardKeyOf(digitalPrinting.oracleId, digitalPrinting.scryfallId);
 const byDigitalId = sql`SELECT ${digitalCardKey}::text AS card_key
   FROM ${digitalPrinting}
@@ -174,10 +167,9 @@ const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
     AND (${answeredById} OR ${answeredByDigitalId}) AND ${ofFoundCard} AND ${isShown}
   LIMIT 1`;
 
-// 3. The shown printing with the entry's set code and collector number, and its name,
-// the collector number as written before one in other capitals: a Japanese printing,
-// which we don't hold, is found as the one we hold with its number (Swords to Plowshares
-// sta 10).
+// The collector number as written comes before one in other capitals. An ID of a
+// Japanese printing, which we don't hold, finds the one we hold with its number here
+// (Swords to Plowshares sta 10).
 const sameNumber = sql`${cardPrinting.collectorNumber} = entry.collector_number`;
 const bySetAndNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
   WHERE NOT ${answeredById} AND NOT ${answeredByDigitalId}
@@ -187,9 +179,9 @@ const bySetAndNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
   ORDER BY ${sameNumber} DESC
   LIMIT 1`;
 
-// 4. The cards with a shown printing of the entry's name: a whole name before a face's
+// The cards with a shown printing of the entry's name: a whole name before a face's
 // (Swords to Plowshares is a face of Emeritus of Truce too), then with a printing in the
-// entry's set, if it gives one. Extras only in a section that takes them: Plains has 23
+// entry's set, if it gives one. Extras only on a board that takes them: Plains has 23
 // art-series printings.
 const isWholeName = sql`${nameAsMatched(sql`${cardPrinting.name}`)} = entry.name`;
 const inEntrySet = sql`COALESCE(${cardPrinting.setCode} = lower(entry.set_code), false)`;

@@ -14,11 +14,6 @@ import {
   tulsaArea,
 } from "./search-fixtures";
 
-// Checking a deck (decision 127): each counted entry's card found, its stock read for
-// the counted shops, and the shops ranked by the copies they cover. Downtown has one
-// Shock and a Lightning Bolt, Midtown only Emeritus of Conflict // Lightning Bolt, Oklahoma
-// City four Shocks and a Firebolt, and the unlisted shop nine Shocks.
-
 let database: TestDatabase;
 
 beforeAll(async () => {
@@ -85,7 +80,7 @@ describe("checking a deck", () => {
     expect(check.truncated).toBe(false);
   });
 
-  it("counts the optional sections only when the player includes them", async () => {
+  it("counts the optional boards only when the player includes them", async () => {
     expect(await shopsCovering({ include: new Set(["maybe"]) })).toEqual([
       "test-oklahoma-city 3",
       "test-downtown 2",

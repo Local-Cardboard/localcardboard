@@ -6,9 +6,7 @@ import { findWrittenCards, type WrittenCard } from "@/db/written-cards";
 import { coverDeck, type DeckCover, type Need, type PrintingMode } from "./cover";
 import { includedSections, type DeckEntry, type DeckList, type OptionalSection } from "./deck-list";
 
-// Checking a deck (glossary): its counted entries' cards found, and the counted shops
-// ranked by the copies they cover. Every read shares one time limit, as a search's do
-// (decision 71).
+// Every read of a check shares one time limit, as a search's do (decision 71).
 const TIME_LIMIT_MS = 5_000;
 
 export interface DeckCheckOptions {
@@ -33,6 +31,8 @@ export type DeckCheck =
     }
   | { ok: false; refusal: "timed-out" };
 
+// Checks a deck (decision 127): finds its counted entries' cards and ranks the counted
+// shops by the copies they cover.
 export async function checkDeck(
   db: Db,
   deck: DeckList,

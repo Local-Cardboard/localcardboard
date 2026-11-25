@@ -83,8 +83,7 @@ export function coverDeck<S extends Shop>(
   return { exactShortfall, shops: covers.sort(byCover) };
 }
 
-// A stock line, with the copies left on it once earlier needs took theirs.
-interface Pool {
+interface LineLeft {
   line: Copies;
   left: number;
 }
@@ -95,11 +94,8 @@ function coverAtShop<S extends Shop>(
   lines: readonly Copies[],
   mode: PrintingMode,
 ): ShopCover<S> {
-  // Needs of one card share its copies, and with exact printings needs of one printing
-  // share that printing's. A need naming a printing takes first, so it gets that
-  // printing on a tie.
-  const pools = new Map<string, Pool[]>();
-  const poolOf = (need: Need): Pool[] => {
+  const pools = new Map<string, LineLeft[]>();
+  const poolOf = (need: Need): LineLeft[] => {
     const key = mode === "exact" ? need.printing : need.cardKey;
     if (key === null) return [];
     let pool = pools.get(key);
@@ -111,18 +107,15 @@ function coverAtShop<S extends Shop>(
     }
     return pool;
   };
-  const namesNoPrinting = (place: number) => Number(needs[place]!.printing === null);
-  const order = [...needs.keys()].sort((a, b) => namesNoPrinting(a) - namesNoPrinting(b));
-
   const covers: NeedCover[] = Array.from({ length: needs.length });
   let pricedSubtotalCents = 0;
   let unpricedCopies = 0;
-  for (const place of order) {
+  for (const place of needsNamingAPrintingFirst(needs)) {
     const need = needs[place]!;
     const pool = poolOf(need);
     const { quantity } = need.entry;
     let covered = 0;
-    for (const copies of [...pool].sort(cheapestFor(need.printing))) {
+    for (const copies of pool.toSorted(cheapestFor(need.printing))) {
       const taken = Math.min(copies.left, quantity - covered);
       if (taken === 0) continue;
       copies.left -= taken;
@@ -147,13 +140,18 @@ function coverAtShop<S extends Shop>(
   };
 }
 
-// Cheapest first, a copy with no shop price after every priced one, and the printing
-// the entry names first among copies at one shop price.
+// The needs' places, those naming a printing first, so each takes its own printing from
+// copies at one shop price before a need naming none can.
+function needsNamingAPrintingFirst(needs: readonly Need[]): number[] {
+  const namesNone = (place: number) => Number(needs[place]!.printing === null);
+  return [...needs.keys()].sort((a, b) => namesNone(a) - namesNone(b));
+}
+
 function cheapestFor(printing: string | null) {
-  const unpriced = (pool: Pool) => Number(pool.line.shopPriceCents === null);
-  const price = (pool: Pool) => pool.line.shopPriceCents ?? 0;
-  const otherPrinting = (pool: Pool) => Number(pool.line.scryfallId !== printing);
-  return (a: Pool, b: Pool): number =>
+  const unpriced = ({ line }: LineLeft) => Number(line.shopPriceCents === null);
+  const price = ({ line }: LineLeft) => line.shopPriceCents ?? 0;
+  const otherPrinting = ({ line }: LineLeft) => Number(line.scryfallId !== printing);
+  return (a: LineLeft, b: LineLeft): number =>
     unpriced(a) - unpriced(b) || price(a) - price(b) || otherPrinting(a) - otherPrinting(b);
 }
 

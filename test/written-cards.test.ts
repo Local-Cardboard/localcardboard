@@ -15,9 +15,6 @@ import {
   searchLines,
 } from "./search-fixtures";
 
-// How a deck list's entries are found (decision 127): by Scryfall ID, by a digital-only
-// printing's ID, by set code and collector number, or by name.
-
 let database: TestDatabase;
 
 const oracleIdOf = (line: string) => (JSON.parse(line) as { oracle_id: string }).oracle_id;
@@ -25,14 +22,12 @@ const idOf = (line: string) => (JSON.parse(line) as { id: string }).id;
 
 const shock = searchLine("Shock");
 const superlatorium = criteriaLines.find((line) => line.includes('"The Superlatorium"'))!;
-// A digital-only printing of Shock, which has a paper one.
 const digitalShock = editedLine(shock, 301, { digital: true, games: ["arena"], set: "ana" });
 // Another attraction named The Superlatorium, as Unfinity prints six.
 const otherSuperlatorium = editedLine(superlatorium, 302, {
   oracle_id: syntheticId(303),
   set: "zzz",
 });
-// Shock printed with a collector number in capitals.
 const shockInCapitals = editedLine(shock, 304, { set: "zzz", collector_number: "S304" });
 
 const NOT_OURS = syntheticId(999);
@@ -146,7 +141,7 @@ describe("an entry's name", () => {
     );
   });
 
-  it("finds an extra only in the tokens, planes and schemes sections", async () => {
+  it("finds an extra only in the tokens, planes and schemes boards", async () => {
     expect(await found({ name: "All in Good Time" })).toEqual({ found: "none" });
     expect(await found({ name: "All in Good Time", section: "schemes" })).toMatchObject({
       found: "card",

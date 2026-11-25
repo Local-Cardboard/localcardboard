@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Copies, coverDeck, type Need, type PrintingMode } from "@/lib/deck/cover";
 
-// Which counted shops cover a deck list's copies (decision 127), in code with no
-// database: copies taken cheapest first, unknown counts and missing shop prices kept
-// apart, and the shops ranked by the copies they cover, then by distance.
-
 const BOLT = "bolt-card";
 const SHOCK = "shock-card";
 const M11 = "bolt-m11";
@@ -33,7 +29,6 @@ const copies = (
 const downtown = { slug: "downtown", distanceMiles: 0.7 };
 const midtown = { slug: "midtown", distanceMiles: 5.6 };
 
-// The one shop's cover, each need's without the need itself.
 function coverAt(needs: Need[], lines: Copies[], mode: PrintingMode = "any") {
   const [cover] = coverDeck(needs, lines, [downtown], mode).shops;
   const { covered, mayHaveMore, pricedSubtotalCents, unpricedCopies } = cover!;
