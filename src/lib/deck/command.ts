@@ -203,10 +203,12 @@ try {
       lines.push(`Shops, most copies covered first:`);
       for (const cover of covering) lines.push(...describeShop(cover, counted));
       const none = check.cover.shops.length - covering.length;
-      if (none > 0) lines.push(`  ${none} more counted shops cover none`);
+      if (none === 1) lines.push("  1 more counted shop covers none");
+      if (none > 1) lines.push(`  ${none} more counted shops cover none`);
       if (check.shopsLeftOut > 0) {
-        const leftOut = `${check.shopsLeftOut} counted shops left out`;
-        lines.push(`Stock read stopped at its most lines: ${leftOut}`);
+        const leftOut =
+          check.shopsLeftOut === 1 ? "1 counted shop" : `${check.shopsLeftOut} counted shops`;
+        lines.push(`Stock read stopped at its most lines: ${leftOut} left out`);
       }
       console.log(lines.join("\n"));
     } finally {

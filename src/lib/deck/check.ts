@@ -58,10 +58,8 @@ export async function checkDeck(
         : [],
     );
     const cardKeys = [...new Set(needs.map(({ cardKey }) => cardKey))];
-    const [stock, shops] = await Promise.all([
-      read((tx) => cardsStock(tx, cardKeys, { area, most: mostStockLines })),
-      read((tx) => listCountedShops(tx, { area })),
-    ]);
+    const stock = await read((tx) => cardsStock(tx, cardKeys, { area, most: mostStockLines }));
+    const shops = await read((tx) => listCountedShops(tx, { area }));
     const reached = shopsBefore(shops, stock.firstShopLeftOut);
     const cover = coverDeck(needs, stock.copies, reached, mode);
     return { ok: true, entries, cover, shopsLeftOut: shops.length - reached.length };

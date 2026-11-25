@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { checkDeck, type DeckCheckOptions } from "@/lib/deck/check";
 import type { DeckEntry, DeckList } from "@/lib/deck/deck-list";
@@ -124,6 +126,28 @@ describe("checking a deck", () => {
       "test-midtown 0",
     ]);
     expect(check.shopsLeftOut).toBe(1);
+  });
+
+  it("runs inside the caller's transaction, leaving its timeout in place", async () => {
+    await database.db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL statement_timeout = '9s'`);
+      const check = await checkDeck(tx, deck);
+      if (!check.ok) throw new Error(check.refusal);
+      expect(check.cover.shops.map(({ shop, covered }) => `${shop.slug} ${covered}`)).toEqual([
+        "test-downtown 2",
+        "test-oklahoma-city 2",
+        "test-midtown 0",
+      ]);
+      const [setting] = await rows<{ timeout: string }>(
+        tx,
+        sql`SELECT current_setting('statement_timeout') AS timeout`,
+      );
+      expect(setting).toEqual({ timeout: "9s" });
+      // With no card found, the stock read sends no statement.
+      const none = await checkDeck(tx, deckOf([notACard]));
+      if (!none.ok) throw new Error(none.refusal);
+      expect(none.cover.shops.map(({ covered }) => covered)).toEqual([0, 0, 0]);
+    });
   });
 
   it("is refused past its time limit", async () => {
