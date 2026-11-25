@@ -1,7 +1,8 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet } from "@/db/schema";
+import { readValue } from "@/lib/search/read";
 import type { Part, Term } from "@/lib/search/reader";
-import { canonicalValue } from "@/lib/search/words";
+import { canonicalValue, setsNamed } from "@/lib/search/words";
 import { blockCondition, setGroupCondition } from "./blocks";
 import { inList } from "./compare";
 import { funnyPrinting } from "./joke-printings";
@@ -174,13 +175,14 @@ function hasExtra(matches: SQL): SQL {
   return sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
 }
 
-// s: shows the extras of each set it names between commas by its code as typed, never by
-// its name, negated too (s:hho, -s:tdmu). Scryfall's s:sld gives 1,827 cards and
+// s: shows the extras of each set it names (setsNamed) by its code as typed, never by its
+// name, negated too (s:hho, -s:tdmu). Scryfall's s:sld gives 1,827 cards and
 // s:secretlair and s:"secret lair drop" 1,793 (1,827 with extras; Nov 3, 2026; #167).
 // s:SLD and s:"sld" give s:sld's 1,859 cards, and s:s_ld, which finds sld's printings,
-// 1,822; s:sld,m19 gives 2,125, and s:secretlair,m19 2,088 (Nov 24, 2026; #635).
+// 1,822; s:sld,m19 gives 2,125, and s:secretlair,m19 2,088; t:pest s:"stx, tstx" gives 2
+// cards, as s:stx,tstx does, and s:" tstx" 1 (Nov 24, 2026; #635).
 function setCodesShow(value: string): SQL[] {
-  return value.split(",").map((typed) => {
+  return readValue(setsNamed(value), "s").map((typed) => {
     const code = sql`lower(${typed})`;
     const byCode = sql`(EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${code})
       OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = ${code}))`;

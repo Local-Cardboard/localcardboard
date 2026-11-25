@@ -319,10 +319,10 @@ describe("extras", () => {
   });
 
   it("show for a set s: names by its code with spaces around it (#635)", async () => {
-    // Scryfall: t:pest s:stx,tstx, s:"stx, tstx", s:'stx, tstx', e:"stx, tstx",
-    // edition:"stx ,tstx" and s:"stx,.,tstx" give 2 cards, the tstx Pest token among them,
-    // and s:" tstx", s:"tstx ", s:" tstx " and set:" tstx" give it alone; t:pest
-    // -s:" tdtk" and -s:"m19, tdtk" give 11, as t:pest does with extras (Nov 24, 2026).
+    // Scryfall: t:pest s:"stx, tstx", s:'stx, tstx', e:"stx, tstx", edition:"stx ,tstx"
+    // and s:"stx,.,tstx" give 2 cards, as s:stx,tstx does, and s:" tstx", s:"tstx ",
+    // s:" tstx " and set:" tstx" 1; t:pest -s:" tdtk" and -s:"m19, tdtk" give 11, as
+    // -s:tdtk,m19 does (Nov 24, 2026).
     for (const text of [
       's:"ugl, hho"',
       "s:'ugl, hho'",

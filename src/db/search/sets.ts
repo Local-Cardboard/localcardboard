@@ -3,7 +3,7 @@ import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { readValue } from "@/lib/search/read";
 import { readNumber } from "@/lib/search/stats";
-import { canonicalValue, setsNamed } from "@/lib/search/words";
+import { canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
 import { operator } from "./compare";
 import { member, named, setsOf, setTypeIs } from "./set-lookup";
 import type { WordGroup } from "./word-group";
@@ -26,12 +26,13 @@ function setCodeCondition(term: Term): SQL {
   return sql`(${anySet})`;
 }
 
-// The printings in the set `value` names, whatever its capitals: by its code, its name
-// squashed or one of Scryfall's nicknames, as `b:` and `g:` name one (set-lookup.ts;
-// Scryfall's s:zendikar finds zen's printings, and s:zendi nothing). A set code no
-// printing has finds nothing, with no warning, as on Scryfall (`t:pest or s:zzz` finds
-// the 8 Pests; all Oct 30, 2026).
-export function setNamed(value: string): SQL {
+// The printings in a set of an s: value (setsNamed), read without the marks s: drops,
+// whatever its capitals: by its code, its name squashed or one of Scryfall's nicknames,
+// as `b:` and `g:` name one (set-lookup.ts; Scryfall's s:zendikar finds zen's printings,
+// and s:zendi nothing). A set code no printing has finds nothing, with no warning, as on
+// Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026).
+export function setNamed(typed: string): SQL {
+  const value = valueAsRead("s", typed);
   const byName = setsOf(value, sql`${member.code} = ${named.code}`);
   return sql`(${cardPrinting.setCode} = lower(${value}) OR ${byName})`;
 }

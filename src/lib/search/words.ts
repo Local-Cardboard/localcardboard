@@ -788,16 +788,19 @@ export function valueAsRead(word: string, value: string): string {
   return marks ? value.replace(marks, "") : value;
 }
 
-// The sets an s: value names, as Scryfall reads it: without the marks s: drops, split at
-// its commas, a comma at the end left out. t:dragon s:dtk,m19 gives s:dtk's 26 cards and
-// s:m19's 13, 39 in all, and s:dtk, and s:dtk,. give 26; a comma with no set before it
-// names none, and Scryfall ignores the term: s:,dtk, s:dtk,,m19 and s:, give t:dragon's
-// 428, "You must provide at least one set code" (Nov 24, 2026; #635).
+// The sets an s: value names, as Scryfall reads it: split at its commas, the commas at the
+// end left out, then each set without the spaces around it, a tab or a no-break space
+// too; s: drops its marks from each set only when it looks the set up. t:dragon s:dtk,m19
+// gives s:dtk's 26 cards and s:m19's 13, 39 in all; s:dtk, and s:"dtk ," give 26; a set
+// made only of marks names none (s:. and s:! nothing, s:dtk,.,m19 39). A set left blank
+// ignores the term: s:,dtk, s:dtk,,m19, s:, s:" " and s:"dtk, " give t:dragon's 428,
+// "You must provide at least one set code" (Nov 24, 2026; #635).
 export function setsNamed(value: string): Read<string[]> {
-  const sets = valueAsRead("s", value).split(",");
-  while (sets.at(-1) === "") sets.pop();
+  const typed = value.split(",");
+  while (typed.at(-1) === "") typed.pop();
+  const sets = typed.map((set) => set.trim());
   if (sets.length > 0 && !sets.includes("")) return { ok: true, value: sets };
-  return { ok: false, problem: `"${value}" has a comma with no set before it` };
+  return { ok: false, problem: `"${value}" leaves a set blank` };
 }
 
 const wordSpellings = spellings(searchWords, (spelling) => spelling);
