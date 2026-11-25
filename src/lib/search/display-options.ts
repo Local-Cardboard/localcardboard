@@ -3,6 +3,7 @@ import {
   SHORTHANDS,
   type Part,
   type SearchReading,
+  textAsRead,
   type Span,
   type Term,
 } from "./reader";
@@ -300,7 +301,7 @@ function edit(text: string, edits: Edit[]): string {
       replacement === ""
         ? joins(result[span.start - 1], next)
         : next !== undefined && !ENDS_A_PLAIN_VALUE.test(next);
-    const apart = replacement !== "" && RUNS_ON.test(result[span.start - 1] ?? "");
+    const apart = replacement !== "" && RUNS_ON.test(textAsRead(result[span.start - 1] ?? ""));
     const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
     return result.slice(0, span.start) + written + result.slice(span.end);
   }, text);

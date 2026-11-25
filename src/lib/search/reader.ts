@@ -111,7 +111,7 @@ export function readSearch(text: string): SearchReading | Refused {
 
 // The reader without the length limit, for the writer.
 export function readAnyLength(text: string): SearchReading {
-  const reader = new Reader(text);
+  const reader = new Reader(textAsRead(text));
   const root = reader.level(0);
   const terms: Term[] = [];
   const collect = (part: Part | null) => {
@@ -128,6 +128,20 @@ export function readAnyLength(text: string): SearchReading {
     brackets: reader.brackets,
     unclosed: (reader.openQuote ? '"' : "") + ")".repeat(reader.openBrackets),
   };
+}
+
+// Scryfall reads a typed non-breaking hyphen (U+2011) as a hyphen wherever it stands,
+// and no other dash: `t:goblin ‑c:r` finds the 65 cards of `t:goblin -c:r`, and
+// `o:non‑human date<2026-11-01` the 33 of `o:non-human`, where `t:goblin ‐c:r`
+// (U+2010), `‒c:r` (U+2012) and `−c:r` (U+2212) find nothing (Nov 24, 2026, #616). Nor
+// does it pair with a hyphen into an em dash, as two hyphens do: `t:dragon o:"‑‑"` and
+// `o:"-‑"` find nothing, where `o:"--"` finds 43 cards. Ours reads any two hyphens as an
+// em dash, so one beside a hyphen stays a mark of its own (research note §2, "A
+// non-breaking hyphen"; #642).
+const NON_BREAKING_HYPHEN = /(?<![-\u2011])\u2011(?![-\u2011])/g;
+
+export function textAsRead(text: string): string {
+  return text.replace(NON_BREAKING_HYPHEN, "-");
 }
 
 // A search word and its comparison, e.g. `usd>=`. A hyphen after the word's first

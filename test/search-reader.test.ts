@@ -1342,6 +1342,71 @@ describe("the marks six words drop from a value, and where an is: value ends (#6
   });
 });
 
+describe("a non-breaking hyphen (#616)", () => {
+  const NON_BREAKING_HYPHEN = "\u2011";
+
+  it("reads it as a hyphen wherever it stands", () => {
+    // Scryfall, each search with a non-breaking hyphen in place of each hyphen but a
+    // date's: t:goblin -c:r and -(c:r) find 65 cards, t:pest -blex 7, t:pest
+    // flavor-text:x 2 and -flavor-text:x 8, t:dragon is:surge-foil date<2026-11-01 11,
+    // t:creature pow=-1 3, s:plst cn:"XLN-178" Blossom Dryad, t:dragon s:d-tk 26 and
+    // t:goblin c:r-g date<2026-11-01 25, as with hyphens; with date<2026-11-01,
+    // o:non-human 33, o:"-3:" 103 and fo:non-human 67; t:"assembly-worker" 12,
+    // ft:"peat-filled", name:/meta-crisis/ and !"Lim-Dûl's Hex" 1 each, and lim-dul 8.
+    // t:goblin - c:r and goblin - find nothing, with a hyphen or not (Nov 24, 2026).
+    const texts = [
+      "t:goblin -c:r",
+      "t:goblin -(c:r)",
+      "t:goblin - c:r",
+      "goblin -",
+      "t:pest -blex",
+      "flavor-text:x",
+      "-flavor-text:x",
+      "is:surge-foil",
+      "pow=-1",
+      'cn:"XLN-178"',
+      "s:d-tk",
+      "c:r-g",
+      "o:non-human",
+      'o:"-3:"',
+      "fo:non-human",
+      't:"assembly-worker"',
+      'ft:"peat-filled"',
+      "name:/meta-crisis/",
+      '!"Lim-Dûl\'s Hex"',
+      "lim-dul",
+    ];
+    for (const text of texts) {
+      const typed = text.replaceAll("-", NON_BREAKING_HYPHEN);
+      const [reading, hyphens] = [read(typed), read(text)];
+      expect([reading.root, reading.skipped], typed).toEqual([hyphens.root, hyphens.skipped]);
+    }
+  });
+
+  it("never pairs one with a hyphen into an em dash", () => {
+    // Scryfall finds nothing for t:dragon o:"‑‑", o:"-‑", o:‑‑ or o:/‑‑/, where
+    // o:"--" finds 43 cards, and t:pest -‑blex gives the 7 Pests but Blex (Nov 24, 2026).
+    const pair = `${NON_BREAKING_HYPHEN}${NON_BREAKING_HYPHEN}`;
+    expect(only(`o:"${pair}"`).value).toBe(pair);
+    expect(only(`o:"-${NON_BREAKING_HYPHEN}"`).value).toBe(`-${NON_BREAKING_HYPHEN}`);
+    expect(only(`o:/${pair}/`).value).toBe(pair);
+    expect(only(`-${NON_BREAKING_HYPHEN}blex`)).toMatchObject({
+      word: "name",
+      value: `${NON_BREAKING_HYPHEN}blex`,
+      negated: true,
+    });
+  });
+
+  it("reads the other dashes as marks of their own", () => {
+    // Scryfall finds nothing for t:goblin ‐c:r (U+2010), ‒c:r (U+2012) or −c:r (U+2212),
+    // nor for t:pest flavor‐text:x, flavor‒text:x or flavor−text:x (Nov 24, 2026).
+    for (const dash of ["\u2010", "\u2012", "\u2212"]) {
+      expect(only(`${dash}c:r`)).toMatchObject({ word: "name", negated: false });
+      expect(only(`flavor${dash}text:x`)).toMatchObject({ word: "name", negated: false });
+    }
+  });
+});
+
 describe("the length limit", () => {
   it("refuses text over 1,000 characters (decision 71)", () => {
     expect(readSearch("a".repeat(1000)).ok).toBe(true);

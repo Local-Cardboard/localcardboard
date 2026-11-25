@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 35 pieces (1,544,761 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, a stat's name after a stat (`pow>tou`), which ends its value too, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 36 pieces (1,727,605 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, a non-breaking hyphen, which the reader reads as a hyphen, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, a stat's name after a stat (`pow>tou`), which ends its value too, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #653 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,544,761 generated texts of 35 pieces. It reads a lone `!` as an exact name of nothing and a lone minus sign as a negated name word of nothing, which the reader skipped before, so it makes a term where it made none, and no other term or value begins or ends elsewhere. A `--deep` run on PR #644's code together with PR #645's and without the `pow>tou` piece (35 pieces, 54,066,636 texts) held all eight on Nov 24, 2026, before #653; PR #619's, on 40,358,374 texts of 33 pieces, is the last on `main` itself.
+PR #653 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,727,605 generated texts of 36 pieces. It reads a lone `!` as an exact name of nothing and a lone minus sign as a negated name word of nothing, which the reader skipped before, so it makes a term where it made none, and no other term or value begins or ends elsewhere. A `--deep` run on PR #644's and PR #645's code, before PR #648's change to `withoutMarks`, the `pow>tou` piece and #653 joined (35 pieces, 54,066,636 texts), held all eight on Nov 24, 2026; PR #619's, on 40,358,374 texts of 33 pieces, is the last on `main` itself.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -50,8 +50,8 @@ Check any entries newer than #653. A patch that only changes comments leaves the
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 1,544,761 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 54,066,636 generated texts
+npm run prove:search-text                      # up to 4 pieces, 1,727,605 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 62,193,781 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 npm run prove:search-text -- --workers 4       # on 4 worker threads
 ```
