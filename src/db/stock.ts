@@ -294,8 +294,8 @@ export interface CopiesAtShop {
   shopPriceCents: number | null;
 }
 
-// A deck's cards can be in stock on far more lines than a check should read (Plains has
-// over a thousand printings).
+// A deck's cards can be in stock on far more lines than a check should read: Plains alone
+// has 833 printings (Nov 25, 2026).
 const MOST_CARDS_STOCK_LINES = 20_000;
 
 // The stock lines that count of the cards with these keys, shop by shop in the counted
