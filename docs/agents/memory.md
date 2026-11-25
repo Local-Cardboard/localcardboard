@@ -2,6 +2,8 @@
 
 For every agent. What Ronny has told agents about how to work, project state the repo does not record, and pointers to where things live are kept in Notion's Memories (decision 97). Claude, Codex and both Antigravity accounts read and write the same notes, and Ronny edits them in Notion.
 
+No agent keeps notes of its own beside it. Claude's own memory folder is switched off for this repo (`autoMemoryEnabled` in `.claude/settings.json`), Codex's memory feature is off, and Antigravity has none.
+
 ## Before a task
 
 - Search the memory with `notion-memory-search` for the area you are about to work in, before the first edit. Search again when the work moves to another area.
