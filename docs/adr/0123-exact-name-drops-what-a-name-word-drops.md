@@ -9,7 +9,7 @@ An exact name (`!`) is matched as Scryfall matches it: the typed name is read as
 
 **Why:**
 
-- Measured on Nov 24, 2026, with 423 searches asked of Scryfall. There `!"Lim Dûl's Hex"`, `!"LimDûlsHex"`, `!"Lim,Dûl's Hex"` and `!"Lim&Dûl's Hex"` find Lim-Dûl's Hex, and `!"Lim#Dûl's Hex"` and `!"Lim+Dûl's Hex"` nothing; with extras, `!"Monster Mashup"` finds Monster Mashup and Monster Mash-Up, and `!wasteland` Wasteland and Waste Land. A quoted phrase keeps what an exact name drops: `"lim-dûl"` finds the 8 Lim-Dûl cards, and `"lim-dul"`, `"lim dûl"` and `"limdûl"` nothing.
+- Measured on Nov 24, 2026, with 423 searches asked of Scryfall. There `!"Lim Dûl's Hex"`, `!"LimDûlsHex"`, `!"Lim,Dûl's Hex"` and `!"Lim&Dûl's Hex"` find Lim-Dûl's Hex, and `!"Lim#Dûl's Hex"` and `!"Lim+Dûl's Hex"` nothing; with extras, `!"Monster Mashup"` finds Monster Mashup and Monster Mash-Up, and `!wasteland` Wasteland, Waste Land and Wasteland // Wasteland. A quoted phrase keeps what an exact name drops: `"lim-dûl"` finds the 8 Lim-Dûl cards, and `"lim-dul"`, `"lim dûl"` and `"limdûl"` nothing.
 - Adding a generated column to `card_printing`, or changing one's expression, rewrites every printing in one statement (decision 120). Building an index on an expression reads every printing once and writes only the index, and dropping a column changes only the catalogue: the migration took 1.5 s on a copy of the full card database, and the index is 3,824 kB against the old one's 4,000 kB (Nov 24, 2026).
 - Every exact name is still looked up through an index: on that copy, `!"Lightning Bolt"`, `!"Lim Dûl's Hex"`, `!"+2 Mace"` and `!x` are each a bitmap scan of the exact names index.
 

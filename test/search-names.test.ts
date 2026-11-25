@@ -440,10 +440,10 @@ describe("searching names", () => {
     expect(await names(`bolt -!"Lightning-Bolt"`)).toEqual(["Boltwing Marauder", "Firebolt"]);
   });
 
-  // Scryfall, with extras: !wasteland and !"waste land" find Wasteland and Waste Land, and
-  // !"Monster Mashup" Monster Mashup and Monster Mash-Up; !"Human-Time Lord Meta-Crisis"
-  // and !"Human Time Lord MetaCrisis" find Human—Time Lord Meta-Crisis; !"+2 Mace" finds
-  // +2 Mace, and !"2 Mace" nothing (Nov 24, 2026; #617).
+  // Scryfall, with extras: !wasteland and !"waste land" find Wasteland, Waste Land and
+  // Wasteland // Wasteland, and !"Monster Mashup" Monster Mashup and Monster Mash-Up;
+  // !"Human-Time Lord Meta-Crisis" and !"Human Time Lord MetaCrisis" find Human—Time Lord
+  // Meta-Crisis; !"+2 Mace" finds +2 Mace, and !"2 Mace" nothing (Nov 24, 2026; #617).
   it("matches ! with a name whatever spaces and dropped marks either holds", async () => {
     const wasteLand = editedLine(searchLine("Wasteland"), 1, {
       name: "Waste Land",
