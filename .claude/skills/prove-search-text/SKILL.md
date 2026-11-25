@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #660 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,926,221 generated texts of 37 pieces. It ends every number word's value after a stat's name (`usd>toux` is `usd>tou x`), where only the stats and `mv` did, so there a value ends earlier and a term begins after it; the `usd>tou` piece reaches that cut. PR #653, before it, reads a lone `!` as an exact name of nothing and a lone minus sign as a negated name word of nothing, which the reader skipped before, so it makes a term where it made none. PR #659, between them, changes no rule of the reader: no piece spells a set word, so no text in the scope has an `s:` term. A `--deep` run on this code, with PR #653's and PR #659's, held all eight on 71,270,178 texts of 37 pieces on Nov 24, 2026: every file this tool loads (`src/lib/search/`, `src/lib/scryfall/languages.ts` and the tool itself) was then as this PR leaves it on `main`.
+`coverage.json`, beside this file, holds the coverage record: for each scope (`usual`, `deep`), the last run in which all eight properties held. The tool writes it; change it only by running the tool. An entry gives the run's `date`, what it checked (`pieces`, `maxPieces`, `texts`, `properties`, `knownBreaks`), and `inputsSha256`, a SHA-256 over the path and bytes of every file the proof runs: the four below, the files in `src/lib/search/` and `src/lib/scryfall/languages.ts` they import, and the tool's two files. Any edit to one of them changes the hash, an edit to a comment too.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -39,13 +39,11 @@ PR #660 (Nov 24, 2026) is the last change to search behavior covered here. It ch
 | Display options | `src/lib/search/display-options.ts` | `setDisplayOption`, `clearDisplayOption`, `displayOptionsOf` |
 | Which words are display options | `src/lib/search/words.ts` | `isDisplayOption`, `isSwitchOption`, `canonicalValue`, `treatTerm` |
 
-See the newest change to the covered code:
+- `--write-record` writes the scope's entry when every property holds, and leaves the other scope's entry as it was. A run with a `BROKEN` property writes nothing.
+- `--check-record` runs no proof: it compares the files as they are with the usual entry (with `--deep`, the deep entry), and exits 1, listing the files the hash covers, when they differ or there is no entry. `npm test` checks the usual entry, so a change to any of those files fails it until the PR commits a new usual entry.
+- `--inputs-hash` prints the hash alone, in about a tenth of a second. A run of a whole scope prints it too, as `inputs:`.
 
-```sh
-git log --oneline -3 -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
-```
-
-Check any entries newer than #660. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
+The record has no deep entry yet. The last `--deep` run, from before the tool wrote its record, held all eight properties on 71,270,178 texts of 37 pieces on Nov 24, 2026, on `src/lib/search/` and `src/lib/scryfall/languages.ts` as PR #660 left them on `main`.
 
 ## Run it
 
@@ -54,13 +52,18 @@ npm run prove:search-text                      # up to 4 pieces, 1,926,221 gener
 npm run prove:search-text -- --deep            # up to 5 pieces, 71,270,178 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 npm run prove:search-text -- --workers 4       # on 4 worker threads
+npm run prove:search-text -- --write-record    # the usual scope, recorded in coverage.json if it holds
+npm run prove:search-text -- --check-record    # whether the usual entry is for these files
+npm run prove:search-text -- --inputs-hash     # the hash of the files the proof runs
 ```
 
 The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. On Nov 24, 2026 the usual scope of 33 pieces took 116.0 s with 8 workers and 136.6 s with 4, both while another `--deep` run loaded the server, so they are not a clean before and after. `--text` checks one text directly.
 
 Only one `--deep` run at a time is practical on this server. With 4 workers the 40,358,374 texts of 33 pieces took about 48 minutes alone, and five runs at the same time took three hours on Nov 24, 2026; with 8 workers the 62,193,781 texts of 36 pieces took 92 minutes that day, on a server other work loaded, and the 71,270,178 texts of 37 pieces took 82 minutes with less other work running. A background command is stopped after two hours here, so a run must fit in that. Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
 
-Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. It is not part of `npm test`. CI runs the usual scope when a change touches `src/lib/search/`, `src/lib/scryfall/languages.ts` or this tool, and fails on a `BROKEN` line; a pass there doesn't replace `--deep`.
+Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. `npm test` runs no proof, only `--check-record`. CI runs the usual scope when a change touches `src/lib/search/`, `src/lib/scryfall/languages.ts` or this tool, and fails on a `BROKEN` line; a pass there doesn't replace `--deep`.
+
+**Several PRs at once.** When several PRs change the files the proof runs at the same time, the agent coordinating them runs `--deep` once for all of them. After each PR's head passes its own checks, it merges every head onto `main` in a scratch checkout, taking either side of a conflict in `coverage.json`, and runs `npm run prove:search-text -- --deep --write-record` and then `--write-record` there. The deep run proves the files as the merge holds them, which `main` holds once every one of those PRs has landed, and prints their hash as `inputs:`. It covers each PR while that PR's changes to those files are the ones merged: `git diff --quiet <merge> <head> -- <the files the PR changes>` exits 0. The PR that lands last, rebased on the others, holds all of the merge's files: `--inputs-hash` at its head prints the run's hash, and it commits the merge's `coverage.json`. A PR changed in one of those files after the merge, by a review fix or a conflict resolved another way, needs a new merge and a new run.
 
 Each property prints as `holds`, `known` or `BROKEN`. The run exits 1 when any property is `BROKEN`. The expected result is all eight holding, exit 0.
 
@@ -96,7 +99,7 @@ A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as 
 - **A new display option, or a new kind** (a second switch option): add it to `SETS` and `CLEARS`, a piece that spells it, and its line in `optionsBesides` and `inEffect`, which say what the option owns among the display options in effect.
 - **A changed promise** (what set or clear keeps or removes): change the property's wording in `PROPERTIES`, its check, and the table above together.
 - In a scratch checkout, make one small break in the changed code and check for `BROKEN` on the property that guards it. A property that never turns red can pass even when the code is broken. For example, make clearing `direction:` also remove the rest of `a direction:desc`, or make clearing `prefer:` also remove the rest of `a prefer:oldest`. Run each with `--text`, restore the code in the scratch checkout, and compare with a clean run. Past checks caught edits that joined neighbours, skipped terms inside brackets, or wrote brackets that changed the search.
-- Update the coverage record's PR.
+- After the last edit to a file the proof runs, run `npm run prove:search-text -- --write-record` and commit `coverage.json`. When the change needs `--deep` ("Run it"), run `--deep --write-record` too, or once on the merge of several PRs ("Several PRs at once").
 
 ## What it does not cover
 

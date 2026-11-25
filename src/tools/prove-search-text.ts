@@ -7,6 +7,9 @@
 //   npm run prove:search-text -- --deep             one piece longer
 //   npm run prove:search-text -- --text '-(-or)'    one text, every property
 //   npm run prove:search-text -- --workers 4        on 4 worker threads
+//   npm run prove:search-text -- --write-record     the usual scope, recorded if it holds
+//   npm run prove:search-text -- --check-record     whether the usual entry is for these files
+//   npm run prove:search-text -- --inputs-hash      the hash of the files the proof runs
 //
 // The scope: every text made by joining up to MAX_PIECES of PIECES, with nothing between
 // them (a space is a piece). The properties are listed in PROPERTIES below, and in
@@ -14,8 +17,17 @@
 // with what each protects. It prints each property's count of texts that break it and
 // its shortest breaking texts, and exits 1 when any property is broken by a text KNOWN
 // doesn't cover.
+//
+// A run of the usual or the --deep scope also prints `inputs:`, a SHA-256 over every
+// file the proof runs: this one, what it imports, and the .mjs that builds it. With
+// --write-record, a run in which every property holds writes that hash and its counts
+// as the scope's entry in the coverage record (coverage.json, beside the skill);
+// --check-record runs no proof, and exits 1 when the files differ from the entry's.
+// Both take --deep for the deep scope's entry, and --record-file <path> for another
+// file than coverage.json. --inputs-hash prints the hash alone.
 
 import { once } from "node:events";
+import { readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { parseArgs } from "node:util";
 import { parentPort, Worker, workerData } from "node:worker_threads";
@@ -336,6 +348,13 @@ interface TextRange {
   end: number;
 }
 
+// What src/tools/prove-search-text.mjs gives the proof it starts, and what the proof
+// gives each worker thread it starts.
+type ProofData =
+  | { mode: "main"; inputsSha256: string; inputFiles: string[] }
+  | ({ mode: "range" } & TextRange);
+type MainData = Extract<ProofData, { mode: "main" }>;
+
 function checkRange({ start, end }: TextRange) {
   let checked = 0;
   for (let index = start; index < end; index += 1) {
@@ -355,7 +374,9 @@ function checkRange({ start, end }: TextRange) {
 type Summary = ReturnType<typeof checkRange>;
 
 async function checkInWorker(range: TextRange): Promise<Summary> {
-  const worker = new Worker(new URL(import.meta.url), { workerData: range });
+  const worker = new Worker(new URL(import.meta.url), {
+    workerData: { mode: "range", ...range } satisfies ProofData,
+  });
   let summary: Summary | undefined;
   worker.once("message", (result: Summary) => {
     summary = result;
@@ -392,9 +413,69 @@ async function checkScope(most: number, one: string | undefined, workers: number
   return checked;
 }
 
-if (parentPort && workerData !== null) {
-  parentPort.postMessage(checkRange(workerData));
-} else {
+type Scope = "usual" | "deep";
+
+// A scope's entry in the coverage record: the files a run proved, by their hash, and
+// what it checked them on.
+interface CoverageEntry {
+  date: string;
+  inputsSha256: string;
+  pieces: number;
+  maxPieces: number;
+  texts: number;
+  properties: number;
+  knownBreaks: number;
+}
+
+type CoverageRecord = Partial<Record<Scope, CoverageEntry>>;
+
+const RECORD_FILE = ".claude/skills/prove-search-text/coverage.json";
+
+// The record in the file, with no entry when there is no file.
+function readRecord(file: string): CoverageRecord {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as CoverageRecord;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+}
+
+function writeRecord(file: string, scope: Scope, entry: CoverageEntry): void {
+  const { usual, deep } = readRecord(file);
+  const record: CoverageRecord = { usual, deep, [scope]: entry };
+  writeFileSync(file, JSON.stringify(record, null, 2) + "\n");
+}
+
+function checkRecord(file: string, scope: Scope, { inputsSha256, inputFiles }: MainData) {
+  const entry = readRecord(file)[scope];
+  if (entry?.inputsSha256 === inputsSha256) {
+    console.log(`The ${scope} entry in ${file} (${entry.date}) is for these files.`);
+    console.log(`inputs: ${inputsSha256}`);
+    return true;
+  }
+  console.log(
+    entry
+      ? `The ${scope} entry in ${file} (${entry.date}) is for other files.`
+      : `${file} has no ${scope} entry.`,
+  );
+  if (entry) console.log(`recorded: ${entry.inputsSha256}`);
+  console.log(`inputs:   ${inputsSha256}`);
+  console.log("The inputs:");
+  for (const input of inputFiles) console.log(`  ${input}`);
+  const flags = scope === "deep" ? "--deep --write-record" : "--write-record";
+  console.log(`Run npm run prove:search-text -- ${flags} to prove them and record the run.`);
+  return false;
+}
+
+// Today in the machine's time zone.
+function today(): string {
+  const now = new Date();
+  const pad = (number: number) => String(number).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+async function main(data: MainData): Promise<void> {
   // parseArgs refuses a value after --text that starts with a minus sign, but takes
   // --text=<value> whole.
   const given = process.argv.slice(2);
@@ -409,24 +490,43 @@ if (parentPort && workerData !== null) {
       deep: { type: "boolean", default: false },
       text: { type: "string" },
       workers: { type: "string" },
+      "write-record": { type: "boolean", default: false },
+      "check-record": { type: "boolean", default: false },
+      "record-file": { type: "string", default: RECORD_FILE },
+      "inputs-hash": { type: "boolean", default: false },
     },
   });
+  const scope: Scope = values.deep ? "deep" : "usual";
   const most = values.deep ? MAX_PIECES + 1 : MAX_PIECES;
   const one = values.text;
+  const recordFile = values["record-file"];
+  if (values["write-record"] && one !== undefined) {
+    throw new TypeError("--write-record records a whole scope, so it takes no --text");
+  }
   const workers = Number(values.workers ?? Math.ceil((availableParallelism() * 2) / 3));
   if (!Number.isSafeInteger(workers) || workers < 1) {
     throw new TypeError(`--workers takes a whole number from 1, not ${values.workers}`);
+  }
+  if (values["inputs-hash"]) {
+    console.log(data.inputsSha256);
+    return;
+  }
+  if (values["check-record"]) {
+    if (!checkRecord(recordFile, scope, data)) process.exitCode = 1;
+    return;
   }
   const started = performance.now();
   const checked = await checkScope(most, one, workers);
 
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
-  const scope =
+  const checkedWhat =
     one === undefined
       ? `every text of up to ${most} of ${PIECES.length} pieces`
       : `the text ${JSON.stringify(one)}`;
-  console.log(`${checked.toLocaleString("en-US")} texts checked (${scope}) in ${seconds} s`);
+  console.log(`${checked.toLocaleString("en-US")} texts checked (${checkedWhat}) in ${seconds} s`);
+  if (one === undefined) console.log(`inputs: ${data.inputsSha256}`);
   let failed = false;
+  let knownBreaks = 0;
   for (const [property, promise] of Object.entries(PROPERTIES)) {
     const found = breaks.get(property as Property);
     if (!found) {
@@ -434,6 +534,7 @@ if (parentPort && workerData !== null) {
       continue;
     }
     if (found.unknown > 0) failed = true;
+    knownBreaks += found.count - found.unknown;
     const status = found.unknown > 0 ? "BROKEN" : "known ";
     const count = found.count.toLocaleString("en-US");
     const known = (found.count - found.unknown).toLocaleString("en-US");
@@ -444,4 +545,23 @@ if (parentPort && workerData !== null) {
     }
   }
   if (failed) process.exitCode = 1;
+  if (!values["write-record"]) return;
+  if (failed) {
+    console.log(`Wrote no ${scope} entry to ${recordFile}: a property is broken.`);
+    return;
+  }
+  writeRecord(recordFile, scope, {
+    date: today(),
+    inputsSha256: data.inputsSha256,
+    pieces: PIECES.length,
+    maxPieces: most,
+    texts: checked,
+    properties: Object.keys(PROPERTIES).length,
+    knownBreaks,
+  });
+  console.log(`Wrote the ${scope} entry to ${recordFile}.`);
 }
+
+const data = workerData as ProofData;
+if (data.mode === "range") parentPort!.postMessage(checkRange(data));
+else await main(data);
