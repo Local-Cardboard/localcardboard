@@ -204,8 +204,10 @@ try {
       for (const cover of covering) lines.push(...describeShop(cover, counted));
       const none = check.cover.shops.length - covering.length;
       if (none > 0) lines.push(`  ${none} more counted shops cover none`);
-      if (check.truncated)
-        lines.push("Stock read stopped at its most lines: shops past it left out");
+      if (check.shopsLeftOut > 0) {
+        const leftOut = `${check.shopsLeftOut} counted shops left out`;
+        lines.push(`Stock read stopped at its most lines: ${leftOut}`);
+      }
       console.log(lines.join("\n"));
     } finally {
       await db.$client.end();

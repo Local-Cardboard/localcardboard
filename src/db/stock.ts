@@ -300,13 +300,14 @@ const MOST_CARDS_STOCK_LINES = 20_000;
 
 // The stock lines that count of the cards with these keys, shop by shop in the counted
 // shops' order, then in cardStockOrder. Past `most` lines, the shop the read stopped in is
-// left out whole, as are the shops after it, so no shop's copies are half counted.
+// left out whole, as are the shops after it, so no shop's copies are half counted: the
+// first shop left out is named.
 export async function cardsStock(
   db: Db,
   cardKeys: readonly string[],
   { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
-): Promise<{ copies: CopiesAtShop[]; truncated: boolean }> {
-  if (cardKeys.length === 0) return { copies: [], truncated: false };
+): Promise<{ copies: CopiesAtShop[]; firstShopLeftOut: string | null }> {
+  if (cardKeys.length === 0) return { copies: [], firstShopLeftOut: null };
   const lines = countingLines(area);
   const ofCards = isOfCards(cardKeys);
   const found = await rows<{
@@ -346,5 +347,5 @@ export async function cardsStock(
     quantity: line.quantity,
     shopPriceCents: line.shop_price_cents,
   }));
-  return { copies, truncated: cut !== undefined };
+  return { copies, firstShopLeftOut: cut ?? null };
 }

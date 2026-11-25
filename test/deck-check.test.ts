@@ -77,7 +77,7 @@ describe("checking a deck", () => {
       "test-oklahoma-city 2",
       "test-midtown 0",
     ]);
-    expect(check.truncated).toBe(false);
+    expect(check.shopsLeftOut).toBe(0);
   });
 
   it("counts the optional boards only when the player includes them", async () => {
@@ -112,6 +112,18 @@ describe("checking a deck", () => {
       name: "Test Midtown Cards",
       distanceMiles: expect.closeTo(5.5, 0),
     });
+  });
+
+  it("ranks only the shops its stock read reached, and counts those left out", async () => {
+    // Downtown's 2 lines fit and Oklahoma City's third passes 2. Midtown, between them by
+    // slug, has none of these cards, so it was read and covers none.
+    const check = await checkDeck(database.db, deck, { mostStockLines: 2 });
+    if (!check.ok) throw new Error(check.refusal);
+    expect(check.cover.shops.map(({ shop, covered }) => `${shop.slug} ${covered}`)).toEqual([
+      "test-downtown 2",
+      "test-midtown 0",
+    ]);
+    expect(check.shopsLeftOut).toBe(1);
   });
 
   it("is refused past its time limit", async () => {

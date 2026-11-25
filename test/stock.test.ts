@@ -488,7 +488,7 @@ describe("a set of cards' stock, for checking a deck", () => {
           shopPriceCents: 9_999_999_999,
         },
       ],
-      truncated: false,
+      firstShopLeftOut: null,
     });
   });
 
@@ -498,29 +498,29 @@ describe("a set of cards' stock, for checking a deck", () => {
       await write([shock(), bolt], { shop });
     }
     const shopsRead = async (most: number) => {
-      const { copies, truncated } = await cardsStock(database.db, keys, { most });
+      const { copies, firstShopLeftOut } = await cardsStock(database.db, keys, { most });
       return {
         shops: [...new Set(copies.map((line) => line.shop))],
         lines: copies.length,
-        truncated,
+        firstShopLeftOut,
       };
     };
     expect(await shopsRead(6)).toEqual({
       shops: ["test-downtown", "test-midtown", "test-oklahoma-city"],
       lines: 6,
-      truncated: false,
+      firstShopLeftOut: null,
     });
     expect(await shopsRead(5)).toEqual({
       shops: ["test-downtown", "test-midtown"],
       lines: 4,
-      truncated: true,
+      firstShopLeftOut: "test-oklahoma-city",
     });
     expect(await shopsRead(4)).toEqual({
       shops: ["test-downtown", "test-midtown"],
       lines: 4,
-      truncated: true,
+      firstShopLeftOut: "test-oklahoma-city",
     });
-    expect(await shopsRead(1)).toEqual({ shops: [], lines: 0, truncated: true });
+    expect(await shopsRead(1)).toEqual({ shops: [], lines: 0, firstShopLeftOut: "test-downtown" });
   });
 
   it("reads the shops nearest first with a search area, farthest left out first", async () => {
@@ -534,7 +534,7 @@ describe("a set of cards' stock, for checking a deck", () => {
 
   it("reads nothing for no cards", async () => {
     await write([shock()]);
-    expect(await cardsStock(database.db, [])).toEqual({ copies: [], truncated: false });
+    expect(await cardsStock(database.db, [])).toEqual({ copies: [], firstShopLeftOut: null });
   });
 
   it("finds a reversible card whose sides are different cards by its printing's ID (decision 47)", async () => {

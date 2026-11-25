@@ -14,6 +14,7 @@ export interface DeckCheckOptions {
   mode?: PrintingMode;
   area?: Area;
   timeLimitMs?: number;
+  mostStockLines?: number;
 }
 
 interface CheckedEntry {
@@ -25,9 +26,10 @@ export type DeckCheck =
   | {
       ok: true;
       entries: CheckedEntry[];
+      // Only the shops the stock read reached.
       cover: DeckCover<FoundShop>;
-      // The stock read stopped at its most lines, leaving out the shops past it.
-      truncated: boolean;
+      // The counted shops past the stock read's most lines, which are not ranked.
+      shopsLeftOut: number;
     }
   | { ok: false; refusal: "timed-out" };
 
@@ -36,7 +38,13 @@ export type DeckCheck =
 export async function checkDeck(
   db: Db,
   deck: DeckList,
-  { include, mode = "any", area, timeLimitMs = TIME_LIMIT_MS }: DeckCheckOptions = {},
+  {
+    include,
+    mode = "any",
+    area,
+    timeLimitMs = TIME_LIMIT_MS,
+    mostStockLines,
+  }: DeckCheckOptions = {},
 ): Promise<DeckCheck> {
   const read = readsBefore(db, performance.now() + timeLimitMs);
   const sections = includedSections(include);
@@ -51,13 +59,28 @@ export async function checkDeck(
     );
     const cardKeys = [...new Set(needs.map(({ cardKey }) => cardKey))];
     const [stock, shops] = await Promise.all([
-      read((tx) => cardsStock(tx, cardKeys, { area })),
+      read((tx) => cardsStock(tx, cardKeys, { area, most: mostStockLines })),
       read((tx) => listCountedShops(tx, { area })),
     ]);
-    const cover = coverDeck(needs, stock.copies, shops, mode);
-    return { ok: true, entries, cover, truncated: stock.truncated };
+    const reached = shopsBefore(shops, stock.firstShopLeftOut);
+    const cover = coverDeck(needs, stock.copies, reached, mode);
+    return { ok: true, entries, cover, shopsLeftOut: shops.length - reached.length };
   } catch (error) {
     if (isTimedOut(error)) return { ok: false, refusal: "timed-out" };
     throw error;
   }
+}
+
+// The shops before the first one the stock read left out, both in the counted shops'
+// order; none when that shop is no longer counted, so no shop is shown covering nothing
+// it wasn't read for.
+function shopsBefore(shops: FoundShop[], leftOut: string | null): FoundShop[] {
+  if (leftOut === null) return shops;
+  return shops.slice(
+    0,
+    Math.max(
+      0,
+      shops.findIndex(({ slug }) => slug === leftOut),
+    ),
+  );
 }
