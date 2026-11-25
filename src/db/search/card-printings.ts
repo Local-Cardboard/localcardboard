@@ -48,15 +48,15 @@ export function cardTotals(aggregate: SQL): SQL {
     FROM ${cardPrinting} WHERE ${isShown} GROUP BY 1)`;
 }
 
+// As cardTotals, over the card's printings in every game (everyGame).
 export function everyGameTotals(aggregate: SQL): SQL {
   return sql`(SELECT card, ${aggregate} AS total FROM ${everyGame} GROUP BY 1)`;
 }
 
-// The printings that pass `test`, of their card's total (cardTotals, everyGameTotals)
-// and their own columns, read through cardPrinting, which a card's grouped printings
-// can't give: prints>tou compares the card's print count with the printing's toughness.
-// Every card's total is worked out once for the search, and each printing joined to its
-// card's.
+// The printings whose card's total (cardTotals, everyGameTotals) passes `test`, which
+// may also read the printing's own columns through cardPrinting, as a card's grouped
+// printings can't: prints>tou compares the card's print count with the printing's
+// toughness. Every card's total is worked out once, and each printing joined to its own.
 export function printingsWhoseTotal(totals: SQL, test: (total: SQL) => SQL): SQL {
   const passes = test(sql`card_total.total`);
   return sql`(${cardPrinting.scryfallId} IN (SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting}

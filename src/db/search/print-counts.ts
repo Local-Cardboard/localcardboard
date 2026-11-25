@@ -41,8 +41,8 @@ const illustrationCount = sql`count(DISTINCT ${frontArt})`;
 
 // A card's count against the term's value. A stat is each printing's own, which the
 // card's grouped printings can't read, so against one each printing is joined to its
-// card's count (printingsWhoseTotal): t:creature prints>tou finds 6,012 cards on
-// Scryfall, where its print count is above any face's toughness (Nov 24, 2026).
+// card's count (printingsWhoseTotal). Scryfall's t:creature date<2026-11-01 prints>tou
+// finds 6,012 cards (Nov 24, 2026).
 function countIs(count: SQL, printings: typeof shown, term: Term): SQL {
   const value = numberValue(term);
   if (value.kind === "number") return printings.cardsWhose(compared(count, term.comparison, value));
