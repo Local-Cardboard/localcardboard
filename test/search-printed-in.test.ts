@@ -95,6 +95,16 @@ describe("in: with a set", () => {
     await expectIgnored("in:l,ea", `in: "l,ea" isn't a set, set type, game, rarity or language`);
   });
 
+  it("keeps a comma after a set's nickname or name (#635)", async () => {
+    // Scryfall: t:dragon in:alpha, and in:dtk, find nothing, and in:"Warhammer 40,000
+    // Commander" too, where s:alpha, finds lea's 289 cards (Nov 24, 2026). Ours ignores
+    // them with a warning, as any in: value naming no set (docs/agents/search-words.md).
+    const reason = (value: string) =>
+      `in: "${value}" isn't a set, set type, game, rarity or language`;
+    await expectIgnored("in:alpha,", reason("alpha,"));
+    await expectIgnored('in:"Limited Edition Alpha,"', reason("Limited Edition Alpha,"));
+  });
+
   it("takes Scryfall's set nicknames and a set's squashed name, as s: does (#167)", async () => {
     // Scryfall: in:alpha, in:a and in:"limited edition alpha" find in:lea's 289 cards,
     // in:fe in:fem's 102, and in:timespiral in:tsp's 286 (Nov 3, 2026).

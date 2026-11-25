@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #660 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,926,221 generated texts of 37 pieces. A `--deep` run on PR #645's and PR #644's code, before PR #648's change to `withoutMarks` and the `pow>tou` piece joined (35 pieces, 54,066,636 texts), held all eight on Nov 24, 2026; PR #619's, on 40,358,374 texts of 33 pieces, is the last on `main` itself.
+PR #660 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,926,221 generated texts of 37 pieces. It ends every number word's value after a stat's name (`usd>toux` is `usd>tou x`), where only the stats and `mv` did, so there a value ends earlier and a term begins after it; the `usd>tou` piece reaches that cut. PR #653, before it, reads a lone `!` as an exact name of nothing and a lone minus sign as a negated name word of nothing, which the reader skipped before, so it makes a term where it made none. PR #659, between them, changes no rule of the reader: no piece spells a set word, so no text in the scope has an `s:` term. A `--deep` run on PR #653's reader, before this PR's cut and its piece joined (36 pieces, 62,193,781 texts), held all eight on Nov 24, 2026.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ npm run prove:search-text -- --workers 4       # on 4 worker threads
 
 The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. On Nov 24, 2026 the usual scope of 33 pieces took 116.0 s with 8 workers and 136.6 s with 4, both while another `--deep` run loaded the server, so they are not a clean before and after. `--text` checks one text directly.
 
-Only one `--deep` run at a time is practical on this server. With 4 workers it took about 48 minutes alone, and five at the same time took three hours on Nov 24, 2026. Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
+Only one `--deep` run at a time is practical on this server. With 4 workers the 40,358,374 texts of 33 pieces took about 48 minutes alone, and five runs at the same time took three hours on Nov 24, 2026; with 8 workers the 62,193,781 texts of 36 pieces took 92 minutes that day, on a server other work loaded. A background command is stopped after two hours here, so a run must fit in that. Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
 
 Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. It is not part of `npm test`. CI runs the usual scope when a change touches `src/lib/search/`, `src/lib/scryfall/languages.ts` or this tool, and fails on a `BROKEN` line; a pass there doesn't replace `--deep`.
 

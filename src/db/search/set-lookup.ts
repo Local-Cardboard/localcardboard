@@ -2,24 +2,22 @@ import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { straightQuoteMarks } from "@/db/fold";
 import { cardPrinting, cardSet } from "@/db/schema";
-import type { Term } from "@/lib/search/reader";
 import { inList } from "./compare";
 import { setNicknameOf, squashed } from "./set-nicknames";
 
 // What the set words (sets.ts) and the block and set group words (blocks.ts) share:
-// finding the sets tied to the set a term names, by its code, its name, its name
-// squashed or a nickname, whatever its capitals. And what the kinds-of-set words (set-kinds.ts), is:default
-// (default.ts) and the extras hidden by default (extras.ts) share: a printing's set
-// type. Set fields come from the set table (decision 52).
+// finding the sets tied to the set a term names. And what the kinds-of-set words
+// (set-kinds.ts), is:default (default.ts) and the extras hidden by default (extras.ts)
+// share: a printing's set type. Set fields come from the set table (decision 52).
 
 // The set the term names, and a set tied to it.
 export const named = alias(cardSet, "named");
 export const member = alias(cardSet, "member");
 
-// The printings whose set is a `member` that `related` ties to the set `term` names.
-export function setsOf(term: Term, related: SQL): SQL {
+// The printings whose set is a `member` that `related` ties to the set `value` names.
+export function setsOf(value: string, related: SQL): SQL {
   return sql`${cardPrinting.setCode} IN (SELECT ${member.code} FROM ${cardSet} AS member JOIN ${cardSet} AS named
-    ON ${isNamed(named, term.value)}
+    ON ${isNamed(named, value)}
     WHERE ${related})`;
 }
 
@@ -36,14 +34,15 @@ export function aSetNamed(value: string): SQL {
 const squashedName = (set: typeof cardSet | typeof named): SQL =>
   sql`regexp_replace(lower(${set.name}), '[ &'',./:-]', '', 'g')`;
 
-// True of a `set` (the set table, or `named`) that `value` names by its code or its
-// whole name, whatever its capitals, by its name squashed, or by one of Scryfall's set
-// nicknames (#167; set-nicknames.ts).
+// A set's whole name matches only squashed (#167; set-nicknames.ts), so not as typed
+// when it holds a mark the squashed name drops and a typed value keeps: t:elf b:"Duel
+// Decks Elves vs Goblins" gives dd1's 19 cards on Scryfall, and b:"Duel Decks: Elves vs.
+// Goblins", g:"Warhammer 40,000 Commander", b:"URL/Convention Promos" and b:"Global
+// Series Jiang Yanggu & Mu Yanling" nothing (Nov 24, 2026; #635).
 function isNamed(set: typeof cardSet | typeof named, value: string): SQL {
   const straight = straightQuoteMarks(value);
   const squashedValue = squashed(straight);
-  const byName = sql`${set.code} = lower(${straight}) OR lower(${set.name}) = lower(${straight})
-    OR ${squashedName(set)} = ${squashedValue}`;
+  const byName = sql`${set.code} = lower(${straight}) OR ${squashedName(set)} = ${squashedValue}`;
   const nicknamed = setNicknameOf(straight);
   return nicknamed === undefined
     ? sql`(${byName})`

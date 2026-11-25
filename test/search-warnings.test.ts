@@ -37,7 +37,7 @@ describe("a warning's place in the search text", () => {
   it("keeps both cards and marks each warning in a generated search up to 1,000 characters", async () => {
     const skipped = (text: string) => ({ kind: "skipped" as const, text });
     const malformed = fc.oneof(
-      fc.constantFrom(")", "()", "-()", "-", "!", '""', "mv>=").map(skipped),
+      fc.constantFrom(")", "()", "-()", '-""', '!""', '""', "mv>=").map(skipped),
       fc.constant({ kind: "invalid" as const, text: "t:/(/" }),
     );
     const connector = fc.option(fc.constantFrom("and", "or"));

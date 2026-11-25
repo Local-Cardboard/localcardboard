@@ -157,11 +157,14 @@ const SET_OF_NICKNAME = new Map(
 );
 
 // A set word's value as Scryfall compares it with a set's nickname or squashed name:
-// lower-cased, without its spaces, hyphens, underscores, dots, commas and apostrophes
+// lower-cased, without its spaces, hyphens, underscores, dots and apostrophes
 // (s:"al-pha" is s:alpha, s:"urzas saga" s:usg; Nov 3, 2026). Other marks stay, so
-// s:"al:pha", s:"al/pha" and s:"Alpha!" find nothing, as on Scryfall.
+// s:"al:pha", s:"al/pha" and s:"Alpha!" find nothing, as on Scryfall, and so does
+// t:dragon b:alpha, where s: reads sets between commas; in:alpha, is ignored with a
+// warning here, as an in: value naming no set is, and finds nothing there (Nov 24, 2026;
+// #635).
 export function squashed(value: string): string {
-  return value.toLowerCase().replace(/[\s\-_.,']/g, "");
+  return value.toLowerCase().replace(/[\s\-_.']/g, "");
 }
 
 // The code of the set a value names by one of Scryfall's nicknames, or undefined.

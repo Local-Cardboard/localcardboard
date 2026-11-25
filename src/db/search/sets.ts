@@ -1,8 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
+import { readValue } from "@/lib/search/read";
 import { readNumberValue } from "@/lib/search/stats";
-import { canonicalValue, valueAsRead } from "@/lib/search/words";
+import { canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
 import { compared } from "./compare";
 import { member, named, setsOf, setTypeIs } from "./set-lookup";
 import type { WordGroup } from "./word-group";
@@ -19,14 +20,21 @@ export const setWords: WordGroup = {
   },
 };
 
-// `s:m11` finds the printings in that set, whatever its capitals. It takes the set's
-// whole name, its name squashed and Scryfall's nicknames too, as `b:` and `g:` do
-// (set-lookup.ts; Scryfall's s:zendikar finds zen's printings, and s:zendi nothing). A set code no printing has finds nothing, with no warning, as on
+function setCodeCondition(term: Term): SQL {
+  const sets = readValue(setsNamed(term.value), "s").map(setNamed);
+  const anySet = sql.join(sets, sql` OR `);
+  return sql`(${anySet})`;
+}
+
+// The printings in a set of an s: value (setsNamed), read without the marks s: drops,
+// whatever its capitals: by its code, its name squashed or one of Scryfall's nicknames,
+// as `b:` and `g:` name one (set-lookup.ts; Scryfall's s:zendikar finds zen's printings,
+// and s:zendi nothing). A set code no printing has finds nothing, with no warning, as on
 // Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026).
-export function setCodeCondition(term: Term): SQL {
-  const read = { ...term, value: valueAsRead(term.word, term.value) };
-  const byName = setsOf(read, sql`${member.code} = ${named.code}`);
-  return sql`(${cardPrinting.setCode} = lower(${read.value}) OR ${byName})`;
+export function setNamed(typed: string): SQL {
+  const value = valueAsRead("s", typed);
+  const byName = setsOf(value, sql`${member.code} = ${named.code}`);
+  return sql`(${cardPrinting.setCode} = lower(${value}) OR ${byName})`;
 }
 
 // `cn` compares numbers when its value is a plain number, as Scryfall does (Oct 30,

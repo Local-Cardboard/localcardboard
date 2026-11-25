@@ -79,6 +79,110 @@ describe("searching names", () => {
     expect(await names("lightning // bolt")).toEqual(
       BOLTS.filter((name) => name.includes("Lightning")),
     );
+    // Scryfall: t:dragon date<2026-11-01 with …, «, », ¿, ¡ or ® gives its 428 cards, and
+    // drag…on the 151 of dragon (Nov 24, 2026; #620).
+    // Scryfall: lim‑dul, with a non-breaking hyphen, finds the 8 cards lim-dul does
+    // (Nov 24, 2026; #616, #643).
+    expect(await names("lim‑dul")).toEqual(await names("lim-dul"));
+    for (const mark of ["…", "«", "»", "¿", "¡", "®"]) {
+      expect(await names(`bolt ${mark}`), mark).toEqual(BOLTS);
+      expect(await names(`bo${mark}lt`), mark).toEqual(BOLTS);
+      expect(await names(`name:${mark}${mark} bolt`), mark).toEqual(BOLTS);
+    }
+    // Scryfall keeps them in quotes, where t:dragon date<2026-11-01 "%", "…" and "&" find
+    // nothing; ours matches no name with a phrase of only marks a name word drops, until
+    // #617, and every name with " ", as Scryfall does.
+    for (const text of ['bolt "%"', 'bolt "…"', 'bolt "&"', 'bolt name:"%"']) {
+      expect(await names(text), text).toEqual([]);
+    }
+    expect(await names('bolt " "')).toEqual(BOLTS);
+    expect(await names('bolt -"%"')).toEqual(BOLTS);
+  });
+
+  // Scryfall keeps # + = ^ ~ in a name word, and · • ★ † × ° © ™ ・ →, so the name must
+  // hold them: date<2026-11-01 + and +2 find +2 Mace alone, +1, +mace and 2+ nothing, and
+  // t:dragon date<2026-11-01 drag#on, drag·on or dragon~ nothing. It drops the other
+  // marks first, so +.2 and +… find +2 Mace (Nov 24, 2026; #615, #620).
+  it("keeps the marks Scryfall keeps in a name word, so the name must hold them", async () => {
+    const mace = editedLine(searchLine("Shock"), 30, {
+      name: "+2 Mace",
+      oracle_id: "00000000-0000-4000-8000-0000000000b1",
+    });
+    await loadPrintings(database, [mace]);
+    const found = [
+      "+",
+      "+2",
+      "+2mace",
+      "+2 mace",
+      "+.2",
+      "+…",
+      "+*",
+      "name:+",
+      "NAME=+2",
+      "+2 MÂCE",
+    ];
+    for (const text of found) expect(await names(text), text).toEqual(["+2 Mace"]);
+    for (const text of [
+      "+1",
+      "+mace",
+      "mace+",
+      "2+",
+      "+2+",
+      "+#",
+      "+·",
+      "+★",
+      "#",
+      "~",
+      "^",
+      "=",
+    ]) {
+      expect(await names(text), text).toEqual([]);
+    }
+    // Not =: bo=lt is a search word, bo, as on Scryfall, where drag=on is ignored.
+    for (const mark of ["#", "^", "~", "·", "•", "★", "†", "×", "°", "©", "™", "・", "→"]) {
+      expect(await names(`bo${mark}lt`), mark).toEqual([]);
+      expect(await names(`bolt${mark}`), mark).toEqual([]);
+    }
+    expect(await names("=bolt")).toEqual([]);
+    expect(await names("shock -+")).toEqual(["Shock"]);
+    expect(await names("mace -+")).toEqual([]);
+  });
+
+  it("keeps those marks when matching a flavour name", async () => {
+    const mace = editedLine(searchLine("Shock"), 31, { flavor_name: "+2 Mace" });
+    await loadPrintings(database, [mace]);
+    expect(await names("+2")).toEqual(["Shock"]);
+    expect(await names("+mace")).toEqual([]);
+  });
+
+  // Scryfall: t:dragon date<2026-11-01 ! and !! give its 428 cards, and so do !%, !"…"
+  // and !" ", and (! or t:legendary); !+ and !# find nothing. A lone minus sign matches no
+  // name: t:dragon date<2026-11-01 - and - dragon find nothing, and (- or t:legendary)
+  // t:legendary's 137 (Nov 24, 2026; #620).
+  it("reads a lone ! as a name of nothing, matching every name, and a lone minus sign as none", async () => {
+    for (const text of [
+      "bolt !",
+      "bolt !!",
+      "bolt !%",
+      'bolt !"…"',
+      'bolt !" "',
+      "(! or shock) bolt",
+    ]) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(BOLTS);
+      expect(result.warnings, text).toEqual([]);
+    }
+    expect(await names("bolt !+")).toEqual([]);
+    expect(await names("bolt -!")).toEqual([]);
+    for (const text of ["bolt -", "- bolt", "(bolt -)"]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+    expect(await names("(- or shock)")).toEqual(["Shock"]);
   });
 
   // Scryfall keeps a control character in the word it touches, and no name holds one:
@@ -96,6 +200,31 @@ describe("searching names", () => {
     for (const text of ["bolt\t", "bolt\n", "bolt\v", "bolt\f", "bolt\r", "bolt\x85"]) {
       expect(await names(text), JSON.stringify(text)).toEqual(BOLTS);
     }
+  });
+
+  // Scryfall composes a typed word, folds a letter's accents, and keeps a mark left
+  // standing, which no name holds: goblin then a lone U+0301, U+0308, ≮ or ≯, name:,
+  // NAME: or name= U+0301, !U+0301 and !"U+0301" find nothing, -U+0301 and -name:U+0301
+  // give goblin's 259 cards and (U+0301 or t:goblin) 207; b U+0301 olt and U+0301 bolt
+  // find nothing, where bo U+0301 lt, which composes into bólt, finds bolt's 40. Goblin
+  // then U+037E or U+1FEF, which compose into ; and `, gives the 259 (Nov 24, 2026).
+  it("keeps a mark that stands apart from a letter, so it matches no name", async () => {
+    for (const mark of ["́", "̈", "≮", "≯", "≮"]) {
+      const shown = JSON.stringify(mark);
+      for (const text of [mark, `name:${mark}`, `NAME=${mark}`, `!${mark}`, `!"${mark}"`]) {
+        expect(await names(`bolt ${text}`), `${shown} ${text}`).toEqual([]);
+      }
+      expect(await names(`bolt -${mark}`), shown).toEqual(BOLTS);
+      expect(await names(`bolt -name:${mark}`), shown).toEqual(BOLTS);
+      expect(await names(`(${mark} or shock)`), shown).toEqual(["Shock"]);
+    }
+    expect(await names("b́olt")).toEqual([]);
+    expect(await names("́bolt")).toEqual([]);
+    expect(await names("bólt")).toEqual(BOLTS);
+    expect(await names("name:bólt")).toEqual(BOLTS);
+    expect(await names('!"lightning bólt"')).toEqual(await names('!"lightning bolt"'));
+    expect(await names("bolt ;")).toEqual(BOLTS);
+    expect(await names("bolt `")).toEqual(BOLTS);
   });
 
   // Scryfall reads `--` as an em dash, not as a minus sign: t:pest --blex and ---blex give

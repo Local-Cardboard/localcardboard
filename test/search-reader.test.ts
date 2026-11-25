@@ -384,6 +384,21 @@ describe("reading search text", () => {
     expect(only("@@")).toMatchObject({ word: "unique", typed: "@@", value: "art" });
   });
 
+  it("reads a lone ! as an exact name of nothing, and a lone minus sign as a negated name word of nothing", () => {
+    const nothing = { word: "name", value: "", form: "plain" };
+    expect(only("!")).toMatchObject({ ...nothing, exact: true, negated: false });
+    expect(only("-!")).toMatchObject({ ...nothing, exact: true, negated: true });
+    expect(only("-")).toMatchObject({ ...nothing, exact: false, negated: true });
+    expect(outline(read("bolt - or (shock !)").root)).toBe(
+      "or(and(name:bolt, -name:), and(name:shock, name:))",
+    );
+    for (const text of ["!", "-", "bolt -", "(bolt !)"]) {
+      expect(read(text).skipped, text).toEqual([]);
+      expect(writeSearch(read(text).root), text).toBe(text.replace(/[()]/g, ""));
+    }
+    expect(read('!""').skipped.map((skipped) => skipped.text)).toEqual(['!""']);
+  });
+
   it("skips what it can't read, says so, and reads the rest", () => {
     const reading = read(") bolt or");
     expect(outline(reading.root)).toBe("name:bolt");

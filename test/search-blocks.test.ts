@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { everyPrinting, expectIgnored, find, names, searchSetData } from "./search-set-data";
+import { editedLine, loadPrintings, loadSets, setListLines, setsLines } from "./search-fixtures";
+import {
+  database,
+  everyPrinting,
+  expectIgnored,
+  find,
+  names,
+  searchSetData,
+} from "./search-set-data";
 
 // Blocks and set groups (#71), as Scryfall matches them (research note §1.6 and
 // §2). Each expected list is worked out by hand from the fixture printings' and
@@ -85,6 +93,43 @@ describe("b (block)", () => {
   it("takes only : and =, and no pattern", async () => {
     await expectIgnored("b>wwk", 'b: takes only ":", "="');
     await expectIgnored("b:/wwk/", "b: takes no pattern");
+  });
+
+  it("keeps a comma, finding nothing with one, where s: reads sets between commas (#635)", async () => {
+    // Scryfall: t:dragon b:dtk,m19, b:dtk,, b:alpha,, g:dtk, and g:dtk,m19 find nothing,
+    // with no warning, and b:"Warhammer 40,000 Commander" and g: too, where t:dragon
+    // s:dtk,m19 gives 39 cards (Nov 24, 2026).
+    for (const text of ["b:tenth,", 'b:"rise of the eldrazi,"', "g:tenth,", "g:10e,roe"]) {
+      expect(await names(text), text).toEqual([]);
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+  });
+});
+
+describe("b: and g: with a set's name", () => {
+  it("match it squashed, not as typed with a colon, comma, slash or ampersand (#635)", async () => {
+    // Scryfall: t:elf b:"Duel Decks: Elves vs. Goblins" and g: find nothing, and t:elf
+    // b:"Duel Decks Elves vs Goblins" gives dd1's 19 cards; g:"Warhammer 40,000 Commander",
+    // b:"URL/Convention Promos" and b:"Global Series Jiang Yanggu & Mu Yanling" find
+    // nothing, and g:"Warhammer 40000 Commander" gives 307, b:urlconventionpromos 18 and
+    // b:"Global Series Jiang Yanggu Mu Yanling" 41 (Nov 24, 2026).
+    await loadSets(database, [
+      JSON.stringify({
+        ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
+        id: "00000000-0000-4000-8000-0000000000d1",
+        code: "tdd",
+        name: "Duel Decks: Elves vs. Goblins",
+        block_code: null,
+      }),
+    ]);
+    const [cloudSprite] = setsLines.filter((line) => line.includes('"name": "Cloud Sprite"'));
+    await loadPrintings(database, [editedLine(cloudSprite!, 1, { set: "tdd" })]);
+    for (const word of ["b", "g"]) {
+      expect(await names(`${word}:"Duel Decks: Elves vs. Goblins"`), word).toEqual([]);
+      expect(await everyPrinting(`${word}:"Duel Decks Elves vs Goblins"`), word).toEqual([
+        "Cloud Sprite tdd s1",
+      ]);
+    }
   });
 });
 

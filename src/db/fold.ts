@@ -28,6 +28,46 @@ export function foldName(text: SQL): SQL {
   return sql`regexp_replace(${unaccentedLower(text)}, '[^a-z0-9]', '', 'g')`;
 }
 
+// What a name word drops, and the name it is matched with. What Scryfall drops: a space,
+// every ASCII mark but # + = ^ and ~, … « » ¿ ¡ ® ꞉, the dashes, the curly quote marks,
+// and a non-breaking hyphen, which it reads as a hyphen (#616). And U+0085 and a
+// zero-width space, which Scryfall reads as a space, so bo U+0085 lt and bo U+200B lt
+// find the 60 cards of bo lt there and bolt's 40 here (#633, not followed; #654). Every
+// other character stays, so the name must hold it too: on Scryfall `+` finds +2 Mace
+// alone, `drag…on` the 151 cards of t:dragon date<2026-11-01 `dragon`, and `drag·on`,
+// `drag★on`, `drag©on` and `drag` U+00AD `on` nothing (research note §2, "Marks in a
+// name word"; Nov 24, 2026).
+const DROPPED_FROM_NAMES = ` !"$%&'()*,-./:;<>?@[\\]_\`{|}…«»¿¡®꞉–—‘’“”\u0085\u200b\u2011`;
+const DROPPED = new Set(DROPPED_FROM_NAMES);
+
+// A typed name word as Scryfall matches it: composed, each letter folded as
+// unaccentedLower folds it, and without what it drops. A mark that stands apart from a
+// letter stays, and no name holds one: on Scryfall goblin then a lone U+0301 or ≮ finds
+// nothing, and b U+0301 olt too, where bo U+0301 lt, which composes into bólt, finds
+// bolt's 40 cards (Nov 24, 2026).
+export function nameWordAsMatched(value: string): string {
+  const folded = [...value.normalize("NFC")]
+    .map((character) =>
+      /\p{L}/u.test(character)
+        ? character
+            .replace(/[Ææ]/, "ae")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+        : character,
+    )
+    .join("")
+    .toLowerCase();
+  return [...folded]
+    .filter((character) => !DROPPED.has(character) && !/\s/.test(character))
+    .join("");
+}
+
+// A name as Scryfall matches a name word with it (decision 121). Names hold no space but
+// the plain one.
+export function nameAsMatched(text: SQL): SQL {
+  return sql`translate(${unaccentedLower(text)}, ${DROPPED_FROM_NAMES}, '')`;
+}
+
 // Whether a typed value holds a control character Scryfall keeps in the word it touches,
 // which the folds above would drop: a name word, an artist, a keyword or a tag name
 // holding one names nothing (bolt then U+0001 finds no card; Nov 23, 2026). Not a tab, a
