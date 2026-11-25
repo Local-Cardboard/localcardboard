@@ -179,11 +179,13 @@ doctor() {
 # Runs one command in the checkout against the run's database and keeps the proof:
 # the command, its exit code, stdout and stderr, in one numbered file.
 run() {
-  need_launch
-  local label=$1
-  shift
+  local label=${1:-}
+  [ $# -gt 0 ] && shift
   [ "${1:-}" = "--" ] && shift
-  [ $# -gt 0 ] || die "run takes a label, then --, then the command"
+  [ -n "$label" ] && [ $# -gt 0 ] || die "run takes a label, then --, then the command"
+  node "$ROOT/.claude/hooks/card-database-tests.mjs" "$@" ||
+    die "run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify"
+  need_launch
   local file code=0
   file="$(next_stem "$label").txt"
   local out err
@@ -274,7 +276,7 @@ env)
 lcb-verify.sh launch [--web] [--empty|--fresh]  make the run's database (and dev site)
 lcb-verify.sh doctor                            is this run's instance worth driving?
 lcb-verify.sh search <search command's args>    npm run search on the run's database
-lcb-verify.sh run <label> -- <command…>         any command, against the run's database
+lcb-verify.sh run <label> -- <command…>         any command but tests, against the run's database
 lcb-verify.sh sql <label> '<statement>'         one SQL statement, as proof of what is stored
 lcb-verify.sh page <path> [label]               a page's status, HTML and picture
 lcb-verify.sh env                               the two variables, to eval for a shell

@@ -63,7 +63,7 @@ $V page / home                                               # status, HTML and 
 - `page <path> [label]` needs `launch --web`. It saves the HTML and, through `npm run motion:frames`, a picture, and exits 1 unless the page answered 200. For clicks and typing use `MOTION_CHECK_URL=http://127.0.0.1:<port> npm run motion:frames -- <path> <steps>` (steps and selectors are documented at the top of `src/tools/motion-frames.ts`); select by role, attribute or `[class*=…]`, never by a CSS-module class name.
 - `eval "$($V env)"` sets the two variables in your own shell, for a command the helper can't wrap.
 
-Never run `npm test` against the run's database or `localcardboard`: tests reset the tables they touch (`docs/agents/commands.md`).
+Never run `npm test` against the run's database or `localcardboard`: tests reset the tables they touch (`docs/agents/commands.md`), so `run` refuses a test command.
 
 ## Evidence
 
