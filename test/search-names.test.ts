@@ -202,6 +202,31 @@ describe("searching names", () => {
     }
   });
 
+  // Scryfall composes a typed word, folds a letter's accents, and keeps a mark left
+  // standing, which no name holds: goblin then a lone U+0301, U+0308, ≮ or ≯, name:,
+  // NAME: or name= U+0301, !U+0301 and !"U+0301" find nothing, -U+0301 and -name:U+0301
+  // give goblin's 259 cards and (U+0301 or t:goblin) 207; b U+0301 olt and U+0301 bolt
+  // find nothing, where bo U+0301 lt, which composes into bólt, finds bolt's 40. Goblin
+  // then U+037E or U+1FEF, which compose into ; and `, gives the 259 (Nov 24, 2026).
+  it("keeps a mark that stands apart from a letter, so it matches no name", async () => {
+    for (const mark of ["́", "̈", "≮", "≯", "≮"]) {
+      const shown = JSON.stringify(mark);
+      for (const text of [mark, `name:${mark}`, `NAME=${mark}`, `!${mark}`, `!"${mark}"`]) {
+        expect(await names(`bolt ${text}`), `${shown} ${text}`).toEqual([]);
+      }
+      expect(await names(`bolt -${mark}`), shown).toEqual(BOLTS);
+      expect(await names(`bolt -name:${mark}`), shown).toEqual(BOLTS);
+      expect(await names(`(${mark} or shock)`), shown).toEqual(["Shock"]);
+    }
+    expect(await names("b́olt")).toEqual([]);
+    expect(await names("́bolt")).toEqual([]);
+    expect(await names("bólt")).toEqual(BOLTS);
+    expect(await names("name:bólt")).toEqual(BOLTS);
+    expect(await names('!"lightning bólt"')).toEqual(await names('!"lightning bolt"'));
+    expect(await names("bolt ;")).toEqual(BOLTS);
+    expect(await names("bolt `")).toEqual(BOLTS);
+  });
+
   // Scryfall reads `--` as an em dash, not as a minus sign: t:pest --blex and ---blex give
   // Blex, as —blex does, where -blex and -—blex give the other 7 Pests, and t:pest pest --
   // gives t:pest pest's 6 (Nov 24, 2026).
