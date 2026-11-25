@@ -81,8 +81,10 @@ const COLOURLESS = new Set(["c", "colorless", "colourless"]);
 // c:b"r and c:rak.dos are c:br, and t:pest c=-1 is c=1. It names # + = ^ and ~ as
 // unknown colours (c:w#, c:/b+/). Marks outside ASCII it drops only in part, and some
 // accented letters it reads as their letter; ours drops and folds none (#606;
-// Nov 23, 2026).
-const MARKS = /[!"$%&'*,\-./:;<>?@[\\\]_`{|}]/g;
+// Nov 23, 2026). It drops a space in quotes, of each of the 13 kinds measured, all of
+// which \s matches: t:dragon c:"b r", c:"b\tr", c:" br " and c:"b\u3000r" are c:br
+// (#626; Nov 24, 2026).
+const MARKS = /[\s!"$%&'*,\-./:;<>?@[\\\]_`{|}]/g;
 
 export function withoutMarks(typed: string): string {
   return typed.replace(MARKS, "");

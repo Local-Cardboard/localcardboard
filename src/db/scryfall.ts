@@ -140,7 +140,9 @@ export async function saveSnapshot(
   const merge = async (spec: TableSpec) => {
     const counts = await mergeTable(tx, spec);
     const share = { what: spec.label, wouldGo: counts.markedMissing, outOf: counts.present };
-    brakeOverridden.push(...safetyBrake([share], BRAKE_LIMITS.scryfall, { allowMissing }));
+    brakeOverridden.push(
+      ...safetyBrake([{ limit: BRAKE_LIMITS.scryfall, shares: [share] }], { allowMissing }),
+    );
     const { added, changed, markedMissing, returned } = counts;
     return { added, changed, markedMissing, returned };
   };

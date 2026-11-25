@@ -6,6 +6,7 @@
 //   npm run prove:search-text                       the usual four-piece scope
 //   npm run prove:search-text -- --deep             one piece longer
 //   npm run prove:search-text -- --text '-(-or)'    one text, every property
+//   npm run prove:search-text -- --workers 4        on 4 worker threads
 //
 // The scope: every text made by joining up to MAX_PIECES of PIECES, with nothing between
 // them (a space is a piece). The properties are listed in PROPERTIES below, and in
@@ -60,6 +61,8 @@ const PIECES = [
   "c:", // a colour word, whose value is plain text from a slash too
   "cn:8", // a number word, whose value is cut off where its number ends
   "pow=x", // a lone X, which ends a number word's value as a number does
+  "pow=.", // a bare dot, read as 0, which ends a number word's value as a number does
+  "pow>tou", // a stat's name, which ends a stat's value where no number comes first
   // A word that negates its own term, over an is: value, which ends at any mark but `_`
   // or a lone `-`: `not:x'a`, `not:x--` and `not:x++` read the rest as more text.
   "not:x",
@@ -365,19 +368,19 @@ async function checkInWorker(range: TextRange): Promise<Summary> {
   return summary;
 }
 
-async function checkScope(most: number, one: string | undefined): Promise<number> {
+async function checkScope(most: number, one: string | undefined, workers: number) {
   if (one !== undefined) {
     checkText(one);
     return 1;
   }
   let total = 1;
   for (let depth = 0; depth < most; depth += 1) total = 1 + total * PIECES.length;
-  const workers = Math.min(4, availableParallelism(), total);
-  if (workers === 1) return checkRange({ start: 0, end: total }).checked;
+  const threads = Math.min(workers, total);
+  if (threads === 1) return checkRange({ start: 0, end: total }).checked;
 
-  const ranges = Array.from({ length: workers }, (_, i) => ({
-    start: Math.floor((i * total) / workers),
-    end: Math.floor(((i + 1) * total) / workers),
+  const ranges = Array.from({ length: threads }, (_, i) => ({
+    start: Math.floor((i * total) / threads),
+    end: Math.floor(((i + 1) * total) / threads),
   }));
   const summariesInRangeOrder = await Promise.all(ranges.map(checkInWorker));
   let checked = 0;
@@ -401,12 +404,20 @@ if (parentPort && workerData !== null) {
   }
   const { values } = parseArgs({
     args,
-    options: { deep: { type: "boolean", default: false }, text: { type: "string" } },
+    options: {
+      deep: { type: "boolean", default: false },
+      text: { type: "string" },
+      workers: { type: "string" },
+    },
   });
   const most = values.deep ? MAX_PIECES + 1 : MAX_PIECES;
   const one = values.text;
+  const workers = Number(values.workers ?? Math.ceil((availableParallelism() * 2) / 3));
+  if (!Number.isSafeInteger(workers) || workers < 1) {
+    throw new TypeError(`--workers takes a whole number from 1, not ${values.workers}`);
+  }
   const started = performance.now();
-  const checked = await checkScope(most, one);
+  const checked = await checkScope(most, one, workers);
 
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   const scope =

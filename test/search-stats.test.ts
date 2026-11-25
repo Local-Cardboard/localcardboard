@@ -478,6 +478,79 @@ describe("a lone star or X in the other number words", () => {
   });
 });
 
+describe("a run of digits and dots", () => {
+  // Scryfall reads a number word's run of digits and dots as one number, its leading
+  // number, or 0 where the run has none, each t:creature date<2026-11-01 (Nov 24, 2026;
+  // research note §2): pow=., pow:., POWER=., pow=-., pow=.., pow=..5, pow=0..5 and
+  // pow=0.0.5 give the 1,029 cards pow=0 does, and pow!=., pow<., pow<=., pow>. and
+  // pow>=. the 17,272, 4, 1,033, 17,268 and 18,283 of pow!=0, pow<0, pow<=0, pow>0 and
+  // pow>=0; tou=., pt=. and mv=. give tou=0's 423, pt=0's 398 and mv=0's 37, and
+  // t:planeswalker date<2026-11-01 loy>. loy>0's 318; pow=0.5.5 finds Little Girl, as
+  // pow=0.5 does; pow=.x gives pow=x x's 44, and pow>.tou pow>. tou's 28.
+  it("reads it as its leading number, or 0 where it has none, in every stat", async () => {
+    for (const [text, same] of [
+      ["pow=.", "pow=0"],
+      ["pow:.", "pow:0"],
+      ["pow!=.", "pow!=0"],
+      ["pow<.", "pow<0"],
+      ["pow<=.", "pow<=0"],
+      ["pow>.", "pow>0"],
+      ["pow>=.", "pow>=0"],
+      ["POWER=.", "pow=0"],
+      ["pow=-.", "pow=0"],
+      ["pow=..", "pow=0"],
+      ["pow=..5", "pow=0"],
+      ["pow=0..5", "pow=0"],
+      ["pow=0.0.5", "pow=0"],
+      ["pow=0.5.5", "pow=0.5"],
+      ["tou=.", "tou=0"],
+      ["pt=.", "pt=0"],
+      ["loy>.", "loy>0"],
+      ["mv=.", "mv=0"],
+      ["pow=.x", "pow=x x"],
+      ["pow>.tou", "pow>. tou"],
+    ] as const) {
+      const result = await find(text);
+      expect(result.warnings, text).toEqual([]);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(await names(same));
+    }
+    expect(await names('!"Little Girl" pow=0.5.5')).toEqual(["Little Girl"]);
+    // Scryfall ignores -pow=. as it does -pow=0 ("Unknown keyword “-pow”"); we read a
+    // negated number word as "not" (research note §2, "Not followed").
+    expect(await names("-pow=.")).toEqual(await names("-pow=0"));
+  });
+
+  // Scryfall, each t:creature date<2026-11-01 (Nov 24, 2026): usd>. and usd>..5 give
+  // usd>0's 18,281 cards, edhrec>. edhrec>0's 18,025, usdfoil>. usdfoil>0's 15,836, cn=.,
+  // cn=-. and cn=..5 cn=0's 1, and year>., year>-., artists>. and prints>. all 18,288;
+  // usd<=., edhrec<=., year<=-., prints<=., sets<=., paperprints<=., papersets<=. and
+  // illustrations<=. find nothing.
+  it("reads it as a number in the other number words", async () => {
+    const words = [
+      ...["cn", "year", "edhrec", "usd", "usdfoil", "shopprice", "prints", "sets"],
+      ...["paperprints", "papersets", "illustrations", "artists"],
+    ];
+    for (const word of words) {
+      for (const [text, same] of [
+        [`${word}>.`, `${word}>0`],
+        [`${word}<=-.`, `${word}<=0`],
+        [`${word}>..5a`, `${word}>0 a`],
+      ] as const) {
+        const result = await find(text);
+        expect(result.warnings, text).toEqual([]);
+        expect(
+          result.cards.map((card) => card.name),
+          text,
+        ).toEqual(await names(same));
+      }
+    }
+    expect(await names("cn=.")).toEqual(await names("cn=0"));
+  });
+});
+
 describe("a number out of Scryfall's range", () => {
   // Scryfall: t:pest pow=99999999999, and pow= or mv= with 400 nines, find the 8 Pests
   // with "Invalid expression “pow=99999999999” was ignored. Value out of range"; so do
@@ -490,6 +563,9 @@ describe("a number out of Scryfall's range", () => {
       ["tou<2461449601", 'tou: "2461449601" is out of range'],
       ["power>-2461449601", 'pow: "-2461449601" is out of range'],
       ["-pow=2461449601", 'pow: "2461449601" is out of range'],
+      // Scryfall reads a run's leading number: t:pest pow=99999999999.5.5 is ignored with
+      // "Value out of range" too (Nov 24, 2026).
+      ["pow=99999999999.5.5", 'pow: "99999999999.5.5" is out of range'],
     ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
@@ -515,7 +591,11 @@ describe("a number with a plus sign", () => {
   // Scryfall: !"Signal Pest" pow=+0, tou=+1, pt=+1 and Jace Beleren's loy=+3 are
   // ignored ("Unknown keyword “pow”"), !"Sol Ring" mv=+1 too ("The value must be a
   // number"); pow>=+0, tou>+0, pow!=+5, loy<+5 and cmc<+5 find nothing, with no warning
-  // (Oct 30, 2026; research note §2).
+  // (Oct 30, 2026; research note §2). A plus sign before a dot or a lone star or X is
+  // read as before a number: t:creature date<2026-11-01 pow=+., pow=+..5, pow=+x, pow=+X
+  // and pow=+* are ignored ("Unknown keyword “pow”"), and mv=+x too ("The value must be
+  // a number"); pow>+., pow>+.5, pow>+x, pow>=+x, pow>+*, mv>+x, usd>+x, year>+x,
+  // edhrec<+x and cn>+x find nothing, with no warning (Nov 24, 2026).
   it("is ignored with : or =, with a warning", async () => {
     for (const [text, reason] of [
       ["mv=+1", 'mv: "+1" has a plus sign'],
@@ -527,6 +607,12 @@ describe("a number with a plus sign", () => {
       // Scryfall keeps the value whole, letters too: "Invalid expression “pow=+0e”".
       ["pow=+0e", 'pow: "+0e" has a plus sign'],
       ["-pow=+0", 'pow: "+0" has a plus sign'],
+      ["pow=+.", 'pow: "+." has a plus sign'],
+      ["pow=+..5", 'pow: "+..5" has a plus sign'],
+      ["pow=+x", 'pow: "+x" has a plus sign'],
+      ["pow=+X", 'pow: "+X" has a plus sign'],
+      ["pow=+*", 'pow: "+*" has a plus sign'],
+      ["mv=+x", 'mv: "+x" has a plus sign'],
     ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
@@ -540,7 +626,11 @@ describe("a number with a plus sign", () => {
 
   it("finds nothing with any other comparison, with no warning", async () => {
     // Scryfall: !"Signal Pest" pow>=+0e and pow>=+0q find nothing too.
-    for (const text of ["pow>=+0", "tou>+0", "pow!=+5", "pt<+9", "cmc<+5", "mv>=+0", "pow>=+0q"]) {
+    for (const text of [
+      ...["pow>=+0", "tou>+0", "pow!=+5", "pt<+9", "cmc<+5", "mv>=+0", "pow>=+0q"],
+      ...["pow>+.", "pow>+.5", "pow>+x", "pow>=+x", "pow>+*", "mv>+x"],
+      ...["usd>+x", "year>+x", "edhrec<+x", "cn>+x"],
+    ]) {
       const result = await find(`!tarmogoyf ${text}`);
       expect(
         result.cards.map((card) => card.name),

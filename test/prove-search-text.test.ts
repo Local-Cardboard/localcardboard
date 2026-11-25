@@ -40,6 +40,16 @@ it("refuses a misspelled option and --text with no value", () => {
   });
 });
 
+it("takes a worker count, and refuses one that isn't a whole number from 1", () => {
+  expect(prove("--workers", "2", "--text", "a")).toMatchObject({ code: 0, err: "" });
+  for (const count of ["0", "2.5", "x"]) {
+    expect(prove(`--workers=${count}`, "--text", "a")).toMatchObject({
+      code: 1,
+      err: expect.stringContaining(`--workers takes a whole number from 1, not ${count}`),
+    });
+  }
+});
+
 it.skipIf(process.platform === "win32")(
   "removes the temporary bundle when the proof is interrupted",
   async () => {

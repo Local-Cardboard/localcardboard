@@ -812,6 +812,20 @@ describe("ft: patterns", () => {
     expect(await names("ft:/revane$/")).toEqual(["Ulvenwald Captive // Ulvenwald Abomination"]);
   });
 
+  it("tells a printing's front face by its faces, not by a name with //", async () => {
+    const captive = JSON.parse(
+      searchLines.find((line) => line.includes('"Ulvenwald Captive // '))!,
+    );
+    captive.id = "0dbaef61-fa39-4ea7-bc21-445401c373e8";
+    captive.name = "Ulvenwald Captive";
+    delete captive.card_faces[0].flavor_text;
+    await resetScryfall(database);
+    await loadPrintings(database, [JSON.stringify(captive)]);
+
+    expect(await names("ft:twisting")).toEqual(["Ulvenwald Captive"]);
+    expect(await names("ft:/twisting/")).toEqual([]);
+  });
+
   it("reads an adventure card's flavour text, which is on its first face", async () => {
     // Scryfall (Oct 30, 2026): !"Obyra's Attendants" ft:/shrieked/ finds it.
     await loadPrintings(database, [bonecrusher]);

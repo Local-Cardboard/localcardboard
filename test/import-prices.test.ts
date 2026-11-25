@@ -532,6 +532,37 @@ describe("importPrices: the merge and the brake", () => {
         keptFromBefore: EXPECTED_PRICES,
       });
     });
+
+    it("names both limits, each with its share, when a night trips both, and logs both", async () => {
+      const fake = fakeMtgjson();
+      await load(fake);
+      const before = await storedPrices();
+      // Birds of Paradise's two prices leave, and the ID lists link none of the other 35.
+      nextBuild(
+        fake,
+        "2026-10-29",
+        pricesOn("2026-10-29").filter(
+          (line) =>
+            !(line.endsWith("67e1f03c-37c4-5752-9ee2-ac5049cb0a8b") && line.includes("tcgplayer")),
+        ),
+      );
+      Object.assign(fake.state, headerOnlyIdLists);
+      const both = [
+        { what: "TCGplayer prices", wouldGo: 2, outOf: 37 },
+        { what: "TCGplayer prices linked to no printing", wouldGo: 35, outOf: 35 },
+      ];
+      expect(await fail(fake)).toBe(
+        "safety brake: 2 of 37 TCGplayer prices (5.4%) would go and the run found 35 of 35 " +
+          "TCGplayer prices linked to no printing (100.0%), so nothing was changed. " +
+          "If each is real, rerun with --allow-missing.",
+      );
+      expect(await storedPrices()).toEqual(before);
+      const [, failed] = await runs();
+      expect(failed?.counts).toMatchObject({ brakeStopped: both });
+
+      const { counts } = await load(fake, { allowMissing: true });
+      expect(counts).toMatchObject({ brakeOverridden: both });
+    });
   });
 });
 
