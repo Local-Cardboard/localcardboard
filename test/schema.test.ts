@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { is, sql } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -10,6 +12,51 @@ import {
   printingId,
   searchLine,
 } from "./search-fixtures";
+
+function splitSqlStatements(ddl: string): string[] {
+  const statements: string[] = [];
+  let start = 0;
+  let quote: "'" | '"' | undefined;
+  let escapeString = false;
+  for (let i = 0; i < ddl.length; i++) {
+    const ch = ddl[i];
+    if (quote) {
+      if (escapeString && ch === "\\") {
+        i++;
+      } else if (ch === quote) {
+        if (ddl[i + 1] === quote) i++;
+        else {
+          quote = undefined;
+          escapeString = false;
+        }
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      const prev = ddl[i - 1] ?? "";
+      const beforePrev = ddl[i - 2] ?? "";
+      escapeString =
+        ch === "'" && (prev === "E" || prev === "e") && !/[A-Za-z0-9_$]/.test(beforePrev);
+    } else if (ch === ";") {
+      const statement = ddl.slice(start, i).trim();
+      if (statement) statements.push(statement);
+      start = i + 1;
+    }
+  }
+  const rest = ddl.slice(start).trim();
+  if (rest) statements.push(rest);
+  return statements;
+}
+
+function schemaDdlStatements(): string[] {
+  const drizzleKit = join("node_modules", ".bin", "drizzle-kit");
+  const ddl = execFileSync(drizzleKit, ["export"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return splitSqlStatements(ddl);
+}
 
 let database: TestDatabase;
 
@@ -104,6 +151,155 @@ describe("the migrated database", () => {
       if (!expected.has(key)) problems.push(`${key}: not in the schema; run npm run db:generate`);
     }
     expect(problems).toEqual([]);
+  });
+
+  // Expression indexes (exactNamesOf, flavorNameOf), CHECK constraints and generated column
+  // formulas can drift from src/db/schema.ts without changing any column's name or nullability.
+  it("matches src/db/schema.ts on every index, constraint and generated expression", async () => {
+    const tables = [
+      ...new Set([...schemaColumns().keys()].map((key) => key.split(".")[0]!)),
+    ].sort();
+    const tableList = sql.join(
+      tables.map((table) => sql`${table}`),
+      sql`, `,
+    );
+    const statements = schemaDdlStatements();
+    const expectedSchema = "schema_expected";
+    const normalize = (text: string) =>
+      text
+        .replaceAll(`${expectedSchema}.`, "public.")
+        .replaceAll(`"${expectedSchema}".`, "public.");
+
+    interface NamedDef {
+      key: string;
+      def: string;
+    }
+
+    const readCatalog = async (
+      query: <T>(statement: ReturnType<typeof sql>) => Promise<T[]>,
+      namespace: string,
+    ) => {
+      const indexes = await query<NamedDef>(sql`
+        SELECT c.relname || '.' || i.relname AS key, pg_get_indexdef(i.oid) AS def
+        FROM pg_index idx
+        JOIN pg_class i ON i.oid = idx.indexrelid
+        JOIN pg_class c ON c.oid = idx.indrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
+        ORDER BY 1`);
+      const constraints = await query<NamedDef>(sql`
+        SELECT c.relname || '.' || con.conname AS key, pg_get_constraintdef(con.oid) AS def
+        FROM pg_constraint con
+        JOIN pg_class c ON c.oid = con.conrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
+        ORDER BY 1`);
+      const generated = await query<NamedDef>(sql`
+        SELECT c.relname || '.' || a.attname AS key, pg_get_expr(d.adbin, d.adrelid) AS def
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+        WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
+          AND a.attgenerated = 's' AND NOT a.attisdropped
+        ORDER BY 1`);
+      const asMap = (list: NamedDef[]) =>
+        new Map(list.map(({ key, def }) => [key, normalize(def)]));
+      return {
+        indexes: asMap(indexes),
+        constraints: asMap(constraints),
+        generated: asMap(generated),
+      };
+    };
+
+    const diff = (kind: string, actual: Map<string, string>, expected: Map<string, string>) => {
+      const issues: string[] = [];
+      for (const [key, want] of expected) {
+        const got = actual.get(key);
+        if (got === undefined) {
+          issues.push(`${kind} ${key}: missing from migrations; run npm run db:generate`);
+        } else if (got !== want) {
+          issues.push(
+            `${kind} ${key}: differs from src/db/schema.ts; run npm run db:generate\n  migrated: ${got}\n  schema:   ${want}`,
+          );
+        }
+      }
+      for (const key of actual.keys()) {
+        if (!expected.has(key)) {
+          issues.push(`${kind} ${key}: in migrations only; run npm run db:generate`);
+        }
+      }
+      return issues;
+    };
+
+    const problems = await database.db.transaction(async (tx) => {
+      const query = async <T>(statement: ReturnType<typeof sql>): Promise<T[]> => {
+        const result = await tx.execute(statement);
+        return (Array.isArray(result) ? result : (result as { rows: T[] }).rows) as T[];
+      };
+      const actual = await readCatalog(query, "public");
+      await tx.execute(sql.raw(`CREATE SCHEMA "${expectedSchema}"`));
+      await tx.execute(sql.raw(`SET LOCAL search_path TO "${expectedSchema}", public`));
+      for (const statement of statements) {
+        await tx.execute(sql.raw(statement));
+      }
+      const expected = await readCatalog(query, expectedSchema);
+      await tx.execute(sql.raw(`DROP SCHEMA "${expectedSchema}" CASCADE`));
+      return [
+        ...diff("index", actual.indexes, expected.indexes),
+        ...diff("constraint", actual.constraints, expected.constraints),
+        ...diff("generated column", actual.generated, expected.generated),
+      ];
+    });
+    expect(problems).toEqual([]);
+  });
+
+  // Postgres sorts 'NaN'::numeric above every finite number, so `price > 0` alone lets
+  // NaN in (#561, #583). Every CHECK constraint on a numeric column must refuse 'NaN'.
+  it("refuses 'NaN' in every CHECK constraint on a numeric column", async () => {
+    const checks = await database.rows<{
+      table_name: string;
+      constraint_name: string;
+      column_name: string;
+      column_count: number;
+      definition: string;
+    }>(sql`
+      SELECT c.relname AS table_name, con.conname AS constraint_name,
+             a.attname AS column_name, cardinality(con.conkey) AS column_count,
+             pg_get_constraintdef(con.oid) AS definition
+      FROM pg_constraint con
+      JOIN pg_class c ON c.oid = con.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
+      WHERE n.nspname = 'public' AND con.contype = 'c' AND a.atttypid = 'numeric'::regtype
+      ORDER BY 1, 2, 3`);
+    expect(checks.map(({ constraint_name }) => constraint_name)).toEqual(
+      expect.arrayContaining(["card_price_price", "stock_line_shop_price"]),
+    );
+
+    const accepting: string[] = [];
+    for (const check of checks) {
+      const col = `"${check.column_name.replaceAll('"', '""')}"`;
+      if (Number(check.column_count) !== 1) {
+        if (!check.definition.includes("'NaN'")) {
+          accepting.push(
+            `${check.table_name}.${check.constraint_name} checks numeric ${check.column_name} alongside other columns without refusing 'NaN'`,
+          );
+        }
+        continue;
+      }
+      const expr = check.definition.replace(/^CHECK\s*\(([\s\S]+)\)$/, "$1");
+      const probe = sql.raw(
+        `SELECT (${expr}) IS NOT FALSE AS accepts_nan FROM (SELECT 'NaN'::numeric AS ${col}) AS probe`,
+      );
+      const [row] = await database.rows<{ accepts_nan: boolean }>(probe);
+      if (row?.accepts_nan) {
+        accepting.push(
+          `${check.table_name}.${check.constraint_name} accepts 'NaN'::numeric on ${check.column_name}; add AND ${col} <> 'NaN'`,
+        );
+      }
+    }
+    expect(accepting).toEqual([]);
   });
 });
 
