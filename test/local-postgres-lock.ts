@@ -30,11 +30,18 @@ export function needsLocalPostgresLock(
   env: Record<string, string | undefined>,
 ): boolean {
   if (choice.kind !== "given") return choice.kind === "local";
-  // Where postgres.js connects: ?host=, else the URL's own host, else PGHOST.
+  // Where postgres.js connects: repeated or comma-separated ?host=, else URL host, else PGHOST.
   const { hostname, searchParams } = new URL(choice.url);
-  const host = searchParams.get("host") || decodeURIComponent(hostname) || env.PGHOST;
-  if (!host) return false;
-  return normalizeSocketHost(host) === normalizeSocketHost(LOCAL_SOCKET_DIRECTORY);
+  const queryHosts = searchParams
+    .getAll("host")
+    .flatMap((value) => value.split(","))
+    .filter(Boolean);
+  const rawHosts =
+    queryHosts.length > 0
+      ? queryHosts
+      : (decodeURIComponent(hostname) || env.PGHOST || "").split(",").filter(Boolean);
+  const target = normalizeSocketHost(LOCAL_SOCKET_DIRECTORY);
+  return rawHosts.some((host) => normalizeSocketHost(host) === target);
 }
 
 type LockHandle = { release: () => Promise<void> };

@@ -65,6 +65,24 @@ describe("needsLocalPostgresLock", () => {
       true,
     ],
     [
+      "a given database with repeated host query params",
+      { kind: "given", url: `postgresql:///mine?host=/tmp&host=${socket}` },
+      {},
+      true,
+    ],
+    [
+      "a given database with comma-separated hosts",
+      { kind: "given", url: `postgresql:///mine?host=${socket},localhost` },
+      {},
+      true,
+    ],
+    [
+      "a given database with empty host query param falling back to PGHOST",
+      { kind: "given", url: "postgresql:///mine?host=" },
+      { PGHOST: socket },
+      true,
+    ],
+    [
       "a given database with no host, so localhost",
       { kind: "given", url: "postgresql:///mine" },
       {},
