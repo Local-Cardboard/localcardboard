@@ -219,12 +219,19 @@ describe("the answer", () => {
   });
 
   it("takes a body that won't read as trouble, without repeating it", async () => {
-    answerWith(200, json, '{"name": "an unlisted deck"');
-    const broken = await send();
-    expect(broken.kind).toBe("trouble");
-    expect(JSON.stringify(broken)).not.toContain("unlisted deck");
+    for (const body of [
+      '{"name": "an unlisted deck"',
+      "an unlisted deck",
+      '{"name": "an unlisted deck"} and more',
+    ]) {
+      answerWith(200, json, body);
+      expect(await send(), body).toEqual({ kind: "trouble", problem: "the answer is not JSON" });
+    }
     answerWith(200, json, Buffer.from([0x7b, 0xff, 0x7d]));
-    expect((await send()).kind).toBe("trouble");
+    expect(await send()).toMatchObject({
+      kind: "trouble",
+      problem: expect.stringMatching(/^the answer would not decode: /),
+    });
   });
 
   it("knows Moxfield's not-found answer, and nothing else, as a 404", async () => {

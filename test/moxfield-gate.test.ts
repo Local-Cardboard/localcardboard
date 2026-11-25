@@ -243,7 +243,7 @@ describe("the moxfield_pace row", () => {
     const claim = await claimMoxfieldSlot(database.db);
     if (!claim.ok) throw new Error(`no slot: ${claim.why}`);
     await database.rows(
-      sql`UPDATE moxfield_pace SET in_flight_until = clock_timestamp() + interval '8 seconds'`,
+      sql`UPDATE moxfield_pace SET in_flight_until = clock_timestamp() + interval '9 seconds'`,
     );
     await finishMoxfieldSlot(database.db, claim.lease, {
       gapMs: 1_100,
@@ -252,6 +252,47 @@ describe("the moxfield_pace row", () => {
     });
     expect(await paceRow()).toMatchObject({ in_flight: true, last_reason: "deck" });
   });
+
+  it.skipIf(!hasRealPostgres)(
+    "sends nothing when the last request aborts while the row is being taken",
+    async () => {
+      await database.rows(sql`INSERT INTO moxfield_pace (id) VALUES (1)`);
+      const holder = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      const watcher = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      let letGo = () => {};
+      const released = new Promise<void>((resolve) => (letGo = resolve));
+      try {
+        let locked = () => {};
+        const holdingLock = new Promise<void>((resolve) => (locked = resolve));
+        const holding = holder.begin(async (tx) => {
+          await tx`SELECT id FROM moxfield_pace WHERE id = 1 FOR UPDATE`;
+          locked();
+          await released;
+        });
+        await holdingLock;
+        const leaving = new AbortController();
+        const send = unsent();
+        const answer = call("deck-a", send, leaving.signal);
+        await vi.waitFor(async () => {
+          const [waiting] = await watcher<{ n: number }[]>`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event = 'transactionid'`;
+          expect(waiting?.n).toBe(1);
+        });
+        leaving.abort();
+        letGo();
+        await holding;
+        expect(await answer).toEqual({ kind: "aborted" });
+        await vi.waitFor(async () =>
+          expect(await paceRow()).toMatchObject({ in_flight: false, last_reason: "unsent" }),
+        );
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        letGo();
+        await Promise.all([holder.end(), watcher.end()]);
+      }
+    },
+  );
 
   it.skipIf(!hasRealPostgres)("gives the row to one session of several at once", async () => {
     const sessions = [1, 2, 3].map(() =>

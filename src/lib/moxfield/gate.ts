@@ -150,7 +150,11 @@ async function claimSlot(
     if (paused) return paused;
     if (drop.aborted) return { kind: "aborted" };
     const claim = await claimMoxfieldSlot(db);
-    if (claim.ok) return claim.lease;
+    if (claim.ok) {
+      if (!drop.aborted && performance.now() <= deadline) return claim.lease;
+      await finishMoxfieldSlot(db, claim.lease, { gapMs: 0, pauseMs: 0, reason: "unsent" });
+      return { kind: drop.aborted ? "aborted" : "busy" };
+    }
     if (claim.why === "paused") {
       gate.pausedUntil = Math.max(gate.pausedUntil, performance.now() + claim.waitMs);
       continue;

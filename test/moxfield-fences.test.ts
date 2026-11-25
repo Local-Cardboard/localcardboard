@@ -11,11 +11,10 @@ const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclud
   encoding: "utf8",
 })
   .split("\n")
-  .filter((path) => path && path !== THIS_FILE && !path.startsWith("test/fixtures/"))
+  .filter((path) => path && path !== THIS_FILE)
   .filter((path) => lstatSync(path).isFile());
-const sources = files.filter(
-  (path) => /^(?:src|test)\//.test(path) && /\.[cm]?[jt]sx?$/.test(path),
-);
+const underSrcOrTest = files.filter((path) => /^(?:src|test)\//.test(path));
+const sources = underSrcOrTest.filter((path) => /\.[cm]?[jt]sx?$/.test(path));
 const text = new Map(files.map((path) => [path, readFileSync(path, "utf8")]));
 
 function namedOutside(paths: string[], pattern: RegExp, allowed: string[]): string[] {
@@ -33,15 +32,21 @@ function usedOutside(name: string, allowed: string[]): string[] {
 }
 
 describe("Moxfield's fences", () => {
-  it("read the code under src and test, src/tools and the tests' helpers included", () => {
-    expect(sources).toEqual(
-      expect.arrayContaining([TRANSPORT, CALLER, "src/tools/motion-frames.ts", "test/db.ts"]),
+  it("read every file under src and test, src/tools, the tests' helpers and fixtures included", () => {
+    expect(underSrcOrTest).toEqual(
+      expect.arrayContaining([
+        TRANSPORT,
+        CALLER,
+        "src/tools/motion-frames.ts",
+        "test/db.ts",
+        "test/fixtures/moxfield-deck.json",
+      ]),
     );
   });
 
   it("keep the user-agent's variable in the transport, which alone reads it", () => {
     const stubbed = /vi\.stubEnv\("MOXFIELD_USER_AGENT",/g;
-    const named = sources.filter((path) => {
+    const named = underSrcOrTest.filter((path) => {
       const source = text.get(path)!;
       const read = path.startsWith("test/") ? source.replace(stubbed, "") : source;
       return path !== TRANSPORT && /MOXFIELD_USER_AGENT/.test(read);
@@ -54,7 +59,7 @@ describe("Moxfield's fences", () => {
   });
 
   it("keep Moxfield's API host in the transport", () => {
-    expect(namedOutside(sources, /api\d*\.moxfield\.com/i, [TRANSPORT])).toEqual([]);
+    expect(namedOutside(underSrcOrTest, /api\d*\.moxfield\.com/i, [TRANSPORT])).toEqual([]);
   });
 
   it("keep Node's network modules in the transport", () => {

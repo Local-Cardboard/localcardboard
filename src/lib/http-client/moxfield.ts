@@ -194,15 +194,21 @@ async function answerOf(received: Received): Promise<MoxfieldAnswer> {
   }
   if (!response.complete) return trouble("the answer was cut short");
 
-  let body: unknown;
+  let text: string;
   try {
-    const decoded = await ENCODINGS[head.encoding].decode(Buffer.concat(received.chunks));
-    body = JSON.parse(utf8.decode(decoded));
+    text = utf8.decode(await ENCODINGS[head.encoding].decode(Buffer.concat(received.chunks)));
   } catch (error) {
     if (error instanceof RangeError && "code" in error && error.code === "ERR_BUFFER_TOO_LARGE") {
       return { kind: "too-large" };
     }
-    return trouble(`the answer would not read: ${errorMessage(error)}`);
+    return trouble(`the answer would not decode: ${errorMessage(error)}`);
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // JSON.parse quotes the text it stopped at, which can be an unlisted deck's.
+    return trouble("the answer is not JSON");
   }
   if (head.status === 200) return { kind: "deck", body };
   return notFoundShape.safeParse(body).success
