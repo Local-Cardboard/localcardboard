@@ -1,6 +1,6 @@
 # Decklist text formats players paste: research for issue #207
 
-Checked on 2026-11-05. Nothing here is a decision. Map: #205.
+Checked on 2026-11-05. Moxfield's exports read on 2026-11-24. Nothing here is a decision. Map: #205.
 
 ## Summary for Ronny
 
@@ -52,9 +52,22 @@ Players paste decklists from six places (Moxfield, Archidekt, MTGGoldfish, Tappe
 ### Moxfield
 
 - Moxfield's help pages are a JavaScript app (the server returns "In order to use it, you need to have JavaScript enabled") and its feedback board returned 403. No primary description of the text format could be read.
+- Primary (two real exports, 2026-11-24): an unlisted test deck on Ronny's Moxfield account (described in [`moxfield-api.md`](moxfield-api.md#the-unlisted-test-deck)) was exported with Copy Plain Text, Copy for MTGO and the MTG Arena export, and the text was pasted to us. Plain Text and MTGO gave the same text. The deck holds a commander, a companion, a maybeboard card, an attraction, a sticker sheet, three printings of Plains (one foil), an etched card, a Japanese card, and split, adventure, flip and meld cards.
+- **Plain Text and MTGO export:**
+  - The main deck comes first, with no header, its lines in A to Z order.
+  - Every line is `qty Name`, with no `(SET) 123`, no `*F*` and no `*E*`, the foil Plains and the etched Path to Exile included.
+  - Each printing of one card is a line of its own: `2 Plains`, `1 Plains`, `1 Plains`. A reader adds them up.
+  - A split card has one slash and no spaces: `1 Revival/Revenge`. An adventure card and a flip card give the front face only: `1 Order of Midnight`, `1 Nezumi Graverobber`. The meld card is `1 Graf Rats`.
+  - The other boards follow, each after a blank line under a header in capitals with a colon: `SIDEBOARD:`, `ATTRACTIONS:`, `STICKERS:`. The companion is under `SIDEBOARD:` (`1 Lurrus of the Dream-Den`) and nowhere else.
+  - The commander comes last, after a blank line, with no header: `1 Ayli, Eternal Pilgrim`.
+  - The maybeboard card is left out.
+- **MTG Arena export:**
+  - It opens with `About` and `Name <deck name>`, then a blank line.
+  - Then come `Companion`, `Commander`, `Deck` and `Sideboard`, in that order, each a header line and its cards, with a blank line between them. The companion is not repeated under `Sideboard`, unlike the gist's Arena files above.
+  - Every line is `qty Name`, with no set or number. The split card is `1 Revival // Revenge`, and the adventure card `1 Order of Midnight`.
+  - The flip card, the attraction, the sticker sheet and the maybeboard card are left out.
 - Third party (TableCommander): export via More, Export, Plain Text; the export "includes sideboard and commander sections" (from search snippets), and its importer "recognises Moxfield, Archidekt, MTGO and TappedOut exports as well as plain text". https://tablecommander.com/docs/decks/importing (fetched 2026-11-05).
-- Third party (MythicHub, snippet only): `qty Card Name (SET) NUMBER` with optional `*F*` or `*E*`, and a `SIDEBOARD:` line starting the sideboard.
-- From memory, unverified: Moxfield exports `1 Card Name (SET) 123`, with `*F*` / `*E*` for foil and etched, a commander block first, then the main list, then `SIDEBOARD:`. Treat as a hypothesis.
+- Third party (MythicHub, snippet only): `qty Card Name (SET) NUMBER` with optional `*F*` or `*E*`, and a `SIDEBOARD:` line starting the sideboard. The exports above write no set, number or finish. Whether another Moxfield export option does was not checked.
 
 ### MTGGoldfish
 
@@ -74,19 +87,19 @@ Players paste decklists from six places (Moxfield, Archidekt, MTGGoldfish, Tappe
 
 ## 3. Which source writes what
 
-"P" = primary source; "3" = third party only; "?" = not found. Moxfield, MTGGoldfish and TappedOut cells are mostly unconfirmed.
+"P" = primary source; "3" = third party only; "?" = not found. MTGGoldfish and TappedOut cells are mostly unconfirmed. The Moxfield column is its Plain Text and MTGO export (P, 2026-11-24); its Arena export is in §2.
 
 | Form | Arena | MTGO | Archidekt | Moxfield | MTGGoldfish | TappedOut |
 |---|---|---|---|---|---|---|
-| `4 Name` | P (gist) | P (forum) | ? | 3 | 3 | ? |
-| `4x Name` | no | ? | P | ? | ? | P (forum) |
-| `Name (SET) 123` | P (gist) | ? | `(code)` P; number unclear | 3 | 3 (Arena style) | ? |
-| Foil `*F*` | none seen | none seen | P | 3 | ? | ? |
-| Etched `*E*` | none seen | none seen | ? | 3 | ? | ? |
-| Header lines | `Commander`, `Companion`, `Deck`, `Sideboard` (P, gist) | optional `Sideboard` after a blank line (P, forum) | `[Category]` per line (P) | `SIDEBOARD:` (3) | 3 | ? |
-| Blank line between sections | yes, after each (gist) | required before sideboard (P, forum) | ? | ? | ? | ? |
-| Comments or tags | ? | ? | `^Label,#hex^` (P) | ? | ? | ? |
-| Double-faced / split name | `A-` prefix for rebalanced (P); face naming ? | front only mostly; `Life/Death` for split (P, forum) | ? | ? | ? | ? |
+| `4 Name` | P (gist) | P (forum) | ? | P | 3 | ? |
+| `4x Name` | no | ? | P | no | ? | P (forum) |
+| `Name (SET) 123` | P (gist) | ? | `(code)` P; number unclear | no (P); 3 says yes | 3 (Arena style) | ? |
+| Foil `*F*` | none seen | none seen | P | no (P); 3 says yes | ? | ? |
+| Etched `*E*` | none seen | none seen | ? | no (P); 3 says yes | ? | ? |
+| Header lines | `Commander`, `Companion`, `Deck`, `Sideboard` (P, gist) | optional `Sideboard` after a blank line (P, forum) | `[Category]` per line (P) | none for the main deck; `SIDEBOARD:`, `ATTRACTIONS:`, `STICKERS:`; commander last with no header (P) | 3 | ? |
+| Blank line between sections | yes, after each (gist) | required before sideboard (P, forum) | ? | yes (P) | ? | ? |
+| Comments or tags | ? | ? | `^Label,#hex^` (P) | none (P) | ? | ? |
+| Double-faced / split name | `A-` prefix for rebalanced (P); face naming ? | front only mostly; `Life/Death` for split (P, forum) | ? | `Revival/Revenge` for split; front face for adventure and flip (P) | ? | ? |
 
 ## 4. Example lines by form
 
@@ -110,16 +123,17 @@ Growing Rites of Itlimoc                           front face only (most downloa
 - Treat `(SET) 123` as a hint: match the pasted code against Scryfall `code`, then `arena_code`, then `mtgo_code`; fall back to name-only when set or number does not match.
 - Read trailing `*F*` and `*E*` as finish hints; strip `[Category]` and `^Label^` suffixes; keep the category text as a possible section.
 - Treat a line with no leading number as a header when it matches a known word (`Deck`, `Mainboard`, `Sideboard`, `Maybeboard`, `Commander`, `Companion`, optional colon, any case, optional count in parentheses); treat a blank line after the main block as the sideboard divider; handle `SB:` prefixes.
+- Read Moxfield's Plain Text export as it is written (§2): `ATTRACTIONS:` and `STICKERS:` are sections, and a last block with no header, after headed boards, is the commander. Skip Arena's `About` and `Name <deck name>` lines.
 - Match names by the whole name, `Front // Back`, the front face alone, and `Front/Back`; allow an `A-` prefix on Arena lines.
 - Everything else goes to the flagged-lines list.
 
 ## Uncertain
 
-- Moxfield's exact export text (headers, `*E*`, `SIDEBOARD:`, how the commander appears) was not read from any primary page. This is the biggest gap; one real export pasted into a file would settle it.
+- Moxfield's export text was read from one deck's exports on 2026-11-24 (§2), not from a page that describes it. Whether its other export options write set codes, collector numbers or finishes was not checked, and nor was a deck without a commander.
 - MTGGoldfish's and TappedOut's own text and import rules were not readable (403). Table cells for them come from third-party snippets or are blank.
 - Arena's grammar comes from a community gist, not Wizards' help (Wizards' page returned 403). Whether the `A-` prefix and `About`/`Name` lines still appear in 2026 is unconfirmed.
-- Whether any of the six sources writes `*E*` for etched is unconfirmed.
+- Whether any of the six sources writes `*E*` for etched is unconfirmed. Moxfield's Plain Text, MTGO and Arena exports don't.
 - Archidekt's "Formatting Examples" list, whether deck paste reads collector numbers, and how a commander is marked in plain exports (`[Commander{top}]` is only in a user report) are unconfirmed.
 - MTGO's current text export (heading word, blank lines, set codes) rests on 2023 forum posts and the fetch tool's summaries.
-- How each source writes adventure, meld, reversible and other multi-face names was not checked.
+- How each source writes adventure, meld, reversible and other multi-face names was not checked, apart from Moxfield's split, adventure, flip and meld cards (§2).
 - Custom section names beyond Archidekt's `[Category]` were not seen in any primary source.
