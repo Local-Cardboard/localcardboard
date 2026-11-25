@@ -25,9 +25,16 @@ export const cardKey = cardKeyOf(cardPrinting.oracleId, cardPrinting.scryfallId)
 // Whether a printing is one of the card with this key (cardKey), read through
 // cardPrinting: spelled out, not as cardKey = key, so Postgres finds them by the oracle
 // ID's index and the primary key rather than reading every printing.
-export function isOfCard(key: string): SQL {
+export function isOfCard(key: string | SQL): SQL {
   return sql`(${cardPrinting.oracleId} = ${key}::uuid
     OR (${cardPrinting.oracleId} IS NULL AND ${cardPrinting.scryfallId} = ${key}::uuid))`;
+}
+
+// Whether a printing is one of the cards with these keys, spelled out as isOfCard is.
+export function isOfCards(keys: readonly string[]): SQL {
+  const list = sql`string_to_array(${keys.join(",")}, ',')::uuid[]`;
+  return sql`(${cardPrinting.oracleId} = ANY(${list})
+    OR (${cardPrinting.oracleId} IS NULL AND ${cardPrinting.scryfallId} = ANY(${list})))`;
 }
 
 // Search fetches display fields only for the shown page, in the final step of the
