@@ -204,6 +204,23 @@ describe("Archidekt's export", () => {
       "maybe 1 Opt xln 65",
     ]);
   });
+
+  it("keeps a card in a category named like an optional board in its own board", () => {
+    const deck = read(
+      "1x Doubling Season [Tokens]",
+      "1x Cloakwood Hermit [Tokens,Creature]",
+      "1x Tazeem [Planes]",
+      "1x All in Good Time [Schemes]",
+      "1x The Superlatorium [Attractions]",
+    );
+    expect(entries(deck)).toEqual([
+      "main 1 Doubling Season",
+      "main 1 Cloakwood Hermit",
+      "main 1 Tazeem",
+      "main 1 All in Good Time",
+      "main 1 The Superlatorium",
+    ]);
+  });
 });
 
 describe("Magic Online's and Cockatrice's text", () => {
@@ -215,6 +232,19 @@ describe("Magic Online's and Cockatrice's text", () => {
       "sideboard 2 Duress",
       "sideboard 1 Negate",
       "sideboard 2 Abrade",
+    ]);
+  });
+
+  it("keeps the cards after a blank line in an optional board, which doesn't count them", () => {
+    expect(entries(read("Maybeboard", "1 Opt", "", "1 Shock"))).toEqual([
+      "maybe 1 Opt",
+      "maybe 1 Shock",
+    ]);
+    expect(entries(read("4 Shock", "Tokens", "1 Treasure", "", "1 Clue", "1 Food"))).toEqual([
+      "main 4 Shock",
+      "tokens 1 Treasure",
+      "tokens 1 Clue",
+      "tokens 1 Food",
     ]);
   });
 
@@ -310,6 +340,8 @@ describe("a pasted deck list past the deck list's bounds", () => {
     expect(why("999 Shock")).toBe("read");
     expect(why("1000 Shock")).toBe("shape");
     expect(why("1 Sh\0ck")).toBe("shape");
+    expect(why("4 Shock\n// a n\0te")).toBe("shape");
+    expect(why(`4 Shock\nNotes ${"x".repeat(300)}\0`)).toBe("shape");
     expect(why(`1 ${"x".repeat(201)}`)).toBe("shape");
   });
 });
