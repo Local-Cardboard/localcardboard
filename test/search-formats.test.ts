@@ -76,6 +76,19 @@ describe("f (format)", () => {
     expect(await names("f:ex")).toEqual(["Bloom Tender", EMERITUS, "Plains"]);
   });
 
+  it("takes legal: as f:", async () => {
+    // Scryfall: t:pest legal:modern and legal=modern give the 7 cards f:modern does,
+    // legal:edh and legal:m read the shortcuts, !"Sol Ring" legal:vintage finds the
+    // restricted Sol Ring, and legal:xyz warns "Unknown game format “xyz”"; legality:
+    // and legalities: are unknown (Nov 23, 2026).
+    expect(await names("legal:modern")).toEqual(withoutSolRing);
+    expect(await names("legal=MODERN")).toEqual(withoutSolRing);
+    expect(await names("legal:edh")).toEqual(NOT_TOKENS);
+    expect(await names("legal:vintage")).toEqual(NOT_TOKENS);
+    await expectIgnored("legal:zzz", 'unknown value "zzz" for f:');
+    await expectIgnored("legal!=modern", 'f: takes only ":", "="');
+  });
+
   it("is rejected by a minus sign", async () => {
     expect(await names("-f:modern")).toEqual(["Sol Ring"]);
     // The tokens are extras, shown when the search names them (#98).

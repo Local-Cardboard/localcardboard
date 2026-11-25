@@ -14,6 +14,7 @@ import {
   writeShopStock,
 } from "@/db/stock";
 import { isShown } from "@/db/shown-printings";
+import { errorMessage } from "@/lib/error-message";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -34,10 +35,12 @@ import {
 } from "./search-fixtures";
 
 // The stock module (decisions 7, 62 and 80): its write, one shop's whole stock from one
-// source at a time, and its two reads of the stock lines that count, the narrow summary
-// search reads and a card's stock for its page. The write's tests read every stored line
-// back with SQL where they need what neither read gives: a line's source, and the lines
-// that don't count.
+// source at a time, and its reads: the stock summary and a card's stock for its page,
+// which give the stock lines that count, and the summary search reads
+// (stockSummaryOfShown), which gives the in-stock lines at counted shops, and the stock
+// lines that count once joined to shown printings. The write's tests read every stored
+// line back with SQL where they need what no read gives: a line's source, and the lines
+// out of stock or at a shop that isn't counted.
 
 let database: TestDatabase;
 
@@ -286,6 +289,9 @@ describe("the stock table's rules, on a write", () => {
     ["a count that isn't whole", shock({ quantity: 1.5 })],
     ["a shop price of zero", shock({ shopPrice: "0.00" })],
     ["a negative shop price", shock({ shopPrice: "-1.00" })],
+    ["a shop price that isn't a number", shock({ shopPrice: "NaN" })],
+    ["an endless shop price", shock({ shopPrice: "Infinity" })],
+    ["a shop price passed as the number NaN", shock({ shopPrice: Number.NaN as never })],
     ["a condition outside the five", shock({ condition: "mint" as "damaged" })],
     ["a language that isn't a Scryfall code", shock({ lang: "xx" })],
     [
@@ -296,6 +302,75 @@ describe("the stock table's rules, on a write", () => {
     await write([firebolt()]);
     await expect(write([shock({ finish: "foil" }), line])).rejects.toThrow();
     expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
+  });
+
+  async function refusal(lines: ShopStockLine[]): Promise<string> {
+    try {
+      await write(lines);
+    } catch (error) {
+      return errorMessage(error);
+    }
+    throw new Error("the write was not refused");
+  }
+
+  const playedShock = `test-downtown's stock line of printing ${printingId("Shock")}: nonfoil, lightly_played, en`;
+
+  it.each([
+    "NaN",
+    "0.00",
+    "-1.00",
+    "Infinity",
+    "abc",
+    "123456789",
+    "0.004",
+    "99999999.995",
+    "1.00\u{1F600}",
+  ])("name the stock line and the value of a shop price of %s they refuse", async (shopPrice) => {
+    const lines = [shock({ finish: "foil" }), shock({ condition: "lightly_played", shopPrice })];
+    expect(await refusal(lines)).toBe(
+      "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
+        `to the cent, not ${shopPrice} (${playedShock})`,
+    );
+  });
+
+  it.each([
+    ["a NUL inside", "12\u00003", String.raw`"12\u00003"`],
+    ["a NUL at its end", "1.00\u0000", String.raw`"1.00\u0000"`],
+    ["an unpaired high surrogate", "\ud800", String.raw`"\ud800"`],
+    ["an unpaired low surrogate", "1.00\udc00", String.raw`"1.00\udc00"`],
+  ])(
+    "name the stock line and the value, quoted, of a shop price with %s",
+    async (_, shopPrice, shown) => {
+      const lines = [shock({ finish: "foil" }), shock({ condition: "lightly_played", shopPrice })];
+      expect(await refusal(lines)).toBe(
+        "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
+          `to the cent, not ${shown} (${playedShock})`,
+      );
+    },
+  );
+
+  it("take a shop price from 0.01 to 99999999.99 once rounded to the cent", async () => {
+    await write([
+      shock({ shopPrice: "0.005" }),
+      shock({ condition: "lightly_played", shopPrice: "0.01" }),
+      shock({ condition: "damaged", shopPrice: "99999999.99" }),
+    ]);
+    expect((await stored()).map((line) => [line.condition, line.shop_price])).toEqual([
+      ["damaged", "99999999.99"],
+      ["lightly_played", "0.01"],
+      ["near_mint", "0.01"],
+    ]);
+  });
+
+  it("name the stock line and the value of a shop price that isn't text or a count that isn't whole", async () => {
+    const lightlyPlayed = (changes: LineChanges) =>
+      shock({ condition: "lightly_played", ...changes });
+    expect(await refusal([lightlyPlayed({ shopPrice: Number.NaN as never })])).toBe(
+      `a stock line's shop price must be text, not NaN (${playedShock})`,
+    );
+    expect(await refusal([lightlyPlayed({ quantity: 1.5 })])).toBe(
+      `a stock line's count must be a whole number, not 1.5 (${playedShock})`,
+    );
   });
 
   it("refuse a shop that isn't stored", async () => {
@@ -379,7 +454,7 @@ const setOf = new Map(
 );
 const reads: [string, (area?: Area) => Promise<string[]>][] = [
   [
-    "search's summary",
+    "the stock summary",
     async (area) =>
       (
         await database.rows<{ line: string }>(

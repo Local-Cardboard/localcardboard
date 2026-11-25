@@ -2,10 +2,11 @@
 // note §1.2). Pure: the search conditions use these readings.
 import type { Read } from "./read";
 
-// A mana cost as a search asks for it: its generic mana as a number ({2} is 2) and how
-// many of each other symbol, braced and spelled as Scryfall prints them ({G/W}).
+// A mana cost as a search asks for it: its generic mana as a whole number of any size
+// ({2} is 2) and how many of each other symbol, braced and spelled as Scryfall prints
+// them ({G/W}).
 export interface ManaCost {
-  generic: number;
+  generic: bigint;
   symbols: Record<string, number>;
 }
 
@@ -29,14 +30,14 @@ function partsKey(symbol: string): string {
 const UNBRACED = new Set("WUBRGCSXYZL");
 
 export function readManaCost(typed: string): Read<ManaCost> {
-  const cost: ManaCost = { generic: 0, symbols: {} };
+  const cost: ManaCost = { generic: 0n, symbols: {} };
   const value = typed.toUpperCase();
   if (value === "") return { ok: false, problem: "no card symbols" };
   // A braced symbol, a number, or one letter: 2WW is {2}{W}{W}.
   for (const found of value.matchAll(/\{([^{}]*)\}|(\d+)|(.)/gu)) {
     const [whole, braced, number, letter] = found;
     if (number !== undefined || (braced !== undefined && /^\d+$/.test(braced))) {
-      cost.generic += Number(number ?? braced);
+      cost.generic += BigInt(number ?? braced!);
       continue;
     }
     if (letter === "/") return { ok: false, problem: "a split symbol needs braces, as in {2/G}" };
@@ -66,7 +67,7 @@ export function readDevotion(typed: string): Read<Devotion> {
   const symbols = Object.keys(read.value.symbols);
   const colours = symbols[0]?.slice(1, -1).split("/") ?? [];
   if (
-    read.value.generic > 0 ||
+    read.value.generic > 0n ||
     symbols.length !== 1 ||
     colours.length > 2 ||
     !colours.every((colour) => "WUBRG".includes(colour))

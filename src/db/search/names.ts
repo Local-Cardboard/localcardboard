@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldName, unaccentedLower } from "@/db/fold";
+import { foldName, holdsControlCharacter, marksAsRead, unaccentedLower } from "@/db/fold";
 import { rows, type TimedRead } from "@/db/query";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, flavorNameOf } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readAnyLength, type Part, type Term } from "@/lib/search/reader";
@@ -18,23 +18,63 @@ export const nameWords: WordGroup = {
 // name (`!`) is a whole name or one face's name, ignoring only accents and capitals,
 // so `!wasteland` doesn't find Waste Land. A pattern runs over the whole name as
 // written, faces joined by " // " and accents kept: on Scryfall
-// name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/ nothing.
+// name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/ nothing. In
+// each, a typed mark is read as Scryfall reads it (marksAsRead): on Scryfall !“Urza’s
+// Saga” finds Urza's Saga (Nov 23, 2026), and name:/human–time/ Human—Time Lord
+// Meta-Crisis (Nov 24, 2026).
+//
+// Each but a pattern also matches the printing's flavour name, as on Scryfall (research
+// note §2, "Flavour names"; #614): `felix` finds Barrowgoyf by its sld 2702 printing,
+// "Feral Felix" (Nov 24, 2026). A plain word matches inside the whole flavour name,
+// every face's, and a quoted phrase inside the front face's alone; an exact name is the
+// whole flavour name, not one face's.
 function nameCondition(term: Term): SQL {
+  const read = marksAsRead(term.value);
   if (term.form === "regex") {
-    const pattern = postgresPattern(term.value);
+    const pattern = postgresPattern(read);
     return sql`${cardPrinting.name} ~ ${pattern}`;
   }
-  const value = sql`${term.value}::text`;
+  const value = sql`${read}::text`;
   if (term.exact) {
     const folded = unaccentedLower(value);
-    return sql`${cardPrinting.exactNames} @> ARRAY[${folded}]`;
+    const isFlavorName = sql`${unaccentedLower(flavorName.whole)} = ${folded}`;
+    const inFlavorName = flavorNameHolds(foldName(value), isFlavorName);
+    return sql`(${cardPrinting.exactNames} @> ARRAY[${folded}] OR ${inFlavorName})`;
   }
+  if (holdsControlCharacter(read)) return sql`FALSE`;
   // A word of punctuation alone matches every name, as on Scryfall: `fire // ice` finds
   // Fire // Ice and Sword of Fire and Ice (#184). Any other word with no letters or
   // digits left matches none.
-  if (PUNCTUATION_ONLY.test(term.value)) return sql`TRUE`;
+  if (PUNCTUATION_ONLY.test(read)) return sql`TRUE`;
   const folded = foldName(value);
-  return sql`(${folded} <> '' AND ${cardPrinting.foldedName} LIKE '%' || ${folded} || '%')`;
+  const inFront = sql`${foldName(flavorName.front)} LIKE '%' || ${folded} || '%'`;
+  const holds = flavorNameHolds(folded, term.form === "quoted" ? inFront : sql`TRUE`);
+  const inFlavorName = hasTrigram(read) ? holds : foundOnce(holds);
+  return sql`(${folded} <> '' AND (${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'
+    OR ${inFlavorName}))`;
+}
+
+// A word of fewer than three letters and digits has no trigram, so the folded name index
+// returns every printing for it, and testing each one's flavour name there took about
+// half as long again as finding the flavour names once (decision 120).
+function hasTrigram(read: string): boolean {
+  return read.normalize("NFD").replace(/[^a-z0-9]/gi, "").length >= 3;
+}
+
+// The printings that meet `condition`, found once, which Postgres does through the
+// present fields index.
+function foundOnce(condition: SQL): SQL {
+  return sql`${cardPrinting.scryfallId} IN (
+    SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting} WHERE ${condition})`;
+}
+
+const flavorName = flavorNameOf(cardPrinting);
+
+// The first two tests are the ones the folded flavour name index answers; every flavour
+// name that `test` accepts passes them too.
+function flavorNameHolds(folded: SQL, test: SQL): SQL {
+  return sql`(${flavorName.present} AND ${flavorName.folded} LIKE '%' || ${folded} || '%'
+    AND ${test})`;
 }
 
 // Punctuation, as Scryfall drops it from a name word: ASCII marks and the three others
@@ -92,7 +132,8 @@ export interface DidYouMean {
 
 // The name or face name most like the search's typed name words, among the shown
 // printings the search's `extras` rule allows, for a search that found no card at all,
-// and `text`, the search `search` was read from, corrected to it. Undefined without name
+// and `text`, the search `search` was read from, corrected to it. `search` has every
+// term, the display options and the ignored terms too. Undefined without name
 // words, when no name comes close enough, or when the words alone match such a
 // printing, as then the rest of the search found nothing, which no spelling fixes. A
 // card's faces are each a name, so `emeritus of conflct` gets Emeritus of Conflict.
@@ -107,8 +148,16 @@ export async function suggestCorrection(
   if (words.length === 0) return undefined;
   const name = await suggestedName(read, words, extras);
   if (name === undefined) return undefined;
-  const rest = topParts(search).filter((part) => !words.includes(part as Term));
+  const rest = topParts(search).filter((part) => !words.includes(part as Term) && !leftOut(part));
   return { name, search: correctedSearch(text, rest, name) };
+}
+
+// Whether the link leaves the part out: a term the search ignored, but for one a later
+// one of its word replaces, which can still count (unique:art's extras,
+// display-options.ts); or brackets of only such terms.
+function leftOut(part: Part): boolean {
+  if (part.type === "group") return part.parts.every(leftOut);
+  return part.treatment.kind !== "searched" && part.treatment.kind !== "replaced";
 }
 
 async function suggestedName(
@@ -154,7 +203,10 @@ async function suggestedName(
 // rest of the search in its order, so `t:instant -t:creature lightening c:r bolt` gives
 // `lightning bolt t:instant -t:creature c:r`. Each other part of the search's top "and"
 // stays as typed, joined by a space: an `and` typed between them goes, as in Scryfall's
-// link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`; Nov 4).
+// link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`; Nov 4),
+// and so does a term the search ignored (`lightening bolt kw:fly`), as leftOut says. The
+// display options stay, where Scryfall's link drops them or Scryfall offers none
+// (decision 102).
 function correctedSearch(text: string, rest: Part[], name: string): string {
   const kept = rest.map(({ span }) => text.slice(span.start, span.end));
   return [spelledForLink(name), ...kept].join(" ");
@@ -164,7 +216,8 @@ function correctedSearch(text: string, rest: Part[], name: string): string {
 // words even when typed in quotes, and without the name's own `"` and `:`, so Henzie
 // "Toolbox" Torre gives `henzie toolbox torre` and Circle of Protection: Red gives
 // `circle of protection red`. In quotes when plain words would still read as something
-// else.
+// else, or when a word starts with `'`, which a mark in the rest of the search would
+// close: `light 'em up -o:don't` reads `'em up -o:don'` as one phrase (#558).
 function spelledForLink(name: string): string {
   const lower = name.toLowerCase().replace(/[":]/g, "");
   const { root, skipped } = readAnyLength(lower);
@@ -182,6 +235,7 @@ function spelledForLink(name: string): string {
     )
     .map((term) => term.value);
   const plain =
+    !/(^|\s)'/.test(lower) &&
     skipped.length === 0 &&
     words.length === parts.length &&
     words.join(" ") === lower.split(/\s+/).join(" ");

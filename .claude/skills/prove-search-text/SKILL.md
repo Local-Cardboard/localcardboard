@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 22 pieces (245,411 generated texts). The pieces cover reader syntax and display options, including `direction:desc` and `prefer:oldest`. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 36 pieces (1,727,605 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, a non-breaking hyphen, which the reader reads as a hyphen, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, a stat's name after a stat (`pow>tou`), which ends its value too, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -30,7 +30,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 ## Coverage record
 
-PR #479 (Nov 19, 2026) is the last change to search behavior covered here. The expanded proof checked all eight properties on 245,411 generated texts.
+PR #645 (Nov 24, 2026) is the last change to search behavior covered here. It checked all eight properties on 1,727,605 generated texts of 36 pieces. A `--deep` run on this PR's and PR #644's code, before PR #648's change to `withoutMarks` and the `pow>tou` piece joined (35 pieces, 54,066,636 texts), held all eight on Nov 24, 2026; PR #619's, on 40,358,374 texts of 33 pieces, is the last on `main` itself.
 
 | Checked | File | Functions |
 | --- | --- | --- |
@@ -45,17 +45,20 @@ See the newest change to the covered code:
 git log --oneline -3 -- src/lib/search/reader.ts src/lib/search/writer.ts src/lib/search/display-options.ts src/lib/search/words.ts
 ```
 
-Check any entries newer than #479. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
+Check any entries newer than #645. A patch that only changes comments leaves the coverage record valid. For a behavior change, follow "When the code changes" and update the record in the same PR.
 
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 245,411 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 5,399,043 generated texts
+npm run prove:search-text                      # up to 4 pieces, 1,727,605 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 62,193,781 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
+npm run prove:search-text -- --workers 4       # on 4 worker threads
 ```
 
-The usual and deep scopes use up to four available CPUs. `--text` checks one text directly.
+The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. On Nov 24, 2026 the usual scope of 33 pieces took 116.0 s with 8 workers and 136.6 s with 4, both while another `--deep` run loaded the server, so they are not a clean before and after. `--text` checks one text directly.
+
+Only one `--deep` run at a time is practical on this server. With 4 workers it took about 48 minutes alone, and five at the same time took three hours on Nov 24, 2026. Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
 
 Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. It is not part of `npm test`. CI runs the usual scope when a change touches `src/lib/search/`, `src/lib/scryfall/languages.ts` or this tool, and fails on a `BROKEN` line; a pass there doesn't replace `--deep`.
 
@@ -97,9 +100,9 @@ A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as 
 
 ## What it does not cover
 
-- Texts longer than the bound, or with characters outside the pieces: other letters, digits, tabs, line breaks, non-Latin text, emoji, escapes inside a pattern. A pass says nothing about them.
+- Texts longer than the bound, or with characters outside the pieces: other letters, digits, tabs, line breaks, non-Latin text, emoji, escapes inside a pattern, and the quote marks `“` and `’`, which the reader reads as it reads `”` and `‘`. A pass says nothing about them.
 - Whether the reader reads a text the way Scryfall does. The reader is checked only for taking any text and for where its stretches lie. A reader that dropped the `a` of `cn:8a` passed this check; the reader's tests and `npm run side-by-side` are what compare with Scryfall.
-- Spacing. Set and clear promise to leave the player's spacing alone, but for a space left where a deletion would join two characters; the check compares meaning and typing, not spaces.
+- Spacing. Set and clear promise to leave the player's spacing alone, but for a space left where a deletion would join two characters or a rewritten term would run on into the text after it; the check compares meaning and typing, not spaces.
 - `display:`, setting `prefer:`, and setting values beyond those in `SETS`.
 - The generated scope uses `direction:desc` and `prefer:oldest`. Use `--text` to check an alias such as `dir:desc`, an alternate comparison such as `prefer=oldest`, or bracket adjacency such as `a(direction:desc)a`.
 - The search engine, the database, and how results are sorted: `npm test`, `npm run search -- --every-word` and the `verify-localcardboard` skill.

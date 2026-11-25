@@ -177,6 +177,35 @@ describe("runSideBySide", () => {
       "2 searches: 1 the same, 0 different, 1 refused",
     ]);
   });
+
+  it("goes on past a search Scryfall answers with its HTML Bad Request page", async () => {
+    const page = "<!DOCTYPE html><title>Bad Request · Scryfall Magic: The Gathering Search</title>";
+    const { scryfall } = madeUpScryfall({
+      "(goblin\0) game:paper": () =>
+        new Response(page, { status: 400, headers: { "Content-Type": "text/html" } }),
+      "(t:pest) game:paper": cardList(14),
+    });
+    const ours = async (text: string): Promise<SearchResult> =>
+      text.startsWith("goblin")
+        ? { ok: false, refusal: "nul-character", message: "Holds a NUL.", warnings: [] }
+        : found(14);
+    const printed: string[] = [];
+
+    await runSideBySide(
+      readSearchList("q01 goblin\0\nq02 t:pest"),
+      { ours, scryfall },
+      (line) => printed.push(line),
+      new Date(2026, 10, 24, 9, 0),
+    );
+
+    expect(printed.slice(2)).toEqual([
+      "q01    goblin\0   refused   refused",
+      "       ours refused (nul-character): Holds a NUL.",
+      "       Scryfall: Bad Request",
+      "q02    t:pest         14        14           0",
+      "2 searches: 1 the same, 0 different, 1 refused",
+    ]);
+  });
 });
 
 // For a change that should give the same counts, run before and after and diff the two.

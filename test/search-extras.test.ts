@@ -146,14 +146,34 @@ describe("extras", () => {
   it("show for the is: words that find them, negated too, but is:funny only as is", async () => {
     // Scryfall: t:goblin or is:token, artseries, planar, dfc, oversized or playtest finds
     // every extra Goblin, and so does t:goblin -is:token (and the others); t:goblin
-    // -is:funny doesn't (Oct 30, 2026).
+    // -is:funny doesn't (Oct 30, 2026). t:pest or is:thick gives 100 cards, is:thick's
+    // 89 and t:pest's 11 with extras, and t:pest -is:thick 11 (Nov 23, 2026). With
+    // date<2026-11-01, t:dragon is:surgefoil gives 11 and t:dragon -is:surgefoil
+    // t:dragon's 467 with extras (428 without), as do is:surge, is:surge_foil,
+    // has:surgefoil and not:surgefoil; t:pest or is:glossy gives 18, is:glossy's 7 and
+    // t:pest's 11 with extras, and t:pest -is:glossy 11; t:pest or is:draculaseries 29,
+    // and t:pest -is:draculaseries 11 (Nov 24, 2026).
     const lhurgoyf = ["Lhurgoyf"];
-    for (const word of ["token", "artseries", "planar", "dfc", "oversized", "playtest", "funny"]) {
+    const showing = [
+      "token",
+      "artseries",
+      "planar",
+      "dfc",
+      "oversized",
+      "playtest",
+      "thick",
+      "surgefoil",
+      "surge",
+      "surge_foil",
+      "glossy",
+      "draculaseries",
+    ];
+    for (const word of [...showing, "funny"]) {
       expect(await names(`!Lhurgoyf or is:${word}`), word).toEqual(
         expect.arrayContaining(lhurgoyf),
       );
     }
-    for (const word of ["token", "artseries", "planar", "dfc", "oversized", "playtest"]) {
+    for (const word of showing) {
       expect(await names(`!Lhurgoyf -is:${word}`), word).toEqual(lhurgoyf);
       expect(await names(`!Lhurgoyf not:${word}`), word).toEqual(lhurgoyf);
     }
@@ -174,6 +194,16 @@ describe("extras", () => {
       expect(await names(`!Lhurgoyf or ${word}=zzzzq`), word).toEqual(["Lhurgoyf"]);
       expect(await names(`!Lhurgoyf or ${word}!=zzzzq`), word).toEqual([]);
     }
+  });
+
+  it("show for layout:, whatever its value, negated too", async () => {
+    // Scryfall: t:pest layout:normal finds the playtest Bin Chicken, an extra, and
+    // t:pest -layout:token 9 cards, t:pest's 8 and Bin Chicken; layout:emblem 89 cards,
+    // layout:adventure 159, is:adventure's 153 with extras (Nov 23, 2026).
+    expect(await names("!Lhurgoyf layout:normal")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf -layout:token")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf or layout:battle")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf or layout!=battle")).toEqual([]);
   });
 
   it("show for a name: pattern, negated too, but not a plain name or another pattern", async () => {
@@ -255,6 +285,23 @@ describe("extras", () => {
       expect(await names(text), text).toEqual(shownBySld);
     }
     expect(await names('!Lhurgoyf or b:"HasCon 2017"')).toEqual(["Dragon", "Lhurgoyf"]);
+  });
+
+  it("show for s: by its code as typed, in any capitals or quotes, but not with a `_` or `-` in it (#581)", async () => {
+    // Scryfall: s:sld, s:SLD, S:sld, s:"sld", e:sld and set:sld give 1,859 cards; s:s_ld,
+    // e:s_ld, set:s-ld, s:"s-ld", s:sld_ and s:SL_D 1,822, 1,859 with extras; s:hho,
+    // s:HHO and s:"hho" 21; e:h_ho and set:h-ho nothing, 21 with extras (Nov 24, 2026).
+    const shownBySld = await names("s:sld");
+    for (const text of ["s:SLD", "S:sld", 's:"sld"', "e:Sld", "set:sld"]) {
+      expect(await names(text), text).toEqual(shownBySld);
+    }
+    const hiddenBySld = await names("s:secretlair");
+    for (const text of ["s:s_ld", "e:s_ld", "set:s-ld", 's:"s-ld"', "s:sld_", "s:SL_D"]) {
+      expect(await names(text), text).toEqual(hiddenBySld);
+    }
+    expect(await names('s:"HHO"')).toEqual(["Gifts Given", "Treasure"]);
+    expect(await names("e:h_ho")).toEqual([]);
+    expect(await names("set:h-ho include:extras")).toEqual(["Gifts Given", "Treasure"]);
   });
 });
 

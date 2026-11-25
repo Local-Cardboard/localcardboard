@@ -30,19 +30,21 @@ function writePart(part: Part, parentJoin: Join | undefined): string {
 function writeTerm(term: Term): string {
   // `not:x` is itself negated, so it takes a minus sign only when the term isn't.
   const minus = term.negated !== isNegatingWord(term.typed) ? "-" : "";
-  const text = minus + writeBare(term);
+  const bare = writeBare(term);
+  const text = minus + bare;
   // After a minus sign the reader reads some text as it reads it nowhere else (`-or` is
   // the name word or, `-cn:8a` collector number 8a), and a minus sign before brackets
-  // can undo that one: `-(-or)`. Written bare, such a term reads as something else, so
-  // it's written as it can only have been typed.
-  if (minus !== "" || readsBackAs(text, term)) return text;
-  return `-(-${text})`;
+  // can undo that one: `-(-or)`. A minus sign before a term that starts with `--` would
+  // make it longer, not negated, so that one goes in brackets: `-(--a)`. Written bare,
+  // such a term reads as something else, so it's written as it can only have been typed.
+  if (readsBackAs(text, term)) return text;
+  return minus === "" ? `-(-${bare})` : `-(${bare})`;
 }
 
 function writeBare(term: Term): string {
   if (SHORTHANDS.has(term.typed)) return term.typed;
   const head = term.exact ? "!" : term.typed === "" ? "" : term.typed + term.comparison;
-  return head + writeValue(term.value, term.form);
+  return head + writeValue(term);
 }
 
 function readsBackAs(text: string, term: Term): boolean {
@@ -53,8 +55,8 @@ function readsBackAs(text: string, term: Term): boolean {
 // What a term reads as; its treatment follows from these.
 const TERM_FIELDS = ["word", "typed", "comparison", "value", "form", "exact", "negated"] as const;
 
-function writeValue(value: string, form: Term["form"]): string {
-  if (form === "quoted") return `"${value}"`;
-  if (form === "regex") return `/${value}/`;
-  return value;
+function writeValue(term: Term): string {
+  if (term.form === "quoted") return `${term.quote}${term.value}${term.quote}`;
+  if (term.form === "regex") return `/${term.value}/`;
+  return term.value;
 }

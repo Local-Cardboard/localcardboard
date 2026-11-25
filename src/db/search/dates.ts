@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet } from "@/db/schema";
 import { readDate } from "@/lib/search/dates";
 import type { Term } from "@/lib/search/reader";
+import { readNumber } from "@/lib/search/stats";
 import { operator } from "./compare";
 import type { ValueCheck, WordGroup } from "./word-group";
 
@@ -19,10 +20,12 @@ export const dateWords: WordGroup = {
 
 // `year<=1994` compares the printing's release year. A value that isn't a number finds
 // nothing, with no warning, as on Scryfall (`t:pest or year>=abc` finds the 8 Pests;
-// Oct 30, 2026).
+// Oct 30, 2026). A lone star or X is 0, as there (`t:creature date<2026-11-01 year>x`
+// finds every card; Nov 24, 2026).
 function yearCondition(term: Term): SQL {
-  if (!/^\d+$/.test(term.value)) return sql`false`;
-  return sql`extract(year from ${cardPrinting.releasedAt}) ${operator(term.comparison)} ${term.value}::numeric`;
+  const year = readNumber(term.value);
+  if (!year.ok || !/^\d+$/.test(year.value)) return sql`false`;
+  return sql`extract(year from ${cardPrinting.releasedAt}) ${operator(term.comparison)} ${year.value}::numeric`;
 }
 
 // `date>=2021-04-23` compares the printing's release date. A year or a year and month
@@ -41,7 +44,15 @@ function dateCondition(term: Term): SQL {
     const released = TODAY.has(term.value.toLowerCase()) ? sql`current_date` : setReleaseDate(term);
     return periodCondition(released, released, term);
   }
-  return periodCondition(sql`${period.first}::date`, sql`${period.last}::date`, term);
+  return periodCondition(postgresDate(period.first), postgresDate(period.last), term);
+}
+
+// Postgres has no year 0000: the year before 0001 is 1 BC. Scryfall reads 0000 as a
+// date before every card: `date>=0000` finds every card, and `date<0000` and
+// `date=0000-01-01` none, with no warning (Nov 23, 2026).
+function postgresDate(day: string): SQL {
+  const date = day.startsWith("0000-") ? `0001${day.slice(4)} BC` : day;
+  return sql`${date}::date`;
 }
 
 // A value that is neither a date, nor now or today, must be a set code the set table

@@ -82,7 +82,12 @@ const EXTRA_TYPES = new Set([
 
 // The is: words that show extras, negated too (-is:token shows them), but for is:funny,
 // which shows them only unnegated. is:doublesided is is:dfc on Scryfall. is:extra finds
-// them, and -is:fbb shows them though is:fbb finds none (#132). Six field words do too,
+// them, and -is:fbb shows them though is:fbb finds none (#132). Of the promo types,
+// is:playtest, is:thick, is:surgefoil, is:glossy and is:draculaseries do, and no other
+// does with a minus sign: t:pest or is:thick gives is:thick's 89 cards and t:pest's 11
+// with extras, and t:pest -is:thick 11 (#559); with date<2026-11-01, t:dragon
+// -is:surgefoil gives t:dragon's 467 with extras (428 without), and t:pest -is:glossy
+// and -is:draculaseries t:pest's 11 with extras (#605, #621). Six field words do too,
 // as has: and not: (has:watermark, not:related), though the other field words don't
 // (has:flavor, has:artist; #159, #163).
 const EXTRA_IS_WORDS = new Set([
@@ -93,6 +98,10 @@ const EXTRA_IS_WORDS = new Set([
   "doublesided",
   "oversized",
   "playtest",
+  "thick",
+  "surgefoil",
+  "glossy",
+  "draculaseries",
   "extra",
   "fbb",
   "watermark",
@@ -103,9 +112,10 @@ const EXTRA_IS_WORDS = new Set([
   "cardmarket",
 ]);
 
-// The words that show extras whatever their value, negated too: watermarks and artists
-// (wm:nothing, -a:zzzzq; #159, #162). artists>=1 doesn't.
-const EXTRA_WORDS = new Set(["wm", "a"]);
+// The words that show extras whatever their value, negated too: watermarks, artists
+// and layouts (wm:nothing, -a:zzzzq; #159, #162; t:pest layout:normal finds the playtest
+// Bin Chicken, and t:pest -layout:token too, #559). artists>=1 doesn't.
+const EXTRA_WORDS = new Set(["wm", "a", "layout"]);
 
 // The set words that show extras when the set they name has an extra printing (s:hho,
 // b:dmu, -s:tdmu), negated too: s: by its code alone (s:"Happy Holidays" doesn't), b: and
@@ -160,11 +170,12 @@ function termShows(term: Term, negated: boolean): true | SQL[] {
 }
 
 // Whether the set the term names has an extra printing among those the term matches:
-// for s:, a set it names by its code, the set table's or a printing's when the set
-// table doesn't list it; for b: and g:, by any name. Scryfall's s:sld gives 1,827
+// for s:, a set it names by its code as typed, the set table's or a printing's when the
+// set table doesn't list it; for b: and g:, by any name. Scryfall's s:sld gives 1,827
 // cards, s:secretlair and s:"secret lair drop" 1,793 (1,827 with extras); b:sld,
 // b:secretlair and b:"secret lair drop" 1,827; g:sld, g:secretlair and g:"secret lair
-// drop" 1,941 (Nov 3, 2026; #167).
+// drop" 1,941 (Nov 3, 2026; #167). s:SLD and s:"sld" give s:sld's 1,859 cards, and
+// s:s_ld, which finds sld's printings, 1,822 (Nov 24, 2026).
 function namedSetShows(term: Term, matches: SQL): SQL {
   const hasExtra = sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
   if (term.word !== "s") return hasExtra;

@@ -654,6 +654,22 @@ describe("kw: (keyword abilities)", () => {
     }
   });
 
+  it("ignores a keyword holding a control character, with a warning", async () => {
+    // Scryfall: kw:fly U+0001 ing finds every card, warning "Unknown keyword “fly U+0001
+    // ing”" (Nov 24, 2026).
+    const text = "kw:fly\x01ing";
+    const result = await find(`${text} t:lizard`);
+    expect(result.cards.map((card) => card.name)).toEqual(["Sprouting Thrinax"]);
+    expect(result.warnings).toEqual([
+      {
+        text,
+        kind: "unknown",
+        reason: 'unknown keyword "fly\x01ing"',
+        span: { start: 0, end: text.length },
+      },
+    ]);
+  });
+
   it("ignores spaces, hyphens and other marks in a keyword, as Scryfall does", async () => {
     // Scryfall gives kw:firststrike, kw:first_strike and kw:"first-strike" the same 398
     // cards as kw:"first strike" (Oct 30, 2026).
@@ -690,6 +706,40 @@ describe("ft: (flavour text)", () => {
     expect(await names("flavor:DOVE")).toEqual(await names("ft:dove"));
     expect(await names("ft=dove")).toEqual(await names("ft:dove"));
     expect(await names("ft:proverb")).toEqual(["A Good Day to Die"]);
+  });
+
+  it("takes flavour:, flavortext: and flavourtext: as ft:", async () => {
+    // Scryfall: t:pest flavour:x, flavortext:x and flavourtext:x give the 2 cards ft:x
+    // does, and flavour:/x/ the 2 ft:/x/ does (Nov 23, 2026).
+    expect(await names("flavour:dove")).toEqual(await names("ft:dove"));
+    expect(await names("flavortext:DOVE")).toEqual(await names("ft:dove"));
+    expect(await names("flavourtext=dove")).toEqual(await names("ft:dove"));
+    expect(await names("flavour:/dove/")).toEqual(await names("ft:/dove/"));
+    expect((await find("flavour:dove")).warnings).toEqual([]);
+  });
+
+  it("takes a word's name with underscores or hyphens anywhere in it", async () => {
+    // Scryfall: t:pest flavor_text:x, flavor-text:x, fla_vor:x, _flavor:x and
+    // flavor-:x give ft:x's 2 cards, and t:pest ty-pe:legendary and t-:legendary
+    // t:legendary's 3 (Nov 23, 2026).
+    for (const text of ["flavor_text:dove", "Flavor-Text:dove", "fla_vor:dove", "_flavor:dove"]) {
+      expect(await names(text), text).toEqual(await names("ft:dove"));
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    expect(await names("-flavor_text:dove")).toEqual(await names("-ft:dove"));
+    expect(await names("ty-pe:creature")).toEqual(await names("t:creature"));
+    expect(await names("o_racle:flying")).toEqual(await names("o:flying"));
+  });
+
+  it("reads a word's name with two hyphens together in it as a name", async () => {
+    // Scryfall reads `--` as an em dash, which no word's name holds: t:pest
+    // flavor--text:x, t--:legendary and __flavor--text__:x find nothing, with no warning,
+    // and t:pest -flavor--text:x gives the 8 Pests (Nov 24, 2026).
+    for (const text of ["flavor--text:dove", "t--:creature", "__flavor--text__:dove"]) {
+      expect(await names(text), text).toEqual([]);
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    expect(await names("-flavor--text:dove")).toEqual(await names("-zzzzq"));
   });
 
   it("takes a quoted phrase, punctuation and accents as written", async () => {
@@ -762,6 +812,20 @@ describe("ft: patterns", () => {
     expect(await names("ft:/revane$/")).toEqual(["Ulvenwald Captive // Ulvenwald Abomination"]);
   });
 
+  it("tells a printing's front face by its faces, not by a name with //", async () => {
+    const captive = JSON.parse(
+      searchLines.find((line) => line.includes('"Ulvenwald Captive // '))!,
+    );
+    captive.id = "0dbaef61-fa39-4ea7-bc21-445401c373e8";
+    captive.name = "Ulvenwald Captive";
+    delete captive.card_faces[0].flavor_text;
+    await resetScryfall(database);
+    await loadPrintings(database, [JSON.stringify(captive)]);
+
+    expect(await names("ft:twisting")).toEqual(["Ulvenwald Captive"]);
+    expect(await names("ft:/twisting/")).toEqual([]);
+  });
+
   it("reads an adventure card's flavour text, which is on its first face", async () => {
     // Scryfall (Oct 30, 2026): !"Obyra's Attendants" ft:/shrieked/ finds it.
     await loadPrintings(database, [bonecrusher]);
@@ -802,5 +866,181 @@ describe("rules text, keyword and flavour text words", () => {
       const span = { start: 0, end: text.length };
       expect(result.warnings, text).toEqual([{ text, kind, reason, span }]);
     }
+  });
+});
+
+// Scryfall (Nov 23, 2026, research note §2, "Quote marks"): a curly quote mark in a
+// value matches the straight one, plain, quoted or in a pattern. With date<2026-11-01,
+// o:don’t t:instant finds the 88 cards o:don't t:instant does, o:"can’t be blocked" the
+// 550 of o:"can't be blocked", o:'has “{t}: add' the 26 of o:'has "{t}: add', and
+// o:donʼt t:instant none; t:urza’s finds the 8 of t:urza's.
+describe("a curly quote mark in t:, o:, fo: and ft: (#572)", () => {
+  const KRYDLE = "Krydle of Baldur's Gate";
+
+  it("matches the straight one in rules text, a word, a phrase or a pattern", async () => {
+    expect(await names("o:doesn’t")).toEqual(["Alirios, Enraptured"]);
+    expect(await names("o:doesn‘t")).toEqual(await names("o:doesn't"));
+    expect(await names('o:"can’t be blocked"')).toEqual([KRYDLE]);
+    expect(await names("o:“can’t be blocked”")).toEqual([KRYDLE]);
+    expect(await names("o:/can’t be blocked/")).toEqual([KRYDLE]);
+    // Agents of HYDRA says it only in reminder text.
+    expect(await names('fo:"can’t be blocked"')).toEqual(["Agents of HYDRA", KRYDLE]);
+    expect(await names("fo:/can’t be blocked/")).toEqual(["Agents of HYDRA", KRYDLE]);
+  });
+
+  it("matches the straight one in flavour text, a double mark too", async () => {
+    // Firebolt: "There's more where that came from!"
+    expect(await names("ft:there’s")).toEqual(["Firebolt"]);
+    expect(await names("ft:'“there'")).toEqual(["Firebolt"]);
+    expect(await names("ft:/^“there’s/")).toEqual(["Firebolt"]);
+  });
+
+  it("matches the straight one in the type line, a known type's too", async () => {
+    await loadPrintings(database, typeWordLines);
+    const urzas = ["Urza's Mine", "Urza's Power Plant"];
+    expect(await names("t:urza’s")).toEqual(urzas);
+    expect(await names("t:“urza’s”")).toEqual(urzas);
+    expect(await names("t:/urza’s/")).toEqual(urzas);
+    expect(await names("t:land -t:urza’s")).toEqual(await names("t:land -t:urza's"));
+  });
+
+  it("matches whatever its capitals, with =, or negated", async () => {
+    expect(await names('O:"CAN’T BE BLOCKED"')).toEqual([KRYDLE]);
+    expect(await names('o="can’t be blocked"')).toEqual([KRYDLE]);
+    expect(await names(`!"${KRYDLE}" -o:"can’t be blocked"`)).toEqual([]);
+    expect(await names(`!"${KRYDLE}" -o:"can't be blocked"`)).toEqual([]);
+  });
+
+  it("leaves a mark that isn't a quote mark as written", async () => {
+    expect(await names('o:"canʼt be blocked"')).toEqual([]);
+    expect(await names('o:"can`t be blocked"')).toEqual([]);
+  });
+});
+
+// Scryfall (Nov 24, 2026, research note §2, "Other typed marks"): a typed en dash
+// matches the em dash, plain, quoted or in a pattern; and o:, but not fo:, reads a
+// minus sign as a hyphen, anywhere in the text. With date<2026-11-01,
+// o:"landfall – whenever" finds the 185 cards o:"landfall — whenever" does, o:"-3:" 103
+// and o:"−3:" none, fo:"−3:" 103 and fo:"-3:" none; and o:"[-12]: take" finds
+// Ichormoon Gauntlet.
+describe("dashes in t:, o:, fo: and ft: (#598)", () => {
+  const EDGAR = "Edgar Markov";
+  const KRYDLE = "Krydle of Baldur's Gate";
+  const TAMIYO = "Tamiyo, Compleated Sage";
+  const GAUNTLET = "Ichormoon Gauntlet";
+
+  beforeEach(async () => {
+    const tamiyo = statManaRuleLines.find((line) => line.includes(`"name": "${TAMIYO}"`))!;
+    await loadPrintings(database, [tamiyo]);
+  });
+
+  it("matches an en dash with the em dash, and not with a hyphen", async () => {
+    // Edgar Markov: "Eminence — Whenever you cast another Vampire spell, …"
+    expect(await names('o:"eminence – whenever"')).toEqual([EDGAR]);
+    expect(await names("o:/eminence – whenever/")).toEqual([EDGAR]);
+    expect(await names('fo:"eminence – whenever"')).toEqual([EDGAR]);
+    expect(await names('o:"eminence - whenever"')).toEqual([]);
+    // A Good Day to Die: "…\n—Klingon proverb"
+    expect(await names('ft:"–klingon"')).toEqual(["A Good Day to Die"]);
+    expect(await names("ft:/–klingon/")).toEqual(["A Good Day to Die"]);
+    expect(await names('t:"creature – human elf"')).toEqual([KRYDLE]);
+    expect(await names("t:/creature – human elf/")).toEqual([KRYDLE]);
+  });
+
+  it("reads a minus sign in o: as a hyphen, anywhere in the text", async () => {
+    // Tamiyo, Compleated Sage: "−X: Exile target nonland permanent card …"
+    expect(await names('o:"-x: exile"')).toEqual([TAMIYO]);
+    expect(await names("o:/-x: exile/")).toEqual([TAMIYO]);
+    expect(await names('o:"−x: exile"')).toEqual([]);
+    expect(await names("o:/−/")).toEqual([]);
+    // Ichormoon Gauntlet: 'Planeswalkers you control have "[0]: Proliferate" and
+    // "[−12]: Take an extra turn after this one."'
+    expect(await names('o:"[-12]: take"')).toEqual([GAUNTLET]);
+  });
+
+  it("reads it so for a pattern that holds no hyphen or minus sign of its own", async () => {
+    // Scryfall, with date<2026-11-01 (Nov 24, 2026): o:/\u002d3:/ finds the 103 cards
+    // o:/-3:/ does, and o:/\u22123:/ none.
+    expect(await names("o:/\\u002dx: exile/")).toEqual([TAMIYO]);
+    expect(await names("o:/\\u2212x: exile/")).toEqual([]);
+    expect(await names("fo:/\\u2212x: exile/")).toEqual([TAMIYO]);
+  });
+
+  it("matches a minus sign whatever its capitals, with =, or negated", async () => {
+    expect(await names('O:"-X: EXILE"')).toEqual([TAMIYO]);
+    expect(await names('o="-x: exile"')).toEqual([TAMIYO]);
+    expect(await names(`!"${TAMIYO}" -o:"-x: exile"`)).toEqual([]);
+    expect(await names(`!"${TAMIYO}" -o:"−x: exile"`)).toEqual([TAMIYO]);
+  });
+
+  it("leaves a minus sign in fo: as written", async () => {
+    expect(await names('fo:"−x: exile"')).toEqual([TAMIYO]);
+    expect(await names('fo:"-x: exile"')).toEqual([]);
+    expect(await names('fo:"[−12]: take"')).toEqual([GAUNTLET]);
+  });
+
+  it("leaves the other dashes as written", async () => {
+    // A horizontal bar (U+2015) and a figure dash (U+2012), then U+2010, an em dash
+    // and an en dash.
+    expect(await names('o:"eminence ― whenever"')).toEqual([]);
+    expect(await names('o:"eminence ‒ whenever"')).toEqual([]);
+    expect(await names('o:"‐x: exile"')).toEqual([]);
+    expect(await names('o:"—x: exile"')).toEqual([]);
+    expect(await names('o:"–x: exile"')).toEqual([]);
+  });
+});
+
+// Scryfall (Nov 24, 2026, research note §2, "Other typed marks"): two hyphens together
+// are an em dash, paired from the left, plain, quoted or in a pattern. With
+// date<2026-11-01, o:"landfall -- whenever" and o:/landfall -- whenever/ find the 185
+// cards o:"landfall — whenever" does; t:dragon o:/---?/ finds the 43 of t:dragon o:"—",
+// and t:dragon o:/[a--]/ 425 cards, as a pattern [a—]; and o:"--3" finds nothing.
+describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
+  const EDGAR = "Edgar Markov";
+  const KRYDLE = "Krydle of Baldur's Gate";
+  const TAMIYO = "Tamiyo, Compleated Sage";
+
+  beforeEach(async () => {
+    const tamiyo = statManaRuleLines.find((line) => line.includes(`"name": "${TAMIYO}"`))!;
+    await loadPrintings(database, [tamiyo]);
+  });
+
+  it("matches two hyphens with the em dash", async () => {
+    // Edgar Markov: "Eminence — Whenever you cast another Vampire spell, …"
+    expect(await names('o:"eminence -- whenever"')).toEqual([EDGAR]);
+    expect(await names("o:/eminence -- whenever/")).toEqual([EDGAR]);
+    expect(await names('fo:"eminence -- whenever"')).toEqual([EDGAR]);
+    expect(await names("o:--")).toEqual(await names("o:—"));
+    expect(await names("o:—")).toContain(EDGAR);
+    // A Good Day to Die: "…\n—Klingon proverb"
+    expect(await names('ft:"--klingon"')).toEqual(["A Good Day to Die"]);
+    expect(await names("ft:/--klingon/")).toEqual(["A Good Day to Die"]);
+    expect(await names('t:"creature -- human elf"')).toEqual([KRYDLE]);
+    expect(await names("t:/creature -- human elf/")).toEqual([KRYDLE]);
+  });
+
+  it("matches them whatever the capitals, with =, or negated", async () => {
+    expect(await names('O:"EMINENCE -- WHENEVER"')).toEqual([EDGAR]);
+    expect(await names('o="eminence -- whenever"')).toEqual([EDGAR]);
+    expect(await names(`!"${EDGAR}" -o:"eminence -- whenever"`)).toEqual([]);
+  });
+
+  it("pairs hyphens from the left", async () => {
+    expect(await names("o:/eminence ---? whenever/")).toEqual([EDGAR]);
+    expect(await names("o:/eminence ----? whenever/")).toEqual([EDGAR]);
+    expect(await names('o:"eminence --- whenever"')).toEqual([]);
+  });
+
+  it("checks a pattern as it reads it", async () => {
+    const result = await find("o:/eminence [a--] whenever/");
+    expect(result.cards.map((card) => card.name)).toEqual([EDGAR]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("leaves a lone hyphen as it was", async () => {
+    // Tamiyo, Compleated Sage: "−X: Exile target nonland permanent card …"
+    expect(await names('o:"-x: exile"')).toEqual([TAMIYO]);
+    expect(await names('o:"--x: exile"')).toEqual([]);
+    expect(await names('o:"eminence - whenever"')).toEqual([]);
   });
 });

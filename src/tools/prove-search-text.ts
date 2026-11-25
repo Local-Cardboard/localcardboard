@@ -6,6 +6,7 @@
 //   npm run prove:search-text                       the usual four-piece scope
 //   npm run prove:search-text -- --deep             one piece longer
 //   npm run prove:search-text -- --text '-(-or)'    one text, every property
+//   npm run prove:search-text -- --workers 4        on 4 worker threads
 //
 // The scope: every text made by joining up to MAX_PIECES of PIECES, with nothing between
 // them (a space is a piece). The properties are listed in PROPERTIES below, and in
@@ -40,13 +41,35 @@ const PIECES = [
   "(",
   ")",
   "-",
+  // Two hyphens together: no minus sign, and in a word's name no part of it (Scryfall
+  // reads them as an em dash).
+  "--",
+  "\u2011", // a non-breaking hyphen, which the reader reads as a hyphen
+  "t-:b", // a search word with a hyphen in its name
   '"',
+  // Quote marks of both kinds, straight and curly: a value opened with one closes at the
+  // next of its kind and holds the other kind's, and one with none of its kind after it
+  // is part of a plain value.
+  "'",
+  "”",
+  "‘",
+  "'a", // a name word that starts with an apostrophe
+  "o:'a", // a value that starts with one
   "!",
   "/", // with o: before it, the start or end of a pattern
   "o:",
+  "c:", // a colour word, whose value is plain text from a slash too
   "cn:8", // a number word, whose value is cut off where its number ends
-  "not:x", // a word that negates its own term
+  "pow=x", // a lone X, which ends a number word's value as a number does
+  "pow=.", // a bare dot, read as 0, which ends a number word's value as a number does
+  "pow>tou", // a stat's name, which ends a stat's value where no number comes first
+  // A word that negates its own term, over an is: value, which ends at any mark but `_`
+  // or a lone `-`: `not:x'a`, `not:x--` and `not:x++` read the rest as more text.
+  "not:x",
   "order:cmc",
+  // A value that ends at its closing quote or slash, so text can follow it with no space.
+  'order:"cmc"',
+  "order:/cmc/",
   "sort=usd", // order: by its alias, with another comparison
   "direction:desc",
   "prefer:oldest",
@@ -345,19 +368,19 @@ async function checkInWorker(range: TextRange): Promise<Summary> {
   return summary;
 }
 
-async function checkScope(most: number, one: string | undefined): Promise<number> {
+async function checkScope(most: number, one: string | undefined, workers: number) {
   if (one !== undefined) {
     checkText(one);
     return 1;
   }
   let total = 1;
   for (let depth = 0; depth < most; depth += 1) total = 1 + total * PIECES.length;
-  const workers = Math.min(4, availableParallelism(), total);
-  if (workers === 1) return checkRange({ start: 0, end: total }).checked;
+  const threads = Math.min(workers, total);
+  if (threads === 1) return checkRange({ start: 0, end: total }).checked;
 
-  const ranges = Array.from({ length: workers }, (_, i) => ({
-    start: Math.floor((i * total) / workers),
-    end: Math.floor(((i + 1) * total) / workers),
+  const ranges = Array.from({ length: threads }, (_, i) => ({
+    start: Math.floor((i * total) / threads),
+    end: Math.floor(((i + 1) * total) / threads),
   }));
   const summariesInRangeOrder = await Promise.all(ranges.map(checkInWorker));
   let checked = 0;
@@ -371,16 +394,30 @@ async function checkScope(most: number, one: string | undefined): Promise<number
 if (parentPort && workerData !== null) {
   parentPort.postMessage(checkRange(workerData));
 } else {
-  // A text may start with a minus sign, which parseArgs would take for an option.
-  const args = process.argv.slice(2).map((arg) => (/^-[^-]/.test(arg) ? ` ${arg}` : arg));
+  // parseArgs refuses a value after --text that starts with a minus sign, but takes
+  // --text=<value> whole.
+  const given = process.argv.slice(2);
+  const args: string[] = [];
+  while (given.length > 0) {
+    const arg = given.shift()!;
+    args.push(arg === "--text" && given.length > 0 ? `--text=${given.shift()}` : arg);
+  }
   const { values } = parseArgs({
     args,
-    options: { deep: { type: "boolean", default: false }, text: { type: "string" } },
+    options: {
+      deep: { type: "boolean", default: false },
+      text: { type: "string" },
+      workers: { type: "string" },
+    },
   });
   const most = values.deep ? MAX_PIECES + 1 : MAX_PIECES;
-  const one = values.text?.replace(/^ (?=-)/, "");
+  const one = values.text;
+  const workers = Number(values.workers ?? Math.ceil((availableParallelism() * 2) / 3));
+  if (!Number.isSafeInteger(workers) || workers < 1) {
+    throw new TypeError(`--workers takes a whole number from 1, not ${values.workers}`);
+  }
   const started = performance.now();
-  const checked = await checkScope(most, one);
+  const checked = await checkScope(most, one, workers);
 
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   const scope =

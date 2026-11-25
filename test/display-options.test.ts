@@ -252,6 +252,39 @@ describe("prefer:", () => {
     expect(readDisplayOptions("bolt prefer:usdlow").prefer).toBe("usd-low");
   });
 
+  it("reads its value without underscores and hyphens, but not its name", () => {
+    // Scryfall: !"Lightning Bolt" prefer:old_est shows prefer:oldest's lea 161, and
+    // prefer:usd_low and prefer:u-s-d-low prefer:usd-low's plst CLB-187, with no
+    // warning; pre_fer:oldest is ignored ("Unknown keyword “pre_fer”"; Nov 23, 2026).
+    expect(readDisplayOptions("bolt prefer:old_est").prefer).toBe("oldest");
+    expect(readDisplayOptions("bolt prefer:usd_low").prefer).toBe("usd-low");
+    expect(readDisplayOptions("bolt prefer:U-S-D-Low").prefer).toBe("usd-low");
+    expect(readDisplayOptions("bolt pre_fer:oldest").prefer).toBeUndefined();
+    expect(readDisplayOptions("bolt order:mana_value").order).toBe("name");
+  });
+
+  it("reads its value without a dot, a dash or a quote mark, but keeps a space (#608)", () => {
+    // Scryfall: !"Lightning Bolt" prefer:old.est, old–est, old—est, old"est, old'est,
+    // old’est, .oldest and OLD.EST show prefer:oldest's lea 161 with no warning;
+    // prefer:old,est, old!est and old·est are ignored ("Unknown preference mode"), and
+    // prefer:'old est' shows Lightning Bolt fca 40, as prefer:old est does (Nov 24, 2026).
+    for (const value of [
+      "old.est",
+      "old–est",
+      "old—est",
+      'old"est',
+      "old'est",
+      "old’est",
+      ".oldest",
+      "OLD.EST",
+    ]) {
+      expect(readDisplayOptions(`bolt prefer:${value}`).prefer, value).toBe("oldest");
+    }
+    for (const value of ["old,est", "old!est", "old·est", '"old est"', "'old est'"]) {
+      expect(readDisplayOptions(`bolt prefer:${value}`).prefer, value).toBeUndefined();
+    }
+  });
+
   it("counts the last one, and an ignored one for nothing", () => {
     expect(readDisplayOptions("bolt prefer:oldest t:instant prefer:newest").prefer).toBe("newest");
     expect(replaced("bolt prefer:oldest t:instant prefer:newest")).toEqual(["prefer:oldest"]);
@@ -307,6 +340,68 @@ describe("a later display option", () => {
   });
 });
 
+describe("a value in quotes", () => {
+  it("is ignored for unique:, order:, direction: and include:, in any quote mark", () => {
+    // Scryfall keeps the quote marks in the value, which no value of these has: t:pest
+    // unique:"prints" gives t:pest's 8 cards, not unique:prints' 14, with "Unknown unique
+    // mode “"prints"” was ignored", and so do unique:'prints', unique:“prints”,
+    // unique:‘prints’, UNIQUE:"prints", unique:"PRINTS", -unique:"prints", an unclosed
+    // unique:"prints and unique:"art"; order:"cmc", order:'cmc', order:“cmc”, sort:"cmc",
+    // direction:"desc", direction:'desc', direction:“desc” and dir:"desc" are ignored
+    // ("Unknown order choice", "Unknown direction choice") and keep name order; and
+    // include:"extras", include:'extras', include:“extras” and -include:"extras" are
+    // ignored and show no extras (Nov 24, 2026). Scryfall has no include:unstocked; ours
+    // follows include:extras.
+    const plain = readDisplayOptions("t:pest");
+    for (const [option, word] of [
+      ['unique:"prints"', "unique"],
+      ["unique:'prints'", "unique"],
+      ["unique:“prints”", "unique"],
+      ["unique:‘prints’", "unique"],
+      ['UNIQUE:"prints"', "unique"],
+      ['unique:"PRINTS"', "unique"],
+      ['-unique:"prints"', "unique"],
+      ['unique:"prints', "unique"],
+      ['unique:"art"', "unique"],
+      ['order:"cmc"', "order"],
+      ["order:'cmc'", "order"],
+      ["order:“cmc”", "order"],
+      ['sort:"cmc"', "order"],
+      ['direction:"desc"', "direction"],
+      ["direction:'desc'", "direction"],
+      ["direction:“desc”", "direction"],
+      ['dir:"desc"', "direction"],
+      ['include:"extras"', "include"],
+      ["include:'extras'", "include"],
+      ["include:“extras”", "include"],
+      ['-include:"extras"', "include"],
+      ['include:"unstocked"', "include"],
+    ]) {
+      const text = `t:pest ${option}`;
+      expect(readDisplayOptions(text), text).toEqual(plain);
+      expect(readAnyLength(text).terms[1]!.treatment, text).toEqual({
+        kind: "unknown",
+        reason: `${word}: takes no quoted value`,
+      });
+    }
+  });
+
+  it("counts for nothing: the one before it stays", () => {
+    // Scryfall: t:pest unique:prints unique:"prints" gives unique:prints' 14 (Nov 24, 2026).
+    expect(readDisplayOptions('t:pest unique:prints unique:"prints"').unique).toBe("prints");
+    expect(replaced('t:pest unique:prints unique:"prints"')).toEqual([]);
+    expect(readDisplayOptions('t:pest order:cmc order:"usd"').order).toBe("cmc");
+  });
+
+  it("is read for prefer:, as Scryfall reads it", () => {
+    // Scryfall: !"Lightning Bolt" prefer:"oldest", prefer:'oldest' and prefer:“oldest”
+    // show prefer:oldest's lea 161, with no warning (Nov 24, 2026).
+    for (const option of ['prefer:"oldest"', "prefer:'oldest'", "prefer:“oldest”"]) {
+      expect(readDisplayOptions(`bolt ${option}`).prefer, option).toBe("oldest");
+    }
+  });
+});
+
 describe("what's left to search", () => {
   it("is nothing for display options alone", () => {
     // Scryfall: "All of your terms were ignored." (Nov 2, 2026).
@@ -349,6 +444,10 @@ describe("turning the switch on", () => {
 
   it("leaves include:extras alone", () => {
     expect(on("bolt include:extras")).toBe("bolt include:extras include:unstocked");
+  });
+
+  it("keeps the text straight after a quoted include:unstocked a term of its own", () => {
+    expect(on('include:"unstocked"t:goblin')).toBe("include:unstocked t:goblin");
   });
 });
 
@@ -412,6 +511,8 @@ describe("setting the sort", () => {
     expect(sort("bolt   order:name  ", "cmc")).toBe("bolt   order:cmc  ");
     expect(sort("")).toBe("order:usd");
     expect(sort('"lightning bolt')).toBe('"lightning bolt" order:usd');
+    expect(sort("'lightning bolt")).toBe("'lightning bolt order:usd");
+    expect(sort("(“lightning bolt")).toBe("(“lightning bolt) order:usd");
     expect(sort("(bolt or shock")).toBe("(bolt or shock) order:usd");
     expect(sort("(bolt or shock order:cmc")).toBe("(bolt or shock) order:usd");
   });
@@ -425,6 +526,32 @@ describe("setting the sort", () => {
 
   it("writes unique: in place of a shorthand", () => {
     expect(setDisplayOption("bolt ++", "unique", "art")).toBe("bolt unique:art");
+  });
+
+  it("sets the term apart from a value it follows with no space (#608)", () => {
+    // An is: value ends at a `+`, so `not:foil++` is not:foil and ++ (reader.ts, IS_VALUE),
+    // and a number word's at its number's end.
+    const set = setDisplayOption("bolt not:foil++", "unique", "art");
+    expect(set).toBe("bolt not:foil unique:art");
+    expect(readDisplayOptions(set).unique).toBe("art");
+    expect(setDisplayOption("cn:8@@", "unique", "prints")).toBe("cn:8 unique:prints");
+    expect(setDisplayOption('o:"a"++', "unique", "art")).toBe('o:"a"unique:art');
+  });
+
+  it("keeps the text straight after a quoted value or a pattern a term of its own", () => {
+    expect(sort('t:elf order:"cmc"-t:warrior')).toBe("t:elf order:usd -t:warrior");
+    expect(readDisplayOptions(sort('t:elf order:"cmc"-t:warrior')).order).toBe("usd");
+    expect(sort('order:"cmc"goblin')).toBe("order:usd goblin");
+    expect(sort('order:"cmc""lightning bolt"')).toBe('order:usd "lightning bolt"');
+    expect(sort("order:/cmc/t:goblin")).toBe("order:usd t:goblin");
+    expect(sort('order:"cmc"t:goblin order:name')).toBe("order:usd t:goblin");
+  });
+
+  it("adds no space where a space or a bracket already ends the term", () => {
+    expect(sort('order:"cmc" t:goblin')).toBe("order:usd t:goblin");
+    expect(sort('order:"cmc"(t:goblin)')).toBe("order:usd(t:goblin)");
+    expect(sort('order:"cmc"')).toBe("order:usd");
+    expect(sort('"lightning bolt"order:cmc')).toBe('"lightning bolt"order:usd');
   });
 });
 

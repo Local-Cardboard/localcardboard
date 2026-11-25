@@ -4,11 +4,13 @@
 //                                            a failed run logs what it read so far. A night
 //                                            MTGJSON hasn't rebuilt (Meta.json's date no
 //                                            newer than the newest loaded) is skipped
-//                                            before downloading and logged as unchanged.
+//                                            before the ID lists and price file are
+//                                            downloaded, and logged as unchanged.
 //                                            Prints what it did and its peak memory
 //   npm run import:prices -- --force         load even if MTGJSON's date isn't newer
 //   npm run import:prices -- --allow-missing let one run past the safety brake,
-//                                            after a person has checked the drop is real
+//                                            after a person has checked the drop, or the
+//                                            prices linked to no printing, are real
 //   npm run import:prices -- --check         reads MTGJSON's files through the run's own
 //                                            reader and reports what it read, a file with
 //                                            no TCGplayer prices included; no database

@@ -68,6 +68,12 @@ describe("otag", () => {
     await expectIgnored("otag:mammal", 'no function tag is named "mammal"');
   });
 
+  it("ignores a tag name holding a control character, as a name we don't have", async () => {
+    // As Scryfall's otag:ram U+0001 p finds nothing, with no warning (Nov 24, 2026).
+    await expectIgnored("otag:bu\x01rn", 'no function tag is named "bu\x01rn"');
+    await expectIgnored("art:squ\x01irrel", 'no art tag is named "squ\x01irrel"');
+  });
+
   it("finds nothing for a tag with no taggings, with no warning", async () => {
     // Scryfall: otag:typal-eye finds nothing, with no warning (Nov 2, 2026).
     const result = await find("otag:typal-eye");

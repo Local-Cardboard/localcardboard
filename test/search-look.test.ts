@@ -58,6 +58,12 @@ describe("a (artist)", () => {
     }
   });
 
+  it("matches no artist with a value holding a control character", async () => {
+    // As Scryfall's a:rk U+0001 post finds nothing (Nov 24, 2026).
+    expect(await names("a:av\x01on")).toEqual([]);
+    expect(await names('a:"john\x01avon"')).toEqual([]);
+  });
+
   it("matches any of a printing's artists, on either face", async () => {
     // Scryfall: !"Ojer Kaslem, Deepest Growth" a:mendoza and a:lockwood find lci 318,
     // whose faces have different artists; a:"avon & david" finds Illusion // Reality,
@@ -335,6 +341,45 @@ describe("frame", () => {
       "Lhurgoyf",
     ]);
     expect(await names("-frame:new")).toEqual(await names("frame:old"));
+  });
+
+  it("takes a frame with underscores or hyphens anywhere in it", async () => {
+    // Scryfall: t:dragon frame:extended_art and frame:extended-art give
+    // frame:extendedart's 75 cards, frame:show_case frame:showcase's 73, frame:20_15
+    // frame:2015's 379, and frame:o_ld and frame:ret-ro frame:old's 70 (Nov 23, 2026).
+    const same = [
+      ["frame:extended_art", "frame:extendedart"],
+      ["frame:Extended-Art", "frame:extendedart"],
+      ["frame:show_case", "frame:showcase"],
+      ["frame:20_15", "frame:2015"],
+      ["frame:o_ld", "frame:old"],
+      ["frame:ret-ro", "frame:old"],
+      ["-frame:-2015", "-frame:2015"],
+    ];
+    for (const [text, meaning] of same) {
+      expect(await names(text!), text).toEqual(await names(meaning!));
+    }
+    expect(await names("frame:extended_art")).toEqual([DRYAD]);
+  });
+
+  it("takes a frame with any other mark Scryfall drops in it, in quotes too (#608)", async () => {
+    // Scryfall: t:dragon frame:show.case, frame:show—case, frame:show,case,
+    // frame:show!case and frame:"show case" give frame:showcase's 73 cards, and
+    // frame:show+case is ignored ("Unknown frame “show+case”"; Nov 24, 2026).
+    const same = [
+      ["frame:extended.art", "frame:extendedart"],
+      ["frame:extended—art", "frame:extendedart"],
+      ["frame:extended,art", "frame:extendedart"],
+      ["frame:Extended!Art", "frame:extendedart"],
+      ['frame:"extended art"', "frame:extendedart"],
+      ["frame:20.15", "frame:2015"],
+      ["-frame:2.015", "-frame:2015"],
+    ];
+    for (const [text, meaning] of same) {
+      expect(await names(text!), text).toEqual(await names(meaning!));
+    }
+    expect(await names('frame:"extended art"')).toEqual([DRYAD]);
+    await expectIgnored("frame:extended+art", 'unknown value "extended+art" for frame:');
   });
 
   it("leaves out the printings with that frame when negated", async () => {

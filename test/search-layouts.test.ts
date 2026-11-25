@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { database, find, namesWithExtras as names, searchData, withExtras } from "./search-data";
+import {
+  database,
+  expectIgnored,
+  find,
+  namesWithExtras as names,
+  searchData,
+  withExtras,
+} from "./search-data";
 import {
   criteriaLines,
   layoutLines,
@@ -119,6 +126,92 @@ describe("the layout words", () => {
   });
 });
 
+// layout: (#559), as Scryfall matches it (research note §2, "layout:, usdfoil, the other
+// promo types and lore:"). Scryfall, Nov 23, 2026, --unique prints --extras:
+// layout:token 3,095 printings, layout:token -is:token none, is:token -layout:token
+// 127; layout:modal_dfc and layout:modaldfc 261, layout:double_faced_token and
+// layout:doublefacedtoken 121, layout:art_series and layout:artseries 2,841;
+// layout:adventure is:reversible the 3 Omens; t:pest layout=token 2, layout!=token
+// and layout:tok nothing, layout:/tok/ ignored; layout:battle nothing.
+describe("layout:", () => {
+  it("matches the printings of that layout, or with a face of that layout", async () => {
+    expect(await names("layout:split")).toEqual(["Cut // Ribbons", "Fire // Ice"]);
+    expect(await names("layout:token")).toEqual([MECHTITAN, "Soldier"]);
+    expect(await names("layout:double_faced_token")).toEqual(["The Ring // The Ring Tempts You"]);
+    expect(await names("layout:emblem")).toEqual(["Ajani Resolute Emblem"]);
+    expect(await names("layout:host")).toEqual(["Gnome-Made Engine"]);
+    expect(await names("layout:augment")).toEqual(["Half-Kitten, Half-"]);
+    expect(await names("layout:adventure is:reversible")).toEqual([REVERSIBLE_BLOOMVINE]);
+    expect(await names("layout:adventure")).toEqual(await names("is:adventure"));
+    expect(await names("layout:reversible_card")).toEqual(await names("is:reversible"));
+  });
+
+  it("takes a layout without its underscores, whatever its capitals, and =", async () => {
+    expect(await names("layout:modaldfc")).toEqual(await names("layout:modal_dfc"));
+    expect(await names("layout:modaldfc")).toEqual(["Tangled Florahedron // Tangled Vale"]);
+    expect(await names("layout:DoubleFacedToken")).toEqual(
+      await names("layout:double_faced_token"),
+    );
+    expect(await names("layout:artseries")).toEqual(await names("layout:art_series"));
+    expect(await names("layout:reversiblecard")).toEqual(await names("layout:reversible_card"));
+    expect(await names("layout=Split")).toEqual(await names("layout:split"));
+  });
+
+  it("takes a layout with underscores or hyphens anywhere in it", async () => {
+    // Scryfall: t:dragon layout:trans_form and layout:-transform give
+    // layout:transform's 8 cards, and t:dragon layout:to-ken layout:token's 21 (Nov 23,
+    // 2026).
+    expect(await names("layout:modal-dfc")).toEqual(await names("layout:modal_dfc"));
+    expect(await names("layout:mo-dal_dfc")).toEqual(await names("layout:modal_dfc"));
+    expect(await names("layout:double-faced-token")).toEqual(
+      await names("layout:double_faced_token"),
+    );
+    expect(await names("layout:-Split_")).toEqual(await names("layout:split"));
+    expect(await names("lay_out:split")).toEqual(await names("layout:split"));
+  });
+
+  it("takes a layout with a dot, a dash, a quote mark or a space in quotes in it (#608)", async () => {
+    // Scryfall: t:pest layout:"modal dfc" and layout:modal.dfc give layout:modal_dfc's 1
+    // card, Blex; t:dragon layout:trans—form and layout:'trans form' layout:transform's 8,
+    // and layout:trans,form nothing (Nov 24, 2026).
+    for (const text of [
+      'layout:"modal dfc"',
+      "layout:modal.dfc",
+      "layout:modal—dfc",
+      "layout:modal'dfc",
+      "layout:'Modal DFC'",
+    ]) {
+      expect(await names(text), text).toEqual(await names("layout:modal_dfc"));
+    }
+    expect(await names('layout:"double faced token"')).toEqual(
+      await names("layout:double_faced_token"),
+    );
+    await expectIgnored("layout:modal,dfc", 'unknown value "modal,dfc" for layout:');
+  });
+
+  it("finds nothing for a layout no printing has, with no warning", async () => {
+    for (const text of ["layout:battle", "layout:case", "layout:saga"]) {
+      const result = await find(withExtras(text));
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
+  it("leaves out a layout's printings when negated", async () => {
+    const all = await names("-is:contentwarning");
+    expect(await names("-layout:split")).toEqual(
+      all.filter((name) => !["Cut // Ribbons", "Fire // Ice"].includes(name)),
+    );
+  });
+
+  it("ignores a value that isn't a layout, another comparison or a pattern, with a warning", async () => {
+    await expectIgnored("layout:xyz", 'unknown value "xyz" for layout:');
+    await expectIgnored("layout:tdfc", 'unknown value "tdfc" for layout:');
+    await expectIgnored("layout!=split", 'layout: takes only ":", "="');
+    await expectIgnored("layout:/split/", "layout: takes no pattern");
+  });
+});
+
 // The face words (#86), as Scryfall matches them (research note §2, "Faces and meld
 // pieces").
 describe("the face words", () => {
@@ -166,6 +259,18 @@ describe("the face words", () => {
     expect(await names("not:dfc is:transform")).toEqual([]);
     expect(await names("not:meldpart is:meld")).toEqual(["Brisela, Voice of Nightmares"]);
     expect(await names("-is:meldresult is:meld")).toEqual(["Bruna, the Fading Light"]);
+  });
+
+  it("keep every card that is no meld part or result when negated", async () => {
+    // Scryfall: t:goblin -is:meldpart and t:goblin not:meldresult give the 547 cards
+    // t:goblin does, and t:angel not:meldresult 272 of its 273 (Nov 23, 2026).
+    const all = await names("-is:contentwarning");
+    expect(await names("-is:meldpart")).toEqual(
+      all.filter((name) => name !== "Bruna, the Fading Light"),
+    );
+    expect(await names("not:meldresult")).toEqual(
+      all.filter((name) => name !== "Brisela, Voice of Nightmares"),
+    );
   });
 
   it("read has: as is:", async () => {

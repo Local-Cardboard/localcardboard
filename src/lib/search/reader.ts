@@ -1,5 +1,4 @@
-import { LEADING_NUMBER } from "./stats";
-import { canonicalWord, splitsAtNumber, treatTerm, type Treatment } from "./words";
+import { canonicalWord, leadingValue, readsPlainValue, treatTerm, type Treatment } from "./words";
 
 // Reads search text into parts: terms, joined into groups by "and" and "or", each
 // remembering the stretch of text it came from, so the writer can change one part
@@ -10,13 +9,18 @@ export type Comparison = ":" | "=" | "!=" | "<" | "<=" | ">" | ">=";
 
 type ValueForm = "plain" | "quoted" | "regex";
 
+type ReadTerm = Omit<Term, "type" | "span" | "treatment" | "form"> & {
+  form: ValueForm;
+  quote?: Quote;
+};
+
 // A stretch of the search text, from `start` up to but not including `end`.
 export interface Span {
   start: number;
   end: number;
 }
 
-export interface Term {
+export type Term = {
   type: "term";
   // The canonical search word (`t` for `type:`), or the word as typed when we don't
   // know it. Plain words, quoted phrases and exact names are `name`.
@@ -26,13 +30,16 @@ export interface Term {
   comparison: Comparison;
   // Without its quotes or slashes. A pattern keeps its escapes, such as `\/`.
   value: string;
-  form: ValueForm;
   // `!` before a name: the whole name, not a part of it.
   exact: boolean;
   negated: boolean;
   span: Span;
   treatment: Treatment;
-}
+} & Written;
+
+// How a term's value was written. A quoted value keeps its kind of quote mark, as its
+// straight mark (`"` or `'`), for the writer to write it back with.
+type Written = { form: "plain" | "regex" } | { form: "quoted"; quote: Quote };
 
 export type Join = "and" | "or";
 
@@ -69,16 +76,28 @@ export interface SearchReading {
   unclosed: string;
 }
 
-export interface TooLong {
+export interface Refused {
   ok: false;
-  reason: "too-long";
+  reason: "too-long" | "nul-character";
   message: string;
 }
 
-// Scryfall's limit for a search (decision 71), in characters.
+// Our own limit for a search (decision 71), in characters. Scryfall's API docs state the
+// same, but its search answered 1,100 characters on Nov 24, 2026 (#632).
 const MAX_SEARCH_CHARACTERS = 1000;
 
-export function readSearch(text: string): SearchReading | TooLong {
+export function readSearch(text: string): SearchReading | Refused {
+  // Scryfall refuses a search with a NUL character in it, HTTP 400 (measured Nov 23,
+  // 2026, #551), and PostgreSQL text can't hold one. Checked first, so a text over the
+  // limit that holds a NUL is refused for the NUL, as Scryfall answers 1,000 characters
+  // then a NUL with the page it gives any NUL (Nov 24, 2026).
+  if (text.includes("\0")) {
+    return {
+      ok: false,
+      reason: "nul-character",
+      message: "A search can't include a NUL character (U+0000); this one does.",
+    };
+  }
   const characters = [...text].length;
   if (characters > MAX_SEARCH_CHARACTERS) {
     return {
@@ -92,7 +111,7 @@ export function readSearch(text: string): SearchReading | TooLong {
 
 // The reader without the length limit, for the writer.
 export function readAnyLength(text: string): SearchReading {
-  const reader = new Reader(text);
+  const reader = new Reader(textAsRead(text));
   const root = reader.level(0);
   const terms: Term[] = [];
   const collect = (part: Part | null) => {
@@ -111,8 +130,25 @@ export function readAnyLength(text: string): SearchReading {
   };
 }
 
-// A search word and its comparison, e.g. `usd>=`.
-const SEARCH_WORD = /^([A-Za-z_]+)(!=|<=|>=|:|=|<|>)/;
+// Scryfall reads a typed non-breaking hyphen (U+2011) as a hyphen wherever it stands,
+// and no other dash: `t:goblin ‑c:r` finds the 65 cards of `t:goblin -c:r`, and
+// `o:non‑human date<2026-11-01` the 33 of `o:non-human`, where `t:goblin ‐c:r`
+// (U+2010), `‒c:r` (U+2012) and `−c:r` (U+2212) find nothing (Nov 24, 2026, #616). Nor
+// does it pair with a hyphen into an em dash, as two hyphens do: `t:dragon o:"‑‑"` and
+// `o:"-‑"` find nothing, where `o:"--"` finds 43 cards. Ours reads any two hyphens as an
+// em dash, so one beside a hyphen stays a mark of its own (research note §2, "A
+// non-breaking hyphen"; #642).
+const NON_BREAKING_HYPHEN = /(?<![-\u2011])\u2011(?![-\u2011])/g;
+
+export function textAsRead(text: string): string {
+  return text.replace(NON_BREAKING_HYPHEN, "-");
+}
+
+// A search word and its comparison, e.g. `usd>=`. A hyphen after the word's first
+// character is part of it, as on Scryfall: `flavor-text:x` is `ft:x`, and `colo-r:b` an
+// unknown word (Nov 23, 2026; the words module says which words drop it). Two together
+// aren't: Scryfall reads `--` as an em dash, so `flavor--text:x` is a name (Nov 24).
+const SEARCH_WORD = /^([A-Za-z_](?:[A-Za-z_]|-(?!-))*)(!=|<=|>=|:|=|<|>)/;
 // "or" and "and" as words of their own, not the start of a longer word.
 const CONNECTOR = /^(or|and)(?=[\s()]|$)/i;
 // `++` and `@@`, Scryfall's old spellings of unique:prints and unique:art, typed alone.
@@ -122,6 +158,25 @@ export const SHORTHANDS = new Map([
   ["@@", "art"],
 ]);
 const SPACE = /\s/;
+// The two kinds of quote mark, as Scryfall reads them (measured Nov 23, 2026, research
+// note §2, "Quote marks"): a value opened with any mark of a kind closes at the next
+// mark of the same kind, so `!“Lightning Bolt"` is an exact name and `!'Urza's Saga'`
+// ends after Urza. A mark of the other kind is part of the value, and a mark no mark of
+// its kind follows is part of a plain value: `'cause or bolt` is `'cause` or `bolt`.
+const QUOTES = [
+  ['"', '"“”'],
+  ["'", "'‘’"],
+] as const;
+type Quote = (typeof QUOTES)[number][0];
+
+// What an is:, has: or not: value holds, as Scryfall reads it: letters, digits, `_` and
+// `-` but two together, which it reads as an em dash. Any other character ends the value
+// and starts more search text: t:dragon date<2026-11-01 is:b.a.b is is:b and the name
+// .a.b, ignoring is:b and giving .a.b's 7 cards; is:surgefoil., is:surgefoil-- and
+// -is:surgefoil. are is:surgefoil's 11 and -is:surgefoil's 467; and is:zz+, is:zzé
+// and is:zz★ ignore is:zz (Nov 24, 2026). A value that starts with such a character
+// is ignored whole (is:.surgefoil, "Unknown keyword “is”").
+const IS_VALUE = /^(?:[A-Za-z0-9_]|-(?!-))+/;
 
 // `not:x` is `-is:x`, so the word itself negates the term.
 export function isNegatingWord(typed: string): boolean {
@@ -205,7 +260,9 @@ class Reader {
   private unary(depth: number): Part | null {
     const start = this.pos;
     let negated = false;
-    if (this.text[this.pos] === "-") {
+    // Two hyphens together are no minus sign: Scryfall reads them as an em dash, so
+    // `--blex` is a name word, as `—blex` is (Nov 24, 2026).
+    if (this.text[this.pos] === "-" && this.text[this.pos + 1] !== "-") {
       const next = this.text[this.pos + 1];
       if (next === undefined || next === ")" || SPACE.test(next)) {
         this.skip(start, start + 1, "has nothing after it");
@@ -233,19 +290,20 @@ class Reader {
 
   private term(start: number, negated: boolean): Term | null {
     const rest = this.text.slice(this.pos);
-    const make = (fields: Omit<Term, "type" | "span" | "treatment">): Term => ({
+    // `value` reads a quote mark with every quoted value.
+    const make = ({ form, quote, ...fields }: ReadTerm): Term => ({
       type: "term",
       ...fields,
+      ...(form === "quoted" ? { form, quote: quote! } : { form }),
       span: { start, end: this.pos },
-      treatment: treatTerm(fields),
+      treatment: treatTerm({ ...fields, form }),
     });
 
     if (rest.startsWith("!")) {
       this.pos += 1;
-      const { value, form } = this.value(false);
-      if (value === "") return this.skip(start, this.pos, "has no name after it");
-      const name = { word: "name", typed: "", comparison: ":" as const, value, form };
-      return make({ ...name, exact: true, negated });
+      const read = this.value(false);
+      if (read.value === "") return this.skip(start, this.pos, "has no name after it");
+      return make({ word: "name", typed: "", comparison: ":", ...read, exact: true, negated });
     }
 
     const shorthand = SHORTHAND.exec(rest);
@@ -261,7 +319,8 @@ class Reader {
     if (keyed) {
       const typed = keyed[1]!;
       this.pos += keyed[0].length;
-      const read = this.value(true);
+      const word = canonicalWord(typed) ?? typed.toLowerCase();
+      const read = this.value(!readsPlainValue(word));
       // A word and a colon with nothing after them is a name word, as on Scryfall:
       // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured Nov 4,
       // 2026, #184). With another comparison Scryfall finds nothing, so it is skipped.
@@ -278,39 +337,58 @@ class Reader {
         });
       }
       if (read.value === "") return this.skip(start, this.pos, "has no value");
-      const word = canonicalWord(typed) ?? typed.toLowerCase();
-      const { form } = read;
-      // A number word's plain value (the words module's comparesNumbers) is cut off where
-      // its number ends, as Scryfall's reader does, and what follows read as more search
-      // text: `cn:84a` is `cn:84 a`, and `pow=0-1` is `pow=0 -1`. Scryfall keeps every
-      // other word's value whole (`s:10e`, `date=2011e`, `m:3ww`), and a number word's
-      // after its own minus sign (`-cn:84a`). Measured Oct 30, 2026 (research note §2,
-      // "Sets, collector numbers, set types and oracle IDs").
-      const number = LEADING_NUMBER.exec(read.value)?.[0];
-      const splits = form === "plain" && !negated && splitsAtNumber(word) && number;
-      if (splits) this.pos -= read.value.length - number.length;
-      const value = splits ? number : read.value;
+      const { form, quote } = read;
+      // A number word's plain value ends early (leadingValue), as Scryfall's reader ends
+      // it, and what follows is read as more search text: `cn:84a` is `cn:84 a`,
+      // `pow=0-1` is `pow=0 -1`, `pow=xx` is `pow=x x`, and `pow>toux` is `pow>tou x`.
+      // Scryfall keeps every other word's value whole (`s:10e`, `date=2011e`, `m:3ww`),
+      // and a number word's after its own minus sign (`-cn:84a`). Measured Oct 30 and
+      // Nov 24, 2026 (research note §2, "Sets, collector numbers, set types and oracle
+      // IDs" and "Where a number word's value ends").
+      const leading = form === "plain" && !negated ? leadingValue(word, read.value) : undefined;
+      if (leading !== undefined) this.pos -= read.value.length - leading.length;
+      const value = leading ?? read.value;
       const flipped = isNegatingWord(typed) ? !negated : negated;
       const comparison = keyed[2] as Comparison;
-      return make({ word, typed, comparison, value, form, exact: false, negated: flipped });
+      // With any other comparison Scryfall's is: finds nothing, so where its value ends
+      // can't be seen: (is>zz. or t:legendary) gives t:legendary's 137 cards.
+      const cut = word === "is" && form === "plain" && (comparison === ":" || comparison === "=");
+      const kept = cut ? (IS_VALUE.exec(value)?.[0] ?? value) : value;
+      this.pos -= value.length - kept.length;
+      return make({
+        word,
+        typed,
+        comparison,
+        value: kept,
+        form,
+        quote,
+        exact: false,
+        negated: flipped,
+      });
     }
 
-    const { value, form } = this.value(false);
-    if (value === "") return this.skip(start, this.pos, "is empty");
-    return make({ word: "name", typed: "", comparison: ":", value, form, exact: false, negated });
+    const read = this.value(false);
+    if (read.value === "") return this.skip(start, this.pos, "is empty");
+    return make({ word: "name", typed: "", comparison: ":", ...read, exact: false, negated });
   }
 
   // A value: in quotes, a pattern between slashes (where `patterns` allows one), or
   // everything up to the next space or bracket.
-  private value(patterns: boolean): { value: string; form: ValueForm } {
+  private value(patterns: boolean): { value: string; form: ValueForm; quote?: Quote } {
     const { text } = this;
-    if (text[this.pos] === '"') {
-      const close = text.indexOf('"', this.pos + 1);
-      const end = close === -1 ? text.length : close;
-      const value = text.slice(this.pos + 1, end);
-      if (close === -1) this.openQuote = true;
-      this.pos = close === -1 ? end : close + 1;
-      return { value, form: "quoted" };
+    const kind = QUOTES.find(([, marks]) => marks.includes(text[this.pos]!));
+    if (kind) {
+      const [quote, marks] = kind;
+      let close = this.pos + 1;
+      while (close < text.length && !marks.includes(text[close]!)) close += 1;
+      // Unlike any other mark, a `"` with none of its kind after it runs to the end of the
+      // text, which the writer and the display options module close (#165).
+      if (close < text.length || text[this.pos] === '"') {
+        const value = text.slice(this.pos + 1, close);
+        if (close === text.length) this.openQuote = true;
+        this.pos = Math.min(close + 1, text.length);
+        return { value, form: "quoted", quote };
+      }
     }
     if (patterns && text[this.pos] === "/") {
       // `\` escapes the next character, so `\/` doesn't end the pattern.

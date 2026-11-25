@@ -1,9 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldName } from "@/db/fold";
+import { foldName, holdsControlCharacter } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { canonicalValue, frameEditionsOf } from "@/lib/search/words";
-import { operator } from "./compare";
+import { numberIn, operator } from "./compare";
 import { borderless, hasFrameEffect, inFrames } from "./printing-look";
 import type { WordGroup } from "./word-group";
 
@@ -52,6 +52,7 @@ const timeshifted: SQL = sql`${cardPrinting.frame} = '1997'
 // artist names every face's, so either face matches. A value with no letter or digit
 // left matches every printing, as on Scryfall (t:pest a:"&"; Oct 30, 2026).
 function artistCondition(term: Term): SQL {
+  if (holdsControlCharacter(term.value)) return sql`FALSE`;
   const folded = foldName(sql`${term.value}::text`);
   return sql`${cardPrinting.foldedArtist} LIKE '%' || ${folded} || '%'`;
 }
@@ -59,7 +60,7 @@ function artistCondition(term: Term): SQL {
 // `artists>1` compares the number of the printing's artists: two on one face, or
 // different ones on two faces, count 2; one on both faces 1 (Oct 30, 2026).
 function artistCountCondition(term: Term): SQL {
-  return sql`${cardPrinting.artistCount} ${operator(term.comparison)} ${term.value}::numeric`;
+  return sql`${cardPrinting.artistCount} ${operator(term.comparison)} ${numberIn(term)}`;
 }
 
 // `wm:orzhov` matches a whole watermark, whatever its capitals, on the card or any of

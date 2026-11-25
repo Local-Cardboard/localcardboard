@@ -3,6 +3,7 @@ import {
   SHORTHANDS,
   type Part,
   type SearchReading,
+  textAsRead,
   type Span,
   type Term,
 } from "./reader";
@@ -180,8 +181,8 @@ function isBracketed(reading: SearchReading, term: Term): boolean {
 // term, the new one is written at the end, after closing whatever the text leaves open.
 // The terms for include: are those with the value, so include:extras stays when the
 // switch turns on. Everything else stays as typed, spacing too, but for a space left
-// where taking a term out would join its neighbours; the search area is never written
-// (decision 74).
+// where taking a term out would join its neighbours, or where the new term would run on
+// into the text after it; the search area is never written (decision 74).
 export function setDisplayOption(text: string, word: string, value: string): string {
   const canonical = listedValue(word, value);
   const reading = readAnyLength(text);
@@ -278,7 +279,12 @@ function deletions(reading: SearchReading, doomed: Set<Term>): Edit[] {
 // Applies replacements of stretches of `text`, merging deletions that overlap. A
 // deletion that would bring two characters together leaves a space between them, as
 // `a(order:cmc)b` would read as the one word `ab`; not beside a bracket that stays,
-// which needs none.
+// which needs none. A term written over a quoted value or a pattern, which ends at its
+// closing mark, is followed by a space where the text runs straight on: its plain value
+// runs to the next space or bracket, and `order:usd-t:warrior` has the value
+// `usd-t:warrior`. And a term written right after a letter, digit, `_` or `-` is set
+// apart from it, as an is: value would run on into it: `not:x++` is not:x and ++, and
+// setting unique:art there gives `not:x unique:art`, not the is: value `xunique`.
 function edit(text: string, edits: Edit[]): string {
   const merged: Edit[] = [];
   for (const next of [...edits].sort((a, b) => a.span.start - b.span.start)) {
@@ -290,10 +296,19 @@ function edit(text: string, edits: Edit[]): string {
     }
   }
   return merged.reduceRight((result, { span, text: replacement }) => {
-    const joined = replacement === "" && joins(result[span.start - 1], result[span.end]);
-    return result.slice(0, span.start) + (joined ? " " : replacement) + result.slice(span.end);
+    const next = result[span.end];
+    const spaced =
+      replacement === ""
+        ? joins(result[span.start - 1], next)
+        : next !== undefined && !ENDS_A_PLAIN_VALUE.test(next);
+    const apart = replacement !== "" && RUNS_ON.test(textAsRead(result[span.start - 1] ?? ""));
+    const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
+    return result.slice(0, span.start) + written + result.slice(span.end);
   }, text);
 }
+
+const ENDS_A_PLAIN_VALUE = /[\s()]/;
+const RUNS_ON = /[A-Za-z0-9_-]/;
 
 function joins(before: string | undefined, after: string | undefined): boolean {
   if (before === undefined || after === undefined || before === "(" || after === ")") {

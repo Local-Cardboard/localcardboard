@@ -1,9 +1,10 @@
 import { sql, type SQL } from "drizzle-orm";
-import { cardPrinting, cardSet } from "@/db/schema";
+import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
-import { NUMBER } from "@/lib/search/stats";
+import { readNumber } from "@/lib/search/stats";
+import { canonicalValue, valueAsRead } from "@/lib/search/words";
 import { operator } from "./compare";
-import { member, named, setsOf } from "./set-lookup";
+import { member, named, setsOf, setTypeIs } from "./set-lookup";
 import type { WordGroup } from "./word-group";
 
 // Sets, collector numbers, set types and oracle IDs (#70), as Scryfall matches them
@@ -23,22 +24,25 @@ export const setWords: WordGroup = {
 // (set-lookup.ts; Scryfall's s:zendikar finds zen's printings, and s:zendi nothing). A set code no printing has finds nothing, with no warning, as on
 // Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026).
 export function setCodeCondition(term: Term): SQL {
-  const byName = setsOf(term, sql`${member.code} = ${named.code}`);
-  return sql`(${cardPrinting.setCode} = lower(${term.value}) OR ${byName})`;
+  const read = { ...term, value: valueAsRead(term.word, term.value) };
+  const byName = setsOf(read, sql`${member.code} = ${named.code}`);
+  return sql`(${cardPrinting.setCode} = lower(${read.value}) OR ${byName})`;
 }
 
 // `cn` compares numbers when its value is a plain number, as Scryfall does (Oct 30,
 // 2026; research note §2): a collector number's number is every digit in it, joined
 // (s:unh cn=104 finds 104 and 104★, s:pjsc cn=20251 finds 2025-1), or 0 when it has
-// none (!"Viscera Seer" s:sld cn>=0 finds VS). Any other value, or one in quotes,
-// matches the whole collector number, whatever its capitals (s:unh cn:"104★" finds
-// 104★ alone, s:pbro cn:"105S" finds 105s), and finds nothing with any other
-// comparison (s:unh cn>="104" and s:unh cn>abc find nothing, with no warning). A
-// plain number may have a minus sign or decimals, but not a plus sign: s:unh cn>-1
-// finds the whole set, s:unh cn=5.0 finds 5, and s:unh cn=+5 nothing.
+// none (!"Viscera Seer" s:sld cn>=0 finds VS). A lone star or X is 0 (t:creature
+// date<2026-11-01 cn=x and cn=* find Viscera Seer alone; Nov 24, 2026). Any other
+// value, or one in quotes, matches the whole collector number, whatever its capitals
+// (s:unh cn:"104★" finds 104★ alone, s:pbro cn:"105S" finds 105s), and finds nothing
+// with any other comparison (s:unh cn>="104" and s:unh cn>abc find nothing, with no
+// warning). A plain number may have a minus sign or decimals, but not a plus sign:
+// s:unh cn>-1 finds the whole set, s:unh cn=5.0 finds 5, and s:unh cn=+5 nothing.
 function collectorNumberCondition(term: Term): SQL {
-  if (term.form === "plain" && NUMBER.test(term.value)) {
-    return sql`${collectorNumberValue} ${operator(term.comparison)} ${term.value}::numeric`;
+  const number = term.form === "plain" ? readNumber(term.value) : undefined;
+  if (number?.ok) {
+    return sql`${collectorNumberValue} ${operator(term.comparison)} ${number.value}::numeric`;
   }
   if (term.comparison !== ":" && term.comparison !== "=") return sql`false`;
   return sql`lower(${cardPrinting.collectorNumber}) = lower(${term.value})`;
@@ -46,16 +50,15 @@ function collectorNumberCondition(term: Term): SQL {
 
 const collectorNumberValue = sql`coalesce(nullif(regexp_replace(${cardPrinting.collectorNumber}, '[^0-9]', '', 'g'), '')::numeric, 0)`;
 
-// `st:core` finds the printings whose set has that set type, with or without its
-// underscores (Scryfall's st:dueldeck finds what st:duel_deck does; Oct 30, 2026). A
-// printing whose set the set table doesn't list has no set type.
+// `st:core` finds the printings whose set has that set type, by any spelling the words
+// module takes for it (Scryfall's st:dueldeck and st:duel-deck find what st:duel_deck
+// does; Oct 30 and Nov 23, 2026).
 function setTypeCondition(term: Term): SQL {
-  const wanted = sql`replace(lower(${term.value}), '_', '')`;
-  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${cardPrinting.setCode}
-    AND replace(${cardSet.setType}, '_', '') = ${wanted})`;
+  return setTypeIs(canonicalValue("st", term.value)!);
 }
 
-// `oracleid:` finds the card with that oracle ID, whatever its capitals.
+// `oracleid:` finds the card with that oracle ID, whatever its capitals. False for a
+// printing with none (decision 47), through the oracle ID index.
 function oracleIdCondition(term: Term): SQL {
-  return sql`${cardPrinting.oracleId} = ${term.value}::uuid`;
+  return sql`(${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ${term.value}::uuid)`;
 }

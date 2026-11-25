@@ -8,6 +8,7 @@ import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
+  cardIdentifierLines,
   EXPECTED_PRICES,
   expectedPrices,
   fakeMtgjson,
@@ -18,6 +19,7 @@ import {
   priceRow,
   pricesOn,
   TCGPLAYER_ROWS,
+  tokenIdentifierLines,
   uuids,
 } from "./mtgjson-fixtures";
 import { fakeScryfall } from "./scryfall-fixtures";
@@ -141,7 +143,7 @@ describe("importPrices", () => {
     expect(logged?.counts).toEqual(JSON.parse(JSON.stringify(result.counts)));
   });
 
-  it("skips a night MTGJSON hasn't rebuilt after reading only Meta.json, naming the build", async () => {
+  it("skips a night MTGJSON hasn't rebuilt after reading only Meta.json and its checksum, naming the build", async () => {
     const fake = fakeMtgjson();
     await load(fake);
     fake.requests.length = 0;
@@ -152,7 +154,10 @@ describe("importPrices", () => {
       fileUri: "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz",
       counts: { peakMemoryMb: peakMemory },
     });
-    expect(fake.requests.map((r) => r.url)).toEqual(["https://mtgjson.com/api/v5/Meta.json"]);
+    expect(fake.requests.map((r) => r.url)).toEqual([
+      "https://mtgjson.com/api/v5/Meta.json.sha256",
+      "https://mtgjson.com/api/v5/Meta.json",
+    ]);
   });
 
   describe("failures change nothing", () => {
@@ -233,11 +238,21 @@ describe("importPrices", () => {
     });
 
     it("fails when a download never matches its published checksum", async () => {
-      const fake = fakeMtgjson({ badPriceChecksum: true });
+      const fake = fakeMtgjson({ badChecksumFor: "csv/cardPrices.csv.gz" });
       expect(await fail(fake)).toContain(
         "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz: gave up after 4 tries (SHA-256",
       );
       expect(await storedPrices()).toEqual([]);
+    });
+
+    it("fails when the next build's Meta.json never matches its published checksum", async () => {
+      const { fake, before } = await loaded();
+      nextBuild(fake, "2026-10-29");
+      fake.state.badChecksumFor = "Meta.json";
+      expect(await fail(fake)).toContain(
+        "https://mtgjson.com/api/v5/Meta.json: gave up after 4 tries (SHA-256",
+      );
+      expect(await storedPrices()).toEqual(before);
     });
 
     it("fails when the file has no TCGplayer prices at all, even on the first run", async () => {
@@ -443,7 +458,7 @@ describe("importPrices: the merge and the brake", () => {
       });
     });
 
-    it("has no brake on the first run", async () => {
+    it("has no earlier file to compare a first run's with", async () => {
       const { counts } = await load(
         fakeMtgjson({ prices: [priceLines[0]!, priceRow({ uuid: uuids.bolt, price: "1.02" })] }),
       );
@@ -466,6 +481,87 @@ describe("importPrices: the merge and the brake", () => {
       const { counts } = await load(fake);
       expect(counts).toMatchObject({ keptFromBefore: 1 });
       expect(counts).not.toHaveProperty("brakeOverridden");
+    });
+
+    const headerOnlyIdLists = {
+      cardIdentifiers: [cardIdentifierLines[0]!],
+      tokenIdentifiers: [tokenIdentifierLines[0]!],
+    };
+    const nothingLinked =
+      "safety brake: the run found 37 of 37 TCGplayer prices linked to no printing (100.0%), " +
+      "so nothing was changed. If that is real, rerun with --allow-missing.";
+
+    it("stops a first run whose ID lists link none of its prices to a printing", async () => {
+      expect(await fail(fakeMtgjson(headerOnlyIdLists))).toBe(nothingLinked);
+      expect(await storedPrices()).toEqual([]);
+      const [failed] = await runs();
+      expect(failed?.counts).toMatchObject({
+        brakeStopped: [{ what: "TCGplayer prices linked to no printing", wouldGo: 37, outOf: 37 }],
+      });
+    });
+
+    it("stops a night whose ID lists link none of its prices, leaving every price as it was, and loads that build once its lists link", async () => {
+      const fake = fakeMtgjson();
+      await load(fake);
+      const before = await storedPrices();
+      nextBuild(fake, "2026-10-29");
+      const lists = {
+        cardIdentifiers: fake.state.cardIdentifiers,
+        tokenIdentifiers: fake.state.tokenIdentifiers,
+      };
+      Object.assign(fake.state, headerOnlyIdLists);
+      expect(await fail(fake)).toBe(nothingLinked);
+      expect(await storedPrices()).toEqual(before);
+
+      Object.assign(fake.state, lists);
+      const { counts } = await load(fake);
+      expect(counts).toMatchObject({ notInCatalogue: 0, redated: EXPECTED_PRICES });
+    });
+
+    it("lets ID lists that link none of the prices through when a person allows it, keeping every price", async () => {
+      const fake = fakeMtgjson();
+      await load(fake);
+      nextBuild(fake, "2026-10-29");
+      Object.assign(fake.state, headerOnlyIdLists);
+      const { counts } = await load(fake, { allowMissing: true });
+      expect(counts).toMatchObject({
+        brakeOverridden: [
+          { what: "TCGplayer prices linked to no printing", wouldGo: 37, outOf: 37 },
+        ],
+        notInCatalogue: TCGPLAYER_ROWS,
+        keptFromBefore: EXPECTED_PRICES,
+      });
+    });
+
+    it("names both limits, each with its share, when a night trips both, and logs both", async () => {
+      const fake = fakeMtgjson();
+      await load(fake);
+      const before = await storedPrices();
+      // Birds of Paradise's two prices leave, and the ID lists link none of the other 35.
+      nextBuild(
+        fake,
+        "2026-10-29",
+        pricesOn("2026-10-29").filter(
+          (line) =>
+            !(line.endsWith("67e1f03c-37c4-5752-9ee2-ac5049cb0a8b") && line.includes("tcgplayer")),
+        ),
+      );
+      Object.assign(fake.state, headerOnlyIdLists);
+      const both = [
+        { what: "TCGplayer prices", wouldGo: 2, outOf: 37 },
+        { what: "TCGplayer prices linked to no printing", wouldGo: 35, outOf: 35 },
+      ];
+      expect(await fail(fake)).toBe(
+        "safety brake: 2 of 37 TCGplayer prices (5.4%) would go and the run found 35 of 35 " +
+          "TCGplayer prices linked to no printing (100.0%), so nothing was changed. " +
+          "If each is real, rerun with --allow-missing.",
+      );
+      expect(await storedPrices()).toEqual(before);
+      const [, failed] = await runs();
+      expect(failed?.counts).toMatchObject({ brakeStopped: both });
+
+      const { counts } = await load(fake, { allowMissing: true });
+      expect(counts).toMatchObject({ brakeOverridden: both });
     });
   });
 });
@@ -532,6 +628,7 @@ describe("checkPrices (--check)", () => {
     });
     expect(report.peakMemoryMb).toBeGreaterThan(0);
     expect(fake.requests.map((r) => r.url.replace("https://mtgjson.com/api/v5/", ""))).toEqual([
+      "Meta.json.sha256",
       "Meta.json",
       "csv/cardIdentifiers.csv.gz.sha256",
       "csv/cardIdentifiers.csv.gz",
@@ -541,9 +638,6 @@ describe("checkPrices (--check)", () => {
       "csv/cardPrices.csv.gz",
     ]);
     expect(fake.requests.every((r) => r.userAgent === userAgent)).toBe(true);
-    expect(fake.requests.map((r) => r.accept)).toEqual([
-      "application/json",
-      ...Array.from({ length: 6 }, () => "*/*"),
-    ]);
+    expect(fake.requests.map((r) => r.accept)).toEqual(Array.from({ length: 8 }, () => "*/*"));
   });
 });

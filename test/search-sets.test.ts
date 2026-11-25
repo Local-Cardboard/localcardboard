@@ -7,10 +7,12 @@ import {
   markMissing,
   setListLines,
   setsLines,
+  twoCardReversibleLine,
 } from "./search-fixtures";
 import {
   EMERITUS,
   database,
+  everyPrinting,
   expectIgnored,
   find,
   names,
@@ -31,6 +33,31 @@ describe("s (set)", () => {
     expect(await printings("set:proe")).toEqual(["Pestilence Demon proe 124★"]);
     expect(await printings("edition=pecl")).toEqual(["Bloom Tender pecl 166p"]);
     expect(await names("s:ecl or s:ecc")).toEqual(["Bloom Tender", "Sol Ring"]);
+  });
+
+  it("reads a set code without its underscores and hyphens, as Scryfall's s: does", async () => {
+    // Scryfall: t:dragon s:dt_k, s:d-t-k, e:dt_k, s_et:dtk and s:"dt_k" give s:dtk's 26
+    // cards (Nov 23, 2026).
+    expect(await printings("s:1_0e")).toEqual(["Cloud Sprite 10e 75"]);
+    expect(await printings("e:R-O-E")).toEqual(["Pestilence Demon roe 124"]);
+    expect(await printings("s_et:proe")).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await printings('s:"1_0e"')).toEqual(["Cloud Sprite 10e 75"]);
+    expect(await printings('"pestilence demon" -s:r_oe')).toEqual(["Pestilence Demon proe 124★"]);
+  });
+
+  it("reads a set code or name without a dot, a dash, a quote mark or a space in quotes (#608)", async () => {
+    // Scryfall: t:dragon s:d.tk, s:"d tk", s:‘d—tk’, s:d'tk and S:D.TK give s:dtk's 26
+    // cards, and s:"dragons of tarkir" and s:dragons.of.tarkir too; s:d,tk and s:d:tk
+    // find nothing; t:elf s:"duel decks elves vs goblins" gives dd1's 19, and
+    // s:"Duel Decks: Elves vs. Goblins" and s:"duel decks: elves vs goblins" nothing, as
+    // the colon stays (Nov 24, 2026).
+    for (const text of ["s:1.0e", 's:"1 0e"', "e:‘1—0e’", "s:10e.", "S:1'0E"]) {
+      expect(await printings(text), text).toEqual(["Cloud Sprite 10e 75"]);
+    }
+    expect(await printings("s:Rise.of.the.Eldrazi")).toEqual(["Pestilence Demon roe 124"]);
+    expect(await printings('"pestilence demon" -s:r.oe')).toEqual(["Pestilence Demon proe 124★"]);
+    expect(await names("s:1,0e")).toEqual([]);
+    expect(await names('s:"Rise: of the Eldrazi"')).toEqual([]);
   });
 
   it("takes a set's whole name too, whatever its capitals", async () => {
@@ -88,8 +115,11 @@ describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
   });
 
   it("drops a typed curly apostrophe too", async () => {
-    // Scryfall: s:"urza’s saga" and s:"urza’ssaga" give usg's 335 cards (Nov 3, 2026).
+    // Scryfall: s:"urza’s saga" and s:"urza’ssaga" give usg's 335 cards (Nov 3, 2026),
+    // and so do s:"urza‘s saga" and s:urza‘ssaga (Nov 23, 2026; #572).
     expect(await names('s:"rise of the’eldrazi"')).toEqual(["Pestilence Demon"]);
+    expect(await names('s:"rise of the‘eldrazi"')).toEqual(["Pestilence Demon"]);
+    expect(await names('in:"rise of the‘eldrazi"')).toEqual(["Pestilence Demon"]);
   });
 
   it("squashes a set's name without its slashes and ampersands, but not its brackets", async () => {
@@ -201,6 +231,16 @@ describe("cn (collector number)", () => {
   it("takes no pattern", async () => {
     await expectIgnored("cn:/1/", "cn: takes no pattern");
   });
+
+  it("takes collector: and collectornumber: as cn:", async () => {
+    // Scryfall: s:atq collector:84a gives the 1 card cn:84a does, and s:lea collector>280
+    // and collectornumber>280 the 10 cn>280 does (Nov 23, 2026).
+    expect(await printings("collector:75")).toEqual(await printings("cn:75"));
+    expect(await printings("collectornumber=113")).toEqual(await printings("cn=113"));
+    expect(await names("collector>=124 collector<=166")).toEqual(await names("cn>=124 cn<=166"));
+    expect(await printings('collector:"75★"')).toEqual(await printings('cn:"75★"'));
+    expect((await find("collector:75")).warnings).toEqual([]);
+  });
 });
 
 describe("st (set type)", () => {
@@ -239,6 +279,21 @@ describe("st (set type)", () => {
     await loadPrintings(database, [editedLine(cloudSprite!, 1, { set: "tdd" })]);
     expect(await printings("st:duel_deck")).toEqual(["Cloud Sprite tdd s1"]);
     expect(await printings("st:dueldeck")).toEqual(["Cloud Sprite tdd s1"]);
+    // Scryfall: st:duel-deck and st:du_el_deck give st:dueldeck's 1,248 cards, and t:pest
+    // st:expan_sion, s_t:expansion and set-type:expansion t:pest st:expansion's 7 (Nov
+    // 23, 2026).
+    expect(await printings("st:duel-deck")).toEqual(["Cloud Sprite tdd s1"]);
+    expect(await printings("st:Du_El_Deck")).toEqual(["Cloud Sprite tdd s1"]);
+    expect(await printings("set_type:duel_deck")).toEqual(["Cloud Sprite tdd s1"]);
+    expect(await printings("settype:duel-deck")).toEqual(["Cloud Sprite tdd s1"]);
+    expect(await printings("-st:-duel-deck s:tdd")).toEqual([]);
+    // Scryfall: t:dragon st:"duel deck", st:duel.deck, st:duel—deck and st:‘duel deck’
+    // give st:dueldeck's 17 cards, and st:duel,deck is ignored ("Unknown set type"; Nov
+    // 24, 2026, #608).
+    for (const text of ['st:"duel deck"', "st:duel.deck", "st:duel—deck", "st:‘Duel Deck’"]) {
+      expect(await printings(text), text).toEqual(["Cloud Sprite tdd s1"]);
+    }
+    await expectIgnored("st:duel,deck", 'unknown value "duel,deck" for st:');
     expect(await names("st:draftinnovation")).toEqual([]);
   });
 
@@ -260,6 +315,14 @@ describe("oracleid", () => {
     expect(await names(`oracleid:${PESTILENCE_DEMON}`)).toEqual(["Pestilence Demon"]);
     expect(await names(`oracleid=${PESTILENCE_DEMON.toUpperCase()}`)).toEqual(["Pestilence Demon"]);
     expect(await names("oracleid:00000000-0000-4000-8000-000000000000")).toEqual([]);
+  });
+
+  it("keeps a printing with no oracle ID when negated", async () => {
+    // A reversible card whose sides are different cards has none (decision 47).
+    await loadPrintings(database, [twoCardReversibleLine()]);
+    expect(await everyPrinting(`-oracleid:${PESTILENCE_DEMON}`)).toContain(
+      "Mechtitan // Mechtitan sld s189",
+    );
   });
 
   it("ignores a value that isn't an oracle ID, with a warning", async () => {

@@ -1,5 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import { foldName } from "@/db/fold";
+import { foldName, holdsControlCharacter, marksAsRead } from "@/db/fold";
 import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
@@ -31,10 +31,10 @@ export const textWords: WordGroup = {
 // `t:legend` finds Legendary: a word or quoted phrase matches inside the type line,
 // whatever its capitals, " // " and "—" included (Scryfall: t:"creature — elf" finds
 // 644 cards, t:"creature elf" none; Oct 30, 2026). Type lines hold only ASCII and
-// "—", so nothing is folded. A run of spaces counts as one, as on Scryfall
-// (t:"legendary  creature" finds 3,617 cards, as t:"legendary creature" does). A
-// pattern runs over that same line (q12: `!"Westvale Abbey" t:/land.*creature/`
-// matches).
+// "—", so nothing is folded but a typed mark Scryfall reads as another (textMatches).
+// A run of spaces counts as one, as on Scryfall (t:"legendary  creature" finds 3,617
+// cards, as t:"legendary creature" does). A pattern runs over that same line (q12:
+// `!"Westvale Abbey" t:/land.*creature/` matches).
 //
 // But a word or phrase that names a type Scryfall knows matches only that whole type:
 // t:land doesn't find a Lander, t:bat no Battle, t:human no Inhuman (Scryfall: t:land
@@ -48,7 +48,7 @@ function typeCondition(term: Term): SQL {
   const inside = textMatches(cardPrinting.typeLine, term);
   if (term.form === "regex") return inside;
   // Whatever its capitals and however many spaces it has: t:"time  lord" is Time Lord.
-  const type = term.value.replace(/\s+/g, " ").trim().toLowerCase();
+  const type = marksAsRead(term.value).replace(/\s+/g, " ").trim().toLowerCase();
   const types = type === URZA ? [type, ...FOUND_BY_URZA] : [type];
   // With card_type empty (before the first import), no type is known, so t: matches
   // inside longer words, as before #101.
@@ -63,12 +63,13 @@ const URZA = "urza";
 const FOUND_BY_URZA = ["urza's", "urzan"];
 
 // `o:` and `fo:` match a word or quoted phrase inside one face's rules text, whatever
-// its capitals, punctuation and accents as written (Scryfall: o:"flying haste" finds
-// nothing, o:khârn finds Khârn the Betrayer and o:kharn nothing; Oct 30, 2026). A run
-// of spaces counts as one, as on Scryfall (o:"draw  a card" finds what o:"draw a card"
-// does). `o:` reads the text without reminder text, `fo:` with it. A pattern runs
-// over one face at a time too, so it can't run from one face into the other (q38:
-// `!"Westvale Abbey" o:/token(.|\n)*indestructible/` matches nothing).
+// its capitals, punctuation and accents as written but for the marks textMatches reads
+// as Scryfall does (Scryfall: o:"flying haste" finds nothing, o:khârn finds Khârn the
+// Betrayer and o:kharn nothing; Oct 30, 2026). A run of spaces counts as one, as on
+// Scryfall (o:"draw  a card" finds what o:"draw a card" does). `o:` reads the text
+// without reminder text, `fo:` with it. A pattern runs over one face at a time too,
+// so it can't run from one face into the other (q38: `!"Westvale Abbey"
+// o:/token(.|\n)*indestructible/` matches nothing).
 function rulesTextCondition(term: Term): SQL {
   return someFaceMatches(rulesTextFaces(term), term);
 }
@@ -96,13 +97,27 @@ function rulesTextFaces(term: Term) {
 // ft:doves and ft:purse find them by their backs). An adventure card's flavour text
 // is on its first face. A card without flavour text has nothing to match, so -ft:
 // keeps it.
+//
+// Reading the front face's flavour text from the printing's JSON (`data`) for every
+// printing took ft:/peat-filled/ past the 5-second limit with the server busy, so the
+// JSON is read only where it can change the answer. The flavour text column's first
+// entry is a card's own when the card has no faces, and is the front face's when that
+// face has flavour text. A card with faces has none of its own beside its faces', but
+// for adventures, whose own is the first face's. A printing whose layout is normal has
+// one face ("A standard Magic card with one face", Scryfall's layout docs), so its first
+// entry decides; any other has its front read from the JSON. In Nov 4, 2026's card data,
+// 100,859 of 110,861 printings are normal, and ft:/./ reads the JSON of 1,140. This way
+// it took under a second with the server fully busy, where asking every printing's JSON
+// whether it has faces took 2 seconds (Nov 24, 2026).
 function flavourTextCondition(term: Term): SQL {
   if (term.form !== "regex") return someFaceMatches(cardPrinting.faceFlavorText, term);
   const firstFace = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
   const wholeCard = sql`${cardPrinting.data}->>'flavor_text'`;
   const front = sql`coalesce(${firstFace}, ${wholeCard})`;
-  const match = textMatches(front, term);
-  return sql`(${front} IS NOT NULL AND ${match})`;
+  const firstEntry = textMatches(sql`(${cardPrinting.faceFlavorText})[1]`, term);
+  return sql`(CASE WHEN NOT COALESCE(${firstEntry}, false) THEN false
+    WHEN ${cardPrinting.layout} = 'normal' THEN true
+    ELSE COALESCE(${textMatches(front, term)}, false) END)`;
 }
 
 // True when one face's text, from a column holding each face's text, matches the
@@ -118,13 +133,26 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
 
 // True when the text matches the term: a pattern runs over it as written, and a word
 // or phrase matches inside it, whatever its capitals, a run of spaces counting as one.
+// In both, a typed mark is read as Scryfall reads it (marksAsRead): on Scryfall
+// o:don’t t:instant date<2026-11-01 finds the 88 cards o:don't does (Nov 23, 2026), and
+// o:"landfall – whenever" date<2026-11-01 the 185 of o:"landfall — whenever". And o:
+// reads the text's minus signs as hyphens, so o:"-3:" date<2026-11-01 finds 103 cards
+// and o:"−3:" none, where fo:"−3:" finds the 103 and fo:"-3:" none (Nov 24, 2026). Only
+// a pattern, or a word or phrase holding a hyphen or a minus sign, reads the text so, as
+// replace() over every printing's rules text costs about 20 ms (translate() about 115;
+// Nov 24, 2026). No other word or phrase can tell the two apart, but a pattern can
+// without holding either: on Scryfall o:/\u002d3:/ date<2026-11-01 finds the 103 cards
+// and o:/\u22123:/ date<2026-11-01 none (Nov 24, 2026).
 function textMatches(text: SQLWrapper, term: Term): SQL {
+  const value = marksAsRead(term.value);
+  const reachesMinusSigns = term.form === "regex" || /[-−]/.test(value);
+  const searched = term.word === "o" && reachesMinusSigns ? sql`replace(${text}, '−', '-')` : text;
   if (term.form === "regex") {
-    const pattern = postgresPattern(term.value);
-    return sql`${text} ~ ${pattern}`;
+    const pattern = postgresPattern(value);
+    return sql`${searched} ~ ${pattern}`;
   }
-  const inside = `%${likeEscaped(term.value.replace(/\s+/g, " "))}%`;
-  return sql`${text} ILIKE ${inside}`;
+  const inside = `%${likeEscaped(value.replace(/\s+/g, " "))}%`;
+  return sql`${searched} ILIKE ${inside}`;
 }
 
 // `kw:` matches a whole keyword ability, ignoring capitals, accents, spaces and
@@ -141,8 +169,9 @@ function keywordCondition(term: Term): SQL {
 // known though no paper card has it, so it finds nothing; kw:fly is unknown.
 function keywordCheck(term: Term): ValueCheck {
   const folded = foldName(sql`${term.value}::text`);
+  const listed = sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`;
   return {
-    known: sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`,
+    known: holdsControlCharacter(term.value) ? sql`FALSE` : listed,
     reason: `unknown keyword "${term.value}"`,
   };
 }
