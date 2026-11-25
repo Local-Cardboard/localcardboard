@@ -6,8 +6,8 @@ import { inList } from "./compare";
 import { setNicknameOf, squashed } from "./set-nicknames";
 
 // What the set words (sets.ts) and the block and set group words (blocks.ts) share:
-// finding the sets tied to the set a term names, by its code, its name squashed or a
-// nickname, whatever its capitals. And what the kinds-of-set words (set-kinds.ts), is:default
+// finding the sets tied to the set a term names. And what the kinds-of-set words
+// (set-kinds.ts), is:default
 // (default.ts) and the extras hidden by default (extras.ts) share: a printing's set
 // type. Set fields come from the set table (decision 52).
 
@@ -35,13 +35,11 @@ export function aSetNamed(value: string): SQL {
 const squashedName = (set: typeof cardSet | typeof named): SQL =>
   sql`regexp_replace(lower(${set.name}), '[ &'',./:-]', '', 'g')`;
 
-// True of a `set` (the set table, or `named`) that `value` names by its code, whatever
-// its capitals, by its name squashed, or by one of Scryfall's set nicknames (#167;
-// set-nicknames.ts). Its whole name as typed is its name squashed, unless it holds a
-// mark the squashed name drops and a typed value keeps: t:elf b:"Duel Decks Elves vs
-// Goblins" gives dd1's 19 cards on Scryfall, and b:"Duel Decks: Elves vs. Goblins",
-// g:"Warhammer 40,000 Commander", b:"URL/Convention Promos" and b:"Global Series Jiang
-// Yanggu & Mu Yanling" nothing (Nov 24, 2026; #635).
+// A set's whole name matches only squashed (#167; set-nicknames.ts), so not as typed
+// when it holds a mark the squashed name drops and a typed value keeps: t:elf b:"Duel
+// Decks Elves vs Goblins" gives dd1's 19 cards on Scryfall, and b:"Duel Decks: Elves vs.
+// Goblins", g:"Warhammer 40,000 Commander", b:"URL/Convention Promos" and b:"Global
+// Series Jiang Yanggu & Mu Yanling" nothing (Nov 24, 2026; #635).
 function isNamed(set: typeof cardSet | typeof named, value: string): SQL {
   const straight = straightQuoteMarks(value);
   const squashedValue = squashed(straight);

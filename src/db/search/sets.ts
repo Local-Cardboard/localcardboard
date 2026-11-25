@@ -20,7 +20,6 @@ export const setWords: WordGroup = {
   },
 };
 
-// `s:m11` finds the printings in that set, and `s:m11,m12` those in either (setsNamed).
 function setCodeCondition(term: Term): SQL {
   const sets = readValue(setsNamed(term.value), "s").map(setNamed);
   const anySet = sql.join(sets, sql` OR `);

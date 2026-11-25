@@ -117,9 +117,10 @@ const EXTRA_IS_WORDS = new Set([
 // Bin Chicken, and t:pest -layout:token too, #559). artists>=1 doesn't.
 const EXTRA_WORDS = new Set(["wm", "a", "layout"]);
 
-// The set words that show extras when the set they name has an extra printing (s:hho,
-// b:dmu, -s:tdmu), negated too: s: by its code alone (s:"Happy Holidays" doesn't;
-// setCodesShow), b: and g: by any name.
+// The block and set group words show extras when the set they name, by any name, has an
+// extra printing, negated too (b:dmu); s: is setCodesShow. Scryfall's b:sld, b:secretlair
+// and b:"secret lair drop" give 1,827 cards, and g:sld, g:secretlair and g:"secret lair
+// drop" 1,941 (Nov 3, 2026; #167).
 const SET_WORDS: Record<string, (term: Term) => SQL> = {
   b: blockCondition,
   g: setGroupCondition,
@@ -169,19 +170,15 @@ function termShows(term: Term, negated: boolean): true | SQL[] {
   return [];
 }
 
-// Whether a printing `matches` finds is an extra. Scryfall's b:sld, b:secretlair and
-// b:"secret lair drop" give 1,827 cards, and g:sld, g:secretlair and g:"secret lair
-// drop" 1,941 (Nov 3, 2026; #167).
 function hasExtra(matches: SQL): SQL {
   return sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
 }
 
-// For each set an s: value names between commas by its code as typed, the set table's or
-// a printing's when the set table doesn't list it: whether that set has an extra
-// printing. Scryfall's s:sld gives 1,827 cards and s:secretlair and s:"secret lair drop"
-// 1,793 (1,827 with extras; Nov 3, 2026; #167). s:SLD and s:"sld" give s:sld's 1,859
-// cards, and s:s_ld, which finds sld's printings, 1,822; s:sld,m19 gives 2,125, and
-// s:secretlair,m19 2,088 (Nov 24, 2026; #635).
+// s: shows the extras of each set it names between commas by its code as typed, never by
+// its name, negated too (s:hho, -s:tdmu). Scryfall's s:sld gives 1,827 cards and
+// s:secretlair and s:"secret lair drop" 1,793 (1,827 with extras; Nov 3, 2026; #167).
+// s:SLD and s:"sld" give s:sld's 1,859 cards, and s:s_ld, which finds sld's printings,
+// 1,822; s:sld,m19 gives 2,125, and s:secretlair,m19 2,088 (Nov 24, 2026; #635).
 function setCodesShow(value: string): SQL[] {
   return value.split(",").map((typed) => {
     const code = sql`lower(${typed})`;
