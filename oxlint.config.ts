@@ -81,13 +81,14 @@ const dbBoundaries = [
       { object: "cardPrinting", property: "contentWarning" },
       { object: "cardPrinting", property: "missingSince" },
     ],
-    sqlPattern: String.raw`\bcontent_warning\b|(?<!card_set\.)\bmissing_since\b`,
+    sqlPattern: String.raw`\bcontent_warning\b|(?<!card_set"?\."?)\bmissing_since\b`,
     message: "Check whether a printing is shown through isShown (src/db/shown-printings.ts).",
   },
   {
     under: "src/db/search/",
     allowed: ["src/db/search/dev-stock.ts"],
     properties: [{ object: "shop", property: "listed" }],
+    sqlPattern: String.raw`(?:\b(?:WHERE|AND|OR|NOT)\s+(?:[A-Za-z_"]+\.)?"?listed"?\b|\bshop"?\."?listed\b)`,
     message: "Filter listed shops through countedShops (src/db/shops.ts).",
   },
 ];

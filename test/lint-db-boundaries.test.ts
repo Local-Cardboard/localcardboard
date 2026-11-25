@@ -30,6 +30,7 @@ const priceBypass = [
 ];
 const stockBypass = [
   'import { stockLine } from "@/db/schema";\nexport const table = stockLine;',
+  'import * as schema from "@/db/schema";\nconst dbSchema = schema;\nexport const table = dbSchema.stockLine;',
   'export { stockLine } from "@/db/schema";',
   "export const q = (db: { query: { stockLine: unknown } }) => db.query.stockLine;",
   "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`DELETE FROM stock_line`;",
@@ -38,6 +39,7 @@ const reexportAllSchema = 'export * from "@/db/schema";';
 const shownBypass = [
   'import { cardPrinting } from "@/db/schema";\nexport const check = () => cardPrinting.contentWarning;',
   'import { cardPrinting } from "@/db/schema";\nexport const check = () => cardPrinting.missingSince;',
+  'import { cardPrinting } from "@/db/schema";\nconst { contentWarning } = cardPrinting;\nexport const check = () => contentWarning;',
   'import { cardPrinting as cp } from "@/db/schema";\nexport const check = () => cp.contentWarning;',
   'import { cardPrinting } from "@/db/schema";\nconst p = cardPrinting;\nexport const check = () => p.contentWarning;',
   'import { cardPrinting } from "@/db/schema";\nexport const check = () => cardPrinting["contentWarning"];',
@@ -47,8 +49,11 @@ const shownBypass = [
 ];
 const shopBypass = [
   'import { shop } from "@/db/schema";\nexport const check = () => shop.listed;',
+  'import { shop } from "@/db/schema";\nconst { listed } = shop;\nexport const check = () => listed;',
   'import { shop as s } from "@/db/schema";\nexport const check = () => s.listed;',
   'import * as schema from "@/db/schema";\nexport const check = () => schema.shop.listed;',
+  "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`WHERE listed`;",
+  "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`WHERE shop.listed`;",
 ];
 
 const allowedCases = [
@@ -58,7 +63,7 @@ const allowedCases = [
   { path: "src/db/prices.ts", code: priceBypass[0]! },
   { path: "src/db/prices.ts", code: priceBypass[4]! },
   { path: "src/db/stock.ts", code: stockBypass[0]! },
-  { path: "src/db/stock.ts", code: stockBypass[3]! },
+  { path: "src/db/stock.ts", code: stockBypass[4]! },
   { path: "src/db/shown-printings.ts", code: shownBypass[0]! },
   { path: "src/db/shops.ts", code: shopBypass[0]! },
   { path: "src/db/search/dev-stock.ts", code: shownBypass[1]! },
@@ -73,12 +78,20 @@ const allowedCases = [
     code: "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`WHERE card_set.missing_since IS NULL`;",
   },
   {
+    path: "src/db/search/card-printings.ts",
+    code: 'export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`WHERE "card_set"."missing_since" IS NULL`;',
+  },
+  {
     path: "src/app/cards/view.ts",
     code: "export const read = (props: { stockLine: string }) => props.stockLine;",
   },
   {
     path: "src/db/search/shops.ts",
-    code: "export const check = (shop: { listed: boolean }) => shop.listed;",
+    code: 'import { shop } from "@/db/schema";\nexport const table = shop;\nexport const check = (shop: { listed: boolean }) => shop.listed;',
+  },
+  {
+    path: "src/db/search/side-by-side.ts",
+    code: "export const message = (label: string) => `${label} is listed twice`;",
   },
   { path: "src/imports/prices.ts", code: "// logged in import_run\nexport const ok = 1;" },
 ];

@@ -552,16 +552,21 @@ const dbBoundaries = {
       }));
     if (active.length === 0) return {};
 
+    const { sourceCode } = context;
     const schemaNamespaces = new Set();
     const schemaBindings = new Map();
 
+    const declaredVariable = (node, name) =>
+      sourceCode.getDeclaredVariables(node).find((variable) => variable.name === name);
+
+    const resolveVariable = (idNode) => variableNamed(sourceCode, idNode, idNode.name);
+
+    const isSchemaNamespace = (node) =>
+      node.type === "Identifier" && schemaNamespaces.has(resolveVariable(node));
+
     const resolveBoundSchemaName = (node) => {
-      if (node.type === "Identifier") return schemaBindings.get(node.name);
-      if (
-        node.type === "MemberExpression" &&
-        node.object.type === "Identifier" &&
-        schemaNamespaces.has(node.object.name)
-      ) {
+      if (node.type === "Identifier") return schemaBindings.get(resolveVariable(node));
+      if (node.type === "MemberExpression" && isSchemaNamespace(node.object)) {
         return propertyName(node);
       }
       return undefined;
@@ -570,6 +575,16 @@ const dbBoundaries = {
     const reportSymbol = (node, name) => {
       for (const rule of active) {
         if (rule.symbols.has(name)) context.report({ node, message: rule.message });
+      }
+    };
+
+    const reportProperty = (node, target, prop) => {
+      for (const rule of active) {
+        if (
+          rule.properties.some(({ object, property }) => object === target && property === prop)
+        ) {
+          context.report({ node, message: rule.message });
+        }
       }
     };
 
@@ -584,12 +599,13 @@ const dbBoundaries = {
       ImportDeclaration(node) {
         if (!SCHEMA_SOURCE.test(String(node.source.value))) return;
         for (const specifier of node.specifiers) {
+          const variable = declaredVariable(specifier, specifier.local.name);
           if (specifier.type === "ImportNamespaceSpecifier") {
-            schemaNamespaces.add(specifier.local.name);
+            if (variable) schemaNamespaces.add(variable);
           } else if (specifier.type === "ImportSpecifier") {
             const imported = exportedName(specifier.imported);
             reportSymbol(specifier, imported);
-            schemaBindings.set(specifier.local.name, imported);
+            if (variable) schemaBindings.set(variable, imported);
           }
         }
       },
@@ -607,45 +623,49 @@ const dbBoundaries = {
       },
       VariableDeclarator(node) {
         if (!node.init) return;
-        if (
-          node.id.type === "ObjectPattern" &&
-          node.init.type === "Identifier" &&
-          schemaNamespaces.has(node.init.name)
-        ) {
-          for (const property of node.id.properties) {
-            if (property.type !== "Property" || property.computed) continue;
-            const key = exportedName(property.key);
-            reportSymbol(property, key);
-            if (property.value.type === "Identifier") {
-              schemaBindings.set(property.value.name, key);
+        if (node.id.type === "ObjectPattern") {
+          if (isSchemaNamespace(node.init)) {
+            for (const property of node.id.properties) {
+              if (property.type !== "Property" || property.computed) continue;
+              const key = exportedName(property.key);
+              reportSymbol(property, key);
+              if (property.value.type === "Identifier") {
+                const variable = declaredVariable(node, property.value.name);
+                if (variable) schemaBindings.set(variable, key);
+              }
+            }
+            return;
+          }
+          const target = resolveBoundSchemaName(node.init);
+          if (target) {
+            for (const property of node.id.properties) {
+              if (property.type !== "Property" || property.computed) continue;
+              reportProperty(property, target, exportedName(property.key));
             }
           }
           return;
         }
         if (node.id.type === "Identifier") {
+          const variable = declaredVariable(node, node.id.name);
+          if (!variable) return;
+          if (isSchemaNamespace(node.init)) {
+            schemaNamespaces.add(variable);
+            return;
+          }
           const bound = resolveBoundSchemaName(node.init);
-          if (bound) schemaBindings.set(node.id.name, bound);
+          if (bound) schemaBindings.set(variable, bound);
         }
       },
       MemberExpression(node) {
         const prop = propertyName(node);
         if (!prop) return;
-        const isSchemaNamespace =
-          node.object.type === "Identifier" && schemaNamespaces.has(node.object.name);
         const isDbQuery =
           node.object.type === "MemberExpression" && propertyName(node.object) === "query";
-        if (isSchemaNamespace || isDbQuery) {
+        if (isSchemaNamespace(node.object) || isDbQuery) {
           reportSymbol(node, prop);
         }
         const target = resolveBoundSchemaName(node.object);
-        if (!target) return;
-        for (const rule of active) {
-          if (
-            rule.properties.some(({ object, property }) => object === target && property === prop)
-          ) {
-            context.report({ node, message: rule.message });
-          }
-        }
+        if (target) reportProperty(node, target, prop);
       },
       Literal(node) {
         checkText(node, node.value);

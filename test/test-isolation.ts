@@ -38,6 +38,12 @@ export interface EnvironmentSnapshot {
   fakeTimers: boolean;
 }
 
+// Singletons that dependencies install once on globalThis when first imported.
+const LIBRARY_GLOBALS = new Set(["__zod_globalConfig", "__zod_globalRegistry"]);
+
+const ownGlobalKeys = () =>
+  new Set(Object.getOwnPropertyNames(globalThis).filter((key) => !LIBRARY_GLOBALS.has(key)));
+
 export function captureEnvironment(): EnvironmentSnapshot {
   const watched = new Map<string, unknown>();
   for (const group of WATCHED_OBJECTS) {
@@ -51,7 +57,7 @@ export function captureEnvironment(): EnvironmentSnapshot {
     argv: [...process.argv],
     cwd: process.cwd(),
     exitCode: process.exitCode,
-    globalKeys: new Set(Object.getOwnPropertyNames(globalThis)),
+    globalKeys: ownGlobalKeys(),
     watched,
     fakeTimers: vi.isFakeTimers(),
   };

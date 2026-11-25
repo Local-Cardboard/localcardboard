@@ -279,18 +279,33 @@ describe("the migrated database", () => {
   });
 
   // Postgres sorts 'NaN'::numeric above every finite number, so `price > 0` alone lets
-  // NaN in (#561, #583). Every CHECK constraint on a numeric column must refuse 'NaN'.
+  // NaN in (#561, #583). Every CHECK constraint on a numeric column must refuse 'NaN',
+  // including multi-column constraints where another branch could still satisfy the CHECK.
   it("refuses 'NaN' in every CHECK constraint on a numeric column", async () => {
     const checks = await database.rows<{
       table_name: string;
       constraint_name: string;
       column_name: string;
-      column_count: number;
       definition: string;
+      sibling_columns: { name: string; type: string; enum_first: string | null }[];
     }>(sql`
       SELECT c.relname AS table_name, con.conname AS constraint_name,
-             a.attname AS column_name, cardinality(con.conkey) AS column_count,
-             pg_get_constraintdef(con.oid) AS definition
+             a.attname AS column_name, pg_get_constraintdef(con.oid) AS definition,
+             COALESCE((
+               SELECT json_agg(json_build_object(
+                 'name', sib.attname,
+                 'type', format_type(sib.atttypid, sib.atttypmod),
+                 'enum_first', (
+                   SELECT e.enumlabel FROM pg_enum e
+                   WHERE e.enumtypid = sib.atttypid
+                   ORDER BY e.enumsortorder LIMIT 1
+                 )
+               ) ORDER BY sib.attnum)
+               FROM pg_attribute sib
+               WHERE sib.attrelid = con.conrelid
+                 AND sib.attnum = ANY(con.conkey)
+                 AND sib.attnum <> a.attnum
+             ), '[]'::json) AS sibling_columns
       FROM pg_constraint con
       JOIN pg_class c ON c.oid = con.conrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -301,29 +316,66 @@ describe("the migrated database", () => {
       expect.arrayContaining(["card_price_price", "stock_line_shop_price"]),
     );
 
+    const probeValuesFor = (sibling: {
+      name: string;
+      type: string;
+      enum_first: string | null;
+    }): string[] => {
+      const { type, enum_first: enumFirst } = sibling;
+      if (enumFirst !== null) {
+        return [`NULL::${type}`, `'${enumFirst.replaceAll("'", "''")}'::${type}`];
+      }
+      if (/^(?:numeric|integer|bigint|smallint|real|double precision)/.test(type)) {
+        return [`NULL::${type}`, `0::${type}`, `1::${type}`, `-1::${type}`];
+      }
+      if (type === "boolean") return ["NULL::boolean", "true", "false"];
+      if (/^(?:text|character)/.test(type)) return [`NULL::${type}`, `''::${type}`, `'x'::${type}`];
+      if (/^(?:date|timestamp)/.test(type)) return [`NULL::${type}`, `'2026-01-01'::${type}`];
+      return [`NULL::${type}`];
+    };
+
+    const acceptsNaN = async (
+      definition: string,
+      columnName: string,
+      siblings: { name: string; type: string; enum_first: string | null }[],
+    ): Promise<boolean> => {
+      const quoteId = (name: string) => `"${name.replaceAll('"', '""')}"`;
+      const expr = definition.replace(/^CHECK\s*\(([\s\S]+)\)$/, "$1");
+      const fromParts = [`(VALUES ('NaN'::numeric)) AS p0(${quoteId(columnName)})`];
+      for (let i = 0; i < siblings.length; i++) {
+        const sibling = siblings[i]!;
+        const valueList = probeValuesFor(sibling)
+          .map((value) => `(${value})`)
+          .join(", ");
+        fromParts.push(`(VALUES ${valueList}) AS p${i + 1}(${quoteId(sibling.name)})`);
+      }
+      const fromClause = fromParts.join(" CROSS JOIN ");
+      const probe = sql.raw(
+        `SELECT bool_or((${expr}) IS NOT FALSE) AS accepts_nan FROM ${fromClause}`,
+      );
+      const [row] = await database.rows<{ accepts_nan: boolean }>(probe);
+      return Boolean(row?.accepts_nan);
+    };
+
+    // Guard the multi-column evaluator itself against disjunctions like (a <> 'NaN' OR b > 0).
+    expect(
+      await acceptsNaN("CHECK (((price <> 'NaN'::numeric) OR (quantity > 0)))", "price", [
+        { name: "quantity", type: "integer", enum_first: null },
+      ]),
+    ).toBe(true);
+    expect(
+      await acceptsNaN(
+        "CHECK (((price <> 'NaN'::numeric) AND ((quantity IS NULL) OR (quantity > 0))))",
+        "price",
+        [{ name: "quantity", type: "integer", enum_first: null }],
+      ),
+    ).toBe(false);
+
     const accepting: string[] = [];
     for (const check of checks) {
       const col = `"${check.column_name.replaceAll('"', '""')}"`;
-      if (Number(check.column_count) !== 1) {
-        // Multi-column CHECKs reference sibling columns we can't probe with one constant,
-        // so require an explicit NaN refusal naming this column.
-        const escaped = check.column_name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const refusesThisColumn = new RegExp(
-          `(?:\\b${escaped}|"${escaped}")\\s*(?:<>|!=)\\s*'NaN'`,
-        );
-        if (!refusesThisColumn.test(check.definition)) {
-          accepting.push(
-            `${check.table_name}.${check.constraint_name} checks numeric ${check.column_name} alongside other columns without refusing 'NaN'`,
-          );
-        }
-        continue;
-      }
-      const expr = check.definition.replace(/^CHECK\s*\(([\s\S]+)\)$/, "$1");
-      const probe = sql.raw(
-        `SELECT (${expr}) IS NOT FALSE AS accepts_nan FROM (SELECT 'NaN'::numeric AS ${col}) AS probe`,
-      );
-      const [row] = await database.rows<{ accepts_nan: boolean }>(probe);
-      if (row?.accepts_nan) {
+      const siblings = Array.isArray(check.sibling_columns) ? check.sibling_columns : [];
+      if (await acceptsNaN(check.definition, check.column_name, siblings)) {
         accepting.push(
           `${check.table_name}.${check.constraint_name} accepts 'NaN'::numeric on ${check.column_name}; add AND ${col} <> 'NaN'`,
         );
