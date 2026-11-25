@@ -151,7 +151,7 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
     { what: `${kind} tags`, wouldGo: tagsRemoved, outOf: tagsStored },
     { what: `${kind} taggings`, wouldGo: taggingsRemoved, outOf: taggingsStored },
   ];
-  const brakeOverridden = safetyBrake(shares, BRAKE_LIMITS.tags, options);
+  const brakeOverridden = safetyBrake([{ limit: BRAKE_LIMITS.tags, shares }], options);
 
   const fields = sql`(t.slug, t.label, t.aliases, t.description, t.parent_ids, t.child_ids)`;
   const stagedFields = sql`(s.slug, s.label, s.aliases, s.description, s.parent_ids, s.child_ids)`;

@@ -156,10 +156,13 @@ async function priceBrake(
     wouldGo: notInCatalogue,
     outOf: tcgplayerRows,
   };
-  return [
-    ...safetyBrake(fewer, BRAKE_LIMITS.prices, { allowMissing }),
-    ...safetyBrake([unlinked], BRAKE_LIMITS.unlinkedPrices, { allowMissing }),
-  ];
+  return safetyBrake(
+    [
+      { limit: BRAKE_LIMITS.prices, shares: fewer },
+      { limit: BRAKE_LIMITS.unlinkedPrices, shares: [unlinked] },
+    ],
+    { allowMissing },
+  );
 }
 
 async function download(client: HttpClient, folder: string): Promise<PriceFilePaths> {
