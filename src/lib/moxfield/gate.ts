@@ -27,13 +27,18 @@ interface Call {
   drop: AbortController;
 }
 
+interface Shared {
+  call: Call;
+  answer: Promise<GateAnswer>;
+}
+
 interface Gate {
   lastEndedAt: number;
   pausedUntil: number;
   running: boolean;
   waiting: (() => void)[];
   timer: NodeJS.Timeout | undefined;
-  calls: Map<string, { call: Call; answer: Promise<GateAnswer> }>;
+  calls: Map<string, Shared>;
 }
 
 // On globalThis, so the dev server's reloaded modules and Next's bundles share one gate.
@@ -66,20 +71,28 @@ export function callMoxfield(
   send: () => Promise<MoxfieldAnswer>,
   signal?: AbortSignal,
 ): Promise<GateAnswer> {
+  if (signal?.aborted) return Promise.resolve({ kind: "aborted" });
   const gate = theGate();
   let shared = gate.calls.get(publicId);
   if (!shared) {
     const call: Call = { requests: 0, sent: false, drop: new AbortController() };
-    const answer = run(gate, db, call, send).finally(() => gate.calls.delete(publicId));
+    const answer = run(gate, db, call, send).finally(() => forget(gate, publicId, call));
     shared = { call, answer };
     gate.calls.set(publicId, shared);
   }
-  return follow(shared.call, shared.answer, signal);
+  return follow(gate, publicId, shared, signal);
+}
+
+// A dropped call leaves at once, so a request arriving as it winds down starts its own
+// call, and the dropped call's cleanup later never removes that one.
+function forget(gate: Gate, publicId: string, call: Call): void {
+  if (gate.calls.get(publicId)?.call === call) gate.calls.delete(publicId);
 }
 
 function follow(
-  call: Call,
-  answer: Promise<GateAnswer>,
+  gate: Gate,
+  publicId: string,
+  { call, answer }: Shared,
   signal: AbortSignal | undefined,
 ): Promise<GateAnswer> {
   call.requests++;
@@ -87,10 +100,12 @@ function follow(
   return new Promise((resolve, reject) => {
     const leave = () => {
       call.requests--;
-      if (call.requests === 0 && !call.sent) call.drop.abort();
+      if (call.requests === 0 && !call.sent) {
+        forget(gate, publicId, call);
+        call.drop.abort();
+      }
       resolve({ kind: "aborted" });
     };
-    if (signal.aborted) return leave();
     signal.addEventListener("abort", leave, { once: true });
     answer.then(
       (answered) => {

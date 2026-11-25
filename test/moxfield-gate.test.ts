@@ -138,6 +138,66 @@ describe("the gate", () => {
     expect(shared.runs).toHaveLength(1);
   });
 
+  it("sends for a request made beside one for its deck that arrived aborted", async () => {
+    const { runs, send } = timed();
+    const [aborted, answered] = await Promise.all([
+      call("deck-a", send, AbortSignal.abort()),
+      call("deck-a", send),
+    ]);
+    expect(aborted).toEqual({ kind: "aborted" });
+    expect(answered).toEqual(notFound);
+    expect(runs).toHaveLength(1);
+  });
+
+  it("sends for a request that arrives as its deck's last one aborts while the row is taken", async () => {
+    const transaction = database.db.transaction.bind(database.db);
+    let letGo = () => {};
+    const released = new Promise<void>((resolve) => (letGo = resolve));
+    const claiming = vi
+      .spyOn(database.db, "transaction")
+      .mockImplementationOnce(async (...args) => {
+        await released;
+        return transaction(...args);
+      });
+    try {
+      const leaving = new AbortController();
+      const dropped = unsent();
+      const aborted = call("deck-a", dropped, leaving.signal);
+      await vi.waitFor(() => expect(claiming).toHaveBeenCalled());
+      leaving.abort();
+      const next = timed();
+      const answered = call("deck-a", next.send);
+      letGo();
+      expect(await aborted).toEqual({ kind: "aborted" });
+      expect(await answered).toEqual(notFound);
+      expect(dropped).not.toHaveBeenCalled();
+      expect(next.runs).toHaveLength(1);
+    } finally {
+      letGo();
+      claiming.mockRestore();
+    }
+  });
+
+  it("sends for a request that arrives as its deck's last one aborts in the queue, and shares that call", async () => {
+    const first = held();
+    const running = call("deck-a", first.send);
+    await vi.waitFor(() => expect(first.send).toHaveBeenCalled());
+    const leaving = new AbortController();
+    const dropped = unsent();
+    const aborted = call("deck-b", dropped, leaving.signal);
+    leaving.abort();
+    const next = held();
+    const answered = call("deck-b", next.send);
+    first.letGo();
+    expect(await aborted).toEqual({ kind: "aborted" });
+    await vi.waitFor(() => expect(next.send).toHaveBeenCalled(), { timeout: 3_000 });
+    const joined = call("deck-b", next.send);
+    next.letGo();
+    expect(await Promise.all([answered, joined, running])).toEqual([notFound, notFound, notFound]);
+    expect(dropped).not.toHaveBeenCalled();
+    expect(next.send).toHaveBeenCalledTimes(1);
+  });
+
   it("turns a request away while four calls wait", async () => {
     const first = held();
     const running = call("deck-0", first.send);
@@ -243,7 +303,7 @@ describe("the moxfield_pace row", () => {
     const claim = await claimMoxfieldSlot(database.db);
     if (!claim.ok) throw new Error(`no slot: ${claim.why}`);
     await database.rows(
-      sql`UPDATE moxfield_pace SET in_flight_until = clock_timestamp() + interval '9 seconds'`,
+      sql`UPDATE moxfield_pace SET in_flight_until = in_flight_until + interval '1 second'`,
     );
     await finishMoxfieldSlot(database.db, claim.lease, {
       gapMs: 1_100,

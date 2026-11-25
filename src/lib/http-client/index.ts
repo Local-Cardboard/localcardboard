@@ -26,7 +26,7 @@ const MOXFIELD_REFUSAL =
   "Not sent: Moxfield calls go through src/lib/http-client/moxfield.ts, not createHttpClient (decision 124)";
 
 function isMoxfield(url: string): boolean {
-  const host = new URL(url).hostname.replace(/\.$/, "");
+  const host = new URL(url).hostname.replace(/\.+$/, "");
   return host === "moxfield.com" || host.endsWith(".moxfield.com");
 }
 

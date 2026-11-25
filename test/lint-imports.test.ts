@@ -55,6 +55,7 @@ const networkImports = [
   'import { connect } from "node:tls";\nexport const open = connect;',
   'import { createConnection } from "net";\nexport const open = createConnection;',
   'import { Agent } from "undici";\nexport const agent = new Agent();',
+  'import Agent from "undici/lib/dispatcher/agent.js";\nexport const agent = new Agent();',
   'export { request } from "node:https";',
   'export const load = () => import("node:https");',
 ];
@@ -62,8 +63,15 @@ const computedImport =
   'const name = ["node", "https"].join(":");\nexport const load = () => import(name);';
 const transport = [
   'import * as moxfield from "@/lib/http-client/moxfield";\nexport const transport = moxfield;',
+  'import * as moxfield from "@/lib/http-client/moxfield.js";\nexport const transport = moxfield;',
   'import { moxfieldDeckId } from "../http-client/moxfield";\nexport const id = moxfieldDeckId;',
+  'import { moxfieldDeckId } from "../http-client/moxfield.ts";\nexport const id = moxfieldDeckId;',
+  // As http-client/index.ts, beside the transport, would write it.
+  'import * as moxfield from "./moxfield";\nexport const transport = moxfield;',
+  'import * as moxfield from "./moxfield.ts";\nexport const transport = moxfield;',
   'export const load = () => import("@/lib/http-client/moxfield");',
+  'export const load = () => import("@/lib/http-client/moxfield.js");',
+  'export const load = () => import("./moxfield");',
 ];
 const transportTypes =
   'import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";\nexport type Answer = MoxfieldAnswer;';

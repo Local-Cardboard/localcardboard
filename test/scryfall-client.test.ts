@@ -167,6 +167,7 @@ describe("Scryfall client", () => {
       "https://www.moxfield.com/decks/aDeckThatIsUnlisted01",
       "https://deck.moxfield.com/v3/decks/all/aDeckThatIsUnlisted01",
       "https://MOXFIELD.COM./decks/aDeckThatIsUnlisted01",
+      "https://www.moxfield.com../decks/aDeckThatIsUnlisted01",
     ]) {
       const refused = client.getJson(address);
       await expect(refused).rejects.toThrow(/^Not sent: Moxfield calls go through/);

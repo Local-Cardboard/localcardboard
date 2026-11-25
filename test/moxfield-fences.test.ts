@@ -21,15 +21,23 @@ function namedOutside(paths: string[], pattern: RegExp, allowed: string[]): stri
   return paths.filter((path) => !allowed.includes(path) && pattern.test(text.get(path)!));
 }
 
+// As a name or as a string: m["sendDeckRequest"] and import { "sendDeckRequest" as s } too.
+function uses(path: string, source: string, name: string): boolean {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest);
+  const visit = (node: ts.Node): boolean =>
+    ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === name) ||
+    ts.forEachChild(node, visit) === true;
+  return visit(file);
+}
+
 function usedOutside(name: string, allowed: string[]): string[] {
   return sources.filter((path) => {
-    if (allowed.includes(path) || !text.get(path)!.includes(name)) return false;
-    const source = ts.createSourceFile(path, text.get(path)!, ts.ScriptTarget.Latest);
-    const uses = (node: ts.Node): boolean =>
-      (ts.isIdentifier(node) && node.text === name) || ts.forEachChild(node, uses) === true;
-    return uses(source);
+    const source = text.get(path)!;
+    return !allowed.includes(path) && source.includes(name) && uses(path, source, name);
   });
 }
+
+const NETWORK = /(["'`])(?:node:)?(?:https?|http2|tls|net|undici(?:\/[^"'`]*)?)\1/;
 
 describe("Moxfield's fences", () => {
   it("read every file under src and test, src/tools, the tests' helpers and fixtures included", () => {
@@ -63,14 +71,39 @@ describe("Moxfield's fences", () => {
   });
 
   it("keep Node's network modules in the transport", () => {
-    const network = /(["'`])(?:node:)?(?:https?|http2|tls|net|undici)\1/;
     const src = sources.filter((path) => path.startsWith("src/"));
-    expect(namedOutside(src, network, [TRANSPORT])).toEqual([]);
+    expect(namedOutside(src, NETWORK, [TRANSPORT])).toEqual([]);
+  });
+
+  it("find a network module by a path inside it", () => {
+    expect(NETWORK.test('import Agent from "undici/lib/dispatcher/agent.js";')).toBe(true);
+    expect(NETWORK.test('import type { Dispatcher } from "undici-types";')).toBe(false);
   });
 
   it("let only getMoxfieldDeck send a deck request, and only its test call it", () => {
     const transportTest = "test/moxfield-transport.test.ts";
     expect(usedOutside("sendDeckRequest", [TRANSPORT, CALLER, transportTest])).toEqual([]);
     expect(usedOutside("getMoxfieldDeck", [CALLER, "test/moxfield-gate.test.ts"])).toEqual([]);
+  });
+
+  it.each([
+    [
+      "sendDeckRequest",
+      'import * as m from "@/lib/http-client/moxfield";\nm["sendDeckRequest"]();',
+    ],
+    ["sendDeckRequest", 'import { "sendDeckRequest" as s } from "@/lib/http-client/moxfield";'],
+    [
+      "sendDeckRequest",
+      'import * as m from "@/lib/http-client/moxfield";\nm[`sendDeckRequest`]();',
+    ],
+    ["getMoxfieldDeck", 'const d = await import("@/lib/moxfield/deck");\nd["getMoxfieldDeck"]();'],
+    ["getMoxfieldDeck", 'import { "getMoxfieldDeck" as g } from "@/lib/moxfield/deck";'],
+  ])("find %s used by a string: %s", (name, code) => {
+    expect(uses("src/app/decks/actions.ts", code, name)).toBe(true);
+  });
+
+  it("don't count a string that only mentions a name", () => {
+    const code = 'it("sendDeckRequest sends one request", () => {});';
+    expect(uses("test/moxfield-transport.test.ts", code, "sendDeckRequest")).toBe(false);
   });
 });

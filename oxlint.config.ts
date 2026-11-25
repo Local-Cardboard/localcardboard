@@ -37,14 +37,21 @@ const globalFetch = ["globalThis", "window", "self"].map((object) => ({
 
 const NETWORK_MESSAGE =
   "Send through createHttpClient (src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): Node's network modules stay in src/lib/http-client/moxfield.ts.";
-const networkModules = ["http", "https", "http2", "tls", "net", "undici"]
-  .flatMap((name) => [name, `node:${name}`])
-  .map((name) => ({ name, message: NETWORK_MESSAGE }));
+const NETWORK_IMPORTS = {
+  paths: ["http", "https", "http2", "tls", "net", "undici"]
+    .flatMap((name) => [name, `node:${name}`])
+    .map((name) => ({ name, message: NETWORK_MESSAGE })),
+  patterns: [{ group: ["undici/**"], message: NETWORK_MESSAGE }],
+};
+// With or without an extension, and as ./moxfield from http-client/index.ts beside it.
 const TRANSPORT_IMPORTS = {
-  paths: networkModules,
+  paths: NETWORK_IMPORTS.paths,
   patterns: [
+    ...NETWORK_IMPORTS.patterns,
     {
-      group: ["@/lib/http-client/moxfield", "**/http-client/moxfield"],
+      group: ["@/lib/http-client/moxfield", "**/http-client/moxfield", "./moxfield"].flatMap(
+        (name) => [name, `${name}.*`],
+      ),
       message:
         "Call Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): it keeps calls more than a second apart and stops after a 429.",
       allowTypeImports: true,
@@ -323,7 +330,7 @@ export default defineConfig({
     },
     {
       files: ["src/lib/moxfield/deck.ts"],
-      rules: { "no-restricted-imports": ["error", { paths: TRANSPORT_IMPORTS.paths }] },
+      rules: { "no-restricted-imports": ["error", NETWORK_IMPORTS] },
     },
     {
       files: ["src/{lib,db,imports}/**"],
