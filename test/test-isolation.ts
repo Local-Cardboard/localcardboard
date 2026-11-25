@@ -94,8 +94,7 @@ export function findEnvironmentLeaks(
   }
 
   for (const [name, previous] of before.watched) {
-    const current = after.watched.get(name);
-    if (current !== previous || (!vi.isMockFunction(previous) && vi.isMockFunction(current))) {
+    if (after.watched.get(name) !== previous) {
       leaks.push(`${name} was left replaced or spied on`);
     }
   }

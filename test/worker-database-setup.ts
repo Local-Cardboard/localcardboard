@@ -1,9 +1,5 @@
 import { afterAll, beforeAll, inject } from "vitest";
-import {
-  captureEnvironment,
-  type EnvironmentSnapshot,
-  findEnvironmentLeaks,
-} from "./test-isolation";
+import { captureEnvironment, findEnvironmentLeaks } from "./test-isolation";
 import { createDatabase, workerDatabaseUrl } from "./worker-databases";
 
 // Runs in each worker before every test file: points DATABASE_URL at the worker's own
@@ -16,14 +12,16 @@ if (testDatabase.kind !== "pglite") {
   process.env.DATABASE_URL = url;
 }
 
-let baseline: EnvironmentSnapshot | undefined;
+// Captured before the test file is imported so top-level env, argv, spy and timer
+// mutations are caught too; global keys are refreshed in beforeAll so one-time globals
+// added by imported libraries don't blame whichever file imports them first.
+const baseline = captureEnvironment();
 
 beforeAll(() => {
-  baseline = captureEnvironment();
+  baseline.globalKeys = new Set(Object.getOwnPropertyNames(globalThis));
 });
 
 afterAll(() => {
-  if (!baseline) return;
   const leaks = findEnvironmentLeaks(baseline);
   if (leaks.length > 0) {
     const list = leaks.join("\n- ");

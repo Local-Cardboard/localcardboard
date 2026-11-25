@@ -491,12 +491,20 @@ function matchesPrefix(filename, prefix) {
   return filename.startsWith(prefix) || filename.includes(`/${prefix}`);
 }
 
-function memberObjectName(node) {
-  if (node.type === "Identifier") return node.name;
-  if (node.type === "MemberExpression" && !node.computed && node.property.type === "Identifier") {
-    return node.property.name;
+function propertyName(node) {
+  if (!node.computed && node.property.type === "Identifier") return node.property.name;
+  if (
+    node.computed &&
+    node.property.type === "Literal" &&
+    typeof node.property.value === "string"
+  ) {
+    return node.property.value;
   }
   return undefined;
+}
+
+function exportedName(node) {
+  return node.type === "Identifier" ? node.name : String(node.value);
 }
 
 const dbBoundaries = {
@@ -544,6 +552,27 @@ const dbBoundaries = {
       }));
     if (active.length === 0) return {};
 
+    const schemaNamespaces = new Set();
+    const schemaBindings = new Map();
+
+    const resolveBoundSchemaName = (node) => {
+      if (node.type === "Identifier") return schemaBindings.get(node.name);
+      if (
+        node.type === "MemberExpression" &&
+        node.object.type === "Identifier" &&
+        schemaNamespaces.has(node.object.name)
+      ) {
+        return propertyName(node);
+      }
+      return undefined;
+    };
+
+    const reportSymbol = (node, name) => {
+      for (const rule of active) {
+        if (rule.symbols.has(name)) context.report({ node, message: rule.message });
+      }
+    };
+
     const checkText = (node, text) => {
       if (typeof text !== "string") return;
       for (const rule of active) {
@@ -555,34 +584,63 @@ const dbBoundaries = {
       ImportDeclaration(node) {
         if (!SCHEMA_SOURCE.test(String(node.source.value))) return;
         for (const specifier of node.specifiers) {
-          if (specifier.type !== "ImportSpecifier") continue;
-          const imported =
-            specifier.imported.type === "Identifier"
-              ? specifier.imported.name
-              : String(specifier.imported.value);
-          for (const rule of active) {
-            if (rule.symbols.has(imported)) {
-              context.report({ node: specifier, message: rule.message });
-            }
+          if (specifier.type === "ImportNamespaceSpecifier") {
+            schemaNamespaces.add(specifier.local.name);
+          } else if (specifier.type === "ImportSpecifier") {
+            const imported = exportedName(specifier.imported);
+            reportSymbol(specifier, imported);
+            schemaBindings.set(specifier.local.name, imported);
           }
         }
       },
-      MemberExpression(node) {
-        const prop =
-          !node.computed && node.property.type === "Identifier"
-            ? node.property.name
-            : node.computed &&
-                node.property.type === "Literal" &&
-                typeof node.property.value === "string"
-              ? node.property.value
-              : undefined;
-        if (!prop) return;
-        const target = memberObjectName(node.object);
+      ExportNamedDeclaration(node) {
+        if (!node.source || !SCHEMA_SOURCE.test(String(node.source.value))) return;
+        for (const specifier of node.specifiers) {
+          reportSymbol(specifier, exportedName(specifier.local));
+        }
+      },
+      ExportAllDeclaration(node) {
+        if (!SCHEMA_SOURCE.test(String(node.source.value))) return;
         for (const rule of active) {
-          if (rule.symbols.has(prop)) {
-            context.report({ node, message: rule.message });
-          } else if (
-            target &&
+          if (rule.symbols.size > 0) context.report({ node, message: rule.message });
+        }
+      },
+      VariableDeclarator(node) {
+        if (!node.init) return;
+        if (
+          node.id.type === "ObjectPattern" &&
+          node.init.type === "Identifier" &&
+          schemaNamespaces.has(node.init.name)
+        ) {
+          for (const property of node.id.properties) {
+            if (property.type !== "Property" || property.computed) continue;
+            const key = exportedName(property.key);
+            reportSymbol(property, key);
+            if (property.value.type === "Identifier") {
+              schemaBindings.set(property.value.name, key);
+            }
+          }
+          return;
+        }
+        if (node.id.type === "Identifier") {
+          const bound = resolveBoundSchemaName(node.init);
+          if (bound) schemaBindings.set(node.id.name, bound);
+        }
+      },
+      MemberExpression(node) {
+        const prop = propertyName(node);
+        if (!prop) return;
+        const isSchemaNamespace =
+          node.object.type === "Identifier" && schemaNamespaces.has(node.object.name);
+        const isDbQuery =
+          node.object.type === "MemberExpression" && propertyName(node.object) === "query";
+        if (isSchemaNamespace || isDbQuery) {
+          reportSymbol(node, prop);
+        }
+        const target = resolveBoundSchemaName(node.object);
+        if (!target) return;
+        for (const rule of active) {
+          if (
             rule.properties.some(({ object, property }) => object === target && property === prop)
           ) {
             context.report({ node, message: rule.message });

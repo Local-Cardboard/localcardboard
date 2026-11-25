@@ -17,20 +17,29 @@ const importRunBypass = [
   'import { importRun } from "@/db/schema";\nexport const table = importRun;',
   'import { importStatus as st } from "../db/schema";\nexport const status = st;',
   'import * as schema from "@/db/schema";\nexport const table = schema.importRun;',
+  'import * as schema from "@/db/schema";\nconst { importRun } = schema;\nexport const table = importRun;',
+  'export { importRun } from "@/db/schema";',
   "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`SELECT * FROM import_run`;",
 ];
 const priceBypass = [
   'import { cardPrice } from "@/db/schema";\nexport const table = cardPrice;',
   'import * as schema from "@/db/schema";\nexport const table = schema.cardPrice;',
+  'import * as schema from "@/db/schema";\nconst { cardPrice } = schema;\nexport const table = cardPrice;',
+  'export { cardPrice } from "@/db/schema";',
   'export const q = () => "SELECT price FROM card_price";',
 ];
 const stockBypass = [
   'import { stockLine } from "@/db/schema";\nexport const table = stockLine;',
+  'export { stockLine } from "@/db/schema";',
+  "export const q = (db: { query: { stockLine: unknown } }) => db.query.stockLine;",
   "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`DELETE FROM stock_line`;",
 ];
+const reexportAllSchema = 'export * from "@/db/schema";';
 const shownBypass = [
   'import { cardPrinting } from "@/db/schema";\nexport const check = () => cardPrinting.contentWarning;',
   'import { cardPrinting } from "@/db/schema";\nexport const check = () => cardPrinting.missingSince;',
+  'import { cardPrinting as cp } from "@/db/schema";\nexport const check = () => cp.contentWarning;',
+  'import { cardPrinting } from "@/db/schema";\nconst p = cardPrinting;\nexport const check = () => p.contentWarning;',
   'import { cardPrinting } from "@/db/schema";\nexport const check = () => cardPrinting["contentWarning"];',
   'import * as schema from "@/db/schema";\nexport const check = () => schema.cardPrinting.contentWarning;',
   "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`WHERE content_warning IS NULL`;",
@@ -38,17 +47,18 @@ const shownBypass = [
 ];
 const shopBypass = [
   'import { shop } from "@/db/schema";\nexport const check = () => shop.listed;',
+  'import { shop as s } from "@/db/schema";\nexport const check = () => s.listed;',
   'import * as schema from "@/db/schema";\nexport const check = () => schema.shop.listed;',
 ];
 
 const allowedCases = [
   { path: "src/db/import-run.ts", code: importRunBypass[0]! },
-  { path: "src/db/import-run.ts", code: importRunBypass[3]! },
+  { path: "src/db/import-run.ts", code: importRunBypass[5]! },
   { path: "src/db/schema.ts", code: 'export const t = "import_run card_price stock_line";' },
   { path: "src/db/prices.ts", code: priceBypass[0]! },
-  { path: "src/db/prices.ts", code: priceBypass[2]! },
+  { path: "src/db/prices.ts", code: priceBypass[4]! },
   { path: "src/db/stock.ts", code: stockBypass[0]! },
-  { path: "src/db/stock.ts", code: stockBypass[1]! },
+  { path: "src/db/stock.ts", code: stockBypass[3]! },
   { path: "src/db/shown-printings.ts", code: shownBypass[0]! },
   { path: "src/db/shops.ts", code: shopBypass[0]! },
   { path: "src/db/search/dev-stock.ts", code: shownBypass[1]! },
@@ -58,7 +68,18 @@ const allowedCases = [
     path: "src/db/search/card-printings.ts",
     code: 'import { cardSet } from "@/db/schema";\nexport const check = () => cardSet.missingSince;',
   },
-  // Comments naming a table are allowed.
+  {
+    path: "src/db/search/card-printings.ts",
+    code: "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`WHERE card_set.missing_since IS NULL`;",
+  },
+  {
+    path: "src/app/cards/view.ts",
+    code: "export const read = (props: { stockLine: string }) => props.stockLine;",
+  },
+  {
+    path: "src/db/search/shops.ts",
+    code: "export const check = (shop: { listed: boolean }) => shop.listed;",
+  },
   { path: "src/imports/prices.ts", code: "// logged in import_run\nexport const ok = 1;" },
 ];
 
@@ -71,6 +92,7 @@ const cases = [
   ...importRunBypass.map((code) => ({ path: "src/imports/stock.ts", code })),
   ...priceBypass.map((code) => ({ path: "src/db/search/prices.ts", code })),
   ...stockBypass.map((code) => ({ path: "src/db/search/stock.ts", code })),
+  { path: "src/lib/reexport.ts", code: reexportAllSchema },
   ...shownBypass.map((code) => ({ path: "src/db/search/flags.ts", code })),
   ...shopBypass.map((code) => ({ path: "src/db/search/shops.ts", code })),
   ...allowedCases,
@@ -99,6 +121,10 @@ describe("single-owner database boundaries", () => {
 
   it.each(stockBypass)("refuses direct stock_line use outside src/db/stock.ts: %s", (code) => {
     expect(errors("src/db/search/stock.ts", code)).toEqual([STOCK]);
+  });
+
+  it("refuses export * from schema outside owning modules", () => {
+    expect(errors("src/lib/reexport.ts", reexportAllSchema)).toEqual([IMPORT_RUN, PRICES, STOCK]);
   });
 
   it.each(shownBypass)("refuses raw shown-printing checks in src/db/search: %s", (code) => {

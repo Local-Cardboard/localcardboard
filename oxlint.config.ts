@@ -81,7 +81,7 @@ const dbBoundaries = [
       { object: "cardPrinting", property: "contentWarning" },
       { object: "cardPrinting", property: "missingSince" },
     ],
-    sqlPattern: String.raw`\b(content_warning|missing_since)\b`,
+    sqlPattern: String.raw`\bcontent_warning\b|(?<!card_set\.)\bmissing_since\b`,
     message: "Check whether a printing is shown through isShown (src/db/shown-printings.ts).",
   },
   {

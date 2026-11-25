@@ -8,20 +8,24 @@ describe("shared-worker test isolation checks (decision 93)", () => {
   });
 
   it("reports added, changed and deleted environment variables", () => {
-    const before = captureEnvironment();
     const previousPath = process.env.PATH;
+    process.env.LCB_TEST_LEAK_CHANGED = "before";
+    const before = captureEnvironment();
     process.env.LCB_TEST_LEAK_ADDED = "1";
+    process.env.LCB_TEST_LEAK_CHANGED = "after";
     delete process.env.PATH;
     try {
       expect(findEnvironmentLeaks(before)).toEqual([
+        "process.env.LCB_TEST_LEAK_CHANGED was changed",
         "process.env.LCB_TEST_LEAK_ADDED was added",
         "process.env.PATH was deleted",
       ]);
     } finally {
       delete process.env.LCB_TEST_LEAK_ADDED;
+      delete process.env.LCB_TEST_LEAK_CHANGED;
       process.env.PATH = previousPath;
     }
-    expect(findEnvironmentLeaks(before)).toEqual([]);
+    expect(findEnvironmentLeaks(captureEnvironment())).toEqual([]);
   });
 
   it("reports an added global such as globalThis.window (#504)", () => {

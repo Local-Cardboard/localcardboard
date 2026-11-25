@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { search, WORD_GROUPS } from "@/db/search/engine";
+import { WORD_GROUPS } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import { readSearch } from "@/lib/search/reader";
 import { everyBuiltListedValue, searchWords } from "@/lib/search/words";
@@ -116,7 +116,10 @@ const FREE_WORD_PROBES: Record<string, string[]> = {
   shop: ["shop:test-downtown"],
 };
 
-// Probes for every copy word's pair condition (copyConditions and copyIsWords in WORD_GROUPS).
+const COMPARABLE_LISTED_PROBES: Record<string, string[]> = {
+  r: ["r>uncommon", "r<=rare"],
+};
+
 const COPY_WORD_PROBES: Record<string, string[]> = {
   foil: ["is:foil"],
   nonfoil: ["is:nonfoil"],
@@ -130,17 +133,12 @@ const COPY_WORD_PROBES: Record<string, string[]> = {
 // Not the display options: each comes after a broader search, as one finds nothing alone.
 const listedTerms = everyBuiltListedValue().filter((text) => !text.includes(" "));
 
-async function checkedPrintings(text: string, includeUnstocked: boolean): Promise<string[]> {
-  const scope = includeUnstocked
-    ? "unique:prints include:extras include:unstocked"
-    : "unique:prints include:extras";
-  const result = await search(database.db, { text: `(${text}) ${scope}` });
-  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
-  expect(result.warnings, text).toEqual([]);
-  expect(result.cards).toHaveLength(result.total);
-  return result.cards
-    .map((card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`)
-    .sort();
+function expectSingleTerms(probes: Record<string, string[]>): void {
+  for (const probe of Object.values(probes).flat()) {
+    const reading = readSearch(probe);
+    expect(reading.ok, probe).toBe(true);
+    if (reading.ok) expect(reading.terms, probe).toHaveLength(1);
+  }
 }
 
 describe("negation coverage", () => {
@@ -156,11 +154,23 @@ describe("negation coverage", () => {
       .map(([word]) => word)
       .sort();
     expect(Object.keys(FREE_WORD_PROBES).sort()).toEqual(freeWords);
-    for (const probe of Object.values(FREE_WORD_PROBES).flat()) {
-      const reading = readSearch(probe);
-      expect(reading.ok, probe).toBe(true);
-      if (reading.ok) expect(reading.terms, probe).toHaveLength(1);
-    }
+    expectSingleTerms(FREE_WORD_PROBES);
+  });
+
+  it("probes every listed word that accepts ordering comparisons as a single term", () => {
+    const comparable = Object.entries(searchWords)
+      .filter(([, spec]) => {
+        if (spec.kind === "display-option" || spec.noData || spec.otherValues) return false;
+        const hasBuiltListed = Object.values(spec.values ?? {}).some(
+          (value) => value.built && !value.noData,
+        );
+        if (!hasBuiltListed) return false;
+        return !spec.comparisons || spec.comparisons.some((c) => c !== ":" && c !== "=");
+      })
+      .map(([word]) => word)
+      .sort();
+    expect(Object.keys(COMPARABLE_LISTED_PROBES).sort()).toEqual(comparable);
+    expectSingleTerms(COMPARABLE_LISTED_PROBES);
   });
 
   it("probes every copy word's pair condition as a single term", () => {
@@ -169,11 +179,7 @@ describe("negation coverage", () => {
       ...Object.keys(group.copyIsWords ?? {}),
     ]).sort();
     expect(Object.keys(COPY_WORD_PROBES).sort()).toEqual(copyWords);
-    for (const probe of Object.values(COPY_WORD_PROBES).flat()) {
-      const reading = readSearch(probe);
-      expect(reading.ok, probe).toBe(true);
-      if (reading.ok) expect(reading.terms, probe).toHaveLength(1);
-    }
+    expectSingleTerms(COPY_WORD_PROBES);
   });
 });
 
@@ -205,19 +211,19 @@ describe("a search term and its negation", () => {
     expect(broken).toEqual([]);
   }, 60_000);
 
-  it("together find every printing once for every free-value search word", async () => {
-    const every = await checkedPrintings("-is:contentwarning", true);
+  it("together find every printing once for every free-value and comparable search word", async () => {
+    const every = await everyPrinting("-is:contentwarning", { expectNoWarnings: true });
     const broken: string[] = [];
     const probes = [
       ...Object.entries(FREE_WORD_PROBES)
         .filter(([word]) => !NEEDS_COPY_WORDS.has(word))
         .flatMap(([, terms]) => terms),
-      "r>uncommon",
+      ...Object.values(COMPARABLE_LISTED_PROBES).flat(),
     ];
     for (const text of probes) {
       const found = [
-        ...(await checkedPrintings(text, true)),
-        ...(await checkedPrintings(`-${text}`, true)),
+        ...(await everyPrinting(text, { expectNoWarnings: true })),
+        ...(await everyPrinting(`-${text}`, { expectNoWarnings: true })),
       ];
       if (found.sort().join("\n") !== every.join("\n")) broken.push(text);
     }
@@ -227,13 +233,12 @@ describe("a search term and its negation", () => {
   it("matches nothing unstocked for words that need a copy, negated or not", async () => {
     const probes = [...NEEDS_COPY_WORDS].flatMap((word) => FREE_WORD_PROBES[word]!);
     for (const text of probes) {
-      expect(await checkedPrintings(text, true), text).toEqual([]);
-      expect(await checkedPrintings(`-${text}`, true), `-${text}`).toEqual([]);
+      expect(await everyPrinting(text, { expectNoWarnings: true }), text).toEqual([]);
+      expect(await everyPrinting(`-${text}`, { expectNoWarnings: true }), `-${text}`).toEqual([]);
     }
   });
 
-  // One copy per stocked printing, spanning null shop prices, missing market prices,
-  // every finish, two languages, two shops, non-creatures and a null oracle ID.
+  // One copy per stocked printing so pair and NOT(pair) partition the stocked rows.
   it("together find every stocked copy once for every copy word's pair condition", async () => {
     await loadStock(database, [
       {
@@ -279,13 +284,14 @@ describe("a search term and its negation", () => {
         shopPrice: null,
       },
     ]);
-    const everyStocked = await checkedPrintings("-is:contentwarning", false);
+    const stocked = { includeUnstocked: false, expectNoWarnings: true };
+    const everyStocked = await everyPrinting("-is:contentwarning", stocked);
     expect(everyStocked).toHaveLength(6);
     const broken: string[] = [];
     for (const text of Object.values(COPY_WORD_PROBES).flat()) {
       const found = [
-        ...(await checkedPrintings(text, false)),
-        ...(await checkedPrintings(`-${text}`, false)),
+        ...(await everyPrinting(text, stocked)),
+        ...(await everyPrinting(`-${text}`, stocked)),
       ];
       if (found.sort().join("\n") !== everyStocked.join("\n")) broken.push(text);
     }

@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { is, sql } from "drizzle-orm";
+import { is, sql, type SQL } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { rows } from "@/db/query";
 import * as schema from "@/db/schema";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
@@ -153,9 +154,10 @@ describe("the migrated database", () => {
     expect(problems).toEqual([]);
   });
 
-  // Expression indexes (exactNamesOf, flavorNameOf), CHECK constraints and generated column
-  // formulas can drift from src/db/schema.ts without changing any column's name or nullability.
-  it("matches src/db/schema.ts on every index, constraint and generated expression", async () => {
+  // Expression indexes (exactNamesOf, flavorNameOf), CHECK constraints, column types,
+  // defaults, enums and generated formulas can drift from src/db/schema.ts without
+  // changing any column's name or nullability.
+  it("matches src/db/schema.ts on every column type, default, enum, index, constraint and generated expression", async () => {
     const tables = [
       ...new Set([...schemaColumns().keys()].map((key) => key.split(".")[0]!)),
     ].sort();
@@ -165,20 +167,39 @@ describe("the migrated database", () => {
     );
     const statements = schemaDdlStatements();
     const expectedSchema = "schema_expected";
-    const normalize = (text: string) =>
-      text
-        .replaceAll(`${expectedSchema}.`, "public.")
-        .replaceAll(`"${expectedSchema}".`, "public.");
+    const normalize = (text: string) => text.replaceAll(`${expectedSchema}.`, "public.");
 
     interface NamedDef {
       key: string;
       def: string;
     }
 
-    const readCatalog = async (
-      query: <T>(statement: ReturnType<typeof sql>) => Promise<T[]>,
-      namespace: string,
-    ) => {
+    const readCatalog = async (query: <T>(statement: SQL) => Promise<T[]>, namespace: string) => {
+      const columnTypes = await query<NamedDef>(sql`
+        SELECT c.relname || '.' || a.attname AS key, format_type(a.atttypid, a.atttypmod) AS def
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
+          AND a.attnum > 0 AND NOT a.attisdropped
+        ORDER BY 1`);
+      const defaults = await query<NamedDef>(sql`
+        SELECT c.relname || '.' || a.attname AS key, pg_get_expr(d.adbin, d.adrelid) AS def
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+        WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
+          AND a.attgenerated = '' AND NOT a.attisdropped
+        ORDER BY 1`);
+      const enums = await query<NamedDef>(sql`
+        SELECT t.typname AS key, string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder) AS def
+        FROM pg_type t
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        JOIN pg_enum e ON e.enumtypid = t.oid
+        WHERE n.nspname = ${namespace} AND t.typtype = 'e'
+        GROUP BY t.typname
+        ORDER BY 1`);
       const indexes = await query<NamedDef>(sql`
         SELECT c.relname || '.' || i.relname AS key, pg_get_indexdef(i.oid) AS def
         FROM pg_index idx
@@ -206,6 +227,9 @@ describe("the migrated database", () => {
       const asMap = (list: NamedDef[]) =>
         new Map(list.map(({ key, def }) => [key, normalize(def)]));
       return {
+        columnTypes: asMap(columnTypes),
+        defaults: asMap(defaults),
+        enums: asMap(enums),
         indexes: asMap(indexes),
         constraints: asMap(constraints),
         generated: asMap(generated),
@@ -233,10 +257,7 @@ describe("the migrated database", () => {
     };
 
     const problems = await database.db.transaction(async (tx) => {
-      const query = async <T>(statement: ReturnType<typeof sql>): Promise<T[]> => {
-        const result = await tx.execute(statement);
-        return (Array.isArray(result) ? result : (result as { rows: T[] }).rows) as T[];
-      };
+      const query = <T>(statement: SQL) => rows<T>(tx, statement);
       const actual = await readCatalog(query, "public");
       await tx.execute(sql.raw(`CREATE SCHEMA "${expectedSchema}"`));
       await tx.execute(sql.raw(`SET LOCAL search_path TO "${expectedSchema}", public`));
@@ -246,6 +267,9 @@ describe("the migrated database", () => {
       const expected = await readCatalog(query, expectedSchema);
       await tx.execute(sql.raw(`DROP SCHEMA "${expectedSchema}" CASCADE`));
       return [
+        ...diff("column type", actual.columnTypes, expected.columnTypes),
+        ...diff("default", actual.defaults, expected.defaults),
+        ...diff("enum", actual.enums, expected.enums),
         ...diff("index", actual.indexes, expected.indexes),
         ...diff("constraint", actual.constraints, expected.constraints),
         ...diff("generated column", actual.generated, expected.generated),
@@ -281,7 +305,13 @@ describe("the migrated database", () => {
     for (const check of checks) {
       const col = `"${check.column_name.replaceAll('"', '""')}"`;
       if (Number(check.column_count) !== 1) {
-        if (!check.definition.includes("'NaN'")) {
+        // Multi-column CHECKs reference sibling columns we can't probe with one constant,
+        // so require an explicit NaN refusal naming this column.
+        const escaped = check.column_name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const refusesThisColumn = new RegExp(
+          `(?:\\b${escaped}|"${escaped}")\\s*(?:<>|!=)\\s*'NaN'`,
+        );
+        if (!refusesThisColumn.test(check.definition)) {
           accepting.push(
             `${check.table_name}.${check.constraint_name} checks numeric ${check.column_name} alongside other columns without refusing 'NaN'`,
           );
