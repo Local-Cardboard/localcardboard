@@ -135,17 +135,16 @@ describe("searching names", () => {
     ]) {
       expect(await names(text), text).toEqual([]);
     }
+    // Not =: bo=lt is a search word, bo, as on Scryfall, where drag=on is ignored.
     for (const mark of ["#", "^", "~", "·", "•", "★", "†", "×", "°", "©", "™", "・", "→"]) {
       expect(await names(`bo${mark}lt`), mark).toEqual([]);
       expect(await names(`bolt${mark}`), mark).toEqual([]);
     }
-    // bo=lt is a search word, bo, as on Scryfall, where drag=on is ignored.
     expect(await names("=bolt")).toEqual([]);
     expect(await names("shock -+")).toEqual(["Shock"]);
     expect(await names("mace -+")).toEqual([]);
   });
 
-  // Scryfall: a flavour name holding a mark it keeps is matched with the mark too.
   it("keeps those marks when matching a flavour name", async () => {
     const mace = editedLine(searchLine("Shock"), 31, { flavor_name: "+2 Mace" });
     await loadPrintings(database, [mace]);

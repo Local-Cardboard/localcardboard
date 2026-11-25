@@ -61,19 +61,18 @@ function nameCondition(term: Term): SQL {
   }
   if (holdsControlCharacter(read)) return sql`FALSE`;
   const folded = foldName(value);
-  // The folded name and flavour name hold letters and digits only, so a word keeping
-  // anything else is also matched with the name as Scryfall matches it.
-  const keepsMore = /[^a-z0-9]/.test(matched);
+  const holdsMoreThanLettersAndDigits = /[^a-z0-9]/.test(matched);
   const within = (text: SQL) =>
-    keepsMore
+    holdsMoreThanLettersAndDigits
       ? sql`strpos(${nameAsMatched(text)}, ${matched}) > 0`
       : sql`${foldName(text)} LIKE '%' || ${folded} || '%'`;
   const inName = sql`${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'`;
-  const nameMatches = keepsMore
+  const nameMatches = holdsMoreThanLettersAndDigits
     ? sql`(${inName} AND ${within(sql`${cardPrinting.name}`)})`
     : inName;
   const wholeOrFront = term.form === "quoted" ? flavorName.front : flavorName.whole;
-  const test = term.form === "quoted" || keepsMore ? within(wholeOrFront) : sql`TRUE`;
+  const test =
+    term.form === "quoted" || holdsMoreThanLettersAndDigits ? within(wholeOrFront) : sql`TRUE`;
   const flavorNameMatches = flavorNameHolds(folded, test);
   const inFlavorName = hasTrigram(read) ? flavorNameMatches : foundOnce(flavorNameMatches);
   return sql`(${nameMatches} OR ${inFlavorName})`;

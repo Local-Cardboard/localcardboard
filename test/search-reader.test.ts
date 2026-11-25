@@ -376,8 +376,6 @@ describe("reading search text", () => {
     expect(only("@@")).toMatchObject({ word: "unique", typed: "@@", value: "art" });
   });
 
-  // A name word of nothing, as Scryfall reads them (#620): a lone ! matches every name,
-  // and a lone minus sign none. `!""` it ignores.
   it("reads a lone ! as an exact name of nothing, and a lone minus sign as a negated name word of nothing", () => {
     const nothing = { word: "name", value: "", form: "plain" };
     expect(only("!")).toMatchObject({ ...nothing, exact: true, negated: false });
