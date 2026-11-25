@@ -18,8 +18,8 @@ const why = (text: string) => {
   return result.ok ? "read" : result.why;
 };
 
-// Moxfield's Copy Plain Text and Copy for MTGO of the test deck gave this text
-// (docs/research/decklist-formats.md, "Moxfield").
+// Moxfield's Copy Plain Text and Copy for MTGO of the test deck gave this text (the
+// research note for #207, "Moxfield").
 const MOXFIELD_PLAIN_TEXT = [
   "1 Dark Ritual",
   "1 Graf Rats",

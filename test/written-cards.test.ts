@@ -34,8 +34,8 @@ const otherSuperlatorium = editedLine(superlatorium, 302, {
 const shockInCapitals = editedLine(shock, 304, { set: "zzz", collector_number: "S304" });
 
 // Sets as Scryfall lists them: dd1's Arena and Magic Online codes are evg, the code of
-// Duel Decks Anthology's evg, and Mercadian Masques' are mm. zmo has a Magic Online code
-// alone.
+// Duel Decks Anthology's evg, and Mercadian Masques' are mm. zar has an Arena code alone,
+// and zmo a Magic Online code.
 const setLine = (n: number, code: string, codes: { arena_code?: string; mtgo_code?: string }) =>
   JSON.stringify({
     ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
@@ -51,6 +51,7 @@ const sets = [
   setLine(311, "evg", {}),
   setLine(312, "mmq", { arena_code: "mm", mtgo_code: "mm" }),
   setLine(313, "zmo", { mtgo_code: "mo" }),
+  setLine(314, "zar", { arena_code: "ar" }),
 ];
 const shockIn = (n: number, set: string, collector_number: string) =>
   editedLine(shock, n, { set, collector_number });
@@ -59,6 +60,7 @@ const shockInEvg = shockIn(321, "evg", "1");
 const shockOnlyInDd1 = shockIn(322, "dd1", "26");
 const shockInMmq = shockIn(323, "mmq", "77");
 const shockInZmo = shockIn(324, "zmo", "5");
+const shockInZar = shockIn(325, "zar", "6");
 
 // A paper card whose name starts with A- (A-Town is one, unk RL01e), and a printing with
 // a card's name as its flavour name.
@@ -97,6 +99,7 @@ beforeEach(async () => {
       shockOnlyInDd1,
       shockInMmq,
       shockInZmo,
+      shockInZar,
       aLightningBolt,
       boltFlavoredShock,
       crystallineGiant,
@@ -200,6 +203,7 @@ describe("an entry's set code and collector number", () => {
     expect(await at("EVG", "26")).toEqual(printing(shockOnlyInDd1));
     expect(await at("MM", "77")).toEqual(printing(shockInMmq));
     expect(await at("MO", "5")).toEqual(printing(shockInZmo));
+    expect(await at("AR", "6")).toEqual(printing(shockInZar));
   });
 
   it("find a printing by its flavour name", async () => {

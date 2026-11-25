@@ -11,8 +11,8 @@ import {
 } from "./deck-list";
 
 // A deck list pasted as text, as Moxfield, MTG Arena, Magic Online, Archidekt and
-// Cockatrice write one (docs/research/decklist-formats.md). A line it can't read is left
-// out, never guessed at.
+// Cockatrice write one (the research note for #207). A line it can't read is left out,
+// never guessed at.
 
 const BOARD_NAMES = new Map<string, DeckSection>([
   ["deck", "main"],
@@ -178,16 +178,16 @@ function categoryBoard(category: string | undefined): DeckSection | undefined {
 }
 
 // The board of a block after a blank line that starts with no header: after the main deck
-// it is Magic Online's sideboard, unless one came before; after a board with a header it
-// is Moxfield's last block, the commander when one or two single copies and no commander
-// came before, or else the main deck.
+// it is Magic Online's sideboard; after a board with a header it is Moxfield's last block,
+// the commander when one or two single copies and no commander came before, or else the
+// main deck.
 function unheadedSection(
   section: DeckSection,
   headed: boolean,
   seen: ReadonlySet<DeckSection>,
   block: readonly ReadLine[],
 ): DeckSection {
-  if (section === "main") return seen.has("sideboard") ? "main" : "sideboard";
+  if (section === "main") return "sideboard";
   if (!headed) return section;
   const cards = block.flatMap(({ line }) =>
     line.kind === "card" && !line.board ? [line.entry] : [],
