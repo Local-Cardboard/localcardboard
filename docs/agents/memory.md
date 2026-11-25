@@ -13,10 +13,10 @@ For every agent. What Ronny has told agents about how to work, project state the
 
 - Save one when Ronny corrects how you work, states a standing preference, or tells you something about the project that the repo does not record and a later session needs.
 - The bar: the note would change how an agent works in a later session, and it outlasts the task it came from. What you just did, a plan and a status report do not pass it.
-- One fact per note. Search first, and update the note that is already there instead of adding a second.
-- Create it with `notion-create-pages` and `parent: "memory"`. Set `Type` to `Preference` for a correction or a standing preference, `Work` for project state, `Notes` for a pointer.
-- A `Preference` note says why and when it applies. A `Work` note carries its date, written in full: Nov 23, 2026.
-- End the note with the agent that wrote it, such as "Written by Codex."
+- One topic per note, titled for the topic and not the fact: "Dev site links", not "Send the tailnet link". Search first, and add to the note that is already there instead of making a second.
+- Create it with `notion-create-pages` and `parent: "memory"`. Set `Type` to `Preference` for a correction or a standing preference, `Work` for project state, `Notes` for a pointer. Then read the new page back with `notion-fetch`: a search can miss a note for its first minute or two.
+- A `Preference` note says why and when it applies. A `Work` note carries its date as a Notion date: `<date start="2026-11-23" />`.
+- End the note with the agent that wrote it, such as "Written by Codex." Notion's own "Created by" shows Ronny's account for every agent.
 - A decision with a real trade-off goes in `docs/adr/` and a term in `GLOSSARY.md` (`docs/agents/domain.md`). A memory note never takes the place of either.
 
 ## What never goes in
@@ -27,8 +27,8 @@ For every agent. What Ronny has told agents about how to work, project state the
 
 ## Fixing and removing a note
 
-- A wrong note: update it. One that no longer holds: move it to Notion's trash, where Ronny can restore it.
-- Update the About page when its summary changes, as Notion's guidance says.
+- A wrong note: update it, and keep what is still true. One that no longer holds: ask Ronny before removing it. `notion-delete-pages` moves a note to Notion's trash only once he has confirmed that note.
+- Leave the About page as it is unless Ronny asks for a change to it.
 
 ## Ronny's own pages
 
