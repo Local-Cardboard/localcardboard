@@ -9,10 +9,10 @@ A deck list's cards are found in one batched query, each through the first of fo
 
 **Why:**
 
-- The ids already reach almost every printing. In the first three decks, 476 of 480 distinct ids are in `card_printing` and two more in `digital_printing`. The other two were merged by Scryfall in 2024, and their names find the card. In the test deck, 18 of 19 ids are in `card_printing`, and the Japanese `sta` 10 is found by set code and collector number (`docs/research/moxfield-api.md`, measured Nov 24 and 25, 2026).
+- The ids already reach almost every printing. In the first three decks, 476 of 480 distinct ids are in `card_printing` and two more in `digital_printing`. The other two were merged by Scryfall in 2024, and their names find the card. In the test deck, 18 of 19 expanded entries (16 of 17 distinct ids) are in `card_printing`, and the Japanese `sta` 10 is found by set code and collector number (`docs/research/moxfield-api.md`, measured Nov 24 and 25, 2026).
 - A table of migrations would need an import of its own, run nightly under decisions 33 to 39, for two ids in about 500 that a name finds anyway. Exact mode's misses will show whether it earns its place.
 - `tcgplayer_id` does not find the merged printings: Moxfield sends other numbers than ours (`docs/research/moxfield-api.md`).
-- The exact names index already answers a name in one index scan, folded as search folds it (decision 123), so a deck list's name and a typed `!name` match the same cards.
+- The exact names index already answers a name in one index scan, folded as search folds it (decision 123), so a deck list's name is folded and looked up as a typed `!name` is. The results differ in one way: `!name` returns every card with that whole name or face name, while a deck list's name takes a card with that whole name first and falls back to a face's name only when none has it.
 - The whole name comes first because `swords to plowshares` is a face of Emeritus of Truce // Swords to Plowshares too. Extras are left out because Plains alone has 23 art-series printings (measured on the local card database, Nov 25, 2026). Unfinity's attractions and sticker sheets are not extras, so they are found anyway.
 - Moxfield's finish is not reliable enough to filter on: the one etched printing in the first three decks came with `finish: "foil"` (`docs/research/moxfield-api.md`, "Board entry").
 - Ronny chose the default boards, the optional ones, exact printings with the finish as a note, and the order of shops (Nov 24, 2026).

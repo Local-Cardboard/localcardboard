@@ -300,7 +300,7 @@ Only Balloon and the two helper cards have `isToken: true` (measured).
 
 With `printingData` expanded, the deck has 19 board entries, Lurrus counted in both boards. They were looked up, read only, in the local `localcardboard` database, which held 110,861 printings from the import of 2026-11-04:
 
-- 18 of the 19 `scryfall_id` values are in `card_printing` (measured). They include the Japanese Plains `neo` 293, which our card data holds in Japanese only, and the reversible Plains `rex` 21.
+- 18 of the 19 expanded entries' `scryfall_id` values are in `card_printing`, 16 of 17 distinct ids, as a Swamp and Lurrus each appear twice (measured). They include the Japanese Plains `neo` 293, which our card data holds in Japanese only, and the reversible Plains `rex` 21.
 - The Japanese Swords to Plowshares (`sta` 10) is in neither `card_printing` nor `digital_printing`. Our card data holds `sta` 10 in English only. Its set code and collector number find that one printing, and its name matches (measured). Scryfall's Default Cards file holds a printing in English, or in its printed language when that is its only one ([`scryfall-card-data.md`](scryfall-card-data.md)), which would explain the miss (inferred).
 - None of the 19 is in `digital_printing` (measured).
 
