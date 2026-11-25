@@ -125,13 +125,71 @@ describe("s: with sets between commas (#635)", () => {
     ]);
   });
 
-  it("ignores a comma with no set before it, with a warning", async () => {
+  it("reads a set made only of marks as naming no set, with no warning", async () => {
+    // Scryfall: t:dragon s: of each mark below, s:'"', s:'.', s:“.”, s:‘.’ and s:" . " give
+    // nothing, with no warning, and so do e:., set:_ and edition:-; s:.,dtk, s:_,dtk,
+    // s:dtk,. and s:dtk,_ give s:dtk's 26; s:dtk,.,m19 gives 39, as do s:dtk,-,m19 and the
+    // same with –, —, ', ’, ”, .., --, ! or :, s:'dtk,",m19', s:"dtk,.,m19",
+    // s:'dtk,.,m19', s:"dtk, . ,m19" and e:dtk,.,m19; -s:. gives t:dragon's 428, and
+    // -s:dtk,.,m19 and -e:.,dtk 424 (Nov 24, 2026).
+    for (const mark of [".", "_", "-", "–", "—", "'", "‘", "’", "“", "”", "..", "!"]) {
+      for (const text of [`s:${mark}`, `e:${mark}`]) {
+        expect(await names(text), text).toEqual([]);
+        expect((await find(text)).warnings, text).toEqual([]);
+      }
+      expect(await printings(`s:${mark},10e`), mark).toEqual(["Cloud Sprite 10e 75"]);
+      expect(await printings(`set:10e,${mark}`), mark).toEqual(["Cloud Sprite 10e 75"]);
+      expect(await printings(`s:10e,${mark},roe`), mark).toEqual(both);
+    }
+    for (const text of [`s:'"'`, "s:'.'", "s:“.”", "s:‘.’", 's:" . "']) {
+      expect(await names(text), text).toEqual([]);
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    for (const text of [
+      "s:10e,--,roe",
+      "s:10e,:,roe",
+      `s:'10e,",roe'`,
+      's:"10e,.,roe"',
+      "s:'10e,.,roe'",
+      's:"10e, . ,roe"',
+    ]) {
+      expect(await printings(text), text).toEqual(both);
+    }
+    expect(await names('"pestilence demon" -s:.')).toEqual(["Pestilence Demon"]);
+    expect((await find('"pestilence demon" -s:.')).warnings).toEqual([]);
+    expect(await printings('"pestilence demon" -s:roe,.,10e')).toEqual([
+      "Pestilence Demon proe 124★",
+    ]);
+  });
+
+  it("ignores a set left blank, with a warning", async () => {
     // Scryfall: t:dragon s:,dtk, -s:,dtk, s:dtk,,m19 and s:, give t:dragon's 428 cards,
-    // "You must provide at least one set code" (Nov 24, 2026).
-    await expectIgnored("s:,10e", 's: ",10e" has a comma with no set before it');
-    await expectIgnored("-s:,10e", 's: ",10e" has a comma with no set before it');
-    await expectIgnored("e:10e,,roe", 's: "10e,,roe" has a comma with no set before it');
-    await expectIgnored("s:,", 's: "," has a comma with no set before it');
+    // "You must provide at least one set code", and so do s:" ", s:"  ", set:" ",
+    // -s:" ", s:"dtk, ,m19", edition:"dtk, ,m19", -s:"dtk, ,m19", s:" ,dtk", s:"dtk, "
+    // and s:"dtk, , ", and s:"dtk, ,m19" with a tab or a no-break space for its middle
+    // space; s:"dtk ," gives s:dtk's 26 (Nov 24, 2026).
+    const blank: [string, string][] = [
+      ["s:,10e", ",10e"],
+      ["-s:,10e", ",10e"],
+      ["e:10e,,roe", "10e,,roe"],
+      ["s:,", ","],
+      ['s:" "', " "],
+      ['s:"  "', "  "],
+      ['set:" "', " "],
+      ['-s:" "', " "],
+      ['s:"10e, ,roe"', "10e, ,roe"],
+      ['edition:"10e, ,roe"', "10e, ,roe"],
+      ['s:" ,10e"', " ,10e"],
+      ['s:"10e, "', "10e, "],
+      ['s:"10e, , "', "10e, , "],
+      ['s:"10e,\t,roe"', "10e,\t,roe"],
+      ['s:"10e, ,roe"', "10e, ,roe"],
+    ];
+    for (const [text, value] of blank) {
+      await expectIgnored(text, `s: "${value}" leaves a set blank`);
+    }
+    expect(await printings('s:"10e ,"')).toEqual(["Cloud Sprite 10e 75"]);
+    expect((await find('s:"10e ,"')).warnings).toEqual([]);
   });
 });
 

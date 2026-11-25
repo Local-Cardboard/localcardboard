@@ -317,6 +317,30 @@ describe("extras", () => {
     expect(await names('s:"Happy Holidays,ugl"')).toEqual(["Blacker Lotus"]);
     expect(await names("s:h_ho,ugl")).toEqual(["Blacker Lotus"]);
   });
+
+  it("show for a set s: names by its code with spaces around it (#635)", async () => {
+    // Scryfall: t:pest s:stx,tstx, s:"stx, tstx", s:'stx, tstx', e:"stx, tstx",
+    // edition:"stx ,tstx" and s:"stx,.,tstx" give 2 cards, the tstx Pest token among them,
+    // and s:" tstx", s:"tstx ", s:" tstx " and set:" tstx" give it alone; t:pest
+    // -s:" tdtk" and -s:"m19, tdtk" give 11, as t:pest does with extras (Nov 24, 2026).
+    for (const text of [
+      's:"ugl, hho"',
+      "s:'ugl, hho'",
+      'e:"hho ,ugl"',
+      's:"ugl,.,hho"',
+      's:" hho"',
+      's:"hho "',
+      'set:" hho "',
+      's:"ugl,\thho"',
+    ]) {
+      expect(
+        (await names(text)).filter((name) => name !== "Blacker Lotus"),
+        text,
+      ).toEqual(["Gifts Given", "Treasure"]);
+    }
+    expect(await names('!Lhurgoyf -s:" tust"')).toEqual(["Lhurgoyf"]);
+    expect(await names('!Lhurgoyf -s:"ugl, tust"')).toEqual(["Lhurgoyf"]);
+  });
 });
 
 describe("include:extras", () => {
