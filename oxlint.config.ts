@@ -50,6 +50,48 @@ const ownStaging = {
 const COMMAND_MESSAGE =
   "Go through runImportCommand (src/imports/command.ts): it reads the flags, gives the job its import handle, and prints a failed run as one line and exits 1.";
 
+// Single-owner tables and search filters: each module owns the table's locks, filtering
+// rules and shape invariants (decisions 34, 49, 60, 62, 66; docs/agents/search-words.md).
+const dbBoundaries = [
+  {
+    allowed: ["src/db/schema.ts", "src/db/import-run.ts"],
+    symbols: ["importRun", "importStatus"],
+    sqlPattern: String.raw`\bimport_run\b`,
+    message:
+      "Record import runs through runImport (src/db/import-run.ts): it takes the per-source lock and logs status, counts and peak memory.",
+  },
+  {
+    allowed: ["src/db/schema.ts", "src/db/prices.ts"],
+    symbols: ["cardPrice"],
+    sqlPattern: String.raw`\bcard_price\b`,
+    message:
+      "Read and write market prices through src/db/prices.ts (marketPrice, printingMarketPrice, marketPriceMeets, printingMarketPriceMeets, applyPrices).",
+  },
+  {
+    allowed: ["src/db/schema.ts", "src/db/stock.ts"],
+    symbols: ["stockLine"],
+    sqlPattern: String.raw`\bstock_line\b`,
+    message:
+      "Read and write stock through src/db/stock.ts (writeShopStock, stockSummaryOfShown, cardStock).",
+  },
+  {
+    under: "src/db/search/",
+    allowed: ["src/db/search/dev-stock.ts"],
+    properties: [
+      { object: "cardPrinting", property: "contentWarning" },
+      { object: "cardPrinting", property: "missingSince" },
+    ],
+    sqlPattern: String.raw`\b(content_warning|missing_since)\b`,
+    message: "Check whether a printing is shown through isShown (src/db/shown-printings.ts).",
+  },
+  {
+    under: "src/db/search/",
+    allowed: ["src/db/search/dev-stock.ts"],
+    properties: [{ object: "shop", property: "listed" }],
+    message: "Filter listed shops through countedShops (src/db/shops.ts).",
+  },
+];
+
 // What Next reads from a page or layout besides its default export
 // (node_modules/next/dist/docs/01-app/03-api-reference: metadata, generate-viewport,
 // generate-static-params, route-segment-config). Knip leaves those files' exports
@@ -237,6 +279,10 @@ export default defineConfig({
           { considerDefaultExhaustiveForUnions: true },
         ],
       },
+    },
+    {
+      files: ["src/**"],
+      rules: { "local/db-boundaries": ["error", ...dbBoundaries] },
     },
     {
       files: ["src/{lib,db,imports}/**"],

@@ -38,7 +38,8 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | Staging tables and `COPY` live in `src/db/staging.ts` | lint |
 | Migrated indexes, constraints, generated columns, `NOT NULL`, `STORAGE MAIN` and `numeric` `CHECK` constraints refusing `'NaN'` match `src/db/schema.ts` | `test/schema.test.ts` |
 | Search conditions never evaluate to SQL `NULL` (except `NEEDS_A_COPY` on unstocked printings) | `test/search-negation.test.ts` |
-| An import reuses `OddRecordList`, `parseOrThrow`, `runImport` and `safetyBrake` instead of its own | reviewer |
+| Single-owner database tables and search filters go through their owning module (`import_run` -> `src/db/import-run.ts`, `card_price` -> `src/db/prices.ts`, `stock_line` -> `src/db/stock.ts`, `isShown` -> `src/db/shown-printings.ts`, `countedShops` -> `src/db/shops.ts`) | lint |
+| An import reuses `OddRecordList`, `parseOrThrow`, `runImport` and `safetyBrake` instead of its own | lint for `runImport` (`import_run`); reviewer for `OddRecordList`, `parseOrThrow` and `safetyBrake` |
 | Imports follow decisions 33, 34, 35, 36, 39 and 46 (`docs/adr/`); code that departs from one cites it | reviewer; `test/version-bump.test.ts` for decision 36's version bump |
 | Each import's usage comment names its script and every flag it takes | `test/import-command.test.ts` |
 | That comment is accurate about what the import loads, when it runs and when each flag is used | reviewer |

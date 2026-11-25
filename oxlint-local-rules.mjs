@@ -478,10 +478,132 @@ const reactClassDisplayName = {
   },
 };
 
+// Single-owner database boundaries (oxlint.config.ts): keeps tables (import_run,
+// card_price, stock_line) and shared filters (isShown, countedShops) inside the module
+// that owns their invariants.
+const SCHEMA_SOURCE = /(?:^|\/)schema(?:\.ts)?$/;
+
+function matchesFilePath(filename, target) {
+  return filename === target || filename.endsWith(`/${target}`);
+}
+
+function matchesPrefix(filename, prefix) {
+  return filename.startsWith(prefix) || filename.includes(`/${prefix}`);
+}
+
+function memberObjectName(node) {
+  if (node.type === "Identifier") return node.name;
+  if (node.type === "MemberExpression" && !node.computed && node.property.type === "Identifier") {
+    return node.property.name;
+  }
+  return undefined;
+}
+
+const dbBoundaries = {
+  meta: {
+    type: "problem",
+    docs: { description: "Database tables and filters that belong to a single module" },
+    schema: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          under: { type: "string" },
+          allowed: { type: "array", items: { type: "string" } },
+          symbols: { type: "array", items: { type: "string" } },
+          properties: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { object: { type: "string" }, property: { type: "string" } },
+              required: ["object", "property"],
+              additionalProperties: false,
+            },
+          },
+          sqlPattern: { type: "string" },
+          message: { type: "string" },
+        },
+        required: ["message"],
+        additionalProperties: false,
+      },
+    },
+  },
+  create(context) {
+    const filename = context.filename.replaceAll("\\", "/");
+    const active = context.options
+      .filter((rule) => {
+        if (rule.under && !matchesPrefix(filename, rule.under)) return false;
+        if (rule.allowed?.some((path) => matchesFilePath(filename, path))) return false;
+        return true;
+      })
+      .map((rule) => ({
+        symbols: new Set(rule.symbols ?? []),
+        properties: rule.properties ?? [],
+        sqlRegex: rule.sqlPattern ? new RegExp(rule.sqlPattern) : undefined,
+        message: rule.message,
+      }));
+    if (active.length === 0) return {};
+
+    const checkText = (node, text) => {
+      if (typeof text !== "string") return;
+      for (const rule of active) {
+        if (rule.sqlRegex?.test(text)) context.report({ node, message: rule.message });
+      }
+    };
+
+    return {
+      ImportDeclaration(node) {
+        if (!SCHEMA_SOURCE.test(String(node.source.value))) return;
+        for (const specifier of node.specifiers) {
+          if (specifier.type !== "ImportSpecifier") continue;
+          const imported =
+            specifier.imported.type === "Identifier"
+              ? specifier.imported.name
+              : String(specifier.imported.value);
+          for (const rule of active) {
+            if (rule.symbols.has(imported)) {
+              context.report({ node: specifier, message: rule.message });
+            }
+          }
+        }
+      },
+      MemberExpression(node) {
+        const prop =
+          !node.computed && node.property.type === "Identifier"
+            ? node.property.name
+            : node.computed &&
+                node.property.type === "Literal" &&
+                typeof node.property.value === "string"
+              ? node.property.value
+              : undefined;
+        if (!prop) return;
+        const target = memberObjectName(node.object);
+        for (const rule of active) {
+          if (rule.symbols.has(prop)) {
+            context.report({ node, message: rule.message });
+          } else if (
+            target &&
+            rule.properties.some(({ object, property }) => object === target && property === prop)
+          ) {
+            context.report({ node, message: rule.message });
+          }
+        }
+      },
+      Literal(node) {
+        checkText(node, node.value);
+      },
+      TemplateElement(node) {
+        checkText(node, node.value.raw);
+      },
+    };
+  },
+};
+
 const local = {
   meta: { name: "local" },
   rules: {
     "ban-ts-comment": banTsComment,
+    "db-boundaries": dbBoundaries,
     "exit-code-only": exitCodeOnly,
     "react-class-display-name": reactClassDisplayName,
     "react-no-deprecated": reactNoDeprecated,
