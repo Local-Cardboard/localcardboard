@@ -37,6 +37,7 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | An import's command line, connection and exit go through `runImportCommand` | lint |
 | Staging tables and `COPY` live in `src/db/staging.ts` | lint |
 | Migrated indexes, constraints, generated columns, `NOT NULL`, `STORAGE MAIN` and `numeric` `CHECK` constraints refusing `'NaN'` match `src/db/schema.ts` | `test/schema.test.ts` |
+| Search conditions never evaluate to SQL `NULL` (except `NEEDS_A_COPY` on unstocked printings) | `test/search-negation.test.ts` |
 | An import reuses `OddRecordList`, `parseOrThrow`, `runImport` and `safetyBrake` instead of its own | reviewer |
 | Imports follow decisions 33, 34, 35, 36, 39 and 46 (`docs/adr/`); code that departs from one cites it | reviewer; `test/version-bump.test.ts` for decision 36's version bump |
 | Each import's usage comment names its script and every flag it takes | `test/import-command.test.ts` |
