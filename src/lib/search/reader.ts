@@ -64,6 +64,28 @@ interface Skipped {
   reason: string;
 }
 
+export type SyntaxTerm = Omit<Term, "treatment">;
+
+interface SyntaxGroup {
+  type: "group";
+  join: Join;
+  parts: SyntaxPart[];
+  negated: boolean;
+  span: Span;
+}
+
+export type SyntaxPart = SyntaxTerm | SyntaxGroup;
+
+export interface SyntaxReading {
+  ok: true;
+  text: string;
+  root: SyntaxPart | null;
+  terms: SyntaxTerm[];
+  skipped: readonly Skipped[];
+  brackets: readonly Span[];
+  unclosed: string;
+}
+
 export interface SearchReading {
   ok: true;
   text: string;
@@ -132,8 +154,9 @@ export function readAnyLength(text: string): SearchReading {
 }
 
 // Syntax-only reading, skipping term treatment for callers that never inspect it
-// (display-options and writer).
-export function readSyntax(text: string): SearchReading {
+// (display-options and writer). Its narrower return type omits `treatment`, so passing
+// it to a caller that needs treatment (such as displayOptionsOf) fails typecheck.
+export function readSyntax(text: string): SyntaxReading {
   return readInternal(text, false);
 }
 

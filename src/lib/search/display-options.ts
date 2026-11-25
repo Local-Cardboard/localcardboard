@@ -6,6 +6,9 @@ import {
   type Part,
   type SearchReading,
   type Span,
+  type SyntaxPart,
+  type SyntaxReading,
+  type SyntaxTerm,
   type Term,
 } from "./reader";
 import { canonicalValue, isDisplayOption, isSwitchOption, searchWords } from "./words";
@@ -117,6 +120,8 @@ for (const [word, spec] of Object.entries(searchWords)) {
     if (word === "unique") {
       for (const shorthand of SHORTHANDS.keys()) spellings.push(spellingPattern(shorthand));
     }
+    // Reader.term only accepts ASCII [A-Za-z_-] in search word names (plus U+2011 via
+    // spellingPattern), so ASCII case-folding ("i") matches it without Unicode regex cost.
     mention = new RegExp(spellings.join("|"), "i");
     canBePlain = !spec.comparesNumbers && SIMPLE_WORD.test(word);
   }
@@ -366,7 +371,10 @@ function termsUnderMinus(root: Part | null): Set<Term> {
   return under;
 }
 
-function isBracketed(reading: SearchReading, term: Term): boolean {
+function isBracketed(
+  reading: Pick<SyntaxReading, "brackets">,
+  term: Pick<SyntaxTerm, "span">,
+): boolean {
   for (const { start, end } of reading.brackets) {
     if (start <= term.span.start && term.span.end <= end) return true;
   }
@@ -423,8 +431,8 @@ export function setDisplayOption(text: string, word: string, value: string): str
     return text.length === 0 ? termText : appendText(text, unclosedOf(text), termText);
   }
   const reading = readSyntax(text);
-  let first: Term | undefined;
-  let doomed: Set<Term> | undefined;
+  let first: SyntaxTerm | undefined;
+  let doomed: Set<SyntaxTerm> | undefined;
   for (let i = 0; i < reading.terms.length; i += 1) {
     const term = reading.terms[i]!;
     if (!isFor(term, word, info, canonical)) continue;
@@ -471,7 +479,7 @@ export function clearDisplayOption(text: string, word: string, value?: string): 
   }
   if (info && !mightMentionInfo(text, info, switchMention)) return text;
   const reading = readSyntax(text);
-  let doomed: Set<Term> | undefined;
+  let doomed: Set<SyntaxTerm> | undefined;
   for (let i = 0; i < reading.terms.length; i += 1) {
     const term = reading.terms[i]!;
     if (!isFor(term, word, info, canonical)) continue;
@@ -485,7 +493,7 @@ export function clearDisplayOption(text: string, word: string, value?: string): 
 // Whether the term is one for the display option: any term of the word, typed with any
 // comparison; for a switch option (include:), only those with the value.
 function isFor(
-  term: Term,
+  term: SyntaxTerm,
   word: string,
   info: DisplayOptionInfo | undefined,
   value: string | undefined,
@@ -523,19 +531,19 @@ function replaceOne(text: string, span: Span, replacement: string): string {
 }
 
 // Whether a part goes entirely: a doomed term, or a group whose parts all go.
-function goes(part: Part, doomed: Set<Term>): boolean {
+function goes(part: SyntaxPart, doomed: Set<SyntaxTerm>): boolean {
   return part.type === "term" ? doomed.has(part) : part.parts.every((child) => goes(child, doomed));
 }
 
 // The stretches to delete: each part that goes, with what joins it to the nearest
 // part that stays (before it if there is one, else after it).
-function deletions(reading: SearchReading, doomed: Set<Term>): Edit[] {
+function deletions(reading: SyntaxReading, doomed: Set<SyntaxTerm>): Edit[] {
   const { root } = reading;
   if (!root || doomed.size === 0) return [];
   if (goes(root, doomed)) return [{ span: { start: 0, end: reading.text.length }, text: "" }];
 
   const spans: Span[] = [];
-  const visit = (group: Part) => {
+  const visit = (group: SyntaxPart) => {
     if (group.type === "term") return;
     const kept = group.parts.filter((part) => !goes(part, doomed));
     for (const part of group.parts) {

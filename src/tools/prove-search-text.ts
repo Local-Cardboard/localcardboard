@@ -50,7 +50,7 @@ import { writeSearch } from "@/lib/search/writer";
 // What a text is built from. Each piece is here for a rule of the reader or of the
 // display options module: change the list when a rule is added (the skill, "When the
 // code changes").
-const PIECES = [
+export const PIECES = [
   " ",
   "a", // a name word
   "t:b", // a search word that is no display option
@@ -159,13 +159,13 @@ const CLEAR_SPECS: readonly [word: string, value?: string][] = [
   ["include", "extras"],
 ];
 
-const SETS: SetCheck[] = SET_SPECS.map(([word, value]) => ({
+export const SETS: SetCheck[] = SET_SPECS.map(([word, value]) => ({
   word,
   value,
   isSwitch: isSwitchOption(word),
   bit: wordBit(word),
 }));
-const CLEARS: ClearCheck[] = CLEAR_SPECS.map(([word, value]) => ({
+export const CLEARS: ClearCheck[] = CLEAR_SPECS.map(([word, value]) => ({
   word,
   value,
   isSwitch: isSwitchOption(word),
@@ -259,14 +259,14 @@ function sameTerm(a: Term, b: Term, aNegated: boolean, bNegated: boolean): boole
 }
 
 // A part without its stretches of text, exactly as read.
-function outline(part: Part | null): string {
+export function outline(part: Part | null): string {
   if (!part) return "nothing";
   if (part.type === "term") return termKey(part);
   const parts = part.parts.map(outline);
   return `${part.negated ? "not " : ""}${part.join}(${parts.join(", ")})`;
 }
 
-function samePart(a: Part | null, b: Part | null): boolean {
+export function samePart(a: Part | null, b: Part | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   if (a.type === "term") {
@@ -301,7 +301,7 @@ function isFor(term: Term, word: string, value: string | undefined, isSwitch: bo
 
 // The part without the display option's terms, as search would read what is left: a
 // group left with one part is that part, and one left with none is nothing.
-function without(
+export function without(
   part: Part | null,
   word: string,
   value: string | undefined,
@@ -350,14 +350,17 @@ function groupHasLive(
   return false;
 }
 
-let unwrappedNegated = false;
+interface Unwrapped {
+  node: Part;
+  negated: boolean;
+}
 
 function unwrapWithout(
   group: Group,
   word: string,
   value: string | undefined,
   isSwitch: boolean,
-): Part | null {
+): Unwrapped | null {
   let node: Group = group;
   let negated = false;
   for (;;) {
@@ -376,21 +379,16 @@ function unwrapWithout(
         else break;
       }
     }
-    if (live === 0) {
-      unwrappedNegated = false;
-      return null;
-    }
+    if (live === 0) return null;
     negated = node.negated !== negated;
     if (live === 1) {
       if (only!.type === "term") {
-        unwrappedNegated = only!.negated !== negated;
-        return only!;
+        return { node: only!, negated: only!.negated !== negated };
       }
       node = only!;
       continue;
     }
-    unwrappedNegated = negated;
-    return node;
+    return { node, negated };
   }
 }
 
@@ -436,9 +434,10 @@ function sameUnwrapped(
           break;
         }
       } else {
-        aChild = unwrapWithout(part, word, value, isSwitch);
-        if (aChild !== null) {
-          aChildNeg = unwrappedNegated;
+        const unwrapped = unwrapWithout(part, word, value, isSwitch);
+        if (unwrapped !== null) {
+          aChild = unwrapped.node;
+          aChildNeg = unwrapped.negated;
           break;
         }
       }
@@ -469,9 +468,10 @@ function sameUnwrapped(
           break;
         }
       } else {
-        bChild = unwrapWithout(part, word, value, isSwitch);
-        if (bChild !== null) {
-          bChildNeg = unwrappedNegated;
+        const unwrapped = unwrapWithout(part, word, value, isSwitch);
+        if (unwrapped !== null) {
+          bChild = unwrapped.node;
+          bChildNeg = unwrapped.negated;
           break;
         }
       }
@@ -497,11 +497,11 @@ function sameWithoutGroupsFallback(
   value: string | undefined,
   isSwitch: boolean,
 ): boolean {
-  const aNode = unwrapWithout(a, word, value, isSwitch);
-  const aNeg = unwrappedNegated;
-  const bNode = unwrapWithout(b, word, value, isSwitch);
-  const bNeg = unwrappedNegated;
-  if (aNode === null || bNode === null) return aNode === bNode;
+  const aUnwrapped = unwrapWithout(a, word, value, isSwitch);
+  const bUnwrapped = unwrapWithout(b, word, value, isSwitch);
+  if (aUnwrapped === null || bUnwrapped === null) return aUnwrapped === bUnwrapped;
+  const { node: aNode, negated: aNeg } = aUnwrapped;
+  const { node: bNode, negated: bNeg } = bUnwrapped;
   if (aNode.type === "term") {
     return bNode.type === "term" && sameTerm(aNode, bNode, aNeg, bNeg);
   }
@@ -510,7 +510,7 @@ function sameWithoutGroupsFallback(
   return sameUnwrapped(aNode, bNode, word, value, isSwitch);
 }
 
-function sameWithout(
+export function sameWithout(
   a: Part | null,
   b: Part | null,
   word: string,
@@ -537,18 +537,22 @@ function sameWithout(
     if (b.type === "term") {
       return !isFor(b, word, value, isSwitch) && sameTerm(a, b, a.negated, b.negated);
     }
-    const bNode = unwrapWithout(b, word, value, isSwitch);
+    const bUnwrapped = unwrapWithout(b, word, value, isSwitch);
     return (
-      bNode !== null && bNode.type === "term" && sameTerm(a, bNode, a.negated, unwrappedNegated)
+      bUnwrapped !== null &&
+      bUnwrapped.node.type === "term" &&
+      sameTerm(a, bUnwrapped.node, a.negated, bUnwrapped.negated)
     );
   }
   if (b.type === "term") {
     if (isFor(b, word, value, isSwitch)) {
       return !groupHasLive(a, word, value, isSwitch);
     }
-    const aNode = unwrapWithout(a, word, value, isSwitch);
+    const aUnwrapped = unwrapWithout(a, word, value, isSwitch);
     return (
-      aNode !== null && aNode.type === "term" && sameTerm(aNode, b, unwrappedNegated, b.negated)
+      aUnwrapped !== null &&
+      aUnwrapped.node.type === "term" &&
+      sameTerm(aUnwrapped.node, b, aUnwrapped.negated, b.negated)
     );
   }
   if (a.negated === b.negated && a.join === b.join && sameUnwrapped(a, b, word, value, isSwitch)) {
@@ -557,7 +561,7 @@ function sameWithout(
   return sameWithoutGroupsFallback(a, b, word, value, isSwitch);
 }
 
-function optionsBesides(
+export function optionsBesides(
   displayOptions: DisplayOptions,
   word: string,
   value: string | undefined,
@@ -609,7 +613,20 @@ function sameOtherTerms(
   }
 }
 
-function sameOptionsBesides(
+// Exhaustiveness guard: adding a field to DisplayOptions fails typecheck here until
+// sameOptionsBesides compares it too.
+export const CHECKED_DISPLAY_OPTION_KEYS = {
+  order: true,
+  direction: true,
+  prefer: true,
+  unique: true,
+  unstockedShown: true,
+  extrasShown: true,
+  replaced: true,
+  bracketed: true,
+} satisfies Record<keyof DisplayOptions, true>;
+
+export function sameOptionsBesides(
   before: DisplayOptions,
   after: DisplayOptions,
   word: string,
@@ -681,9 +698,12 @@ function describeEdit(action: "set" | "clear", word: string, value: string | und
   return value === undefined ? `${action} ${word}:` : `${action} ${word}:${value}`;
 }
 
-let readingWordMask = BIT_UNKNOWN;
+interface CheckedReading {
+  reading: SearchReading;
+  presentMask: number;
+}
 
-function checkReader(text: string): SearchReading | null {
+function checkReader(text: string): CheckedReading | null {
   let reading: SearchReading;
   try {
     reading = readAnyLength(text);
@@ -694,7 +714,7 @@ function checkReader(text: string): SearchReading | null {
   const terms = reading.terms;
   const textLen = text.length;
   let end = 0;
-  let mask = BIT_UNKNOWN;
+  let presentMask = BIT_UNKNOWN;
   for (let i = 0; i < terms.length; i += 1) {
     const term = terms[i]!;
     const span = term.span;
@@ -705,15 +725,14 @@ function checkReader(text: string): SearchReading | null {
     end = span.end;
     const word = term.word;
     if (word.length >= 5) {
-      if (word === "order") mask |= BIT_ORDER;
-      else if (word === "direction") mask |= BIT_DIRECTION;
-      else if (word === "prefer") mask |= BIT_PREFER;
-      else if (word === "unique") mask |= BIT_UNIQUE;
-      else if (word === "include") mask |= BIT_INCLUDE;
+      if (word === "order") presentMask |= BIT_ORDER;
+      else if (word === "direction") presentMask |= BIT_DIRECTION;
+      else if (word === "prefer") presentMask |= BIT_PREFER;
+      else if (word === "unique") presentMask |= BIT_UNIQUE;
+      else if (word === "include") presentMask |= BIT_INCLUDE;
     }
   }
-  readingWordMask = mask;
-  return reading;
+  return { reading, presentMask };
 }
 
 function checkWriter(reading: SearchReading): void {
@@ -904,10 +923,10 @@ function checkClear(
   }
 }
 
-function checkText(text: string): void {
-  const reading = checkReader(text);
-  if (!reading) return;
-  const presentMask = readingWordMask;
+function checkText(text: string): number {
+  const checked = checkReader(text);
+  if (!checked) return 1;
+  const { reading, presentMask } = checked;
   checkWriter(reading);
   const beforeOptions = displayOptionsOf(reading);
   for (let i = 0; i < SETS.length; i += 1) {
@@ -916,6 +935,7 @@ function checkText(text: string): void {
   for (let i = 0; i < CLEARS.length; i += 1) {
     checkClear(reading, beforeOptions, presentMask, CLEARS[i]!);
   }
+  return 1;
 }
 
 interface WorkQueue {
@@ -931,60 +951,63 @@ type ProofData =
   | ({ mode: "work" } & WorkQueue);
 type MainData = Extract<ProofData, { mode: "main" }>;
 
-function unitCountFor(most: number): number {
+export function unitCountFor(most: number): number {
   return most >= 2 ? 1 + PIECES.length * PIECES.length : 1;
 }
 
-function checkExtensions(prefix: string, remaining: number): number {
-  checkText(prefix);
-  if (remaining === 0) return 1;
+function visitExtensions(
+  prefix: string,
+  remaining: number,
+  visit: (text: string) => number,
+): number {
+  let checked = visit(prefix);
+  if (remaining === 0) return checked;
   const count = PIECES.length;
   if (remaining === 2) {
     for (let i = 0; i < count; i += 1) {
       const p1 = prefix + PIECES[i]!;
-      checkText(p1);
+      checked += visit(p1);
       for (let j = 0; j < count; j += 1) {
-        checkText(p1 + PIECES[j]!);
+        checked += visit(p1 + PIECES[j]!);
       }
     }
-    return 1 + count + count * count;
+    return checked;
   }
   if (remaining === 3) {
     for (let i = 0; i < count; i += 1) {
       const p1 = prefix + PIECES[i]!;
-      checkText(p1);
+      checked += visit(p1);
       for (let j = 0; j < count; j += 1) {
         const p2 = p1 + PIECES[j]!;
-        checkText(p2);
+        checked += visit(p2);
         for (let k = 0; k < count; k += 1) {
-          checkText(p2 + PIECES[k]!);
+          checked += visit(p2 + PIECES[k]!);
         }
       }
     }
-    return 1 + count + count * count + count * count * count;
+    return checked;
   }
-  let checked = 1;
   for (let i = 0; i < count; i += 1) {
-    checked += checkExtensions(prefix + PIECES[i]!, remaining - 1);
+    checked += visitExtensions(prefix + PIECES[i]!, remaining - 1, visit);
   }
   return checked;
 }
 
-function checkUnit(unit: number, most: number): number {
+export function visitUnit(unit: number, most: number, visit: (text: string) => number): number {
   if (unit === 0) {
-    checkText("");
-    if (most < 1) return 1;
+    let checked = visit("");
+    if (most < 1) return checked;
     const count = PIECES.length;
     for (let i = 0; i < count; i += 1) {
-      checkText(PIECES[i]!);
+      checked += visit(PIECES[i]!);
     }
-    return 1 + count;
+    return checked;
   }
   const count = PIECES.length;
   const pair = count * count - unit;
   const a = Math.floor(pair / count);
   const b = pair % count;
-  return checkExtensions(PIECES[a]! + PIECES[b]!, most - 2);
+  return visitExtensions(PIECES[a]! + PIECES[b]!, most - 2, visit);
 }
 
 function checkWorkQueue({ most, nextUnit, unitCount }: WorkQueue) {
@@ -993,7 +1016,7 @@ function checkWorkQueue({ most, nextUnit, unitCount }: WorkQueue) {
   for (;;) {
     const unit = Atomics.add(cursor, 0, 1);
     if (unit >= unitCount) break;
-    checked += checkUnit(unit, most);
+    checked += visitUnit(unit, most, checkText);
   }
   return { checked, breaks };
 }
@@ -1019,15 +1042,14 @@ async function checkInWorker(work: WorkQueue): Promise<Summary> {
 
 async function checkScope(most: number, one: string | undefined, workers: number) {
   if (one !== undefined) {
-    checkText(one);
-    return 1;
+    return checkText(one);
   }
   const unitCount = unitCountFor(most);
   const threads = Math.min(workers, unitCount);
   if (threads === 1) {
     let checked = 0;
     for (let unit = 0; unit < unitCount; unit += 1) {
-      checked += checkUnit(unit, most);
+      checked += visitUnit(unit, most, checkText);
     }
     return checked;
   }
@@ -1193,6 +1215,8 @@ async function main(data: MainData): Promise<void> {
   console.log(`Wrote the ${scope} entry to ${recordFile}.`);
 }
 
-const data = workerData as ProofData;
-if (data.mode === "work") parentPort!.postMessage(checkWorkQueue(data));
-else await main(data);
+const data = workerData as ProofData | null;
+if (data) {
+  if (data.mode === "work") parentPort!.postMessage(checkWorkQueue(data));
+  else await main(data);
+}

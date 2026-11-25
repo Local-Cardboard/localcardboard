@@ -43,7 +43,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 - `--check-record` runs no proof: it compares the files as they are with the usual entry (with `--deep`, the deep entry), and exits 1, listing the files the hash covers, when they differ or there is no entry. `npm test` checks the usual entry, so a change to any of those files fails it until the PR commits a new usual entry.
 - `--inputs-hash` prints the hash alone, in about a tenth of a second. A run of a whole scope prints it too, as `inputs:`.
 
-The record has no deep entry yet. The last `--deep` run, from before the tool wrote its record, held all eight properties on 71,270,178 texts of 37 pieces on Nov 24, 2026, on `src/lib/search/` and `src/lib/scryfall/languages.ts` as PR #660 left them on `main`.
+`coverage.json` holds both a `usual` entry (1,926,221 texts of up to 4 of 37 pieces) and a `deep` entry (71,270,178 texts of up to 5 of 37 pieces).
 
 ## Run it
 
@@ -57,9 +57,9 @@ npm run prove:search-text -- --check-record    # whether the usual entry is for 
 npm run prove:search-text -- --inputs-hash     # the hash of the files the proof runs
 ```
 
-The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. On Nov 24, 2026 the usual scope of 33 pieces took 116.0 s with 8 workers and 136.6 s with 4, both while another `--deep` run loaded the server, so they are not a clean before and after. `--text` checks one text directly.
+The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. On Nov 25, 2026 the usual scope of 37 pieces took about 11 s with 8 workers (down from 116.9 s median before the reader, display-options and prover speedups). `--text` checks one text directly.
 
-Only one `--deep` run at a time is practical on this server. With 4 workers the 40,358,374 texts of 33 pieces took about 48 minutes alone, and five runs at the same time took three hours on Nov 24, 2026; with 8 workers the 62,193,781 texts of 36 pieces took 92 minutes that day, on a server other work loaded, and the 71,270,178 texts of 37 pieces took 82 minutes with less other work running. A background command is stopped after two hours here, so a run must fit in that. Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
+Only one `--deep` run at a time is practical on this server. On Nov 25, 2026 the 71,270,178 texts of 37 pieces took about 7 minutes with 8 workers (down from 82 minutes on Nov 24, 2026). Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
 
 Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. `npm test` runs no full-scope proof, only `--check-record` plus small `--text` and interrupt checks. CI runs the usual scope when a change touches `src/lib/search/`, `src/lib/scryfall/languages.ts` or this tool, and fails on a `BROKEN` line; a pass there doesn't replace `--deep`.
 
