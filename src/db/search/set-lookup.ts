@@ -7,9 +7,8 @@ import { setNicknameOf, squashed } from "./set-nicknames";
 
 // What the set words (sets.ts) and the block and set group words (blocks.ts) share:
 // finding the sets tied to the set a term names. And what the kinds-of-set words
-// (set-kinds.ts), is:default
-// (default.ts) and the extras hidden by default (extras.ts) share: a printing's set
-// type. Set fields come from the set table (decision 52).
+// (set-kinds.ts), is:default (default.ts) and the extras hidden by default (extras.ts)
+// share: a printing's set type. Set fields come from the set table (decision 52).
 
 // The set the term names, and a set tied to it.
 export const named = alias(cardSet, "named");
