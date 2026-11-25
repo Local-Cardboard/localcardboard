@@ -7,13 +7,6 @@ import { canonicalWord, leadingValue, readsPlainValue, treatTerm, type Treatment
 
 export type Comparison = ":" | "=" | "!=" | "<" | "<=" | ">" | ">=";
 
-type ValueForm = "plain" | "quoted" | "regex";
-
-type ReadTerm = Omit<Term, "type" | "span" | "treatment" | "form"> & {
-  form: ValueForm;
-  quote?: Quote;
-};
-
 // A stretch of the search text, from `start` up to but not including `end`.
 export interface Span {
   start: number;
@@ -40,6 +33,7 @@ export type Term = {
 // How a term's value was written. A quoted value keeps its kind of quote mark, as its
 // straight mark (`"` or `'`), for the writer to write it back with.
 type Written = { form: "plain" | "regex" } | { form: "quoted"; quote: Quote };
+const PLAIN: Written = { form: "plain" };
 
 export type Join = "and" | "or";
 
@@ -282,16 +276,49 @@ class Reader {
     return { ...inner, negated: inner.negated !== negated, span };
   }
 
+  private makeTerm(
+    start: number,
+    word: string,
+    typed: string,
+    comparison: Comparison,
+    value: string,
+    written: Written,
+    exact: boolean,
+    negated: boolean,
+  ): Term {
+    const span: Span = { start, end: this.pos };
+    const treatment = treatTerm({ word, comparison, value, form: written.form });
+    if (written.form === "quoted") {
+      return {
+        type: "term",
+        word,
+        typed,
+        comparison,
+        value,
+        exact,
+        negated,
+        form: "quoted",
+        quote: written.quote,
+        span,
+        treatment,
+      };
+    }
+    return {
+      type: "term",
+      word,
+      typed,
+      comparison,
+      value,
+      exact,
+      negated,
+      form: written.form,
+      span,
+      treatment,
+    };
+  }
+
   private term(start: number, negated: boolean): Term | null {
     const rest = this.text.slice(this.pos);
-    // `value` reads a quote mark with every quoted value.
-    const make = ({ form, quote, ...fields }: ReadTerm): Term => ({
-      type: "term",
-      ...fields,
-      ...(form === "quoted" ? { form, quote: quote! } : { form }),
-      span: { start, end: this.pos },
-      treatment: treatTerm({ ...fields, form }),
-    });
 
     // A lone `!` is a name word of nothing, which matches every name, as on Scryfall:
     // t:dragon date<2026-11-01 (! or t:legendary) gives its 428 cards. It ignores `!""`
@@ -302,7 +329,7 @@ class Reader {
       if (read.value === "" && read.form === "quoted") {
         return this.skip(start, this.pos, "has no name after it");
       }
-      return make({ word: "name", typed: "", comparison: ":", ...read, exact: true, negated });
+      return this.makeTerm(start, "name", "", ":", read.value, read, true, negated);
     }
 
     const shorthand = SHORTHAND.exec(rest);
@@ -310,8 +337,7 @@ class Reader {
       const typed = shorthand[1]!;
       this.pos += typed.length;
       const value = SHORTHANDS.get(typed)!;
-      const unique = { word: "unique", typed, comparison: ":" as const, value };
-      return make({ ...unique, form: "plain", exact: false, negated });
+      return this.makeTerm(start, "unique", typed, ":", value, PLAIN, false, negated);
     }
 
     const keyed = SEARCH_WORD.exec(rest);
@@ -324,19 +350,10 @@ class Reader {
       // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured Nov 4,
       // 2026, #184). With another comparison Scryfall finds nothing, so it is skipped.
       if (read.value === "" && read.form === "plain" && keyed[2] === ":") {
-        const value = keyed[0];
-        return make({
-          word: "name",
-          typed: "",
-          comparison: ":",
-          value,
-          form: "plain",
-          exact: false,
-          negated,
-        });
+        return this.makeTerm(start, "name", "", ":", keyed[0], PLAIN, false, negated);
       }
       if (read.value === "") return this.skip(start, this.pos, "has no value");
-      const { form, quote } = read;
+      const { form } = read;
       // A number word's plain value ends early (leadingValue), as Scryfall's reader ends
       // it, and what follows is read as more search text: `cn:84a` is `cn:84 a`,
       // `pow=0-1` is `pow=0 -1`, `pow=xx` is `pow=x x`, and `pow>toux` is `pow>tou x`.
@@ -354,16 +371,7 @@ class Reader {
       const cut = word === "is" && form === "plain" && (comparison === ":" || comparison === "=");
       const kept = cut ? (IS_VALUE.exec(value)?.[0] ?? value) : value;
       this.pos -= value.length - kept.length;
-      return make({
-        word,
-        typed,
-        comparison,
-        value: kept,
-        form,
-        quote,
-        exact: false,
-        negated: flipped,
-      });
+      return this.makeTerm(start, word, typed, comparison, kept, read, false, flipped);
     }
 
     // Nothing but quotes is no word, and nothing after a lone minus sign a name word of
@@ -371,12 +379,12 @@ class Reader {
     // `- dragon` and `(dragon -)` find nothing (Nov 24, 2026; #620).
     const read = this.value(false);
     if (read.value === "" && read.form === "quoted") return this.skip(start, this.pos, "is empty");
-    return make({ word: "name", typed: "", comparison: ":", ...read, exact: false, negated });
+    return this.makeTerm(start, "name", "", ":", read.value, read, false, negated);
   }
 
   // A value: in quotes, a pattern between slashes (where `patterns` allows one), or
   // everything up to the next space or bracket.
-  private value(patterns: boolean): { value: string; form: ValueForm; quote?: Quote } {
+  private value(patterns: boolean): { value: string } & Written {
     const { text } = this;
     const kind = QUOTES.find(([, marks]) => marks.includes(text[this.pos]!));
     if (kind) {
