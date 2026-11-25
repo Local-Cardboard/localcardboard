@@ -826,7 +826,7 @@ describe("search words", () => {
     }
     expect(only("usd>-x").treatment).toEqual({
       kind: "unknown",
-      reason: 'usd: "-x" isn\'t a number',
+      reason: 'usd: "-x" isn\'t a number or a stat',
     });
   });
 

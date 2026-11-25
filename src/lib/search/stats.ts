@@ -21,7 +21,7 @@ export function isStat(word: string): word is Stat {
 
 export const MANA_VALUE_ALIASES = ["manavalue", "cmc"] as const;
 
-// What one side of a comparison between two stats can be: a stat, or the mana value.
+// What a number word can compare with besides a number: a stat, or the mana value.
 export type Side = Stat | "mv";
 
 const sideSpellings = new Map<string, Side>();
@@ -30,13 +30,9 @@ for (const stat of Object.keys(STAT_WORDS).filter(isStat)) {
 }
 for (const spelling of ["mv", ...MANA_VALUE_ALIASES]) sideSpellings.set(spelling, "mv");
 
-export function isSide(word: string): word is Side {
-  return isStat(word) || word === "mv";
-}
-
 // A stat or the mana value at the start of a value, by its longest spelling, where
-// Scryfall ends a stat's or the mana value's value: pow>toux is pow>tou x,
-// pow>toughnessx pow>toughness x and pow>touc pow>tou c (Nov 24, 2026).
+// Scryfall ends a number word's value: pow>toux is pow>tou x, pow>toughnessx
+// pow>toughness x, pow>touc pow>tou c and usd>toux usd>tou x (Nov 24, 2026).
 const longestFirst = [...sideSpellings.keys()].sort((a, b) => b.length - a.length);
 export const LEADING_SIDE = new RegExp(`^(${longestFirst.join("|")})`, "i");
 
@@ -84,17 +80,26 @@ export type StatValue = { kind: "number"; number: string } | { kind: "stat"; sta
 
 export type ManaValue = StatValue | { kind: "even" | "odd" };
 
-// The value of a stat word or the mana value word, `word`: a number, or the other side,
-// a stat or the mana value (pow>tou, pow>mv, mv>pow). Scryfall ignores a side compared
-// with itself (pow>power, mv>cmc), as "The sides of your comparison must be different"
-// (research note §2, "One stat against another").
-export function readStatValue(typed: string, word: Side): Read<StatValue> {
+// The value of a number word: a number, or a stat or the mana value to compare with, by
+// any spelling (pow>tou, mv>pow, usd>toughness, cn:mv; research note §2, "One stat
+// against another" and "Where a number word's value ends").
+export function readNumberValue(typed: string): Read<StatValue> {
   const number = readNumber(typed);
   if (number.ok) return { ok: true, value: { kind: "number", number: number.value } };
   const stat = sideSpellings.get(typed.toLowerCase());
-  if (stat === word) return { ok: false, problem: "the two sides compare the same stat" };
   if (stat) return { ok: true, value: { kind: "stat", stat } };
   return { ok: false, problem: `"${typed}" isn't a number or a stat` };
+}
+
+// The value of a stat word or the mana value word, `word`. Scryfall ignores a side
+// compared with itself (pow>power, mv>cmc), as "The sides of your comparison must be
+// different".
+export function readStatValue(typed: string, word: Side): Read<StatValue> {
+  const read = readNumberValue(typed);
+  if (read.ok && read.value.kind === "stat" && read.value.stat === word) {
+    return { ok: false, problem: "the two sides compare the same stat" };
+  }
+  return read;
 }
 
 export function readManaValue(typed: string, comparison: Comparison): Read<ManaValue> {

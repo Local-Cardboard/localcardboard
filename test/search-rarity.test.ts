@@ -101,7 +101,7 @@ describe("edhrec (EDHREC rank)", () => {
 
   it("ignores a value that isn't a number, or a pattern, with a warning", async () => {
     // Scryfall: `edhrec:abc` and `edhrec:/1/` are ignored with a warning (Oct 30, 2026).
-    await expectIgnored("edhrec:abc", 'edhrec: "abc" isn\'t a number');
+    await expectIgnored("edhrec:abc", 'edhrec: "abc" isn\'t a number or a stat');
     await expectIgnored("edhrec:/1/", "edhrec: takes no pattern");
   });
 

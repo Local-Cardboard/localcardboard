@@ -126,7 +126,7 @@ describe("artists", () => {
   it("ignores a value that isn't a number, a plus sign, and a pattern", async () => {
     // Scryfall: t:pest artists:abc is ignored ("Unknown keyword “artists”"), and so is
     // !"Sol Ring" artists=+1 (Oct 30, 2026).
-    await expectIgnored("artists:abc", 'artists: "abc" isn\'t a number');
+    await expectIgnored("artists:abc", 'artists: "abc" isn\'t a number or a stat');
     await expectIgnored("artists=+1", 'artists: "+1" has a plus sign');
     await expectIgnored("artists:/1/", "artists: takes no pattern");
   });

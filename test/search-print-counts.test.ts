@@ -176,7 +176,7 @@ describe("every print-count word", () => {
     // !"Sol Ring" prints=+1 and t:pest prints:/1/; prints>=+1 finds nothing (Oct 30 and
     // Nov 2, 2026).
     for (const word of WORDS) {
-      await expectIgnored(`${word}:abc`, `${word}: "abc" isn't a number`);
+      await expectIgnored(`${word}:abc`, `${word}: "abc" isn't a number or a stat`);
       await expectIgnored(`${word}=+1`, `${word}: "+1" has a plus sign`);
       await expectIgnored(`${word}:/1/`, `${word}: takes no pattern`);
       expect(await names(`${word}>=+1`), word).toEqual([]);

@@ -123,7 +123,7 @@ describe("usdfoil", () => {
   });
 
   it("ignores a value that isn't a number, a plus sign or a pattern, with a warning", async () => {
-    await expectIgnored("usdfoil:abc", 'usdfoil: "abc" isn\'t a number');
+    await expectIgnored("usdfoil:abc", 'usdfoil: "abc" isn\'t a number or a stat');
     await expectIgnored("usdfoil=+1", 'usdfoil: "+1" has a plus sign');
     await expectIgnored("usdfoil:/1/", "usdfoil: takes no pattern");
   });
@@ -267,8 +267,8 @@ describe("as number words", () => {
   });
 
   it("ignore a value that isn't a number, with a warning", async () => {
-    await expectIgnored("usd:abc", 'usd: "abc" isn\'t a number');
-    await expectIgnored("shopprice>abc", 'shopprice: "abc" isn\'t a number');
+    await expectIgnored("usd:abc", 'usd: "abc" isn\'t a number or a stat');
+    await expectIgnored("shopprice>abc", 'shopprice: "abc" isn\'t a number or a stat');
   });
 
   it("ignore a plus sign with : or =, and find nothing with it otherwise", async () => {
@@ -328,7 +328,7 @@ describe("against a stat", () => {
     expect(await names('!"Westvale Abbey" usd<pow include:unstocked')).toEqual([WESTVALE]);
     expect(await names('!"Westvale Abbey" usd<pt include:unstocked')).toEqual([]);
     // A minus sign means "not", so a printing with no price meets -usd>tou.
-    expect(await names(`agent ${creatures} -usd>tou`)).toEqual(["Agent Venom", "Agents of HYDRA"]);
+    expect(await names(`agent ${creatures} -usd>tou`)).toEqual(["Agents of HYDRA", "Agent Venom"]);
   });
 
   it("compares the foil price with each face's stat", async () => {

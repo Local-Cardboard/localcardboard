@@ -1,9 +1,14 @@
 import { sql, type SQL } from "drizzle-orm";
-import { marketPriceMeets, printingMarketPriceMeets } from "@/db/prices";
+import {
+  marketPrice,
+  marketPriceMeets,
+  printingMarketPrice,
+  printingMarketPriceMeets,
+} from "@/db/prices";
 import { cardPrinting, type Finish } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
-import { numberIn, operator } from "./compare";
 import { copy } from "./copies";
+import { compared, numberValue } from "./stats";
 import { NEEDS_A_COPY, type CopyCondition, type WordGroup } from "./word-group";
 
 // The price words (#109): copy words, so a shop counts only when one copy fits the
@@ -21,10 +26,13 @@ export const priceWords: WordGroup = {
 // nonfoil, else foil, else etched, as Scryfall reads it. A missing price meets no
 // comparison, so a minus sign finds it, as edhrec's missing rank does.
 function usdCondition(term: Term): CopyCondition {
-  const meets = (price: SQL) => comparison(price, term);
   return {
-    pair: marketPriceMeets(copy.scryfallId, copy.finish, meets),
-    printing: printingMarketPriceMeets(cardPrinting.scryfallId, meets),
+    pair: priceIs(term, marketPrice(copy.scryfallId, copy.finish), (test) =>
+      marketPriceMeets(copy.scryfallId, copy.finish, test),
+    ),
+    printing: priceIs(term, printingMarketPrice(cardPrinting.scryfallId), (test) =>
+      printingMarketPriceMeets(cardPrinting.scryfallId, test),
+    ),
   };
 }
 
@@ -32,7 +40,7 @@ function usdCondition(term: Term): CopyCondition {
 // meets it, so -shopprice<5 keeps it (Ronny, Nov 1, 2026), and a card with no fitting
 // copy never matches it, with a minus sign or without.
 function shopPriceCondition(term: Term): CopyCondition {
-  const meets = comparison(copy.shopPrice, term);
+  const meets = compared(copy.shopPrice, term.comparison, numberValue(term));
   return { pair: sql`coalesce(${meets}, false)`, printing: NEEDS_A_COPY };
 }
 
@@ -42,11 +50,18 @@ const FOIL: Finish = "foil";
 // the printing, so every copy of it fits, nonfoil too (decision 99). A printing with no
 // foil price meets no comparison, so a minus sign finds it.
 function usdFoilCondition(term: Term): SQL {
-  return marketPriceMeets(cardPrinting.scryfallId, sql`${FOIL}`, (price) =>
-    comparison(price, term),
+  const foil = sql`${FOIL}`;
+  return priceIs(term, marketPrice(cardPrinting.scryfallId, foil), (test) =>
+    marketPriceMeets(cardPrinting.scryfallId, foil, test),
   );
 }
 
-function comparison(marketOrShopPrice: SQL, term: Term): SQL {
-  return sql`${marketOrShopPrice} ${operator(term.comparison)} ${numberIn(term)}`;
+// A market price against the term's value: `meets` tests it against a number in one
+// list of prices, hashed once. A stat is the printing's own, which that list can't read,
+// so against one the price is looked up for each printing and copy, `lookup` (0.56 s of
+// t:creature usd>tou on the full card database, where usd>4 takes 0.19 s; Nov 24, 2026).
+function priceIs(term: Term, lookup: SQL, meets: (test: (price: SQL) => SQL) => SQL): SQL {
+  const value = numberValue(term);
+  if (value.kind === "stat") return compared(lookup, term.comparison, value);
+  return meets((price) => compared(price, term.comparison, value));
 }

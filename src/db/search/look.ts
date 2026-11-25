@@ -3,7 +3,7 @@ import { foldName, holdsControlCharacter } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { canonicalValue, frameEditionsOf } from "@/lib/search/words";
-import { numberIn, operator } from "./compare";
+import { compared, numberValue } from "./stats";
 import { borderless, hasFrameEffect, inFrames } from "./printing-look";
 import type { WordGroup } from "./word-group";
 
@@ -60,7 +60,7 @@ function artistCondition(term: Term): SQL {
 // `artists>1` compares the number of the printing's artists: two on one face, or
 // different ones on two faces, count 2; one on both faces 1 (Oct 30, 2026).
 function artistCountCondition(term: Term): SQL {
-  return sql`${cardPrinting.artistCount} ${operator(term.comparison)} ${numberIn(term)}`;
+  return compared(cardPrinting.artistCount, term.comparison, numberValue(term));
 }
 
 // `wm:orzhov` matches a whole watermark, whatever its capitals, on the card or any of

@@ -1,10 +1,11 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { readValue } from "@/lib/search/read";
 import type { Comparison, Term } from "@/lib/search/reader";
 import {
   isStat,
   readManaValue,
+  readNumberValue,
   readStatValue,
   STAT_WORDS,
   type Side,
@@ -42,13 +43,23 @@ function statCondition(stat: Stat, term: Term): SQL {
 }
 
 function sideCondition(side: Side, value: StatValue, comparison: Comparison): SQL {
+  const faceMeets = compared(sql`one.stat`, comparison, value);
+  return sql`EXISTS (SELECT 1 FROM unnest(${valuesOf(side)}) AS one (stat) WHERE ${faceMeets})`;
+}
+
+// A number word's value, as the words module has checked it: a number, or a stat or the
+// mana value (readNumberValue).
+export function numberValue(term: Term): StatValue {
+  return readValue(readNumberValue(term.value), "number");
+}
+
+// `left` against a number word's value: against a stat, met when it meets any face's
+// value of it, read through cardPrinting (usd>tou: the printing's price against each
+// face's toughness), and never null.
+export function compared(left: SQLWrapper, comparison: Comparison, value: StatValue): SQL {
   const compare = operator(comparison);
-  if (value.kind === "number") {
-    return sql`EXISTS (SELECT 1 FROM unnest(${valuesOf(side)}) AS one (stat)
-      WHERE one.stat ${compare} ${value.number}::numeric)`;
-  }
-  return sql`EXISTS (SELECT 1 FROM unnest(${valuesOf(side)}) AS one (stat),
-    unnest(${valuesOf(value.stat)}) AS other (stat) WHERE one.stat ${compare} other.stat)`;
+  if (value.kind === "number") return sql`${left} ${compare} ${value.number}::numeric`;
+  return sql`(${left} ${compare} ANY(${valuesOf(value.stat)})) IS TRUE`;
 }
 
 // A side's values on a card: power, toughness or loyalty for the card and each face;
