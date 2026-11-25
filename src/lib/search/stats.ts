@@ -40,28 +40,31 @@ export function isSide(word: string): word is Side {
 const longestFirst = [...sideSpellings.keys()].sort((a, b) => b.length - a.length);
 export const LEADING_SIDE = new RegExp(`^(${longestFirst.join("|")})`, "i");
 
-// A number as typed, with an optional minus sign and decimals: 3, -1, 0.5 or .5. It
-// stays text, for Postgres to read exactly. Scryfall's number words take no plus sign:
-// PLUS_SIGNED finds a value that starts with one and a number, as +1 or +0e, which
-// Scryfall keeps whole (research note §2).
-const UNSIGNED = String.raw`(\d+(\.\d*)?|\.\d+)`;
-const NUMBER = new RegExp(`^-?${UNSIGNED}$`);
-export const PLUS_SIGNED = new RegExp(`^\\+${UNSIGNED}`);
+// A number as typed: a run of digits and dots, with an optional minus sign. Scryfall
+// reads the run's leading number, with its decimals, or 0 where it has none: pow=0.5.5
+// is pow=0.5, and pow=., pow=-. and pow=..5 are pow=0 (Nov 24, 2026). The number stays
+// text, for Postgres to read exactly. Scryfall's number words take no plus sign:
+// PLUS_SIGNED finds a value that starts with one and a number, a star or an X, as +1,
+// +0e or +x, which Scryfall keeps whole (research note §2).
+const NUMBER = /^-?[\d.]+$/;
+const LEADING_DIGITS = /^-?(\d+(\.\d*)?|\.\d+)/;
+export const PLUS_SIGNED = /^\+[\d.*x]/i;
 
 // A lone star or X, which Scryfall reads as 0 in every number word, as the lookup columns
 // read a * or X stat (src/db/schema.ts): pow=* and pow=x give pow=0's cards, usd>x
 // usd>0's and cn=x cn=0's (Nov 23 and 24, 2026; research note §2).
 const STAR_OR_X = /^[*x]$/i;
 
-// Where Scryfall ends a number word's plain value: after its first number, a lone star or
-// X counting as one. The reader reads the rest as more search text: cn:84a is cn:84 a,
-// pow=xx pow=x x and prints>xa prints>x a (research note §2).
-export const LEADING_NUMBER = new RegExp(`^(-?${UNSIGNED}|[*x])`, "i");
+// Where Scryfall ends a number word's plain value: after its number's run of digits and
+// dots, a lone star or X counting as one. The reader reads the rest as more search text:
+// cn:84a is cn:84 a, pow=xx pow=x x, prints>xa prints>x a and pow=.x pow=. x (research
+// note §2).
+export const LEADING_NUMBER = /^(-?[\d.]+|[*x])/i;
 
 export function readNumber(typed: string): Read<string> {
-  if (NUMBER.test(typed)) return { ok: true, value: typed };
   if (STAR_OR_X.test(typed)) return { ok: true, value: "0" };
-  return { ok: false, problem: `"${typed}" isn't a number` };
+  if (!NUMBER.test(typed)) return { ok: false, problem: `"${typed}" isn't a number` };
+  return { ok: true, value: LEADING_DIGITS.exec(typed)?.[0] ?? "0" };
 }
 
 // Scryfall ignores a number word's value past 2,461,449,600 either side of 0, read
@@ -70,8 +73,9 @@ export function readNumber(typed: string): Read<string> {
 const LARGEST_NUMBER = 2_461_449_600n;
 
 export function isOutOfRange(value: string): boolean {
-  if (!NUMBER.test(value)) return false;
-  const [whole, fraction = ""] = value.replace(/^-/, "").split(".");
+  const number = readNumber(value);
+  if (!number.ok) return false;
+  const [whole, fraction = ""] = number.value.replace(/^-/, "").split(".");
   const size = BigInt(whole || "0");
   return size > LARGEST_NUMBER || (size === LARGEST_NUMBER && /[1-9]/.test(fraction));
 }
