@@ -57,7 +57,7 @@ const STAR_OR_X = /^[*x]$/i;
 // note §2).
 export const LEADING_NUMBER = /^(-?[\d.]+|[*x])/i;
 
-export function readNumber(typed: string): Read<string> {
+function readNumber(typed: string): Read<string> {
   if (STAR_OR_X.test(typed)) return { ok: true, value: "0" };
   if (!NUMBER.test(typed)) return { ok: false, problem: `"${typed}" isn't a number` };
   return { ok: true, value: LEADING_DIGITS.exec(typed)?.[0] ?? "0" };
