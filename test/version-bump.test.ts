@@ -18,6 +18,7 @@ describe("checkVersionBump", () => {
       "src/lib/search/reader.ts",
       "src/lib/scryfall-search.ts",
       "src/lib/http-client.test.ts",
+      "src/lib/http-client/moxfield.ts",
       "src/tools/scryfall-search.ts",
       "src/imports/shops.ts",
       "test/http-client.test.ts",
@@ -27,7 +28,7 @@ describe("checkVersionBump", () => {
   });
 
   it.each([
-    "src/lib/http-client.ts",
+    "src/lib/http-client/index.ts",
     "src/lib/scryfall/api.ts",
     "src/lib/mtgjson/files.ts",
     "src/imports/prices.ts",

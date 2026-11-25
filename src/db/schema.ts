@@ -922,3 +922,16 @@ export const tagging = pgTable(
     check("tagging_one_id", sql`num_nonnulls(${table.oracleId}, ${table.illustrationId}) = 1`),
   ],
 );
+
+export const moxfieldPace = pgTable(
+  "moxfield_pace",
+  {
+    id: smallint().primaryKey(),
+    nextAllowedAt: timestamp("next_allowed_at", { withTimezone: true }).notNull().defaultNow(),
+    inFlightUntil: timestamp("in_flight_until", { withTimezone: true }),
+    blockedUntil: timestamp("blocked_until", { withTimezone: true }),
+    lastReason: text("last_reason"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check("moxfield_pace_single_row", sql`${table.id} = 1`)],
+);

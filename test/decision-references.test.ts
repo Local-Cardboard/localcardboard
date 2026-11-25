@@ -64,7 +64,7 @@ describe("decision citations", () => {
       }
     }
 
-    expect(citations).toContain("src/lib/http-client.ts: decision 36");
+    expect(citations).toContain("src/lib/http-client/index.ts: decision 36");
     expect(citations).toContain("docs/architecture.md: decision 74");
     expect(missing).toEqual([]);
   });

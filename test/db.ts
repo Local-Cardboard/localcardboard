@@ -84,3 +84,7 @@ export async function resetTags(database: TestDatabase): Promise<void> {
   await database.rows(sql`TRUNCATE tagging, tag`);
   await database.rows(sql`DELETE FROM import_run WHERE source IN (${sources})`);
 }
+
+export async function resetMoxfieldPace(database: TestDatabase): Promise<void> {
+  await database.rows(sql`TRUNCATE moxfield_pace`);
+}

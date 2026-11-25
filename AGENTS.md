@@ -10,7 +10,8 @@ Shows Magic players which local game shops have a card in stock, then sends them
 
 - Never scrape TCGplayer, Shopify or any storefront. Stock comes only through routes a shop agreed to.
 - Never crop, alter, blur or watermark Scryfall images; keep artist and copyright visible.
-- Every Scryfall and MTGJSON request goes through `createHttpClient` (`src/lib/http-client.ts`), which sends our User-Agent and an Accept header and respects rate limits.
+- Every Scryfall and MTGJSON request goes through `createHttpClient` (`src/lib/http-client/index.ts`), which sends our User-Agent and an Accept header and respects rate limits.
+- Every Moxfield request goes through `getMoxfieldDeck` (`src/lib/moxfield/deck.ts`), which keeps calls more than a second apart and stops after a refusal. The user-agent Moxfield issued us is a server secret in `MOXFIELD_USER_AGENT`, which only `src/lib/http-client/moxfield.ts` reads.
 - Secrets (shop API keys, database URL) live in environment variables on the server, never in the repo.
 
 ## Where facts live
@@ -33,12 +34,12 @@ Shows Magic players which local game shops have a card in stock, then sends them
 
 | Rule | Enforced by |
 | --- | --- |
-| Server code's HTTP goes through `createHttpClient` | lint |
+| Server code's HTTP goes through `createHttpClient`, and Moxfield's through `getMoxfieldDeck`, the one caller of `src/lib/http-client/moxfield.ts`, the only module that imports Node's network modules | lint; `test/moxfield-fences.test.ts` |
 | An import's command line, connection and exit go through `runImportCommand` | lint |
 | Staging tables and `COPY` live in `src/db/staging.ts` | lint |
 | Migrated columns (types, defaults, `NOT NULL`, `STORAGE MAIN`, generated expressions), enums, indexes, constraints and `numeric` `CHECK` constraints refusing `'NaN'` match `src/db/schema.ts` | `test/schema.test.ts` |
 | Search conditions never evaluate to SQL `NULL` (except `NEEDS_A_COPY` on unstocked printings) | `test/search-negation.test.ts` |
-| Single-owner database tables (`import_run` -> `src/db/import-run.ts`, `card_price` -> `src/db/prices.ts`, `stock_line` -> `src/db/stock.ts`) and `src/db/search/` filters (`isShown` -> `src/db/shown-printings.ts`, `countedShops` -> `src/db/shops.ts`) go through their owning module | lint |
+| Single-owner database tables (`import_run` -> `src/db/import-run.ts`, `card_price` -> `src/db/prices.ts`, `stock_line` -> `src/db/stock.ts`, `moxfield_pace` -> `src/lib/moxfield/pace.ts`) and `src/db/search/` filters (`isShown` -> `src/db/shown-printings.ts`, `countedShops` -> `src/db/shops.ts`) go through their owning module | lint |
 | An import reuses `OddRecordList`, `parseOrThrow`, `runImport` and `safetyBrake` instead of its own | lint for `runImport` (`import_run`); reviewer for `OddRecordList`, `parseOrThrow` and `safetyBrake` |
 | Imports follow decisions 33, 34, 35, 36, 39 and 46 (`docs/adr/`); code that departs from one cites it | reviewer; `test/version-bump.test.ts` for decision 36's version bump |
 | Each import's usage comment names its script and every flag it takes | `test/import-command.test.ts` |

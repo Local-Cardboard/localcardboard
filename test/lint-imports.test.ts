@@ -5,13 +5,22 @@ import { lintAs } from "./lint";
 // imports share: HTTP through createHttpClient, the command line through
 // runImportCommand, staging through src/db/staging.ts.
 
-const HTTP = expect.stringContaining("Fetch through createHttpClient (src/lib/http-client.ts)");
+const HTTP = expect.stringContaining(
+  "Fetch through createHttpClient (src/lib/http-client/index.ts)",
+);
+const NETWORK = expect.stringContaining(
+  "Node's network modules stay in src/lib/http-client/moxfield.ts",
+);
+const TRANSPORT = expect.stringContaining(
+  "(src/lib/moxfield/deck.ts): it keeps calls more than a second apart",
+);
+const COMPUTED = expect.stringContaining("Import a module by its name written out");
 const COMMAND = expect.stringContaining("Go through runImportCommand (src/imports/command.ts)");
 const STAGING = expect.stringContaining("Stage rows through src/db/staging.ts");
 
 const globalFetch = [
   'export const get = () => fetch("https://api.scryfall.com/sets");',
-  // The way a second client would copy http-client.ts.
+  // The way a second client would copy http-client/index.ts.
   "export const pick = (options: { fetch?: typeof fetch }) => options.fetch ?? fetch;",
   'export const get = () => globalThis.fetch("https://mtgjson.com/api/v5/Meta.json");',
 ];
@@ -38,6 +47,51 @@ const ownStaging = [
   'export const make = () => sql.raw("CREATE TEMP TABLE IF NOT EXISTS staged (key text)");',
   "export const fill = (client: Sql, name: string) => client`COPY ${client(name)} (key) FROM STDIN`;",
 ];
+const networkImports = [
+  'import { request } from "node:https";\nexport const send = request;',
+  'import https from "https";\nexport const send = https.request;',
+  'import { request } from "node:http";\nexport const send = request;',
+  'import { connect } from "http2";\nexport const open = connect;',
+  'import { connect } from "node:tls";\nexport const open = connect;',
+  'import { createConnection } from "net";\nexport const open = createConnection;',
+  'import { Agent } from "undici";\nexport const agent = new Agent();',
+  'import Agent from "undici/lib/dispatcher/agent.js";\nexport const agent = new Agent();',
+  'export { request } from "node:https";',
+  'export const load = () => import("node:https");',
+];
+const computedImport =
+  'const name = ["node", "https"].join(":");\nexport const load = () => import(name);';
+const transport = [
+  'import * as moxfield from "@/lib/http-client/moxfield";\nexport const transport = moxfield;',
+  'import * as moxfield from "@/lib/http-client/moxfield.js";\nexport const transport = moxfield;',
+  'import { moxfieldDeckId } from "../http-client/moxfield";\nexport const id = moxfieldDeckId;',
+  'import { moxfieldDeckId } from "../http-client/moxfield.ts";\nexport const id = moxfieldDeckId;',
+  // As http-client/index.ts, beside the transport, would write it.
+  'import * as moxfield from "./moxfield";\nexport const transport = moxfield;',
+  'import * as moxfield from "./moxfield.ts";\nexport const transport = moxfield;',
+  'export const load = () => import("@/lib/http-client/moxfield");',
+  'export const load = () => import("@/lib/http-client/moxfield.js");',
+  'export const load = () => import("./moxfield");',
+  // A ./ segment inside the path names the same file.
+  'import * as moxfield from "@/lib/http-client/./moxfield";\nexport const transport = moxfield;',
+  'import * as moxfield from "././moxfield";\nexport const transport = moxfield;',
+  'import * as moxfield from "../http-client/./moxfield";\nexport const transport = moxfield;',
+];
+const transportTypes =
+  'import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";\nexport type Answer = MoxfieldAnswer;';
+// The folder src/lib/moxfield/ is not the transport.
+const moxfieldFolder =
+  'import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";\nexport const read = readMoxfieldDeck;';
+const outsideTransport = [
+  "src/lib/scryfall/client.ts",
+  "src/lib/http-client/index.ts",
+  "src/lib/moxfield/gate.ts",
+  "src/db/stock.ts",
+  "src/imports/prices.ts",
+  "src/imports/command.ts",
+  "src/app/decks/actions.ts",
+  "src/tools/dev-server.ts",
+];
 const workTable = [
   "export const work = sql`",
   "  CREATE TEMPORARY TABLE price_grouped ON COMMIT DROP AS SELECT 1`;",
@@ -50,7 +104,7 @@ const cases = [
     { path: "src/imports/prices.ts", code },
   ]),
   ...otherFetch.map((code) => ({ path: "src/lib/scryfall/search.ts", code })),
-  { path: "src/lib/http-client.ts", code: localFetch },
+  { path: "src/lib/http-client/index.ts", code: localFetch },
   { path: "src/tools/dev-server.ts", code: localFetch },
   ...ownCommandLine.map((code) => ({ path: "src/imports/stock.ts", code })),
   { path: "src/imports/command.ts", code: commandLine },
@@ -58,6 +112,17 @@ const cases = [
   ...ownStaging.map((code) => ({ path: "src/db/prices.ts", code })),
   { path: "src/db/prices.ts", code: workTable },
   { path: "src/db/staging.ts", code: ownStaging[2]! },
+  ...outsideTransport.flatMap((path) =>
+    [...networkImports, computedImport, ...transport, transportTypes, moxfieldFolder].map(
+      (code) => ({
+        path,
+        code,
+      }),
+    ),
+  ),
+  ...networkImports.map((code) => ({ path: "src/lib/http-client/moxfield.ts", code })),
+  ...networkImports.map((code) => ({ path: "src/lib/moxfield/deck.ts", code })),
+  ...transport.map((code) => ({ path: "src/lib/moxfield/deck.ts", code })),
 ];
 const results = await lintAs(cases);
 
@@ -78,8 +143,35 @@ describe("HTTP from the server code", () => {
   });
 
   it("allows it in createHttpClient, and in the dev tools that wait on a local page", () => {
-    expect(errors("src/lib/http-client.ts", localFetch)).toEqual([]);
+    expect(errors("src/lib/http-client/index.ts", localFetch)).toEqual([]);
     expect(errors("src/tools/dev-server.ts", localFetch)).toEqual([]);
+  });
+});
+
+describe("Moxfield's transport", () => {
+  it.each(outsideTransport)("refuses Node's network modules in %s", (path) => {
+    for (const code of networkImports) expect(errors(path, code), code).toEqual([NETWORK]);
+  });
+
+  it.each(outsideTransport)("refuses an import() lint can't read in %s", (path) => {
+    expect(errors(path, computedImport)).toEqual([COMPUTED]);
+  });
+
+  it.each(outsideTransport)("refuses the transport in %s, but not its types", (path) => {
+    for (const code of transport) expect(errors(path, code), code).toEqual([TRANSPORT]);
+    expect(errors(path, transportTypes)).toEqual([]);
+    expect(errors(path, moxfieldFolder)).toEqual([]);
+  });
+
+  it("allows Node's network modules in the transport alone", () => {
+    for (const code of networkImports) {
+      expect(errors("src/lib/http-client/moxfield.ts", code), code).toEqual([]);
+      expect(errors("src/lib/moxfield/deck.ts", code), code).toEqual([NETWORK]);
+    }
+  });
+
+  it("allows the transport in getMoxfieldDeck's module", () => {
+    for (const code of transport) expect(errors("src/lib/moxfield/deck.ts", code)).toEqual([]);
   });
 });
 

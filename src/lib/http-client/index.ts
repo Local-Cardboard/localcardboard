@@ -22,6 +22,14 @@ const MAX_RETRY_AFTER_MS = 60_000;
 // that isn't acceptable, so a 429 is never retried sooner (decision 46).
 const RATE_LIMIT_LOCKOUT_MS = 30_000;
 
+const MOXFIELD_REFUSAL =
+  "Not sent: Moxfield calls go through src/lib/http-client/moxfield.ts, not createHttpClient (decision 124)";
+
+function isMoxfield(url: string): boolean {
+  const host = new URL(url).hostname.replace(/\.+$/, "");
+  return host === "moxfield.com" || host.endsWith(".moxfield.com");
+}
+
 export interface HttpClientOptions {
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
@@ -65,6 +73,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const backoff = (attempt: number) => 1000 * 2 ** attempt;
 
   async function request(url: string, accept: string): Promise<Response> {
+    if (isMoxfield(url)) throw new Error(MOXFIELD_REFUSAL);
     if (stoppedBy429)
       throw new Error(`${url}: not sent, an HTTP 429 stopped the job (${stoppedBy429})`);
     for (let attempt = 0; ; attempt++) {
