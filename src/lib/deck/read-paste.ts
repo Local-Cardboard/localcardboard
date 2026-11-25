@@ -74,7 +74,6 @@ type ReadPastedDeckResult =
 export function readPastedDeck(text: string): ReadPastedDeckResult {
   const entries: DeckEntry[] = [];
   const leftOut: DeckLeftOut[] = [];
-  const seen = new Set<DeckSection>();
   let section: DeckSection = "main";
   let headed = false;
   let placedInSection = 0;
@@ -94,23 +93,21 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
         section = line.section;
         headed = true;
         placedInSection = 0;
-        seen.add(section);
         opened = true;
         continue;
       }
       if (line.board) {
         entries.push({ section: line.board, ...line.entry });
-        seen.add(line.board);
         continue;
       }
       if (!opened && placedInSection > 0) {
-        section = unheadedSection(section, headed, seen, block);
+        const hasCommander = entries.some((entry) => entry.section === "commander");
+        section = unheadedSection(section, headed, hasCommander, block);
         headed = false;
         placedInSection = 0;
       }
       opened = true;
       entries.push({ section, ...line.entry });
-      seen.add(section);
       placedInSection += 1;
     }
   }
@@ -123,7 +120,7 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
     return {
       ok: false,
       why: "shape",
-      message: `The pasted deck list is past what we read: ${describeProblem(deck.error)}`,
+      message: `The pasted deck list can't be read: ${describeProblem(deck.error)}`,
     };
   }
   return { ok: true, deck: deck.data };
@@ -134,7 +131,7 @@ function blocksOf(text: string): ReadLine[][] {
   const blocks: ReadLine[][] = [[]];
   let underAbout = false;
   text
-    .replace(/^﻿/, "")
+    .replace(/^\uFEFF/, "")
     .split(/\r\n|\r|\n/)
     .forEach((raw, index) => {
       const written = raw.trim();
@@ -184,7 +181,7 @@ function categoryBoard(category: string | undefined): DeckSection | undefined {
 function unheadedSection(
   section: DeckSection,
   headed: boolean,
-  seen: ReadonlySet<DeckSection>,
+  hasCommander: boolean,
   block: readonly ReadLine[],
 ): DeckSection {
   if (section === "main") return "sideboard";
@@ -193,7 +190,7 @@ function unheadedSection(
     line.kind === "card" && !line.board ? [line.entry] : [],
   );
   const isCommander =
-    !seen.has("commander") && cards.length <= 2 && cards.every(({ quantity }) => quantity === 1);
+    !hasCommander && cards.length <= 2 && cards.every(({ quantity }) => quantity === 1);
   return isCommander ? "commander" : "main";
 }
 

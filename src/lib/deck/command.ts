@@ -33,8 +33,8 @@ import {
   type DeckSection,
   type OptionalSection,
 } from "@/lib/deck/deck-list";
-import { errorMessage } from "@/lib/error-message";
 import { readPastedDeck } from "@/lib/deck/read-paste";
+import { errorMessage } from "@/lib/error-message";
 import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";
 
 const optionalSection = z.enum(OPTIONAL_SECTIONS);

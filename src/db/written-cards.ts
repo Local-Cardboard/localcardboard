@@ -240,7 +240,7 @@ const bySetAndNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
 // The cards with a shown printing one of whose `names` is `name`: a whole name before a
 // face's (Swords to Plowshares is a face of Emeritus of Truce too), then with a printing
 // in one of the entry's sets, if it gives one. Extras only on a board that takes them:
-// Plains has 23 art-series printings. Only when `when` holds, which the entry decides.
+// Plains has 23 art-series printings. Looked up only when `when` holds.
 function cardsNamed(name: SQL, { names, whole }: { names: SQL; whole: SQL }, when: SQL): SQL {
   const inEntrySet = sql`COALESCE(${inEntrySets}, false)`;
   const named = sql`SELECT ${cardKey}::text AS card_key, ${cardPrinting.name} AS name,
