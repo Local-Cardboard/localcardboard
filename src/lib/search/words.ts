@@ -786,7 +786,7 @@ function spellings(
   return map;
 }
 
-const SEARCHED: Treatment = { kind: "searched" };
+export const SEARCHED: Treatment = { kind: "searched" };
 const NOT_BUILT: Treatment = { kind: "not-built", reason: "not built yet" };
 
 function treatment(spec: ValueSpec): Treatment {
@@ -811,6 +811,7 @@ interface ValueTable {
 }
 
 interface CompiledWord {
+  word: string;
   defaultTreatment: Treatment;
   noData: boolean;
   // True when ":" or "=" always yields SEARCHED regardless of value or form.
@@ -823,6 +824,7 @@ interface CompiledWord {
   noPattern: Treatment;
   takesQuotes: boolean;
   noQuotes: Treatment;
+  plainValue: boolean;
   comparesNumbers: boolean;
   readsAsText: ((value: string) => boolean) | undefined;
   valueProblem: ((value: string, comparison: Comparison) => string | undefined) | undefined;
@@ -864,13 +866,10 @@ function buildValueTable(values: Record<string, ValueSpec>, marks: RegExp | unde
 const compiledWords = new Map<string, CompiledWord>();
 const displayOptionWords = new Set<string>();
 const switchOptionWords = new Set<string>();
-const plainValueWords = new Set<string>();
-const numberWords = new Set<string>();
 const valueMarks = new Map<string, RegExp>();
 const valueSpellings = new Map<string, ValueTable>();
 let minDisplayOptionLength = Infinity;
 let minSwitchOptionLength = Infinity;
-let minNumberWordLength = Infinity;
 
 for (const [word, spec] of Object.entries(searchWords)) {
   if (spec.kind === "display-option") {
@@ -880,11 +879,6 @@ for (const [word, spec] of Object.entries(searchWords)) {
   if (spec.switches === true) {
     switchOptionWords.add(word);
     if (word.length < minSwitchOptionLength) minSwitchOptionLength = word.length;
-  }
-  if (spec.plainValue === true) plainValueWords.add(word);
-  if (spec.comparesNumbers === true) {
-    numberWords.add(word);
-    if (word.length < minNumberWordLength) minNumberWordLength = word.length;
   }
   if (spec.dropsFromValue) valueMarks.set(word, spec.dropsFromValue);
   const values = spec.values ? buildValueTable(spec.values, spec.dropsFromValue) : undefined;
@@ -896,6 +890,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
   const takesQuotes = spec.takesQuotes !== false;
   const comparesNumbers = spec.comparesNumbers === true;
   compiledWords.set(word, {
+    word,
     defaultTreatment,
     noData,
     isSimpleEquals:
@@ -914,6 +909,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
     noPattern: { kind: "unknown", reason: `${word}: takes no pattern` },
     takesQuotes,
     noQuotes: { kind: "unknown", reason: `${word}: takes no quoted value` },
+    plainValue: spec.plainValue === true,
     comparesNumbers,
     readsAsText: spec.readsAsText,
     valueProblem: spec.valueProblem,
@@ -993,21 +989,64 @@ export function setsNamed(value: string): Read<string[]> {
   return { ok: false, problem: `"${value}" leaves a set blank` };
 }
 
-const wordSpellings = spellings(searchWords, (spelling) => spelling);
+const compiledSpellings = new Map<string, CompiledWord>();
 let maxWordLength = 0;
-for (const key of wordSpellings.keys()) {
-  if (key.length > maxWordLength) maxWordLength = key.length;
+for (const [spelling, canonical] of spellings(searchWords, (spelling) => spelling)) {
+  if (spelling.length > maxWordLength) maxWordLength = spelling.length;
+  compiledSpellings.set(spelling, compiledWords.get(canonical)!);
 }
 
-// The canonical search word for a word as typed (`type` gives `t`, and `flavor_text`
-// `ft`), if there is one.
-export function canonicalWord(typed: string): string | undefined {
+interface CompiledSpelling {
+  typed: string;
+  spec: CompiledWord;
+}
+
+// Base-27 bijective encoding for 1..6 lowercase ASCII letters (`a`=1..`z`=26, max 27^6-1,
+// which fits in a 31-bit SMI), so the reader resolves known short words without slicing
+// or string hashing.
+function packLowerAscii(text: string): number {
+  let code = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    code = code * 27 + (text.charCodeAt(i) - 96);
+  }
+  return code;
+}
+
+// Direct lookup table for 1..2 letter lowercase ASCII search words (indices 1..728).
+export const SHORT_ARRAY_SPELLINGS: (CompiledSpelling | undefined)[] = new Array<
+  CompiledSpelling | undefined
+>(27 * 27);
+// SMI-keyed lookup map for 3..6 letter lowercase ASCII search words.
+export const SHORT_MAP_SPELLINGS = new Map<number, CompiledSpelling>();
+
+for (const [spelling, spec] of compiledSpellings) {
+  if (spelling.length > 6) continue;
+  let allLower = true;
+  for (let i = 0; i < spelling.length; i += 1) {
+    const c = spelling.charCodeAt(i);
+    if (c < 97 || c > 122) {
+      allLower = false;
+      break;
+    }
+  }
+  if (!allLower) continue;
+  const entry: CompiledSpelling = { typed: spelling, spec };
+  const packed = packLowerAscii(spelling);
+  if (spelling.length <= 2) SHORT_ARRAY_SPELLINGS[packed] = entry;
+  else SHORT_MAP_SPELLINGS.set(packed, entry);
+}
+
+// The compiled search word for a word as typed (`type` gives `t`, and `flavor_text`
+// `ft`), if there is one. When `pureLower` is true, the caller has checked that every
+// character in `typed` is `[a-z]`, so no case folding or mark stripping can match.
+export function resolveSearchWord(typed: string, pureLower = false): CompiledWord | undefined {
   const len = typed.length;
   if (len === 0) return undefined;
   if (len <= maxWordLength) {
-    const direct = wordSpellings.get(typed);
+    const direct = compiledSpellings.get(typed);
     if (direct !== undefined) return direct;
   }
+  if (pureLower) return undefined;
   let hasUpper = false;
   let hasMark = false;
   for (let i = 0; i < len; i += 1) {
@@ -1018,14 +1057,14 @@ export function canonicalWord(typed: string): string | undefined {
   if (!hasUpper && !hasMark) return undefined;
   const lower = hasUpper ? typed.toLowerCase() : typed;
   if (hasUpper && lower.length <= maxWordLength) {
-    const word = wordSpellings.get(lower);
-    if (word !== undefined) return word;
+    const spec = compiledSpellings.get(lower);
+    if (spec !== undefined) return spec;
   }
   if (!hasMark) return undefined;
   const droppedText = withoutUnderscoresAndHyphens(lower);
   if (droppedText.length > maxWordLength) return undefined;
-  const dropped = wordSpellings.get(droppedText);
-  return dropped !== undefined && compiledWords.get(dropped)?.dropsFromName ? dropped : undefined;
+  const dropped = compiledSpellings.get(droppedText);
+  return dropped?.dropsFromName ? dropped : undefined;
 }
 
 // The listed value of `word` that `typed` spells (`edh` gives `commander` for f:,
@@ -1058,12 +1097,11 @@ export function readsNoNumber(term: Pick<Term, "word" | "value" | "form">): bool
   return spec !== undefined && compiledReadsNoNumber(spec, term.value, term.form);
 }
 
-// Where the reader ends the canonical word's plain value, or undefined where it keeps it
-// whole: a number word's after its first number, or after the stat it names when no
-// number comes first, as every number word compares with a stat (`t:creature
-// date<2026-11-01 usd>toux` and `usd>tou x` give 223 cards on Scryfall; #628).
-export function leadingValue(word: string, value: string): string | undefined {
-  if (word.length < minNumberWordLength || !numberWords.has(word)) return undefined;
+// Where the reader ends a number word's plain value, or undefined where it keeps it
+// whole: after its first number, or after the stat it names when no number comes first,
+// as every number word compares with a stat (`t:creature date<2026-11-01 usd>toux` and
+// `usd>tou x` give 223 cards on Scryfall; #628).
+export function leadingValue(value: string): string | undefined {
   const number = leadingNumber(value);
   if (number !== undefined) return number;
   if (value.length === 0) return undefined;
@@ -1084,18 +1122,15 @@ export function leadingValue(word: string, value: string): string | undefined {
   return undefined;
 }
 
-// Whether the reader reads the canonical word's value as plain text where it starts
-// with a slash, not as a pattern (reader.ts).
-export function readsPlainValue(word: string): boolean {
-  return plainValueWords.has(word);
-}
-
 // How search treats a term, from its canonical search word (or the word as typed
-// when there is none), comparison, value and how the value was written.
-export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "form">): Treatment {
-  const { word, comparison, value } = term;
-  if (word === "name" && (comparison === ":" || comparison === "=")) return SEARCHED;
-  const spec = compiledWords.get(word);
+// when there is none), compiled word spec, comparison, value and how the value was written.
+export function treatTerm(
+  word: string,
+  spec: CompiledWord | undefined,
+  comparison: Comparison,
+  value: string,
+  form: Term["form"],
+): Treatment {
   if (!spec) return { kind: "unknown", reason: `unknown search word "${word}"` };
   if (spec.isSimpleEquals && (comparison === ":" || comparison === "=")) return SEARCHED;
   if (spec.noData) return spec.defaultTreatment;
@@ -1108,17 +1143,17 @@ export function treatTerm(term: Pick<Term, "word" | "comparison" | "value" | "fo
           : spec.comparisons!.includes(comparison);
     if (!accepted) return spec.badComparison!;
   }
-  if (term.form !== "plain") {
-    if (term.form === "regex" && !spec.patterns) return spec.noPattern;
-    if (term.form === "quoted" && !spec.takesQuotes) return spec.noQuotes;
+  if (form !== "plain") {
+    if (form === "regex" && !spec.patterns) return spec.noPattern;
+    if (form === "quoted" && !spec.takesQuotes) return spec.noQuotes;
   }
   if (spec.comparesNumbers) {
-    if (compiledReadsNoNumber(spec, value, term.form)) {
+    if (compiledReadsNoNumber(spec, value, form)) {
       if (comparison !== ":" && comparison !== "=") return spec.defaultTreatment;
-      const why = term.form === "quoted" ? "is in quotes" : "has a plus sign";
+      const why = form === "quoted" ? "is in quotes" : "has a plus sign";
       return { kind: "unknown", reason: `${word}: "${value}" ${why}` };
     }
-    if (term.form === "plain" && isOutOfRange(value)) {
+    if (form === "plain" && isOutOfRange(value)) {
       return { kind: "unknown", reason: `${word}: "${value}" is out of range` };
     }
   }
