@@ -43,6 +43,7 @@ export interface HttpClient {
   getJson(url: string): Promise<unknown>;
   // Sent with `accept` as the Accept header, or */* if none is given.
   getText(url: string, accept?: string): Promise<string>;
+  getResponse(url: string, accept: string): Promise<Response>;
   // A small file held in memory, such as a card image for a browser check.
   getBytes(url: string, accept: string): Promise<Buffer>;
   // Saves the file at `url` to `path`, retrying until it matches `expected`.
@@ -121,6 +122,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       const response = await request(url, accept);
       return response.text();
     },
+
+    getResponse: request,
 
     async getBytes(url, accept) {
       const response = await request(url, accept);

@@ -4,6 +4,7 @@ import {
   BrakeError,
   describeLetThrough,
   safetyBrake,
+  type BrakeCheck,
   type BrakeLimit,
   type BrakeShare,
 } from "@/lib/safety-brake";
@@ -12,15 +13,18 @@ import {
 // That the Scryfall, price and tag imports each stop inside their run's transaction,
 // changing nothing, is shown in their own import tests.
 
-const stopped = (shares: readonly BrakeShare[], limit: BrakeLimit) => {
+const stoppedBy = (checks: readonly BrakeCheck[]) => {
   try {
-    safetyBrake(shares, limit, { allowMissing: false });
+    safetyBrake(checks, { allowMissing: false });
   } catch (error) {
     if (error instanceof BrakeError) return error;
     throw error;
   }
   throw new Error("the brake let it through");
 };
+
+const stopped = (shares: readonly BrakeShare[], limit: BrakeLimit) =>
+  stoppedBy([{ limit, shares }]);
 
 describe("each source's limit", () => {
   // Just under each limit trips nothing; just over it stops the run.
@@ -64,7 +68,7 @@ describe("each source's limit", () => {
 
     it(`${source}: ${under} of ${outOf} ${what} go, ${over} stop the run`, () => {
       const underShare = { what, wouldGo: under, outOf };
-      expect(safetyBrake([underShare], limit, { allowMissing: false })).toEqual([]);
+      expect(safetyBrake([{ limit, shares: [underShare] }], { allowMissing: false })).toEqual([]);
 
       const overShare = { what, wouldGo: over, outOf };
       const brake = stopped([overShare], limit);
@@ -73,14 +77,18 @@ describe("each source's limit", () => {
 
     it(`${source}: --allow-missing lets ${over} of ${outOf} ${what} through, in the one shape`, () => {
       const overShare = { what, wouldGo: over, outOf };
-      expect(safetyBrake([overShare], limit, { allowMissing: true })).toEqual([overShare]);
+      expect(safetyBrake([{ limit, shares: [overShare] }], { allowMissing: true })).toEqual([
+        overShare,
+      ]);
     });
   }
 
   it("never trips with nothing stored", () => {
     for (const limit of Object.values(BRAKE_LIMITS)) {
       expect(
-        safetyBrake([{ what: "tags", wouldGo: 0, outOf: 0 }], limit, { allowMissing: false }),
+        safetyBrake([{ limit, shares: [{ what: "tags", wouldGo: 0, outOf: 0 }] }], {
+          allowMissing: false,
+        }),
       ).toEqual([]);
     }
   });
@@ -110,7 +118,36 @@ describe("the message", () => {
     const one = stopped([tags, quiet], BRAKE_LIMITS.tags);
     expect(one.message).toMatch(/^safety brake: 1 of 5 function tags \(20\.0%\) would go,/);
     expect(one.counts).toEqual({ brakeStopped: [tags] });
-    expect(safetyBrake([tags, quiet], BRAKE_LIMITS.tags, { allowMissing: true })).toEqual([tags]);
+    const letThrough = safetyBrake([{ limit: BRAKE_LIMITS.tags, shares: [tags, quiet] }], {
+      allowMissing: true,
+    });
+    expect(letThrough).toEqual([tags]);
+  });
+
+  it("names each limit that trips in its own clause, and logs every share that tripped", () => {
+    const fewer = { what: "TCGplayer prices", wouldGo: 6, outOf: 100 };
+    const unlinked = { what: "TCGplayer prices linked to no printing", wouldGo: 10, outOf: 94 };
+    const quietUnlinked = { ...unlinked, wouldGo: 9 };
+    const prices = (unlinkedShare: BrakeShare) => [
+      { limit: BRAKE_LIMITS.prices, shares: [fewer] },
+      { limit: BRAKE_LIMITS.unlinkedPrices, shares: [unlinkedShare] },
+    ];
+
+    const both = stoppedBy(prices(unlinked));
+    expect(both.message).toBe(
+      "safety brake: 6 of 100 TCGplayer prices (6.0%) would go and the run found 10 of 94 " +
+        "TCGplayer prices linked to no printing (10.6%), so nothing was changed. " +
+        "If each is real, rerun with --allow-missing.",
+    );
+    expect(both.counts).toEqual({ brakeStopped: [fewer, unlinked] });
+    expect(safetyBrake(prices(unlinked), { allowMissing: true })).toEqual([fewer, unlinked]);
+
+    const one = stoppedBy(prices(quietUnlinked));
+    expect(one.message).toBe(
+      "safety brake: 6 of 100 TCGplayer prices (6.0%) would go, so nothing was changed. " +
+        "If the drop is real, rerun with --allow-missing.",
+    );
+    expect(one.counts).toEqual({ brakeStopped: [fewer] });
   });
 
   it("says what --allow-missing let through, the same way for the Scryfall, price and tag imports", () => {
@@ -128,6 +165,13 @@ describe("the message", () => {
     expect(stopped([unlinked], BRAKE_LIMITS.unlinkedPrices).message).toBe(
       "safety brake: the run found 1507 of 150673 TCGplayer prices linked to no printing " +
         "(1.0002%), so nothing was changed. If that is real, rerun with --allow-missing.",
+    );
+  });
+
+  it("names a share whose counts are too big to multiply exactly", () => {
+    const huge = Number.MAX_SAFE_INTEGER;
+    expect(describeLetThrough({ what: "rows", wouldGo: huge, outOf: huge })).toMatch(
+      /^--allow-missing let 9007199254740991 of 9007199254740991 rows \(100\.0+%\) go$/,
     );
   });
 
