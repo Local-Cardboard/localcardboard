@@ -303,6 +303,20 @@ describe("extras", () => {
     expect(await names("e:h_ho")).toEqual([]);
     expect(await names("set:h-ho include:extras")).toEqual(["Gifts Given", "Treasure"]);
   });
+
+  it("show for each set s: names by its code between commas (#635)", async () => {
+    // Scryfall: s:sld,m19 gives 2,125 cards and s:secretlair,m19 2,088, the 37 fewer
+    // that s:secretlair gives than s:sld; s:sld, gives s:sld's 1,859 (Nov 24, 2026).
+    for (const text of ["s:hho,ugl", "s:ugl,hho", "s:HHO,"]) {
+      expect(
+        (await names(text)).filter((name) => name !== "Blacker Lotus"),
+        text,
+      ).toEqual(["Gifts Given", "Treasure"]);
+    }
+    expect(await names("s:ugl,hho")).toContain("Blacker Lotus");
+    expect(await names('s:"Happy Holidays,ugl"')).toEqual(["Blacker Lotus"]);
+    expect(await names("s:h_ho,ugl")).toEqual(["Blacker Lotus"]);
+  });
 });
 
 describe("include:extras", () => {

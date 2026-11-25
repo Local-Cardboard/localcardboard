@@ -86,6 +86,55 @@ describe("s (set)", () => {
   });
 });
 
+describe("s: with sets between commas (#635)", () => {
+  const both = ["Cloud Sprite 10e 75", "Pestilence Demon roe 124"];
+
+  it("finds the printings in any of the sets, each named as s: names one", async () => {
+    // Scryfall: t:dragon s:dtk,m19, e:, set:, edition:, S:DTK,M19, s=, s:d.tk,m19,
+    // s:"dtk, m19", s:dragons,m19 and s:"dragons of tarkir,m19" give s:dtk's 26 cards and
+    // s:m19's 13, 39 in all, as (s:dtk or s:m19) does (Nov 24, 2026).
+    for (const text of [
+      "s:10e,roe",
+      "e:ROE,10E",
+      "set=10e,roe",
+      's:"10e, roe"',
+      "s:1.0e,r_oe",
+      "edition:tenth,riseoftheeldrazi",
+      's:"tenth,rise of the eldrazi"',
+    ]) {
+      expect(await printings(text), text).toEqual(both);
+    }
+  });
+
+  it("finds nothing for a set no printing has, and leaves out a comma at the end", async () => {
+    // Scryfall: t:dragon s:dtk,zzz, s:dtk,, s:"dtk," and s:dtk,. give s:dtk's 26, and
+    // s:"Warhammer 40,000 Commander" nothing, as s:warhammer40000commander gives 286
+    // (Nov 24, 2026).
+    for (const text of ["s:10e,zzz", "s:10e,", 's:"10e,"', "s:10e,,", "s:10e,."]) {
+      expect(await printings(text), text).toEqual(["Cloud Sprite 10e 75"]);
+      expect((await find(text)).warnings, text).toEqual([]);
+    }
+    expect(await names('s:"Rise of the, Eldrazi"')).toEqual([]);
+  });
+
+  it("is rejected by a minus sign as one set is", async () => {
+    // Scryfall: t:dragon -s:dtk,m19 gives 424 cards, as -s:dtk does: 4 of its dragons
+    // have no printing outside dtk and m19 (Nov 24, 2026).
+    expect(await printings('"pestilence demon" -s:roe,10e')).toEqual([
+      "Pestilence Demon proe 124★",
+    ]);
+  });
+
+  it("ignores a comma with no set before it, with a warning", async () => {
+    // Scryfall: t:dragon s:,dtk, -s:,dtk, s:dtk,,m19 and s:, give t:dragon's 428 cards,
+    // "You must provide at least one set code" (Nov 24, 2026).
+    await expectIgnored("s:,10e", 's: ",10e" has a comma with no set before it');
+    await expectIgnored("-s:,10e", 's: ",10e" has a comma with no set before it');
+    await expectIgnored("e:10e,,roe", 's: "10e,,roe" has a comma with no set before it');
+    await expectIgnored("s:,", 's: "," has a comma with no set before it');
+  });
+});
+
 describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
   it("takes a nickname Scryfall's s: takes for the set, by any set word", async () => {
     // Scryfall: s:tenth, e:TENTH and set:"tenth" give 10e's 368 cards, as s:10e does,
@@ -96,7 +145,7 @@ describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
     expect(await names("s:10th")).toEqual([]);
   });
 
-  it("reads a nickname or name without its spaces, hyphens, underscores, dots, commas and apostrophes", async () => {
+  it("reads a nickname or name without its spaces, hyphens, underscores, dots and apostrophes", async () => {
     // Scryfall: s:khansoftarkir and s:"urzas saga" find the set, as do
     // s:Time.Spiral, s:time_spiral, s:"time-spiral", s:"al-pha" and s:"alpha,"; but
     // s:"al:pha", s:"al/pha" and s:"Alpha!" find nothing (Nov 3, 2026).
