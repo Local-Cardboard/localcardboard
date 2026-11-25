@@ -1,9 +1,50 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFile, cp, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  cp,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { expect, it } from "vitest";
+import {
+  clearDisplayOption,
+  displayOptionsOf,
+  setDisplayOption,
+  type DisplayOptions,
+} from "@/lib/search/display-options";
+import {
+  readAnyLength,
+  readSyntax,
+  unclosedOf,
+  type Join,
+  type Part,
+  type SearchReading,
+  type Term,
+} from "@/lib/search/reader";
+import { canonicalValue, isSwitchOption } from "@/lib/search/words";
+import { writeSearch } from "@/lib/search/writer";
+import {
+  CHECKED_DISPLAY_OPTION_KEYS,
+  CLEARS,
+  optionsBesides,
+  outline,
+  PIECES,
+  sameOptionsBesides,
+  samePart,
+  sameWithout,
+  SETS,
+  unitCountFor,
+  visitUnit,
+  without,
+} from "@/tools/prove-search-text.js";
 
 const proveIn = (checkout: string, ...args: string[]) => {
   const tool = join(checkout, "src/tools/prove-search-text.mjs");
@@ -19,6 +60,72 @@ async function inTemporaryDirectory(body: (directory: string) => Promise<void>) 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+// A checkout of its own for the proof, holding the files it loads, to edit freely.
+async function inCheckoutCopy(body: (checkout: string) => Promise<void>) {
+  await inTemporaryDirectory(async (checkout) => {
+    const loaded = [
+      "src/lib/search",
+      "src/lib/scryfall/languages.ts",
+      "src/tools/prove-search-text.mjs",
+      "src/tools/prove-search-text.ts",
+      "tsconfig.json",
+    ];
+    for (const path of loaded) await cp(path, join(checkout, path), { recursive: true });
+    await symlink(resolve("node_modules"), join(checkout, "node_modules"));
+    await body(checkout);
+  });
+}
+
+interface Replacement {
+  file: string;
+  find: string;
+  replace: string;
+}
+
+// Makes the replacement in the checkout's file, and returns what puts the file back.
+async function replaceIn(checkout: string, { file, find, replace }: Replacement) {
+  const path = join(checkout, file);
+  const original = await readFile(path, "utf8");
+  expect(original).toContain(find);
+  await writeFile(path, original.replace(find, replace));
+  return () => writeFile(path, original);
+}
+
+// Every text of the prefix and up to `remaining` pieces more, in visiting order.
+function extensionsOf(prefix: string, remaining: number): string[] {
+  const texts: string[] = [];
+  const walk = (current: string, left: number) => {
+    texts.push(current);
+    if (left === 0) return;
+    for (const piece of PIECES) walk(current + piece, left - 1);
+  };
+  walk(prefix, remaining);
+  return texts;
+}
+
+function visited(unit: number, most: number): string[] {
+  const texts: string[] = [];
+  const checked = visitUnit(unit, most, (text) => {
+    texts.push(text);
+    return 1;
+  });
+  expect(checked).toBe(texts.length);
+  return texts;
+}
+
+function textsOfUpTo(most: number): string[] {
+  const units = unitCountFor(most);
+  return Array.from({ length: units }, (_, unit) => visited(unit, most)).flat();
+}
+
+function expectSameTexts(actual: string[], expected: string[], what: string) {
+  expect(actual.length, what).toBe(expected.length);
+  expect(
+    actual.findIndex((text, i) => text !== expected[i]),
+    `${what}: first differing text`,
+  ).toBe(-1);
 }
 
 it.each([
@@ -88,16 +195,7 @@ it("hashes the files the proof runs: the same in another checkout, and changed b
   const here = prove("--inputs-hash");
   expect(here).toMatchObject({ code: 0, err: "", out: expect.stringMatching(/^[0-9a-f]{64}\n$/) });
 
-  await inTemporaryDirectory(async (checkout) => {
-    const loaded = [
-      "src/lib/search",
-      "src/lib/scryfall/languages.ts",
-      "src/tools/prove-search-text.mjs",
-      "src/tools/prove-search-text.ts",
-      "tsconfig.json",
-    ];
-    for (const path of loaded) await cp(path, join(checkout, path), { recursive: true });
-    await symlink(resolve("node_modules"), join(checkout, "node_modules"));
+  await inCheckoutCopy(async (checkout) => {
     expect(proveIn(checkout, "--inputs-hash")).toEqual(here);
 
     await appendFile(join(checkout, "src/lib/search/writer.ts"), "// a comment\n");
@@ -155,5 +253,458 @@ it("has a usual entry in the coverage record for the files as they are", () => {
     code: 0,
     err: "",
     out: expect.stringContaining("for these files"),
+  });
+});
+
+it("visits the exact same multiset of texts as a nested piece enumeration", () => {
+  for (const most of [0, 1, 2, 3]) {
+    expectSameTexts(
+      textsOfUpTo(most).sort(),
+      extensionsOf("", most).sort(),
+      `up to ${most} pieces`,
+    );
+  }
+});
+
+it.each([
+  { most: 4, remaining: 2 },
+  { most: 5, remaining: 3 },
+])(
+  "visits, for a unit of up to $most pieces, its two pieces and every $remaining more in order",
+  ({ most, remaining }) => {
+    const units = unitCountFor(most);
+    for (const unit of [1, Math.floor(units / 2), units - 1]) {
+      const [twoPieces, ...none] = visited(unit, 2);
+      expect(none).toEqual([]);
+      const actual = visited(unit, most);
+      expectSameTexts(actual, extensionsOf(twoPieces!, remaining), `unit ${unit} of ${most}`);
+    }
+  },
+);
+
+// The comparators' reference, written apart from the proof's own code: plain values to
+// compare whole.
+interface Asked {
+  word: string;
+  value: string | undefined;
+  isSwitch: boolean;
+}
+
+const isTermFor =
+  ({ word, value }: Asked) =>
+  (term: Term) =>
+    term.word === word &&
+    (value === undefined || !isSwitchOption(word) || canonicalValue(word, term.value) === value);
+
+const meaningOf = ({ word, typed, comparison, value, form, exact, negated }: Term) => ({
+  word,
+  typed: exact ? "" : typed,
+  comparison: !exact && typed !== "" ? comparison : undefined,
+  value,
+  form,
+  exact,
+  negated,
+});
+
+type Rest = ReturnType<typeof meaningOf> | { join: Join; negated: boolean; parts: Rest[] };
+
+// The part without the terms `dropped` names. A group left with one part is that part,
+// under the group's minus sign too, and one left with none is nothing.
+function restOf(part: Part | null, dropped: (term: Term) => boolean): Rest | null {
+  if (!part) return null;
+  if (part.type === "term") return dropped(part) ? null : meaningOf(part);
+  const parts = part.parts.map((child) => restOf(child, dropped)).filter((kept) => kept !== null);
+  if (parts.length === 0) return null;
+  if (parts.length > 1) return { join: part.join, negated: part.negated, parts };
+  const only = parts[0]!;
+  return { ...only, negated: only.negated !== part.negated };
+}
+
+function otherOptionsOf(options: DisplayOptions, asked: Asked) {
+  const { word, value } = asked;
+  const isFor = isTermFor(asked);
+  const others = (terms: Term[]) =>
+    terms.filter((term) => !isFor(term)).map((term) => ({ ...meaningOf(term), negated: false }));
+  return {
+    order: word === "order" ? null : options.order,
+    direction: word === "order" || word === "direction" ? null : options.direction,
+    prefer: word === "prefer" ? null : options.prefer,
+    unique: word === "unique" ? null : options.unique,
+    unstockedShown: value === "unstocked" ? null : options.unstockedShown,
+    extrasShown: word === "unique" || value === "extras" ? null : options.extrasShown,
+    replaced: others(options.replaced),
+    bracketed: others(options.bracketed),
+  };
+}
+
+interface Read {
+  reading: SearchReading;
+  options: DisplayOptions;
+}
+
+const read = (text: string): Read => {
+  const reading = readAnyLength(text);
+  return { reading, options: displayOptionsOf(reading) };
+};
+
+const ASKED: Asked[] = [...SETS, ...CLEARS];
+
+// Brackets inside brackets with minus signs before them, where taking a display option
+// out leaves a group of one part more than once over, and display options by an alias,
+// a shorthand or in another case.
+const NESTED = [
+  "a",
+  "-a",
+  "a b",
+  "(a or b)",
+  "-(a or b)",
+  "-(a (-b or c))",
+  "-(a (-(b order:cmc) or c))",
+  "-(-(a or (order:cmc)))",
+  "-(order:cmc (a or order:usd))",
+  "((order:cmc))",
+  "((-order:cmc))",
+  "-(include:unstocked order:cmc)",
+  "-(a -(b -(c order:cmc)))",
+  "-(a -(-(order:cmc) b))",
+  "-((a or b) order:cmc)",
+  "-(-(-(a or b) include:extras) direction:desc)",
+  "(a or (b (order:cmc or -include:extra)))",
+  "a -(order:cmc direction:desc) b",
+  "a -(++ (b or @@))",
+  "include:EXTRAS a",
+  "a include:extra",
+  "a -include:Unstocked",
+  "a include:unstoc\u212Aed",
+  "SORT:usd a",
+  'a order:"cmc"',
+  "a unique:Art prefer:OLDEST",
+];
+
+it("judges two readings the same as a reference written apart from the proof does", () => {
+  const twoPieces = textsOfUpTo(2).map(read);
+  const nested = NESTED.map(read);
+  const pairs: [Read, Read][] = [];
+  for (const [index, one] of twoPieces.entries()) {
+    pairs.push([one, twoPieces[(index + 13) % twoPieces.length]!]);
+  }
+  for (const one of nested) for (const other of nested) pairs.push([one, other]);
+
+  const disagreements: string[] = [];
+  const verdicts = { same: 0, different: 0 };
+  const judge = (a: Read, b: Read, asked: Asked) => {
+    const { word, value, isSwitch } = asked;
+    const isFor = isTermFor(asked);
+    const rest = isDeepStrictEqual(restOf(a.reading.root, isFor), restOf(b.reading.root, isFor));
+    const others = isDeepStrictEqual(
+      otherOptionsOf(a.options, asked),
+      otherOptionsOf(b.options, asked),
+    );
+    verdicts[rest ? "same" : "different"] += 1;
+    verdicts[others ? "same" : "different"] += 1;
+    const agrees =
+      sameWithout(a.reading.root, b.reading.root, word, value, isSwitch) === rest &&
+      (without(a.reading.root, word, value, isSwitch) ===
+        without(b.reading.root, word, value, isSwitch)) ===
+        rest &&
+      sameOptionsBesides(a.options, b.options, word, value, isSwitch) === others &&
+      (optionsBesides(a.options, word, value, isSwitch) ===
+        optionsBesides(b.options, word, value, isSwitch)) ===
+        others;
+    if (!agrees) {
+      const besides = value === undefined ? `${word}:` : `${word}:${value}`;
+      disagreements.push(`${a.reading.text} | ${b.reading.text} | besides ${besides}`);
+    }
+  };
+
+  const judgeWhole = ({ reading: a }: Read, { reading: b }: Read) => {
+    const whole = isDeepStrictEqual(
+      restOf(a.root, () => false),
+      restOf(b.root, () => false),
+    );
+    verdicts[whole ? "same" : "different"] += 1;
+    if (samePart(a.root, b.root) !== whole || (outline(a.root) === outline(b.root)) !== whole) {
+      disagreements.push(`${a.text} | ${b.text} | whole`);
+    }
+  };
+
+  for (const one of [...twoPieces, ...nested]) {
+    const { text, root } = one.reading;
+    judgeWhole(one, read(writeSearch(root)));
+    for (const set of SETS) judge(one, read(setDisplayOption(text, set.word, set.value)), set);
+    for (const clear of CLEARS) {
+      judge(one, read(clearDisplayOption(text, clear.word, clear.value)), clear);
+    }
+  }
+  for (const [a, b] of pairs) {
+    judgeWhole(a, b);
+    for (const asked of ASKED) judge(a, b, asked);
+  }
+
+  expect(disagreements).toEqual([]);
+  // Each verdict many times over: agreeing on one alone would show little.
+  expect(verdicts.same).toBeGreaterThan(1000);
+  expect(verdicts.different).toBeGreaterThan(1000);
+});
+
+it("tells apart two sets of display options that differ in any one field", () => {
+  const emptyOptions = displayOptionsOf(readAnyLength(""));
+  expect(Object.keys(emptyOptions).sort()).toEqual(Object.keys(CHECKED_DISPLAY_OPTION_KEYS).sort());
+
+  const base = displayOptionsOf(
+    readAnyLength("order:cmc direction:desc prefer:oldest unique:prints include:unstocked a"),
+  );
+  const sampleTerm = readAnyLength("order:cmc").terms[0]!;
+  const fieldMutations: Partial<DisplayOptions>[] = [
+    { order: "usd" },
+    { direction: "asc" },
+    { prefer: "newest" },
+    { unique: "art" },
+    { unstockedShown: false },
+    { extrasShown: true },
+    { replaced: [sampleTerm] },
+    { bracketed: [sampleTerm] },
+  ];
+  for (const patch of fieldMutations) {
+    const mutated: DisplayOptions = { ...base, ...patch };
+    for (const asked of ASKED) {
+      const { word, value, isSwitch } = asked;
+      const others = isDeepStrictEqual(otherOptionsOf(base, asked), otherOptionsOf(mutated, asked));
+      expect(sameOptionsBesides(base, mutated, word, value, isSwitch)).toBe(others);
+      expect(
+        optionsBesides(base, word, value, isSwitch) ===
+          optionsBesides(mutated, word, value, isSwitch),
+      ).toBe(others);
+    }
+  }
+});
+
+// Texts where a value is cut short, or a quote or a slash decides what stays open.
+const CUT_SHORT = [
+  "",
+  " ",
+  '("a',
+  "((a",
+  "o:/a\\/b/(c",
+  'c:/"x',
+  "a\u2011b (order:cmc",
+  '“hello" (a',
+  "‘hello' (a",
+  "sort=usd direction:desc ++ include:unstocked include:extras",
+  "a \u212A order:usd",
+  "-(order:cmc a)",
+  "cn:8o:/a(b/",
+  'cn:8"a (b',
+  '-cn:8"a',
+  '-cn:8"a (b',
+  'not:x"a',
+  "not:x'a(b",
+  'is:foil-a"b',
+  'is:foil--"a',
+  "is:foil-a",
+  'is>foil."a',
+  'pow>tou"a',
+  'pow>toughness"a (',
+  'POW>TOU"a',
+  '-pow>tou"a',
+  'usd>tou"a',
+  'usd>cmc"a',
+  'pow=x"a(',
+  'pow=."a',
+  'pow=-.5"a',
+  'o:"\u2011-"',
+  'o:"\u2011-" (a',
+  '(o:\u2011"a',
+  "t:b/(a",
+  "o:/a(",
+  "c:/a(b/",
+  "c:/a(b",
+  '!"a(',
+  "!'a(",
+  '(-"a',
+  'a"b(c',
+  "(a'b'(c",
+  "((a) or (b",
+  "(a) 'b (c",
+  "(a)/(b",
+  "(a) ’b) (c",
+];
+
+it("keeps unclosedOf and readSyntax equivalent to readAnyLength on every text of two pieces and on values cut short", () => {
+  const withoutTreatment = (reading: object) =>
+    JSON.stringify(reading, (key, value: unknown) => (key === "treatment" ? undefined : value));
+
+  const wrong: string[] = [];
+  for (const text of [...textsOfUpTo(2), ...CUT_SHORT]) {
+    const full = readAnyLength(text);
+    if (withoutTreatment(readSyntax(text)) !== withoutTreatment(full)) {
+      wrong.push(`readSyntax(${JSON.stringify(text)})`);
+    }
+    if (unclosedOf(text) !== full.unclosed) wrong.push(`unclosedOf(${JSON.stringify(text)})`);
+    for (let end = 0; end <= text.length; end += 1) {
+      if (unclosedOf(text, end) !== readAnyLength(text.slice(0, end)).unclosed) {
+        wrong.push(`unclosedOf(${JSON.stringify(text)}, ${end})`);
+      }
+    }
+  }
+  expect(wrong).toEqual([]);
+});
+
+const CLEAR_EDIT = "if (!doomed) return text;\n  return edit(text, deletions(reading, doomed));";
+
+// Taking a term out no longer leaves a space where its neighbours would touch.
+const JOINS_NEIGHBOURS: Replacement = {
+  file: "src/lib/search/display-options.ts",
+  find: "return !isSpaceAt(text, start - 1) && !isSpaceAt(text, end);",
+  replace: "return false;",
+};
+
+it("reports BROKEN on every property when search-text code is broken", async () => {
+  await inCheckoutCopy(async (checkout) => {
+    const mutants: Array<Replacement & { text: string; property: string }> = [
+      {
+        file: "src/lib/search/reader.ts",
+        find: "span: { start, end },",
+        replace: "span: { start, end: start },",
+        text: "a",
+        property: "reads-any-text",
+      },
+      {
+        file: "src/lib/search/writer.ts",
+        find: 'return root ? writePart(root, undefined) : "";',
+        replace: 'return root ? "a" : "";',
+        text: "t:b",
+        property: "writes-back-the-same",
+      },
+      {
+        file: "src/lib/search/display-options.ts",
+        find: "const termText = plainTerm ?? `${word}:${canonical}`;",
+        replace: "return text; const termText = plainTerm ?? `${word}:${canonical}`;",
+        text: "a",
+        property: "set-takes-effect",
+      },
+      {
+        file: "src/lib/search/display-options.ts",
+        find: "return text.length === 0 ? termText : appendText(text, unclosedOf(text), termText);",
+        replace: "return termText;",
+        text: "a",
+        property: "set-keeps-the-search",
+      },
+      {
+        file: "src/lib/search/display-options.ts",
+        find: "return text.length === 0 ? termText : appendText(text, unclosedOf(text), termText);",
+        replace: 'return text.replace("include:extras", "") + " " + termText;',
+        text: "a include:extras",
+        property: "set-keeps-the-search",
+      },
+      {
+        file: "src/lib/search/display-options.ts",
+        find: "  if (\n    plainTerm !== undefined &&\n    text.length >= entry.plainTermLen &&\n    text.charCodeAt(text.length - 1) === entry.plainTermLastCode &&\n    alreadyAtEnd(text, info, switchMention, plainTerm)\n  ) {\n    return text;\n  }",
+        replace:
+          '  if (\n    plainTerm !== undefined &&\n    text.length >= entry.plainTermLen &&\n    text.charCodeAt(text.length - 1) === entry.plainTermLastCode &&\n    alreadyAtEnd(text, info, switchMention, plainTerm)\n  ) {\n    return text + " ";\n  }',
+        text: "a",
+        property: "set-twice-is-once",
+      },
+      {
+        file: "src/lib/search/display-options.ts",
+        find: CLEAR_EDIT,
+        replace: "if (!doomed) return text;\n  return text;",
+        text: "a order:cmc",
+        property: "clear-removes",
+      },
+      {
+        file: "src/lib/search/display-options.ts",
+        find: CLEAR_EDIT,
+        replace: 'if (!doomed) return text;\n  return "";',
+        text: "a order:cmc",
+        property: "clear-keeps-the-search",
+      },
+      {
+        ...JOINS_NEIGHBOURS,
+        text: "a(order:cmc)b",
+        property: "clear-keeps-the-search",
+      },
+      {
+        file: "src/lib/search/display-options.ts",
+        find: "if (info && !mightMentionInfo(text, info, switchMention)) return text;",
+        replace: 'if (info && !mightMentionInfo(text, info, switchMention)) return text + " ";',
+        text: "a order:cmc",
+        property: "clear-twice-is-once",
+      },
+    ];
+
+    for (const mutant of mutants) {
+      const putBack = await replaceIn(checkout, mutant);
+      try {
+        const ran = proveIn(checkout, "--text", mutant.text);
+        expect(ran.code, `mutant for ${mutant.property} should fail`).toBe(1);
+        expect(ran.out).toContain(`BROKEN  ${mutant.property}:`);
+      } finally {
+        await putBack();
+      }
+    }
+  });
+}, 30_000);
+
+it("reports the same breaks across three worker threads as on one, and writes no record", async () => {
+  await inCheckoutCopy(async (checkout) => {
+    // Up to three pieces: 52,060 texts, enough for several worker threads to share and merge.
+    await replaceIn(checkout, {
+      file: "src/tools/prove-search-text.ts",
+      find: "const MAX_PIECES = 4;",
+      replace: "const MAX_PIECES = 3;",
+    });
+    await replaceIn(checkout, {
+      file: "src/lib/search/display-options.ts",
+      find: CLEAR_EDIT,
+      replace: 'if (!doomed) return text;\n  return "";',
+    });
+
+    const recordFile = join(checkout, "broken-coverage.json");
+    const one = proveIn(checkout, "--workers", "1");
+    const three = proveIn(
+      checkout,
+      "--workers",
+      "3",
+      "--write-record",
+      "--record-file",
+      recordFile,
+    );
+
+    expect(one.code).toBe(1);
+    expect(three.code).toBe(1);
+    expect(one.err).toBe("");
+    expect(three.err).toBe("");
+    expect(three.out).toContain(`Wrote no usual entry to ${recordFile}: a property is broken.`);
+    expect(await readdir(checkout)).not.toContain("broken-coverage.json");
+
+    const normalize = (out: string) =>
+      out
+        .replace(/ in [\d.]+ s\n/, "\n")
+        .replace(`Wrote no usual entry to ${recordFile}: a property is broken.\n`, "");
+    const normalizedOne = normalize(one.out);
+    expect(normalizedOne).toContain("52,060 texts checked");
+    expect(normalizedOne).toMatch(
+      /BROKEN {2}clear-keeps-the-search:.*\n {8}\d{1,3}(,\d{3})+ breaks/,
+    );
+    expect(normalize(three.out)).toBe(normalizedOne);
+  });
+}, 30_000);
+
+it("runs nothing in a worker thread that isn't the proof's own", async () => {
+  await inCheckoutCopy(async (checkout) => {
+    const launcher = 'workerData: { mode: "main", inputsSha256: hash.digest("hex"), inputFiles },';
+    for (const payload of ['{ task: "another tool\'s" }', '{ mode: "main" }']) {
+      const putBack = await replaceIn(checkout, {
+        file: "src/tools/prove-search-text.mjs",
+        find: launcher,
+        replace: `workerData: ${payload},`,
+      });
+      try {
+        expect(proveIn(checkout, "--inputs-hash")).toEqual({ code: 0, out: "", err: "" });
+      } finally {
+        await putBack();
+      }
+    }
   });
 });

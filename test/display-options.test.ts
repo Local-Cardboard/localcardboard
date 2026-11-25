@@ -459,6 +459,11 @@ describe("turning the switch off", () => {
     expect(off("bolt INCLUDE:Unstocked")).toBe("bolt");
   });
 
+  it("removes one typed with a Kelvin sign for its k, which reads as unstocked", () => {
+    expect(readDisplayOptions("bolt include:unstoc\u212Aed").unstockedShown).toBe(true);
+    expect(off("bolt include:unstoc\u212Aed")).toBe("bolt");
+  });
+
   it("leaves include:extras alone", () => {
     expect(off("bolt include:extras include:unstocked")).toBe("bolt include:extras");
   });

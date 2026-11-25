@@ -15,8 +15,10 @@ export const STAT_WORDS = {
 
 export type Stat = keyof typeof STAT_WORDS;
 
+const statWordSet = new Set<string>(Object.keys(STAT_WORDS));
+
 export function isStat(word: string): word is Stat {
-  return Object.hasOwn(STAT_WORDS, word);
+  return statWordSet.has(word);
 }
 
 export const MANA_VALUE_ALIASES = ["manavalue", "cmc"] as const;
@@ -34,7 +36,17 @@ for (const spelling of ["mv", ...MANA_VALUE_ALIASES]) sideSpellings.set(spelling
 // Scryfall ends a number word's value: pow>toux is pow>tou x, pow>toughnessx
 // pow>toughness x, pow>touc pow>tou c and usd>toux usd>tou x (Nov 24, 2026).
 const longestFirst = [...sideSpellings.keys()].sort((a, b) => b.length - a.length);
-export const LEADING_SIDE = new RegExp(`^(${longestFirst.join("|")})`, "i");
+const LEADING_SIDE = new RegExp(`^(${longestFirst.join("|")})`, "i");
+const STARTS_A_SIDE = new Uint8Array(128);
+for (const spelling of longestFirst) {
+  STARTS_A_SIDE[spelling.toLowerCase().charCodeAt(0)] = 1;
+  STARTS_A_SIDE[spelling.toUpperCase().charCodeAt(0)] = 1;
+}
+
+export function leadingSide(value: string): string | undefined {
+  const first = value.charCodeAt(0);
+  return first < 128 && STARTS_A_SIDE[first] === 1 ? LEADING_SIDE.exec(value)?.[0] : undefined;
+}
 
 // A number as typed: a run of digits and dots, with an optional minus sign. Scryfall
 // reads the run's leading number, with its decimals, or 0 where it has none: pow=0.5.5
@@ -42,25 +54,82 @@ export const LEADING_SIDE = new RegExp(`^(${longestFirst.join("|")})`, "i");
 // text, for Postgres to read exactly. Scryfall's number words take no plus sign:
 // PLUS_SIGNED finds a value that starts with one and a number, a star or an X, as +1,
 // +0e or +x, which Scryfall keeps whole (research note §2).
-const NUMBER = /^-?[\d.]+$/;
-const LEADING_DIGITS = /^-?(\d+(\.\d*)?|\.\d+)/;
 export const PLUS_SIGNED = /^\+[\d.*x]/i;
 
-// A lone star or X, which Scryfall reads as 0 in every number word, as the lookup columns
-// read a * or X stat (src/db/schema.ts): pow=* and pow=x give pow=0's cards, usd>x
-// usd>0's and cn=x cn=0's (Nov 23 and 24, 2026; research note §2).
-const STAR_OR_X = /^[*x]$/i;
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57;
+}
+
+function isAsciiDigitOrDot(code: number): boolean {
+  return (code >= 48 && code <= 57) || code === 46;
+}
 
 // Where Scryfall ends a number word's plain value: after its number's run of digits and
 // dots, a lone star or X counting as one. The reader reads the rest as more search text:
 // cn:84a is cn:84 a, pow=xx pow=x x, prints>xa prints>x a and pow=.x pow=. x (research
 // note §2).
-export const LEADING_NUMBER = /^(-?[\d.]+|[*x])/i;
+export function leadingNumber(value: string): string | undefined {
+  const len = value.length;
+  if (len === 0) return undefined;
+  const first = value.charCodeAt(0);
+  if (isAsciiDigitOrDot(first)) {
+    let i = 1;
+    while (i < len && isAsciiDigitOrDot(value.charCodeAt(i))) i += 1;
+    return i === len ? value : value.slice(0, i);
+  }
+  if (first === 45) {
+    if (len > 1 && isAsciiDigitOrDot(value.charCodeAt(1))) {
+      let i = 2;
+      while (i < len && isAsciiDigitOrDot(value.charCodeAt(i))) i += 1;
+      return i === len ? value : value.slice(0, i);
+    }
+    return undefined;
+  }
+  if (first === 42 || first === 120 || first === 88) {
+    return len === 1 ? value : value[0]!;
+  }
+  return undefined;
+}
 
-function readNumber(typed: string): Read<string> {
-  if (STAR_OR_X.test(typed)) return { ok: true, value: "0" };
-  if (!NUMBER.test(typed)) return { ok: false, problem: `"${typed}" isn't a number` };
-  return { ok: true, value: LEADING_DIGITS.exec(typed)?.[0] ?? "0" };
+// A lone star or X reads as 0 in every number word, as the lookup columns read a * or X
+// stat (src/db/schema.ts): pow=* and pow=x give pow=0's cards, usd>x usd>0's and cn=x
+// cn=0's (Nov 23 and 24, 2026; research note §2).
+function readNumber(typed: string): string | undefined {
+  const len = typed.length;
+  if (len === 0) return undefined;
+  if (len === 1) {
+    const code = typed.charCodeAt(0);
+    if (isAsciiDigit(code)) return typed;
+    if (code === 42 || code === 120 || code === 88 || code === 46) return "0";
+    return undefined;
+  }
+  let i = typed.charCodeAt(0) === 45 ? 1 : 0;
+  let end = 0;
+  const first = typed.charCodeAt(i);
+  if (isAsciiDigit(first)) {
+    i += 1;
+    while (i < len && isAsciiDigit(typed.charCodeAt(i))) i += 1;
+    if (i < len && typed.charCodeAt(i) === 46) {
+      i += 1;
+      while (i < len && isAsciiDigit(typed.charCodeAt(i))) i += 1;
+    }
+    end = i;
+  } else if (first === 46) {
+    if (i + 1 < len && isAsciiDigit(typed.charCodeAt(i + 1))) {
+      i += 2;
+      while (i < len && isAsciiDigit(typed.charCodeAt(i))) i += 1;
+      end = i;
+    } else {
+      i += 1;
+    }
+  } else {
+    return undefined;
+  }
+  if (i === len) return end === len ? typed : "0";
+  for (; i < len; i += 1) {
+    if (!isAsciiDigitOrDot(typed.charCodeAt(i))) return undefined;
+  }
+  return end === 0 ? "0" : typed.slice(0, end);
 }
 
 // Scryfall ignores a number word's value past 2,461,449,600 either side of 0, read
@@ -69,9 +138,10 @@ function readNumber(typed: string): Read<string> {
 const LARGEST_NUMBER = 2_461_449_600n;
 
 export function isOutOfRange(value: string): boolean {
+  if (value.length <= 9) return false;
   const number = readNumber(value);
-  if (!number.ok) return false;
-  const [whole, fraction = ""] = number.value.replace(/^-/, "").split(".");
+  if (number === undefined) return false;
+  const [whole, fraction = ""] = number.replace(/^-/, "").split(".");
   const size = BigInt(whole || "0");
   return size > LARGEST_NUMBER || (size === LARGEST_NUMBER && /[1-9]/.test(fraction));
 }
@@ -85,7 +155,7 @@ export type ManaValue = StatValue | { kind: "even" | "odd" };
 // against another" and "Where a number word's value ends").
 export function readNumberValue(typed: string): Read<StatValue> {
   const number = readNumber(typed);
-  if (number.ok) return { ok: true, value: { kind: "number", number: number.value } };
+  if (number !== undefined) return { ok: true, value: { kind: "number", number } };
   const stat = sideSpellings.get(typed.toLowerCase());
   if (stat) return { ok: true, value: { kind: "stat", stat } };
   return { ok: false, problem: `"${typed}" isn't a number or a stat` };
@@ -103,6 +173,8 @@ export function readStatValue(typed: string, word: Side): Read<StatValue> {
 }
 
 export function readManaValue(typed: string, comparison: Comparison): Read<ManaValue> {
+  const number = readNumber(typed);
+  if (number !== undefined) return { ok: true, value: { kind: "number", number } };
   const value = typed.toLowerCase();
   if (value === "even" || value === "odd") {
     if (comparison !== ":" && comparison !== "=" && comparison !== "!=") {
@@ -110,7 +182,8 @@ export function readManaValue(typed: string, comparison: Comparison): Read<ManaV
     }
     return { ok: true, value: { kind: value } };
   }
-  const read = readStatValue(typed, "mv");
-  if (read.ok || sideSpellings.has(value)) return read;
+  const stat = sideSpellings.get(value);
+  if (stat === "mv") return { ok: false, problem: "the two sides compare the same stat" };
+  if (stat) return { ok: true, value: { kind: "stat", stat } };
   return { ok: false, problem: `"${typed}" isn't a number, even or odd` };
 }

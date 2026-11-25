@@ -37,14 +37,20 @@ import {
   setDisplayOption,
   type DisplayOptions,
 } from "@/lib/search/display-options";
-import { readAnyLength, type Part, type SearchReading, type Term } from "@/lib/search/reader";
+import {
+  readAnyLength,
+  type Group,
+  type Part,
+  type SearchReading,
+  type Term,
+} from "@/lib/search/reader";
 import { canonicalValue, isSwitchOption } from "@/lib/search/words";
 import { writeSearch } from "@/lib/search/writer";
 
 // What a text is built from. Each piece is here for a rule of the reader or of the
 // display options module: change the list when a rule is added (the skill, "When the
 // code changes").
-const PIECES = [
+export const PIECES = [
   " ",
   "a", // a name word
   "t:b", // a search word that is no display option
@@ -96,9 +102,47 @@ const PIECES = [
 // --deep checks one piece more.
 const MAX_PIECES = 4;
 
+const BIT_ORDER = 1;
+const BIT_DIRECTION = 2;
+const BIT_PREFER = 4;
+const BIT_UNIQUE = 8;
+const BIT_INCLUDE = 16;
+const BIT_UNKNOWN = 32;
+
+function wordBit(word: string): number {
+  switch (word) {
+    case "order":
+      return BIT_ORDER;
+    case "direction":
+      return BIT_DIRECTION;
+    case "prefer":
+      return BIT_PREFER;
+    case "unique":
+      return BIT_UNIQUE;
+    case "include":
+      return BIT_INCLUDE;
+    default:
+      return BIT_UNKNOWN;
+  }
+}
+
+interface SetCheck {
+  word: string;
+  value: string;
+  isSwitch: boolean;
+  bit: number;
+}
+
+interface ClearCheck {
+  word: string;
+  value: string | undefined;
+  isSwitch: boolean;
+  bit: number;
+}
+
 // What the page's controls can ask for: each display option set to a listed value, and
 // cleared. include: is a switch, set and cleared one value at a time.
-const SETS: [word: string, value: string][] = [
+const SET_SPECS: readonly [word: string, value: string][] = [
   ["order", "usd"],
   ["order", "name"],
   ["direction", "desc"],
@@ -106,7 +150,7 @@ const SETS: [word: string, value: string][] = [
   ["include", "unstocked"],
   ["include", "extras"],
 ];
-const CLEARS: [word: string, value?: string][] = [
+const CLEAR_SPECS: readonly [word: string, value?: string][] = [
   ["order"],
   ["direction"],
   ["prefer"],
@@ -114,6 +158,19 @@ const CLEARS: [word: string, value?: string][] = [
   ["include", "unstocked"],
   ["include", "extras"],
 ];
+
+export const SETS: SetCheck[] = SET_SPECS.map(([word, value]) => ({
+  word,
+  value,
+  isSwitch: isSwitchOption(word),
+  bit: wordBit(word),
+}));
+export const CLEARS: ClearCheck[] = CLEAR_SPECS.map(([word, value]) => ({
+  word,
+  value,
+  isSwitch: isSwitchOption(word),
+  bit: wordBit(word),
+}));
 
 const PROPERTIES = {
   "reads-any-text":
@@ -154,13 +211,23 @@ interface PropertyBreaks {
 
 const breaks = new Map<Property, PropertyBreaks>();
 
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function addBreaks(property: Property, more: PropertyBreaks): void {
   const found = breaks.get(property) ?? { count: 0, unknown: 0, shortest: [] };
   breaks.set(property, found);
   found.count += more.count;
   found.unknown += more.unknown;
   found.shortest.push(...more.shortest);
-  found.shortest.sort((a, b) => Number(a.known) - Number(b.known) || a.text.length - b.text.length);
+  found.shortest.sort(
+    (a, b) =>
+      Number(a.known) - Number(b.known) ||
+      a.text.length - b.text.length ||
+      compareStrings(a.text, b.text) ||
+      compareStrings(a.detail, b.detail),
+  );
   found.shortest.splice(5);
 }
 
@@ -177,50 +244,336 @@ function termKey(term: Term): string {
   return `${negated ? "not " : ""}[${word}] ${head}${written}`;
 }
 
+function sameTerm(a: Term, b: Term, aNegated: boolean, bNegated: boolean): boolean {
+  if (
+    aNegated !== bNegated ||
+    a.word !== b.word ||
+    a.exact !== b.exact ||
+    a.form !== b.form ||
+    a.value !== b.value
+  ) {
+    return false;
+  }
+  if (a.exact) return true;
+  return a.typed === b.typed && (a.typed === "" || a.comparison === b.comparison);
+}
+
 // A part without its stretches of text, exactly as read.
-function outline(part: Part | null): string {
+export function outline(part: Part | null): string {
   if (!part) return "nothing";
   if (part.type === "term") return termKey(part);
   const parts = part.parts.map(outline);
   return `${part.negated ? "not " : ""}${part.join}(${parts.join(", ")})`;
 }
 
+export function samePart(a: Part | null, b: Part | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.type === "term") {
+    return b.type === "term" && sameTerm(a, b, a.negated, b.negated);
+  }
+  if (b.type !== "group") return false;
+  if (a.negated !== b.negated || a.join !== b.join) return false;
+  const aParts = a.parts;
+  const bParts = b.parts;
+  if (aParts.length !== bParts.length) return false;
+  for (let i = 0; i < aParts.length; i += 1) {
+    const aChild = aParts[i]!;
+    const bChild = bParts[i]!;
+    if (aChild.type === "term") {
+      if (bChild.type !== "term" || !sameTerm(aChild, bChild, aChild.negated, bChild.negated)) {
+        return false;
+      }
+    } else if (!samePart(aChild, bChild)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Whether the term is one for the display option, as the module counts them: any term of
 // the word, and for include: only those with the value.
-function isFor(term: Term, word: string, value: string | undefined): boolean {
+function isFor(term: Term, word: string, value: string | undefined, isSwitch: boolean): boolean {
   if (term.word !== word) return false;
-  if (!isSwitchOption(word) || value === undefined) return true;
-  return canonicalValue(word, term.value) === value;
+  if (!isSwitch || value === undefined) return true;
+  return term.value === value || canonicalValue(word, term.value) === value;
 }
 
 // The part without the display option's terms, as search would read what is left: a
 // group left with one part is that part, and one left with none is nothing.
-function without(part: Part | null, word: string, value: string | undefined): string {
+export function without(
+  part: Part | null,
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): string {
   const keep = (kept: Part | null, flipped: boolean): string | null => {
     if (!kept) return null;
     if (kept.type === "term") {
-      if (isFor(kept, word, value)) return null;
+      if (isFor(kept, word, value, isSwitch)) return null;
       return termKey({ ...kept, negated: kept.negated !== flipped });
     }
     const negated = kept.negated !== flipped;
-    const live = kept.parts.filter((child) => keep(child, false) !== null);
-    if (live.length === 0) return null;
-    if (live.length === 1) return keep(live[0]!, negated);
-    const parts = live.map((child) => keep(child, false));
+    const parts: string[] = [];
+    let only: Part | null = null;
+    for (let i = 0; i < kept.parts.length; i += 1) {
+      const child = kept.parts[i]!;
+      const formatted = keep(child, false);
+      if (formatted === null) continue;
+      if (parts.length === 0) only = child;
+      parts.push(formatted);
+    }
+    if (parts.length === 0) return null;
+    if (parts.length === 1) return negated ? keep(only!, true) : parts[0]!;
     return `${negated ? "not " : ""}${kept.join}(${parts.join(", ")})`;
   };
   return keep(part, false) ?? "nothing";
 }
 
-// The display options in effect that the option set or cleared doesn't own.
-function optionsBesides(reading: SearchReading, word: string, value: string | undefined): string {
-  const { replaced, bracketed, ...options } = displayOptionsOf(reading);
+function groupHasLive(
+  group: Group,
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): boolean {
+  const parts = group.parts;
+  for (let i = 0; i < parts.length; i += 1) {
+    const child = parts[i]!;
+    if (
+      child.type === "term"
+        ? !isFor(child, word, value, isSwitch)
+        : groupHasLive(child, word, value, isSwitch)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+interface Unwrapped {
+  node: Part;
+  negated: boolean;
+}
+
+function unwrapWithout(
+  group: Group,
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): Unwrapped | null {
+  let node: Group = group;
+  let negated = false;
+  for (;;) {
+    const parts = node.parts;
+    let only: Part | null = null;
+    let live = 0;
+    for (let i = 0; i < parts.length; i += 1) {
+      const child = parts[i]!;
+      const isLive =
+        child.type === "term"
+          ? !isFor(child, word, value, isSwitch)
+          : groupHasLive(child, word, value, isSwitch);
+      if (isLive) {
+        live += 1;
+        if (live === 1) only = child;
+        else break;
+      }
+    }
+    if (live === 0) return null;
+    negated = node.negated !== negated;
+    if (live === 1) {
+      if (only!.type === "term") {
+        return { node: only!, negated: only!.negated !== negated };
+      }
+      node = only!;
+      continue;
+    }
+    return { node, negated };
+  }
+}
+
+function sameUnwrapped(
+  aNode: Group,
+  bNode: Group,
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): boolean {
+  const aParts = aNode.parts;
+  const bParts = bNode.parts;
+  const aLen = aParts.length;
+  const bLen = bParts.length;
+  let ai = 0;
+  let bi = 0;
+  while (ai < aLen && bi < bLen) {
+    const aPart = aParts[ai]!;
+    const bPart = bParts[bi]!;
+    if (
+      aPart.type === "term" &&
+      bPart.type === "term" &&
+      aPart.word !== word &&
+      bPart.word !== word
+    ) {
+      if (!sameTerm(aPart, bPart, aPart.negated, bPart.negated)) return false;
+      ai += 1;
+      bi += 1;
+      continue;
+    }
+    break;
+  }
+  for (;;) {
+    let aChild: Part | null = null;
+    let aChildNeg = false;
+    while (ai < aLen) {
+      const part = aParts[ai]!;
+      ai += 1;
+      if (part.type === "term") {
+        if (!isFor(part, word, value, isSwitch)) {
+          aChild = part;
+          aChildNeg = part.negated;
+          break;
+        }
+      } else {
+        const unwrapped = unwrapWithout(part, word, value, isSwitch);
+        if (unwrapped !== null) {
+          aChild = unwrapped.node;
+          aChildNeg = unwrapped.negated;
+          break;
+        }
+      }
+    }
+    if (aChild === null) {
+      while (bi < bLen) {
+        const part = bParts[bi]!;
+        bi += 1;
+        if (
+          part.type === "term"
+            ? !isFor(part, word, value, isSwitch)
+            : groupHasLive(part, word, value, isSwitch)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    }
+    let bChild: Part | null = null;
+    let bChildNeg = false;
+    while (bi < bLen) {
+      const part = bParts[bi]!;
+      bi += 1;
+      if (part.type === "term") {
+        if (!isFor(part, word, value, isSwitch)) {
+          bChild = part;
+          bChildNeg = part.negated;
+          break;
+        }
+      } else {
+        const unwrapped = unwrapWithout(part, word, value, isSwitch);
+        if (unwrapped !== null) {
+          bChild = unwrapped.node;
+          bChildNeg = unwrapped.negated;
+          break;
+        }
+      }
+    }
+    if (bChild === null) return false;
+    if (aChild.type === "term") {
+      if (bChild.type !== "term" || !sameTerm(aChild, bChild, aChildNeg, bChildNeg)) return false;
+    } else if (
+      bChild.type !== "group" ||
+      aChildNeg !== bChildNeg ||
+      aChild.join !== bChild.join ||
+      !sameUnwrapped(aChild, bChild, word, value, isSwitch)
+    ) {
+      return false;
+    }
+  }
+}
+
+function sameWithoutGroupsFallback(
+  a: Group,
+  b: Group,
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): boolean {
+  const aUnwrapped = unwrapWithout(a, word, value, isSwitch);
+  const bUnwrapped = unwrapWithout(b, word, value, isSwitch);
+  if (aUnwrapped === null || bUnwrapped === null) return aUnwrapped === bUnwrapped;
+  const { node: aNode, negated: aNeg } = aUnwrapped;
+  const { node: bNode, negated: bNeg } = bUnwrapped;
+  if (aNode.type === "term") {
+    return bNode.type === "term" && sameTerm(aNode, bNode, aNeg, bNeg);
+  }
+  if (bNode.type !== "group" || aNeg !== bNeg || aNode.join !== bNode.join) return false;
+  if (aNode === a && bNode === b) return false;
+  return sameUnwrapped(aNode, bNode, word, value, isSwitch);
+}
+
+export function sameWithout(
+  a: Part | null,
+  b: Part | null,
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): boolean {
+  if (a === b) return true;
+  if (a === null) {
+    return b!.type === "term"
+      ? isFor(b!, word, value, isSwitch)
+      : !groupHasLive(b!, word, value, isSwitch);
+  }
+  if (b === null) {
+    return a.type === "term"
+      ? isFor(a, word, value, isSwitch)
+      : !groupHasLive(a, word, value, isSwitch);
+  }
+  if (a.type === "term") {
+    if (isFor(a, word, value, isSwitch)) {
+      return b.type === "term"
+        ? isFor(b, word, value, isSwitch)
+        : !groupHasLive(b, word, value, isSwitch);
+    }
+    if (b.type === "term") {
+      return !isFor(b, word, value, isSwitch) && sameTerm(a, b, a.negated, b.negated);
+    }
+    const bUnwrapped = unwrapWithout(b, word, value, isSwitch);
+    return (
+      bUnwrapped !== null &&
+      bUnwrapped.node.type === "term" &&
+      sameTerm(a, bUnwrapped.node, a.negated, bUnwrapped.negated)
+    );
+  }
+  if (b.type === "term") {
+    if (isFor(b, word, value, isSwitch)) {
+      return !groupHasLive(a, word, value, isSwitch);
+    }
+    const aUnwrapped = unwrapWithout(a, word, value, isSwitch);
+    return (
+      aUnwrapped !== null &&
+      aUnwrapped.node.type === "term" &&
+      sameTerm(aUnwrapped.node, b, aUnwrapped.negated, b.negated)
+    );
+  }
+  if (a.negated === b.negated && a.join === b.join && sameUnwrapped(a, b, word, value, isSwitch)) {
+    return true;
+  }
+  return sameWithoutGroupsFallback(a, b, word, value, isSwitch);
+}
+
+export function optionsBesides(
+  displayOptions: DisplayOptions,
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): string {
+  const { replaced, bracketed, ...options } = displayOptions;
   // Without each term's own minus sign: the reader moves one from before the brackets onto
   // a term left alone in them (`-(x)` is `-x`), and what a minus sign means for a display
   // option is already in the options in effect.
   const others = (terms: Term[]) =>
     terms
-      .filter((term) => !isFor(term, word, value))
+      .filter((term) => !isFor(term, word, value, isSwitch))
       .map((term) => termKey({ ...term, negated: false }));
   return JSON.stringify({
     ...options,
@@ -237,14 +590,120 @@ function optionsBesides(reading: SearchReading, word: string, value: string | un
   });
 }
 
+function sameOtherTerms(
+  a: Term[],
+  b: Term[],
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): boolean {
+  const aLen = a.length;
+  const bLen = b.length;
+  let ai = 0;
+  let bi = 0;
+  for (;;) {
+    while (ai < aLen && isFor(a[ai]!, word, value, isSwitch)) ai += 1;
+    while (bi < bLen && isFor(b[bi]!, word, value, isSwitch)) bi += 1;
+    if (ai === aLen || bi === bLen) {
+      return ai === aLen && bi === bLen;
+    }
+    if (!sameTerm(a[ai]!, b[bi]!, false, false)) return false;
+    ai += 1;
+    bi += 1;
+  }
+}
+
+// Exhaustiveness guard: adding a field to DisplayOptions fails typecheck here until
+// sameOptionsBesides compares it too.
+export const CHECKED_DISPLAY_OPTION_KEYS = {
+  order: true,
+  direction: true,
+  prefer: true,
+  unique: true,
+  unstockedShown: true,
+  extrasShown: true,
+  replaced: true,
+  bracketed: true,
+} satisfies Record<keyof DisplayOptions, true>;
+
+export function sameOptionsBesides(
+  before: DisplayOptions,
+  after: DisplayOptions,
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): boolean {
+  if (before.order !== after.order && word !== "order") return false;
+  if (before.direction !== after.direction && word !== "order" && word !== "direction") {
+    return false;
+  }
+  if (before.prefer !== after.prefer && word !== "prefer") return false;
+  if (before.unique !== after.unique && word !== "unique") return false;
+  if (before.unstockedShown !== after.unstockedShown && value !== "unstocked") return false;
+  if (before.extrasShown !== after.extrasShown && word !== "unique" && value !== "extras") {
+    return false;
+  }
+  if (
+    (before.replaced.length !== 0 || after.replaced.length !== 0) &&
+    !sameOtherTerms(before.replaced, after.replaced, word, value, isSwitch)
+  ) {
+    return false;
+  }
+  if (
+    (before.bracketed.length !== 0 || after.bracketed.length !== 0) &&
+    !sameOtherTerms(before.bracketed, after.bracketed, word, value, isSwitch)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function inEffect(options: DisplayOptions, word: string, value: string): boolean {
+  if (word === "order") return options.order === value;
   if (word === "include") {
     return value === "unstocked" ? options.unstockedShown : options.extrasShown;
   }
-  return options[word as "order" | "direction" | "unique"] === value;
+  if (word === "direction") return options.direction === value;
+  if (word === "unique") return options.unique === value;
+  if (word === "prefer") return options.prefer === value;
+  return false;
 }
 
-function checkReader(text: string): SearchReading | null {
+function countFor(
+  terms: Term[],
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): number {
+  let count = 0;
+  for (let i = 0; i < terms.length; i += 1) {
+    if (isFor(terms[i]!, word, value, isSwitch)) count += 1;
+  }
+  return count;
+}
+
+function hasFor(
+  terms: Term[],
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): boolean {
+  for (let i = 0; i < terms.length; i += 1) {
+    if (isFor(terms[i]!, word, value, isSwitch)) return true;
+  }
+  return false;
+}
+
+function describeEdit(action: "set" | "clear", word: string, value: string | undefined): string {
+  return value === undefined ? `${action} ${word}:` : `${action} ${word}:${value}`;
+}
+
+interface CheckedReading {
+  reading: SearchReading;
+  presentMask: number;
+}
+
+function checkReader(text: string): CheckedReading | null {
   let reading: SearchReading;
   try {
     reading = readAnyLength(text);
@@ -252,130 +711,321 @@ function checkReader(text: string): SearchReading | null {
     report("reads-any-text", text, `the reader threw: ${String(error)}`);
     return null;
   }
+  const terms = reading.terms;
+  const textLen = text.length;
   let end = 0;
-  for (const { span } of reading.terms) {
-    if (span.start < end || span.end <= span.start || span.end > text.length) {
+  let presentMask = BIT_UNKNOWN;
+  for (let i = 0; i < terms.length; i += 1) {
+    const term = terms[i]!;
+    const span = term.span;
+    if (span.start < end || span.end <= span.start || span.end > textLen) {
       report("reads-any-text", text, `a term's stretch is ${span.start} to ${span.end}`);
       return null;
     }
     end = span.end;
+    const word = term.word;
+    if (word.length >= 5) {
+      if (word === "order") presentMask |= BIT_ORDER;
+      else if (word === "direction") presentMask |= BIT_DIRECTION;
+      else if (word === "prefer") presentMask |= BIT_PREFER;
+      else if (word === "unique") presentMask |= BIT_UNIQUE;
+      else if (word === "include") presentMask |= BIT_INCLUDE;
+    }
   }
-  return reading;
+  return { reading, presentMask };
 }
 
 function checkWriter(reading: SearchReading): void {
-  const first = outline(reading.root);
   const written = writeSearch(reading.root);
-  const again = outline(readAnyLength(written).root);
+  if (written === reading.text) return;
+  const reread = readAnyLength(written);
+  if (samePart(reading.root, reread.root)) return;
+  const first = outline(reading.root);
+  const again = outline(reread.root);
   if (again === first) return;
-  const detail = `read as ${first}, written as ${JSON.stringify(written)}, which reads as ${again}`;
+  const shown = JSON.stringify(written);
+  const detail = `read as ${first}, written as ${shown}, which reads as ${again}`;
   report("writes-back-the-same", reading.text, detail);
+}
+
+function reportKeptSearch(
+  property: Property,
+  before: SearchReading,
+  after: SearchReading,
+  action: "set" | "clear",
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): void {
+  const was = without(before.root, word, value, isSwitch);
+  const now = without(after.root, word, value, isSwitch);
+  if (was !== now) {
+    const did = describeEdit(action, word, value);
+    const gives = JSON.stringify(after.text);
+    const detail = `${did} gives ${gives}: the rest of the search was ${was}, now ${now}`;
+    report(property, before.text, detail);
+  }
+}
+
+function reportKeptOptions(
+  property: Property,
+  before: SearchReading,
+  beforeOptions: DisplayOptions,
+  after: SearchReading,
+  afterOptions: DisplayOptions,
+  action: "set" | "clear",
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
+): void {
+  const was = optionsBesides(beforeOptions, word, value, isSwitch);
+  const now = optionsBesides(afterOptions, word, value, isSwitch);
+  if (was !== now) {
+    const did = describeEdit(action, word, value);
+    const gives = JSON.stringify(after.text);
+    const detail = `${did} gives ${gives}: the other display options was ${was}, now ${now}`;
+    report(property, before.text, detail);
+  }
 }
 
 // What an edit must keep: the rest of the search as read, with each term as typed, and
 // the other display options in effect.
-function kept(reading: SearchReading, word: string, value: string | undefined): string[] {
-  return [without(reading.root, word, value), optionsBesides(reading, word, value)];
-}
-
-const KEPT_NAMES = ["the rest of the search", "the other display options"];
-
 function checkKept(
   property: Property,
   before: SearchReading,
+  beforeOptions: DisplayOptions,
   after: SearchReading,
-  did: string,
-  [word, value]: [string, string | undefined],
+  afterOptions: DisplayOptions,
+  action: "set" | "clear",
+  word: string,
+  value: string | undefined,
+  isSwitch: boolean,
 ): void {
-  if (before === after) return;
-  const was = kept(before, word, value);
-  const now = kept(after, word, value);
-  was.forEach((one, index) => {
-    if (one === now[index]) return;
-    const gives = JSON.stringify(after.text);
-    const detail = `${did} gives ${gives}: ${KEPT_NAMES[index]} was ${one}, now ${now[index]}`;
-    report(property, before.text, detail);
-  });
+  if (!sameWithout(before.root, after.root, word, value, isSwitch)) {
+    reportKeptSearch(property, before, after, action, word, value, isSwitch);
+  }
+  if (!sameOptionsBesides(beforeOptions, afterOptions, word, value, isSwitch)) {
+    reportKeptOptions(
+      property,
+      before,
+      beforeOptions,
+      after,
+      afterOptions,
+      action,
+      word,
+      value,
+      isSwitch,
+    );
+  }
 }
 
-function checkSet(before: SearchReading, word: string, value: string): void {
-  const { text } = before;
-  const did = `set ${word}:${value}`;
-  const result = setDisplayOption(text, word, value);
+function reportEditTwice(
+  property: Property,
+  text: string,
+  action: "set" | "clear",
+  word: string,
+  value: string | undefined,
+  result: string,
+  twice: string,
+): void {
+  const did = describeEdit(action, word, value);
   const gives = JSON.stringify(result);
-  const after = result === text ? before : readAnyLength(result);
-  const options = displayOptionsOf(after);
-  const sameWord = (term: Term) => isFor(term, word, value);
-  const left = after.terms.filter(sameWord).length;
+  const again = JSON.stringify(twice);
+  report(property, text, `${did} gives ${gives}, and again ${again}`);
+}
+
+function checkSet(
+  before: SearchReading,
+  beforeOptions: DisplayOptions,
+  presentMask: number,
+  entry: SetCheck,
+): void {
+  const { word, value, isSwitch, bit } = entry;
+  const { text } = before;
+  const result = setDisplayOption(text, word, value);
+  const changed = result !== text;
+  const after = changed ? readAnyLength(result) : before;
+  const afterOptions = changed ? displayOptionsOf(after) : beforeOptions;
   let problem: string | null = null;
-  if (!inEffect(options, word, value)) problem = "it isn't in effect";
-  else if (left !== 1) problem = `${left} terms for it are left`;
-  else if (options.bracketed.some(sameWord)) problem = "its term is inside brackets";
-  if (problem) report("set-takes-effect", text, `${did} gives ${gives}: ${problem}`);
-  checkKept("set-keeps-the-search", before, after, did, [word, value]);
+  if (!inEffect(afterOptions, word, value)) {
+    problem = "it isn't in effect";
+  } else {
+    const left =
+      !changed && (presentMask & bit) === 0 ? 0 : countFor(after.terms, word, value, isSwitch);
+    if (left !== 1) problem = `${left} terms for it are left`;
+    else if (
+      afterOptions.bracketed.length > 0 &&
+      hasFor(afterOptions.bracketed, word, value, isSwitch)
+    ) {
+      problem = "its term is inside brackets";
+    }
+  }
+  if (problem) {
+    const did = describeEdit("set", word, value);
+    const gives = JSON.stringify(result);
+    report("set-takes-effect", text, `${did} gives ${gives}: ${problem}`);
+  }
+  if (changed) {
+    checkKept(
+      "set-keeps-the-search",
+      before,
+      beforeOptions,
+      after,
+      afterOptions,
+      "set",
+      word,
+      value,
+      isSwitch,
+    );
+  }
   const twice = setDisplayOption(result, word, value);
   if (twice !== result) {
-    report("set-twice-is-once", text, `${did} gives ${gives}, and again ${JSON.stringify(twice)}`);
+    reportEditTwice("set-twice-is-once", text, "set", word, value, result, twice);
   }
 }
 
-function checkClear(before: SearchReading, word: string, value: string | undefined): void {
+function checkClear(
+  before: SearchReading,
+  beforeOptions: DisplayOptions,
+  presentMask: number,
+  entry: ClearCheck,
+): void {
+  const { word, value, isSwitch, bit } = entry;
   const { text } = before;
-  const did = value === undefined ? `clear ${word}:` : `clear ${word}:${value}`;
   const result = clearDisplayOption(text, word, value);
-  const gives = JSON.stringify(result);
-  const after = result === text ? before : readAnyLength(result);
-  const left = after.terms.filter((term) => isFor(term, word, value)).length;
-  if (left > 0) report("clear-removes", text, `${did} gives ${gives}: ${left} terms are left`);
-  checkKept("clear-keeps-the-search", before, after, did, [word, value]);
+  const changed = result !== text;
+  if (changed || (presentMask & bit) !== 0) {
+    const after = changed ? readAnyLength(result) : before;
+    const left = countFor(after.terms, word, value, isSwitch);
+    if (left > 0) {
+      const did = describeEdit("clear", word, value);
+      const gives = JSON.stringify(result);
+      report("clear-removes", text, `${did} gives ${gives}: ${left} terms are left`);
+    }
+    if (changed) {
+      const afterOptions = displayOptionsOf(after);
+      checkKept(
+        "clear-keeps-the-search",
+        before,
+        beforeOptions,
+        after,
+        afterOptions,
+        "clear",
+        word,
+        value,
+        isSwitch,
+      );
+    }
+  }
   const twice = clearDisplayOption(result, word, value);
   if (twice !== result) {
-    const again = JSON.stringify(twice);
-    report("clear-twice-is-once", text, `${did} gives ${gives}, and again ${again}`);
+    reportEditTwice("clear-twice-is-once", text, "clear", word, value, result, twice);
   }
 }
 
-function checkText(text: string): void {
-  const reading = checkReader(text);
-  if (!reading) return;
+function checkText(text: string): number {
+  const checked = checkReader(text);
+  if (!checked) return 1;
+  const { reading, presentMask } = checked;
   checkWriter(reading);
-  for (const [word, value] of SETS) checkSet(reading, word, value);
-  for (const [word, value] of CLEARS) checkClear(reading, word, value);
+  const beforeOptions = displayOptionsOf(reading);
+  for (let i = 0; i < SETS.length; i += 1) {
+    checkSet(reading, beforeOptions, presentMask, SETS[i]!);
+  }
+  for (let i = 0; i < CLEARS.length; i += 1) {
+    checkClear(reading, beforeOptions, presentMask, CLEARS[i]!);
+  }
+  return 1;
 }
 
-interface TextRange {
-  start: number;
-  end: number;
+interface WorkQueue {
+  most: number;
+  nextUnit: SharedArrayBuffer;
+  unitCount: number;
 }
 
 // What src/tools/prove-search-text.mjs gives the proof it starts, and what the proof
 // gives each worker thread it starts.
 type ProofData =
   | { mode: "main"; inputsSha256: string; inputFiles: string[] }
-  | ({ mode: "range" } & TextRange);
+  | ({ mode: "work" } & WorkQueue);
 type MainData = Extract<ProofData, { mode: "main" }>;
 
-function checkRange({ start, end }: TextRange) {
-  let checked = 0;
-  for (let index = start; index < end; index += 1) {
-    let text = "";
-    let prefixIndex = index;
-    while (prefixIndex > 0) {
-      const extensionOffset = prefixIndex - 1;
-      text = PIECES[extensionOffset % PIECES.length]! + text;
-      prefixIndex = Math.floor(extensionOffset / PIECES.length);
+export function unitCountFor(most: number): number {
+  return most >= 2 ? 1 + PIECES.length * PIECES.length : 1;
+}
+
+function visitExtensions(
+  prefix: string,
+  remaining: number,
+  visit: (text: string) => number,
+): number {
+  let checked = visit(prefix);
+  if (remaining === 0) return checked;
+  const count = PIECES.length;
+  if (remaining === 2) {
+    for (let i = 0; i < count; i += 1) {
+      const p1 = prefix + PIECES[i]!;
+      checked += visit(p1);
+      for (let j = 0; j < count; j += 1) {
+        checked += visit(p1 + PIECES[j]!);
+      }
     }
-    checkText(text);
-    checked += 1;
+    return checked;
+  }
+  if (remaining === 3) {
+    for (let i = 0; i < count; i += 1) {
+      const p1 = prefix + PIECES[i]!;
+      checked += visit(p1);
+      for (let j = 0; j < count; j += 1) {
+        const p2 = p1 + PIECES[j]!;
+        checked += visit(p2);
+        for (let k = 0; k < count; k += 1) {
+          checked += visit(p2 + PIECES[k]!);
+        }
+      }
+    }
+    return checked;
+  }
+  for (let i = 0; i < count; i += 1) {
+    checked += visitExtensions(prefix + PIECES[i]!, remaining - 1, visit);
+  }
+  return checked;
+}
+
+export function visitUnit(unit: number, most: number, visit: (text: string) => number): number {
+  if (unit === 0) {
+    let checked = visit("");
+    if (most < 1) return checked;
+    const count = PIECES.length;
+    for (let i = 0; i < count; i += 1) {
+      checked += visit(PIECES[i]!);
+    }
+    return checked;
+  }
+  const count = PIECES.length;
+  const pair = count * count - unit;
+  const a = Math.floor(pair / count);
+  const b = pair % count;
+  return visitExtensions(PIECES[a]! + PIECES[b]!, most - 2, visit);
+}
+
+function checkWorkQueue({ most, nextUnit, unitCount }: WorkQueue) {
+  const cursor = new Int32Array(nextUnit);
+  let checked = 0;
+  for (;;) {
+    const unit = Atomics.add(cursor, 0, 1);
+    if (unit >= unitCount) break;
+    checked += visitUnit(unit, most, checkText);
   }
   return { checked, breaks };
 }
 
-type Summary = ReturnType<typeof checkRange>;
+type Summary = ReturnType<typeof checkWorkQueue>;
 
-async function checkInWorker(range: TextRange): Promise<Summary> {
+async function checkInWorker(work: WorkQueue): Promise<Summary> {
   const worker = new Worker(new URL(import.meta.url), {
-    workerData: { mode: "range", ...range } satisfies ProofData,
+    workerData: { mode: "work", ...work } satisfies ProofData,
   });
   let summary: Summary | undefined;
   worker.once("message", (result: Summary) => {
@@ -392,21 +1042,24 @@ async function checkInWorker(range: TextRange): Promise<Summary> {
 
 async function checkScope(most: number, one: string | undefined, workers: number) {
   if (one !== undefined) {
-    checkText(one);
-    return 1;
+    return checkText(one);
   }
-  let total = 1;
-  for (let depth = 0; depth < most; depth += 1) total = 1 + total * PIECES.length;
-  const threads = Math.min(workers, total);
-  if (threads === 1) return checkRange({ start: 0, end: total }).checked;
+  const unitCount = unitCountFor(most);
+  const threads = Math.min(workers, unitCount);
+  if (threads === 1) {
+    let checked = 0;
+    for (let unit = 0; unit < unitCount; unit += 1) {
+      checked += visitUnit(unit, most, checkText);
+    }
+    return checked;
+  }
 
-  const ranges = Array.from({ length: threads }, (_, i) => ({
-    start: Math.floor((i * total) / threads),
-    end: Math.floor(((i + 1) * total) / threads),
-  }));
-  const summariesInRangeOrder = await Promise.all(ranges.map(checkInWorker));
+  const nextUnit = new SharedArrayBuffer(4);
+  Atomics.store(new Int32Array(nextUnit), 0, 0);
+  const work: WorkQueue = { most, nextUnit, unitCount };
+  const summaries = await Promise.all(Array.from({ length: threads }, () => checkInWorker(work)));
   let checked = 0;
-  for (const summary of summariesInRangeOrder) {
+  for (const summary of summaries) {
     checked += summary.checked;
     for (const [property, more] of summary.breaks) addBreaks(property, more);
   }
@@ -562,6 +1215,16 @@ async function main(data: MainData): Promise<void> {
   console.log(`Wrote the ${scope} entry to ${recordFile}.`);
 }
 
-const data = workerData as ProofData;
-if (data.mode === "range") parentPort!.postMessage(checkRange(data));
-else await main(data);
+function isProofData(value: unknown): value is ProofData {
+  if (typeof value !== "object" || value === null || !("mode" in value)) return false;
+  return (
+    (value.mode === "work" && "nextUnit" in value) ||
+    (value.mode === "main" && "inputsSha256" in value)
+  );
+}
+
+// Nothing runs on import, nor when another tool's worker thread loads this file.
+if (isProofData(workerData)) {
+  if (workerData.mode === "work") parentPort!.postMessage(checkWorkQueue(workerData));
+  else await main(workerData);
+}
