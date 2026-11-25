@@ -176,6 +176,7 @@ describe("the gate", () => {
   it.each([
     ["Retry-After is shorter", 5_000, 900_000],
     ["Retry-After is longer", 3_600_000, 3_600_000],
+    ["Retry-After is the longest the transport reads", 999_999_999_000, 999_999_999_000],
   ])(
     "pauses after a 429 for 15 minutes or Retry-After, whichever is longer (%s), across a restart",
     async (_case, retryAfterMs, pauseMs) => {

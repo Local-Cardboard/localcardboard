@@ -129,8 +129,12 @@ describe("the answer", () => {
     answerWith(429, { "retry-after": new Date(Date.now() + 120_000).toUTCString() });
     const dated = await send();
     expect(dated.kind === "limited" && dated.retryAfterMs).toBeGreaterThan(110_000);
-    answerWith(429, { "retry-after": "soon" });
-    expect(await send()).toEqual({ kind: "limited", retryAfterMs: undefined });
+    answerWith(429, { "retry-after": "999999999" });
+    expect(await send()).toEqual({ kind: "limited", retryAfterMs: 999_999_999_000 });
+    for (const unreadable of ["soon", "1e300", "-5", "9999999999"]) {
+      answerWith(429, { "retry-after": unreadable });
+      expect(await send(), unreadable).toEqual({ kind: "limited", retryAfterMs: undefined });
+    }
   });
 
   it("takes Cloudflare's 403 page as a refusal", async () => {
