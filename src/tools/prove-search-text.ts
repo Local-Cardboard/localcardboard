@@ -63,6 +63,7 @@ const PIECES = [
   "pow=x", // a lone X, which ends a number word's value as a number does
   "pow=.", // a bare dot, read as 0, which ends a number word's value as a number does
   "pow>tou", // a stat's name, which ends a stat's value where no number comes first
+  "usd>tou", // and every other number word's (#628)
   // A word that negates its own term, over an is: value, which ends at any mark but `_`
   // or a lone `-`: `not:x'a`, `not:x--` and `not:x++` read the rest as more text.
   "not:x",

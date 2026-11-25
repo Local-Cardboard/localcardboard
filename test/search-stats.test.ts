@@ -451,6 +451,44 @@ describe("stat values", () => {
   });
 });
 
+// Scryfall compares every number word with a stat or the mana value, by any spelling, as
+// one stat against another (Nov 24, 2026): t:creature date<2026-11-01 usd>tou gives
+// 4,354 cards, usd>toughness and USD>TOU the same, cn:tou 195, year>tou 18,287 and
+// artists>pow 1,079; !"Westvale Abbey" (a land, back 9/7) is found by year>pow, not by
+// year>pt.
+describe("every other number word against a stat", () => {
+  it("compares with each face's stat", async () => {
+    expect(await names('!"Westvale Abbey" year>pow')).toEqual([WESTVALE]);
+    expect(await names('!"Westvale Abbey" year>pt')).toEqual([]);
+    expect(await names('!"Westvale Abbey" cn>toughness')).toEqual([WESTVALE]);
+    expect(await names('!"Westvale Abbey" cn<tou')).toEqual([]);
+    expect(await names('!"Westvale Abbey" edhrec>pow')).toEqual([WESTVALE]);
+    expect(await names('!"Westvale Abbey" edhrec<=POW')).toEqual([]);
+  });
+
+  it("compares with the stat, not with a number", async () => {
+    // One artist each: Little Girl's power is ½, Tarmogoyf's * reads as 0, and Agents of
+    // HYDRA and Ulvenwald Captive's front have power 1.
+    expect(await names("artists>pow")).toEqual(["Little Girl", "Tarmogoyf"]);
+    expect(await names("artists=power")).toEqual(["Agents of HYDRA", ULVENWALD]);
+    expect(await names("artists:mv t:creature")).toEqual([]);
+  });
+
+  it("finds no card with no such stat", async () => {
+    expect(await names("!shock year>tou")).toEqual([]);
+    expect(await names("!shock year>mv")).toEqual(["Shock"]);
+    expect(await names("!shock -year>tou")).toEqual(["Shock"]);
+  });
+
+  it("ignores a value that is neither a number nor a stat, with a warning", async () => {
+    const result = await find("!shock usd>defense");
+    expect(result.cards.map((card) => card.name)).toEqual(["Shock"]);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ reason: 'usd: "defense" isn\'t a number or a stat' }),
+    ]);
+  });
+});
+
 describe("a lone star or X in the other number words", () => {
   // Scryfall reads one as 0 and ends the value after it, each t:creature
   // date<2026-11-01 (Nov 24, 2026; research note §2): usd>x gives the 18,281 cards usd>0

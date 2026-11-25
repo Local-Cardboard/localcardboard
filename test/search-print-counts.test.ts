@@ -124,6 +124,33 @@ describe("illustrations", () => {
   });
 });
 
+// Scryfall compares a card's count with a stat or the mana value (Nov 24, 2026):
+// t:creature date<2026-11-01 prints>tou gives 6,012 cards, prints<tou 8,803, sets>tou
+// 4,581, illustrations>tou 1,482 and prints>mv 4,414; !"Delver of Secrets" (1/1, back
+// 3/2) is found by prints>pow, not by prints<pow.
+describe("against a stat", () => {
+  // Shivan Dragon (5/5, mana value 6) has 17 printings, 13 in paper, in 14 sets, 11 in
+  // paper, with 6 artworks; Mardu Hateblade (1/1, 1) 2 printings, 2 in paper, in 1 set,
+  // with 1 artwork; Brine Hag (2/2, 4) 1 of each. Legion's Landing (1), Whiteout (2) and
+  // Acid Rain (4) have no stats.
+  it("compares the card's count with each face's stat", async () => {
+    expect(await names("prints>tou")).toEqual([HATEBLADE, SHIVAN]);
+    expect(await names("prints<toughness")).toEqual([HAG]);
+    expect(await names("paperprints>POW")).toEqual([HATEBLADE, SHIVAN]);
+    expect(await names("sets>tou")).toEqual([SHIVAN]);
+    expect(await names("papersets=pow")).toEqual([HATEBLADE]);
+    expect(await names("illustrations>=tou")).toEqual([HATEBLADE, SHIVAN]);
+    expect(await names("illustrations<pt")).toEqual([HAG, HATEBLADE, SHIVAN]);
+    expect(await names("prints>mv")).toEqual([LANDING, HATEBLADE, SHIVAN, WHITEOUT]);
+    expect(await names("-prints>tou")).toEqual([ACID_RAIN, HAG, LANDING, WHITEOUT]);
+  });
+
+  it("compares each printing with its own stats", async () => {
+    expect(await names("prints>tou s:lea")).toEqual([SHIVAN]);
+    expect(await names("prints<tou s:lea")).toEqual([]);
+  });
+});
+
 describe("every print-count word", () => {
   const WORDS = ["prints", "sets", "paperprints", "papersets", "illustrations"];
 
@@ -149,7 +176,7 @@ describe("every print-count word", () => {
     // !"Sol Ring" prints=+1 and t:pest prints:/1/; prints>=+1 finds nothing (Oct 30 and
     // Nov 2, 2026).
     for (const word of WORDS) {
-      await expectIgnored(`${word}:abc`, `${word}: "abc" isn't a number`);
+      await expectIgnored(`${word}:abc`, `${word}: "abc" isn't a number or a stat`);
       await expectIgnored(`${word}=+1`, `${word}: "+1" has a plus sign`);
       await expectIgnored(`${word}:/1/`, `${word}: takes no pattern`);
       expect(await names(`${word}>=+1`), word).toEqual([]);

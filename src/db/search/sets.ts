@@ -2,9 +2,9 @@ import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { readValue } from "@/lib/search/read";
-import { readNumber } from "@/lib/search/stats";
+import { readNumberValue } from "@/lib/search/stats";
 import { canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
-import { operator } from "./compare";
+import { compared } from "./compare";
 import { member, named, setsOf, setTypeIs } from "./set-lookup";
 import type { WordGroup } from "./word-group";
 
@@ -46,12 +46,12 @@ export function setNamed(typed: string): SQL {
 // (s:unh cn:"104★" finds 104★ alone, s:pbro cn:"105S" finds 105s), and finds nothing
 // with any other comparison (s:unh cn>="104" and s:unh cn>abc find nothing, with no
 // warning). A plain number may have a minus sign or decimals, but not a plus sign:
-// s:unh cn>-1 finds the whole set, s:unh cn=5.0 finds 5, and s:unh cn=+5 nothing.
+// s:unh cn>-1 finds the whole set, s:unh cn=5.0 finds 5, and s:unh cn=+5 nothing. A
+// stat's name compares the number with each face's stat: Scryfall's t:creature
+// date<2026-11-01 cn:tou finds 195 cards, as ours does (Nov 24, 2026).
 function collectorNumberCondition(term: Term): SQL {
-  const number = term.form === "plain" ? readNumber(term.value) : undefined;
-  if (number?.ok) {
-    return sql`${collectorNumberValue} ${operator(term.comparison)} ${number.value}::numeric`;
-  }
+  const number = term.form === "plain" ? readNumberValue(term.value) : undefined;
+  if (number?.ok) return compared(collectorNumberValue, term.comparison, number.value);
   if (term.comparison !== ":" && term.comparison !== "=") return sql`false`;
   return sql`lower(${cardPrinting.collectorNumber}) = lower(${term.value})`;
 }

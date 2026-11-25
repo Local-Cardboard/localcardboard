@@ -3,13 +3,16 @@ import type { Term } from "@/lib/search/reader";
 import {
   cardsWhose,
   cardsWhoseEveryGame,
+  cardTotals,
+  everyGameTotals,
   frontArt,
   paperPrintCount,
   paperSetCount,
   printCount,
+  printingsWhoseTotal,
   setCount,
 } from "./card-printings";
-import { numberIn, operator } from "./compare";
+import { compared, numberValue } from "./compare";
 import type { WordGroup } from "./word-group";
 
 // The print counts (#123), as Scryfall counts a card's printings (research note §2,
@@ -18,13 +21,17 @@ import type { WordGroup } from "./word-group";
 // those in a paper set (#166; the counts in card-printings.ts).
 export const printCountWords: WordGroup = {
   conditions: {
-    prints: (term) => cardsWhoseEveryGame(countIs(printCount, term)),
-    paperprints: (term) => cardsWhoseEveryGame(countIs(paperPrintCount, term)),
-    sets: (term) => cardsWhoseEveryGame(countIs(setCount, term)),
-    papersets: (term) => cardsWhoseEveryGame(countIs(paperSetCount, term)),
-    illustrations: (term) => cardsWhose(countIs(illustrationCount, term)),
+    prints: (term) => countIs(printCount, everyGame, term),
+    paperprints: (term) => countIs(paperPrintCount, everyGame, term),
+    sets: (term) => countIs(setCount, everyGame, term),
+    papersets: (term) => countIs(paperSetCount, everyGame, term),
+    illustrations: (term) => countIs(illustrationCount, shown, term),
   },
 };
+
+// The printings a count reads: the shown ones, or every game's (card-printings.ts).
+const shown = { cardsWhose, totals: cardTotals };
+const everyGame = { cardsWhose: cardsWhoseEveryGame, totals: everyGameTotals };
 
 // The front face's artwork, one a printing: Scryfall's !"Legion's Landing"
 // illustrations=1, though one printing's back has art of its own. A variation's art
@@ -32,6 +39,13 @@ export const printCountWords: WordGroup = {
 // (!"Whiteout" illustrations=1; Nov 2, 2026).
 const illustrationCount = sql`count(DISTINCT ${frontArt})`;
 
-function countIs(count: SQL, term: Term): SQL {
-  return sql`${count} ${operator(term.comparison)} ${numberIn(term)}`;
+// A card's count against the term's value. Against a stat, each printing's own, it goes
+// through printingsWhoseTotal. Scryfall's t:creature date<2026-11-01 prints>tou finds
+// 6,012 cards (Nov 24, 2026).
+function countIs(count: SQL, printings: typeof shown, term: Term): SQL {
+  const value = numberValue(term);
+  if (value.kind === "number") return printings.cardsWhose(compared(count, term.comparison, value));
+  return printingsWhoseTotal(printings.totals(count), (total) =>
+    compared(total, term.comparison, value),
+  );
 }

@@ -279,9 +279,17 @@ describe("reading search text", () => {
     expect(outline(read("pow>cmca").root)).toBe("and(pow>cmc, name:a)");
     expect(outline(read("mv>powx").root)).toBe("and(mv>pow, name:x)");
     expect(outline(read("pow>xtou").root)).toBe("and(pow>x, name:tou)");
-    // We differ (#628): Scryfall reads usd>toux as usd>tou x (223 cards each), as it
-    // compares any number word with a stat; here only the stats and mv take one.
-    expect(outline(read("usd>toux").root)).toBe("usd>toux");
+  });
+
+  it("ends every other number word's value after the stat it names", () => {
+    // Scryfall, each t:creature date<2026-11-01 (Nov 24, 2026): usd>toux and usd>tou x
+    // give 223 cards, cn:toux and cn:tou x 5, prints>toux and prints>tou x 260.
+    expect(outline(read("usd>toux").root)).toBe("and(usd>tou, name:x)");
+    expect(outline(read("cn:toux").root)).toBe("and(cn:tou, name:x)");
+    expect(outline(read("prints>toux").root)).toBe("and(prints>tou, name:x)");
+    expect(outline(read("year>toughnessx").root)).toBe("and(year>toughness, name:x)");
+    expect(outline(read("usdfoil<cmca").root)).toBe("and(usdfoil<cmc, name:a)");
+    expect(outline(read("-usd>toux").root)).toBe("-usd>toux");
   });
 
   it("ends a number word's value where its run of digits and dots ends", () => {
@@ -833,7 +841,7 @@ describe("search words", () => {
     }
     expect(only("usd>-x").treatment).toEqual({
       kind: "unknown",
-      reason: 'usd: "-x" isn\'t a number',
+      reason: 'usd: "-x" isn\'t a number or a stat',
     });
   });
 

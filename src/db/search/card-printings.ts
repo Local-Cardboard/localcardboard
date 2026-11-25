@@ -41,6 +41,28 @@ export function cardsWhoseEveryGame(test: SQL): SQL {
   return sql`(${cardKey} IN (SELECT card FROM ${everyGame} GROUP BY 1 HAVING ${test})) IS TRUE`;
 }
 
+// An aggregate over each card's printings, as cardsWhose and cardsWhoseEveryGame read
+// them, for every card at once: columns card and total.
+export function cardTotals(aggregate: SQL): SQL {
+  return sql`(SELECT ${cardKey} AS card, ${aggregate} AS total
+    FROM ${cardPrinting} WHERE ${isShown} GROUP BY 1)`;
+}
+
+// As cardTotals, over the card's printings in every game (everyGame).
+export function everyGameTotals(aggregate: SQL): SQL {
+  return sql`(SELECT card, ${aggregate} AS total FROM ${everyGame} GROUP BY 1)`;
+}
+
+// The printings whose card's total (cardTotals, everyGameTotals) passes `test`, which
+// may also read the printing's own columns through cardPrinting, as a card's grouped
+// printings can't: prints>tou compares the card's print count with the printing's
+// toughness.
+export function printingsWhoseTotal(totals: SQL, test: (total: SQL) => SQL): SQL {
+  const passes = test(sql`card_total.total`);
+  return sql`(${cardPrinting.scryfallId} IN (SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting}
+    JOIN ${totals} AS card_total ON card_total.card = ${cardKey} WHERE ${passes})) IS TRUE`;
+}
+
 // How many printings, and how many sets, the card has in every game, or in paper alone:
 // aggregates for cardsWhoseEveryGame. prints, sets, paperprints and papersets compare
 // them (print-counts.ts), and is:unique is sets=1 (reprints.ts). Variations are left out,
