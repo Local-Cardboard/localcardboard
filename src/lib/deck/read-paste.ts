@@ -56,8 +56,7 @@ const FINISHES: Record<string, Finish> = { f: "foil", e: "etched" };
 
 type Line =
   | { kind: "header"; section: DeckSection }
-  // `board` when the line names its own: an SB: prefix or an Archidekt category.
-  | { kind: "card"; entry: Omit<DeckEntry, "section">; board: DeckSection | undefined }
+  | { kind: "card"; entry: Omit<DeckEntry, "section">; ownBoard: DeckSection | undefined }
   | { kind: "skipped" }
   | { kind: "unparsed" };
 
@@ -96,8 +95,8 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
         opened = true;
         continue;
       }
-      if (line.board) {
-        entries.push({ section: line.board, ...line.entry });
+      if (line.ownBoard) {
+        entries.push({ section: line.ownBoard, ...line.entry });
         continue;
       }
       if (!opened && placedInSection > 0) {
@@ -126,7 +125,7 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
   return { ok: true, deck: deck.data };
 }
 
-// The lines between blank ones, each read. Arena's deck name is the line under its About.
+// Arena's deck name is the line under its About.
 function blocksOf(text: string): ReadLine[][] {
   const blocks: ReadLine[][] = [[]];
   let underAbout = false;
@@ -160,8 +159,8 @@ function readLine(written: string): Line {
   if (set) entry.setCode = set;
   if (number) entry.collectorNumber = number;
   if (finish) entry.finish = FINISHES[finish.toLowerCase()];
-  const board = sideboard ? "sideboard" : categoryBoard(category);
-  return { kind: "card", entry, board };
+  const ownBoard = sideboard ? "sideboard" : categoryBoard(category);
+  return { kind: "card", entry, ownBoard };
 }
 
 function boardNamed(name: string): DeckSection | undefined {
@@ -187,14 +186,13 @@ function unheadedSection(
   if (section === "main") return "sideboard";
   if (!headed) return section;
   const cards = block.flatMap(({ line }) =>
-    line.kind === "card" && !line.board ? [line.entry] : [],
+    line.kind === "card" && !line.ownBoard ? [line.entry] : [],
   );
   const isCommander =
     !hasCommander && cards.length <= 2 && cards.every(({ quantity }) => quantity === 1);
   return isCommander ? "commander" : "main";
 }
 
-// In DECK_SECTIONS' order, as a saved Moxfield deck's are.
 function byBoard(a: DeckEntry, b: DeckEntry): number {
   return DECK_SECTIONS.indexOf(a.section) - DECK_SECTIONS.indexOf(b.section);
 }

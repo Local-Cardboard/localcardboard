@@ -123,7 +123,6 @@ export async function findWrittenCards(
   );
 }
 
-// Folded as a typed exact name is (decision 123).
 function asMatched(name: string): string | null {
   return nameWordAsMatched(marksAsRead(name)) || null;
 }
@@ -151,11 +150,11 @@ function writtenCard(answers: Answers): WrittenCard {
   return card(by, { card_key: only.cardKey, name: only.name }, null);
 }
 
-// The one name lookup that found cards: each runs only when those before it found none.
 function namedBy({ by_name, by_flavor_name, by_rebalanced_name }: Answers): [FoundBy, NamedCard[]] {
+  if (by_name) return ["name", by_name];
   if (by_flavor_name) return ["flavor-name", by_flavor_name];
   if (by_rebalanced_name) return ["rebalanced-name", by_rebalanced_name];
-  return ["name", by_name ?? []];
+  return ["name", []];
 }
 
 function card(
@@ -181,9 +180,8 @@ const printingFound = sql`${cardKey}::text AS card_key, ${cardPrinting.name} AS 
 // Its exact names (decision 123) hold the entry's name, folded as a typed `!` name is.
 const isNamed = sql`${exactNamesOf(cardPrinting)} @> ARRAY[entry.name]`;
 
-// Its flavour name (decision 120), the whole or one face's, holds the entry's name,
-// folded as its exact names are: 16 printings have one only on their faces, as Huntmaster
-// of the Fells' lmar 3 has Colonel John Jameson // Man-Wolf.
+// 16 printings have a flavour name only on their faces (Nov 25, 2026), as Huntmaster of
+// the Fells' lmar 3 has Colonel John Jameson // Man-Wolf.
 const flavorName = flavorNameOf(cardPrinting);
 const flavorNames = exactNamesOf({ name: flavorName.whole });
 const isFlavorNamed = sql`(${flavorName.present} AND ${flavorNames} @> ARRAY[entry.name])`;
@@ -208,17 +206,16 @@ const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
     AND (${answeredById} OR ${answeredByDigitalId}) AND ${ofFoundCard} AND ${isShown}
   LIMIT 1`;
 
-// The sets whose MTG Arena or Magic Online code is not their own: 23, Mercadian
-// Masques' mmq being MM on both (Nov 25, 2026).
+// 23 sets have an MTG Arena or Magic Online code not their own, Mercadian Masques' mmq
+// being mm on both (Nov 25, 2026).
 const setAliases = sql`SELECT ${cardSet.code} AS code,
     ${cardSet.data}->>'arena_code' AS arena_code, ${cardSet.data}->>'mtgo_code' AS mtgo_code
   FROM ${cardSet}
   WHERE ${cardSet.data}->>'arena_code' <> ${cardSet.code}
     OR ${cardSet.data}->>'mtgo_code' <> ${cardSet.code}`;
 
-// The sets an entry's set code may name, in order: the set with that code, then those
-// with it as their Arena code, then as their Magic Online code. dd1's are evg, which is
-// Duel Decks Anthology's own code, so evg names that set first.
+// dd1's Arena and Magic Online codes are evg, Duel Decks Anthology's own code, so a set's
+// own code comes first.
 const enteredCode = sql`lower(entry.set_code)`;
 const entrySets = sql`SELECT ARRAY[${enteredCode}]
     || ARRAY(SELECT code FROM set_alias WHERE arena_code = ${enteredCode})
@@ -237,10 +234,9 @@ const bySetAndNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
   ORDER BY array_position(entry_set.codes, ${cardPrinting.setCode}), ${sameNumber} DESC
   LIMIT 1`;
 
-// The cards with a shown printing one of whose `names` is `name`: a whole name before a
-// face's (Swords to Plowshares is a face of Emeritus of Truce too), then with a printing
-// in one of the entry's sets, if it gives one. Extras only on a board that takes them:
-// Plains has 23 art-series printings. Looked up only when `when` holds.
+// A whole name before a face's (Swords to Plowshares is a face of Emeritus of Truce too),
+// then a printing in one of the entry's sets. Extras only on a board that takes them:
+// Plains has 23 art-series printings.
 function cardsNamed(name: SQL, { names, whole }: { names: SQL; whole: SQL }, when: SQL): SQL {
   const inEntrySet = sql`COALESCE(${inEntrySets}, false)`;
   const named = sql`SELECT ${cardKey}::text AS card_key, ${cardPrinting.name} AS name,
@@ -259,14 +255,11 @@ const unanswered = sql`NOT ${answeredById} AND NOT ${answeredByDigitalId}
   AND by_number.card_key IS NULL`;
 const byName = cardsNamed(sql`entry.name`, cardNames, unanswered);
 
-// The folded flavour name holding the entry's letters and digits is what the folded
-// flavour name index answers (decision 120), so only printings with a flavour name like
-// it are unpacked.
-const holdsEntryName = sql`${flavorName.folded} LIKE '%' || ${foldName(sql`entry.name`)} || '%'`;
+const inFlavorNameIndex = sql`${flavorName.folded} LIKE '%' || ${foldName(sql`entry.name`)} || '%'`;
 const byFlavorName = cardsNamed(
   sql`entry.name`,
   { names: flavorNames, whole: flavorName.whole },
-  sql`${unanswered} AND by_name.cards IS NULL AND ${flavorName.present} AND ${holdsEntryName}`,
+  sql`${unanswered} AND by_name.cards IS NULL AND ${flavorName.present} AND ${inFlavorNameIndex}`,
 );
 
 // A name with A- that no card or flavour name has: A-Town is a paper card's (unk RL01e).

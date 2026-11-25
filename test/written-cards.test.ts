@@ -33,9 +33,7 @@ const otherSuperlatorium = editedLine(superlatorium, 302, {
 });
 const shockInCapitals = editedLine(shock, 304, { set: "zzz", collector_number: "S304" });
 
-// Sets as Scryfall lists them: dd1's Arena and Magic Online codes are evg, the code of
-// Duel Decks Anthology's evg, and Mercadian Masques' are mm. zar has an Arena code alone,
-// and zmo a Magic Online code.
+// dd1, evg and mmq as Scryfall lists them.
 const setLine = (n: number, code: string, codes: { arena_code?: string; mtgo_code?: string }) =>
   JSON.stringify({
     ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
@@ -62,8 +60,6 @@ const shockInMmq = shockIn(323, "mmq", "77");
 const shockInZmo = shockIn(324, "zmo", "5");
 const shockInZar = shockIn(325, "zar", "6");
 
-// A paper card whose name starts with A- (A-Town is one, unk RL01e), and a printing with
-// a card's name as its flavour name.
 const aLightningBolt = editedLine(searchLine("Lightning Bolt", "m11"), 330, {
   name: "A-Lightning Bolt",
   oracle_id: syntheticId(331),
