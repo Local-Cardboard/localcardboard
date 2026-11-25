@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import type { DeckList } from "@/lib/deck/deck-list";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 
@@ -307,5 +311,55 @@ describe("a pasted deck list past the deck list's bounds", () => {
     expect(why("1000 Shock")).toBe("shape");
     expect(why("1 Sh\0ck")).toBe("shape");
     expect(why(`1 ${"x".repeat(201)}`)).toBe("shape");
+  });
+});
+
+describe("npm run deck --paste --parse-only", () => {
+  const folder = mkdtempSync(join(tmpdir(), "deck-paste-"));
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+  const deck = (args: string[], input?: string) => {
+    const ran = spawnSync(
+      resolve("node_modules/.bin/tsx"),
+      [resolve("src/lib/deck/command.ts"), ...args, "--parse-only"],
+      { encoding: "utf8", input },
+    );
+    return { status: ran.status, out: ran.stdout.trim().split("\n"), error: ran.stderr.trim() };
+  };
+
+  it("reads a deck list from standard input", () => {
+    const { status, out } = deck(["--paste", "-"], MOXFIELD_PLAIN_TEXT.join("\n"));
+    expect(status).toBe(0);
+    expect(out.filter((line) => !line.startsWith("  "))).toEqual([
+      "Counted: 18 copies in 17 entries",
+      "main: 12 copies in 11 entries",
+      "commander: 1 copy in 1 entry",
+      "sideboard: 3 copies in 3 entries",
+      "attractions: 1 copy in 1 entry",
+      "stickers: 1 copy in 1 entry",
+    ]);
+  });
+
+  it("reads a deck list from a file, printing the lines it left out", () => {
+    const path = join(folder, "arena.txt");
+    writeFileSync(path, ["About", "Name Burn", "", "Deck", "4 Shock", "Creatures (20)"].join("\n"));
+    expect(deck(["--paste", path])).toEqual({
+      status: 0,
+      out: [
+        "Counted: 4 copies in 1 entry",
+        "main: 4 copies in 1 entry",
+        "  4 Shock",
+        "Left out: line 6, Creatures (20)",
+      ],
+      error: "",
+    });
+  });
+
+  it("refuses --saved with --paste", () => {
+    expect(deck(["--saved", "deck.json", "--paste", "-"], "4 Shock")).toEqual({
+      status: 1,
+      out: [""],
+      error: "deck: --saved and --paste each name a deck to read: give one",
+    });
   });
 });

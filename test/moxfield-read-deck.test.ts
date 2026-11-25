@@ -375,7 +375,7 @@ describe("npm run deck --parse-only", () => {
     expect(deck()).toEqual({
       status: 1,
       out: [""],
-      error: "deck: --saved names the saved Moxfield deck to read",
+      error: "deck: --saved or --paste names the deck to read",
     });
   });
 });
