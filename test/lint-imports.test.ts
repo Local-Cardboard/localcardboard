@@ -72,9 +72,16 @@ const transport = [
   'export const load = () => import("@/lib/http-client/moxfield");',
   'export const load = () => import("@/lib/http-client/moxfield.js");',
   'export const load = () => import("./moxfield");',
+  // A ./ segment inside the path names the same file.
+  'import * as moxfield from "@/lib/http-client/./moxfield";\nexport const transport = moxfield;',
+  'import * as moxfield from "././moxfield";\nexport const transport = moxfield;',
+  'import * as moxfield from "../http-client/./moxfield";\nexport const transport = moxfield;',
 ];
 const transportTypes =
   'import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";\nexport type Answer = MoxfieldAnswer;';
+// The folder src/lib/moxfield/ is not the transport.
+const moxfieldFolder =
+  'import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";\nexport const read = readMoxfieldDeck;';
 const outsideTransport = [
   "src/lib/scryfall/client.ts",
   "src/lib/http-client/index.ts",
@@ -106,10 +113,12 @@ const cases = [
   { path: "src/db/prices.ts", code: workTable },
   { path: "src/db/staging.ts", code: ownStaging[2]! },
   ...outsideTransport.flatMap((path) =>
-    [...networkImports, computedImport, ...transport, transportTypes].map((code) => ({
-      path,
-      code,
-    })),
+    [...networkImports, computedImport, ...transport, transportTypes, moxfieldFolder].map(
+      (code) => ({
+        path,
+        code,
+      }),
+    ),
   ),
   ...networkImports.map((code) => ({ path: "src/lib/http-client/moxfield.ts", code })),
   ...networkImports.map((code) => ({ path: "src/lib/moxfield/deck.ts", code })),
@@ -151,6 +160,7 @@ describe("Moxfield's transport", () => {
   it.each(outsideTransport)("refuses the transport in %s, but not its types", (path) => {
     for (const code of transport) expect(errors(path, code), code).toEqual([TRANSPORT]);
     expect(errors(path, transportTypes)).toEqual([]);
+    expect(errors(path, moxfieldFolder)).toEqual([]);
   });
 
   it("allows Node's network modules in the transport alone", () => {

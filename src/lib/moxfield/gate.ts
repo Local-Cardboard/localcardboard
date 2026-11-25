@@ -133,9 +133,8 @@ async function run(
   const turn = await waitForTurn(gate, call.drop.signal, deadline);
   if (turn !== "go") return { kind: turn };
   try {
-    const lease = await claimSlot(gate, db, call.drop.signal, deadline);
+    const lease = await claimSlot(gate, db, call, deadline);
     if (typeof lease !== "string") return lease;
-    call.sent = true;
     let answer: MoxfieldAnswer;
     try {
       answer = await send();
@@ -157,16 +156,22 @@ async function run(
 async function claimSlot(
   gate: Gate,
   db: Db,
-  drop: AbortSignal,
+  call: Call,
   deadline: number,
 ): Promise<string | GateAnswer> {
+  const drop = call.drop.signal;
   for (;;) {
     const paused = pausedAnswer(gate);
     if (paused) return paused;
     if (drop.aborted) return { kind: "aborted" };
     const claim = await claimMoxfieldSlot(db);
     if (claim.ok) {
-      if (!drop.aborted && performance.now() <= deadline) return claim.lease;
+      // Sent from here, in the tick that checked drop: a player who leaves now no longer
+      // drops the call.
+      if (!drop.aborted && performance.now() <= deadline) {
+        call.sent = true;
+        return claim.lease;
+      }
       await finishMoxfieldSlot(db, claim.lease, { gapMs: 0, pauseMs: 0, reason: "unsent" });
       return { kind: drop.aborted ? "aborted" : "busy" };
     }

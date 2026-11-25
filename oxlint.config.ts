@@ -43,15 +43,15 @@ const NETWORK_IMPORTS = {
     .map((name) => ({ name, message: NETWORK_MESSAGE })),
   patterns: [{ group: ["undici/**"], message: NETWORK_MESSAGE }],
 };
-// With or without an extension, and as ./moxfield from http-client/index.ts beside it.
+// Any path whose last segment is moxfield, with or without an extension: ./moxfield from
+// http-client/index.ts beside it, and a path with ./ inside it. No other module is named
+// moxfield; src/lib/moxfield/ is a folder, and its files keep their own names.
 const TRANSPORT_IMPORTS = {
   paths: NETWORK_IMPORTS.paths,
   patterns: [
     ...NETWORK_IMPORTS.patterns,
     {
-      group: ["@/lib/http-client/moxfield", "**/http-client/moxfield", "./moxfield"].flatMap(
-        (name) => [name, `${name}.*`],
-      ),
+      group: ["**/moxfield", "**/moxfield.*"],
       message:
         "Call Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): it keeps calls more than a second apart and stops after a 429.",
       allowTypeImports: true,

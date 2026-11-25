@@ -21,20 +21,24 @@ function namedOutside(paths: string[], pattern: RegExp, allowed: string[]): stri
   return paths.filter((path) => !allowed.includes(path) && pattern.test(text.get(path)!));
 }
 
-// As a name or as a string: m["sendDeckRequest"] and import { "sendDeckRequest" as s } too.
-function uses(path: string, source: string, name: string): boolean {
-  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest);
-  const visit = (node: ts.Node): boolean =>
-    ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === name) ||
-    ts.forEachChild(node, visit) === true;
-  return visit(file);
+// Every identifier and string in a file, as TypeScript reads them: m["sendDeckRequest"],
+// import { "sendDeckRequest" as s } and "send\u0044eckRequest" too.
+function names(path: string, source: string): Set<string> {
+  const found = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) found.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest));
+  return found;
 }
 
+const uses = (path: string, source: string, name: string) => names(path, source).has(name);
+
+const namesIn = new Map(sources.map((path) => [path, names(path, text.get(path)!)]));
+
 function usedOutside(name: string, allowed: string[]): string[] {
-  return sources.filter((path) => {
-    const source = text.get(path)!;
-    return !allowed.includes(path) && source.includes(name) && uses(path, source, name);
-  });
+  return sources.filter((path) => !allowed.includes(path) && namesIn.get(path)!.has(name));
 }
 
 const NETWORK = /(["'`])(?:node:)?(?:https?|http2|tls|net|undici(?:\/[^"'`]*)?)\1/;
@@ -95,6 +99,14 @@ describe("Moxfield's fences", () => {
     [
       "sendDeckRequest",
       'import * as m from "@/lib/http-client/moxfield";\nm[`sendDeckRequest`]();',
+    ],
+    [
+      "sendDeckRequest",
+      'import * as m from "@/lib/http-client/moxfield";\nm["send\\u0044eckRequest"]();',
+    ],
+    [
+      "sendDeckRequest",
+      'import { "send\\u0044eckRequest" as s } from "@/lib/http-client/moxfield";',
     ],
     ["getMoxfieldDeck", 'const d = await import("@/lib/moxfield/deck");\nd["getMoxfieldDeck"]();'],
     ["getMoxfieldDeck", 'import { "getMoxfieldDeck" as g } from "@/lib/moxfield/deck";'],
