@@ -20,7 +20,7 @@ The first fresh start's file, "Local Cardboard – Fresh start" (`01M7M0ZZZG5YC3
 ## Who does what
 
 - **Ronny leads.** He decides what is drawn next, and picks and approves.
-- **A component starts from shadcn's.** Add the component with `npx shadcn add`, style it with the tokens in `src/app/globals.css`, and sketch changes in Paper as needed (`DESIGN.md`, "Components"; decision 131).
+- **A component starts from shadcn's.** Draw the shadcn component in Paper and restyle it there; the code takes it with `npx shadcn add` and the tokens in `src/app/globals.css` (`DESIGN.md`, "Components"; decision 131).
 - **Several builders can share a board, one node each.** Tested Nov 19, 2026: two agents each wrote eight rows into one frame at the same moment, and all sixteen landed, none lost or doubled, each builder's rows in its own order; their edits to different nodes both held. When two builders change the same node, the later write wins with no warning. Give each builder its own cards or frames, and never two builders the same node.
 - **A three-vendor review** runs when Ronny says "council" (`.claude/skills/council/SKILL.md`).
 - **Versions side by side** are drawn only when Ronny asks, each on a board of its own.
