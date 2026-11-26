@@ -286,12 +286,10 @@ export default defineConfig({
       },
     },
     {
-      // outtrue (decision 130). src/components/ui is left out, shadcn's
-      // own source as its CLI writes it (decision 89): the rules hold the pages that use
-      // it. So is src/app/prototypes: throwaway pages that try motion and layout before
-      // the design system has tokens for them.
+      // outtrue (decision 130). src/components/ui is left out, shadcn's own source as
+      // its CLI writes it (decision 89): the rules hold the pages that use it.
       files: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
-      excludeFiles: ["src/components/ui/**", "src/app/prototypes/**"],
+      excludeFiles: ["src/components/ui/**"],
       rules: {
         // outtrue's recommended config, by name so an upgrade adds no rule unseen.
         "design-system/classname-passthrough": "error",
