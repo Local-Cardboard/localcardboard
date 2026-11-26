@@ -229,13 +229,16 @@ page() {
   stem=$(next_stem "$label")
   status=$(curl -s -o "$stem.html" -w '%{http_code}' "$base$path")
   say "GET $base$path -> $status (HTML in $stem.html)"
-  # motion:frames at 0 ms is a plain picture of the page; it refuses a page that isn't 200.
-  if (cd "$ROOT" && MOTION_CHECK_URL="$base" npm run -s motion:frames -- "$path" --at=0 \
-    --density=1 --out="$stem.png") >/dev/null 2>&1; then
+  # agent-browser, a global tool on the server, in a session of its own so it
+  # never drives another agent's browser; closed whether or not the picture worked.
+  local session="lcb-verify-$NAME-$$"
+  if agent-browser --session "$session" open "$base$path" >/dev/null 2>&1 &&
+    agent-browser --session "$session" screenshot "$stem.png" >/dev/null 2>&1; then
     say "picture in $stem.png"
   else
-    say "no picture: the page didn't load"
+    say "no picture: agent-browser couldn't open or picture the page"
   fi
+  agent-browser --session "$session" close >/dev/null 2>&1 || true
   [ "$status" = 200 ]
 }
 
