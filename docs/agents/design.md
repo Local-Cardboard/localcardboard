@@ -30,7 +30,7 @@ The first fresh start's file, "Local Cardboard – Fresh start" (`01M7M0ZZZG5YC3
 Where the site must do something Paper can't show (how a long card name breaks, how a column of prices lines up), the board states two things:
 
 - the behaviour the site must show, in words;
-- the browser test that proves it: which samples, at which widths and text sizes, in which engines.
+- the browser test that proves it: which samples, at which widths and text sizes, in which engines (decision 129 says how each engine is driven, Safari included).
 
 The CSS and markup are chosen when the component is built, where they can be run. The first file's Typography board named three ways to keep a card name whole, and each one broke in Chromium and WebKit (Nov 17, 2026).
 

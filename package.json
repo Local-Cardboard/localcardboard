@@ -28,7 +28,6 @@
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
     "ci:times": "tsx src/tools/ci-times.ts",
-    "motion:frames": "tsx src/tools/motion-frames.ts",
     "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs",
     "web:guidance": "DISABLE_TELEMETRY=1 modern-web-guidance"
   },
@@ -71,7 +70,6 @@
     "modern-web-guidance": "1.0.1",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
-    "playwright-core": "1.65.0",
     "simple-git-hooks": "2.14.0",
     "tailwindcss": "4.3.5",
     "tsrs": "7.1.0-beta.tsrs4",

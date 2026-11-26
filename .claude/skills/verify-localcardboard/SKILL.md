@@ -61,7 +61,19 @@ $V page / home                                               # status, HTML and 
 - `search` takes exactly what `npm run search --` takes. Its usage is the comment at the top of `src/db/search/command.ts`. Quote the search so the shell passes it whole.
 - `run <label> -- <command…>` is for every other command: an import, `dev-stock`, `side-by-side -- --ours`. The exit code is the command's own.
 - `sql <label> '<statement>'` is the second view after a command that writes: read the rows it should have changed. It runs any one statement, so it can also write; a recipe that uses it to write says how to put the baseline back.
-- `page <path> [label]` needs `launch --web`. It saves the HTML and, through `npm run motion:frames`, a picture, and exits 1 unless the page answered 200. For clicks and typing use `MOTION_CHECK_URL=http://127.0.0.1:<port> npm run motion:frames -- <path> <steps>` (steps and selectors are documented at the top of `src/tools/motion-frames.ts`); select by role, attribute or `[class*=…]`, never by a CSS-module class name.
+- `page <path> [label]` needs `launch --web`. It saves the HTML and a picture taken with agent-browser, and exits 1 unless the page answered 200.
+- For clicks and typing, drive the run's dev site with agent-browser yourself (decision 129). It is a global tool on the server, not a repo dependency, and its config points it at a local Chromium, so it needs no install. Pass every command a session of its own, never the shared default one (`agent-browser session id --scope worktree --prefix lcb` prints a name for the checkout; `my-run` below stands for it), then read the page's controls and act on their refs:
+
+  ```sh
+  agent-browser --session my-run open http://127.0.0.1:<port>/<path>
+  agent-browser --session my-run snapshot -i          # the controls, each with an @eN ref
+  agent-browser --session my-run click @e3
+  agent-browser --session my-run fill @e5 "sol ring"
+  agent-browser --session my-run screenshot <evidence folder>/05-after.png
+  agent-browser --session my-run close                # always, even after a failure
+  ```
+
+  Refs change when the page does, so take a new `snapshot -i` after each action that changes it. Its full guide is `agent-browser skills get core`.
 - `eval "$($V env)"` sets the two variables in your own shell, for a command the helper can't wrap.
 
 Never run `npm test` against the run's database or `localcardboard`: tests reset the tables they touch (`docs/agents/commands.md`), so `run` refuses direct and `-c`-wrapped `npm`/`pnpm`/`yarn`/`bun` test and Vitest invocations (it is a guardrail over common invocations, not a sandbox).
@@ -96,5 +108,5 @@ Run cleanup after a failed attempt too. Then check: `$V doctor` says the databas
 - One run per checkout. Two agents in one checkout would share the database; work in separate worktrees.
 - Postgres allows 20 connections here. Don't run several searches at once from one run alongside tests in another.
 - `side-by-side` without `--ours`, `scryfall:search`, and the nightly imports call Scryfall or MTGJSON. Read `docs/agents/scryfall.md` first, and run each at most once per proof.
-- There is no search, card or shop screen yet. When one is added, add its feature file and drive it with `page` and `motion:frames`.
+- There is no search, card or shop screen yet. When one is added, add its feature file and drive it with `page` and agent-browser.
 - Keep this skill and the feature map current with `/maintain-verification-skill`.
