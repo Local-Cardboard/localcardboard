@@ -207,8 +207,14 @@ function filesUnder(path: string): string[] {
 }
 
 describe("the docs' names", () => {
-  // Vendor skill copied from @ui-sdk/react: its docs/*.md paths live under node_modules.
-  const vendorSkills = [".claude/skills/ui-sdk/"];
+  // Vendor skills. ui-sdk's, from @ui-sdk/react: its docs/*.md paths live under
+  // node_modules. Interfaces' two, written for outtrue (decision 130): their paths are
+  // examples for any project.
+  const vendorSkills = [
+    ".claude/skills/ui-sdk/",
+    ".claude/skills/better-design-system/",
+    ".claude/skills/setup-design-system/",
+  ];
   const docs = [
     "AGENTS.md",
     "DESIGN.md",

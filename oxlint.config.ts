@@ -162,8 +162,10 @@ const testExports = {
 export default defineConfig({
   plugins: ["typescript", "react", "jsx-a11y", "import"],
   jsPlugins: [
-    // @shadcn/lint (decision 88).
-    { name: "shadcn", specifier: "@shadcn/lint" },
+    // outtrue (decision 130).
+    { name: "design-system", specifier: "outtrue" },
+    // The design-system rules outtrue lacks (decision 130).
+    "./oxlint-design-rules.mjs",
     // Next's rules from Next's own plugin: Oxlint's nextjs plugin lacks one of them and
     // misses or adds findings in three (decision 95).
     { name: "next-plugin", specifier: "@next/eslint-plugin-next" },
@@ -172,9 +174,9 @@ export default defineConfig({
   categories: { correctness: "off" },
   env: { browser: true, node: true, es2024: true },
   options: { reportUnusedDisableDirectives: "warn" },
-  // shadcn's and ui-sdk's components count as the design system's, so their className
-  // is checked.
-  settings: { shadcn: { componentImports: ["^@/components/ui/", "^@ui-sdk/react/"] } },
+  // shadcn's components in src/components/ui and ui-sdk's are the design system's
+  // primitives, so a page's className on one only places it.
+  settings: { "design-system": { primitives: ["src/components/ui", "@ui-sdk/react/"] } },
   ignorePatterns: [
     ".claude/worktrees/**",
     ".next/**",
@@ -284,19 +286,41 @@ export default defineConfig({
       },
     },
     {
-      // @shadcn/lint (decision 88). src/components/ui is left out, shadcn's own source
-      // as its CLI writes it (decision 89): the rules hold the pages that use it. So is
-      // src/app/prototypes: throwaway pages that try motion and layout
-      // before the design system has tokens for them. no-restyle waits for components to
-      // write contracts for.
+      // outtrue (decision 130). src/components/ui is left out, shadcn's
+      // own source as its CLI writes it (decision 89): the rules hold the pages that use
+      // it. So is src/app/prototypes: throwaway pages that try motion and layout before
+      // the design system has tokens for them.
       files: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
       excludeFiles: ["src/components/ui/**", "src/app/prototypes/**"],
       rules: {
-        "shadcn/no-raw-colors": "error",
-        "shadcn/no-arbitrary-values": "error",
-        "shadcn/no-inline-styles": "error",
-        "shadcn/no-unknown-classes": "error",
-        "shadcn/require-static-classes": "error",
+        // outtrue's recommended config, by name so an upgrade adds no rule unseen.
+        "design-system/classname-passthrough": "error",
+        "design-system/closed-variants": "error",
+        "design-system/icon-button-label": "error",
+        "design-system/known-tokens": "error",
+        "design-system/layout-only-classname": "error",
+        "design-system/no-duplicate-primitives": "error",
+        "design-system/no-important": "error",
+        "design-system/no-raw-values": "error",
+        "design-system/no-reach-in-selectors": "error",
+        "design-system/no-rebuilt-primitives": "error",
+        "design-system/no-template-classname": "error",
+        "design-system/prefer-shorthand": "error",
+        "design-system/primitive-naming": "error",
+        "design-system/wrapped-libraries": "error",
+        // Beyond recommended: components read Tier 2 colour tokens only (decision 128), and
+        // a style object holds no fixed value.
+        "design-system/semantic-tokens-only": "error",
+        "design-system/no-inline-style": "error",
+        // What @shadcn/lint caught and outtrue doesn't (decision 130).
+        "design-gaps/no-arbitrary-values": "error",
+        "design-gaps/no-style-elements": "error",
+        "design-gaps/no-unknown-classes": "error",
+        "design-gaps/require-static-classes": "error",
+        "design-system/one-way-imports": [
+          "error",
+          { layers: ["src/components/ui", "src/components", "src/app"] },
+        ],
       },
     },
     {
