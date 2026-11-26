@@ -137,9 +137,7 @@ Each appearance keeps its border hierarchy strictly ordered by contrast against 
 
 The Paper file's two font tokens have the same names as shadcn's theme variables, so a board's font is the code's font.
 
-**In code.** `src/app/layout.tsx` loads both with `next/font/google` (Texturina with its `opsz` axis) and sets `--font-sans` and `--font-heading` on `<html>`. The page sets `font-synthesis: none` and antialiased smoothing once, in `globals.css`.
-
-**Known gap.** Google's Commissioner has no tabular digits, so a column of prices won't line up. Commissioner 1.012, the designer's own release, has them; it is not in the repo yet.
+**In code.** `src/app/layout.tsx` self-hosts Commissioner 1.012 with `next/font/local` from `src/app/fonts/commissioner-1.012-latin-ext.woff2`, rebuilt by `src/tools/build-commissioner-woff2.py`. The file carries `wght` 400 to 700, OpenType `tnum` tabular digits, and Latin and Latin-Ext glyphs, and `next/font/local` sets `adjustFontFallback: "Arial"`. Texturina loads from `next/font/google` with its `opsz` axis, and `src/app/layout.tsx` sets `--font-sans` and `--font-heading` on `<html>`. The page sets `font-synthesis: none` and antialiased smoothing once in `src/app/globals.css`.
 
 **Not decided:** sizes, weights, line heights and letter spacing.
 
