@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Repository: [Local-Cardboard/localcardboard](https://github.com/Local-Cardboard/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) and M8 (search, spec #35) are merged, with search deepening (#173). M10 (deepening, spec #187) is built, as version 0.5.0, in its build PR (#188). GitHub Issues and milestones track what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Nov 25, 2026 (checking a deck from a Moxfield link, decisions 124, 125, 126 and 127) |
+| **Last updated** | Nov 25, 2026 (design token authority in `src/app/globals.css`, decision 131) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
@@ -98,7 +98,7 @@ flowchart LR
 | Package manager | Bun for installing, npm for scripts | Bun installs dependencies from `bun.lock`, hard-linked from one cache ([decision 86](adr/0086-bun-installs-dependencies.md)); npm runs `package.json` scripts on Node |
 | Database access | Drizzle | Thin typed layer over SQL, chosen because it stays close to raw SQL for PostGIS and the search parser |
 | Edge | Cloudflare free plan | CDN caching, SSL, DDoS protection |
-| Design | Paper | Screens and layouts (not part of the running system) |
+| Design | `src/app/globals.css`, `DESIGN.md`, Paper | Executable tokens in `src/app/globals.css` ([decision 131](adr/0131-globals-css-is-token-source-of-truth.md)), status and rules in `DESIGN.md`, and visual workshop sketches in Paper (`01M7VPWFBX6VAVTZSGFEAP44JT`, not part of the running system) |
 
 ## 4. Data storage
 

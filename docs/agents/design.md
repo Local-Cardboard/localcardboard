@@ -1,6 +1,6 @@
 # Designing with Ronny
 
-How a board is made, read, changed and reviewed. What the boards hold, and what is and isn't decided, is `DESIGN.md`: read it before any design work.
+How a Paper board is made, read, changed, and reviewed. `src/app/globals.css` is canonical for executable design tokens (decision 131), `DESIGN.md` is the status and rules record, and Paper file `01M7VPWFBX6VAVTZSGFEAP44JT` is the visual workshop where tokens are mirrored for sketches. Read `DESIGN.md` before any design work.
 
 Cleared again on Nov 19, 2026, for the second fresh start (`DESIGN.md`, "The second fresh start").
 
@@ -13,14 +13,14 @@ Paper file "Local Cardboard – Fresh start v2", fileId `01M7VPWFBX6VAVTZSGFEAP4
 | Fonts | `1-0` |
 | Search bar | `G-1` |
 
-Its tokens use shadcn's theme names (`--font-sans`, `--font-heading`, and later `--background`, `--primary`, `--radius` and the rest), so a token copies into `src/app/globals.css` under the same name: issue #495.
+Its tokens mirror shadcn's theme names from `src/app/globals.css` (`--font-sans`, `--font-heading`, `--background`, `--primary`, `--radius`, and the spacing, radius, and typography tokens as they are added), so sketches stay aligned with code (decision 131; issue #495).
 
 The first fresh start's file, "Local Cardboard – Fresh start" (`01M7M0ZZZG5YC3XRDTZ9DZA0SN`), is left as it was. Take nothing from it but the fonts.
 
 ## Who does what
 
 - **Ronny leads.** He decides what is drawn next, and picks and approves.
-- **A component starts from shadcn's.** Draw the shadcn component in Paper and restyle it there; the code takes it with `npx shadcn add` and the board's tokens (`DESIGN.md`, "Components").
+- **A component starts from shadcn's.** Draw the shadcn component in Paper and restyle it there; the code takes it with `npx shadcn add` and the tokens in `src/app/globals.css` (`DESIGN.md`, "Components"; decision 131).
 - **Several builders can share a board, one node each.** Tested Nov 19, 2026: two agents each wrote eight rows into one frame at the same moment, and all sixteen landed, none lost or doubled, each builder's rows in its own order; their edits to different nodes both held. When two builders change the same node, the later write wins with no warning. Give each builder its own cards or frames, and never two builders the same node.
 - **A three-vendor review** runs when Ronny says "council" (`.claude/skills/council/SKILL.md`).
 - **Versions side by side** are drawn only when Ronny asks, each on a board of its own.

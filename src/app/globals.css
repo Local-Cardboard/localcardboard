@@ -165,12 +165,6 @@ body {
   font-synthesis: none;
 }
 
-main {
-  max-width: 40rem;
-  margin: 0 auto;
-  padding: 4rem 1rem;
-}
-
 @theme inline {
   --font-heading: var(--font-heading);
   --font-sans: var(--font-sans);

@@ -18,7 +18,7 @@ typography:
 
 # Design
 
-The look of Local Cardboard, as far as it is decided. Ronny designs it in Paper; this file records what the boards hold so a builder can use it without opening them. How a board is made and reviewed is `docs/agents/design.md`.
+The look of Local Cardboard, as far as it is decided. This file records status and rules so a builder can check what is decided, what is still in Paper, and what is not decided. How a Paper board is made and reviewed is in `docs/agents/design.md`.
 
 **Read the status of a thing before you use it.** Three words, used the same way throughout:
 
@@ -26,7 +26,7 @@ The look of Local Cardboard, as far as it is decided. Ronny designs it in Paper;
 - **In Paper:** it is on a board and in the file's tokens, and this file copies it faithfully. Ronny may still adjust it. Use it, and say in your report that you did.
 - **Not decided:** nobody has chosen. Ask Ronny; never fill the gap from a habit, another design system, or the old code.
 
-**The source is Paper**, the file "Local Cardboard – Fresh start v2" (`docs/agents/design.md`, "The file"). A PR that records a changed board changes this file too; when the two disagree, the board is right.
+**Executable tokens live in `src/app/globals.css` (decision 131).** `src/app/globals.css` is canonical for executable design tokens, this file records status and rules, and Paper file "Local Cardboard – Fresh start v2" (`01M7VPWFBX6VAVTZSGFEAP44JT`; `docs/agents/design.md`, "The file") is the visual workshop where spacing, radius, and typography tokens are mirrored for sketches. A PR that changes tokens in `src/app/globals.css` updates this file and Paper too. When code and Paper disagree on an executable token, `src/app/globals.css` wins.
 
 ## The second fresh start
 
