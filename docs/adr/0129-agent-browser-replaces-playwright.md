@@ -25,5 +25,6 @@ The costs:
 - A Safari check needs the Mac awake and on the tailnet. The server no longer has a headless WebKit to fall back on.
 - On iOS, `snapshot` doesn't work, so a check selects with CSS selectors and `eval`; and `open` reports a read error even when the page loads.
 - `close` leaves Appium running on the Mac. `--device` matches simulator names loosely, so the simulator needs a unique name, and `AGENT_BROWSER_IOS_UDID` is ignored.
+- agent-browser's iOS page (agent-browser.dev/ios) says otherwise on four of these: that `snapshot -i` works on iOS, that `close` stops Appium, that `--device` takes a UDID, and that `AGENT_BROWSER_IOS_UDID` picks the device. Its source at commit `a67ba08` agrees with what was measured: `snapshot` needs the Chrome connection, `--device` matches by name substring (so "iPhone 17" picks "iPhone 17e"), and nothing reads the UDID variable. After an upgrade, check these four against the new release before trusting the page.
 - The first iOS run builds WebDriverAgent, for about 8 minutes.
 - Every command of a Safari check needs `-p ios` or `-p safari`. Without it agent-browser silently runs headless Chrome, so a check confirms the user agent.
