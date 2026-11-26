@@ -575,10 +575,16 @@ describe("self-hosted Commissioner 1.012 font", () => {
       "”",
       "•",
       "…",
+      "\u2007",
+      "\u2009",
       "€",
       "™",
+      "←",
+      "↑",
       "→",
+      "↓",
       "−",
+      "∕",
       "∞",
     ];
     for (const ch of requiredNonAscii) {

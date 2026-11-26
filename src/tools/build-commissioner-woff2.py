@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["fonttools>=4.55", "brotli>=1.1"]
+# dependencies = ["fonttools==4.69.1", "brotli==1.2.1"]
 # ///
 """Build the self-hosted Commissioner 1.012 variable WOFF2 font and license file.
 
@@ -40,12 +40,20 @@ UNICODE_RANGES = (
     "U+0020-007E,"
     "U+00A0-00FF,"
     "U+0100-017F,"
+    "U+02BC,"
+    "U+02C6,"
+    "U+02DA,"
+    "U+02DC,"
+    "U+0304,"
+    "U+0308,"
+    "U+2007-200B,"
     "U+2010-2027,"
     "U+2030-205E,"
     "U+20AC,"
     "U+2122,"
-    "U+2192,"
+    "U+2190-2193,"
     "U+2212,"
+    "U+2215,"
     "U+221E"
 )
 
@@ -117,11 +125,10 @@ def build_woff2(raw_ttf: bytes) -> bytes:
     return out_buf.getvalue()
 
 
-def assert_woff2(woff2_path: Path) -> dict[str, object]:
-    raw = woff2_path.read_bytes()
+def assert_woff2(raw: bytes, label: str = OUTPUT_WOFF2_NAME) -> dict[str, object]:
     if len(raw) > MAX_OUTPUT_BYTES:
         raise AssertionError(
-            f"{woff2_path} is {len(raw)} bytes, exceeding {MAX_OUTPUT_BYTES} byte limit"
+            f"{label} is {len(raw)} bytes, exceeding {MAX_OUTPUT_BYTES} byte limit"
         )
 
     font = TTFont(io.BytesIO(raw))
@@ -229,10 +236,11 @@ def main() -> None:
     woff2_path = args.out_dir / OUTPUT_WOFF2_NAME
     ofl_path = args.out_dir / OUTPUT_OFL_NAME
 
+    summary = assert_woff2(woff2_bytes, str(woff2_path))
+
     atomic_write(woff2_path, woff2_bytes)
     atomic_write(ofl_path, ofl_bytes)
 
-    summary = assert_woff2(woff2_path)
     print(
         f"Built {woff2_path} ({summary['bytes']} B, {summary['glyphs']} glyphs, "
         f"{summary['version']}, usWeightClass={summary['usWeightClass']}, "

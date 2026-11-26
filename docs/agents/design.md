@@ -40,7 +40,7 @@ What Paper does differently from a browser.
 
 - **Tokens are px.** Sizes and line heights can't be rem or unitless; the board states the code units in words.
 - **No saved text style.** Size, line height and letter spacing can't be bundled, so each style is a set of separate tokens.
-- **Fonts are Google Fonts' builds.** Its Commissioner has no tabular figures, so a price column on a board doesn't truly line up (`DESIGN.md`, "Typography").
+- **Fonts are Google Fonts' builds.** Paper loads Google Fonts' Commissioner, which has no tabular figures, so a price column on a board doesn't truly line up even though the self-hosted font in code does.
 - **`font-variant-numeric` isn't kept.** Paper turns `tabular-nums` back into the raw `"tnum"` feature tag; the board states the property in its table.
 - **No `text-wrap: balance` or `pretty`, and no line clamp.** A break the board needs is set by hand.
 - **A no-break space doesn't hold** in a frame that sets `overflow-wrap: anywhere`. Set the line break by hand.
