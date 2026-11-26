@@ -9,7 +9,8 @@ import config from "../oxlint.config";
 // without the type-aware rules (the lint tests check where rules apply, not types).
 // Each case gets a folder of its own that links what the plugins read from the
 // repository (its packages, components.json, the Tailwind theme) and holds the config
-// as JSON, so one Oxlint run lints every case at its own path.
+// as JSON, so one Oxlint run lints every case at its own path. outtrue finds the
+// primitives folder and the theme from the run's working folder, so the root links them too.
 
 const repo = resolve(import.meta.dirname, "..");
 const LINKED = [
@@ -18,9 +19,11 @@ const LINKED = [
   "components.json",
   "tsconfig.json",
   "oxlint-local-rules.mjs",
+  "oxlint-design-rules.mjs",
   "src/app/globals.css",
   "src/components/ui",
 ];
+const FROM_RUN_FOLDER = ["src/app/globals.css", "src/components/ui"];
 
 // The config as a nested file holds no options: Oxlint reads those from a root config only.
 const { options: _rootOnly, ...nested } = config;
@@ -41,6 +44,10 @@ interface Diagnostic {
 export async function lintAs(cases: { path: string; code: string }[]): Promise<Finding[][]> {
   const root = await mkdtemp(join(tmpdir(), "lint-"));
   try {
+    for (const link of FROM_RUN_FOLDER) {
+      await mkdir(dirname(join(root, link)), { recursive: true });
+      await symlink(join(repo, link), join(root, link));
+    }
     const files = await Promise.all(
       cases.map(async ({ path, code }, n) => {
         const dir = join(root, String(n));
