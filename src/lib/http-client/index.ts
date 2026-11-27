@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { errorMessage } from "@/lib/error-message";
 import { appVersion } from "@/lib/version";
 import { isScryfall, scryfallPace, type ScryfallPace } from "./scryfall-pace";
+import { scryfallTransport, type ScryfallStandIn } from "./scryfall-transport";
 
 // Every request to Scryfall and MTGJSON, API and file download alike, names the
 // app, its version and a way to reach us (decision 36), and every one to Scryfall waits
@@ -38,12 +39,21 @@ function isMoxfield(url: string): boolean {
   return host === "moxfield.com" || host.endsWith(".moxfield.com");
 }
 
-// The real network, or a test's fake one. A fake network reaches no Scryfall, so it is
-// paced only when the test gives a pace of its own; the real network always takes the
-// machine's turns. No code under src passes either (test/scryfall-fences.test.ts).
+// Vitest sets REFUSE_SCRYFALL for every test and each command a test runs
+// (vitest.config.ts), and then the real network sends nothing to Scryfall: a test that
+// forgot its fake network fails at once, before it takes a turn.
+const TEST_REFUSAL =
+  "Not sent: a test reaches Scryfall only through a fake network or a stand-in server (REFUSE_SCRYFALL)";
+
+// The real network, a test's fake one, or the real one with Scryfall's hosts sent to a
+// stand-in, a test's own server on this machine. The last two reach no Scryfall, so they
+// are paced only when the test gives a pace of its own; the real network always takes
+// the machine's turns. No code under src passes any of them
+// (test/scryfall-fences.test.ts).
 type Network =
-  | { fetch?: undefined; scryfallPace?: undefined }
-  | { fetch: typeof fetch; scryfallPace?: ScryfallPace };
+  | { fetch?: undefined; scryfallStandIn?: undefined; scryfallPace?: undefined }
+  | { fetch: typeof fetch; scryfallStandIn?: undefined; scryfallPace?: ScryfallPace }
+  | { fetch?: undefined; scryfallStandIn: ScryfallStandIn; scryfallPace?: ScryfallPace };
 
 export type HttpClientOptions = Network & {
   sleep?: (ms: number) => Promise<void>;
@@ -72,8 +82,9 @@ export interface HttpClient {
 }
 
 export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
-  const fetchImpl = options.fetch ?? fetch;
-  const pace = options.fetch ? options.scryfallPace : scryfallPace;
+  const { fetch: fake, scryfallStandIn } = options;
+  const real = !fake && !scryfallStandIn;
+  const pace = real ? scryfallPace : options.scryfallPace;
   const sleep = options.sleep ?? ((ms: number) => delay(ms));
   const maxRetries = options.maxRetries ?? 3;
   // A job's requests to Scryfall take turns: each waits until the one before it is done.
@@ -100,19 +111,22 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     hops = 0,
   ): Promise<Response> {
     if (isMoxfield(url)) throw new Error(MOXFIELD_REFUSAL);
+    if (real && isScryfall(url) && process.env.REFUSE_SCRYFALL) throw new Error(TEST_REFUSAL);
     if (stoppedBy429)
       throw new Error(`${url}: not sent, an HTTP 429 stopped the job (${stoppedBy429})`);
     const paced = isScryfall(url) ? pace : undefined;
-    // Calls fetch at once, in the tick that checked the turn. A network error comes back
-    // as a value, so a failure of the pace itself, which nothing retries, is all that
-    // rejects.
-    const init: RequestInit = {
-      headers: { "User-Agent": userAgent, Accept: accept },
-      redirect: "manual",
-    };
+    // Sends at once, in the tick that checked the turn, and sends one request: Scryfall's
+    // through its transport, which never sends one again by itself as fetch does after a
+    // 421. A network error comes back as a value, so a failure of the pace itself, which
+    // nothing retries, is all that rejects.
+    const headers = { "User-Agent": userAgent, Accept: accept };
     const sendOnce = async (): Promise<Sent> => {
       try {
-        return { response: await fetchImpl(url, init) };
+        const response =
+          !fake && isScryfall(url)
+            ? await scryfallTransport.send(url, headers, scryfallStandIn)
+            : await (fake ?? fetch)(url, { headers, redirect: "manual" });
+        return { response };
       } catch (error) {
         return { error };
       }
