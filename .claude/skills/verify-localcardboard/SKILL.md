@@ -106,7 +106,7 @@ Run cleanup after a failed attempt too. Then check: `$V doctor` says the databas
 ## Limits
 
 - One run per checkout. Two agents in one checkout would share the database; work in separate worktrees.
-- Postgres allows 20 connections here. Don't run several searches at once from one run alongside tests in another.
+- Postgres here gives non-superusers 17 of its 20 connections, as `superuser_reserved_connections` keeps 3. Every agent shares those 17. Don't run several searches at once from one run alongside tests in another.
 - `side-by-side` without `--ours`, `scryfall:search`, and the nightly imports call Scryfall or MTGJSON. Read `docs/agents/scryfall.md` first, and run each at most once per proof.
 - There is no search, card or shop screen yet. When one is added, add its feature file and drive it with `page` and agent-browser.
 - Keep this skill and the feature map current with `/maintain-verification-skill`.
