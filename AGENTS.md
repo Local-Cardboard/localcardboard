@@ -14,6 +14,7 @@ Shows Magic players which local game shops have a card in stock, then sends them
 - Every Scryfall request, from code or by hand, waits for the machine's turn in `src/lib/http-client/scryfall-pace.ts`: at most one a second from all processes together (decision 139). By hand, send it with `npm run scryfall:get` or `npm run scryfall:search` (`docs/agents/scryfall.md`), never curl.
 - Every Moxfield request goes through `getMoxfieldDeck` (`src/lib/moxfield/deck.ts`), which keeps calls more than a second apart and stops after a refusal. The user-agent Moxfield issued us is a server secret in `MOXFIELD_USER_AGENT`, which only `src/lib/http-client/moxfield.ts` reads.
 - Secrets (shop API keys, database URL) live in environment variables on the server, never in the repo.
+- Never kill processes by name or pattern across the machine (`pkill`, `killall`, `kill $(pgrep …)`): other agents' runs share it. Kill only a pid you started, or a process whose working folder or arguments are inside your own worktree.
 
 ## Where facts live
 

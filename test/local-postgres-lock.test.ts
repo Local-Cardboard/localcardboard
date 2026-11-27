@@ -4,11 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  acquireLocalPostgresLock,
-  isFlockAvailable,
-  needsLocalPostgresLock,
-} from "./local-postgres-lock";
+import { isFlockAvailable } from "../src/tools/machine-lock";
+import { acquireLocalPostgresLock, needsLocalPostgresLock } from "./local-postgres-lock";
 import type { TestDatabaseChoice } from "./test-database";
 
 const hasFlock = isFlockAvailable();

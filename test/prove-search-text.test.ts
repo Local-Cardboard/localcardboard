@@ -70,6 +70,7 @@ async function inCheckoutCopy(body: (checkout: string) => Promise<void>) {
     const loaded = [
       "src/lib/search",
       "src/lib/scryfall/languages.ts",
+      "src/tools/machine-lock.ts",
       "src/tools/prove-search-text.mjs",
       "src/tools/prove-search-text.ts",
       "tsconfig.json",
