@@ -53,6 +53,7 @@ import { writeSearch } from "@/lib/search/writer";
 // code changes").
 export const PIECES = [
   " ",
+  "\u200b", // a zero-width space, which the reader reads as a space, as Scryfall does (LOC-31)
   "a", // a name word
   "t:b", // a search word that is no display option
   "or",
