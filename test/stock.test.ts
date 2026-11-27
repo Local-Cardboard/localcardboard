@@ -1,9 +1,10 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Area } from "@/db/geography";
-import { rows } from "@/db/query";
+import { type Db, rows } from "@/db/query";
+import { conditions, finishes } from "@/db/schema";
 import { loadShops } from "@/db/shops";
 import {
   cardsStock,
@@ -15,6 +16,7 @@ import {
 } from "@/db/stock";
 import { isShown } from "@/db/shown-printings";
 import { errorMessage } from "@/lib/error-message";
+import { scryfallLanguages } from "@/lib/scryfall/languages";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -22,6 +24,7 @@ import {
   resetShops,
   type TestDatabase,
 } from "./db";
+import { testShop } from "./fixtures";
 import {
   loadPrintings,
   markMissing,
@@ -702,4 +705,92 @@ describe.each(reads)("the stock lines that count, in %s", (_, read) => {
       "test-midtown Shock m21 nonfoil",
     ]);
   });
+});
+
+interface PlanNode {
+  "Node Type": string;
+  "Relation Name"?: string;
+  "Index Name"?: string;
+  Plans?: PlanNode[];
+}
+
+// How a plan reads the stock table: each of its scans of it, as its kind and the index it
+// uses.
+function stockScans(node: PlanNode): string[] {
+  const own =
+    node["Relation Name"] === "stock_line"
+      ? [[node["Node Type"], node["Index Name"]].filter(Boolean).join(" using ")]
+      : [];
+  return [...own, ...(node.Plans ?? []).flatMap(stockScans)];
+}
+
+// How Postgres plans to read the stock table for `read`: each statement it sends runs
+// under EXPLAIN first.
+async function stockReadPlan(read: (db: Db) => Promise<unknown>): Promise<string[]> {
+  const scans: string[] = [];
+  const explaining = new Proxy(database.db, {
+    get(target, key, receiver) {
+      if (key !== "execute") return Reflect.get(target, key, receiver);
+      return async (query: SQL) => {
+        const explain = sql`EXPLAIN (FORMAT JSON) ${query}`;
+        const [result] = await rows<{ "QUERY PLAN": [{ Plan: PlanNode }] }>(target, explain);
+        const [{ Plan }] = result!["QUERY PLAN"];
+        scans.push(...stockScans(Plan));
+        return target.execute(query);
+      };
+    },
+  });
+  await read(explaining);
+  return scans;
+}
+
+// A search area only drops the lines at shops outside it: Postgres reads the stock the
+// same way with one as without. It judges an area to hold one shop however many it holds,
+// so a read that joins the area's shops to the stock in one go starts from them and looks
+// at every line they hold to find one card's few (LOC-60, decision 134).
+describe("a search area's shops full of other cards' stock", () => {
+  // A card with many printings, as Plains has 833 (Nov 25, 2026), three of them stocked.
+  const printings = Array.from({ length: 600 }, (_, place) => {
+    const id = `00000000-0000-4000-8000-${String(place).padStart(12, "0")}`;
+    return { ...JSON.parse(searchLine("Shock")), id, collector_number: `${1000 + place}` };
+  });
+  // 16 shops in the area, as the development database has, each with lines of other cards.
+  const shops = Array.from({ length: 16 }, (_, place) => testShop(`test-area-${place}`));
+  const otherLines = searchLines
+    .map((line) => (JSON.parse(line) as { id: string }).id)
+    .filter((id) => id !== printingId("Shock"))
+    .flatMap((scryfallId) =>
+      finishes.flatMap((finish) =>
+        conditions.flatMap((condition) =>
+          scryfallLanguages
+            .slice(0, 2)
+            .map((lang) => shock({ scryfallId, finish, condition, lang })),
+        ),
+      ),
+    );
+  const cardLines = printings.slice(0, 3).map(({ id }) => shock({ scryfallId: id }));
+
+  it(
+    "reads the stock for a card the same way with the area as without",
+    { timeout: 30_000 },
+    async () => {
+      await loadShops(database.db, [...testShops, ...shops]);
+      await loadPrintings(
+        database,
+        printings.map((printing) => JSON.stringify(printing)),
+      );
+      for (const { slug } of shops) await write([...otherLines, ...cardLines], { shop: slug });
+      await database.rows(sql`ANALYZE stock_line, card_printing`);
+      const key = cardKey("Shock");
+      const reads: [string, (area?: Area) => (db: Db) => Promise<unknown>][] = [
+        ["cardsStock", (area) => (db) => cardsStock(db, [key], { area })],
+        ["cardStock", (area) => (db) => cardStock(db, key, { area })],
+      ];
+      for (const [name, read] of reads) {
+        const near = await stockReadPlan(read(tulsaArea));
+        const anywhere = await stockReadPlan(read());
+        expect({ name, near }).toEqual({ name, near: anywhere });
+      }
+    },
+  );
 });

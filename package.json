@@ -28,6 +28,7 @@
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
     "ci:times": "tsx src/tools/ci-times.ts",
+    "stock-reads": "tsx src/tools/stock-reads.ts",
     "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs",
     "eval:suggest": "tsx src/tools/suggest-eval.ts",
     "web:guidance": "DISABLE_TELEMETRY=1 modern-web-guidance"
