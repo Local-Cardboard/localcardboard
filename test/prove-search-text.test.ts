@@ -698,6 +698,15 @@ it("reports BROKEN on every property when search-text code is broken", async () 
         text: "a",
         property: "reads-any-text",
       },
+      // unclosedOf calls a bracket inside a colour's value open, so setting a display
+      // option closes it with a `)` that the reader skips (LOC-123).
+      {
+        file: "src/lib/search/reader.ts",
+        find: "if (!startsTermAt(text, i))",
+        replace: "if (false && !startsTermAt(text, i))",
+        text: "c:(",
+        property: "set-keeps-the-search",
+      },
       {
         file: "src/lib/search/writer.ts",
         find: 'return root ? writePart(root, undefined) : "";',

@@ -20,13 +20,13 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 | `reads-any-text` | The reader takes any text without an error, and each term's stretch of text lies inside the text, in order. | A search a player types crashes the page, or an edit lands on the wrong characters. |
 | `writes-back-the-same` | A search written from its parts reads back as the same parts. | Advanced search hands the player a search that means something else. |
 | `set-takes-effect` | After a display option is set, it is the one in effect: outside brackets, with no other term for it left. | The player picks a sort and the results don't change, or the search is refused. |
-| `set-keeps-the-search` | Setting a display option leaves every other part of the search, and every other display option, as it was read. | Changing the sort changes which cards are found. |
+| `set-keeps-the-search` | Setting a display option leaves every other part of the search, and every other display option, as it was read, and adds no stretch the reader skips. | Changing the sort changes which cards are found, or warns about text the player didn't type. |
 | `set-twice-is-once` | Setting an option that is already set changes nothing. | The text grows or shifts each time the page re-applies a control. |
 | `clear-removes` | After a display option is cleared, no term for it is left. | The switch is off and cards no shop has still show. |
-| `clear-keeps-the-search` | Clearing a display option leaves every other part of the search, and every other display option, as it was read. | Turning a switch off changes which cards are found. |
+| `clear-keeps-the-search` | Clearing a display option leaves every other part of the search, and every other display option, as it was read, and adds no stretch the reader skips. | Turning a switch off changes which cards are found, or warns about text the player didn't type. |
 | `clear-twice-is-once` | Clearing an option that is already clear changes nothing. | As for setting twice. |
 
-"As it was read" compares meaning and typing, not characters: each remaining term's search word as typed, comparison, value, quoting and minus sign, and how the terms are joined and bracketed. A group left with one part counts as that part.
+"As it was read" compares meaning and typing, not characters: each remaining term's search word as typed, comparison, value, quoting and minus sign, and how the terms are joined and bracketed. A group left with one part counts as that part. What the reader skips, each a warning the player sees (a stray `)`, an empty `""`), is counted by its reason: after the edit no reason has more stretches than before. Closing what a text leaves open can lengthen a stretch skipped already, so its text is not compared: `"` is skipped as empty, and so is the `""` that setting a display option closes it to (LOC-123).
 
 ## Coverage record
 

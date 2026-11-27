@@ -191,11 +191,11 @@ const PROPERTIES = {
   "set-takes-effect":
     "after a display option is set, it is the one in effect, outside brackets, with no other term for it left",
   "set-keeps-the-search":
-    "setting a display option leaves every other part of the search, and every other display option, as it was read",
+    "setting a display option leaves every other part of the search, and every other display option, as it was read, and adds no stretch the reader skips",
   "set-twice-is-once": "setting a display option that is already set changes nothing",
   "clear-removes": "after a display option is cleared, no term for it is left",
   "clear-keeps-the-search":
-    "clearing a display option leaves every other part of the search, and every other display option, as it was read",
+    "clearing a display option leaves every other part of the search, and every other display option, as it was read, and adds no stretch the reader skips",
   "clear-twice-is-once": "clearing a display option that is already clear changes nothing",
 } as const;
 type Property = keyof typeof PROPERTIES;
@@ -799,8 +799,24 @@ function reportKeptOptions(
   }
 }
 
-// What an edit must keep: the rest of the search as read, with each term as typed, and
-// the other display options in effect.
+// The first stretch `after` skips beyond the count of its reason that `before` skips:
+// each skipped stretch is a warning the player sees (warningsFor in
+// src/db/search/engine.ts). Counted by reason, as closing what a text leaves open can
+// lengthen a stretch that was skipped already: `"` is empty, and so is the `""` it closes to.
+function newlySkipped(before: SearchReading, after: SearchReading): string | undefined {
+  if (after.skipped.length === 0) return undefined;
+  const was = new Map<string, number>();
+  for (const { reason } of before.skipped) was.set(reason, (was.get(reason) ?? 0) + 1);
+  for (const { text, reason } of after.skipped) {
+    const left = was.get(reason) ?? 0;
+    if (left === 0) return `${JSON.stringify(text)} (${reason})`;
+    was.set(reason, left - 1);
+  }
+  return undefined;
+}
+
+// What an edit must keep: the rest of the search as read, with each term as typed, the
+// other display options in effect, and no more stretches skipped.
 function checkKept(
   property: Property,
   before: SearchReading,
@@ -827,6 +843,12 @@ function checkKept(
       value,
       isSwitch,
     );
+  }
+  const skipped = newlySkipped(before, after);
+  if (skipped !== undefined) {
+    const did = describeEdit(action, word, value);
+    const gives = JSON.stringify(after.text);
+    report(property, before.text, `${did} gives ${gives}, which skips ${skipped}`);
   }
 }
 
