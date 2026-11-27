@@ -25,7 +25,7 @@ const globalFetch = [
   'export const get = () => globalThis.fetch("https://mtgjson.com/api/v5/Meta.json");',
 ];
 // The global fetch reached through a global object: Node's global, a chain of them, a
-// TypeScript wrapper, a computed member, destructuring.
+// TypeScript wrapper, a computed member, destructuring, a const that keeps one.
 const throughGlobalObject = [
   'export const get = () => global.fetch("https://api.scryfall.com/sets");',
   'export const get = () => global["fetch"]("https://api.scryfall.com/sets");',
@@ -39,14 +39,13 @@ const throughGlobalObject = [
   "export const { window: { fetch: get } } = globalThis;",
   "export const take = (to: { fetch?: unknown }) => ({ fetch: to.fetch } = window);",
   "export const pick = ({ fetch: get } = self.window) => get;",
-  // A const that keeps a global object, or one taken from another.
   'const g = globalThis;\nexport const get = () => g.fetch("https://api.scryfall.com/sets");',
   'const g = window as Window;\nexport const get = () => g["fetch"]("https://api.scryfall.com/sets");',
   "const g = globalThis;\nconst w = g.window;\nexport const { fetch } = w;",
   'const { window: w } = globalThis;\nexport const get = () => w.fetch("https://api.scryfall.com/sets");',
 ];
-// Three other ways the browser sends a request: they could go anywhere, so lint refuses
-// them in all of src, our own routes included.
+// Requests the browser sends without fetch could go anywhere, so lint refuses them in all
+// of src, our own routes included.
 const otherRequests = [
   'export const get = () => {\n  const request = new XMLHttpRequest();\n  request.open("GET", "https://api.scryfall.com/sets");\n  request.send();\n};',
   'export const events = () => new EventSource("https://api.scryfall.com/sets");',

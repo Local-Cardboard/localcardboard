@@ -355,9 +355,8 @@ export default defineConfig({
     },
     {
       // All of src is server code but a module that starts with "use client", where
-      // local/restricted-globals allows the bare fetch of our own routes (decision 136).
-      // XMLHttpRequest, EventSource and navigator.sendBeacon could send the browser
-      // anywhere, so they stay out of all of src.
+      // local/restricted-globals allows the bare fetch of our own routes and nothing else
+      // (decision 136).
       files: ["src/**"],
       excludeFiles: ["src/lib/http-client/index.ts"],
       rules: {
