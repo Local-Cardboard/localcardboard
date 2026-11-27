@@ -4,6 +4,7 @@ import { cardPrinting } from "@/db/schema";
 import { COLLECTOR_NUMBER_ORDER, collectorNumberColumns } from "./collector-numbers";
 import { defaultPrinting } from "./default-printing";
 import { universesBeyond } from "./promo-types";
+import { setCodesOfType } from "./set-lookup";
 
 // Which printing stands for each card (decision 69; #133, #134): from the card's
 // printings that match the search (copies.ts's `matching`), narrowed to those a counted
@@ -33,8 +34,9 @@ export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS rele
 // alone. First, whatever prefer: says.
 const FITTING_COPY_FIRST = sql`NOT in_stock`;
 
-// Printings released the same day: English, then is:default, then by set code and, in
-// one set, by collector number as Scryfall orders them (slz 63, 184, 305; #164).
+// Printings released the same day, for the default pick and prefer:'s kinds of printing:
+// English, then is:default, then by set code and, in one set, by collector number as
+// Scryfall orders them (slz 63, 184, 305; #164).
 const SET_AND_NUMBER = [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER];
 const SAME_DAY = [sql`NOT english`, sql`NOT is_default`, ...SET_AND_NUMBER];
 
@@ -56,9 +58,20 @@ export const defaultPickOrder: SQL = sql.join(DEFAULT_STEPS, sql`, `);
 
 // By the date alone, whatever the language or frame, the newest to an unreleased preview
 // too, as Scryfall's oldest and newest do (research note §2, "prefer:oldest, newest and
-// best").
-const OLDEST = [sql`released_at`, ...SAME_DAY];
-const NEWEST = [sql`released_at DESC`, ...SAME_DAY];
+// best"). Printings released the same day go as Scryfall's do (LOC-33; research note §2,
+// "Printings released the same day, for prefer:"): a promo set's after the others for
+// oldest and before them for newest, then the lowest Scryfall ID, whatever the language,
+// frame or collector number. The promo sets are looked up only for these, not worked out
+// in `matching` for every search, as the prices below are.
+const promoSetCodes = setCodesOfType("promo");
+const IN_PROMO_SET = sql`set_code IN (${promoSetCodes})`;
+const OLDEST = [sql`released_at`, IN_PROMO_SET, sql`scryfall_id`];
+const NEWEST = [sql`released_at DESC`, sql`${IN_PROMO_SET} DESC`, sql`scryfall_id`];
+
+// promo and atypical go by the date as newest does, but settle printings released the
+// same day as the default pick does: Scryfall's order there is neither (research note
+// §2, "prefer: by kind of printing"; LOC-137).
+const NEWEST_KIND = [sql`released_at DESC`, ...SAME_DAY];
 
 // By the printing's one market price, as usd reads it (nonfoil, else foil, else etched),
 // the cheapest or the dearest first, as Scryfall's usd-low and usd-high do; one with no
@@ -81,9 +94,9 @@ const PREFERENCES: Record<string, SQL[]> = {
   best: DEFAULT_STEPS,
   oldest: OLDEST,
   newest: NEWEST,
-  promo: [sql`NOT promo`, ...NEWEST],
+  promo: [sql`NOT promo`, ...NEWEST_KIND],
   default: [sql`NOT is_default`, ...DEFAULT_STEPS],
-  atypical: [sql`is_default`, ...NEWEST],
+  atypical: [sql`is_default`, ...NEWEST_KIND],
   universesbeyond: [sql`NOT universes_beyond`, ...DEFAULT_STEPS],
   notuniversesbeyond: [sql`universes_beyond`, ...DEFAULT_STEPS],
   ...BY_PRICE,

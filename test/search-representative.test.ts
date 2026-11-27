@@ -249,10 +249,10 @@ describe("prefer:", () => {
 
   it("between sets, settles printings released the same day with a promo set's last for oldest and first for newest, then by the lowest Scryfall ID", async () => {
     // As Scryfall shows Emeritus of Conflict by sos 332 with oldest and psos 113p with
-    // newest, though psos 113p's ID is the lowest of the three, and each card of 13 sets
-    // and their promo sets so, among them sos and psos (80 cards) and stx and pstx (90);
-    // between other sets the lowest ID, as for fdn and j25 (72) (Nov 27, 2026; LOC-33).
-    // A promo set is the set's type, not the printing's promo flag.
+    // newest, though psos 113p's ID is the lowest of the three, and every card but two of
+    // 12 sets and their promo sets so, among them sos and psos (80 cards) and stx and pstx
+    // (90); between other sets the lowest ID, as for fdn and j25 (72) (Nov 27, 2026;
+    // LOC-33). A promo set is the set's type, not the printing's promo flag.
     await loadSets(database, [promoSet]);
     await loadPrintings(database, [
       bolt(1, "zzp", "1990-01-01", scryfallId(1)),
@@ -348,7 +348,7 @@ describe("prefer: by kind of printing", () => {
   it("promo and atypical settle printings released the same day by English, then is:default, then set code", async () => {
     // Not by the Scryfall ID, as newest does since LOC-33: Scryfall shows Strategic
     // Planning with atypical by sta 20, not by its Japanese sta 83, the lower ID (Nov 27,
-    // 2026).
+    // 2026; LOC-137).
     await loadPrintings(database, [
       bolt(1, "zza", "2020-01-01", { ...promo, ...borderless, ...japanese, ...scryfallId(1) }),
       bolt(2, "zzc", "2020-01-01", { ...promo, ...borderless, ...scryfallId(2) }),
