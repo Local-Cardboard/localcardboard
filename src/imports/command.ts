@@ -37,9 +37,12 @@ interface FileSteps<O extends Outcome> extends Printed<O> {
   run: (db: ImportDb, path: string) => Promise<Runs<O>>;
 }
 
-// A run that failed, a flag the import doesn't take, or any other error prints one line,
-// prefixed with `name`, and exits 1. Of several runs, each is printed, a failed one
-// by name, and the job exits 1 after naming the failed ones.
+// A run that failed, a flag the import doesn't take, or any other error prints its
+// message, the first line prefixed with `name`, and exits 1. Some messages have more
+// than one line: a shop file that fails its check gives a heading, then a line for each
+// problem, and a failed query gives Postgres's reason, then the query. Of several runs,
+// each is printed, a failed one by name, and the job exits 1 after naming the failed
+// ones.
 export async function runImportCommand<O extends Outcome>(
   name: string,
   steps: NightlySteps<O>,
