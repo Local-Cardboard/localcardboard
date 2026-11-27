@@ -10,7 +10,7 @@
 //   npm run prove:search-text -- --deep --part 2/4  the second of four parts of a scope
 //   npm run prove:search-text -- --write-record     the usual scope, recorded if it holds
 //   npm run prove:search-text -- --check-record     whether the usual entry is for these files
-//   npm run prove:search-text -- --inputs-hash      the hash of the files the proof runs
+//   npm run prove:search-text -- --inputs-hash      the hash of the code the proof runs
 //
 // The scope: every text made by joining up to MAX_PIECES of PIECES, with nothing between
 // them (a space is a piece). The properties are listed in PROPERTIES below, and in
@@ -19,10 +19,9 @@
 // its shortest breaking texts, and exits 1 when any property is broken by a text KNOWN
 // doesn't cover.
 //
-// A run of the usual or the --deep scope also prints `inputs:`, a SHA-256 over every
-// file the proof runs: this one, what it imports, and the .mjs that builds it. With
-// --write-record, a run in which every property holds writes that hash and its counts
-// as the scope's entry in the coverage record (coverage.json, beside the skill), and
+// A usual or deep run prints `inputs:`, the hash of its worker bundle, normalized
+// launcher, and Node majors. When every property holds, --write-record adds that
+// hash and the counts to the coverage record (coverage.json, beside the skill), and
 // with --part, as one part held, until every part has held on the same files;
 // --check-record runs no proof, and exits 1 when the files differ from the entry's.
 // Both take --deep for the deep scope's entry, and --record-file <path> for another

@@ -6,12 +6,14 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { expect, it } from "vitest";
 import {
@@ -68,6 +70,7 @@ async function inTemporaryDirectory(body: (directory: string) => Promise<void>) 
 async function inCheckoutCopy(body: (checkout: string) => Promise<void>) {
   await inTemporaryDirectory(async (checkout) => {
     const loaded = [
+      ".nvmrc",
       "src/lib/search",
       "src/lib/scryfall/languages.ts",
       "src/tools/machine-lock.ts",
@@ -230,19 +233,136 @@ it.skipIf(process.platform === "win32")(
   15_000,
 );
 
-it("hashes the files the proof runs: the same in another checkout, and changed by an edit", async () => {
+it("keys coverage to bundled code, launcher code, and the Node major", async () => {
   const here = prove("--inputs-hash");
   expect(here).toMatchObject({ code: 0, err: "", out: expect.stringMatching(/^[0-9a-f]{64}\n$/) });
 
   await inCheckoutCopy(async (checkout) => {
-    expect(proveIn(checkout, "--inputs-hash")).toEqual(here);
+    const hash = () => proveIn(checkout, "--inputs-hash");
+    expect(hash()).toEqual(here);
 
-    await appendFile(join(checkout, "src/lib/search/writer.ts"), "// a comment\n");
-    const edited = proveIn(checkout, "--inputs-hash");
-    expect(edited).toMatchObject({ code: 0, out: expect.stringMatching(/^[0-9a-f]{64}\n$/) });
-    expect(edited.out).not.toBe(here.out);
+    const ts = "src/tools/prove-search-text.ts";
+    const launcher = "src/tools/prove-search-text.mjs";
+    await appendFile(join(checkout, ts), "\n/*! A TypeScript comment */\n");
+    expect(hash()).toEqual(here);
+    await appendFile(join(checkout, launcher), "\n// A comment\n//# sourceURL=launcher-comment\n");
+    expect(hash()).toEqual(here);
+
+    await replaceIn(checkout, {
+      file: ts,
+      find: "const MAX_PIECES = 4;",
+      replace: "const MAX_PIECES  =  4;",
+    });
+    expect(hash()).toEqual(here);
+    await replaceIn(checkout, { file: launcher, find: "const [code]", replace: "const  [code]" });
+    expect(hash()).toEqual(here);
+
+    const nodeMajor = (await readFile(join(checkout, ".nvmrc"), "utf8")).trim();
+    const edits = [
+      { file: ts, find: "MAX_PIECES  =  4", replace: "MAX_PIECES  =  5" },
+      { file: launcher, find: "process.exitCode = code;", replace: "process.exitCode = -code;" },
+      { file: ts, find: '"a", // a name word', replace: '"b", // a name word' },
+      { file: ".nvmrc", find: nodeMajor, replace: String(Number(nodeMajor) + 1) },
+    ];
+    for (const edit of edits) {
+      const putBack = await replaceIn(checkout, edit);
+      const edited = hash();
+      expect(edited).toMatchObject({
+        code: 0,
+        err: "",
+        out: expect.stringMatching(/^[0-9a-f]{64}\n$/),
+      });
+      expect(edited.out, edit.file).not.toBe(here.out);
+      await putBack();
+    }
+    expect(hash()).toEqual(here);
   });
-});
+}, 30_000);
+
+it.each([
+  {
+    file: "src/lib/search/display-options.ts",
+    find: "const termText = plainTerm",
+    replace: "return text; const termText = plainTerm",
+  },
+  {
+    file: "src/tools/prove-search-text.mjs",
+    find: "lcb-search-proof-",
+    replace: "lcb-search-edit-",
+  },
+])(
+  "records the code it ran when $file changes after bundling",
+  async (edit) => {
+    await inCheckoutCopy(async (checkout) => {
+      await replaceIn(checkout, {
+        file: "src/tools/prove-search-text.ts",
+        find: "const MAX_PIECES = 4;",
+        replace: "const MAX_PIECES = 2;",
+      });
+      const before = proveIn(checkout, "--inputs-hash");
+      expect(before).toMatchObject({
+        code: 0,
+        err: "",
+        out: expect.stringMatching(/^[0-9a-f]{64}\n$/),
+      });
+
+      const hook = join(checkout, "edit-after-build.mjs");
+      const tool = join(checkout, "src/tools/prove-search-text.mjs");
+      const toolUrl = pathToFileURL(await realpath(tool)).href;
+      const path = join(checkout, edit.file);
+      const original = await readFile(path, "utf8");
+      expect(original).toContain(edit.find);
+      const edited = original.replace(edit.find, edit.replace);
+      await writeFile(
+        hook,
+        `
+      import { writeFileSync } from "node:fs";
+      import { registerHooks } from "node:module";
+      import { build as realBuild } from "esbuild";
+      export { transform } from "esbuild";
+
+      registerHooks({
+        resolve(specifier, context, nextResolve) {
+          if (specifier === "esbuild" && context.parentURL === ${JSON.stringify(toolUrl)}) {
+            return { url: import.meta.url, shortCircuit: true };
+          }
+          return nextResolve(specifier, context);
+        },
+      });
+
+      export async function build(options) {
+        const result = await realBuild(options);
+        writeFileSync(${JSON.stringify(path)}, ${JSON.stringify(edited)});
+        return result;
+      }
+    `,
+      );
+      const record = join(checkout, "coverage.json");
+      const ran = spawnSync(
+        process.execPath,
+        ["--import", hook, tool, "--workers", "2", "--write-record", "--record-file", record],
+        { encoding: "utf8" },
+      );
+      expect(ran.status, ran.stderr).toBe(0);
+      expect(await readFile(path, "utf8")).toBe(edited);
+      expect(ran.stdout).toContain(`inputs: ${before.out}`);
+      expect(JSON.parse(await readFile(record, "utf8"))).toMatchObject({
+        usual: { inputsSha256: before.out.trim(), texts: 1641, knownBreaks: 0 },
+      });
+      expect(proveIn(checkout, "--check-record", "--record-file", record)).toMatchObject({
+        code: 1,
+        out: expect.stringContaining("for other files"),
+      });
+      if (edit.file.endsWith(".ts")) {
+        expect(proveIn(checkout, "--text", "a")).toMatchObject({
+          code: 1,
+          out: expect.stringContaining("BROKEN  set-takes-effect"),
+        });
+      }
+    });
+  },
+  15_000,
+);
 
 it("refuses --write-record with --text, and writes no record", async () => {
   await inTemporaryDirectory(async (directory) => {
@@ -324,16 +444,18 @@ it("records a scope run in parts only once every part has held on the same files
       "Parts 1, 3 of 3 held on these files; still to run with --part:\n  2\n",
     );
 
-    // An edit to a file the proof runs drops the parts held on the files before it.
-    const writer = join(checkout, "src/lib/search/writer.ts");
-    const original = await readFile(writer, "utf8");
-    await appendFile(writer, "// a comment\n");
+    // Changing a piece drops the parts held on the old scope.
+    const putBack = await replaceIn(checkout, {
+      file: "src/tools/prove-search-text.ts",
+      find: '"a", // a name word',
+      replace: '"b", // a name word',
+    });
     const edited = part("2/3").out;
     expect(edited).toContain(
       "Dropped the usual parts held before: they were for other files or parts.",
     );
     expect(edited).toContain(wrote("2/3", "1, 3"));
-    await writeFile(writer, original);
+    await putBack();
 
     // So does another count of parts.
     expect(part("1/2").out).toContain("Dropped the usual parts held before");
@@ -858,7 +980,7 @@ it("reports the same breaks across three worker threads as on one, and across pa
 
 it("runs nothing in a worker thread that isn't the proof's own", async () => {
   await inCheckoutCopy(async (checkout) => {
-    const launcher = 'workerData: { mode: "main", inputsSha256: hash.digest("hex"), inputFiles },';
+    const launcher = 'workerData: { mode: "main", inputsSha256, inputFiles },';
     for (const payload of ['{ task: "another tool\'s" }', '{ mode: "main" }']) {
       const putBack = await replaceIn(checkout, {
         file: "src/tools/prove-search-text.mjs",
