@@ -167,11 +167,11 @@ describe("scoring a suggest", () => {
 // applies to. A change that lowers one fails; one that raises one raises its floor.
 const FLOORS: Record<"tuning" | "heldOut", Record<ScoreName, number>> = {
   tuning: {
-    top1: 101 / 108,
-    recallAt5: 107 / 108,
-    meanReciprocalRank: 0.961,
+    top1: 120 / 122,
+    recallAt5: 1,
+    meanReciprocalRank: 121 / 122,
     confidentPrecision: 1,
-    confidentCoverage: 79 / 90,
+    confidentCoverage: 91 / 102,
     mode: 1,
     keptOut: 1,
   },
