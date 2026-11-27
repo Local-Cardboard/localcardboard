@@ -3,7 +3,9 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rows } from "@/db/query";
 import { search, searchWithTimeLimit, type SearchRequest } from "@/db/search/engine";
+import { nameWords } from "@/db/search/names";
 import { readDisplayOptions } from "@/lib/search/display-options";
+import { readSearch } from "@/lib/search/reader";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { placeAfter } from "./search-data";
 import {
@@ -918,7 +920,37 @@ describe("searching flavour names", () => {
     expect(await names("name:/felix/")).toEqual([]);
     expect(await names("name:/^feral felix$/")).toEqual([]);
   });
+
+  // A word of fewer than three letters and digits has no trigram for the folded flavour
+  // name index, so its flavour names are found once, in a subquery that reads the
+  // printings a second time (decision 120). The letters counted are the word's as
+  // matched: æt is aet, and þra thra (#664, LOC-160).
+  it("reads the printings once for a word of three letters as matched", async () => {
+    const printingReads = async (text: string) => {
+      const reading = readSearch(text);
+      if (!reading.ok || reading.root?.type !== "term") throw new Error(`${text}: not one word`);
+      const condition = nameWords.conditions!.name!(reading.root, { hiddenTags: [] });
+      const [explained] = await database.rows<{ "QUERY PLAN": [{ Plan: PlanNode }] }>(
+        sql`EXPLAIN (FORMAT JSON) SELECT FROM card_printing WHERE ${condition}`,
+      );
+      return readsOf(explained!["QUERY PLAN"][0].Plan, "card_printing");
+    };
+    const reads: Record<string, number> = {};
+    for (const text of ["ab", "aet", "æt", "þra"]) reads[text] = await printingReads(text);
+    expect(reads).toEqual({ ab: 2, aet: 1, æt: 1, þra: 1 });
+  });
 });
+
+interface PlanNode {
+  "Relation Name"?: string;
+  Plans?: PlanNode[];
+}
+
+// How many times a plan reads the table.
+function readsOf(node: PlanNode, table: string): number {
+  const own = node["Relation Name"] === table ? 1 : 0;
+  return own + (node.Plans ?? []).reduce((sum, child) => sum + readsOf(child, table), 0);
+}
 
 // "Did you mean" (decision 61, #49): a name search that finds no card at all suggests
 // the closest card name, or one face's name.
