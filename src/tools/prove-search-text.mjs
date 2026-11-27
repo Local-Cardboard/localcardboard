@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { build } from "esbuild";
+import { holdHeavyRunLock } from "./machine-lock.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const directory = mkdtempSync(join(tmpdir(), "lcb-search-proof-"));
@@ -42,8 +43,18 @@ for (const file of inputFiles) {
     .update(readFileSync(join(root, file)))
     .update("\0");
 }
+// A run of the deep scope waits for any other heavy run on the machine, after the build,
+// so it proves the files as they were when it was asked to. --check-record,
+// --inputs-hash and --text run no scope, so they never wait.
+const args = process.argv.slice(2);
+if (
+  args.includes("--deep") &&
+  !args.some((arg) => /^--(check-record|inputs-hash|text)\b/.test(arg))
+) {
+  await holdHeavyRunLock("prove:search-text --deep");
+}
 const proof = new Worker(outfile, {
-  argv: process.argv.slice(2),
+  argv: args,
   workerData: { mode: "main", inputsSha256: hash.digest("hex"), inputFiles },
 });
 const [code] = await once(proof, "exit");
