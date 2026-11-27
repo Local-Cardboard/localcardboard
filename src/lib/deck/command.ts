@@ -8,8 +8,8 @@
 // Checks a deck (decision 127) on the database DATABASE_URL names: finds each counted
 // entry's card and ranks the counted shops by the copies they cover. --saved names a
 // file holding the JSON body of Moxfield's deck call; --paste, instead, a file holding a
-// deck list as text, as Moxfield, MTG Arena, Magic Online or Archidekt exports it, or -
-// to read it from standard input. --include adds optional boards to
+// deck list as text, as Moxfield, MTG Arena, Magic Online, Archidekt or Cockatrice
+// exports it, or - to read it from standard input. --include adds optional boards to
 // the ones that count: maybe, tokens, planes or schemes, comma-separated or repeated.
 // --mode any (the default) counts any printing, cheapest copies first; --mode exact only
 // the printing the entry names. --place (latitude,longitude) and --miles set a search
