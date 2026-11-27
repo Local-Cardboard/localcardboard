@@ -625,7 +625,7 @@ it("reports BROKEN on every property when search-text code is broken", async () 
       },
       {
         ...JOINS_NEIGHBOURS,
-        text: "a(order:cmc)b",
+        text: "t:a(order:cmc)b",
         property: "clear-keeps-the-search",
       },
       {

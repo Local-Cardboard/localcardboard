@@ -521,8 +521,9 @@ describe("generated search text", () => {
   const phrase = fc.array(word, { minLength: 1, maxLength: 3 }).map((words) => words.join(" "));
   const piece = fc.constantFrom("x", ".*", " ", String.raw`\/`, String.raw`\\`, String.raw`\d`);
   const pattern = fc.array(piece, { minLength: 1, maxLength: 4 }).map((pieces) => pieces.join(""));
-  const term = fc.oneof(
-    word,
+  // Every term but a plain name word ends at an opening bracket; a name word runs on
+  // through one (LOC-32).
+  const endsAtBracket = [
     fc
       .tuple(fc.constantFrom("", "!", "o:"), phrase)
       .map(([prefix, value]) => `${prefix}"${value}"`),
@@ -537,7 +538,8 @@ describe("generated search text", () => {
       )
       .map(([field, comparison, value]) => `${field}${comparison}${value}`),
     fc.constantFrom("not:foil", "has:watermark", "type:creature"),
-  );
+  ];
+  const term = fc.oneof(word, ...endsAtBracket);
   const join = fc.constantFrom(" ", " and ", " or ", " OR ");
   const open = fc.constantFrom("(", "-(");
 
@@ -615,7 +617,9 @@ describe("generated search text", () => {
       const target = fc.constantFrom(option.old, `${option.word}:${option.value}`);
       const repeated = fc.tuple(target, join, target).map(([a, by, b]) => a + by + b);
       const bracketed = repeated.map((body) => `(${body})`);
-      const adjacent = fc.tuple(term, bracketed, term).map((parts) => parts.join(""));
+      const adjacent = fc
+        .tuple(fc.oneof(...endsAtBracket), bracketed, term)
+        .map((parts) => parts.join(""));
       const leaf = fc.oneof(
         term,
         target,
@@ -1670,6 +1674,180 @@ describe("marks after a word that make it a name word (#650, #651)", () => {
     expect(only("name=:")).toMatchObject({ word: "name", comparison: "=", value: ":" });
     expect(only("name:%:")).toMatchObject({ word: "name", comparison: ":", value: "%:" });
     expect(only("c:r")).toMatchObject({ word: "c", comparison: ":", value: "r" });
+  });
+});
+
+describe("a bracket after a name word (#656, LOC-32)", () => {
+  const NAME_WORD = { word: "name", typed: "", comparison: ":", form: "plain", exact: false };
+  const skippedOf = (text: string) =>
+    read(text).skipped.map(({ text: skipped, reason }) => [skipped, reason]);
+  const STRAY = [")", "has no opening bracket"];
+
+  // Scryfall, each after t:dragon date<2026-11-01 (Nov 27, 2026; research note §2, "A
+  // bracket after a name word"): dra(gon and dragon( give the 151 cards of dragon, (dra(gon
+  // or t:legendary) the 273 of (dragon or t:legendary), dragon(t:legendary nothing, and
+  // suit(used finds Hazmat Suit (Used). dragon(t:legendary), -dragon(t:legendary),
+  // dra(gon), dra)gon, drag<on(t:legendary), .dragon(t:legendary), pow=4a(t:legendary) and
+  // is:surgefoil.(t:legendary) are refused, "Your search contains unclosed parentheses.",
+  // the ) after the name word closing nothing.
+  it("reads a name word on through an opening bracket, to the next space or closing bracket", () => {
+    for (const text of ["dra(gon", "dragon(", "dragon(t:legendary", "suit(used", "dragon((("]) {
+      expect(only(text), text).toMatchObject({ ...NAME_WORD, value: text });
+      expect(read(text).skipped, text).toEqual([]);
+    }
+    expect(outline(read("(dra(gon or t:legendary)").root)).toBe("or(name:dra(gon, t:legendary)");
+    expect(read("(dra(gon or t:legendary)").skipped).toEqual([]);
+    const strays: [string, string][] = [
+      ["dragon(t:legendary)", "name:dragon(t:legendary"],
+      ["-dragon(t:legendary)", "-name:dragon(t:legendary"],
+      ["dra(gon)", "name:dra(gon"],
+      ["drag<on(t:legendary)", "name:drag<on(t:legendary"],
+      [".dragon(t:legendary)", "name:.dragon(t:legendary"],
+      ["★(t:legendary)", "name:★(t:legendary"],
+      ["dragon@(t:legendary)", "name:dragon@(t:legendary"],
+      ["'dragon(t:legendary)", "name:'dragon(t:legendary"],
+      ["pow=4a(t:legendary)", "and(pow=4, name:a(t:legendary)"],
+      ["is:surgefoil.(t:legendary)", "and(is:surgefoil, name:.(t:legendary)"],
+      ["dragon( t:legendary)", "and(name:dragon(, t:legendary)"],
+      ["(dragon(t:legendary))", "name:dragon(t:legendary"],
+    ];
+    for (const [text, reading] of strays) {
+      expect(outline(read(text).root), text).toBe(reading);
+      expect(skippedOf(text), text).toEqual([STRAY]);
+    }
+    expect(outline(read("dragon((t:legendary))").root)).toBe("name:dragon((t:legendary");
+    expect(skippedOf("dragon((t:legendary))")).toEqual([STRAY, STRAY]);
+    expect(outline(read("dra)gon").root)).toBe("and(name:dra, name:gon)");
+    expect(outline(read("(dragon)t:legendary").root)).toBe("and(name:dragon, t:legendary)");
+  });
+
+  // Scryfall, each after t:dragon date<2026-11-01 (Nov 27, 2026): t:( gives the 289 cards
+  // of t, !( the 428 of every name and !(dragon the 151 of dragon, and t:(t:legendary),
+  // foo:(t:legendary), !(t:legendary) and t=(t:legendary) are refused, "Your search contains
+  // unclosed parentheses."; t=( finds nothing, which ours ignores with a warning, as it
+  // ignores t= (docs/agents/search-words.md, step 2).
+  it("reads a word and its comparison, or a !, with a bracket right after, as a name word that runs on", () => {
+    for (const text of ["t:(", "t:(dragon", "foo:(", "!(", "!(dragon", "-t:(dragon"]) {
+      expect(read(text).terms, text).toMatchObject([
+        { ...NAME_WORD, value: text.replace(/^-/, "") },
+      ]);
+      expect(read(text).skipped, text).toEqual([]);
+    }
+    const strays: [string, string][] = [
+      ["t:(t:legendary)", "name:t:(t:legendary"],
+      ["foo:(t:legendary)", "name:foo:(t:legendary"],
+      ["!(t:legendary)", "name:!(t:legendary"],
+    ];
+    for (const [text, reading] of strays) {
+      expect(outline(read(text).root), text).toBe(reading);
+      expect(skippedOf(text), text).toEqual([STRAY]);
+    }
+    expect(skippedOf("t=(")).toEqual([["t=(", "has no value"]]);
+    expect(skippedOf("t=(t:legendary)")).toEqual([["t=(t:legendary", "has no value"], STRAY]);
+    expect(read("t=(t:legendary)").root).toBeNull();
+  });
+
+  // Scryfall, each after t:dragon date<2026-11-01 (Nov 27, 2026): t:dragon(t:legendary)
+  // gives the 137 cards of t:dragon t:legendary, as do and(t:legendary) and
+  // foo:bar(t:legendary), is:surgefoil(t:legendary) 7, pow=4(t:legendary) 32,
+  // "dragon"(t:legendary) and 'dragon'(t:legendary) 15, ++(t:legendary) 601 printings, and
+  // t:dragon date<2026-11-01 or(t:legendary) every card of either; !shock(t:instant) finds
+  // Shock, and !shock( is refused, the ( closing nothing.
+  it("still ends a search word's value, an exact name and a quoted phrase at an opening bracket", () => {
+    const readings: [string, string][] = [
+      ["t:dragon(t:legendary)", "and(t:dragon, t:legendary)"],
+      ["is:surgefoil(t:legendary)", "and(is:surgefoil, t:legendary)"],
+      ["pow=4(t:legendary)", "and(pow=4, t:legendary)"],
+      ["foo:bar(t:legendary)", "and(foo:bar, t:legendary)"],
+      ['"dragon"(t:legendary)', "and(name:dragon, t:legendary)"],
+      ["'dragon'(t:legendary)", "and(name:dragon, t:legendary)"],
+      ["t:dragon or(t:legendary)", "or(t:dragon, t:legendary)"],
+      ["t:dragon and(t:legendary)", "and(t:dragon, t:legendary)"],
+      ["++(t:legendary)", "and(unique:prints, t:legendary)"],
+      ["@@(t:legendary)", "and(unique:art, t:legendary)"],
+    ];
+    for (const [text, reading] of readings) {
+      expect(outline(read(text).root), text).toBe(reading);
+      expect(read(text).skipped, text).toEqual([]);
+    }
+    expect(read("!shock(t:instant)").terms).toMatchObject([
+      { word: "name", value: "shock", exact: true },
+      { word: "t", value: "instant" },
+    ]);
+    expect(read('!"shock"(t:instant)').terms).toMatchObject([
+      { word: "name", value: "shock", exact: true, form: "quoted" },
+      { word: "t", value: "instant" },
+    ]);
+  });
+
+  // Ronny's ruling, not followed (Nov 24, 2026; #610): an em dash, typed or as two hyphens,
+  // right before a bracket is read as before, though Scryfall refuses t:pest —(blex),
+  // --(blex), ----(blex) and pest—(blex). It refuses t:pest –(blex) and ---(blex) too, an
+  // en dash and a lone hyphen right before the bracket, which ours follows.
+  it("still ends a name word at an opening bracket right after an em dash, typed or as two hyphens", () => {
+    const readings: [string, string][] = [
+      ["—(blex)", "and(name:—, name:blex)"],
+      ["--(blex)", "and(name:--, name:blex)"],
+      ["----(blex)", "and(name:----, name:blex)"],
+      ["—--(blex)", "and(name:—--, name:blex)"],
+      ["pest—(blex)", "and(name:pest—, name:blex)"],
+      ["pest--(blex)", "and(name:pest--, name:blex)"],
+      ["-—(blex)", "and(-name:—, name:blex)"],
+    ];
+    for (const [text, reading] of readings) {
+      expect(outline(read(text).root), text).toBe(reading);
+      expect(read(text).skipped, text).toEqual([]);
+    }
+    const strays: [string, string][] = [
+      ["–(blex)", "name:–(blex"],
+      ["---(blex)", "name:---(blex"],
+      ["pest-(blex)", "name:pest-(blex"],
+      ["pest‑-(blex)", "name:pest‑-(blex"],
+    ];
+    for (const [text, reading] of strays) {
+      expect(outline(read(text).root), text).toBe(reading);
+      expect(skippedOf(text), text).toEqual([STRAY]);
+    }
+  });
+
+  it("leaves no bracket open after one inside a name word", () => {
+    const unclosedTexts: [string, string][] = [
+      ["dragon(t:legendary", ""],
+      ["dra(gon", ""],
+      ["dragon(", ""],
+      ["a b(c", ""],
+      ["!(", ""],
+      ["t:(", ""],
+      ["-t:(", ""],
+      ["x---(", ""],
+      ["pest-(", ""],
+      ["'a(", ""],
+      ["cn:8!(", ""],
+      ["pow=4a(t:x", ""],
+      ["is:surgefoil.(t:x", ""],
+      ["pow=4(t:x", ")"],
+      ["-cn:8a(t:x", ")"],
+      ["(dragon(", ")"],
+      ["((a(", "))"],
+      ["a (b", ")"],
+      ["-(b", ")"],
+      ["a -(b", ")"],
+      ["t:dragon(t:legendary", ")"],
+      ["t:dragon or(t:legendary", ")"],
+      ["t:dragon and(", ")"],
+      ["++(t:x", ")"],
+      ["!shock(", ")"],
+      ["is:surgefoil(", ")"],
+      ["—(blex", ")"],
+      ["--(blex", ")"],
+      ["pest--(blex", ")"],
+      ['dragon("a', ""],
+      ['t:dragon("a', '")'],
+    ];
+    for (const [text, unclosed] of unclosedTexts) {
+      expect(read(text).unclosed, text).toBe(unclosed);
+      expect(unclosedOf(text), text).toBe(unclosed);
+    }
   });
 });
 
