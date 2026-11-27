@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { escapesAsRead } from "@/db/fold";
+import { escapesAsRead, foldAeLigature } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { readValue } from "@/lib/search/read";
@@ -33,7 +33,7 @@ function setCodeCondition(term: Term): SQL {
 // and s:zendi nothing). A set code no printing has finds nothing, with no warning, as on
 // Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026).
 export function setNamed(typed: string): SQL {
-  const value = valueAsRead("s", typed);
+  const value = foldAeLigature(valueAsRead("s", typed));
   const byName = setsOf(value, sql`${member.code} = ${named.code}`);
   return sql`(${cardPrinting.setCode} = lower(${value}) OR ${byName})`;
 }

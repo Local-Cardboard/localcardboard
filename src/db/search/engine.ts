@@ -64,7 +64,7 @@ import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
 import { statWords } from "./stats";
 import { hasFittingCopy, readShops, shopsJson, shownShops, type SearchShop } from "./stock";
-import { textWords } from "./text";
+import { textPattern, textWords } from "./text";
 import { typeRuleWords } from "./type-rules";
 import {
   KEPT_TERM_WARNINGS,
@@ -288,7 +288,7 @@ async function suggestionIfInTime(
 // The checks only the database can make, as on Scryfall:
 // - a pattern PostgreSQL can't read, in PostgreSQL's own words: `t:/(/ t:pest` finds
 //   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced".
-//   It checks the pattern as the word reads it (marksAsRead): Scryfall's
+//   It checks the pattern as the word reads it: Scryfall's
 //   `t:dragon o:/[a--]/` finds 425 cards, reading `[a—]` (Nov 24, 2026);
 // - a value the database doesn't know (a word group's checks), such as a date's set
 //   code, or a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the
@@ -305,7 +305,9 @@ async function markIgnoredTerms(
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
     if (term.form === "regex") {
-      const problem = await patternProblem(read, postgresPattern(marksAsRead(term.value)));
+      const pattern =
+        term.word === "name" ? postgresPattern(marksAsRead(term.value)) : textPattern(term.value);
+      const problem = await patternProblem(read, pattern);
       if (problem) term.treatment = { kind: "invalid", reason: `invalid pattern: ${problem}` };
     } else {
       // A term searched as a name word takes none of its word's checks: kw<fly is the name
