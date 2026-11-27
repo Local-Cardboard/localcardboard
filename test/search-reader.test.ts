@@ -806,11 +806,11 @@ describe("search words", () => {
     expect(only('eur="1"').treatment).toMatchObject({ kind: "no-data" });
   });
 
-  // Empty quotes are a quoted value like any other there: after t:creature
-  // date<2026-11-01, pow>"", pow<"", pow>'' and pow>“” give the name word pow's 19
-  // cards and mv>"" mv's 11, as pow>"." and mv>"." do, and pow:"", pow="", mv:"",
-  // cn:"" and cn="" are ignored with "Unknown keyword" (Nov 27, 2026; LOC-70). A word
-  // that compares no numbers still skips them, as date>"" is ignored there too.
+  // Empty quotes are a quoted value like any other: after t:creature date<2026-11-01,
+  // pow>"", pow<"", pow>'' and pow>“” give the name word pow's 19 cards and mv>"" mv's 11,
+  // as pow>"." and mv>"." do, and pow:"", pow="", mv:"", cn:"" and cn="" are ignored
+  // with "Unknown keyword" (Nov 27, 2026; LOC-70). A word that compares no numbers still
+  // skips them, as date>"" is ignored there too.
   it("reads a number word's empty quotes as its value with any comparison but : and =", () => {
     const typedWords = [
       ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "cn", "number", "year"],
@@ -842,6 +842,17 @@ describe("search words", () => {
         [text, "has no value"],
       ]);
     }
+    // An unclosed quote is a quoted value to the end of the search, so with nothing after
+    // it the value is empty: game:paper t:creature date<2026-11-01 pow>" gives pow's 19
+    // cards on Scryfall, and pow:" is ignored, "Unknown keyword “pow”" (Nov 27, 2026).
+    expect(only('pow>"')).toMatchObject({
+      value: "",
+      form: "quoted",
+      treatment: { kind: "searched" },
+    });
+    expect(read('pow:"').skipped.map(({ text, reason }) => [text, reason])).toEqual([
+      ['pow:"', "has no value"],
+    ]);
   });
 
   // Scryfall ignores each number word's value past 2,461,449,600 either side of 0, with

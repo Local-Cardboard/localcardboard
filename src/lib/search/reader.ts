@@ -1111,10 +1111,10 @@ class Reader {
         SEARCHED,
       );
     }
-    // Empty quotes or slashes are no value either, but where the words module reads the
-    // term as a name word: t:creature date<2026-11-01 pow>"" gives the name word pow's 19
-    // cards on Scryfall, as pow>"." does, and pow:"", pow="" and date>"" are ignored there
-    // (Nov 27, 2026; LOC-70).
+    // Empty quotes or slashes are no value either, except in a term the words module reads
+    // as a name word (compiledReadsAsName): t:creature date<2026-11-01 pow>"" gives the name
+    // word pow's 19 cards on Scryfall, as pow>"." does, and pow:"", pow="" and date>"" are
+    // ignored there (Nov 27, 2026; LOC-70).
     if (rawValue === "" && !(spec && compiledReadsAsName(spec, rawValue, form, comparison))) {
       return this.skip(start, this.pos, "has no value");
     }

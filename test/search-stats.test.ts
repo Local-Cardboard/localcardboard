@@ -807,7 +807,7 @@ describe("a number in quotes", () => {
       ['cn>="."', []],
       ['eur>"."', ["Amateur Auteur"]],
       ["tix<'.'", []],
-      // And with empty quotes: cn>"" gives cn's 7 and eur>"" eur's 35 (LOC-70).
+      // And with empty quotes: cn>"" gives cn's 7 and eur>"" eur's 35 (Nov 27, 2026; LOC-70).
       ['cn>""', ["Arctic Nishoba"]],
       ['eur>""', ["Amateur Auteur"]],
     ] as const) {
