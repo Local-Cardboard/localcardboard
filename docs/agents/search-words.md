@@ -53,6 +53,19 @@ A word's conditions go in its group's `copyConditions` (`lang`, `usd`), an `is:`
 - **Tests:** a test file of the word's own. `loadStock` (`test/search-fixtures.ts`) writes copies through the stock module; a line is one Near Mint English nonfoil copy at $1.00 unless it says otherwise, and each call replaces the test stock of the shops it names, so give a shop's lines in one call. Test both sides: a card found through a copy (and one whose copies at a shop don't fit, so that shop isn't listed), and with `include:unstocked` a card with no fitting copy.
 - **Measuring:** with `include:unstocked`, a card in stock is found through its copies, not its printings. To count on the printings alone, as Scryfall does, give `npm run search` an area that holds no shop: `--place 0,0 --miles 1`.
 
+## Comparing printings with Scryfall's
+
+For a `prefer:`, `unique:` or `order:` change, compare which printing shows each card, not only the counts. With `--ids`, each side prints every card as the line `<Scryfall ID>  <set> <number>  <name>`, so one command on each side and a `diff` compare them:
+
+```sh
+q='t:pest prefer:oldest'
+npm run -s scryfall:search -- --names all --ids "$q game:paper" > scryfall.txt
+npm run -s search -- --page all --ids --place 0,0 --miles 1 "$q include:unstocked" > ours.txt
+diff scryfall.txt ours.txt
+```
+
+Past the count lines at the top, each line `diff` shows is a card the two sides show by different printings, or one only one side finds. The query names `game:paper` itself, as `npm run scryfall:search` can't add it beside a `prefer:` (its usage comment), and ours takes an area with no shop so it picks from the printings alone, as Scryfall does (see "Measuring" under "Copy words"). `--names all` costs one Scryfall search for each 175 cards, each a second after the last: run one at a time.
+
 ## Side by side
 
 Tickets built at the same time each add a group file, a test file, a line in `WORD_GROUPS`, entries in `words.ts` and research note §2. Keep each addition in its own block, so merging them keeps both sides.
