@@ -305,9 +305,12 @@ describe("the stock table's rules, on a write", () => {
     expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
   });
 
-  async function refusal(lines: ShopStockLine[]): Promise<string> {
+  async function refusal(
+    lines: ShopStockLine[],
+    changes: Partial<ShopStock> = {},
+  ): Promise<string> {
     try {
-      await write(lines);
+      await write(lines, changes);
     } catch (error) {
       return errorMessage(error);
     }
@@ -376,6 +379,84 @@ describe("the stock table's rules, on a write", () => {
 
   it("refuse a shop that isn't stored", async () => {
     await expect(write([shock()], { shop: "no-such-shop" })).rejects.toThrow(/no-such-shop/);
+  });
+
+  const unstorable = [
+    ["U+0000", "\u0000", String.raw`\u0000`],
+    ["an unpaired high surrogate", "\ud800", String.raw`\ud800`],
+    ["an unpaired low surrogate", "\udc00", String.raw`\udc00`],
+  ] as const;
+
+  const lineTexts = [
+    ["printing", "scryfallId"],
+    ["finish", "finish"],
+    ["condition", "condition"],
+    ["language", "lang"],
+  ] as const;
+
+  it.each(
+    lineTexts.flatMap(([name, field]) =>
+      unstorable.map(
+        ([kind, character, escaped]) => [name, kind, field, character, escaped] as const,
+      ),
+    ),
+  )(
+    "name the stock line and the value, quoted, of a %s with %s, and the shop's earlier stock stays",
+    async (name, _, field, character, escaped) => {
+      await write([firebolt()]);
+      const played = shock({ condition: "lightly_played" });
+      const quoted = `"${played[field]}${escaped}"`;
+      const shown = { ...played, [field]: quoted };
+      const lines = [
+        shock({ finish: "foil" }),
+        { ...played, [field]: `${played[field]}${character}` },
+      ];
+      expect(await refusal(lines)).toBe(
+        `a stock line's ${name} must be text without U+0000 or an unpaired surrogate, not ` +
+          `${quoted} (test-downtown's stock line of printing ${shown.scryfallId}: ` +
+          `${shown.finish}, ${shown.condition}, ${shown.lang})`,
+      );
+      expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
+    },
+  );
+
+  const stockTexts = [
+    ["a shop's slug", "shop", "test-downtown"],
+    ["a stock source", "source", "test"],
+  ] as const;
+
+  it.each(
+    stockTexts.flatMap(([name, field, text]) =>
+      unstorable.map(
+        ([kind, character, escaped]) =>
+          [name, kind, field, `${text}${character}`, `"${text}${escaped}"`] as const,
+      ),
+    ),
+  )(
+    "refuse %s with %s, quoted, writing and deleting nothing, with lines or with none",
+    async (name, _, field, text, quoted) => {
+      await write([firebolt()]);
+      // Half of a surrogate pair sent as text arrives as U+FFFD: a source with one would
+      // replace this source's stock.
+      await write([shock()], { source: "test\u{FFFD}" });
+      for (const lines of [[], [shock({ finish: "foil" })]]) {
+        expect(await refusal(lines, { [field]: text })).toBe(
+          `${name} must be text without U+0000 or an unpaired surrogate, not ${quoted}`,
+        );
+      }
+      expect(await summary()).toEqual([
+        "test-downtown Firebolt nonfoil test",
+        "test-downtown Shock nonfoil test\u{FFFD}",
+      ]);
+    },
+  );
+
+  it("write a source with a surrogate pair intact, and look up a shop's slug with one", async () => {
+    expect(await write([shock()], { source: "test\u{1F600}" })).toBe(1);
+    expect((await stored()).map((line) => line.source)).toEqual(["test\u{1F600}"]);
+    expect(await refusal([shock()], { shop: "test-downtown\u{1F600}" })).toBe(
+      "no shop with the slug test-downtown\u{1F600}",
+    );
   });
 });
 
