@@ -38,7 +38,8 @@ const TYPO_CANDIDATES = 50;
 // close to the closest are as close, and go by popularity (LOC-108). `poner` is 0.67
 // from a word of Weed-Pruner Poplar but 0.2 from all of it, 0.43 in all, and 0.47 from
 // Ponder; `counterpell` is 0.73 from Spell Counter and 0.67 from Counterspell, the more
-// popular. `tarmogyf` is further from Tarmogoyf Nest than this, so Tarmogoyf comes first.
+// popular. `tarmogyf` is more than this further from Tarmogoyf Nest, the more popular,
+// than from Tarmogoyf, so Tarmogoyf comes first.
 const TYPO_CLOSE = 0.07;
 
 // A typo match is surely the card meant when it is at least this similar and this far
@@ -115,6 +116,8 @@ function howItReads(reading: SearchReading): Reads {
   return leastAName(partReads(root), joins.includes("or") ? "name if one fits" : "name");
 }
 
+// How a part of the text reads: as its least name-like word or join, an `or` join making
+// it a name only if one fits.
 function partReads(part: Part): Reads {
   if (part.type === "term") return isNameWord(part) ? "name" : "syntax";
   if (part.negated) return "syntax";
@@ -156,10 +159,10 @@ interface Ranking {
   fits: number;
   // The best whole similarity of any name matched, listed or not.
   bestWhole: number;
-  // Of the typo matches by word_similarity, then popularity, as decision 135 first ordered
-  // them: the first's card's key, the second's word_similarity, and the best whole
-  // similarity of the second to the tenth, 0 for none. isConfident reads these, so how
-  // close a typo match is (TYPO_CLOSE) never makes it surely meant.
+  // Of the typo matches by word_similarity, then popularity: the first's card's key, the
+  // second's word_similarity, and the best whole similarity of the second to the tenth, 0
+  // for none. isConfident reads these, so how close a typo match is (TYPO_CLOSE) never
+  // makes it surely meant.
   similarFirstKey: string | null;
   similarNextScore: number;
   similarNextWhole: number;
@@ -296,8 +299,9 @@ async function rankNames(
 // The statements ranking names for the text, in order: by tier, a typo match by how
 // close it is, those as close as the closest together (TYPO_CLOSE), then by popularity
 // (card_name's prior), how close, shorter name and A to Z (decision 135). Each card is
-// listed once, by its best matching face or name, and each face once, by the card whose whole name or front face it is, else the most popular:
-// Lightning Bolt, not Emeritus of Conflict // Lightning Bolt (LOC-82).
+// listed once, by its best matching face or name, and each face once, by the card whose
+// whole name or front face it is, else the most popular: Lightning Bolt, not Emeritus of
+// Conflict // Lightning Bolt (LOC-82).
 //
 // `every` ranks every name matched. `first` ranks first only those the text is or starts,
 // and when 10 come back they are every's 10 too, so every isn't run (decision 138): no
@@ -358,8 +362,7 @@ function rankingQueries(text: string): { first: SQL; every: SQL } {
       WHERE length(${folded}) >= ${FEWEST_LETTERS}
     )`;
   // How close a typo match is (TYPO_CLOSE), and where it falls: with the closest when it
-  // is as close, so popularity orders them. typo_order holds the typo matches by
-  // word_similarity, and typo_lead what Ranking reads of them.
+  // is as close, so popularity orders them.
   const near = sql`(score + whole) / 2`;
   const band = sql`CASE WHEN ${near} >= closest - ${TYPO_CLOSE}::real THEN closest ELSE ${near} END`;
   // The first names of the matches, each with its place among them.
