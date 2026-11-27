@@ -1,6 +1,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { createScryfallPace, scryfallPace } from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport } from "@/lib/http-client/scryfall-transport";
+import { savedScryfallAnswers } from "@/lib/scryfall/saved-answers";
 import type { FakeDownloads } from "./command";
 import { fakeMtgjson } from "./mtgjson-fixtures";
 import { fakeScryfall } from "./scryfall-fixtures";
@@ -15,7 +16,8 @@ import { fakeScryfallTags } from "./tag-fixtures";
 //
 // Nothing reaches Scryfall, so no request takes a turn in the machine's folder. With
 // FAKE_SCRYFALL_PACE set, requests to Scryfall take real turns in the folder it names,
-// on the real clock; without it they go at once.
+// on the real clock; without it they go at once. Scryfall's answers to searches are saved
+// in the folder FAKE_SCRYFALL_ANSWERS names, and not at all without it.
 const file = process.env.FAKE_DOWNLOADS;
 if (!file) throw new Error("FAKE_DOWNLOADS names no file: load this through runCommand");
 const changes = JSON.parse(readFileSync(file, "utf8")) as FakeDownloads;
@@ -48,3 +50,4 @@ const pace = paceFolder
   : { send: <T>(request: () => Promise<T>) => request(), pause: async () => {} };
 scryfallPace.send = pace.send;
 scryfallPace.pause = pace.pause;
+savedScryfallAnswers.dir = process.env.FAKE_SCRYFALL_ANSWERS;

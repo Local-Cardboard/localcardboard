@@ -341,6 +341,29 @@ describe("npm run scryfall:search", { timeout: 20_000 }, () => {
     }
   });
 
+  it("answers a query asked again from its saved answer, saying when it was saved, and sends it again with --ask-again", async () => {
+    const saving = (...args: string[]) =>
+      runCommand("src/tools/scryfall-search.ts", ["--names", "0", ...args, "t:pest"], {
+        downloads: { scryfall: { lines: fixtureLines } },
+        env: {
+          FAKE_SCRYFALL_PACE: join(folder, "pace"),
+          FAKE_REQUEST_LOG: requestLog,
+          FAKE_SCRYFALL_ANSWERS: join(folder, "answers"),
+        },
+      });
+    const asked = `(t:pest) game:paper\n  ${fixtureLines.length} cards\n`;
+
+    expect(await saving()).toEqual({ status: 0, stdout: asked, stderr: "" });
+    const again = await saving();
+    expect(again).toMatchObject({ status: 0, stderr: "" });
+    expect(again.stdout).toMatch(
+      /^\(t:pest\) game:paper\n {2}\d+ cards\n {2}saved answer from \d\d:\d\d \(this machine's time\); --ask-again sends it again\n$/,
+    );
+    expect(again.stdout.startsWith(asked)).toBe(true);
+    expect(await saving("--ask-again")).toEqual({ status: 0, stdout: asked, stderr: "" });
+    expect(await requests()).toHaveLength(2);
+  });
+
   it("with --names, asks for only the pages it takes to show that many names", async () => {
     expect(await run(threePages, "--names", "3", "t:pest")).toEqual({
       status: 0,
