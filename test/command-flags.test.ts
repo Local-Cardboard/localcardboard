@@ -38,6 +38,7 @@ describe("a wrong flag or flag value", { timeout: 15_000 }, () => {
       [["--place", "999,999", "--miles", "10", "bolt"], `search: ${PLACE}, not 999,999`],
       [["--place", ",", "--miles", "10", "bolt"], `search: ${PLACE}, not ,`],
       [["--page", "0", "bolt"], "search: page 0 of 175 cards isn't a page"],
+      [["--page", "every", "bolt"], "search: --page takes a page number from 1, or all, not every"],
     ]);
   });
 
@@ -72,7 +73,7 @@ describe("a wrong flag or flag value", { timeout: 15_000 }, () => {
       [[], "scryfall:search: give at least one query"],
       [["--help"], `scryfall:search: ${UNKNOWN_HELP_SEARCH}`],
       [["--unique", "bogus"], "scryfall:search: --unique takes cards, art or prints, not bogus"],
-      [["--names", "abc"], "scryfall:search: --names takes a whole number from 0, not abc"],
+      [["--names", "abc"], "scryfall:search: --names takes a whole number from 0, or all, not abc"],
     ]);
   });
 });

@@ -25,13 +25,13 @@ export interface FakeDownloads {
 // worker's database (DATABASE_URL), and gives back its exit code and output. With
 // `downloads`, test/fake-downloads.ts answers its Scryfall and MTGJSON requests from the
 // test fixtures, changed as `downloads` says, through a file: a card file is too long
-// for an environment variable.
+// for an environment variable. `env` adds to or changes its environment variables.
 export async function runCommand(
   script: string,
   args: string[] = [],
-  { downloads }: { downloads?: FakeDownloads } = {},
+  { downloads, env = {} }: { downloads?: FakeDownloads; env?: Record<string, string> } = {},
 ): Promise<Ran> {
-  if (!downloads) return tsx([resolve(script), ...args], process.env);
+  if (!downloads) return tsx([resolve(script), ...args], { ...process.env, ...env });
   const folder = await mkdtemp(join(tmpdir(), "lcb-downloads-"));
   try {
     const file = join(folder, "downloads.json");
@@ -39,6 +39,7 @@ export async function runCommand(
     const preload = ["--import", resolve("test/fake-downloads.ts")];
     return await tsx([...preload, resolve(script), ...args], {
       ...process.env,
+      ...env,
       FAKE_DOWNLOADS: file,
     });
   } finally {

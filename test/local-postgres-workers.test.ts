@@ -10,15 +10,15 @@ afterEach(async () => {
 });
 
 describe("workersFor", () => {
-  // The development server's Postgres gives non-superusers 17 connections.
+  // The development server's Postgres gives non-superusers 57 connections.
   it.for([
-    ["nothing else open", 17, 6, 6],
-    ["a verify run holding 4", 13, 6, 4],
-    ["a verify run and two psql sessions", 11, 6, 3],
+    ["nothing else open", 57, 6, 6],
+    ["others holding 44", 13, 6, 4],
+    ["others holding 46", 11, 6, 3],
     ["too few for 2 workers", 8, 6, 1],
     ["none free", 0, 6, 1],
     ["more held than the server gives", -2, 6, 1],
-    ["2 CPUs", 17, 2, 2],
+    ["2 CPUs", 57, 2, 2],
   ] as const)("%s: %i free, at most %i: %i workers", ([, free, cap, workers]) => {
     expect(workersFor(free, cap)).toBe(workers);
   });

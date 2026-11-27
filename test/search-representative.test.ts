@@ -38,6 +38,13 @@ const borderless = { border_color: "borderless" };
 const japanese = { lang: "ja" };
 // A made-up Scryfall ID, for a test of their order: n's is lower than n + 1's.
 const scryfallId = (n: number) => ({ id: syntheticId(n) });
+// A made-up promo set, as psos is for sos.
+const promoSet = JSON.stringify({
+  ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
+  id: "00000000-0000-4000-8000-0000000000ee",
+  code: "zzp",
+  set_type: "promo",
+});
 
 // Lightning Bolt's printing as "set number". !"Lightning Bolt" also finds Emeritus of
 // Conflict // Lightning Bolt, by its back face.
@@ -201,14 +208,6 @@ describe("the representative printing of an in-stock card", () => {
 // Scryfall's do (LOC-33; research note §2, "Printings released the same day, for
 // prefer:"). prefer:best is as if prefer: were left out.
 describe("prefer:", () => {
-  // A made-up promo set, as psos is for sos.
-  const promoSet = JSON.stringify({
-    ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
-    id: "00000000-0000-4000-8000-0000000000ee",
-    code: "zzp",
-    set_type: "promo",
-  });
-
   it("oldest shows each card by its oldest matching printing", async () => {
     expect(await shownBolt("prefer:oldest")).toEqual(["lea 161"]);
     expect(await shownBolt("year>2000 prefer:oldest")).toEqual(["m11 149"]);
@@ -303,8 +302,9 @@ describe("prefer:", () => {
 
 // prefer: by kind of printing (#137; research note §2, "prefer: by kind of printing"):
 // a card is shown by a matching printing of that kind when it has one, else by the
-// default pick. Among several, promo and atypical go by the date alone, as newest does;
-// default, ub and notub by the default pick, as Scryfall's do (Nov 2, 2026).
+// default pick. Among several, promo and atypical go by the date alone, as newest does,
+// and settle printings released the same day as Scryfall's do (LOC-137); default, ub
+// and notub by the default pick, as Scryfall's do (Nov 2, 2026).
 describe("prefer: by kind of printing", () => {
   const promo = { promo: true };
   const ub = { promo_types: ["universesbeyond"] };
@@ -345,17 +345,35 @@ describe("prefer: by kind of printing", () => {
     expect(await shownBolt("is:default prefer:atypical")).toEqual(["m11 149"]);
   });
 
-  it("promo and atypical settle printings released the same day by English, then is:default, then set code", async () => {
-    // Not by the Scryfall ID, as newest does since LOC-33: Scryfall shows Strategic
-    // Planning with atypical by sta 20, not by its Japanese sta 83, the lower ID (Nov 27,
-    // 2026; LOC-137).
+  it("promo and atypical settle printings released the same day in one set by collector number, whatever the language or the Scryfall ID", async () => {
+    // As Scryfall shows Tamiyo, Compleated Sage with either by pneo 238p, not pneo 238s,
+    // the lower ID that newest shows, and Jin-Gitaxias, Progress Tyrant in neo with
+    // atypical by its Phyrexian neo 307, not the English neo 371 (Nov 27, 2026; LOC-137).
+    await loadPrintings(database, [
+      bolt(1, "zza", "2020-01-01", { ...promo, ...borderless, ...japanese, ...scryfallId(3) }),
+      bolt(2, "zza", "2020-01-01", { ...promo, ...borderless, ...scryfallId(2) }),
+      bolt(3, "zza", "2020-01-01", { ...promo, ...borderless, ...scryfallId(1) }),
+    ]);
+    expect(await shownBolt("prefer:promo")).toEqual(["zza s1"]);
+    expect(await shownBolt("prefer:atypical")).toEqual(["zza s1"]);
+    expect(await shownBolt("-cn:s1 prefer:atypical")).toEqual(["zza s2"]);
+  });
+
+  it("promo and atypical settle printings released the same day between sets with a promo set's first, then by set code, whatever the language or is:default", async () => {
+    // As Scryfall shows Invoke Despair with promo by pneo 101p, not the default neo 506,
+    // and Tamiyo, Compleated Sage with atypical by pneo 238p, not neo 306, and puts the
+    // promo set's printing first in 31 of the 39 pairs of a set and its promo set
+    // measured; between other sets by set code, as the Japanese neo 293 Plains before the
+    // English sld 415 (Nov 27, 2026; LOC-137).
+    await loadSets(database, [promoSet]);
     await loadPrintings(database, [
       bolt(1, "zza", "2020-01-01", { ...promo, ...borderless, ...japanese, ...scryfallId(1) }),
-      bolt(2, "zzc", "2020-01-01", { ...promo, ...borderless, ...scryfallId(2) }),
-      bolt(3, "zzb", "2020-01-01", { ...promo, ...borderless, ...scryfallId(3) }),
+      bolt(2, "zzp", "2020-01-01", { ...promo, ...borderless, ...japanese, ...scryfallId(3) }),
+      bolt(3, "zzb", "2020-01-01", { ...promo, ...scryfallId(2) }),
     ]);
-    expect(await shownBolt("prefer:promo")).toEqual(["zzb s3"]);
-    expect(await shownBolt("prefer:atypical")).toEqual(["zzb s3"]);
+    expect(await shownBolt("prefer:promo")).toEqual(["zzp s2"]);
+    expect(await shownBolt("prefer:atypical")).toEqual(["zzp s2"]);
+    expect(await shownBolt("-s:zzp prefer:promo")).toEqual(["zza s1"]);
   });
 
   it("default shows each card by a matching default printing, picked as the default pick", async () => {
