@@ -39,7 +39,7 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 | Display options | `src/lib/search/display-options.ts` | `setDisplayOption`, `clearDisplayOption`, `displayOptionsOf` |
 | Which words are display options | `src/lib/search/words.ts` | `isDisplayOption`, `isSwitchOption`, `canonicalValue`, `treatTerm` |
 
-- `--write-record` writes the scope's entry when every property holds, and leaves the other scope's entry as it was. A run with a `BROKEN` property writes nothing.
+- `--write-record` writes the scope's entry when every property holds, and leaves the other scope's entry as it was. A run with a `BROKEN` property writes nothing. With `--part` ("Run it"), it writes the part under `parts` instead, until the last part makes the entry.
 - `--check-record` runs no proof: it compares the files as they are with the usual entry (with `--deep`, the deep entry), and exits 1, listing the files the hash covers, when they differ or there is no entry. `npm test` checks the usual entry, so a change to any of those files fails it until the PR commits a new usual entry.
 - `--inputs-hash` prints the hash alone, in about a tenth of a second. A run of a whole scope prints it too, as `inputs:`.
 
@@ -52,6 +52,7 @@ npm run prove:search-text                      # up to 4 pieces, 1,926,221 gener
 npm run prove:search-text -- --deep            # up to 5 pieces, 71,270,178 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 npm run prove:search-text -- --workers 4       # on 4 worker threads
+npm run prove:search-text -- --deep --part 2/4 # the second of four parts of the deep scope
 npm run prove:search-text -- --write-record    # the usual scope, recorded in coverage.json if it holds
 npm run prove:search-text -- --check-record    # whether the usual entry is for these files
 npm run prove:search-text -- --inputs-hash     # the hash of the files the proof runs
@@ -59,7 +60,9 @@ npm run prove:search-text -- --inputs-hash     # the hash of the files the proof
 
 The usual and deep scopes split the texts across worker threads, by default one for each available CPU (12 on this server, 2 on CI), and print the same counts and results with any number of workers. On Nov 25, 2026 the usual scope of 37 pieces took about 11 s with 8 workers (down from 116.9 s median before the reader, display-options and prover speedups). `--text` checks one text directly.
 
-Only one `--deep` run at a time is practical on this server. On Nov 25, 2026 the 71,270,178 texts of 37 pieces took about 7 minutes with 8 workers (down from 82 minutes on Nov 24, 2026). Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
+Only one `--deep` run at a time is practical on this server. On Nov 25, 2026 the 71,270,178 texts of 37 pieces took about 7 minutes with 8 workers (down from 82 minutes on Nov 24, 2026). Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs .*--deep'`, which finds it whatever flags come first.
+
+**In parts.** `--part k/n` checks part k of n of a scope, every nth of its units of work from the kth, so the parts share the costly ones alike and the n of them check each text of the scope exactly once (`test/prove-search-text.test.ts`). With `--write-record`, a part in which every property holds is written under `parts` in `coverage.json`, with the inputs hash; the run that completes every part of n on the same hash writes the scope's entry, with the parts' texts added up, and drops `parts`. A part on other files, or of another n, drops the parts held before it, so an edit to a covered file starts the parts again. Use it when a whole `--deep` run may not fit before a command is stopped (a background command here is stopped after two hours). Run the parts one at a time: two that finish together each rewrite the record, and one's part can be lost; `--check-record --deep` lists the parts still to run.
 
 Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. `npm test` runs no full-scope proof, only `--check-record` plus small `--text` and interrupt checks. CI runs the usual scope when a change touches `src/lib/search/`, `src/lib/scryfall/languages.ts` or this tool, and fails on a `BROKEN` line; a pass there doesn't replace `--deep`.
 
