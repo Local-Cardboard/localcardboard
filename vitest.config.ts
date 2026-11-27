@@ -27,11 +27,18 @@ export default defineConfig(async () => ({
     // On Postgres each worker gets a database of its own (test/worker-databases.ts);
     // on PGlite each file has its own. Either way files run in parallel.
     provide: { testDatabase },
-    // A deep proof a test starts takes this lock file, never the machine's heavy-run
-    // lock that real runs share (src/tools/machine-lock.ts, decision 140).
-    env: { HEAVY_RUN_LOCK_FILE: join(tmpdir(), "localcardboard-tests-heavy-run.lock") },
+    env: {
+      // No test sends to Scryfall (decision 139): with this set, in every test and every
+      // command a test runs, the HTTP client's real network refuses Scryfall's hosts at
+      // once. A test answers through a fake network or a stand-in server instead.
+      REFUSE_SCRYFALL: "1",
+      // A deep proof a test starts takes this lock file, never the machine's heavy-run
+      // lock that real runs share (src/tools/machine-lock.ts, decision 140).
+      HEAVY_RUN_LOCK_FILE: join(tmpdir(), "localcardboard-tests-heavy-run.lock"),
+    },
     globalSetup: ["test/worker-databases.ts"],
-    setupFiles: ["test/worker-database-setup.ts"],
+    // test/refuse-scryfall.ts first, so the baseline the second takes holds its fetch.
+    setupFiles: ["test/refuse-scryfall.ts", "test/worker-database-setup.ts"],
     // On real Postgres, one worker per CPU: CI's 2 CPUs get 2, where Vitest's default
     // would give 1. At most 6, and on this machine's Postgres no more than the
     // connections other sessions leave free allow (test/local-postgres-workers.ts).

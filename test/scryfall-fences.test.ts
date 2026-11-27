@@ -6,10 +6,13 @@ import { describe, expect, it } from "vitest";
 // Every request to Scryfall takes the machine's turns, at most one a second (decision
 // 139). Lint keeps the global fetch and Node's network modules in the transports; these
 // fences keep the rest: Scryfall's addresses where requests to them are built, curl and
-// wget out of the code, and the client's fake network and pace in the tests.
+// wget out of the code, the client's fake network, stand-in and pace in the tests, and
+// the tests away from Scryfall.
 
+const THIS_FILE = "test/scryfall-fences.test.ts";
 const CLIENT = "src/lib/http-client/index.ts";
 const PACE = "src/lib/http-client/scryfall-pace.ts";
+const TRANSPORT = "src/lib/http-client/scryfall-transport.ts";
 
 // Where a Scryfall address may be written outside the tests, and why.
 const ADDRESSES: Record<string, string> = {
@@ -68,11 +71,21 @@ function runsDownloader(path: string, source: string): boolean {
   return literals(path, source).some((text) => DOWNLOADER.test(text));
 }
 
-const TEST_OPTIONS = new Set(["fetch", "scryfallPace"]);
+const TEST_OPTIONS = new Set(["fetch", "scryfallStandIn", "scryfallPace"]);
+
+// Where the refusal every test gets is named, and why. Anywhere else, a test could lift
+// it and reach Scryfall.
+const REFUSAL = "REFUSE_SCRYFALL";
+const REFUSAL_NAMED: Record<string, string> = {
+  [CLIENT]: "refuses Scryfall's hosts on the real network while it is set",
+  "test/fake-downloads.ts": "lifts it in a command whose network it fakes",
+  "test/scryfall-client.test.ts": "lifts it where the machine's pace and the transport are stubbed",
+  "vitest.config.ts": "sets it for every test and each command a test runs",
+};
 
 // Each place a file uses createHttpClient other than by calling it with none of the
-// tests' options: passing a fake network or a pace, an argument lint can't read, or the
-// function itself taken under another name.
+// tests' options: passing a fake network, a stand-in or a pace, an argument lint can't
+// read, or the function itself taken under another name.
 function untestedUses(path: string, source: string): string[] {
   const file = parse(path, source);
   const found: string[] = [];
@@ -174,13 +187,28 @@ describe("Scryfall's fences", () => {
     expect(outside).toEqual([]);
   });
 
-  it("reach the machine's pace only through the client", () => {
+  it("reach the machine's pace and Scryfall's transport only through the client", () => {
     const outside = (name: string) =>
       allCode.filter(
-        (path) => path !== CLIENT && path !== PACE && names(path, read(path)).has(name),
+        (path) => ![CLIENT, PACE, TRANSPORT].includes(path) && names(path, read(path)).has(name),
       );
     expect(outside("scryfallPace")).toEqual([]);
     expect(outside("createScryfallPace")).toEqual([]);
+    expect(outside("scryfallTransport")).toEqual([]);
+  });
+
+  it("name the tests' refusal only where it is set, read, or lifted for a fake", () => {
+    const code = files.filter((path) => path !== THIS_FILE && CODE.test(path));
+    const named = code.filter((path) => names(path, read(path)).has(REFUSAL));
+    expect(named.sort()).toEqual(Object.keys(REFUSAL_NAMED).sort());
+  });
+
+  it.each([
+    "delete process.env.REFUSE_SCRYFALL;",
+    'vi.stubEnv("REFUSE_SCRYFALL", "");',
+    "runCommand(script, [], { env: { REFUSE_SCRYFALL: '' } });",
+  ])("find the tests' refusal lifted: %s", (code) => {
+    expect(names("test/new.test.ts", code).has(REFUSAL)).toBe(true);
   });
 
   it.each([
