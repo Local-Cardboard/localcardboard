@@ -179,6 +179,12 @@ async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
     ON CONFLICT (key) DO NOTHING`);
 }
 
+// The staged object, read out of the staging table once a row. card_printing works out
+// 61 columns from `data`, and each would decompress the staged object again, as the
+// staging table keeps a long one compressed and out of line: a first load's insert took
+// 150 s so, and takes 35 s this way (LOC-200). Deleting no keys hands back the same bytes.
+const STAGED_DATA = "s.data - '{}'::text[]";
+
 async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { present: number }> {
   const { target, key, staging } = spec;
   const keyMatch = `t.${key} = s.key`;
@@ -198,7 +204,7 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
   // Only the object is written: Postgres works out the key and the other columns.
   const changed = await countChanged(
     db,
-    `UPDATE ${target} t SET data = s.data, updated_at = now()
+    `UPDATE ${target} t SET data = ${STAGED_DATA}, updated_at = now()
      FROM ${staging} s
      WHERE ${keyMatch} AND t.data IS DISTINCT FROM s.data RETURNING 1`,
   );
@@ -206,7 +212,7 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
   const added = await countChanged(
     db,
     `INSERT INTO ${target} (data)
-     SELECT s.data FROM ${staging} s
+     SELECT ${STAGED_DATA} FROM ${staging} s
      WHERE NOT EXISTS (SELECT 1 FROM ${target} t WHERE ${keyMatch}) RETURNING 1`,
   );
 
