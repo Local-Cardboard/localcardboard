@@ -35,6 +35,17 @@ db_exists() {
 }
 need_launch() { db_exists "$DB" || die "no database $DB: run 'lcb-verify.sh launch' first"; }
 in_db() { psql -X -d "$DB" -v ON_ERROR_STOP=1 -At "$@"; }
+rows() {
+  local count
+  count=$(in_db -c "SELECT count(*) FROM $1") || die "couldn't count $1 in $DB (psql's error is above)"
+  printf -v "$2" %s "$count"
+}
+rows_if_made() {
+  local made
+  made=$(in_db -c "SELECT to_regclass('$1') IS NOT NULL") ||
+    die "couldn't count $1 in $DB (psql's error is above)"
+  if [ "$made" = t ]; then rows "$1" "$2"; else printf -v "$2" %s "?"; fi
+}
 # The next numbered evidence file, without its extension: 03-<label>. The numbers go on
 # from the files already there, so a second run in this checkout adds to the first's.
 next_stem() {
@@ -122,11 +133,14 @@ launch() {
   # copied database's on a copy.
   (cd "$ROOT" && DATABASE_URL="$URL" npm run -s db:migrate) >"$RUN_DIR/migrate.log" 2>&1 ||
     die "db:migrate failed: see $RUN_DIR/migrate.log"
-  if [ "$mode" != clone ] && [ "$(in_db -c 'SELECT count(*) FROM shop')" = 0 ]; then
+  local shops=- printings=-
+  if [ "$mode" != clone ]; then rows shop shops; fi
+  if [ "$shops" = 0 ]; then
     (cd "$ROOT" && DATABASE_URL="$URL" npm run -s import:shops) >"$RUN_DIR/seed.log" 2>&1 ||
       die "import:shops failed: see $RUN_DIR/seed.log"
   fi
-  if [ "$mode" = fresh ] && [ "$(in_db -c 'SELECT count(*) FROM card_printing')" = 0 ]; then
+  if [ "$mode" = fresh ]; then rows card_printing printings; fi
+  if [ "$printings" = 0 ]; then
     for step in import:scryfall import:prices import:tags dev-stock; do
       say "running $step"
       (cd "$ROOT" && DATABASE_URL="$URL" npm run -s "$step") >>"$RUN_DIR/seed.log" 2>&1 ||
@@ -187,14 +201,20 @@ doctor() {
     return 1
   fi
   local applied files
-  applied=$(in_db -c 'SELECT count(*) FROM drizzle.__drizzle_migrations' 2>/dev/null || echo "?")
+  rows_if_made drizzle.__drizzle_migrations applied
   files=$(find "$ROOT/drizzle" -mindepth 1 -maxdepth 1 -type d | wc -l)
   say "database   $DB ($(state MODE)), migrations $applied applied of $files in this checkout"
-  [ "$applied" = "$files" ] || { say "           STALE: run 'launch' again to migrate" && bad=1; }
-  local printings
-  printings=$(in_db -c 'SELECT count(*) FROM card_printing' 2>/dev/null || echo "?")
-  say "rows       printings $printings $(in_db -F ' ' -c "SELECT 'shops', (SELECT count(*) FROM shop),
-    'stock lines', (SELECT count(*) FROM stock_line)")"
+  local count_rows=rows
+  if [ "$applied" != "$files" ]; then
+    say "           STALE: run 'launch' again to migrate"
+    bad=1
+    count_rows=rows_if_made
+  fi
+  local printings shops stock_lines
+  $count_rows card_printing printings
+  $count_rows shop shops
+  $count_rows stock_line stock_lines
+  say "rows       printings $printings shops $shops stock lines $stock_lines"
   if [ "$printings" = 0 ] && [ "$(state MODE)" != empty ]; then
     say "           NO PRINTINGS: nothing to search; run 'cleanup', then 'launch' again"
     bad=1
