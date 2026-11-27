@@ -8,7 +8,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
-import type { AddressInfo } from "node:net";
+import { Socket, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TLSSocket } from "node:tls";
@@ -216,9 +216,10 @@ describe("Scryfall's transport", () => {
   });
 });
 
-// vitest.config.ts sets REFUSE_SCRYFALL for every test. Here the machine's pace and
-// Scryfall's transport fail if they are reached, so nothing would be sent even if the
-// refusal failed.
+// vitest.config.ts sets REFUSE_SCRYFALL for every test, and loads test/refuse-scryfall.ts
+// in every worker. Here the machine's pace and Scryfall's transport, or the machine's
+// connections, fail if they are reached, so nothing would be sent even if the refusal
+// failed.
 describe("a test that forgot its fake network", () => {
   const refusal =
     "Not sent: a test reaches Scryfall only through a fake network or a stand-in server (REFUSE_SCRYFALL)";
@@ -269,6 +270,55 @@ describe("a test that forgot its fake network", () => {
     );
     expect(turn).not.toHaveBeenCalled();
     expect(sent).not.toHaveBeenCalled();
+  });
+
+  // What test/refuse-scryfall.ts puts in place, read as any test sees it.
+  const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
+  const REFUSAL = "Not sent: no test sends to Scryfall (test/refuse-scryfall.ts)";
+
+  function connections() {
+    const tried: unknown[] = [];
+    vi.spyOn(Socket.prototype, "connect").mockImplementation(function (...args: unknown[]) {
+      tried.push(args[0]);
+      throw new Error("tried to connect");
+    });
+    return tried;
+  }
+
+  it("fails with a fake network that calls the real fetch", async () => {
+    expect(REFUSES in globalThis.fetch).toBe(true);
+    const tried = connections();
+    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const fake = vi.fn(fetch);
+
+    await expect(createHttpClient({ fetch: fake, maxRetries: 0 }).getJson(sets)).rejects.toThrow(
+      `${sets}: gave up after 1 try (${REFUSAL})`,
+    );
+    await expect(fetch(new URL("https://API.Scryfall.com./cards/named?exact=Opt"))).rejects.toThrow(
+      REFUSAL,
+    );
+    await expect(fetch(new Request("https://cards.scryfall.io/large/x.jpg"))).rejects.toThrow(
+      REFUSAL,
+    );
+
+    expect(fake).toHaveBeenCalledOnce();
+    expect(tried).toEqual([]);
+    expect(said.mock.calls).toEqual([
+      [`refuse-scryfall: not sent to ${sets}\n`],
+      ["refuse-scryfall: not sent to https://api.scryfall.com./cards/named?exact=Opt\n"],
+      ["refuse-scryfall: not sent to https://cards.scryfall.io/large/x.jpg\n"],
+    ]);
+  });
+
+  it("fails at Scryfall's transport called with no stand-in server", async () => {
+    expect(REFUSES in scryfallTransport.send).toBe(true);
+    const tried = connections();
+    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+    await expect(scryfallTransport.send(sets, { Accept: "application/json" })).rejects.toThrow(
+      REFUSAL,
+    );
+    expect(tried).toEqual([]);
   });
 
   // test/scryfall-tripwire.ts stands in the command for the spies above.
