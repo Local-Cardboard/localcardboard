@@ -31,12 +31,13 @@ const PLACE =
 
 // Each test starts its command a few times at once, about half a second each.
 describe("a wrong flag or flag value", { timeout: 15_000 }, () => {
-  it("npm run search refuses a wrong flag, a --hide that isn't a tag ID and a place not on the earth", async () => {
+  it("npm run search refuses a wrong flag, a --hide that isn't a tag ID, a place not on the earth and a page before the first", async () => {
     await expectRefusals("src/db/search/command.ts", [
       [["--help", "bolt"], `search: ${UNKNOWN_HELP_SEARCH}`],
       [["--hide", "zzz", "art:squirrel"], "search: --hide takes a Scryfall tag ID, not zzz"],
       [["--place", "999,999", "--miles", "10", "bolt"], `search: ${PLACE}, not 999,999`],
       [["--place", ",", "--miles", "10", "bolt"], `search: ${PLACE}, not ,`],
+      [["--page", "0", "bolt"], "search: page 0 of 175 cards isn't a page"],
     ]);
   });
 

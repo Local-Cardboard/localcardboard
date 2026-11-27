@@ -15,13 +15,15 @@ import {
 } from "@/lib/scryfall/tag-import";
 import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { readTags, TAG_FILES, TagTally, type TagRead } from "@/lib/scryfall/tags";
-import { openTestDatabase, resetTags, type TestDatabase } from "./db";
+import { runCommand, steadyOutput } from "./command";
+import { hasRealPostgres, openTestDatabase, resetTags, type TestDatabase } from "./db";
 import {
   ART_TAGGINGS,
   ART_TAGS,
   artTagLines,
   changedTagLine,
   fakeScryfallTags,
+  type FakeTagFiles,
   FUNCTION_TAGGINGS,
   FUNCTION_TAGS,
   functionTagLines,
@@ -1248,5 +1250,106 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
       art_tags: ART_TAGS - 1,
       art_taggings: ART_TAGGINGS - 1,
     });
+  });
+});
+
+// The command itself, its downloads answered by the fake Scryfall tag files
+// (test/fake-downloads.ts) and its two runs on the worker's database: what it prints and
+// its exit code.
+describe.runIf(hasRealPostgres)("npm run import:tags", () => {
+  let database: TestDatabase;
+
+  beforeAll(async () => {
+    database = await openTestDatabase();
+  });
+  beforeEach(async () => {
+    await resetTags(database);
+  });
+  afterAll(async () => {
+    await database.close();
+  });
+
+  const importTagsCommand = async (args: string[], tags: Partial<FakeTagFiles> = {}) => {
+    const ran = await runCommand("src/imports/tags.ts", args, { downloads: { tags } });
+    return { ...ran, stdout: steadyOutput(ran.stdout) };
+  };
+  const fake = fakeScryfallTags();
+  const functionFile = fake.fileUri("oracle_tags");
+  const artFile = fake.fileUri("art_tags");
+  const tags = () => database.db.select({ kind: tag.kind }).from(tag);
+
+  it("with --check, reports what it read in each file and writes nothing", async () => {
+    expect(await importTagsCommand(["--check"])).toEqual({
+      status: 0,
+      stdout: [
+        "import:tags --check (nothing written)",
+        "  Oracle Tags",
+        `    file      ${functionFile} (${fake.file("oracle_tags").length} bytes)`,
+        `    tags      ${FUNCTION_TAGS}`,
+        `    taggings  ${FUNCTION_TAGGINGS}`,
+        "    odd       0",
+        "  Art Tags",
+        `    file      ${artFile} (${fake.file("art_tags").length} bytes)`,
+        `    tags      ${ART_TAGS}`,
+        `    taggings  ${ART_TAGGINGS}`,
+        "    odd       0",
+        "  peak memory N MB",
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+    expect(await tags()).toEqual([]);
+  });
+
+  it("prints each file's run, each odd line as a warning, then two files no newer", async () => {
+    // Elwing, with its one tagging, read as an odd line.
+    const oddAt = artTagLines.findIndex((line) => line.includes(tagIds.elwing));
+    const artTags = artTagLines.with(oddAt, changedTagLine(tagIds.elwing, { slug: "" }));
+    expect(await importTagsCommand([], { art_tags: artTags })).toEqual({
+      status: 0,
+      stdout: [
+        `import:tags: Oracle Tags succeeded, ${functionFile}`,
+        `  tags      ${FUNCTION_TAGS} read, ${FUNCTION_TAGS} added, 0 changed, 0 removed`,
+        `  taggings  ${FUNCTION_TAGGINGS} read, ${FUNCTION_TAGGINGS} added, 0 removed`,
+        "  odd       0 lines skipped",
+        `import:tags: Art Tags succeeded, ${artFile}`,
+        `  tags      ${ART_TAGS - 1} read, ${ART_TAGS - 1} added, 0 changed, 0 removed`,
+        `  taggings  ${ART_TAGGINGS - 1} read, ${ART_TAGGINGS - 1} added, 0 removed`,
+        "  odd       1 lines skipped",
+        "  peak memory N MB",
+        "",
+      ].join("\n"),
+      stderr: `  warning: ${basename(artFile, ".gz")} line ${oddAt + 1} (${tagIds.elwing}): slug: Too small: expected string to have >=1 characters\n`,
+    });
+    expect(await importTagsCommand([])).toEqual({
+      status: 0,
+      stdout: [
+        `import:tags: Oracle Tags unchanged, ${functionFile}`,
+        `import:tags: Art Tags unchanged, ${artFile}`,
+        "  peak memory N MB",
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+  });
+
+  it("prints the file that loaded, then exits with 1 naming the one that failed", async () => {
+    expect(await importTagsCommand([], { text: { art_tags: "not a tag file" } })).toEqual({
+      status: 1,
+      stdout: [
+        `import:tags: Oracle Tags succeeded, ${functionFile}`,
+        `  tags      ${FUNCTION_TAGS} read, ${FUNCTION_TAGS} added, 0 changed, 0 removed`,
+        `  taggings  ${FUNCTION_TAGGINGS} read, ${FUNCTION_TAGGINGS} added, 0 removed`,
+        "  odd       0 lines skipped",
+        "  peak memory N MB",
+        "",
+      ].join("\n"),
+      stderr: [
+        `import:tags: Art Tags failed: ${basename(artFile, ".gz")} holds no tags, so Scryfall may have changed the format`,
+        "import:tags: Art Tags failed; see above",
+        "",
+      ].join("\n"),
+    });
+    expect(new Set((await tags()).map(({ kind }) => kind))).toEqual(new Set(["function"]));
   });
 });

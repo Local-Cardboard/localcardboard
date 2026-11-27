@@ -1,9 +1,14 @@
 {
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
-  // The Claude hooks .claude/settings.json runs, and shadcn's components: a page picks
-  // from src/components/ui, so a component nobody uses yet still counts (decision 89).
+  // The Claude hooks .claude/settings.json runs, shadcn's components (a page picks from
+  // src/components/ui, so a component nobody uses yet still counts, decision 89), and the
+  // fake downloads test/command.ts loads into an import command with node --import.
   // Knip's plugins find the rest: Next's pages, package.json's scripts, Vitest's tests.
-  "entry": [".claude/hooks/{bash-guard,graph-update}.mjs", "src/components/ui/*.tsx"],
+  "entry": [
+    ".claude/hooks/{bash-guard,graph-update}.mjs",
+    "src/components/ui/*.tsx",
+    "test/fake-downloads.ts",
+  ],
   // The hooks' exports too. Knip leaves the pages and test files its plugins find
   // alone; Oxlint keeps their exports to what Next reads, and none (oxlint.config.ts).
   "includeEntryExports": true,
