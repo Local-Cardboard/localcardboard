@@ -34,11 +34,9 @@ export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS rele
 // alone. First, whatever prefer: says.
 const FITTING_COPY_FIRST = sql`NOT in_stock`;
 
-// Printings released the same day, for the default pick and prefer:'s kinds of printing:
-// English, then is:default, then by set code and, in one set, by collector number as
-// Scryfall orders them (slz 63, 184, 305; #164).
+// The last steps of the default pick and of prefer:'s kinds of printing: by set code and,
+// in one set, by collector number as Scryfall orders them (slz 63, 184, 305; #164).
 const SET_AND_NUMBER = [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER];
-const SAME_DAY = [sql`NOT english`, sql`NOT is_default`, ...SET_AND_NUMBER];
 
 // Without prefer:, or with prefer:best.
 const DEFAULT_STEPS: SQL[] = [
@@ -61,17 +59,21 @@ export const defaultPickOrder: SQL = sql.join(DEFAULT_STEPS, sql`, `);
 // best"). Printings released the same day go as Scryfall's do (LOC-33; research note §2,
 // "Printings released the same day, for prefer:"): a promo set's after the others for
 // oldest and before them for newest, then the lowest Scryfall ID, whatever the language,
-// frame or collector number. The promo sets are looked up only for these, not worked out
-// in `matching` for every search, as the prices below are.
+// frame or collector number. The promo sets are looked up only for these and for promo
+// and atypical (below), not worked out in `matching` for every search, as the prices
+// below are.
 const promoSetCodes = setCodesOfType("promo");
 const IN_PROMO_SET = sql`set_code IN (${promoSetCodes})`;
 const OLDEST = [sql`released_at`, IN_PROMO_SET, sql`scryfall_id`];
 const NEWEST = [sql`released_at DESC`, sql`${IN_PROMO_SET} DESC`, sql`scryfall_id`];
 
 // promo and atypical go by the date as newest does, but settle printings released the
-// same day as the default pick does: Scryfall's order there is neither (research note
-// §2, "prefer: by kind of printing"; LOC-137).
-const NEWEST_KIND = [sql`released_at DESC`, ...SAME_DAY];
+// same day by their set, a promo set's first, then by set code and collector number,
+// whatever the language or is:default. Scryfall goes there by its own order of a card's
+// printings, which no field we hold records; this is the order that fits most of its
+// picks (LOC-137; research note §2, "Printings released the same day, for prefer:promo
+// and atypical").
+const NEWEST_KIND = [sql`released_at DESC`, sql`${IN_PROMO_SET} DESC`, ...SET_AND_NUMBER];
 
 // By the printing's one market price, as usd reads it (nonfoil, else foil, else etched),
 // the cheapest or the dearest first, as Scryfall's usd-low and usd-high do; one with no
