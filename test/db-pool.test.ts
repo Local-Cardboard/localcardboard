@@ -6,7 +6,7 @@ import { rows } from "@/db/query";
 import { hasRealPostgres } from "./db";
 
 // A player's pause between searches keeps the connection warm; a quiet site gives it
-// back to the other sessions sharing Postgres (LOC-121).
+// back to the other sessions sharing Postgres (decision 137).
 const KEPT_AT_LEAST_MS = 10_000;
 const GIVEN_BACK_WITHIN_MS = 30_000;
 

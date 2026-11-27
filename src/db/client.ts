@@ -11,9 +11,14 @@ type Db = PostgresJsDatabase & { $client: Sql };
 
 let db: Db | undefined;
 
+// A connection idle this long closes, so a quiet site gives its Postgres connections
+// back to the other sessions sharing the server. A reconnect adds tens of milliseconds
+// to a search, so a player's pause between searches shouldn't reach it (decision 137).
+const IDLE_TIMEOUT_SECONDS = 20;
+
 // Connects on the first call; importing this module does nothing.
 export function getDb(): Db {
-  db ??= drizzle({ client: postgres(getDatabaseUrl()) });
+  db ??= drizzle({ client: postgres(getDatabaseUrl(), { idle_timeout: IDLE_TIMEOUT_SECONDS }) });
   return db;
 }
 
