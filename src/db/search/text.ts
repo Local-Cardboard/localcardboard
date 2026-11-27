@@ -1,5 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import { foldName, holdsControlCharacter, marksAsRead } from "@/db/fold";
+import { escapesAsRead, foldName, holdsControlCharacter, marksAsRead } from "@/db/fold";
 import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
@@ -47,8 +47,10 @@ export const textWords: WordGroup = {
 function typeCondition(term: Term): SQL {
   const inside = textMatches(cardPrinting.typeLine, term);
   if (term.form === "regex") return inside;
+  const typed = escapesAsRead(marksAsRead(term.value));
+  if (typed === null) return sql`false`;
   // Whatever its capitals and however many spaces it has: t:"time  lord" is Time Lord.
-  const type = marksAsRead(term.value).replace(/\s+/g, " ").trim().toLowerCase();
+  const type = typed.replace(/\s+/g, " ").trim().toLowerCase();
   const types = type === URZA ? [type, ...FOUND_BY_URZA] : [type];
   // With card_type empty (before the first import), no type is known, so t: matches
   // inside longer words, as before #101.
@@ -142,7 +144,8 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
 // replace() over every printing's rules text costs about 20 ms (translate() about 115;
 // Nov 24, 2026). No other word or phrase can tell the two apart, but a pattern can
 // without holding either: on Scryfall o:/\u002d3:/ date<2026-11-01 finds the 103 cards
-// and o:/\u22123:/ date<2026-11-01 none (Nov 24, 2026).
+// and o:/\u22123:/ date<2026-11-01 none (Nov 24, 2026). A word or phrase is read with its
+// escapes after its marks (escapesAsRead): o:dr\aw is o:draw, and ft:"/\" matches nothing.
 function textMatches(text: SQLWrapper, term: Term): SQL {
   const value = marksAsRead(term.value);
   const reachesMinusSigns = term.form === "regex" || /[-−]/.test(value);
@@ -151,7 +154,9 @@ function textMatches(text: SQLWrapper, term: Term): SQL {
     const pattern = postgresPattern(value);
     return sql`${searched} ~ ${pattern}`;
   }
-  const inside = `%${likeEscaped(value.replace(/\s+/g, " "))}%`;
+  const typed = escapesAsRead(value);
+  if (typed === null) return sql`false`;
+  const inside = `%${likeEscaped(typed.replace(/\s+/g, " "))}%`;
   return sql`${searched} ILIKE ${inside}`;
 }
 
@@ -176,7 +181,7 @@ function keywordCheck(term: Term): ValueCheck {
   };
 }
 
-// Text matched as written, with LIKE's own marks (% and _) taken literally, as
+// Text matched as written, with LIKE's own marks (\, % and _) taken literally, as
 // Scryfall takes them (t:% finds nothing).
 function likeEscaped(text: string): string {
   return text.replace(/[\\%_]/g, "\\$&");
