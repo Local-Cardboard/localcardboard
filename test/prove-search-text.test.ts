@@ -667,8 +667,8 @@ it("keeps unclosedOf and readSyntax equivalent to readAnyLength on every text of
 });
 
 // Search refuses a text whose brackets don't pair (decision 141). The set and clear
-// properties compare parts, and a ) that closes nothing is skipped text, so they don't see
-// an edit that leaves one (LOC-123).
+// properties count skipped stretches, so they see an edit that adds a ) closing nothing
+// (LOC-123), but not one that leaves a ( open: that is text left unclosed, not skipped.
 it("never sets or clears a display option into brackets that don't pair, on every text of two pieces", () => {
   const wrong: string[] = [];
   const check = (text: string, did: string, result: string) => {
