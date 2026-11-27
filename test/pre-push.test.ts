@@ -31,7 +31,16 @@ const LINT_SETTINGS = [
   "package.json",
   "bun.lock",
 ];
-const FILES = [...LINT_SETTINGS, "src/app/page.tsx", "scripts/tool.mjs", "README.md"];
+// The files that change how Oxfmt formats every other file: its config and the packages,
+// which pin its version.
+const FORMAT_SETTINGS = [".oxfmtrc.jsonc", "package.json", "bun.lock"];
+const FILES = [
+  ...LINT_SETTINGS,
+  ".oxfmtrc.jsonc",
+  "src/app/page.tsx",
+  "scripts/tool.mjs",
+  "README.md",
+];
 
 let dir: string;
 let checkout: string;
@@ -115,6 +124,11 @@ describe("the pre-push hook", () => {
   it("lints only the changed scripts when no TypeScript file or lint setting changed", () => {
     commit("scripts/tool.mjs");
     expect(push().oxlint).toEqual([...LINT, "--no-error-on-unmatched-pattern", "scripts/tool.mjs"]);
+  });
+
+  it.each(FORMAT_SETTINGS)("checks the formatting of every file when %s changes", (path) => {
+    commit(path);
+    expect(push().oxfmt).toEqual(["--check", "."]);
   });
 
   it("checks only the formatting of a docs change", () => {
