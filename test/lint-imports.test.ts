@@ -45,8 +45,8 @@ const throughGlobalObject = [
   "const g = globalThis;\nconst w = g.window;\nexport const { fetch } = w;",
   'const { window: w } = globalThis;\nexport const get = () => w.fetch("https://api.scryfall.com/sets");',
 ];
-// The browser's other ways to send a request, which could go anywhere, our own routes
-// included: lint refuses them in all of src.
+// Three other ways the browser sends a request: they could go anywhere, so lint refuses
+// them in all of src, our own routes included.
 const otherRequests = [
   'export const get = () => {\n  const request = new XMLHttpRequest();\n  request.open("GET", "https://api.scryfall.com/sets");\n  request.send();\n};',
   'export const events = () => new EventSource("https://api.scryfall.com/sets");',
