@@ -57,7 +57,7 @@ function nameCondition(term: Term): SQL {
   if (term.exact) {
     const isName = sql`${exactNamesOf(cardPrinting)} @> ARRAY[${matched}::text]`;
     const isFlavorName = sql`${nameAsMatched(flavorName.whole)} = ${matched}`;
-    const inFlavorName = flavorNameHolds(foldName(value), isFlavorName);
+    const inFlavorName = flavorNameIs(foldName(value), isFlavorName);
     return sql`(${isName} OR ${inFlavorName})`;
   }
   if (holdsControlCharacter(read)) return sql`FALSE`;
@@ -114,6 +114,15 @@ const flavorName = flavorNameOf(cardPrinting);
 function flavorNameHolds(folded: SQL, test: SQL): SQL {
   return sql`(${flavorName.present} AND ${flavorName.folded} LIKE '%' || ${folded} || '%'
     AND ${test})`;
+}
+
+// For an exact name: the flavour name folds to `folded` whole, which the folded flavour
+// name index answers however short it is, where its LIKE read all 711 flavour names for
+// one of under three letters (`!x` took 25 ms; LOC-156). Every flavour name `test`
+// accepts passes it too: foldName keeps the letters and digits of what nameAsMatched
+// keeps.
+function flavorNameIs(folded: SQL, test: SQL): SQL {
+  return sql`(${flavorName.present} AND ${flavorName.folded} = ${folded} AND ${test})`;
 }
 
 // "Did you mean" (decision 61, spec #35 user story 4). The search's typed name words:

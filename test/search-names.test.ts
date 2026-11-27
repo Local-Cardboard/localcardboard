@@ -897,6 +897,18 @@ describe("searching flavour names", () => {
     expect(await names("!bridgeofkhazaddum")).toEqual(["Wasteland"]);
   });
 
+  // The folded flavour name index answers an exact name under three letters too (LOC-156).
+  it("matches ! with a whole flavour name of one or two letters", async () => {
+    const ox = editedLine(searchLine("Wasteland"), 22, { flavor_name: "Øx" });
+    await loadPrintings(database, [felix, ox]);
+    for (const text of ["!ox", "!OX", '!"Ø.x"', '!"øx"']) {
+      expect(await names(text), text).toEqual(["Wasteland"]);
+    }
+    for (const text of ["!o", "!x", "!oxe"]) {
+      expect(await names(text), text).toEqual([]);
+    }
+  });
+
   // Scryfall: "khazad-dûm" finds Ensnaring Bridge by ltc 350 and Troll of Khazad-dûm, and
   // "khazad dûm", "slash evil turtle" and "henneth annun" (Reflecting Pool by ltc 403,
   // "Henneth Annûn") nothing (Nov 24, 2026; #617).
