@@ -42,8 +42,21 @@ for (const file of inputFiles) {
     .update(readFileSync(join(root, file)))
     .update("\0");
 }
+// A run of the deep scope waits for any other heavy run on the machine, after the build,
+// so it proves the files as they were when it was asked to. --check-record,
+// --inputs-hash and --text run no scope, so they never wait. The lock's module is loaded
+// only here: it is the first TypeScript file Node loads, which costs every other run
+// about 90 ms.
+const args = process.argv.slice(2);
+if (
+  args.includes("--deep") &&
+  !args.some((arg) => /^--(check-record|inputs-hash|text)\b/.test(arg))
+) {
+  const { holdHeavyRunLock } = await import("./machine-lock.ts");
+  await holdHeavyRunLock("prove:search-text --deep");
+}
 const proof = new Worker(outfile, {
-  argv: process.argv.slice(2),
+  argv: args,
   workerData: { mode: "main", inputsSha256: hash.digest("hex"), inputFiles },
 });
 const [code] = await once(proof, "exit");

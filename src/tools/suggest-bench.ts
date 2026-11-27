@@ -23,7 +23,8 @@
 //
 // Run it on the full card database with every migration applied, such as
 // verify-localcardboard's copy, on a quiet machine: busy cores well above 2 during a run
-// mean other work shared it.
+// mean other work shared it. It waits first for any other heavy run on the machine, such
+// as a deep search text proof (src/tools/machine-lock.ts).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
@@ -36,6 +37,7 @@ import { suggest } from "@/db/search/suggest";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
+import { holdHeavyRunLock } from "./machine-lock";
 import { loadGoldenList } from "./suggest-eval";
 
 const PORT = 3170;
@@ -382,6 +384,7 @@ function listed(label: string, items: readonly string[]): string[] {
 }
 
 async function main(): Promise<number> {
+  await holdHeavyRunLock("bench:suggest");
   const db = getDb();
   try {
     console.log(`database ${await describeDatabase(db)}`);
