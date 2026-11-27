@@ -64,6 +64,18 @@ export async function runImportCommand<O extends Outcome>(
   }
 }
 
+type ReportLine = readonly [label: string, value: string | number, printUnder?: () => void];
+
+// Prints a --check report's lines with every value in one column, three spaces past the
+// longest label.
+export function printReportLines(lines: readonly ReportLine[]): void {
+  const width = Math.max(...lines.map(([label]) => label.length)) + 3;
+  for (const [label, value, printUnder] of lines) {
+    console.log(`  ${label.padEnd(width)}${value}`);
+    printUnder?.();
+  }
+}
+
 // The flags every nightly import takes, which its usage comment names.
 export const NIGHTLY_FLAGS = {
   force: { type: "boolean", default: false },
