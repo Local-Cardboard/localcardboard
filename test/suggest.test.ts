@@ -179,6 +179,18 @@ describe("the order of names", () => {
   );
 
   it.each([
+    ["scaldng", "Scalding Tarn", "Scald"],
+    ["firy intervention", "Fiery Intervention", "Integrity // Intervention"],
+  ])(
+    "lets a far more popular typo match before one a little nearer the whole text: %s gives %s before %s (LOC-108)",
+    async (text, first, nearer) => {
+      const found = (await names(text)).map(({ name }) => name);
+      expect(found[0]).toBe(first);
+      expect(found).toContain(nearer);
+    },
+  );
+
+  it.each([
     ["tarmogyf", "Tarmogoyf", "Tarmogoyf Nest"],
     ["tarmogoyd", "Tarmogoyf", "Tarmogoyf Nest"],
   ])(
@@ -234,6 +246,11 @@ describe("a confident first name", () => {
     ["it alone holds the text", "crusher giant", "Bonecrusher Giant // Stomp"],
     ["a typo match well ahead of the next", "lightnig bolt", "Lightning Bolt"],
     ["a typo match well ahead, a face shared", "bonecrusher gaint", "Bonecrusher Giant // Stomp"],
+    [
+      "a typo match well ahead, a face of the next as near",
+      "firy intervention",
+      "Fiery Intervention",
+    ],
     ["a typo match far nearer its whole name", "thoughtsize", "Thoughtseize"],
   ])("is confident when %s: %s", async (_, text, name) => {
     expect(await firstName(text)).toBe(name);

@@ -1279,5 +1279,40 @@
     "mode": "syntax",
     "confident": false,
     "group": "or-names"
+  },
+  {
+    "text": "scaldng",
+    "name": "Scalding Tarn",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-missing"
+  },
+  {
+    "text": "firy intervention",
+    "name": "Fiery Intervention",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-missing"
+  },
+  {
+    "text": "paer tiger",
+    "name": "Paper Tiger",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-missing"
+  },
+  {
+    "text": "teysa or scion",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "or-names"
+  },
+  {
+    "text": "rat or servant",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "or-names"
   }
 ]
