@@ -157,7 +157,9 @@ describe("t: (type line)", () => {
 
   it("ignores what it can't search, with a warning, and searches the rest", async () => {
     for (const [text, kind, reason] of [
-      ["t>land", "unknown", 't: takes only ":", "="'],
+      // Scryfall reads t>/land/ as the name word t, then /land/ (Nov 27, 2026; research
+      // note §2, "Numbers in quotes", LOC-138); ours keeps ignoring a pattern so.
+      ["t>/land/", "unknown", 't: takes only ":", "="'],
       // PostgreSQL's own words for what's wrong, as on Scryfall (Oct 30, 2026).
       ["t:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
       ["type:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
@@ -846,14 +848,13 @@ describe("ft: patterns", () => {
 describe("rules text, keyword and flavour text words", () => {
   it("ignores what they can't search, with a warning, and search the rest", async () => {
     for (const [text, kind, reason] of [
-      ["o>flying", "unknown", 'o: takes only ":", "="'],
-      ["fo!=flying", "unknown", 'fo: takes only ":", "="'],
-      ["kw<flying", "unknown", 'kw: takes only ":", "="'],
+      ["o>/flying/", "unknown", 'o: takes only ":", "="'],
+      ["fo!=/flying/", "unknown", 'fo: takes only ":", "="'],
+      ["kw</fly/", "unknown", 'kw: takes only ":", "="'],
       // PostgreSQL's own words for what's wrong, as on Scryfall (Oct 30, 2026).
       ["o:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
       ["fulloracle:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
-      // Scryfall: ft>rice finds nothing (Oct 30, 2026).
-      ["ft>rice", "unknown", 'ft: takes only ":", "="'],
+      ["ft>/rice/", "unknown", 'ft: takes only ":", "="'],
       ["flavor:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
       // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
       ["kw:/fly/", "unknown", "kw: takes no pattern"],
@@ -1146,5 +1147,50 @@ describe("a backslash in t:, o:, fo: and ft: (LOC-37)", () => {
     expect(await names(String.raw`o="dr\aw a card."`)).toEqual(DRAW_A_CARD);
     expect(await names(String.raw`!"Fire // Ice" -o:"dr\aw a card."`)).toEqual([]);
     expect(await names(String.raw`-o:"dr\aw a card."`)).toEqual(await names('-o:"draw a card."'));
+  });
+});
+
+// Scryfall reads a type line or text word with any comparison but : and = as the name
+// word of the whole term, the word as typed, the comparison and the value, of which a
+// name word drops the < > and !, the quote marks and the spaces, and keeps an =: after
+// t:creature date<2026-11-01, t>goblin, T>goblin, t>'goblin' and t>"gob lin" give the 6
+// cards of tgoblin, t>"", t<"" and t>"." the 12,053 of t, o>"" 12,222, o>ath 14 (Gideon
+// the Oathless among them), fo>g 12, kw>"" 85, ft>"" 881, type>"" 9 and oracle>"" 25;
+// t>="", t>=goblin, t<=goblin, t!=goblin and t!="" find nothing, as no name holds t=;
+// -t>goblin gives 18,282 and -o>"" 6,112, each with no warning (Nov 27, 2026; LOC-138).
+describe("a type line or text word with a comparison it doesn't take", () => {
+  it("is the name word of the whole term", async () => {
+    for (const [text, expected] of [
+      ["t>hrinax", ["Sprouting Thrinax"]],
+      ["T<HRINAX", ["Sprouting Thrinax"]],
+      ["t>'hrinax'", ["Sprouting Thrinax"]],
+      ['t>"hri nax"', ["Sprouting Thrinax"]],
+      ["t>=hrinax", []],
+      ["t<=hrinax", []],
+      ["t!=hrinax", []],
+      ['!"Sprouting Thrinax" t>""', ["Sprouting Thrinax"]],
+      ['!"Sprouting Thrinax" type>""', []],
+      ['!"Sprouting Thrinax" t>=""', []],
+      ['!"Sprouting Thrinax" -t>hrinax', []],
+      ["!shock -t>hrinax", ["Shock"]],
+      ["(t>hrinax or !shock)", ["Shock", "Sprouting Thrinax"]],
+      ["t>hrinax t:goblin", []],
+      ['!shock o>""', ["Shock"]],
+      ["!shock o<ck", ["Shock"]],
+      ['!shock oracle>""', []],
+      ['!shock fo>""', []],
+      ['!shock kw>""', []],
+      // kw<fly is the name word kwfly, so no check of the keyword ignores it.
+      ["!shock kw<fly", []],
+      ['!shock ft>""', []],
+      ['!shock -ft>""', ["Shock"]],
+    ] as const) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(expected);
+      expect(result.warnings, text).toEqual([]);
+    }
   });
 });

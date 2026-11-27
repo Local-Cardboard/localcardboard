@@ -71,6 +71,13 @@ interface WordSpec extends ValueSpec {
   // with a plus sign too, where Scryfall takes any other such value as no number
   // (readsNoNumber).
   readsAsText?: (value: string, comparison: Comparison) => boolean;
+  // Whether a comparison it doesn't take makes the term a name word of its whole text
+  // (asNameWord), a plain or quoted value and all, as Scryfall reads it: t:creature
+  // date<2026-11-01 t>goblin gives the 6 cards of tgoblin, t>"" the 12,053 of t and
+  // name>"" 21, and t>="" nothing, as no name holds t= (Nov 27, 2026; LOC-138). Scryfall
+  // reads t>/goblin/ as the name word t, then /goblin/; ours still ignores a pattern so
+  // (We differ, LOC-167).
+  readsOtherComparisonsAsName?: true;
   // Whether a display option's values are switches that each count, wherever they sit,
   // with a minus sign or without (include:), rather than the last term counting.
   switches?: boolean;
@@ -151,9 +158,9 @@ const statWords = Object.fromEntries(
 );
 
 // The type line and text words, with their aliases. Scryfall gives t=pest the same 8
-// cards as t:pest, and nothing sensible for the other comparisons (Oct 30, 2026); so
-// too o=, fo=, kw= and ft=. It takes flavour:, flavortext: and flavourtext: as ft:
-// (Nov 23, 2026).
+// cards as t:pest (Oct 30, 2026), and so too o=, fo=, kw= and ft=, and reads any other
+// comparison as part of a name word (readsOtherComparisonsAsName). It takes flavour:,
+// flavortext: and flavourtext: as ft: (Nov 23, 2026).
 const textWords = Object.fromEntries(
   Object.entries({
     t: ["type"],
@@ -167,6 +174,7 @@ const textWords = Object.fromEntries(
       aliases,
       built: true,
       comparisons: EQUALS,
+      readsOtherComparisonsAsName: true,
       patterns: word !== "kw",
       dropsFromName: true,
     },
@@ -431,8 +439,15 @@ const isValues: Record<string, ValueSpec> = {
 
 export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Plain words, quoted phrases and `!` exact names are name words too. Scryfall takes
-  // name= as name:, and finds nothing for name!=, name> and name< (Nov 23, 2026).
-  name: { built: true, comparisons: EQUALS, patterns: true, dropsFromName: true },
+  // name= as name:, and reads name!=, name> and name< as part of a name word (Nov 23 and
+  // 27, 2026).
+  name: {
+    built: true,
+    comparisons: EQUALS,
+    readsOtherComparisonsAsName: true,
+    patterns: true,
+    dropsFromName: true,
+  },
   // Scryfall takes colour: and colours: as c:, and ci: and commander: as id: (Nov 23,
   // 2026).
   c: {
@@ -454,8 +469,12 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     comparesNumbers: true,
     valueProblem: valueProblemOf(readManaValue),
     // Scryfall reads even and odd in quotes too: t:pest mv:"odd" finds the 7 mv:odd
-    // does, and mv="ev" is ignored (Nov 24, 2026).
-    readsAsText: (value) => /^(even|odd)$/i.test(value),
+    // does, and mv="ev" is ignored (Nov 24, 2026). It reads mv>even and mv>"even" as the
+    // name word mveven, which no name holds (Nov 27, 2026; LOC-69), and mv!=even reads as
+    // "not even" here, where it finds nothing there (Ronny, Nov 24, 2026; #625).
+    readsAsText: (value, comparison) =>
+      (comparison === ":" || comparison === "=" || comparison === "!=") &&
+      /^(even|odd)$/i.test(value),
   },
   devotion: { built: true, valueProblem: valueProblemOf(readDevotion) },
   produces: {
@@ -840,6 +859,7 @@ interface CompiledWord {
   plainValue: boolean;
   comparesNumbers: boolean;
   readsAsText: ((value: string, comparison: Comparison) => boolean) | undefined;
+  readsOtherComparisonsAsName: boolean;
   valueProblem: ((value: string, comparison: Comparison) => string | undefined) | undefined;
   values: ValueTable | undefined;
   otherValues: boolean;
@@ -926,6 +946,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
     plainValue: spec.plainValue === true,
     comparesNumbers,
     readsAsText: spec.readsAsText,
+    readsOtherComparisonsAsName: spec.readsOtherComparisonsAsName === true,
     valueProblem: spec.valueProblem,
     values,
     otherValues: spec.otherValues === true,
@@ -1107,14 +1128,23 @@ function compiledReadsNoNumber(
   return !spec.readsAsText?.(value, comparison);
 }
 
+// Whether Scryfall reads a term as the name word of its whole text (asNameWord): with
+// any comparison but : and =, a text or name word's plain or quoted value (LOC-138), and
+// a number word's value in quotes (#641) or plain and no number or stat (LOC-69), unless
+// the word reads that value as text (readsAsText). A plain value with a plus sign before
+// a number, a dot, a star or an X (PLUS_SIGNED) is none: it finds nothing (readsNoNumber),
+// as pow>+1 does on Scryfall, where pow>+er is the name word pow+er.
 export function compiledReadsAsName(
   spec: CompiledWord,
   value: string,
   form: Term["form"],
   comparison: Comparison,
 ): boolean {
-  if (form !== "quoted" || comparison === ":" || comparison === "=") return false;
-  return compiledReadsNoNumber(spec, value, form, comparison);
+  if (comparison === ":" || comparison === "=" || form === "regex") return false;
+  if (spec.readsOtherComparisonsAsName) return true;
+  if (!spec.comparesNumbers || spec.readsAsText?.(value, comparison)) return false;
+  if (form === "quoted") return true;
+  return !PLUS_SIGNED.test(value) && !readNumberValue(value).ok;
 }
 
 // A number word's value Scryfall takes as no number: one in quotes, as "1", or with a
@@ -1124,13 +1154,13 @@ export function readsNoNumber(term: Pick<Term, "word" | "value" | "form" | "comp
   return spec !== undefined && compiledReadsNoNumber(spec, term.value, term.form, term.comparison);
 }
 
-// The name word Scryfall reads a number word's term as, where its value in quotes is no
-// number and its comparison isn't : or =: the whole term as typed, of which a name word
-// drops the comparison's < > and !, the quote marks and the spaces, and keeps an =.
-// After t:creature date<2026-11-01, pow>"er" finds the 17 cards power does, pow>"der"
-// powder's 2, power>"." power's 17, usd>"." usd's 22 and cn>"ish" Arctic Nishoba, and
-// pow>="." nothing, as no name holds pow= (Nov 26, 2026; research note §2, "Numbers in
-// quotes").
+// The name word Scryfall reads a term as, where compiledReadsAsName says so: the whole
+// term as typed, of which a name word drops the comparison's < > and !, the quote marks
+// and the spaces, and keeps an =. After t:creature date<2026-11-01, pow>"er" and pow>er
+// find the 17 cards power does, pow>"der" powder's 2, power>"." power's 17, usd>"."
+// usd's 22, cn>"ish" Arctic Nishoba and t>goblin the 6 of tgoblin, and pow>="." and
+// t>="" nothing, as no name holds pow= or t= (Nov 26 and 27, 2026; research note §2,
+// "Numbers in quotes").
 export function asNameWord(term: Term): Term | undefined {
   const spec = compiledWords.get(term.word);
   if (!spec || !compiledReadsAsName(spec, term.value, term.form, term.comparison)) return undefined;

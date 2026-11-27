@@ -301,7 +301,10 @@ async function markIgnoredTerms(
       const problem = await patternProblem(read, postgresPattern(marksAsRead(term.value)));
       if (problem) term.treatment = { kind: "invalid", reason: `invalid pattern: ${problem}` };
     } else {
-      const checks = [groupChecks[term.word]?.(term, context) ?? []].flat();
+      // A term searched as a name word takes none of its word's checks: kw<fly is the name
+      // word kwfly, not the keyword fly.
+      const searched = asNameWord(term) ?? term;
+      const checks = [groupChecks[searched.word]?.(searched, context) ?? []].flat();
       for (const check of checks) {
         if (await read((tx) => isKnown(tx, check.known))) continue;
         term.treatment = { kind: "unknown", reason: check.reason };
@@ -466,7 +469,8 @@ function copyConditionMaker(term: Term): ((term: Term) => CopyCondition) | undef
 
 function hasCopyWord(part: Part): boolean {
   if (part.type === "group") return part.parts.some(hasCopyWord);
-  return copyConditionMaker(part) !== undefined;
+  // A term searched as a name word is no copy word: usd>abc is the name word usdabc.
+  return copyConditionMaker(asNameWord(part) ?? part) !== undefined;
 }
 
 // One side of a copy word's conditions, with NEEDS_A_COPY as null (word-group.ts).
@@ -476,9 +480,10 @@ function copySide(copyCondition: CopyCondition, side: Side): SQL {
 }
 
 function termCondition(term: Term, side: Side, context: SearchContext): SQL {
-  // A number word's value in quotes or with a plus sign: the words module ignored it with
-  // : or =. With any other comparison, as on Scryfall, the term is a name word when the
-  // value is in quotes (pow>"er" is power), and finds nothing when it has a plus sign.
+  // A term Scryfall reads as a name word is searched as one (asNameWord): pow>"er" and
+  // pow>er are power, and t>goblin tgoblin. A number word's value with a plus sign and any
+  // comparison but : and = finds nothing, as on Scryfall; the words module ignored it with
+  // : or =.
   const nameWord = asNameWord(term);
   if (nameWord) return termCondition(nameWord, side, context);
   if (readsNoNumber(term)) return sql`false`;
