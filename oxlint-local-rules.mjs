@@ -64,10 +64,11 @@ const restrictedSyntax = {
 // is not a use. Oxlint's own rule reports it there too (decision 95). With ESLint's
 // checkGlobalObject always on, it reports the name taken from a global object too, and
 // unlike ESLint's it follows a chain of any global objects (globalThis.window.fetch),
-// sees through a TypeScript wrapper or a ?. chain, reads destructuring and follows a
-// const that keeps a global object. A name may be a global's member, navigator.sendBeacon,
-// found the same ways. In a module that starts with "use client", which runs in the browser, it allows a
-// call to the bare name with one of our own routes, fetch("/api/suggest") (decision 136).
+// sees through a TypeScript wrapper or a ?. chain, reads destructuring, and follows a
+// const that keeps a global object and a ?:, ?? or || whose every side is the same one.
+// A name may be a global's member, navigator.sendBeacon, found the same ways. In a
+// module that starts with "use client", which runs in the browser, it allows a call to
+// the bare name with one of our own routes, fetch("/api/suggest") (decision 136).
 const TYPE_NODES = new Set([
   "TSTypeReference",
   "TSInterfaceHeritage",
@@ -157,8 +158,11 @@ const restrictedGlobals = {
       return taken === "" || holders.has(taken) ? taken : undefined;
     };
     // An expression whose value is the global at path: a member taken from it, a const
-    // it is given to, or a pattern it is destructured into, where it is also a default
-    // (({ fetch } = window) => fetch). A default given to a const may never be used.
+    // it is given to, a pattern it is destructured into, where it is also a default
+    // (({ fetch } = window) => fetch), or a choice whose every side is that global. A
+    // default given to a const may never be used, and nor may one side of a choice.
+    // Each choice holds the path its first side brought until its other side comes.
+    const choices = new Map();
     const follow = (node, path) => {
       const { parent } = node;
       if (WRAPPERS.has(parent.type)) {
@@ -166,6 +170,12 @@ const restrictedGlobals = {
       } else if (parent.type === "MemberExpression" && parent.object === node) {
         const taken = take(parent.property, staticName(parent, parent.property), path);
         if (taken !== undefined) follow(parent, taken);
+      } else if (
+        (parent.type === "ConditionalExpression" && parent.test !== node) ||
+        (parent.type === "LogicalExpression" && ["??", "||"].includes(parent.operator))
+      ) {
+        if (!choices.has(parent)) choices.set(parent, path);
+        else if (choices.get(parent) === path) follow(parent, path);
       } else if (parent.type === "VariableDeclarator" && parent.init === node) {
         give(parent.id, path);
       } else if (
