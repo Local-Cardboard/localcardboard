@@ -299,7 +299,9 @@ describe("the machine's turns for Scryfall", () => {
       machine.stall(49);
       sent.push(machine.now());
     };
-    const { request } = { request: async () => void sent.push(machine.now()) };
+    const request = async () => {
+      sent.push(machine.now());
+    };
 
     await Promise.all([
       ...[1, 2].map(() => machine.run(() => late.send(stalled))),
