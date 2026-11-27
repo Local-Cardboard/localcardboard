@@ -192,8 +192,8 @@ async function firstRefusedShopPrice(
 }
 
 // The stock lines that count (decisions 49, 60, 74 and 77): in stock, at a counted shop
-// (listed, inside the search area when there is one), on a shown printing. stockSummary
-// and cardStock take them from here: from stock_line, joined to the shop as `counted`
+// (listed, inside the search area when there is one), on a shown printing. cardStock
+// and cardsStock take them from here: from stock_line, joined to the shop as `counted`
 // (countedShops' columns) and to its printing as cardPrinting. Search's read,
 // stockSummaryOfShown, makes the in-stock and counted-shop tests itself and leaves the
 // shown-printing test to the engine.
@@ -205,29 +205,21 @@ function countingLines(area: Area | undefined): SQL {
     WHERE ${stockLine.inStock} AND ${isShown}`;
 }
 
-// The stock summary (decision 62). A subquery of the stock lines that count, inside the
-// search area when there is one, keyed by printing and shop, with each line's finish,
-// language and shop price. Search reads stockSummaryOfShown instead.
-// Columns: scryfall_id, shop_id, finish, lang, shop_price.
-export function stockSummary({ area }: { area?: Area } = {}): SQL {
-  const lines = countingLines(area);
-  return sql`(${summaryColumns} ${lines})`;
-}
-
-// The stock summary for a read that joins it only to printings it has itself tested with
-// isShown, as search does: the same lines for those printings, without reading each
-// line's printing a second time for that test (150 ms of f:commander's 78,488 copies).
+// The stock summary (decision 62), for a read that joins it only to printings it has
+// itself tested with isShown, as search does. A subquery of the in-stock lines at counted
+// shops, inside the search area when there is one, keyed by printing and shop, with each
+// line's finish, language and shop price: once joined to shown printings, the stock lines
+// that count, without reading each line's printing a second time for that test (150 ms of
+// f:commander's 78,488 copies). Columns: scryfall_id, shop_id, finish, lang, shop_price.
 export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
   const counted = countedShops({ area });
-  return sql`(${summaryColumns}
+  return sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
+      ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
+      ${stockLine.shopPrice} AS shop_price
     FROM ${stockLine}
     JOIN ${counted} AS counted ON counted.id = ${stockLine.shopId}
     WHERE ${stockLine.inStock})`;
 }
-
-const summaryColumns = sql`SELECT ${stockLine.scryfallId} AS scryfall_id,
-  ${stockLine.shopId} AS shop_id, ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
-  ${stockLine.shopPrice} AS shop_price`;
 
 // One of a card's stock lines, for its page: every field, and the shop.
 export interface CardStockLine {
