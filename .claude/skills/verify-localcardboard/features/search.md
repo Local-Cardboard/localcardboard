@@ -46,5 +46,5 @@ Preconditions:
 - A search starting with a minus sign is fine: the command passes it through.
 - By default only cards a shop has in stock are listed; `N more no shop has` counts the rest. A card missing from the output may only be unstocked: add `include:unstocked` before calling it a search bug. See [Stock and the search area](./stock-and-area.md).
 - Use the comparison rules and recorded differences in [Search vs Scryfall](../../../../docs/research/search-vs-scryfall.md). Run `$V run counts -- npm run -s side-by-side -- --ours` before and after a change to compare local counts on the same database. Read `docs/agents/scryfall.md` before running without `--ours`.
-- A change to the engine, extras, stock, or display options also needs `$V run every-word -- npm run -s search -- --every-word`. It exits 1 on a refusal, a slow search, or a land-list name that matches no card.
+- A change to what every search runs, the modules that step 6 of `docs/agents/search-words.md` lists, also needs `$V run every-word -- npm run -s search -- --every-word`. It exits 1 on a refusal, a slow search, or a land-list name that matches no card.
 - Term checks, kept warnings and results share five seconds. A suggestion can use up to one second of the time left. Run a timed-out search again on its own before reporting it.
