@@ -126,7 +126,7 @@ export const scryfallTransport = {
     });
     // A failure while the request waits for its turn is given at the call.
     answered.catch(() => {});
-    const connection = await new Promise<Socket>((opened, failed) => {
+    await new Promise<Socket>((opened, failed) => {
       answered.catch(failed);
       sent.on("socket", (socket) => {
         if (sent.reusedSocket) return opened(socket);
@@ -141,14 +141,9 @@ export const scryfallTransport = {
         socket.once("close", () => clearTimeout(opening));
       });
     });
-    // While the request waits for its turn, its connection keeps no process running, as an
-    // idle one doesn't: a command whose turn never comes, as when the pace fails, still
-    // ends.
-    connection.unref();
     return () => {
       if (sent.destroyed) return answered;
       written = true;
-      connection.ref();
       sent.end();
       return answered;
     };
