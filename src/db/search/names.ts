@@ -77,6 +77,7 @@ function nameCondition(term: Term): SQL {
 // gives its 428 cards (Nov 24, 2026; #620).
 function phraseCondition(read: string, matched: string): SQL {
   const phrase = phraseAsMatched(read);
+  if (phrase === null) return sql`FALSE`;
   if (phrase.trim() === "") return sql`TRUE`;
   const folded = foldName(sql`${read}::text`);
   const typed = phraseCaseFolded(sql`${phrase}::text`);
