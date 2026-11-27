@@ -16,7 +16,7 @@ const UNCHECKED: Record<string, string> = {
   normal: "an ordinary word, and Scryfall's layout normal",
   "mana symbol": "the symbols of a mana cost are mana",
   item: "an ordinary word: a list's items",
-  listing: "Scryfall's bulk-data listing",
+  listing: "a shop's listing is whether it is listed, and Scryfall's bulk-data listing",
   available: "an ordinary word: a browser feature is available",
   "price on its own": "fine with a qualifier, which a word match can't see",
   "tcgplayer id on its own": "fine with a qualifier, which a word match can't see",
