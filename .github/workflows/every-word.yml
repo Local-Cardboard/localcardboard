@@ -30,7 +30,8 @@ permissions:
   contents: read
 
 # One run at a time across every branch, so this workflow's Scryfall requests come
-# from one runner at a time. A newer run waits; it doesn't cancel one under way.
+# from one runner at a time. A newer run waits for the one under way, and replaces
+# any run still waiting.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -79,7 +80,7 @@ jobs:
 
       # The container's Postgres has JIT and the server's doesn't. JIT adds about
       # 2 s to every search (is:textless took 2.41 s with it, 0.26 s without), so
-      # the 433 searches would outlast the timeout.
+      # the check would outlast the timeout.
       - name: Turn off JIT
         run: psql "$DATABASE_URL" -c "ALTER DATABASE ci SET jit = off"
 
