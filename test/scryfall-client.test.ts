@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { connect, createServer, type AddressInfo, type LookupFunction } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +24,15 @@ function scripted(responses: (() => Response | Promise<Response>)[]) {
 function sleeps() {
   const waited: number[] = [];
   return { waited, sleep: async (ms: number) => void waited.push(ms) };
+}
+
+async function closedPort(): Promise<number> {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  server.close();
+  await once(server, "close");
+  return port;
 }
 
 const url = "https://api.scryfall.com/bulk-data/default_cards";
@@ -157,6 +168,36 @@ describe("Scryfall client", () => {
     await expect(client.getJson(url)).rejects.toThrow(`${url}: gave up after 4 tries (HTTP 503)`);
     expect(calls).toHaveLength(4);
     expect(waited).toEqual([1000, 2000, 4000]);
+  });
+
+  it("says why a request failed before any answer, after the same retries", async () => {
+    const port = await closedPort();
+    const address = `http://127.0.0.1:${port}/sets`;
+    const { waited, sleep } = sleeps();
+    await expect(createHttpClient({ sleep }).getJson(address)).rejects.toHaveProperty(
+      "message",
+      `${address}: gave up after 4 tries (fetch failed: connect ECONNREFUSED 127.0.0.1:${port})`,
+    );
+    expect(waited).toEqual([1000, 2000, 4000]);
+  });
+
+  it("names each address's reason when every address of the host refuses", async () => {
+    const port = await closedPort();
+    const lookup: LookupFunction = (_host, _options, callback) =>
+      callback(null, [
+        { address: "127.0.0.1", family: 4 },
+        { address: "127.0.0.2", family: 4 },
+      ]);
+    const socket = connect({ host: "api.scryfall.com", port, lookup, autoSelectFamily: true });
+    const [refused] = await once(socket, "error");
+    const { fetch } = scripted([
+      () => Promise.reject(new TypeError("fetch failed", { cause: refused })),
+    ]);
+    await expect(createHttpClient({ fetch, maxRetries: 0 }).getJson(url)).rejects.toHaveProperty(
+      "message",
+      `${url}: gave up after 1 try (fetch failed: ` +
+        `connect ECONNREFUSED 127.0.0.1:${port}; connect ECONNREFUSED 127.0.0.2:${port})`,
+    );
   });
 
   it("sends nothing to Moxfield, and leaves the address out of the error (decision 124)", async () => {

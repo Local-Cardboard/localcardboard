@@ -8,5 +8,20 @@ export function errorMessage(error: unknown): string {
     const reason = typeof code === "string" ? `${message} (code ${code})` : message;
     return `${reason}\n${error.message}`;
   }
-  return error instanceof Error ? error.message : String(error);
+  if (!(error instanceof Error)) return String(error);
+  // Node's fetch says only "fetch failed" and keeps why in its cause, such as
+  // "connect ECONNREFUSED 127.0.0.1:443".
+  const reasons = [error.message];
+  for (let cause = error.cause; cause instanceof Error; cause = cause.cause) {
+    reasons.push(reasonOf(cause));
+  }
+  return reasons.join(": ");
+}
+
+// A connection to a host with several addresses that fails at every one gives an
+// AggregateError with no message of its own, holding each address's error.
+function reasonOf(cause: Error): string {
+  return cause instanceof AggregateError
+    ? cause.errors.map((each: unknown) => errorMessage(each)).join("; ")
+    : cause.message;
 }
