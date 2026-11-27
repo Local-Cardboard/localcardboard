@@ -30,7 +30,7 @@ Preconditions:
 - `$V doctor` exits 0, with printings above 100,000 and stock lines above 0.
 
 - **Exact name.** Run `$V search '!"Lightning Bolt" (s:lea or s:m11) include:unstocked'`. Expect `1 card, page 1 of 1` and a Lightning Bolt line with its set, collector number, release date, and stock. Exact names also match card faces, so the set restriction keeps this example to one card.
-- **Name word.** Run `$V search bolt`. The first line gives the total and page count. Name matching ignores case, accents, punctuation, and spaces.
+- **Name word.** Run `$V search bolt`, then `$V search BOLT`. Both first lines give the same total and page count: matching ignores case. Run `$V search 'limdulsvault include:unstocked'`. Expect `1 card, page 1 of 1` and a `Lim-Dûl's Vault` line: matching ignores accents, punctuation, and spaces.
 - **Display options.** Run `$V search '!"Lightning Bolt" (s:lea or s:m11) include:unstocked unique:prints order:released direction:asc'`. Expect two printings, `lea 161` before `m11 149`. Use an area with no pilot shops so both printings have the same stock status. Run `$V search --place 0,0 --miles 1 '!"Lightning Bolt" (s:lea or s:m11) include:unstocked prefer:oldest'`. Expect one card shown as `lea 161` and marked `not in stock`.
 - **Search words.** Run `$V search 't:goblin c:r mv<=2'`. Exit code 0 and a card count. Then run `$V search 't:goblin c:r mv<=2 -t:goblin'`. It prints `0 cards, page 1 of 1`: the minus sign took every card away.
 - **Or and brackets.** Run `$V search --each 't:elf' 't:goblin' '(t:elf or t:goblin)'`. Three lines; the third count is at most the sum of the first two and at least the larger.
