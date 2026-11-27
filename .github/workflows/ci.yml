@@ -92,8 +92,8 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # Bun installs the dependencies and checks the types; Node runs everything
-      # else (decisions 86 and 16).
+      # Bun installs the dependencies, audits them and checks the types; Node
+      # runs everything else (decisions 86 and 16).
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -115,8 +115,9 @@ jobs:
         run: npm run typecheck
 
       # Every search text in a bound, through the reader, the writer and the
-      # display options' set and clear. Run only when the code the proof loads
-      # changes (prove-search-text skill).
+      # display options' set and clear. Run when the code the proof loads
+      # changes, when tsconfig.json, .nvmrc or this workflow changes, and when
+      # there is no base to compare with (prove-search-text skill).
       - name: Prove search text
         if: steps.changes.outputs.search_text == 'true'
         run: npm run prove:search-text
