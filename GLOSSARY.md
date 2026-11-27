@@ -80,7 +80,7 @@ _Avoid_: card (the game piece, whatever its printing), item
 
 **Stock line**:
 One shop's copies of one printing in one finish, condition and language, with a quantity (or just "in stock") and a shop price. Two Near Mint copies and one Lightly Played copy of the same printing are two stock lines.
-_Avoid_: stock item, listing, inventory item
+_Avoid_: stock item, listing (whether a shop is listed), inventory item
 
 **In stock**:
 A shop has a card, or one printing of it, in stock when it has a stock line for it with at least one copy, according to the latest stock the shop gave us.
@@ -196,7 +196,7 @@ _Avoid_: deck import (an import loads Scryfall, MTGJSON or shop data on a schedu
 A shop's permanent short name: its common name plus city, e.g. `board-wipe-owasso`. Never changes, even if the shop renames itself or moves.
 
 **Listed**:
-Whether a shop is shown on the site. Shops are hidden, never deleted.
+Whether a shop is shown on the site. Shops are hidden, never deleted. A shop's listing is whether it is listed, e.g. a shop that loses its listing is hidden.
 
 **Counted shop**:
 A listed shop inside the search area, or any listed shop when there is no search area: the only shops whose stock players are shown.
