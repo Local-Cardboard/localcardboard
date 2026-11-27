@@ -32,7 +32,7 @@ const FETCH_MESSAGE =
   'Fetch through createHttpClient (src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits. Browser code, in a module that starts with "use client", calls the bare fetch with one of our own routes, such as fetch("/api/suggest").';
 
 const NETWORK_MESSAGE =
-  "Send through createHttpClient (src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): Node's network modules stay in src/lib/http-client/moxfield.ts.";
+  "Send through createHttpClient (src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): Node's network modules stay in the transports, src/lib/http-client/moxfield.ts and scryfall-transport.ts.";
 const NETWORK_IMPORTS = {
   paths: ["http", "https", "http2", "tls", "net", "undici"]
     .flatMap((name) => [name, `node:${name}`])
@@ -42,17 +42,15 @@ const NETWORK_IMPORTS = {
 // Any path whose last segment is moxfield, with or without an extension: ./moxfield from
 // http-client/index.ts beside it, and a path with ./ inside it. No other module is named
 // moxfield; src/lib/moxfield/ is a folder, and its files keep their own names.
+const MOXFIELD_IMPORT = {
+  group: ["**/moxfield", "**/moxfield.*"],
+  message:
+    "Call Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): it keeps calls more than a second apart and stops after a 429.",
+  allowTypeImports: true,
+};
 const TRANSPORT_IMPORTS = {
   paths: NETWORK_IMPORTS.paths,
-  patterns: [
-    ...NETWORK_IMPORTS.patterns,
-    {
-      group: ["**/moxfield", "**/moxfield.*"],
-      message:
-        "Call Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): it keeps calls more than a second apart and stops after a 429.",
-      allowTypeImports: true,
-    },
-  ],
+  patterns: [...NETWORK_IMPORTS.patterns, MOXFIELD_IMPORT],
 };
 const computedImport = {
   selector: "ImportExpression[source.type!='Literal']",
@@ -346,12 +344,21 @@ export default defineConfig({
     },
     {
       files: ["src/**"],
-      excludeFiles: ["src/lib/http-client/moxfield.ts", "src/lib/moxfield/deck.ts"],
+      excludeFiles: [
+        "src/lib/http-client/moxfield.ts",
+        "src/lib/http-client/scryfall-transport.ts",
+        "src/lib/moxfield/deck.ts",
+      ],
       rules: { "no-restricted-imports": ["error", TRANSPORT_IMPORTS] },
     },
     {
       files: ["src/lib/moxfield/deck.ts"],
       rules: { "no-restricted-imports": ["error", NETWORK_IMPORTS] },
+    },
+    {
+      // Scryfall's transport sends through Node's network modules too (decision 139).
+      files: ["src/lib/http-client/scryfall-transport.ts"],
+      rules: { "no-restricted-imports": ["error", { patterns: [MOXFIELD_IMPORT] }] },
     },
     {
       // All of src is server code but a module that starts with "use client", where

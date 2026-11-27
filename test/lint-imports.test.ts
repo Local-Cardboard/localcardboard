@@ -9,7 +9,7 @@ const HTTP = expect.stringContaining(
   "Fetch through createHttpClient (src/lib/http-client/index.ts)",
 );
 const NETWORK = expect.stringContaining(
-  "Node's network modules stay in src/lib/http-client/moxfield.ts",
+  "Node's network modules stay in the transports, src/lib/http-client/moxfield.ts and scryfall-transport.ts",
 );
 const TRANSPORT = expect.stringContaining(
   "(src/lib/moxfield/deck.ts): it keeps calls more than a second apart",
@@ -258,6 +258,10 @@ const cases = [
   ...networkImports.map((code) => ({ path: "src/lib/http-client/moxfield.ts", code })),
   ...networkImports.map((code) => ({ path: "src/lib/moxfield/deck.ts", code })),
   ...transport.map((code) => ({ path: "src/lib/moxfield/deck.ts", code })),
+  ...[...networkImports, ...transport].map((code) => ({
+    path: "src/lib/http-client/scryfall-transport.ts",
+    code,
+  })),
 ];
 const results = await lintAs(cases);
 
@@ -353,6 +357,12 @@ describe("Moxfield's transport", () => {
 
   it("allows the transport in getMoxfieldDeck's module", () => {
     for (const code of transport) expect(errors("src/lib/moxfield/deck.ts", code)).toEqual([]);
+  });
+
+  it("allows Node's network modules in Scryfall's transport, but not Moxfield's transport", () => {
+    const scryfall = "src/lib/http-client/scryfall-transport.ts";
+    for (const code of networkImports) expect(errors(scryfall, code), code).toEqual([]);
+    for (const code of transport) expect(errors(scryfall, code), code).toEqual([TRANSPORT]);
   });
 });
 

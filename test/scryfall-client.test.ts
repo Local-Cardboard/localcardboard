@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchBulkListing, fetchSets, fetchSymbols } from "@/lib/scryfall/api";
 import { createHttpClient, userAgent } from "@/lib/http-client";
 import { SCRYFALL_GAP_MS, scryfallPace } from "@/lib/http-client/scryfall-pace";
+import { scryfallTransport } from "@/lib/http-client/scryfall-transport";
 import { appVersion } from "@/lib/version";
 import { fakeMachine, gaps, paceFolder, paceOn, type FakeMachine } from "./fake-machine";
 import { fakeScryfall, PAPER_SETS, SYMBOLS } from "./scryfall-fixtures";
@@ -40,9 +41,9 @@ const url = "https://api.scryfall.com/bulk-data/default_cards";
 
 describe("Scryfall client", () => {
   it("names the app, its version and a contact in the User-Agent", () => {
-    expect(appVersion).toBe("0.5.3");
+    expect(appVersion).toBe("0.5.4");
     expect(userAgent).toBe(
-      "LocalCardboard/0.5.3 (+https://localcardboard.com; contact@localcardboard.com)",
+      "LocalCardboard/0.5.4 (+https://localcardboard.com; contact@localcardboard.com)",
     );
   });
 
@@ -520,23 +521,28 @@ describe("Scryfall requests' turns", () => {
 
 // With no fake network, the client is on the real one: every request to Scryfall takes
 // the machine's turns. Here the turns and the network are stubbed, so nothing is sent
-// and no turn's file is made.
+// and no turn's file is made, and the refusal every test gets (vitest.config.ts) is
+// lifted.
 describe("the machine's turns", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("are taken by every request to a Scryfall host, retries and downloads too, and by no other", async () => {
+    vi.stubEnv("REFUSE_SCRYFALL", undefined);
     const send = vi.spyOn(scryfallPace, "send").mockImplementation((request) => request());
     const pause = vi.spyOn(scryfallPace, "pause").mockResolvedValue();
     const answers = [
       () => new Response("slow down", { status: 429 }),
       () => Response.json({ ok: true }),
       () => new Response("abc"),
-      () => Response.json({ ok: true }),
     ];
-    vi.stubGlobal("fetch", async () => answers.shift()!());
+    const transport = vi
+      .spyOn(scryfallTransport, "send")
+      .mockImplementation(async () => answers.shift()!());
+    vi.stubGlobal("fetch", async () => Response.json({ ok: true }));
     const client = createHttpClient({ sleep: async () => {} });
     const dir = await paceFolder();
 
@@ -547,6 +553,7 @@ describe("the machine's turns", () => {
     expect(await client.getJson("https://mtgjson.com/api/v5/Meta.json")).toEqual({ ok: true });
 
     expect(send).toHaveBeenCalledTimes(3);
+    expect(transport).toHaveBeenCalledTimes(3);
     expect(pause.mock.calls).toEqual([[30_000]]);
   });
 });

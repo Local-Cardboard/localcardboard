@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 const THIS_FILE = "test/moxfield-fences.test.ts";
 const TRANSPORT = "src/lib/http-client/moxfield.ts";
 const CALLER = "src/lib/moxfield/deck.ts";
+const SCRYFALL_TRANSPORT = "src/lib/http-client/scryfall-transport.ts";
 
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
   encoding: "utf8",
@@ -74,9 +75,9 @@ describe("Moxfield's fences", () => {
     expect(namedOutside(underSrcOrTest, /api\d*\.moxfield\.com/i, [TRANSPORT])).toEqual([]);
   });
 
-  it("keep Node's network modules in the transport", () => {
+  it("keep Node's network modules in the transports, Moxfield's and Scryfall's", () => {
     const src = sources.filter((path) => path.startsWith("src/"));
-    expect(namedOutside(src, NETWORK, [TRANSPORT])).toEqual([]);
+    expect(namedOutside(src, NETWORK, [TRANSPORT, SCRYFALL_TRANSPORT])).toEqual([]);
   });
 
   it("find a network module by a path inside it", () => {
