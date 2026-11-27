@@ -360,6 +360,8 @@ Measured again Nov 23, 2026, from 17:25 Chicago time, the same way, for display 
 - `q=jace mind` gives none: a name's words aren't matched by their starts.
 - `/cards/named?fuzzy=bolt` answers "Too many cards match ambiguous name “bolt”. Add more words to refine your search.", and `fuzzy=lightnig bolt` Lightning Bolt.
 - **We differ (decision 135):** ours lists 10 names in order of how each matches, then by popularity: the whole name or a face's, then the start of the name, then the start of a name's words for each typed word, then the inside of the name, then a typo. So `lightn` gives Lightning Greaves, then Lightning Bolt, and `jace mind` Jace, the Mind Sculptor first. Ours also says whether the first name is surely the card meant, which Scryfall's autocomplete never does; the fuzzy lookup is the nearest it has.
+- Measured again Nov 27, 2026, 8:31 AM Chicago time (LOC-108, LOC-100), four requests the same way, 1.5 seconds apart: `/cards/autocomplete?q=fact or f` gives Fact or Fiction, and `q=bolt or shock` none. `/cards/named?fuzzy=poner` answers "Too many cards match ambiguous name “poner”. Add more words to refine your search.", and `fuzzy=counterpell` Counterspell.
+- **We differ (decision 135, LOC-108):** `counterpell` lists Counterspell first here, but not as surely meant: popularity put it before Spell Counter, which is a little nearer, and a close typo tie that popularity decides is never confident. `bolt or shock` reads as search syntax here, where Scryfall's autocomplete gives no names; neither lists any. `fact or f` lists Fact or Fiction on both.
 
 **Regular expressions** ([guide][syn-regex], [regex page][rx]).
 

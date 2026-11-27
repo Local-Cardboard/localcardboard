@@ -56,6 +56,13 @@ describe("a name or search syntax", () => {
     "or",
     "and",
     "show or",
+    "counterspell or negate",
+    "truth or dare",
+    "fact or fiction t:instant",
+    "-fact or fiction",
+    '"fact" or fiction',
+    "(fact or fiction)",
+    "fact or -fiction",
   ])("reads %s as search syntax, with no names", async (text) => {
     expect(await suggested(text)).toEqual({ mode: "syntax", query: text });
   });
@@ -71,6 +78,30 @@ describe("a name or search syntax", () => {
     ["jin-gitaxias tyrant", "Jin-Gitaxias, Progress Tyrant"],
   ])(
     "reads %s as a name, a word before a colon that is no search word, an and and a slash in it",
+    async (text, name) => {
+      expect(await firstName(text)).toBe(name);
+    },
+  );
+
+  it.each([
+    ["fact or fiction", "Fact or Fiction"],
+    ["Fact OR Fiction", "Fact or Fiction"],
+    ["fact or f", "Fact or Fiction"],
+    ["fact or", "Fact or Fiction"],
+    ["or fiction", "Fact or Fiction"],
+    ["truth or c", "Truth or Consequences"],
+    ["bend or break", "Bend or Break"],
+    ["death or glory", "Death or Glory"],
+    ["do or die", "Do or Die"],
+    ["feast or famine", "Feast or Famine"],
+    ["fight or flight", "Fight or Flight"],
+    ["live or die", "Live or Die"],
+    ["more or less", "More or Less"],
+    ["stand or fall", "Stand or Fall"],
+    ["truth or consequences", "Truth or Consequences"],
+    ["truth or tale", "Truth or Tale"],
+  ])(
+    "reads %s as a name, though search reads its or as a join, as a card's name matches it (LOC-100)",
     async (text, name) => {
       expect(await firstName(text)).toBe(name);
     },
@@ -134,6 +165,41 @@ describe("the order of names", () => {
     ]);
   });
 
+  it.each([
+    ["poner", "Ponder", "Weed-Pruner Poplar"],
+    ["counterpell", "Counterspell", "Spell Counter"],
+    ["counterpsell", "Counterspell", "Spell Counter"],
+  ])(
+    "lets popularity decide between typo matches as close to the text, by a word and as a whole: %s gives %s before %s (LOC-108)",
+    async (text, first, nearerByAWord) => {
+      const found = (await names(text)).map(({ name }) => name);
+      expect(found[0]).toBe(first);
+      expect(found).toContain(nearerByAWord);
+    },
+  );
+
+  it.each([
+    ["scaldng", "Scalding Tarn", "Scald"],
+    ["firy intervention", "Fiery Intervention", "Integrity // Intervention"],
+  ])(
+    "lets a far more popular typo match before one a little nearer the whole text: %s gives %s before %s (LOC-108)",
+    async (text, first, nearer) => {
+      const found = (await names(text)).map(({ name }) => name);
+      expect(found[0]).toBe(first);
+      expect(found).toContain(nearer);
+    },
+  );
+
+  it.each([
+    ["tarmogyf", "Tarmogoyf", "Tarmogoyf Nest"],
+    ["tarmogoyd", "Tarmogoyf", "Tarmogoyf Nest"],
+  ])(
+    "puts a typo match far nearer the whole text before a more popular one near a word of it: %s gives %s before %s",
+    async (text, first, popular) => {
+      expect((await names(text)).map(({ name }) => name).slice(0, 2)).toEqual([first, popular]);
+    },
+  );
+
   it("ranks a card Commander bans, which EDHREC leaves unranked, as the most popular: dockside", async () => {
     expect((await names("dockside")).slice(0, 2).map(({ name }) => name)).toEqual([
       "Dockside Extortionist",
@@ -170,6 +236,7 @@ describe("the order of names", () => {
 describe("a confident first name", () => {
   it.each([
     ["the text is its whole name", "sol ring", "Sol Ring"],
+    ["the text is its whole name, an or in it", "fact or fiction", "Fact or Fiction"],
     [
       "the text is a face's name",
       "insectile aberration",
@@ -179,6 +246,16 @@ describe("a confident first name", () => {
     ["it alone holds the text", "crusher giant", "Bonecrusher Giant // Stomp"],
     ["a typo match well ahead of the next", "lightnig bolt", "Lightning Bolt"],
     ["a typo match well ahead, a face shared", "bonecrusher gaint", "Bonecrusher Giant // Stomp"],
+    [
+      "a typo match well ahead, a face of the next as near",
+      "firy intervention",
+      "Fiery Intervention",
+    ],
+    [
+      "a typo match well ahead, though a far more popular one is near",
+      "sacred gound",
+      "Sacred Ground",
+    ],
     ["a typo match far nearer its whole name", "thoughtsize", "Thoughtseize"],
   ])("is confident when %s: %s", async (_, text, name) => {
     expect(await firstName(text)).toBe(name);
@@ -196,8 +273,15 @@ describe("a confident first name", () => {
     ["it has two letters, though one name holds them", "zq"],
     ["three cards share it as a back face, none named by it alone", "omit variables"],
     ["six cards have that whole name, Unstable's variants", "very cryptic command"],
-    ["a typo match is near a word of a name, but another name is nearer the whole text", "poner"],
-    ["a typo match is near two words of a name, but Counterspell is nearer whole", "counterpell"],
+    ["popularity put the typo match first, ahead of one nearer a word: Ponder", "poner"],
+    [
+      "popularity put the typo match first, ahead of one nearer two words: Counterspell",
+      "counterpell",
+    ],
+    [
+      "the typo match first is nearest as a whole, but word_similarity puts another first",
+      "sheoldredd",
+    ],
     ["the one name holding the text is far from it as a whole, as Balance is not", "blance"],
     ["the one name holding three letters holds them across two words", "kci"],
     ["a name not listed, Genesis, is nearer the whole text", "geness"],
