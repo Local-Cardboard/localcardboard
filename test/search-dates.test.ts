@@ -33,6 +33,42 @@ describe("year", () => {
     expect(await names("-year:2026")).toEqual(await names("year!=2026"));
   });
 
+  it("compares a decimal or a negative number exactly", async () => {
+    // Scryfall, each after t:creature date<2026-11-01 (Nov 26, 2026; research note §2,
+    // "A run of digits and dots"): year>2020.5, year>=2020.5 and year>2020.5.5 give the
+    // 10,655 cards year>2020 does, year<2020.5 and year<=2020.5 year<=2020's 11,304,
+    // year=2020.0 and year:2020.00 year=2020's 1,746, year=2020.5 none, year>-1 and
+    // year>=-.5 all 18,288, and year<=-1 and year=-0 none, each with no warning.
+    const everyCard = [
+      "Bloom Tender",
+      "Cloud Sprite",
+      EMERITUS,
+      "Jace, the Mind Sculptor",
+      "Pestilence Demon",
+      "Plains",
+      "Sol Ring",
+    ];
+    for (const [text, expected] of [
+      ["year<2009.5", ["Cloud Sprite", "Plains"]],
+      ["year<=2009.5", ["Cloud Sprite", "Plains"]],
+      ["year>=2009.5 year<2026", ["Jace, the Mind Sculptor", "Pestilence Demon"]],
+      ["year=2010.0", ["Jace, the Mind Sculptor", "Pestilence Demon"]],
+      ["year=2010.5", []],
+      ["year>2025.5.5", ["Bloom Tender", EMERITUS, "Sol Ring"]],
+      ["year>-1", everyCard],
+      ["year>=-.5", everyCard],
+      ["year<=-1", []],
+      ["year=-0", []],
+    ] as const) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(expected);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
   it("finds nothing for a value that isn't a year, with no warning", async () => {
     // Scryfall: `t:pest or year>=abc` and `t:pest or year:21` find the 8 Pests, with no
     // warning (Oct 30, 2026).
