@@ -44,7 +44,7 @@ Teardown is `$V cleanup` (below).
 $V doctor
 ```
 
-Read-only. Run it first whenever anything looks off. It prints the checkout, the run folder, the database with its applied and expected migration counts, the row counts, whether the commit moved since launch, and whether the dev site is this run's own and answering. It exits 1 when the database is missing, behind on migrations or without printings (unless launched with `--empty`), or the site is down.
+Read-only. Run it first whenever anything looks off. It prints the checkout, the run folder, the database with its applied and expected migration counts, the row counts, whether the commit moved since launch, and whether the dev site is this run's own and answering. Until every migration has run, a count reads `?` for a table no migration has made yet. It exits 1 when the database is missing, behind on migrations or without printings (unless launched with `--empty`), or the site is down. When Postgres refuses a count, or a table is missing once every migration has run, doctor stops with psql's error and exits 1.
 
 ## Drive
 
@@ -107,7 +107,7 @@ Run cleanup after a failed attempt too. Then check: `$V doctor` says the databas
 ## Limits
 
 - One run per checkout. Two agents in one checkout would share the database; work in separate worktrees.
-- Postgres here gives non-superusers 17 of its 20 connections, as `superuser_reserved_connections` keeps 3. Every agent shares those 17. Don't run several searches at once from one run alongside tests in another. While all 17 are taken, a command that asks Postgres stops with psql's `remaining connection slots are reserved` error instead of calling a database missing; run it again once a slot is free.
+- Postgres here gives non-superusers 17 of its 20 connections, as `superuser_reserved_connections` keeps 3. Every agent shares those 17. Don't run several searches at once from one run alongside tests in another. While all 17 are taken, a command that asks Postgres stops with psql's `remaining connection slots are reserved` error instead of calling a database missing or acting on a count it didn't get; run it again once a slot is free.
 - `side-by-side` without `--ours`, `scryfall:search`, and the nightly imports call Scryfall or MTGJSON. Read `docs/agents/scryfall.md` first, and run each at most once per proof.
 - There is no search, card or shop screen yet. When one is added, add its feature file and drive it with `page` and agent-browser.
 - Keep this skill and the feature map current with `/maintain-verification-skill`.
