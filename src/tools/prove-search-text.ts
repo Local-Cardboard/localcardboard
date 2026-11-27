@@ -1343,6 +1343,10 @@ async function main(data: MainData): Promise<void> {
     if (!checkRecord(recordFile, scope, data)) process.exitCode = 1;
     return;
   }
+  if (scope === "deep" && one === undefined) {
+    const { holdHeavyRunLock } = await import("./machine-lock");
+    await holdHeavyRunLock("prove:search-text --deep");
+  }
   const started = performance.now();
   const checked = await checkScope(most, one, workers, part);
 
