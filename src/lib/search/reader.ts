@@ -297,6 +297,24 @@ function cutIsValueEnd(text: string, start: number, end: number): number {
   return i === start ? end : i;
 }
 
+// Scryfall reads a word it doesn't know, then < or > with no = after it, as part of a
+// name word: t:dragon date<2026-11-01 drag<on, dragon> and drag<"on" give the 151 cards
+// of dragon, and drag<"on ancient" the 5 of dragon ancient, where drag:on is ignored,
+// "Unknown keyword “drag”", and drag<=on finds nothing (Nov 27, 2026; #650).
+function readsAsNameWord(
+  text: string,
+  start: number,
+  wordEnd: number,
+  pureLower: boolean,
+): boolean {
+  const mark = text.charCodeAt(wordEnd);
+  return (
+    (mark === 60 || mark === 62) &&
+    text.charCodeAt(wordEnd + 1) !== 61 &&
+    resolveSearchWord(text.slice(start, wordEnd), pureLower) === undefined
+  );
+}
+
 const UNCLOSED_QUOTE = -1;
 
 function scanQuotedValue(text: string, start: number, first: number): number {
@@ -452,10 +470,13 @@ function unclosedSlow(text: string): string {
       let isColonOrEq = false;
       if (wordEnd < len) {
         const opCode = s.charCodeAt(wordEnd);
-        if (opCode === 58 || opCode === 61) {
+        if ((opCode === 58 && s.charCodeAt(wordEnd + 1) !== 58) || opCode === 61) {
           opEnd = wordEnd + 1;
           isColonOrEq = true;
-        } else if (opCode === 60 || opCode === 62) {
+        } else if (
+          (opCode === 60 || opCode === 62) &&
+          !readsAsNameWord(s, pos, wordEnd, pureLower)
+        ) {
           opEnd = wordEnd + (wordEnd + 1 < len && s.charCodeAt(wordEnd + 1) === 61 ? 2 : 1);
         } else if (opCode === 33 && wordEnd + 1 < len && s.charCodeAt(wordEnd + 1) === 61) {
           opEnd = wordEnd + 2;
@@ -802,7 +823,10 @@ class Reader {
     }
     let comparison: Comparison | undefined;
     let opEnd = wordEnd;
-    if (opCode === 58) {
+    // Two colons together are no comparison: on Scryfall t:dragon date<2026-11-01
+    // name::dragon, drag::on and c::r are name words, which no name matches (Nov 27,
+    // 2026; #651).
+    if (opCode === 58 && text.charCodeAt(wordEnd + 1) !== 58) {
       comparison = ":";
       opEnd = wordEnd + 1;
     } else if (opCode === 61) {
@@ -827,6 +851,9 @@ class Reader {
     } else if (opCode === 33 && wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
       comparison = "!=";
       opEnd = wordEnd + 2;
+    }
+    if (comparison !== undefined && readsAsNameWord(text, pos, wordEnd, pureLower)) {
+      comparison = undefined;
     }
     if (comparison !== undefined) {
       const wordLen = wordEnd - pos;

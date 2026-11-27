@@ -4,6 +4,7 @@ import {
   holdsControlCharacter,
   marksAsRead,
   nameAsMatched,
+  nameLettersAsRead,
   nameWordAsMatched,
   phraseAsMatched,
   phraseCaseFolded,
@@ -47,7 +48,7 @@ function nameCondition(term: Term): SQL {
   }
   const matched = nameWordAsMatched(read);
   if (term.form === "quoted" && !term.exact) return phraseCondition(read, matched);
-  const value = sql`${read}::text`;
+  const value = sql`${nameLettersAsRead(read)}::text`;
   // A word or an exact name of nothing but what a name word drops matches every name:
   // `fire // ice` finds Fire // Ice and Sword of Fire and Ice (#184), and on Scryfall
   // t:dragon date<2026-11-01 `…`, `!` and `!"%"` give its 428 cards (Nov 24, 2026; #620).

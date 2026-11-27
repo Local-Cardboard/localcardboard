@@ -286,9 +286,13 @@ describe("loy (loyalty)", () => {
 
 describe("def", () => {
   // Scryfall has no defense word: t:battle def=3 warns "Unknown keyword 'def'" and
-  // finds every battle (Oct 30, 2026).
+  // finds every battle (Oct 30, 2026). With < or > it is a name word, so t:battle def>5
+  // finds nothing, with no warning (Nov 27, 2026; #650).
   it("is an unknown word, ignored with a warning", async () => {
-    for (const text of ["def=3", "def<loy", "defense>=5"]) {
+    const result = await find("!shock def<loy");
+    expect(result.cards).toEqual([]);
+    expect(result.warnings).toEqual([]);
+    for (const text of ["def=3", "defense>=5"]) {
       const result = await find(`!shock ${text}`);
       expect(
         result.cards.map((card) => card.name),
