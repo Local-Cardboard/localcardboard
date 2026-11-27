@@ -1,5 +1,15 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -13,7 +23,6 @@ const repo = resolve(import.meta.dirname, "..");
 const LINKED = [
   "node_modules",
   "package.json",
-  "tsconfig.json",
   "next.config.ts",
   "oxlint.config.ts",
   "oxlint-local-rules.mjs",
@@ -33,6 +42,7 @@ const FLOATING = `export default function Page(props: PageProps<"/zz-repro/[id]"
 async function freshCheckout(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "lint-route-types-"));
   for (const link of LINKED) await symlink(join(repo, link), join(root, link));
+  await copyFile(join(repo, "tsconfig.json"), join(root, "tsconfig.json"));
   await mkdir(dirname(join(root, PAGE)), { recursive: true });
   await writeFile(join(root, PAGE), FLOATING);
   return root;
