@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 37 pieces (1,926,221 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, a non-breaking hyphen, which the reader reads as a hyphen, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, a stat's name after a stat and after another number word (`pow>tou`, `usd>tou`), which ends its value too, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 40 pieces (2,625,641 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, a non-breaking hyphen, which the reader reads as a hyphen, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, a stat's name after a stat and after another number word (`pow>tou`, `usd>tou`), which ends its value too, a quote right after a number word's comparison (`pow>"`), a quoted value it keeps even when empty, a word search doesn't know before `<` (`x<`), a name word up to the next space or bracket, a colon (`:`), which after a word's own makes a name word of two colons (`o::`), `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -20,13 +20,13 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 | `reads-any-text` | The reader takes any text without an error, and each term's stretch of text lies inside the text, in order. | A search a player types crashes the page, or an edit lands on the wrong characters. |
 | `writes-back-the-same` | A search written from its parts reads back as the same parts. | Advanced search hands the player a search that means something else. |
 | `set-takes-effect` | After a display option is set, it is the one in effect: outside brackets, with no other term for it left. | The player picks a sort and the results don't change, or the search is refused. |
-| `set-keeps-the-search` | Setting a display option leaves every other part of the search, and every other display option, as it was read. | Changing the sort changes which cards are found. |
+| `set-keeps-the-search` | Setting a display option leaves every other part of the search, and every other display option, as it was read, and adds no stretch the reader skips. | Changing the sort changes which cards are found, or warns about text the player didn't type. |
 | `set-twice-is-once` | Setting an option that is already set changes nothing. | The text grows or shifts each time the page re-applies a control. |
 | `clear-removes` | After a display option is cleared, no term for it is left. | The switch is off and cards no shop has still show. |
-| `clear-keeps-the-search` | Clearing a display option leaves every other part of the search, and every other display option, as it was read. | Turning a switch off changes which cards are found. |
+| `clear-keeps-the-search` | Clearing a display option leaves every other part of the search, and every other display option, as it was read, and adds no stretch the reader skips. | Turning a switch off changes which cards are found, or warns about text the player didn't type. |
 | `clear-twice-is-once` | Clearing an option that is already clear changes nothing. | As for setting twice. |
 
-"As it was read" compares meaning and typing, not characters: each remaining term's search word as typed, comparison, value, quoting and minus sign, and how the terms are joined and bracketed. A group left with one part counts as that part.
+"As it was read" compares meaning and typing, not characters: each remaining term's search word as typed, comparison, value, quoting and minus sign, and how the terms are joined and bracketed. A group left with one part counts as that part. What the reader skips, each a warning the player sees (a stray `)`, an empty `""`), is counted by its reason: after the edit no reason has more stretches than before. Closing what a text leaves open can lengthen a stretch skipped already, so its text is not compared: `"` is skipped as empty, and so is the `""` that setting a display option closes it to (LOC-123).
 
 ## Coverage record
 
@@ -39,27 +39,30 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 | Display options | `src/lib/search/display-options.ts` | `setDisplayOption`, `clearDisplayOption`, `displayOptionsOf` |
 | Which words are display options | `src/lib/search/words.ts` | `isDisplayOption`, `isSwitchOption`, `canonicalValue`, `treatTerm` |
 
-- `--write-record` writes the scope's entry when every property holds, and leaves the other scope's entry as it was. A run with a `BROKEN` property writes nothing.
+- `--write-record` writes the scope's entry when every property holds, and leaves the other scope's entry as it was. A run with a `BROKEN` property writes nothing. With `--part` ("Run it"), it writes the part under `parts` instead, until the last part makes the entry.
 - `--check-record` runs no proof: it compares the files as they are with the usual entry (with `--deep`, the deep entry), and exits 1, listing the files the hash covers, when they differ or there is no entry. `npm test` checks the usual entry, so a change to any of those files fails it until the PR commits a new usual entry.
 - `--inputs-hash` prints the hash alone, in about a tenth of a second. A run of a whole scope prints it too, as `inputs:`.
 
-`coverage.json` holds both a `usual` entry (1,926,221 texts of up to 4 of 37 pieces) and a `deep` entry (71,270,178 texts of up to 5 of 37 pieces).
+`coverage.json` holds both a `usual` entry (2,625,641 texts of up to 4 of 40 pieces) and a `deep` entry (105,025,641 texts of up to 5 of 40 pieces).
 
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 1,926,221 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 71,270,178 generated texts
+npm run prove:search-text                      # up to 4 pieces, 2,625,641 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 105,025,641 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 npm run prove:search-text -- --workers 4       # on 4 worker threads
+npm run prove:search-text -- --deep --part 2/4 # the second of four parts of the deep scope
 npm run prove:search-text -- --write-record    # the usual scope, recorded in coverage.json if it holds
 npm run prove:search-text -- --check-record    # whether the usual entry is for these files
 npm run prove:search-text -- --inputs-hash     # the hash of the files the proof runs
 ```
 
-The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. On Nov 25, 2026 the usual scope of 37 pieces took about 11 s with 8 workers (down from 116.9 s median before the reader, display-options and prover speedups). `--text` checks one text directly.
+The usual and deep scopes split the texts across worker threads, by default one for each available CPU (12 on this server, 2 on CI), and print the same counts and results with any number of workers. On Nov 27, 2026, with other sessions loading the server, the usual scope of 37 pieces took a median 18.8 s with 12 workers against 21.8 s with 8 before LOC-113, and that of 40 pieces 15 to 17 s. `--text` checks one text directly.
 
-Only one `--deep` run at a time is practical on this server. On Nov 25, 2026 the 71,270,178 texts of 37 pieces took about 7 minutes with 8 workers (down from 82 minutes on Nov 24, 2026). Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
+Only one `--deep` run at a time is practical on this server. On Nov 27, 2026, with other sessions loading the server, the 71,270,178 texts of 37 pieces took a median 521.9 s with 12 workers, against 674.5 s with 8 before LOC-113 (three interleaved runs a side), and the 105,025,641 texts of 40 pieces took 735 and 829 s in two runs. A deep run is mostly the reader and the display options module, which every property needs: on one thread they are 61% and 16% of its time, the tool's own code 9%. Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs .*--deep'`, which finds it whatever flags come first.
+
+**In parts.** `--part k/n` checks part k of n of a scope (n up to its 1,601 units of work), every nth unit from the kth, so the parts share the costly ones alike and the n of them check each generated text of the scope exactly once, as a whole run does: a text two runs of pieces make, as `--` and `-` then `-` do, is checked once for each (`test/prove-search-text.test.ts`). With `--write-record`, a part in which every property holds is written under `parts` in `coverage.json`, with the inputs hash; the run that completes every part of n on the same hash writes the scope's entry, with the parts' texts added up, and drops that scope's parts, as a whole run's entry does. A part on other files, or of another n, drops the parts held before it, so an edit to a covered file starts the parts again. Use it when a whole `--deep` run may not fit before a command is stopped (a background command here is stopped after two hours). Run the parts one at a time: two that finish together each rewrite the record, and one's part can be lost; `--check-record --deep` lists the parts still to run.
 
 Run the usual scope before finishing any change to the covered files. Run `--deep` once before a change to the reader's rules or to `deletions`, `edit` or `append` in the display options module goes for review. It needs no database and no network. `npm test` runs no full-scope proof, only `--check-record` plus small `--text` and interrupt checks. CI runs the usual scope when a change touches `src/lib/search/`, `src/lib/scryfall/languages.ts` or this tool, and fails on a `BROKEN` line; a pass there doesn't replace `--deep`.
 
