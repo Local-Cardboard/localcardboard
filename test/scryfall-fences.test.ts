@@ -22,6 +22,24 @@ const ADDRESSES: Record<string, string> = {
   "src/db/search/printing-nicknames.ts": "a printing's link on scryfall.com, compared in SQL",
 };
 
+// Where a test may write a Scryfall address, and why: each answers it from a fake or a
+// stand-in, or refuses it. Anywhere else, a test could hand one to a program that sends
+// past the client, such as a command started with an environment of its own (LOC-203).
+const TEST_ADDRESSES: Record<string, string> = {
+  [THIS_FILE]: "the code these fences must find",
+  "test/import-scryfall.test.ts": "the fake Scryfall's file and symbol addresses",
+  "test/import-tags.test.ts": "the fake Scryfall's tag file addresses",
+  "test/lint-imports.test.ts": "the code the lint must refuse",
+  "test/scryfall-client.test.ts": "the client's requests, answered by fakes and stand-ins",
+  "test/scryfall-fixtures.ts": "the fake Scryfall's addresses",
+  "test/scryfall-get.test.ts": "what npm run scryfall:get is given, answered by the fake",
+  "test/scryfall-pace.test.ts": "the hosts the pace counts as Scryfall's",
+  "test/scryfall-search.test.ts": "the search's address, answered by fakes",
+  "test/scryfall-transport.test.ts": "the transport's requests, to stand-ins or refused",
+  "test/scryfall-waiting-command.ts": "the stand-in's certificate and the request it answers",
+  "test/tag-fixtures.ts": "the fake Scryfall's tag file addresses",
+};
+
 const CODE = /\.[cm]?[jt]sx?$/;
 // The tests answer from fakes, the docs and migrations send nothing.
 const UNSENT = /^(?:test|docs|drizzle)\/|\.md$/;
@@ -34,6 +52,7 @@ const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclud
 const sources = files.filter((path) => path.startsWith("src/") && CODE.test(path));
 // The code outside the tests: src, the scripts, the hooks and the configs.
 const allCode = files.filter((path) => !UNSENT.test(path) && CODE.test(path));
+const testCode = files.filter((path) => path.startsWith("test/") && CODE.test(path));
 
 // Any of Scryfall's hosts: scryfall.com, scryfall.io and every name under them.
 const SCRYFALL_HOST = /(?<![\w-])scryfall\.(?:com|io)(?![\w-])/i;
@@ -163,8 +182,18 @@ describe("Scryfall's fences", () => {
     expect(Object.keys(ADDRESSES).filter((path) => !named.includes(path))).toEqual([]);
   });
 
-  it("run neither curl nor wget from the code", () => {
-    expect(sources.filter((path) => runsDownloader(path, read(path)))).toEqual([]);
+  it("write a Scryfall address in a test only where it is answered by a fake or refused", () => {
+    const named = testCode.filter((path) => namesScryfall(path, read(path)));
+    expect(named.filter((path) => !(path in TEST_ADDRESSES))).toEqual([]);
+    // Each allowed file still needs its place on the list.
+    expect(Object.keys(TEST_ADDRESSES).filter((path) => !named.includes(path))).toEqual([]);
+  });
+
+  // A test's curl or wget would send past the client and the refusals in Node (LOC-203).
+  it("run neither curl nor wget from the code or the tests", () => {
+    const code = [...allCode, ...testCode.filter((path) => path !== THIS_FILE)];
+    expect(code).toEqual(expect.arrayContaining(sources));
+    expect(code.filter((path) => runsDownloader(path, read(path)))).toEqual([]);
   });
 
   it.each([
