@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -74,6 +75,16 @@ function helloOf(record: Buffer): Hello {
   return { ciphers: cipherBytes / 2, extensions };
 }
 
+export async function refusedPort(): Promise<number> {
+  const ipv4 = createTcpServer().listen(0, "127.0.0.1");
+  await once(ipv4, "listening");
+  const { port } = ipv4.address() as AddressInfo;
+  const ipv6 = createTcpServer().listen(port, "::1");
+  await once(ipv6, "listening");
+  await Promise.all([ipv4, ipv6].map((server) => new Promise((resolve) => server.close(resolve))));
+  return port;
+}
+
 export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
   const { key, cert } = selfSigned();
   const hellos: Hello[] = [];
@@ -108,7 +119,11 @@ export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
   await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
 
   return {
-    endpoint: { host: "127.0.0.1", port: (proxy.address() as AddressInfo).port, ca: cert },
+    endpoint: {
+      addresses: ["127.0.0.1"],
+      port: (proxy.address() as AddressInfo).port,
+      ca: cert,
+    },
     hellos,
     arrivals,
     answer(next) {
