@@ -653,7 +653,7 @@ describe.runIf(hasRealPostgres)("npm run import:prices", { timeout: 30_000 }, ()
   };
   const prices = () => database.db.select().from(cardPrice);
 
-  it("with --check, reports what it read and writes nothing", async () => {
+  it("with --check, reports what it read with every value in one column, and writes nothing", async () => {
     expect(await importPricesCommand(["--check"])).toEqual({
       status: 0,
       stdout: [
@@ -662,7 +662,7 @@ describe.runIf(hasRealPostgres)("npm run import:prices", { timeout: 30_000 }, ()
         `  ID rows          ${IDENTIFIER_ROWS} (0 without a Scryfall ID)`,
         `  price rows       ${PRICE_ROWS}`,
         `  TCGplayer rows   ${TCGPLAYER_ROWS}: 21 nonfoil, 15 foil, 1 etched`,
-        "  odd records     0",
+        "  odd records      0",
         "  peak memory      N MB",
         "",
       ].join("\n"),
