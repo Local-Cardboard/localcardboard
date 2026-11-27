@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { onTestFinished } from "vitest";
 import type { FakeMtgjsonState } from "./mtgjson-fixtures";
 import type { FakeScryfallState } from "./scryfall-fixtures";
 import type { FakeTagFiles } from "./tag-fixtures";
@@ -47,11 +48,19 @@ export async function runCommand(
 // A command killed by a signal, or that never started, has no exit code to give.
 function tsx(args: string[], env: NodeJS.ProcessEnv): Promise<Ran> {
   return new Promise((done, fail) => {
-    execFile(resolve("node_modules/.bin/tsx"), args, { env }, (failure, stdout, stderr) => {
-      const status = failure ? failure.code : 0;
-      if (typeof status === "number") done({ status, stdout, stderr });
-      else fail(failure);
-    });
+    const child = execFile(
+      resolve("node_modules/.bin/tsx"),
+      args,
+      { env },
+      (failure, stdout, stderr) => {
+        const status = failure ? failure.code : 0;
+        if (typeof status === "number") done({ status, stdout, stderr });
+        else fail(failure);
+      },
+    );
+    // A command still running when its test ends, as on a timeout, would go on writing
+    // to the worker's database under the next test.
+    onTestFinished(() => void child.kill());
   });
 }
 

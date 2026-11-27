@@ -423,7 +423,8 @@ describe("describeShopLosses", () => {
 });
 
 // The command itself, on the worker's database: what it prints and its exit code.
-describe.runIf(hasRealPostgres)("npm run import:shops", () => {
+// Each command takes 1 to 3 seconds to start and run, more on a loaded machine.
+describe.runIf(hasRealPostgres)("npm run import:shops", { timeout: 30_000 }, () => {
   const importShops = async (...args: string[]) => {
     const ran = await runCommand("src/imports/shops.ts", args);
     return { ...ran, stdout: steadyOutput(ran.stdout) };

@@ -937,7 +937,8 @@ describe("--check", () => {
 
 // The command itself, its downloads answered by the fake Scryfall (test/fake-downloads.ts)
 // and its run on the worker's database: what it prints and its exit code.
-describe.runIf(hasRealPostgres)("npm run import:scryfall", () => {
+// Each command takes 1 to 3 seconds to start and run, more on a loaded machine.
+describe.runIf(hasRealPostgres)("npm run import:scryfall", { timeout: 30_000 }, () => {
   const importScryfallCommand = async (args: string[], scryfall = {}) => {
     const ran = await runCommand("src/imports/scryfall.ts", args, { downloads: { scryfall } });
     return { ...ran, stdout: steadyOutput(ran.stdout) };

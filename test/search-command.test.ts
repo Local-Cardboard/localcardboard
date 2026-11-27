@@ -45,7 +45,8 @@ function untimed(line: string): string {
 
 const eachLines = (stdout: string) => stdout.trimEnd().split("\n").map(untimed);
 
-describe.runIf(hasRealPostgres)("npm run search", { timeout: 15_000 }, () => {
+// Each search takes about half a second to start and run, --every-word a few seconds.
+describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   let database: TestDatabase;
 
   beforeAll(async () => {

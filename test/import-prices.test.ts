@@ -645,7 +645,8 @@ describe("checkPrices (--check)", () => {
 
 // The command itself, its downloads answered by the fake MTGJSON (test/fake-downloads.ts)
 // and its run on the worker's database: what it prints and its exit code.
-describe.runIf(hasRealPostgres)("npm run import:prices", () => {
+// Each command takes 1 to 3 seconds to start and run, more on a loaded machine.
+describe.runIf(hasRealPostgres)("npm run import:prices", { timeout: 30_000 }, () => {
   const importPricesCommand = async (args: string[], mtgjson = {}) => {
     const ran = await runCommand("src/imports/prices.ts", args, { downloads: { mtgjson } });
     return { ...ran, stdout: steadyOutput(ran.stdout) };
