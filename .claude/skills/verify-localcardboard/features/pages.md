@@ -19,7 +19,7 @@ Preconditions:
 - `$V launch --web` has run, and `$V doctor` prints `dev site http://127.0.0.1:<port>` as this checkout's.
 
 - **Home screen.** Run `$V page / home`. It prints `GET … -> 200`, and exits 0. The saved HTML contains `<h1>Local Cardboard</h1>` and `Coming soon to Tulsa`; the picture shows the heading and that line.
-- **Missing page.** Run `$V page /no-such-page missing`. It prints `-> 404` and `no picture: the page didn't load`, and exits 1, which is the expected result here.
+- **Missing page.** Run `$V page /no-such-page missing`. It prints `-> 404` and `picture in …/<n>-missing.png`, and exits 1, which is the expected result here. The saved HTML contains `This page could not be found`; the picture shows `404` and that line.
 
 ## Gotchas
 

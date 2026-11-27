@@ -11,7 +11,7 @@ describe("everyBuiltListedValue", () => {
     expect(new Set(searches).size).toBe(searches.length);
   });
 
-  it("leaves out unbuilt values and values our data can't answer", () => {
+  it("leaves out values our data can't answer", () => {
     expect(searches).not.toContain("is:fwb");
     expect(searches).not.toContain("is:resource");
     expect(searches.some((search) => search.endsWith("cheapest:eur"))).toBe(false);
