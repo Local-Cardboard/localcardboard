@@ -4,10 +4,13 @@ import { hasRealPostgres } from "./db";
 import { countConnections, workersFor } from "./local-postgres-workers";
 import { createDatabase, dropDatabase, maintenanceUrl } from "./worker-databases";
 
+// A cleanup drops a database, and DROP DATABASE waits for a checkpoint (LOC-128). In one
+// full run beside a deep search text proof, this file's drop and another file's ran past
+// the 60 s every hook has (LOC-195), so this hook has three times that.
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
+}, 180_000);
 
 describe("workersFor", () => {
   // The development server's Postgres gives non-superusers 57 connections.

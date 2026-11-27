@@ -186,7 +186,9 @@ const FLOORS: Record<"tuning" | "heldOut", Record<ScoreName, number>> = {
   },
 };
 
-describe("the scores npm run eval:suggest gives suggest", () => {
+// Both tests score the whole golden list, one in a process of its own, so they have a
+// command test's time.
+describe("the scores npm run eval:suggest gives suggest", { timeout: 30_000 }, () => {
   searchData({ sets: suggestSetLines, printings: suggestCardLines, control: "Sol Ring" });
 
   it("keeps every floor on the golden list's test cards", async () => {
