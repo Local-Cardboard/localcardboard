@@ -1,13 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   checkRepoVersionBump,
   checkVersionBump,
   EXEMPTION,
   type RepoComparison,
+  RUN_ONLY_BY_TOOLS,
 } from "./version-bump";
 
 const unchanged = { baseVersion: "0.5.2", headVersion: "0.5.2", exemptionText: "" };
@@ -37,7 +39,7 @@ describe("checkVersionBump", () => {
   ])("asks for a new version when %s changes", (file) => {
     expect(
       checkVersionBump({ ...unchanged, changedFiles: [file, "src/lib/search/reader.ts"] }),
-    ).toEqual({ kind: "missing-bump", files: [file], version: "0.5.2" });
+    ).toEqual({ kind: "missing-bump", files: [file], version: "0.5.2", exemptions: [EXEMPTION] });
   });
 
   it.each([
@@ -68,7 +70,12 @@ describe("checkVersionBump", () => {
         headVersion: to,
         exemptionText: "",
       }),
-    ).toEqual({ kind: "missing-bump", files: ["src/lib/scryfall/api.ts"], version: to });
+    ).toEqual({
+      kind: "missing-bump",
+      files: ["src/lib/scryfall/api.ts"],
+      version: to,
+      exemptions: [EXEMPTION],
+    });
   });
 
   it("passes a change that says nothing Scryfall or MTGJSON can see changed, in any case and wrapped", () => {
@@ -82,14 +89,67 @@ describe("checkVersionBump", () => {
     });
   });
 
-  it("fails a change whose reason is decision 36's other one, tools only", () => {
+  it("passes a change to files only agent tools run that says tools only", () => {
     expect(
       checkVersionBump({
         ...unchanged,
-        changedFiles: ["src/lib/mtgjson/files.ts"],
+        changedFiles: ["src/lib/scryfall/search.ts", "src/tools/scryfall-search.ts"],
+        exemptionText: "Pages through every result.\n\nNo version bump: tools only.",
+      }),
+    ).toEqual({ kind: "exempt", phrase: "No version bump: tools only" });
+  });
+
+  it("offers tools only as a reason for a change to files only agent tools run", () => {
+    expect(
+      checkVersionBump({ ...unchanged, changedFiles: ["src/lib/scryfall/search.ts"] }),
+    ).toEqual({
+      kind: "missing-bump",
+      files: ["src/lib/scryfall/search.ts"],
+      version: "0.5.2",
+      exemptions: [EXEMPTION, "no version bump: tools only"],
+    });
+  });
+
+  it.each([
+    [["src/lib/mtgjson/files.ts"]],
+    [["src/lib/scryfall/search.ts", "src/lib/scryfall/api.ts"]],
+  ])("fails a change to %j, which the site or an import runs, that says tools only", (files) => {
+    expect(
+      checkVersionBump({
+        ...unchanged,
+        changedFiles: files,
         exemptionText: "no version bump: tools only",
       }),
-    ).toMatchObject({ kind: "missing-bump" });
+    ).toEqual({ kind: "missing-bump", files, version: "0.5.2", exemptions: [EXEMPTION] });
+  });
+});
+
+describe("RUN_ONLY_BY_TOOLS", () => {
+  it("is every watched file the site and the imports never load", async () => {
+    const { metafile } = await build({
+      entryPoints: globSync([
+        "next.config.ts",
+        // Next.js runs src/proxy.ts and src/instrumentation*.ts from beside src/app.
+        "src/*.{ts,tsx}",
+        "src/app/**/*.{ts,tsx}",
+        "src/imports/*.ts",
+      ]),
+      bundle: true,
+      packages: "external",
+      platform: "node",
+      format: "esm",
+      loader: { ".css": "empty" },
+      metafile: true,
+      write: false,
+      outdir: "unwritten",
+    });
+    const loaded = new Set(Object.keys(metafile.inputs));
+    const watched = globSync("src/**/*.{ts,tsx}").filter(
+      (file) => checkVersionBump({ ...unchanged, changedFiles: [file] }).kind === "missing-bump",
+    );
+    expect(watched.filter((file) => !loaded.has(file)).sort()).toEqual(
+      [...RUN_ONLY_BY_TOOLS].sort(),
+    );
   });
 });
 
@@ -151,6 +211,7 @@ describe("checkRepoVersionBump", () => {
       kind: "missing-bump",
       files: ["src/lib/scryfall/api.ts"],
       version: "0.5.2",
+      exemptions: [EXEMPTION],
     });
   });
 
@@ -182,6 +243,7 @@ describe("checkRepoVersionBump", () => {
       kind: "missing-bump",
       files: ["src/lib/mtgjson/files.ts"],
       version: "0.5.2",
+      exemptions: [EXEMPTION],
     });
     writeVersion("0.6.0");
     expect(check({ head: undefined })).toEqual({ kind: "bumped", from: "0.5.2", to: "0.6.0" });
@@ -213,7 +275,7 @@ describe("this change", () => {
       const result = checkRepoVersionBump(comparison);
       const advice =
         result.kind === "missing-bump"
-          ? `${result.files.join(", ")} changed: raise package.json's version past ${result.version}, or put "${EXEMPTION}" in the PR body or a commit message (decision 36)`
+          ? `${result.files.join(", ")} changed: raise package.json's version past ${result.version}, or put "${result.exemptions.join('" or "')}" in the PR body or a commit message (decision 36)`
           : "";
       expect(result.kind, advice).not.toBe("missing-bump");
     },
