@@ -28,7 +28,9 @@ export default defineConfig(async () => ({
     provide: { testDatabase },
     // No test sends to Scryfall (decision 139): with this set, in every test and every
     // command a test runs, the HTTP client's real network refuses Scryfall's hosts at
-    // once. A test answers through a fake network or a stand-in server instead.
+    // once, in a command started with an environment of its own too, as each worker is
+    // started with it (src/lib/http-client/scryfall-refusal.ts). A test answers through a
+    // fake network or a stand-in server instead.
     env: { REFUSE_SCRYFALL: "1" },
     globalSetup: ["test/worker-databases.ts"],
     // test/refuse-scryfall.ts first, so the baseline the second takes holds its fetch.

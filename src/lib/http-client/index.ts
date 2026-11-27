@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { errorMessage } from "@/lib/error-message";
 import { appVersion } from "@/lib/version";
 import { isScryfall, scryfallPace, type ScryfallPace } from "./scryfall-pace";
+import { refusesScryfall } from "./scryfall-refusal";
 import { scryfallTransport, type ScryfallStandIn } from "./scryfall-transport";
 
 // Every request to Scryfall and MTGJSON, API and file download alike, names the
@@ -39,9 +40,9 @@ function isMoxfield(url: string): boolean {
   return host === "moxfield.com" || host.endsWith(".moxfield.com");
 }
 
-// Vitest sets REFUSE_SCRYFALL for every test and each command a test runs
-// (vitest.config.ts), and then the real network sends nothing to Scryfall: a test that
-// forgot its fake network fails at once, before it takes a turn.
+// In a test, and in each command a test runs, the real network sends nothing to Scryfall
+// (scryfall-refusal.ts): a test that forgot its fake network fails at once, before it
+// takes a turn.
 const TEST_REFUSAL =
   "Not sent: a test reaches Scryfall only through a fake network or a stand-in server (REFUSE_SCRYFALL)";
 
@@ -111,28 +112,37 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     hops = 0,
   ): Promise<Response> {
     if (isMoxfield(url)) throw new Error(MOXFIELD_REFUSAL);
-    if (real && isScryfall(url) && process.env.REFUSE_SCRYFALL) throw new Error(TEST_REFUSAL);
+    if (real && isScryfall(url) && refusesScryfall()) throw new Error(TEST_REFUSAL);
     if (stoppedBy429)
       throw new Error(`${url}: not sent, an HTTP 429 stopped the job (${stoppedBy429})`);
     const paced = isScryfall(url) ? pace : undefined;
-    // Sends at once, in the tick that checked the turn, and sends one request: Scryfall's
-    // through its transport, which never sends one again by itself as fetch does after a
-    // 421. A network error comes back as a value, so a failure of the pace itself, which
-    // nothing retries, is all that rejects.
+    // One try, one request, sent at once in the tick that checked the turn. Scryfall's goes
+    // through its transport, which opens its connection first, out of turn, and never
+    // sends a request again by itself as fetch does after a 421. A network error comes back
+    // as a value, so a failure of the pace itself, which nothing retries, is all that
+    // rejects.
     const headers = { "User-Agent": userAgent, Accept: accept };
     const sendOnce = async (): Promise<Sent> => {
+      let send: () => Promise<Response>;
       try {
-        const response =
+        send =
           !fake && isScryfall(url)
-            ? await scryfallTransport.send(url, headers, scryfallStandIn)
-            : await (fake ?? fetch)(url, { headers, redirect: "manual" });
-        return { response };
+            ? await scryfallTransport.open(url, headers, scryfallStandIn)
+            : () => (fake ?? fetch)(url, { headers, redirect: "manual" });
       } catch (error) {
         return { error };
       }
+      const inTurn = async (): Promise<Sent> => {
+        try {
+          return { response: await send() };
+        } catch (error) {
+          return { error };
+        }
+      };
+      return paced ? paced.send(inTurn) : inTurn();
     };
     for (let attempt = 0; ; attempt++) {
-      const sent = await (paced ? paced.send(sendOnce) : sendOnce());
+      const sent = await sendOnce();
       if ("error" in sent) {
         if (attempt >= maxRetries) throw failure(url, attempt, errorMessage(sent.error));
         await sleep(backoff(attempt));

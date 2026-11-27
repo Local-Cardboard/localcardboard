@@ -77,7 +77,8 @@ const TEST_OPTIONS = new Set(["fetch", "scryfallStandIn", "scryfallPace"]);
 // it and reach Scryfall.
 const REFUSAL = "REFUSE_SCRYFALL";
 const REFUSAL_NAMED: Record<string, string> = {
-  [CLIENT]: "refuses Scryfall's hosts on the real network while it is set",
+  "src/lib/http-client/scryfall-refusal.ts":
+    "refuses Scryfall in a process started with it set, or started without it under one that was",
   "test/fake-downloads.ts": "lifts it in a command whose network it fakes",
   "test/scryfall-client.test.ts": "lifts it where the machine's pace and the transport are stubbed",
   "vitest.config.ts": "sets it for every test and each command a test runs",

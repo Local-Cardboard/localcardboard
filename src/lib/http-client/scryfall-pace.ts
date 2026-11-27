@@ -8,12 +8,11 @@ import { setTimeout as delay } from "node:timers/promises";
 export const SCRYFALL_GAP_MS = 1000;
 
 // Turns start every TURN_MS, and a turn's request goes out in its first SEND_WINDOW_MS or
-// not at all: one that wakes later takes another turn. So two calls to fetch are more
+// not at all: one that wakes later takes another turn. So two calls in turns are more
 // than 1,200 ms apart however late a process wakes. The 200 to spare are for what comes
-// after the call: a process opening its first connection sends its request tens of
-// milliseconds later than one that has a connection open (up to 68 ms to a local server
-// on this machine under load, Nov 27, 2026), and the system may stop a process between
-// the check and the call.
+// after the call: Scryfall's transport writes the request at the call, on a connection it
+// opened before the turn, but the system may stop a process between the check and the
+// write, and the network may hold a request on its way.
 const TURN_MS = 1250;
 const SEND_WINDOW_MS = 50;
 

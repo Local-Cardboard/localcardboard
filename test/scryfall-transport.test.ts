@@ -19,6 +19,7 @@ import {
 } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { connect as tlsConnect, type TLSSocket } from "node:tls";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -344,7 +345,8 @@ describe("Scryfall's transport", () => {
     );
   });
 
-  it("gives up on a connection that doesn't open in 10 seconds", async () => {
+  // A connection opens before its request's turn, which nothing sent takes no part of.
+  it("gives up on a connection that doesn't open in 10 seconds, before taking a turn", async () => {
     shortConnect();
     const silent = await stoppingStandIn("");
     const { pace, turns } = countedPace();
@@ -354,7 +356,7 @@ describe("Scryfall's transport", () => {
         sets,
       ),
     ).rejects.toThrow(`${sets}: gave up after 1 try (no connection in 10 seconds)`);
-    expect(turns.taken).toBe(1);
+    expect(turns.taken).toBe(0);
   });
 
   it("fails a request that closes with no answer, as after a 101", async () => {
@@ -371,7 +373,7 @@ describe("Scryfall's transport", () => {
     expect(turns.taken).toBe(1);
   });
 
-  it("says why a connection failed, and sends it no second time", async () => {
+  it("says why a connection failed, before taking a turn, and sends it no second time", async () => {
     const port = await refusedPort();
     const { pace, turns } = countedPace();
     const client = createHttpClient({
@@ -383,7 +385,75 @@ describe("Scryfall's transport", () => {
     await expect(client.getJson(sets)).rejects.toThrow(
       `${sets}: gave up after 1 try (connect ECONNREFUSED 127.0.0.1:${port})`,
     );
-    expect(turns.taken).toBe(1);
+    expect(turns.taken).toBe(0);
+  });
+
+  // The connection opens before the turn, and waits for it with no process kept running.
+  it(
+    "lets a command end whose turn never comes, and keeps one running that waits for its turn",
+    { timeout: 30_000 },
+    async () => {
+      const command = (...args: string[]) =>
+        promisify(execFile)(
+          resolve("node_modules/.bin/tsx"),
+          [resolve("test/scryfall-waiting-command.ts"), ...args],
+          { timeout: 10_000 },
+        ).then(
+          ({ stdout }) => stdout,
+          (failure: { killed?: boolean; stderr?: string }) =>
+            failure.killed ? "still running after 10 seconds" : String(failure.stderr),
+        );
+
+      expect(await command("failing")).toBe("1 connection; the pace failed\n");
+      expect(await command("real", await paceFolder())).toBe("1 connection; answered\n");
+    },
+  );
+
+  // Written then, on a new connection, it would go out as late as the connection took.
+  it("sends nothing on a connection that closed before its turn, and tries again", async () => {
+    const { key, cert } = selfSigned("scryfall stand-in", ["*.scryfall.com", "*.scryfall.io"]);
+    const arrivals: string[] = [];
+    const server = createHttpsServer({ key, cert }, (request, response) => {
+      arrivals.push(request.url ?? "");
+      json({ ok: true })(request, response);
+    });
+    // The server closes the first connection once it is open, and the first turn comes
+    // once the client has seen it close. The server's side opens after the client's, so
+    // the turn waits for the connection under it, which comes first.
+    let firstClosed!: Promise<unknown>;
+    server.once("connection", (socket: Socket) => {
+      firstClosed = once(socket, "close");
+    });
+    server.once("secureConnection", (socket: TLSSocket) => socket.destroy());
+    const connections = { opened: 0 };
+    server.on("connection", () => connections.opened++);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    onTestFinished(async () => {
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    });
+    const turns = { taken: 0 };
+    const pace: ScryfallPace = {
+      send: async (request) => {
+        if (turns.taken++ === 0) await firstClosed.then(() => delay(100));
+        return request();
+      },
+      pause: async () => {},
+    };
+    const waited: number[] = [];
+    const client = createHttpClient({
+      scryfallStandIn: { port: (server.address() as AddressInfo).port, ca: cert },
+      scryfallPace: pace,
+      sleep: async (ms) => void waited.push(ms),
+    });
+
+    expect(await client.getJson(sets)).toEqual({ ok: true });
+
+    expect(arrivals).toEqual(["/sets"]);
+    expect(connections.opened).toBe(2);
+    expect(turns.taken).toBe(2);
+    expect(waited).toEqual([1000]);
   });
 });
 
@@ -402,7 +472,7 @@ describe("a test that forgot its fake network", () => {
   function tripwires() {
     return {
       turn: vi.spyOn(scryfallPace, "send").mockRejectedValue(new Error("took a turn")),
-      sent: vi.spyOn(scryfallTransport, "send").mockRejectedValue(new Error("sent")),
+      sent: vi.spyOn(scryfallTransport, "open").mockRejectedValue(new Error("sent")),
     };
   }
 
@@ -482,11 +552,11 @@ describe("a test that forgot its fake network", () => {
   });
 
   it("fails at Scryfall's transport called with no stand-in server", async () => {
-    expect(REFUSES in scryfallTransport.send).toBe(true);
+    expect(REFUSES in scryfallTransport.open).toBe(true);
     const tried = connections();
     vi.spyOn(process.stderr, "write").mockReturnValue(true);
 
-    await expect(scryfallTransport.send(sets, { Accept: "application/json" })).rejects.toThrow(
+    await expect(scryfallTransport.open(sets, { Accept: "application/json" })).rejects.toThrow(
       REFUSAL,
     );
     expect(tried).toEqual([]);

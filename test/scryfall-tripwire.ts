@@ -9,4 +9,4 @@ const tripped = (): Promise<never> => {
   return Promise.reject(new Error("stopped by the tripwire"));
 };
 scryfallPace.send = tripped;
-scryfallTransport.send = tripped;
+scryfallTransport.open = tripped;
