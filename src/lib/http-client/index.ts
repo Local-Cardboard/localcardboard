@@ -24,8 +24,9 @@ const MAX_RETRY_AFTER_MS = 60_000;
 // that isn't acceptable, so a 429 is never retried sooner (decision 46).
 const RATE_LIMIT_LOCKOUT_MS = 30_000;
 
-// fetch would follow a redirect in the same turn, a second request with no turn of its
-// own, so a request to Scryfall follows each hop itself, in a turn of the hop's own.
+// fetch would follow a redirect itself: a second request to Scryfall in the same turn, or
+// one with no turn at all when another host sends it there. So the client follows each
+// hop, and a hop to Scryfall takes a turn of its own.
 const REDIRECTS = [301, 302, 303, 307, 308];
 const MAX_REDIRECTS = 5;
 
@@ -107,7 +108,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     // rejects.
     const init: RequestInit = {
       headers: { "User-Agent": userAgent, Accept: accept },
-      redirect: paced ? "manual" : "follow",
+      redirect: "manual",
     };
     const sendOnce = async (): Promise<Sent> => {
       try {
@@ -125,8 +126,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       }
 
       const { response } = sent;
-      const location =
-        paced && REDIRECTS.includes(response.status) && response.headers.get("location");
+      const location = REDIRECTS.includes(response.status) && response.headers.get("location");
       if (location) {
         await response.body?.cancel();
         if (hops >= MAX_REDIRECTS) throw new Error(`${url}: more than ${MAX_REDIRECTS} redirects`);

@@ -29,6 +29,8 @@ const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclud
   .split("\n")
   .filter((path) => path && lstatSync(path, { throwIfNoEntry: false })?.isFile());
 const sources = files.filter((path) => path.startsWith("src/") && CODE.test(path));
+// The code outside the tests: src, the scripts, the hooks and the configs.
+const allCode = files.filter((path) => !UNSENT.test(path) && CODE.test(path));
 
 // Any of Scryfall's hosts: scryfall.com, scryfall.io and every name under them.
 const SCRYFALL_HOST = /(?<![\w-])scryfall\.(?:com|io)(?![\w-])/i;
@@ -120,6 +122,9 @@ const read = (path: string) => readFileSync(path, "utf8");
 describe("Scryfall's fences", () => {
   it("read the code under src, the scripts and the configs", () => {
     expect(sources).toEqual(expect.arrayContaining([CLIENT, PACE, "src/tools/scryfall-search.ts"]));
+    expect(allCode).toEqual(
+      expect.arrayContaining([CLIENT, "oxlint.config.ts", ".claude/hooks/bash-guard.mjs"]),
+    );
     expect(files).toEqual(
       expect.arrayContaining([
         "package.json",
@@ -157,7 +162,7 @@ describe("Scryfall's fences", () => {
   });
 
   it("leave the client's fake network and pace to the tests", () => {
-    expect(sources.flatMap((path) => untestedUses(path, read(path)))).toEqual([]);
+    expect(allCode.flatMap((path) => untestedUses(path, read(path)))).toEqual([]);
   });
 
   // Lint finds the global fetch by its name; a string reaches it past lint, as in
@@ -171,7 +176,7 @@ describe("Scryfall's fences", () => {
 
   it("reach the machine's pace only through the client", () => {
     const outside = (name: string) =>
-      sources.filter(
+      allCode.filter(
         (path) => path !== CLIENT && path !== PACE && names(path, read(path)).has(name),
       );
     expect(outside("scryfallPace")).toEqual([]);

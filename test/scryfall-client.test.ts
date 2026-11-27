@@ -431,6 +431,34 @@ describe("Scryfall requests' turns", () => {
     }
   });
 
+  it("takes a turn for a hop to Scryfall that another host redirects to, and holds every process through its 429", async () => {
+    const machine = fakeMachine();
+    const dir = await paceFolder();
+    const sent: string[] = [];
+    const answers: Record<string, () => Response> = {
+      "https://example.com/card": () =>
+        new Response(null, { status: 302, headers: { location: url } }),
+      [url]: () => new Response("slow down", { status: 429, headers: { "Retry-After": "75" } }),
+    };
+    const client = createHttpClient({
+      fetch: async (input) => {
+        sent.push(String(input));
+        return answers[String(input)]!();
+      },
+      scryfallPace: paceOn(machine, dir),
+      sleep: machine.sleep,
+    });
+    const other = timedClient(machine, dir);
+
+    await expect(machine.run(() => client.getJson("https://example.com/card"))).rejects.toThrow(
+      "asked to wait 75 seconds",
+    );
+    await machine.run(() => other.client.getJson(sets));
+
+    expect(sent).toEqual(["https://example.com/card", url]);
+    expect(other.sent[0]).toBeGreaterThanOrEqual(60_000);
+  });
+
   it("stops after five redirects", async () => {
     const machine = fakeMachine();
     const { client, sent } = timedClient(
