@@ -34,7 +34,7 @@ async function warnings(text: string): Promise<SearchWarning[]> {
 }
 
 describe("a warning's place in the search text", () => {
-  it("keeps both cards and marks each warning in a generated search up to 1,000 characters", async () => {
+  it("marks each warning in a generated search up to 1,000 characters, and keeps both cards where its brackets pair", async () => {
     const skipped = (text: string) => ({ kind: "skipped" as const, text });
     const malformed = fc.oneof(
       fc.constantFrom(")", "()", "-()", '-""', '!""', '""', "mv>=").map(skipped),
@@ -80,7 +80,12 @@ describe("a warning's place in the search text", () => {
           expect(result).toMatchObject({ ok: false, refusal: "too-long", warnings: [] });
           return;
         }
-        if (!result.ok) throw new Error(result.message);
+        // A ) that closes nothing or a ( left open refuses the search, as on Scryfall, with
+        // the same warnings (decision 141).
+        const unpaired =
+          ending === "open bracket" || query.malformed.some(({ text }) => text === ")");
+        if (unpaired) expect(result).toMatchObject({ ok: false, refusal: "unpaired-bracket" });
+        else if (!result.ok) throw new Error(result.message);
         const expected = [];
         let start = 0;
         for (const { kind, text } of tokens) {
@@ -89,7 +94,9 @@ describe("a warning's place in the search text", () => {
           start = end + 1;
         }
         expect(result.warnings).toMatchObject(expected);
-        expect(result.cards.map((card) => card.name).sort()).toEqual([left, right].sort());
+        if (result.ok) {
+          expect(result.cards.map((card) => card.name).sort()).toEqual([left, right].sort());
+        }
 
         const reading = readSearch(text);
         if (!reading.ok) throw new Error(reading.message);

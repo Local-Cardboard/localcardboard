@@ -7,6 +7,7 @@
 //   npm run prove:search-text -- --deep             one piece longer
 //   npm run prove:search-text -- --text '-(-or)'    one text, every property
 //   npm run prove:search-text -- --workers 4        on 4 worker threads
+//   npm run prove:search-text -- --deep --part 2/4  the second of four parts of a scope
 //   npm run prove:search-text -- --write-record     the usual scope, recorded if it holds
 //   npm run prove:search-text -- --check-record     whether the usual entry is for these files
 //   npm run prove:search-text -- --inputs-hash      the hash of the files the proof runs
@@ -21,7 +22,8 @@
 // A run of the usual or the --deep scope also prints `inputs:`, a SHA-256 over every
 // file the proof runs: this one, what it imports, and the .mjs that builds it. With
 // --write-record, a run in which every property holds writes that hash and its counts
-// as the scope's entry in the coverage record (coverage.json, beside the skill);
+// as the scope's entry in the coverage record (coverage.json, beside the skill), and
+// with --part, as one part held, until every part has held on the same files;
 // --check-record runs no proof, and exits 1 when the files differ from the entry's.
 // Both take --deep for the deep scope's entry, and --record-file <path> for another
 // file than coverage.json. --inputs-hash prints the hash alone.
@@ -64,6 +66,12 @@ export const PIECES = [
   "--",
   "\u2011", // a non-breaking hyphen, which the reader reads as a hyphen
   "t-:b", // a search word with a hyphen in its name
+  // A word search doesn't know, then < or >: a name word up to the next space or bracket
+  // (LOC-28), as `x<a`, `x<"a"` and `x<(a` read.
+  "x<",
+  // A colon after a word's own: a word then two colons is a name word (LOC-29), as `o::`
+  // and `c::` read.
+  ":",
   '"',
   // Quote marks of both kinds, straight and curly: a value opened with one closes at the
   // next of its kind and holds the other kind's, and one with none of its kind after it
@@ -82,6 +90,9 @@ export const PIECES = [
   "pow=.", // a bare dot, read as 0, which ends a number word's value as a number does
   "pow>tou", // a stat's name, which ends a stat's value where no number comes first
   "usd>tou", // and every other number word's (#628)
+  // A quote right after a number word's comparison: a quoted value, kept when empty too
+  // (#641, LOC-70), as `pow>""`, `pow>"a"` and the unclosed `pow>"a` read.
+  'pow>"',
   // A word that negates its own term, over an is: value, which ends at any mark but `_`
   // or a lone `-`: `not:x'a`, `not:x--` and `not:x++` read the rest as more text.
   "not:x",
@@ -180,11 +191,11 @@ const PROPERTIES = {
   "set-takes-effect":
     "after a display option is set, it is the one in effect, outside brackets, with no other term for it left",
   "set-keeps-the-search":
-    "setting a display option leaves every other part of the search, and every other display option, as it was read",
+    "setting a display option leaves every other part of the search, and every other display option, as it was read, and adds no stretch the reader skips",
   "set-twice-is-once": "setting a display option that is already set changes nothing",
   "clear-removes": "after a display option is cleared, no term for it is left",
   "clear-keeps-the-search":
-    "clearing a display option leaves every other part of the search, and every other display option, as it was read",
+    "clearing a display option leaves every other part of the search, and every other display option, as it was read, and adds no stretch the reader skips",
   "clear-twice-is-once": "clearing a display option that is already clear changes nothing",
 } as const;
 type Property = keyof typeof PROPERTIES;
@@ -788,8 +799,24 @@ function reportKeptOptions(
   }
 }
 
-// What an edit must keep: the rest of the search as read, with each term as typed, and
-// the other display options in effect.
+// The first stretch `after` skips beyond the count of its reason that `before` skips:
+// each skipped stretch is a warning the player sees (warningsFor in
+// src/db/search/engine.ts). Counted by reason, as closing what a text leaves open can
+// lengthen a stretch that was skipped already: `"` is empty, and so is the `""` it closes to.
+function newlySkipped(before: SearchReading, after: SearchReading): string | undefined {
+  if (after.skipped.length === 0) return undefined;
+  const was = new Map<string, number>();
+  for (const { reason } of before.skipped) was.set(reason, (was.get(reason) ?? 0) + 1);
+  for (const { text, reason } of after.skipped) {
+    const left = was.get(reason) ?? 0;
+    if (left === 0) return `${JSON.stringify(text)} (${reason})`;
+    was.set(reason, left - 1);
+  }
+  return undefined;
+}
+
+// What an edit must keep: the rest of the search as read, with each term as typed, the
+// other display options in effect, and no more stretches skipped.
 function checkKept(
   property: Property,
   before: SearchReading,
@@ -816,6 +843,12 @@ function checkKept(
       value,
       isSwitch,
     );
+  }
+  const skipped = newlySkipped(before, after);
+  if (skipped !== undefined) {
+    const did = describeEdit(action, word, value);
+    const gives = JSON.stringify(after.text);
+    report(property, before.text, `${did} gives ${gives}, which skips ${skipped}`);
   }
 }
 
@@ -865,19 +898,20 @@ function checkSet(
     const gives = JSON.stringify(result);
     report("set-takes-effect", text, `${did} gives ${gives}: ${problem}`);
   }
-  if (changed) {
-    checkKept(
-      "set-keeps-the-search",
-      before,
-      beforeOptions,
-      after,
-      afterOptions,
-      "set",
-      word,
-      value,
-      isSwitch,
-    );
-  }
+  // Left unchanged, the text is the result, and setting it again is the call just made:
+  // setDisplayOption keeps nothing between calls, so it would give the text again.
+  if (!changed) return;
+  checkKept(
+    "set-keeps-the-search",
+    before,
+    beforeOptions,
+    after,
+    afterOptions,
+    "set",
+    word,
+    value,
+    isSwitch,
+  );
   const twice = setDisplayOption(result, word, value);
   if (twice !== result) {
     reportEditTwice("set-twice-is-once", text, "set", word, value, result, twice);
@@ -893,30 +927,34 @@ function checkClear(
   const { word, value, isSwitch, bit } = entry;
   const { text } = before;
   const result = clearDisplayOption(text, word, value);
-  const changed = result !== text;
-  if (changed || (presentMask & bit) !== 0) {
-    const after = changed ? readAnyLength(result) : before;
-    const left = countFor(after.terms, word, value, isSwitch);
+  if (result === text) {
+    // Clearing it again is the call just made, which keeps nothing between calls.
+    const left = (presentMask & bit) === 0 ? 0 : countFor(before.terms, word, value, isSwitch);
     if (left > 0) {
       const did = describeEdit("clear", word, value);
       const gives = JSON.stringify(result);
       report("clear-removes", text, `${did} gives ${gives}: ${left} terms are left`);
     }
-    if (changed) {
-      const afterOptions = displayOptionsOf(after);
-      checkKept(
-        "clear-keeps-the-search",
-        before,
-        beforeOptions,
-        after,
-        afterOptions,
-        "clear",
-        word,
-        value,
-        isSwitch,
-      );
-    }
+    return;
   }
+  const after = readAnyLength(result);
+  const left = countFor(after.terms, word, value, isSwitch);
+  if (left > 0) {
+    const did = describeEdit("clear", word, value);
+    const gives = JSON.stringify(result);
+    report("clear-removes", text, `${did} gives ${gives}: ${left} terms are left`);
+  }
+  checkKept(
+    "clear-keeps-the-search",
+    before,
+    beforeOptions,
+    after,
+    displayOptionsOf(after),
+    "clear",
+    word,
+    value,
+    isSwitch,
+  );
   const twice = clearDisplayOption(result, word, value);
   if (twice !== result) {
     reportEditTwice("clear-twice-is-once", text, "clear", word, value, result, twice);
@@ -938,10 +976,22 @@ function checkText(text: string): number {
   return 1;
 }
 
-interface WorkQueue {
+// Part `index` of `of` (--part), for a scope run in parts, one run each.
+export interface ScopePart {
+  index: number;
+  of: number;
+}
+
+// The units a run checks: `first`, then each `step` on, `count` of them.
+interface Units {
+  first: number;
+  step: number;
+  count: number;
+}
+
+interface WorkQueue extends Units {
   most: number;
   nextUnit: SharedArrayBuffer;
-  unitCount: number;
 }
 
 // What src/tools/prove-search-text.mjs gives the proof it starts, and what the proof
@@ -953,6 +1003,15 @@ type MainData = Extract<ProofData, { mode: "main" }>;
 
 export function unitCountFor(most: number): number {
   return most >= 2 ? 1 + PIECES.length * PIECES.length : 1;
+}
+
+// A part takes every `of`-th unit from its own index, so the parts share the costlier
+// units alike, and together take each unit once.
+export function unitsOf(most: number, part: ScopePart | undefined): Units {
+  const units = unitCountFor(most);
+  if (!part) return { first: 0, step: 1, count: units };
+  const first = part.index - 1;
+  return { first, step: part.of, count: first < units ? Math.ceil((units - first) / part.of) : 0 };
 }
 
 function visitExtensions(
@@ -1010,13 +1069,13 @@ export function visitUnit(unit: number, most: number, visit: (text: string) => n
   return visitExtensions(PIECES[a]! + PIECES[b]!, most - 2, visit);
 }
 
-function checkWorkQueue({ most, nextUnit, unitCount }: WorkQueue) {
+function checkWorkQueue({ most, nextUnit, first, step, count }: WorkQueue) {
   const cursor = new Int32Array(nextUnit);
   let checked = 0;
   for (;;) {
-    const unit = Atomics.add(cursor, 0, 1);
-    if (unit >= unitCount) break;
-    checked += visitUnit(unit, most, checkText);
+    const next = Atomics.add(cursor, 0, 1);
+    if (next >= count) break;
+    checked += visitUnit(first + next * step, most, checkText);
   }
   return { checked, breaks };
 }
@@ -1040,23 +1099,28 @@ async function checkInWorker(work: WorkQueue): Promise<Summary> {
   return summary;
 }
 
-async function checkScope(most: number, one: string | undefined, workers: number) {
+async function checkScope(
+  most: number,
+  one: string | undefined,
+  workers: number,
+  part: ScopePart | undefined,
+) {
   if (one !== undefined) {
     return checkText(one);
   }
-  const unitCount = unitCountFor(most);
-  const threads = Math.min(workers, unitCount);
-  if (threads === 1) {
+  const units = unitsOf(most, part);
+  const threads = Math.min(workers, units.count);
+  if (threads <= 1) {
     let checked = 0;
-    for (let unit = 0; unit < unitCount; unit += 1) {
-      checked += visitUnit(unit, most, checkText);
+    for (let next = 0; next < units.count; next += 1) {
+      checked += visitUnit(units.first + next * units.step, most, checkText);
     }
     return checked;
   }
 
   const nextUnit = new SharedArrayBuffer(4);
   Atomics.store(new Int32Array(nextUnit), 0, 0);
-  const work: WorkQueue = { most, nextUnit, unitCount };
+  const work: WorkQueue = { most, nextUnit, ...units };
   const summaries = await Promise.all(Array.from({ length: threads }, () => checkInWorker(work)));
   let checked = 0;
   for (const summary of summaries) {
@@ -1080,7 +1144,26 @@ interface CoverageEntry {
   knownBreaks: number;
 }
 
-type CoverageRecord = Partial<Record<Scope, CoverageEntry>>;
+// The parts of a scope that held, each run on its own (--part), until every part has
+// held on the same files: those make the scope's entry.
+interface PartsEntry {
+  inputsSha256: string;
+  of: number;
+  held: HeldPart[];
+}
+
+interface HeldPart {
+  part: number;
+  date: string;
+  texts: number;
+  knownBreaks: number;
+}
+
+interface CoverageRecord {
+  usual?: CoverageEntry;
+  deep?: CoverageEntry;
+  parts?: Partial<Record<Scope, PartsEntry>>;
+}
 
 const RECORD_FILE = ".claude/skills/prove-search-text/coverage.json";
 
@@ -1094,14 +1177,67 @@ function readRecord(file: string): CoverageRecord {
   }
 }
 
-function writeRecord(file: string, scope: Scope, entry: CoverageEntry): void {
-  const { usual, deep } = readRecord(file);
-  const record: CoverageRecord = { usual, deep, [scope]: entry };
-  writeFileSync(file, JSON.stringify(record, null, 2) + "\n");
+function writeRecord(file: string, { usual, deep, parts }: CoverageRecord): void {
+  const anyParts = parts?.usual || parts?.deep ? parts : undefined;
+  writeFileSync(file, JSON.stringify({ usual, deep, parts: anyParts }, null, 2) + "\n");
+}
+
+function partsLeft({ of, held }: PartsEntry): number[] {
+  const done = new Set(held.map(({ part }) => part));
+  return Array.from({ length: of }, (_, i) => i + 1).filter((part) => !done.has(part));
+}
+
+// Records a run that held: a whole scope as its entry, and a part among the parts held
+// on the same files, until the last of them makes the entry. Parts held on other files,
+// or out of another count of parts, are dropped.
+function recordRun(
+  file: string,
+  scope: Scope,
+  part: ScopePart | undefined,
+  run: CoverageEntry,
+): void {
+  const record = readRecord(file);
+  const write = (entry: CoverageEntry) =>
+    writeRecord(file, {
+      ...record,
+      [scope]: entry,
+      parts: { ...record.parts, [scope]: undefined },
+    });
+  if (!part) {
+    write(run);
+    console.log(`Wrote the ${scope} entry to ${file}.`);
+    return;
+  }
+  const earlier = record.parts?.[scope];
+  const same = earlier?.inputsSha256 === run.inputsSha256 && earlier.of === part.of;
+  if (earlier && !same) {
+    console.log(`Dropped the ${scope} parts held before: they were for other files or parts.`);
+  }
+  const { date, texts, knownBreaks } = run;
+  const held = [
+    ...(same ? earlier.held.filter(({ part: index }) => index !== part.index) : []),
+    { part: part.index, date, texts, knownBreaks },
+  ].sort((a, b) => a.part - b.part);
+  const parts: PartsEntry = { inputsSha256: run.inputsSha256, of: part.of, held };
+  const left = partsLeft(parts);
+  if (left.length > 0) {
+    writeRecord(file, { ...record, parts: { ...record.parts, [scope]: parts } });
+    const toRun = left.join(", ");
+    const wrote = `Wrote part ${part.index} of ${part.of} of the ${scope} scope to ${file}`;
+    console.log(`${wrote}; still to run: ${toRun}.`);
+    return;
+  }
+  write({
+    ...run,
+    texts: held.reduce((sum, one) => sum + one.texts, 0),
+    knownBreaks: held.reduce((sum, one) => sum + one.knownBreaks, 0),
+  });
+  console.log(`Wrote the ${scope} entry to ${file}, from its ${part.of} parts.`);
 }
 
 function checkRecord(file: string, scope: Scope, { inputsSha256, inputFiles }: MainData) {
-  const entry = readRecord(file)[scope];
+  const record = readRecord(file);
+  const entry = record[scope];
   if (entry?.inputsSha256 === inputsSha256) {
     console.log(`The ${scope} entry in ${file} (${entry.date}) is for these files.`);
     console.log(`inputs: ${inputsSha256}`);
@@ -1118,6 +1254,13 @@ function checkRecord(file: string, scope: Scope, { inputsSha256, inputFiles }: M
   for (const input of inputFiles) console.log(`  ${input}`);
   const flags = scope === "deep" ? "--deep --write-record" : "--write-record";
   console.log(`Run npm run prove:search-text -- ${flags} to prove them and record the run.`);
+  const parts = record.parts?.[scope];
+  if (parts?.inputsSha256 === inputsSha256) {
+    const held = parts.held.map(({ part }) => part).join(", ");
+    const left = partsLeft(parts).join(", ");
+    console.log(`Parts ${held} of ${parts.of} held on these files; still to run with --part:`);
+    console.log(`  ${left}`);
+  }
   return false;
 }
 
@@ -1143,6 +1286,7 @@ function readOptions() {
       deep: { type: "boolean", default: false },
       text: { type: "string" },
       workers: { type: "string" },
+      part: { type: "string" },
       "write-record": { type: "boolean", default: false },
       "check-record": { type: "boolean", default: false },
       "record-file": { type: "string", default: RECORD_FILE },
@@ -1156,11 +1300,28 @@ function readOptions() {
   if (values["write-record"] && one !== undefined) {
     throw new TypeError("--write-record records a whole scope, so it takes no --text");
   }
-  const workers = Number(values.workers ?? Math.ceil((availableParallelism() * 2) / 3));
+  const workers = Number(values.workers ?? availableParallelism());
   if (!Number.isSafeInteger(workers) || workers < 1) {
     throw new TypeError(`--workers takes a whole number from 1, not ${values.workers}`);
   }
-  return { values, scope, most, one, recordFile, workers };
+  const part = values.part === undefined ? undefined : readPart(values.part, unitCountFor(most));
+  if (part && one !== undefined) {
+    throw new TypeError("--part checks a part of a whole scope, so it takes no --text");
+  }
+  return { values, scope, most, one, recordFile, workers, part };
+}
+
+// Up to one part for each unit of work: a part beyond them would check nothing.
+function readPart(given: string, units: number): ScopePart {
+  const [, index, of] = /^(\d+)\/(\d+)$/.exec(given) ?? [];
+  const part = { index: Number(index), of: Number(of) };
+  if (!(part.of <= units) || part.index < 1 || part.index > part.of) {
+    const most = units.toLocaleString("en-US");
+    throw new TypeError(
+      `--part takes k/n, part k of n parts with k from 1 to n and n up to ${most}, not ${given}`,
+    );
+  }
+  return part;
 }
 
 async function main(data: MainData): Promise<void> {
@@ -1173,7 +1334,7 @@ async function main(data: MainData): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const { values, scope, most, one, recordFile, workers } = options;
+  const { values, scope, most, one, recordFile, workers, part } = options;
   if (values["inputs-hash"]) {
     console.log(data.inputsSha256);
     return;
@@ -1183,12 +1344,13 @@ async function main(data: MainData): Promise<void> {
     return;
   }
   const started = performance.now();
-  const checked = await checkScope(most, one, workers);
+  const checked = await checkScope(most, one, workers, part);
 
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  const ofPart = part ? `, part ${part.index} of ${part.of}` : "";
   const checkedWhat =
     one === undefined
-      ? `every text of up to ${most} of ${PIECES.length} pieces`
+      ? `every text of up to ${most} of ${PIECES.length} pieces${ofPart}`
       : `the text ${JSON.stringify(one)}`;
   console.log(`${checked.toLocaleString("en-US")} texts checked (${checkedWhat}) in ${seconds} s`);
   if (one === undefined) console.log(`inputs: ${data.inputsSha256}`);
@@ -1217,7 +1379,7 @@ async function main(data: MainData): Promise<void> {
     console.log(`Wrote no ${scope} entry to ${recordFile}: a property is broken.`);
     return;
   }
-  writeRecord(recordFile, scope, {
+  recordRun(recordFile, scope, part, {
     date: today(),
     inputsSha256: data.inputsSha256,
     pieces: PIECES.length,
@@ -1226,7 +1388,6 @@ async function main(data: MainData): Promise<void> {
     properties: Object.keys(PROPERTIES).length,
     knownBreaks,
   });
-  console.log(`Wrote the ${scope} entry to ${recordFile}.`);
 }
 
 function isProofData(value: unknown): value is ProofData {
