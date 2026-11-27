@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { cardName } from "@/db/card-names";
 import {
   foldName,
@@ -29,9 +29,8 @@ const tierNumber = (tier: Tier) => sql.raw(String(TIERS.indexOf(tier) + 1));
 // least this: `ragavn` is 0.71 from Ragavan, Nimble Pilferer.
 const TYPO_FLOOR = 0.5;
 
-// The typo matches looked at, nearest first, then most popular: Postgres reads every
-// match as near as the last, so a tie past it still goes by popularity. A card's faces and
-// whole name each take one.
+// The typo matches looked at, nearest first, then most popular, so a tie past the last
+// still goes by popularity. A card's faces and whole name each take one.
 const TYPO_CANDIDATES = 50;
 
 // A typo match is surely the card meant when it is at least this similar and this far
@@ -80,7 +79,8 @@ export async function suggest(db: Db, text: string): Promise<SuggestResponse> {
 export async function cardsAnswerReads(db: Db, text: string): Promise<string[]> {
   const reading = readSearch(text);
   if (!reading.ok || !readsAsName(reading)) return [];
-  const { names, bestWholeKey } = await rankNames(db, text);
+  const found = await rows<NameRow>(db, rankingQueries(text).every);
+  const { names, bestWholeKey } = rankingOf(found);
   return [...names.map(({ cardKey }) => cardKey), ...(bestWholeKey ? [bestWholeKey] : [])];
 }
 
@@ -234,12 +234,28 @@ interface NameRow {
   typed_spaced: string;
 }
 
-// The first names for the text, in order: by tier, a typo match by its word_similarity,
-// then by popularity (card_name's prior), shorter name and A to Z (decision 135). Each
-// card is listed once, by its best matching face or name, and each face once, by the
-// card whose whole name or front face it is, else the most popular: Lightning Bolt, not
-// Emeritus of Conflict // Lightning Bolt (LOC-82).
+// The first names for the text, in order, and what isConfident reads about the rest.
 async function rankNames(db: Db, text: string): Promise<Ranking> {
+  const { starts, every } = rankingQueries(text);
+  const started = starts && (await rows<NameRow>(db, starts));
+  if (started?.length === MOST_NAMES) return rankingOf(started);
+  return rankingOf(await rows<NameRow>(db, every));
+}
+
+// The statements ranking names for the text, in order: by tier, a typo match by its
+// word_similarity, then by popularity (card_name's prior), shorter name and A to Z
+// (decision 135). Each card is listed once, by its best matching face or name, and each
+// face once, by the card whose whole name or front face it is, else the most popular:
+// Lightning Bolt, not Emeritus of Conflict // Lightning Bolt (LOC-82).
+//
+// `every` ranks every name matched. `starts` ranks only those the text is or starts, and
+// when 10 come back they are every's 10 too, with less to read (decision 138): no other
+// tier comes before them, and a face matches by the same tier for every card that has
+// it, so each face's cards are all there and the same one is picked. Its fits and
+// bestWhole cover those names alone, which isConfident never reads for 10 fits. It is
+// null for a text holding a mark: whether a face matches then turns on its card's whole
+// name (holdsMarks).
+function rankingQueries(text: string): { starts: SQL | null; every: SQL } {
   // Read as name search reads it: bølt is bolt.
   const typed = sql`${nameLettersAsRead(text)}::text`;
   const folded = foldName(typed);
@@ -258,6 +274,9 @@ async function rankNames(db: Db, text: string): Promise<Ranking> {
       AS typed_words WHERE folded_word <> '')`;
   const wordsInName = sql`NOT EXISTS (SELECT FROM unnest((SELECT read_words FROM typed)) AS piece
     WHERE strpos(${cardName.folded}, piece) = 0)`;
+  // The bar pg_trgm's <% holds a typo match to, for this statement's transaction. The
+  // typo scan can't start before typed's row is made, so it reads TYPO_FLOOR.
+  const typoBar = sql`set_config('pg_trgm.word_similarity_threshold', ${String(TYPO_FLOOR)}, true)`;
   const { cardKey, name, face, prior } = cardName;
   const columns = sql`${cardKey}, ${name}, ${face}, ${prior}, ${cardName.spaced}`;
   const fitTier = sql`CASE WHEN ${cardName.folded} = ${typedFolded} THEN ${tierNumber("exact")}
@@ -276,25 +295,12 @@ async function rankNames(db: Db, text: string): Promise<Ranking> {
     sql` AND `,
   );
   const similarity = sql`word_similarity(${typedSpaced}, ${cardName.spaced})`;
-  const query = sql`
+  const ranked = (matched: SQL) => sql`
     WITH typed AS MATERIALIZED (
       SELECT ${folded} AS folded, ${spaced} AS spaced, ${wordPattern} AS words,
-        ${readWords} AS read_words
+        ${readWords} AS read_words, ${typoBar} AS typo_bar
       WHERE length(${folded}) >= ${FEWEST_LETTERS}
-    ), fits AS (
-      SELECT ${columns}, ${fitTier} AS tier, NULL::real AS score FROM ${cardName}
-      WHERE ${cardName.folded} LIKE '%' || ${typedFolded} || '%' AND ${holdsMarks}
-      UNION
-      SELECT ${columns}, ${tierNumber("word")}, NULL FROM ${cardName}
-      WHERE ${cardName.spaced} ~ ${typedWords} AND ${wordsInName} AND ${holdsMarks}
-    ), typos AS (
-      SELECT ${columns}, ${tierNumber("fuzzy")} AS tier, ${similarity} AS score FROM ${cardName}
-      WHERE ${typedSpaced} IS NOT NULL
-      ORDER BY ${typedSpaced} <<-> ${cardName.spaced}, ${prior} NULLS LAST
-      LIMIT ${TYPO_CANDIDATES}
-    ), matched AS (
-      SELECT * FROM fits UNION ALL SELECT * FROM typos WHERE score >= ${TYPO_FLOOR}
-    ), by_card AS (
+    ), ${matched}, by_card AS (
       SELECT DISTINCT ON (card_key) * FROM matched
       ORDER BY card_key, tier, score DESC NULLS LAST, length(face)
     ), by_face AS (
@@ -313,7 +319,30 @@ async function rankNames(db: Db, text: string): Promise<Ranking> {
     FROM by_face
     ORDER BY tier, score DESC NULLS LAST, prior NULLS LAST, length(name), name
     LIMIT ${MOST_NAMES}`;
-  const found = await rows<NameRow>(db, query);
+  const starts = sql`matched AS (
+      SELECT ${columns}, ${fitTier} AS tier, NULL::real AS score FROM ${cardName}
+      WHERE ${cardName.folded} LIKE ${typedFolded} || '%'
+    )`;
+  // The typo matches are the names at least TYPO_FLOOR near, which <% finds through
+  // card_name's trigram index, and of those the TYPO_CANDIDATES nearest.
+  const every = sql`fits AS (
+      SELECT ${columns}, ${fitTier} AS tier, NULL::real AS score FROM ${cardName}
+      WHERE ${cardName.folded} LIKE '%' || ${typedFolded} || '%' AND ${holdsMarks}
+      UNION
+      SELECT ${columns}, ${tierNumber("word")}, NULL FROM ${cardName}
+      WHERE ${cardName.spaced} ~ ${typedWords} AND ${wordsInName} AND ${holdsMarks}
+    ), typos AS (
+      SELECT ${columns}, ${tierNumber("fuzzy")} AS tier, ${similarity} AS score FROM ${cardName}
+      WHERE ${typedSpaced} <% ${cardName.spaced}
+      ORDER BY ${typedSpaced} <<-> ${cardName.spaced}, ${prior} NULLS LAST
+      LIMIT ${TYPO_CANDIDATES}
+    ), matched AS (
+      SELECT * FROM fits UNION ALL SELECT * FROM typos
+    )`;
+  return { starts: markedWords.length === 0 ? ranked(starts) : null, every: ranked(every) };
+}
+
+function rankingOf(found: NameRow[]): Ranking {
   return {
     names: found.map((row) => ({
       name: row.name,

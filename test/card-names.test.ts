@@ -215,7 +215,7 @@ describe("card_name", () => {
     expect(indexes.map(({ indexdef }) => indexdef.replace(/public\./g, ""))).toEqual([
       "CREATE UNIQUE INDEX card_name_card_key_face_idx ON card_name USING btree (card_key, face)",
       "CREATE INDEX card_name_folded_trgm_idx ON card_name USING gin (folded gin_trgm_ops)",
-      "CREATE INDEX card_name_spaced_trgm_idx ON card_name USING gist (spaced gist_trgm_ops)",
+      "CREATE INDEX card_name_spaced_trgm_idx ON card_name USING gin (spaced gin_trgm_ops)",
     ]);
   });
 });
