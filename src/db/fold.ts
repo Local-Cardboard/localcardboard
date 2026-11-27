@@ -44,9 +44,16 @@ export function escapesAsRead(value: string): string | null {
 // An odd run of `\` at the end: the last one has nothing after it to make plain.
 const ENDS_IN_A_LONE_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
-// Letters and digits only: for plain name words and the name order (decision 70). In
-// Scryfall's names, nothing else from outside ASCII survives but a dash, a colon and ®.
+// Letters and digits only: for plain name words and the name order (decision 70), each
+// letter read as nameLettersAsRead reads it (nameLowered). In Scryfall's names, nothing
+// else from outside ASCII survives but a dash, a colon and ®.
 export function foldName(text: SQL): SQL {
+  return foldLettersAndDigits(lettersAsReadInSql(text));
+}
+
+// Letters and digits only, folded as unaccentedLower folds them: for artists and
+// keywords.
+export function foldLettersAndDigits(text: SQL): SQL {
   return sql`regexp_replace(${unaccentedLower(text)}, '[^a-z0-9]', '', 'g')`;
 }
 
@@ -55,7 +62,7 @@ export function foldName(text: SQL): SQL {
 // (Kiki-Jiki, Mirror Breaker is kiki jiki mirror breaker). For matching typed words to
 // the start of a name's words, and typos to a name.
 export function nameAsSpaced(text: SQL): SQL {
-  const words = sql`regexp_replace(${unaccentedLower(text)}, '[''‘’]', '', 'g')`;
+  const words = sql`regexp_replace(${nameLowered(text)}, '[''‘’]', '', 'g')`;
   return sql`btrim(regexp_replace(${words}, '[^a-z0-9]+', ' ', 'g'))`;
 }
 
@@ -82,8 +89,9 @@ const DROPPED_IN_SQL = sql.raw(`'${DROPPED_FROM_NAMES.replaceAll("'", "''")}'`);
 // and bołt bolt's 40, þran thran's 27, aßault and AẞAULT assault's 43, phœnix phoenix's
 // 37, ŋ ng's 4,800 and ŉ n's 22,125, and !"Phœnix Chick" finds Phoenix Chick, where ſoldier
 // and ƒire find nothing and "lightning bølt", a quoted phrase, nothing (Nov 27, 2026;
-// #652). No card's name or flavour name holds one, so the names are folded as before,
-// which turns only æ into ae (LOC-84).
+// #652). A stored name is read so too (nameLowered), so a card named Bjørn would be
+// found by bjørn and bjorn, though no card's name or flavour name holds one of these
+// letters (Nov 27, 2026; LOC-84).
 const LETTERS_AS_READ = new Map([
   ["æ", "ae"],
   ["ð", "d"],
@@ -105,10 +113,43 @@ const LETTERS_AS_READ = new Map([
 const LETTERS_READ = [...LETTERS_AS_READ.keys()].join("");
 const LETTER_AS_READ = new RegExp(`[${LETTERS_READ}]`, "giu");
 
-// The SQL folds keep these letters, so a typed value is read through this before foldName.
+// unaccentedLower keeps these letters, so a typed value is read through this before
+// foldLettersAndDigits, and a stored name through nameLowered.
 export function nameLettersAsRead(value: string): string {
   return value.replace(LETTER_AS_READ, (letter) => LETTERS_AS_READ.get(letter.toLowerCase())!);
 }
+
+// The capitals LETTER_AS_READ matches, by Unicode's simple case folding: ẞ for ß, but no
+// I for ı, which folds to i. ĸ and ŉ have none.
+const CAPITALS_READ = "ÆÐĐØÞẞĦĲĿŁŊŒŦ";
+
+// A name folded as unaccentedLower folds it, each letter nameLettersAsRead reads as
+// others read so first, capitals too, as a typed name word is: for the name folds.
+export function nameLowered(text: SQL): SQL {
+  return unaccentedLower(lettersAsReadInSql(text));
+}
+
+// The letters nameLettersAsRead reads as others, read so in SQL: those read as one letter
+// by one translate, the others each by a replace. Written out, not sent as values, so the
+// folded name column and the name indexes can be built on them; a change to the letters
+// needs a migration building those again (decision 123). Æ is left to unaccentedLower.
+function lettersAsReadInSql(text: SQL): SQL {
+  const translated = sql`translate(${text}, ${TRANSLATED.from}, ${TRANSLATED.to})`;
+  return REPLACED.reduce((read, { from, to }) => sql`replace(${read}, ${from}, ${to})`, translated);
+}
+
+const asRead = (letter: string) => nameLettersAsRead(letter).toLowerCase();
+const quoted = (letters: string[]) => sql.raw(`'${letters.join("")}'`);
+const LETTERS_IN_SQL = [...LETTERS_READ, ...CAPITALS_READ].filter((letter) => !/æ/i.test(letter));
+const TRANSLATED_LETTERS = LETTERS_IN_SQL.filter((letter) => asRead(letter).length === 1);
+const TRANSLATED = {
+  from: quoted(TRANSLATED_LETTERS),
+  to: quoted(TRANSLATED_LETTERS.map(asRead)),
+};
+const REPLACED = LETTERS_IN_SQL.filter((letter) => asRead(letter).length > 1).map((letter) => ({
+  from: quoted([letter]),
+  to: quoted([asRead(letter)]),
+}));
 
 // A typed name word as Scryfall matches it: composed, each letter read as
 // nameLettersAsRead reads it and folded as unaccentedLower folds it, and without what it
@@ -142,7 +183,7 @@ export function nameWordAsMatched(value: string): string {
 // A name as Scryfall matches a name word or an exact name with it (decisions 121 and
 // 123). Names hold no space but the plain one.
 export function nameAsMatched(text: SQL): SQL {
-  return sql`translate(${unaccentedLower(text)}, ${DROPPED_IN_SQL}, '')`;
+  return sql`translate(${nameLowered(text)}, ${DROPPED_IN_SQL}, '')`;
 }
 
 // A typed quoted phrase as Scryfall matches it with a name, keeping its marks and

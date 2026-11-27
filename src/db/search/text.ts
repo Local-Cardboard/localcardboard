@@ -2,7 +2,7 @@ import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import {
   escapesAsRead,
   foldAeLigature,
-  foldName,
+  foldLettersAndDigits,
   holdsControlCharacter,
   marksAsRead,
   nameLettersAsRead,
@@ -193,7 +193,7 @@ function keywordCheck(term: Term): ValueCheck {
 
 function typedKeywordFolded(value: string): SQL {
   const typed = nameLettersAsRead(value);
-  return foldName(sql`${typed}::text`);
+  return foldLettersAndDigits(sql`${typed}::text`);
 }
 
 // Text matched as written, with LIKE's own marks (\, % and _) taken literally, as

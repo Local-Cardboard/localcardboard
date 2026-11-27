@@ -22,7 +22,7 @@ import { scryfallLanguages } from "@/lib/scryfall/languages";
 import { MOST_FACES, TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { COLOUR_BITS, COLOURLESS_MANA_BIT } from "@/lib/search/colours";
 import { eventFormats, inventoryRoutes, type Hours } from "@/lib/shop-file";
-import { foldName, nameAsMatched, unaccentedLower } from "./fold";
+import { foldLettersAndDigits, foldName, nameAsMatched, unaccentedLower } from "./fold";
 import { geographyPoint } from "./geography";
 
 // The extensions migration (written by hand) enables postgis and pg_trgm.
@@ -513,7 +513,7 @@ export const cardPrinting = pgTable(
     // Eddie Mendoza"), so a: matches either face; empty when it names no artist.
     foldedArtist: text("folded_artist")
       .notNull()
-      .generatedAlwaysAs(foldName(sql`COALESCE(data->>'artist', '')`)),
+      .generatedAlwaysAs(foldLettersAndDigits(sql`COALESCE(data->>'artist', '')`)),
     // How many artists drew it, across its faces, as artists counts them: its
     // artist IDs (research note §2).
     artistCount: smallint("artist_count")
@@ -707,7 +707,7 @@ export const cardKeyword = pgTable(
     // Folded as kw: and the printings' keyword column fold it: firststrike.
     folded: text()
       .notNull()
-      .generatedAlwaysAs(foldName(sql`keyword`)),
+      .generatedAlwaysAs(foldLettersAndDigits(sql`keyword`)),
   },
   (table) => [index("card_keyword_folded_idx").on(table.folded)],
 );

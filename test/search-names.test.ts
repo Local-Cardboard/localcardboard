@@ -1,6 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  foldName,
+  nameAsMatched,
+  nameAsSpaced,
+  nameLettersAsRead,
+  nameWordAsMatched,
+} from "@/db/fold";
 import { rows } from "@/db/query";
 import { search, searchWithTimeLimit, type SearchRequest } from "@/db/search/engine";
 import { nameWords } from "@/db/search/names";
@@ -468,6 +475,52 @@ describe("searching names", () => {
     for (const text of ["ſhock", "ƒirebolt", '"lightning bølt"']) {
       expect(await names(text), text).toEqual([]);
     }
+  });
+
+  // A card's name and flavour name are read so too, though none holds one of these
+  // letters (Nov 27, 2026): a card named Bjørn is found by bjørn and bjorn (LOC-84).
+  it("reads those letters in a card's name and flavour name as in a typed word", async () => {
+    const bjorn = editedLine(searchLine("Shock"), 33, {
+      name: "Bjørn, Þe Straße Phœnix",
+      oracle_id: "00000000-0000-4000-8000-0000000000b3",
+    });
+    const lord = editedLine(searchLine("Wasteland"), 34, { flavor_name: "Łord of Ħeŋs" });
+    await loadPrintings(database, [bjorn, lord]);
+    const bjornTexts = [
+      "bjørn",
+      "bjorn",
+      "BJØRN",
+      "the strasse",
+      "phoenix",
+      "name:bjorn",
+      '!"bjorn, the strasse phoenix"',
+      '!"Bjørn, Þe Straße Phœnix"',
+    ];
+    for (const text of bjornTexts) {
+      expect(await names(text), text).toEqual(["Bjørn, Þe Straße Phœnix"]);
+    }
+    for (const text of ["lord of hengs", "łord of ħeŋs", '!"lord of hengs"']) {
+      expect(await names(text), text).toEqual(["Wasteland"]);
+    }
+  });
+
+  it("folds each letter nameLettersAsRead reads, capitals too, in a name as in a typed word", async () => {
+    const letters = Array.from({ length: 0xd800 }, (_, code) => String.fromCharCode(code)).filter(
+      (character) => nameLettersAsRead(character) !== character,
+    );
+    const text = letters.join(" ");
+    const typed = sql`${text}::text`;
+    const [folded] = await rows<{ matched: string; folded: string; spaced: string }>(
+      database.db,
+      sql`SELECT ${nameAsMatched(typed)} AS matched, ${foldName(typed)} AS folded,
+        ${nameAsSpaced(typed)} AS spaced`,
+    );
+    const asTyped = letters.map(nameWordAsMatched);
+    expect(folded).toEqual({
+      matched: asTyped.join(""),
+      folded: asTyped.join(""),
+      spaced: asTyped.join(" "),
+    });
   });
 
   it("matches a quoted phrase as one piece", async () => {

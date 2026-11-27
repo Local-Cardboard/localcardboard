@@ -147,6 +147,16 @@ describe("card_name", () => {
     ]);
   });
 
+  it("reads ø, þ, ß, œ and the other letters a typed name word reads as others so (LOC-84)", async () => {
+    await load([editedLine(lineNamed("Lightning Bolt"), 6, { name: "Bjørn, Þe Straße Phœnix" })]);
+    const rows = await database.rows<{ folded: string; spaced: string }>(
+      sql`SELECT ${cardName.folded}, ${cardName.spaced} FROM ${cardName}`,
+    );
+    expect(rows).toEqual([
+      { folded: "bjornthestrassephoenix", spaced: "bjorn the strasse phoenix" },
+    ]);
+  });
+
   it("ranks a card by its best EDHREC rank, a card Commander bans for its strength first, and one Vintage bans too not at all", async () => {
     const bolt = lineNamed("Lightning Bolt");
     const lessPopular = editedLine(bolt, 5, { edhrec_rank: 90000 });

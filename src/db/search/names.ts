@@ -5,10 +5,10 @@ import {
   marksAsRead,
   nameAsMatched,
   nameLettersAsRead,
+  nameLowered,
   nameWordAsMatched,
   phraseAsMatched,
   phraseCaseFolded,
-  unaccentedLower,
 } from "@/db/fold";
 import { rows, type TimedRead } from "@/db/query";
 import { cardPrinting, exactNamesOf, flavorNameOf } from "@/db/schema";
@@ -207,10 +207,10 @@ async function suggestedName(
   // o>rnithopterr as ornithopterr.
   const typedWords = words.map(({ typed, value }) => `${typed}${value}`).join(" ");
   const typed = sql`${typedWords}::text`;
-  const spaced = unaccentedLower(typed);
+  const spaced = nameLowered(typed);
   const folded = foldName(typed);
   const face = sql`face`;
-  const spacedFace = unaccentedLower(face);
+  const spacedFace = nameLowered(face);
   const foldedFace = foldName(face);
   const score = sql`similarity(${spaced}, ${spacedFace})`;
   const faces = sql`unnest(string_to_array(${cardPrinting.name}, ' // ') || ${cardPrinting.name})`;
