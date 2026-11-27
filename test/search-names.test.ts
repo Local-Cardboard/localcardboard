@@ -315,9 +315,9 @@ describe("searching names", () => {
   // dra(gon and dragon( give the 151 cards of dragon, suit(used finds Hazmat Suit (Used),
   // and (dra(gon or t:legendary) gives the 273 of (dragon or t:legendary).
   // dragon(t:legendary) is one name word there, and the ) after it closes nothing, so
-  // Scryfall refuses the search; ours ignores that ) with a warning, as any ) that closes
-  // nothing, and finds what the name word finds. An em dash right before the bracket ends
-  // the word there still (Ronny, Nov 24, 2026; #610, not followed).
+  // Scryfall refuses the search, and so does ours (LOC-122; search-brackets.test.ts). An
+  // em dash right before the bracket ends the word there still (Ronny, Nov 24, 2026; #610,
+  // not followed).
   it("reads a name word on through an opening bracket", async () => {
     for (const text of ["bo(lt", "bolt(", "(bo(lt)", "bolt((("]) {
       const result = await find(text);
@@ -329,17 +329,13 @@ describe("searching names", () => {
     }
     expect(await names("fire(bolt")).toEqual(["Firebolt"]);
     expect(await names("(fi(re or shock)")).toEqual(await names("(fire or shock)"));
-    const stray = await find("bolt(t:instant)");
-    expect(stray.cards).toEqual([]);
-    expect(stray.warnings).toEqual([
-      {
-        text: ")",
-        kind: "skipped",
-        reason: "has no opening bracket",
-        span: { start: 14, end: 15 },
-      },
-    ]);
-    expect(await names("t:instant -bolt(t:instant)")).toEqual(await names("t:instant"));
+    for (const text of ["bolt(t:instant)", "t:instant -bolt(t:instant)"]) {
+      expect(await search(database.db, { text }), text).toMatchObject({
+        ok: false,
+        refusal: "unpaired-bracket",
+        warnings: [{ text: ")", kind: "skipped", reason: "has no opening bracket" }],
+      });
+    }
     expect(await names("!shock(t:instant)")).toEqual(["Shock"]);
     expect(await names("bolt —(fire)")).toEqual(["Firebolt"]);
   });
@@ -1352,7 +1348,9 @@ describe("search results", () => {
 
 describe("words search ignores", () => {
   it("come back as warnings naming each word and its reason, and the rest of the search runs", async () => {
-    const result = await find("bolt cube:vintage foo:bar is:fwb )");
+    // Empty brackets, which Scryfall ignores too; a ) that closes nothing refuses the
+    // search (search-brackets.test.ts).
+    const result = await find("bolt cube:vintage foo:bar is:fwb ()");
     expect(result.cards.map((card) => card.name)).toEqual(BOLTS);
     expect(result.warnings).toEqual([
       {
@@ -1373,7 +1371,7 @@ describe("words search ignores", () => {
         reason: expect.stringMatching(/every language/),
         span: { start: 26, end: 32 },
       },
-      { text: ")", kind: "skipped", reason: expect.any(String), span: { start: 33, end: 34 } },
+      { text: "()", kind: "skipped", reason: expect.any(String), span: { start: 33, end: 35 } },
     ]);
   });
 

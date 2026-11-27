@@ -20,6 +20,8 @@ import {
   type SearchReading,
   type Span,
   type Term,
+  type UnpairedBracket,
+  unpairedBracket,
 } from "@/lib/search/reader";
 import { asNameWord, canonicalValue, readsNoNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
@@ -138,6 +140,7 @@ type Refusal =
   | "empty"
   | "all-ignored"
   | "option-in-brackets"
+  | "unpaired-bracket"
   | "timed-out";
 
 export type SearchResult =
@@ -210,6 +213,10 @@ export async function searchWithTimeLimit(
       const named = SHORTHANDS.has(typed) ? typed : `${typed.toLowerCase()}:`;
       return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
     }
+    // Then brackets that don't pair, as on Scryfall, which names a display option inside a
+    // `(` left open first (decision 140).
+    const unpaired = unpairedBracket(reading);
+    if (unpaired) return refuse("unpaired-bracket", unpairedMessage(unpaired, reading.unclosed));
     const order = resultOrder(displayOptions.order, displayOptions.direction);
     // Without prefer:, as the order says (order:usd's cheapest printing, #145).
     const preference = displayOptions.prefer ?? order.pick;
@@ -349,6 +356,16 @@ async function collectKeptWarnings(
     const { span } = term;
     found.push({ text: reading.text.slice(span.start, span.end), ...warning, span });
   }
+}
+
+// A `"` with no `"` after it runs to the end of the text (not followed, #165), so a `)`
+// typed after it closes nothing there: `(o:"flying)` leaves its `(` open.
+function unpairedMessage(bracket: UnpairedBracket, unclosed: string): string {
+  if (bracket === ")") return "This search has a ) that closes no bracket.";
+  const quote = unclosed.startsWith('"')
+    ? ': a " with no " after it takes in the rest of the search'
+    : "";
+  return `This search has a ( that no ) closes${quote}.`;
 }
 
 // Every ignored term and skipped stretch, and the kept terms' warnings, in the order of
