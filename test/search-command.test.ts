@@ -123,10 +123,11 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
     });
   });
 
-  it("with --page, prints that page: past the last, only the count", async () => {
-    expect(await search("--page", "2", "bolt")).toMatchObject({
-      status: 0,
-      stdout: "3 cards, page 2 of 1\n1 more no shop has; add include:unstocked to see them\n",
+  it("refuses a --page past the last page, naming the last page", async () => {
+    expect(await search("--page", "2", "bolt")).toEqual({
+      status: 1,
+      stdout: "",
+      stderr: "search: page 2 isn't a page; the last is page 1\n",
     });
   });
 
