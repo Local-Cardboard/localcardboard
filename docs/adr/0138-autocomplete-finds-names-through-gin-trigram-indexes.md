@@ -9,9 +9,11 @@ date: Nov 27, 2026
 
 **Why:** Linear LOC-127. `GET /api/suggest` answered in 37 to 41 ms at p95 against LOC-74's 30 ms target. Measured on verify-localcardboard's copy of the full card database (110,861 printings, 35,068 names), Nov 27, 2026:
 
+- `npm run bench:suggest`, main and this change in turn, twice each, on the same copy at 1 to 5 busy cores of 12: warm p95 from 32.7 ms to 6.5 ms (median of 10 runs; 32.0 to 41.0 before, 6.2 to 6.9 after), and for texts under 3 letters from about 76 ms to about 8.5 ms.
+
 - The GiST index on `spaced` took 3 to 6 ms for the word-start pattern, and 6 to 80 ms for the 50 nearest typo names. A short text ties thousands of names at the 50th distance, and Postgres read them all to order them by popularity (`sra` read 9,249). GIN answered each in under 2 ms. A longer GiST signature (siglen 256) brought the pattern to 1.2 ms, but the nearest-names scan stayed at 7 to 9 ms.
 - A 2-letter text gives the middle-of-name scan no trigram, so it read all 35,068 names and ranked about 5,600 matches. `th` took 103 ms. 144 of the bench's 150 two-letter texts start 10 names.
-- Over 33,328 texts (the bench's 2,834 and LOC-73's one-letter slips of the 1,000 most popular names), the new statements give the same answers and the same cards to `cardsAnswerReads` as before, once the ties LOC-140 describes are put in one order on both sides: the face shown for a card whose two faces match equally well, which main itself picks by how Postgres runs the query. `npm run eval:suggest` gives the same scores.
+- Over 33,328 texts (the bench's 2,834 and LOC-73's one-letter slips of the 1,000 most popular names), the new statements give the same answers and the same cards to `cardsAnswerReads` as before, with decision 135's order for a card whose faces tie (LOC-140) added to main too. Before that order, main picked such a card's face by how Postgres ran the query. `npm run eval:suggest` gives the same scores.
 
 **Considered options:**
 
