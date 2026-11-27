@@ -219,6 +219,21 @@ doctor() {
     say "           NO PRINTINGS: nothing to search; run 'cleanup', then 'launch' again"
     bad=1
   fi
+  # A search compared with Scryfall's today differs by whatever Scryfall changed since
+  # the card file the printings came from (LOC-190).
+  local made=t card_file="?"
+  [ "$count_rows" = rows ] || made=$(in_db -c "SELECT to_regclass('import_run') IS NOT NULL") ||
+    die "couldn't read the card file's date in $DB (psql's error is above)"
+  if [ "$made" = t ]; then
+    card_file=$(in_db -F ', ' -c "SELECT to_char(file_updated_at, 'YYYY-MM-DD'), age || CASE age
+        WHEN 1 THEN ' day old' ELSE ' days old' END
+      FROM import_run, LATERAL (SELECT current_date - file_updated_at::date AS age) AS file
+      WHERE source = 'scryfall' AND status = 'succeeded' AND file_updated_at IS NOT NULL
+      ORDER BY file_updated_at DESC LIMIT 1") ||
+      die "couldn't read the card file's date in $DB (psql's error is above)"
+    if [ -n "$card_file" ]; then card_file="Scryfall's of $card_file"; else card_file="none loaded"; fi
+  fi
+  say "card file  $card_file"
   local head
   head=$(git -C "$ROOT" rev-parse HEAD)
   [ "$(state HEAD)" = "$head" ] ||

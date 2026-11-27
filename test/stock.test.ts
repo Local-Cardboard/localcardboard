@@ -347,6 +347,42 @@ describe("the stock table's rules, on a write", () => {
     },
   );
 
+  it.each([
+    ["a later shop price with a NUL", { shopPrice: "1.00\u0000" }],
+    ["a later shop price that isn't text", { shopPrice: Number.NaN as never }],
+    ["a later count that isn't whole", { quantity: 1.5 }],
+    ["a later printing with a NUL", { scryfallId: "\u0000" }],
+  ])(
+    "name the first refused stock line in the stock's order, a shop price refused before %s",
+    async (_, later) => {
+      const lines = [
+        shock({ finish: "foil" }),
+        shock({ condition: "lightly_played", shopPrice: "abc" }),
+        shock({ condition: "damaged", ...later }),
+      ];
+      expect(await refusal(lines)).toBe(
+        "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
+          `to the cent, not abc (${playedShock})`,
+      );
+    },
+  );
+
+  it.each([
+    ["it refuses", "1".repeat(5000), `${"1".repeat(40)}… (5000 characters)`],
+    ["has a NUL in", `${"1".repeat(5000)}\u0000`, `"${"1".repeat(40)}…" (5001 characters)`],
+    [
+      "has a surrogate pair across its cut in",
+      `${"1".repeat(39)}\u{1F600}${"1".repeat(5000)}\u0000`,
+      `"${"1".repeat(39)}\u{1F600}…" (5041 characters)`,
+    ],
+  ])("show the first 40 characters of a very long shop price %s", async (_, shopPrice, shown) => {
+    const lines = [shock({ condition: "lightly_played", shopPrice })];
+    expect(await refusal(lines)).toBe(
+      "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
+        `to the cent, not ${shown} (${playedShock})`,
+    );
+  });
+
   it("take a shop price from 0.01 to 99999999.99 once rounded to the cent", async () => {
     await write([
       shock({ shopPrice: "0.005" }),

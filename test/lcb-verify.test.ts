@@ -398,6 +398,7 @@ case $sql in
   printf %s "$label" >"$FAKE_SERVER/$name" ;;
 *pg_database*) name=\${sql#*datname = \\'}; [ -f "$FAKE_SERVER/\${name%\\'}" ] && echo 1 ;;
 *to_regclass*) echo t ;;
+*import_run*) [ -z "$FAKE_CARD_FILE" ] || echo "$FAKE_CARD_FILE" ;;
 *__drizzle_migrations*) echo "$FAKE_MIGRATIONS" ;;
 *card_printing*) echo "$FAKE_PRINTINGS" ;;
 *'FROM shop'*) echo 16 ;;
@@ -439,6 +440,7 @@ exit 0
         FAKE_SLOTS_TAKEN: join(folder, "slots-taken"),
         FAKE_MIGRATIONS: String(migrations),
         FAKE_PRINTINGS: "110000",
+        FAKE_CARD_FILE: "2026-11-04, 23 days old",
         ...fake,
       },
       timeout: 30_000,
@@ -573,6 +575,7 @@ exit 0
     ["printings", "*FROM card_printing*"],
     ["shops", "*FROM shop*"],
     ["stock lines", "*FROM stock_line*"],
+    ["card file's date", "*FROM import_run*"],
   ])(
     "doctor fails with Postgres's refusal when it can't count the %s, and gives no advice from that count",
     (_, statement) => {
@@ -586,17 +589,28 @@ exit 0
 
   it("doctor shows ? for each table no migration has made yet, and says to migrate", () => {
     const unmigrated = {
-      FAKE_UNMADE_TABLES: "drizzle.__drizzle_migrations card_printing shop stock_line",
+      FAKE_UNMADE_TABLES: "drizzle.__drizzle_migrations card_printing shop stock_line import_run",
     };
     writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 1\n");
     expect(lcbVerify(["launch", "--empty"], unmigrated).code).toBe(1);
     const doctor = lcbVerify(["doctor"], unmigrated);
     expect(doctor).toMatchObject({ code: 1, stderr: "" });
-    expect(doctor.stdout.split("\n").slice(2, 5)).toEqual([
+    expect(doctor.stdout.split("\n").slice(2, 6)).toEqual([
       `database   ${runDatabase} (empty), migrations ? applied of ${migrations} in this checkout`,
       "           STALE: run 'launch' again to migrate",
       "rows       printings ? shops ? stock lines ?",
+      "card file  ?",
     ]);
+  });
+
+  it("doctor names the date and age of the card file the printings came from, or says none was loaded", () => {
+    expect(lcbVerify(["launch"]).code).toBe(0);
+    expect(lcbVerify(["doctor"]).stdout).toContain(
+      "\ncard file  Scryfall's of 2026-11-04, 23 days old\n",
+    );
+    expect(lcbVerify(["doctor"], { FAKE_CARD_FILE: "" }).stdout).toContain(
+      "\ncard file  none loaded\n",
+    );
   });
 
   it("launch and doctor stop with psql's error for a table missing once every migration has run", () => {

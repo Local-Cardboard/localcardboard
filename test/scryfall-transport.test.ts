@@ -753,6 +753,30 @@ command.stdout.once("data", () => process.exit(0));
     },
   );
 
+  // A script a test runs that sends with a fetch of its own, past the client: Node loads
+  // the lookups' refusal before it (NODE_OPTIONS, vitest.config.ts; LOC-203). The script
+  // looks the host up first and stops if that isn't refused, so a refusal gone missing
+  // fails the test with nothing sent. Its fetch asks for port 2, which no web server
+  // serves, as fetch itself refuses port 9.
+  it("fails in a script a test runs with a fetch of its own", { timeout: 30_000 }, async () => {
+    const script = `
+const dns = require("node:dns");
+dns.lookup("api.scryfall.com", (error) => {
+  if (!error) return console.log("looked up");
+  fetch("https://api.scryfall.com:2/sets").then(
+    () => console.log("sent"),
+    (failure) => console.log(failure.cause?.message ?? failure.message),
+  );
+});
+`;
+    const ran = await promisify(execFile)(process.execPath, ["-e", script]);
+
+    expect(ran).toEqual({
+      stdout: `${REFUSAL}\n`,
+      stderr: "refuse-scryfall: not looked up: api.scryfall.com\n".repeat(2),
+    });
+  });
+
   // Each request asks for port 9, which no web server serves: should one get past the
   // refusal, it would still reach no Scryfall server.
   it("leaves every other lookup as Node gives it", async () => {

@@ -7,6 +7,7 @@ import { maxWorkersFor } from "./test/local-postgres-workers.js";
 import { chooseTestDatabase, LOCAL_SOCKET } from "./test/test-database.js";
 
 const checkout = fileURLToPath(new URL(".", import.meta.url));
+const REFUSE_SCRYFALL_LOOKUPS = new URL("./test/refuse-scryfall-lookups.ts", import.meta.url).href;
 const testDatabase = chooseTestDatabase(process.env, basename(checkout), existsSync(LOCAL_SOCKET));
 
 export default defineConfig(async () => ({
@@ -34,6 +35,12 @@ export default defineConfig(async () => ({
     // fake network or a stand-in server instead.
     env: {
       REFUSE_SCRYFALL: "1",
+      // Every Node process a test starts with its environment, and each worker, loads this
+      // before anything else, so one that sends past the client, as a script with a fetch
+      // of its own, can't look up a Scryfall host either (LOC-203).
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${REFUSE_SCRYFALL_LOOKUPS}`]
+        .filter(Boolean)
+        .join(" "),
       // A deep proof a test starts takes this lock file, never the machine's heavy-run
       // lock that real runs share (src/tools/machine-lock.ts, decision 140).
       HEAVY_RUN_LOCK_FILE: join(tmpdir(), "localcardboard-tests-heavy-run.lock"),

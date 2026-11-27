@@ -6,6 +6,12 @@
 //   PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run side-by-side
 //   ... npm run side-by-side -- --only q01,q02     just these labels, such as one ticket's block
 //   ... npm run side-by-side -- --ours > before.txt   our counts alone, no Scryfall calls
+//   ... npm run side-by-side -- --ask-again           send every search to Scryfall again
+//
+// A search Scryfall answered since its last card file (near 10:00 or 22:00 UTC), with the
+// same options, is answered from the answer saved then, as `npm run scryfall:search`
+// does, and the run ends with how many were sent and how many saved. --ask-again sends
+// each one, saving its new answer.
 //
 // --ours prints each label and our count alone, in under a minute, for a change that
 // should keep every count: run it before and after the change, on the same database,
@@ -33,7 +39,7 @@ import { getDb } from "@/db/client";
 import { search } from "@/db/search/engine";
 import { readSearchList, runOursOnly, runSideBySide } from "@/db/search/side-by-side";
 import { createHttpClient } from "@/lib/http-client";
-import { searchScryfall } from "@/lib/scryfall/search";
+import { savingSearch } from "@/lib/scryfall/saved-answers";
 import { errorMessage } from "@/lib/error-message";
 
 // The area `npm run search -- --place 0,0 --miles 1` searches: no shop in it, so a card
@@ -42,7 +48,11 @@ const NO_SHOP_AREA = { place: { lat: 0, lng: 0 }, miles: 1 };
 
 try {
   const { values } = parseArgs({
-    options: { only: { type: "string" }, ours: { type: "boolean" } },
+    options: {
+      only: { type: "string" },
+      ours: { type: "boolean" },
+      "ask-again": { type: "boolean", default: false },
+    },
   });
   const listed = readSearchList(
     await readFile(new URL("./side-by-side.txt", import.meta.url), "utf8"),
@@ -53,19 +63,29 @@ try {
   const searches = only ? listed.filter(({ label }) => only.includes(label)) : listed;
 
   const db = getDb();
-  const scryfall = createHttpClient();
+  const scryfall = savingSearch(createHttpClient(), { askAgain: values["ask-again"] });
   try {
     const ours = (text: string) => search(db, { text, area: NO_SHOP_AREA });
     if (values.ours) await runOursOnly(searches, ours, (line) => console.log(line));
-    else
+    else {
+      let saved = 0;
       await runSideBySide(
         searches,
         {
           ours,
-          scryfall: (query, options) => searchScryfall(scryfall, query, options),
+          scryfall: async (query, options) => {
+            const { answer, savedAt } = await scryfall(query, options);
+            if (savedAt) saved += 1;
+            return answer;
+          },
         },
         (line) => console.log(line),
       );
+      console.log(
+        `Scryfall: ${searches.length - saved} sent, ${saved} answered from saved answers ` +
+          "(--ask-again sends them all)",
+      );
+    }
   } finally {
     await db.$client.end();
   }

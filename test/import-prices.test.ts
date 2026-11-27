@@ -669,6 +669,28 @@ describe.runIf(hasRealPostgres)("npm run import:prices", { timeout: 30_000 }, ()
     expect(await prices()).toEqual([]);
   });
 
+  // Lightning Bolt's only non-foil TCGplayer row has a broken price: one odd record, which
+  // the check's reader and a run's both find.
+  const oddPrices = priceLines.map((line) =>
+    line.includes(uuids.bolt) && line.startsWith("normal,") && line.includes("tcgplayer")
+      ? priceRow({ uuid: uuids.bolt, price: "lots" })
+      : line,
+  );
+  const boltOdd = "cardPrices.csv line 10: price 'lots' isn't a number";
+
+  it("with --check, prints each odd record on stdout under its count, as import:scryfall does", async () => {
+    expect(oddPrices).not.toEqual(priceLines);
+    const checked = await importPricesCommand(["--check"], { prices: oddPrices });
+    expect(checked).toMatchObject({ status: 0, stderr: "" });
+    expect(checked.stdout).toContain(`  odd records      1\n    ${boltOdd}\n  peak memory`);
+  });
+
+  it("prints each odd record of a run as a warning on stderr, as import:scryfall does", async () => {
+    const ran = await importPricesCommand([], { prices: oddPrices });
+    expect(ran).toMatchObject({ status: 0, stderr: `  warning: ${boltOdd}\n` });
+    expect(ran.stdout).toContain("\n  odd         1\n  peak memory N MB\n");
+  });
+
   it("prints what a run loaded with every value in one column, then a night MTGJSON hasn't rebuilt, then that night with --force", async () => {
     const loaded = (counts: string) => ({
       status: 0,

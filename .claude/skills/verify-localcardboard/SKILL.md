@@ -44,7 +44,9 @@ Teardown is `$V cleanup` (below).
 $V doctor
 ```
 
-Read-only. Run it first whenever anything looks off. It prints the checkout, the run folder, the database with its applied and expected migration counts, the row counts, whether the commit moved since launch, and whether the dev site is this run's own and answering. Until every migration has run, a count reads `?` for a table no migration has made yet. It exits 1 when the database is missing, behind on migrations or without printings (unless launched with `--empty`), or the site is down. When Postgres refuses a count, or a table is missing once every migration has run, doctor stops with psql's error and exits 1.
+Read-only. Run it first whenever anything looks off. It prints the checkout, the run folder, the database with its applied and expected migration counts, the row counts, the date and age of Scryfall's card file the printings came from (`none loaded` on an `--empty` database), whether the commit moved since launch, and whether the dev site is this run's own and answering. Until every migration has run, a count reads `?` for a table no migration has made yet, and so does the card file.
+
+A search compared with Scryfall's today differs by whatever Scryfall changed since that card file, so name its date with the counts (LOC-190). To compare against today's data, load today's file into the run's copy first: `$V run import-today -- npm run -s import:scryfall`, about 6.5 minutes. It sends Scryfall four requests (the bulk-data entry, the card file, the sets and the symbols), one at a time at the machine's pace, so run it at most once per proof. It changes the copy only; `localcardboard` keeps its card file until Ronny says to load a new one there. It exits 1 when the database is missing, behind on migrations or without printings (unless launched with `--empty`), or the site is down. When Postgres refuses a count, or a table is missing once every migration has run, doctor stops with psql's error and exits 1.
 
 ## Drive
 

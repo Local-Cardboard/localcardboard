@@ -179,6 +179,65 @@ describe("runSideBySide", () => {
     ]);
   });
 
+  it("keeps a search's brackets as typed on both sides, so each refuses one that doesn't pair as typed", async () => {
+    const unclosed = () =>
+      json(
+        {
+          object: "error",
+          status: 400,
+          details: "Your search contains unclosed parentheses.",
+          warnings: [],
+        },
+        400,
+      );
+    const { scryfall, sent } = madeUpScryfall({
+      "game:paper (t:instant": unclosed,
+      "game:paper )t:legendary(": unclosed,
+      "game:paper t:goblin)": unclosed,
+      "((t:goblin or t:elf) c:r) game:paper": cardList(40),
+    });
+    const asked: string[] = [];
+    const ours = async (text: string): Promise<SearchResult> => (
+      asked.push(text),
+      text.includes("t:elf")
+        ? found(40)
+        : {
+            ok: false,
+            refusal: "unpaired-bracket",
+            message: "This search has brackets that don't pair.",
+            warnings: [],
+          }
+    );
+
+    await runSideBySide(
+      readSearchList(
+        [
+          "b1 (t:instant",
+          "b2 --extras --unique prints )t:legendary(",
+          "b3 t:goblin)",
+          "b4 (t:goblin or t:elf) c:r",
+        ].join("\n"),
+      ),
+      { ours, scryfall },
+      () => {},
+    );
+
+    // Our words go before a search that leaves a bracket open, outside it.
+    expect(asked).toEqual([
+      "include:unstocked (t:instant",
+      "include:unstocked include:extras unique:prints )t:legendary(",
+      "t:goblin) include:unstocked",
+      "(t:goblin or t:elf) c:r include:unstocked",
+    ]);
+    // In brackets, the `)` that closes nothing would close the one added before it.
+    expect(sent.map(({ query }) => query)).toEqual([
+      "game:paper (t:instant",
+      "game:paper )t:legendary(",
+      "game:paper t:goblin)",
+      "((t:goblin or t:elf) c:r) game:paper",
+    ]);
+  });
+
   it("goes on past a search Scryfall answers with its HTML Bad Request page", async () => {
     const page = "<!DOCTYPE html><title>Bad Request · Scryfall Magic: The Gathering Search</title>";
     const { scryfall } = madeUpScryfall({
@@ -232,6 +291,22 @@ describe("runOursOnly", () => {
       "id<=bg t:pest include:unstocked",
       "t:pest include:unstocked include:extras unique:prints",
       "order:cmc include:unstocked",
+    ]);
+  });
+
+  it("puts our words before a search that leaves a quote or bracket open, not inside it", async () => {
+    const asked: string[] = [];
+    const ours = async (text: string) => (asked.push(text), found(0));
+
+    await runOursOnly(
+      readSearchList(['q01 t:pest o:"dies', "q02 --extras (t:instant"].join("\n")),
+      ours,
+      () => {},
+    );
+
+    expect(asked).toEqual([
+      'include:unstocked t:pest o:"dies',
+      "include:unstocked include:extras (t:instant",
     ]);
   });
 });

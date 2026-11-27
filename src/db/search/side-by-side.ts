@@ -1,4 +1,5 @@
 import { inPaper, readUnique, type SearchAnswer, type Unique } from "@/lib/scryfall/search";
+import { unclosedOf } from "@/lib/search/reader";
 import { isKeptWarning, type SearchResult } from "./engine";
 
 // The test searches run on our side and on Scryfall's (decision 67), as listed in
@@ -59,11 +60,16 @@ export interface Sides {
 }
 
 // Our side counts the printings alone, as Scryfall does (include:unstocked, with the
-// area holding no shop), and counts the way the line's options make Scryfall count.
+// area holding no shop), and counts the way the line's options make Scryfall count. The
+// words go after the search, or before it when it leaves a bracket or quote open at its
+// end, where they would land inside it: in an open `(` the search would be refused for
+// a display option in brackets instead of for its brackets (LOC-183).
 function ourSearchText({ query, unique, includeExtras }: ListedSearch): string {
-  const extras = includeExtras ? " include:extras" : "";
-  const uniqueWord = unique ? ` unique:${unique}` : "";
-  return `${query} include:unstocked${extras}${uniqueWord}`;
+  const words = ["include:unstocked"];
+  if (includeExtras) words.push("include:extras");
+  if (unique) words.push(`unique:${unique}`);
+  const ourWords = words.join(" ");
+  return unclosedOf(query) ? `${ourWords} ${query}` : `${query} ${ourWords}`;
 }
 
 // Runs each search on both sides and prints one line for it as it goes: label, search,

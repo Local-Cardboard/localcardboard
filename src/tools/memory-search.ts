@@ -170,6 +170,7 @@ function trailer(verdict: MemorySearch): string {
 }
 
 /** The PR's commits from `base` to `head`, merges included, whose Memory-search trailer says skipped. */
+// @internal test/memory-search.test.ts is the PR check that runs it (decision 133).
 export function checkPullRequest({
   base,
   head,

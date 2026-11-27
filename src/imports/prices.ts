@@ -17,7 +17,7 @@
 import type { PriceCounts } from "@/db/prices";
 import { createHttpClient } from "@/lib/http-client";
 import { checkPrices, importPrices } from "@/lib/mtgjson/import";
-import { describeOdd, type OddRecord } from "@/lib/odd-records";
+import { describeOdd } from "@/lib/odd-records";
 import { printReportLines, printRunReportLine, runImportCommand } from "./command";
 
 const client = createHttpClient();
@@ -36,7 +36,13 @@ await runImportCommand("import:prices", {
         `${report.tcgplayerRows}: ${finishes.nonfoil} nonfoil, ` +
           `${finishes.foil} foil, ${finishes.etched} etched`,
       ],
-      ["odd records", report.oddRecords.length, () => warnOdd(report.oddRecords)],
+      [
+        "odd records",
+        report.oddRecords.length,
+        () => {
+          for (const odd of report.oddRecords) console.log(`    ${describeOdd(odd)}`);
+        },
+      ],
       ["peak memory", `${report.peakMemoryMb} MB`],
     ]);
   },
@@ -59,9 +65,5 @@ function printCounts(counts: PriceCounts) {
       `${counts.finishNotOnPrinting} for a finish the printing doesn't have`,
   );
   printRunReportLine("odd", counts.oddRecords.length);
-  warnOdd(counts.oddRecords);
-}
-
-function warnOdd(records: readonly OddRecord[]) {
-  for (const odd of records) console.warn(`    ${describeOdd(odd)}`);
+  for (const odd of counts.oddRecords) console.warn(`  warning: ${describeOdd(odd)}`);
 }

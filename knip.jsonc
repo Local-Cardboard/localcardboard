@@ -1,23 +1,41 @@
 {
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
-  // The Claude hooks .claude/settings.json runs, shadcn's components (a page picks from
-  // src/components/ui, so a component nobody uses yet still counts, decision 89), the
-  // fake downloads test/command.ts loads into an import command with node --import, the
-  // tripwire test/scryfall-transport.test.ts loads the same way, the process
-  // test/scryfall-pace.test.ts starts to take turns beside another, and the command
-  // test/scryfall-transport.test.ts starts to wait for a turn.
-  // Knip's plugins find the rest: Next's pages, package.json's scripts, Vitest's tests.
+  // Marked with ! where it runs outside the tests, so `knip --production` (npm run lint)
+  // reads from them alone and finds code only a test calls (LOC-71): the Claude hooks
+  // .claude/settings.json runs and the one lcb-verify.sh runs, shadcn's components (a
+  // page picks from src/components/ui, so a component nobody uses yet still counts,
+  // decision 89), and every command package.json runs, its git hooks' included, as
+  // production mode reads only its start script. The prover's .mjs builds its .ts with
+  // esbuild, which Knip can't follow.
+  // Unmarked, for the tests alone: the fake downloads test/command.ts loads into an
+  // import command with node --import, the tripwire test/scryfall-transport.test.ts loads
+  // the same way, the process test/scryfall-pace.test.ts starts to take turns beside
+  // another, and the command test/scryfall-transport.test.ts starts to wait for a turn.
+  // Knip's plugins find the rest: Next's pages, Vitest's tests.
   "entry": [
-    ".claude/hooks/{bash-guard,graph-update}.mjs",
-    "src/components/ui/*.tsx",
+    ".claude/hooks/{bash-guard,graph-update,card-database-tests}.mjs!",
+    "src/components/ui/*.tsx!",
+    "src/imports/{scryfall,prices,tags,shops}.ts!",
+    "src/db/search/{command,suggest-command,dev-stock}.ts!",
+    "src/lib/deck/command.ts!",
+    "src/tools/{ci-times,memory-search,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
+    "src/tools/prove-search-text.{mjs,ts}!",
     "test/fake-downloads.ts",
     "test/scryfall-pace-sender.ts",
     "test/scryfall-tripwire.ts",
     "test/scryfall-waiting-command.ts",
   ],
+  // Knip's own project, and in production mode none of the tests' helpers.
+  "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,css}!", "!test/**!"],
   // The hooks' exports too. Knip leaves the pages and test files its plugins find
   // alone; Oxlint keeps their exports to what Next reads, and none (oxlint.config.ts).
   "includeEntryExports": true,
+  // A name its own module uses is live code, even when a test imports it too, so
+  // production mode reports only what nothing but a test calls. An export that only its
+  // own file uses goes unreported in both runs: nothing on main had one (LOC-71).
+  // An export only tests call, on purpose or until its caller is built, is tagged
+  // @internal beside it with the reason, which production mode skips.
+  "ignoreExportsUsedInFile": true,
   // simple-git-hooks' preserveUnused names git hooks, not commands. openssl is the
   // system's: the stand-ins' certificates are made with it (test/self-signed.ts).
   "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite", "openssl"],
@@ -30,5 +48,14 @@
     ".claude/hooks/*.d.mts": ["files", "exports"],
     // A component's exports wait for the page that uses them.
     "src/components/ui/*.tsx": ["exports", "types"],
+    // Reading a deck from a Moxfield link: nothing but tests calls it yet (LOC-58).
+    "src/lib/http-client/moxfield.ts": ["files"],
+    "src/lib/moxfield/{deck,gate,pace}.ts": ["files"],
+    // One export each that only tests call, in a file another thread had open when
+    // LOC-71 landed, so no @internal tag beside it yet: readDisplayOptions (LOC-218),
+    // isFlockAvailable (LOC-219) and CHECKED_DISPLAY_OPTION_KEYS, a type guard (LOC-220).
+    "src/lib/search/display-options.ts": ["exports"],
+    "src/tools/machine-lock.ts": ["exports"],
+    "src/tools/prove-search-text.ts": ["exports"],
   },
 }
