@@ -11,7 +11,7 @@ import {
 import { rows, type Db } from "@/db/query";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
-import { resolveSearchWord } from "@/lib/search/words";
+import { asNameWord, resolveSearchWord } from "@/lib/search/words";
 
 // Card-name autocomplete (decision 135): the names a typed text could be, best first, and
 // whether the first is surely the card the player means.
@@ -134,8 +134,11 @@ function partReads(part: Part): Reads {
   return part.parts.map(partReads).reduce(leastAName, joined);
 }
 
-function isNameWord(term: Term): boolean {
-  if (term.form !== "plain" || term.exact || term.negated) return false;
+function isNameWord(typedTerm: Term): boolean {
+  if (typedTerm.form !== "plain" || typedTerm.exact || typedTerm.negated) return false;
+  // A term search reads as the name word of its whole text (asNameWord) is one: on
+  // Scryfall's autocomplete cn>ish gives Arctic Nishoba (Nov 27, 2026; LOC-169).
+  const term = asNameWord(typedTerm) ?? typedTerm;
   // The reader keeps /bolt/ as a plain word. No name holds a slash but a split card's //.
   if (/^\/.*[^/]/.test(term.value)) return false;
   // A search word with its colon and no value yet, which the reader keeps as a word
@@ -321,10 +324,21 @@ async function rankNames(
   const reads = howItReads(reading);
   if (reads === "syntax") return null;
   const joinedByOr = reads === "name if one fits";
-  const queries = rankingQueries(text, joinedByOr);
+  const queries = rankingQueries(nameText(text, reading.terms), joinedByOr);
   const ranking = listed(rankingOf(await rows<NameRow>(db, queries[statement])));
   if (!joinedByOr) return ranking;
   return ranking.fits === 0 ? null : { ...ranking, joinedByOr };
+}
+
+// The text as name search reads it: a term read as the name word of its whole text
+// (asNameWord) without its comparison, which no name holds, so o>rnithopterr ranks as
+// ornithopterr does.
+function nameText(text: string, terms: Term[]): string {
+  return terms.reduceRight((read, term) => {
+    if (!asNameWord(term)) return read;
+    const { start, end } = term.span;
+    return `${read.slice(0, start)}${term.typed}${term.value}${read.slice(end)}`;
+  }, text);
 }
 
 // The names as listed: the clear typo winner first, and 10 at most.

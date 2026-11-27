@@ -63,6 +63,8 @@ describe("a name or search syntax", () => {
     '"fact" or fiction',
     "(fact or fiction)",
     "fact or -fiction",
+    "-o>rnithopter",
+    'o>"rnithopter"',
   ])("reads %s as search syntax, with no names", async (text) => {
     expect(await suggested(text)).toEqual({ mode: "syntax", query: text });
   });
@@ -82,6 +84,26 @@ describe("a name or search syntax", () => {
       expect(await firstName(text)).toBe(name);
     },
   );
+
+  // Scryfall's autocomplete answers cn>ish with Arctic Nishoba and pow>er with names
+  // starting Power (Nov 27, 2026; LOC-169).
+  it.each([
+    ["o>rnithopter", "Ornithopter"],
+    ["t>armogoyf", "Tarmogoyf"],
+    ["pow>erbalance", "Powerbalance"],
+  ])(
+    "reads %s as a name, as search reads a term with a comparison or value its word doesn't take (LOC-169)",
+    async (text, name) => {
+      expect(await firstName(text)).toBe(name);
+    },
+  );
+
+  it("ranks such a term as its name word without the comparison, as name search reads it", async () => {
+    expect(await suggested("o>rnithopterr")).toEqual({
+      ...(await suggested("ornithopterr")),
+      query: "o>rnithopterr",
+    });
+  });
 
   it.each([
     ["fact or fiction", "Fact or Fiction"],

@@ -15,6 +15,7 @@ import { cardPrinting, exactNamesOf, flavorNameOf } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readAnyLength, type Part, type Term } from "@/lib/search/reader";
+import { asNameWord } from "@/lib/search/words";
 import type { WordGroup } from "./word-group";
 
 // Names: plain words, quoted phrases, `!` exact names and `name:`, each a `name` term.
@@ -120,18 +121,22 @@ function flavorNameHolds(folded: SQL, test: SQL): SQL {
 // only for these (`lightening -t:instant` gets "lightning", `name:lightening` and
 // `!"lightening bolt"` nothing; Nov 2, 2026). Only those in the "and" at the search's
 // top: not negated, not in an "or", and not in brackets, for which Scryfall offers none
-// (`(lightening bolt) -t:creature`, `t:instant (lightening bolt)`; Nov 3, 2026).
+// (`(lightening bolt) -t:creature`, `t:instant (lightening bolt)`; Nov 3, 2026). A term
+// search reads as the name word of its whole text (asNameWord) is one: o>rnithopterr
+// (LOC-169).
 function typedNameWords(search: Part): Term[] {
-  return topParts(search).filter(
+  return topParts(search).filter((part): part is Term => {
+    if (part.type !== "term") return false;
+    const word = asNameWord(part) ?? part;
     // Typed with no word before it, as `name:` is.
-    (part): part is Term =>
-      part.type === "term" &&
-      part.word === "name" &&
-      part.typed === "" &&
-      !part.exact &&
-      part.form !== "regex" &&
-      !part.negated,
-  );
+    return (
+      word.word === "name" &&
+      word.typed === "" &&
+      !word.exact &&
+      word.form !== "regex" &&
+      !word.negated
+    );
+  });
 }
 
 // The parts of the "and" at the search's top, or the search itself.
@@ -198,7 +203,9 @@ async function suggestedName(
   words: Term[],
   extras: SQL,
 ): Promise<string | undefined> {
-  const typedWords = words.map((word) => word.value).join(" ");
+  // A name word asNameWord makes is compared without its comparison, which no name holds:
+  // o>rnithopterr as ornithopterr.
+  const typedWords = words.map(({ typed, value }) => `${typed}${value}`).join(" ");
   const typed = sql`${typedWords}::text`;
   const spaced = unaccentedLower(typed);
   const folded = foldName(typed);
@@ -207,7 +214,10 @@ async function suggestedName(
   const foldedFace = foldName(face);
   const score = sql`similarity(${spaced}, ${spacedFace})`;
   const faces = sql`unnest(string_to_array(${cardPrinting.name}, ' // ') || ${cardPrinting.name})`;
-  const wordsMatch = sql.join(words.map(nameCondition), sql` AND `);
+  const wordsMatch = sql.join(
+    words.map((word) => nameCondition(asNameWord(word) ?? word)),
+    sql` AND `,
+  );
   const query = sql`
     SELECT face AS name FROM (
       SELECT face, ${score} AS score

@@ -1114,6 +1114,20 @@ describe("did you mean", () => {
     expect(await suggestion('"lightening bolt"')).toBe("Lightning Bolt");
   });
 
+  // Search reads o>rmendahl as the name word of its whole text (asNameWord; LOC-169).
+  it("reads a term search reads as a name word as one", async () => {
+    const result = await search(database.db, { text: "o>rmendahl profane prnce t:creature" });
+    expect(result).toMatchObject({
+      ok: true,
+      didYouMean: {
+        name: "Ormendahl, Profane Prince",
+        search: "ormendahl, profane prince t:creature",
+      },
+    });
+    expect(await suggestion("-o>rmendahl profane prnce")).toBeUndefined();
+    expect(await suggestion("o>rmendahl profane prince")).toBeUndefined();
+  });
+
   it("suggests beside an ignored word, but not for a refused search", async () => {
     expect(await suggestion("lightening bolt cube:vintage")).toBe("Lightning Bolt");
     expect(await suggestion("cube:vintage")).toBe("refused (all-ignored)");
