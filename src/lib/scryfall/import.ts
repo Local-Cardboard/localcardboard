@@ -16,15 +16,14 @@ import {
   type ScryfallSnapshot,
 } from "@/db/scryfall";
 import { drainRows, type ImportDb, type Stager } from "@/db/staging";
-import { withDownloadFolder } from "@/lib/http-client";
+import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
 import { fetchBulkListing, fetchSets, fetchSymbols, fetchTypeCatalogs, typeCounts } from "./api";
-import type { ScryfallClient } from "./client";
 import { PrintingTally, readPrintings, type ReadingCounts } from "./printings";
 import type { BulkListing } from "./shapes";
 
 export interface ImportOptions extends ImportFlags {
   db: ImportDb;
-  client: ScryfallClient;
+  client: HttpClient;
 }
 
 // How a run ended. An unchanged card file's run still refreshed sets, symbols and types.
@@ -39,7 +38,7 @@ interface ScryfallFile extends Omit<ScryfallSnapshot, "cardFile"> {
 }
 
 // The import and --check share this reader. M5 downloads new or redrawn symbols here (decision 48).
-function scryfallReader(client: ScryfallClient) {
+function scryfallReader(client: HttpClient) {
   const tally = new PrintingTally();
   return {
     tally,
@@ -67,7 +66,7 @@ function scryfallReader(client: ScryfallClient) {
 
 // Even when the Default Cards file is unchanged, refresh sets, symbols and types.
 function scryfallSource(
-  client: ScryfallClient,
+  client: HttpClient,
 ): ImportSource<ScryfallFile, ScryfallCounts, ScryfallCounts> {
   const reader = scryfallReader(client);
   const { tally } = reader;
@@ -104,7 +103,7 @@ export interface CheckReport extends ReadingCounts {
 
 // `--check`: the run's own reader against the real file, its printings drained instead
 // of staged, and nothing written to the database.
-export async function checkScryfall(client: ScryfallClient): Promise<CheckReport> {
+export async function checkScryfall(client: HttpClient): Promise<CheckReport> {
   const { tally, find, read } = scryfallReader(client);
   const file = await find();
   await read(file, drainRows);

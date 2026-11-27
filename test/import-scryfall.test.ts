@@ -9,9 +9,8 @@ import {
   digitalPrinting,
   importRun,
 } from "@/db/schema";
-import { userAgent } from "@/lib/http-client";
+import { userAgent, createHttpClient } from "@/lib/http-client";
 import { TYPE_CATALOGS } from "@/lib/scryfall/api";
-import { createScryfallClient } from "@/lib/scryfall/client";
 import { checkScryfall, importScryfall, type ImportOptions } from "@/lib/scryfall/import";
 import { runCommand, steadyOutput } from "./command";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
@@ -52,7 +51,7 @@ function run(
 ) {
   return importScryfall({
     db: database.db,
-    client: createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 }),
+    client: createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
     ...options,
   });
 }
@@ -862,9 +861,7 @@ describe("picture links", () => {
 
 describe("--check", () => {
   const check = (fake: ReturnType<typeof fakeScryfall>) =>
-    checkScryfall(
-      createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 }),
-    );
+    checkScryfall(createHttpClient({ fetch: fake.fetch, sleep: async () => {} }));
 
   it("reads Scryfall's files and reports what it read, writing nothing", async () => {
     // Two printings in sets Scryfall doesn't list, and one odd record.

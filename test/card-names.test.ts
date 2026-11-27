@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardName } from "@/db/card-names";
 import { cardPrinting } from "@/db/schema";
-import { createScryfallClient } from "@/lib/scryfall/client";
+import { createHttpClient } from "@/lib/http-client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { editedLine, suggestCardLines, suggestSetLines } from "./search-fixtures";
@@ -63,10 +63,9 @@ const printings = [
 ].map(lineNamed);
 
 function importRun(fake: ReturnType<typeof fakeScryfall>, allowMissing = false) {
-  const client = createScryfallClient({
+  const client = createHttpClient({
     fetch: fake.fetch,
     sleep: async () => {},
-    minApiIntervalMs: 0,
   });
   return importScryfall({ db: database.db, client, allowMissing });
 }

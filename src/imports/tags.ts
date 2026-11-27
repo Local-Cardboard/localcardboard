@@ -32,13 +32,13 @@
 //                                          loaded is skipped, so on a same-day rerun it
 //                                          reaches only the one the brake stopped
 import { describeOdd } from "@/lib/odd-records";
-import { createScryfallClient } from "@/lib/scryfall/client";
+import { createHttpClient } from "@/lib/http-client";
 import { checkTags, importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
 import { TAG_KINDS } from "@/lib/scryfall/shapes";
 import { TAG_FILES } from "@/lib/scryfall/tags";
 import { printRunReportLine, runImportCommand } from "./command";
 
-const client = createScryfallClient();
+const client = createHttpClient();
 
 await runImportCommand("import:tags", {
   check: async () => {

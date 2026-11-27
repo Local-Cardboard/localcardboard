@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { userAgent } from "@/lib/http-client";
-import { searchScryfall, waitForTurn } from "@/lib/scryfall/search";
+import { createHttpClient, userAgent } from "@/lib/http-client";
+import { SCRYFALL_GAP_MS } from "@/lib/http-client/scryfall-pace";
+import { searchScryfall } from "@/lib/scryfall/search";
 import { runCommand } from "./command";
 import { fixtureLines, ids, line } from "./scryfall-fixtures";
 
@@ -25,6 +26,9 @@ function recording(response: () => Response) {
   };
   return { fetch, calls };
 }
+
+const fakeClient = (fetch: typeof globalThis.fetch) =>
+  createHttpClient({ fetch, sleep: async () => {} });
 
 describe("searchScryfall", () => {
   it("sends the query with our User-Agent and an Accept header, and reads the answer", async () => {
@@ -55,7 +59,7 @@ describe("searchScryfall", () => {
       }),
     );
 
-    const answer = await searchScryfall("t:elf kw:fly", { fetch, sleep: async () => {} });
+    const answer = await searchScryfall(fakeClient(fetch), "t:elf kw:fly");
 
     expect(answer).toEqual({
       total: 2,
@@ -97,9 +101,7 @@ describe("searchScryfall", () => {
       json({ object: "list", total_cards: 0, has_more: false, data: [] }),
     );
 
-    await searchScryfall("t:pest", {
-      fetch,
-      sleep: async () => {},
+    await searchScryfall(fakeClient(fetch), "t:pest", {
       unique: "prints",
       includeExtras: true,
     });
@@ -114,7 +116,7 @@ describe("searchScryfall", () => {
       json({ object: "list", total_cards: 176, has_more: true, data: [] }),
     );
 
-    const answer = await searchScryfall("t:pest", { fetch, sleep: async () => {}, page: 2 });
+    const answer = await searchScryfall(fakeClient(fetch), "t:pest", { page: 2 });
 
     expect(new URL(calls[0]!.url).searchParams.get("page")).toBe("2");
     expect(answer).toEqual({ total: 176, warnings: [], cards: [], hasMore: true });
@@ -135,7 +137,7 @@ describe("searchScryfall", () => {
       ),
     );
 
-    const answer = await searchScryfall("kw:fly", { fetch, sleep: async () => {} });
+    const answer = await searchScryfall(fakeClient(fetch), "kw:fly");
 
     expect(answer).toEqual({
       total: 0,
@@ -158,7 +160,7 @@ describe("searchScryfall", () => {
       ),
     );
 
-    const answer = await searchScryfall("kw:zzz", { fetch, sleep: async () => {} });
+    const answer = await searchScryfall(fakeClient(fetch), "kw:zzz");
 
     expect(answer).toEqual({
       total: 0,
@@ -183,7 +185,7 @@ describe("searchScryfall", () => {
       ),
     );
 
-    const answer = await searchScryfall("include:extras", { fetch, sleep: async () => {} });
+    const answer = await searchScryfall(fakeClient(fetch), "include:extras");
 
     expect(answer).toMatchObject({
       total: 0,
@@ -214,7 +216,7 @@ describe("searchScryfall", () => {
       () => new Response(page, { status: 400, headers: { "Content-Type": "text/html" } }),
     );
 
-    const answer = await searchScryfall("goblin\0", { fetch, sleep: async () => {} });
+    const answer = await searchScryfall(fakeClient(fetch), "goblin\0");
 
     expect(answer).toEqual({
       total: 0,
@@ -235,7 +237,7 @@ describe("searchScryfall", () => {
         }),
     );
 
-    const answer = await searchScryfall("goblin\0", { fetch, sleep: async () => {} });
+    const answer = await searchScryfall(fakeClient(fetch), "goblin\0");
 
     expect(answer).toMatchObject({ total: 0, details: "Bad Request", refused: true });
   });
@@ -246,7 +248,7 @@ describe("searchScryfall", () => {
       json({ object: "list", total_cards: 0, warnings: [warning], data: [] }),
     );
 
-    const answer = await searchScryfall("kw:x", { fetch, sleep: async () => {} });
+    const answer = await searchScryfall(fakeClient(fetch), "kw:x");
 
     expect(answer).toEqual({ total: 0, warnings: [warning], cards: [] });
   });
@@ -254,52 +256,7 @@ describe("searchScryfall", () => {
   it("fails on any other error", async () => {
     const { fetch } = recording(() => json({ object: "error", status: 422, details: "?" }, 422));
 
-    await expect(searchScryfall("t:pest", { fetch, sleep: async () => {} })).rejects.toThrow(
-      "HTTP 422",
-    );
-  });
-});
-
-describe("waitForTurn", () => {
-  let dir: string;
-  beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "scryfall-turn-"));
-  });
-  afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  it("goes at once when no request was made before, and claims its slot", async () => {
-    const stamp = join(dir, "last");
-    const waited: number[] = [];
-
-    await waitForTurn(stamp, 1000, { now: () => 5000, sleep: async (ms) => void waited.push(ms) });
-
-    expect(waited).toEqual([]);
-    expect(await readFile(stamp, "utf8")).toBe("5000");
-  });
-
-  // Each run of the command is its own process, so the gap is kept through a file.
-  it("waits out the gap after another run's request", async () => {
-    const stamp = join(dir, "last");
-    await writeFile(stamp, "4600");
-    const waited: number[] = [];
-
-    await waitForTurn(stamp, 1000, { now: () => 5000, sleep: async (ms) => void waited.push(ms) });
-
-    expect(waited).toEqual([600]);
-    expect(await readFile(stamp, "utf8")).toBe("5600");
-  });
-
-  it("claims the next free slot before waiting, so a run starting meanwhile queues behind it", async () => {
-    const stamp = join(dir, "last");
-    await writeFile(stamp, "4600");
-    const sleep = async () => {};
-
-    await waitForTurn(stamp, 1000, { now: () => 5000, sleep });
-    await waitForTurn(stamp, 1000, { now: () => 5000, sleep });
-
-    expect(await readFile(stamp, "utf8")).toBe("6600");
+    await expect(searchScryfall(fakeClient(fetch), "t:pest")).rejects.toThrow("HTTP 422");
   });
 });
 
@@ -307,20 +264,22 @@ describe("waitForTurn", () => {
 // puts in place of the network, never the real one. Its HOME is a folder of its own, so it
 // keeps the gap between searches in a file of its own, not the one real runs share.
 describe("npm run scryfall:search", { timeout: 20_000 }, () => {
-  let home: string;
+  // The requests the stand-in got, and the folder their turns are taken in: real turns on
+  // the real clock, away from the machine's own folder.
+  let folder: string;
   let requestLog: string;
   beforeEach(async () => {
-    home = await mkdtemp(join(tmpdir(), "scryfall-search-home-"));
-    requestLog = join(home, "requests.jsonl");
+    folder = await mkdtemp(join(tmpdir(), "scryfall-search-"));
+    requestLog = join(folder, "requests.jsonl");
   });
   afterEach(async () => {
-    await rm(home, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true });
   });
 
   const run = (scryfall: { lines: string[]; cardsPerPage?: number }, ...args: string[]) =>
     runCommand("src/tools/scryfall-search.ts", args, {
       downloads: { scryfall },
-      env: { HOME: home, FAKE_REQUEST_LOG: requestLog },
+      env: { FAKE_SCRYFALL_PACE: join(folder, "pace"), FAKE_REQUEST_LOG: requestLog },
     });
 
   const requests = async () =>
@@ -377,11 +336,8 @@ describe("npm run scryfall:search", { timeout: 20_000 }, () => {
       expect(url.searchParams.get("q")).toBe("(t:pest) game:paper");
       expect(url.searchParams.get("unique")).toBe("prints");
     }
-    // waitForTurn holds each search until a second after the time the one before it
-    // reserved; one sent a few milliseconds after its own time shortens the next gap by
-    // as much.
     for (const [i, { at }] of sent.slice(1).entries()) {
-      expect(at - sent[i]!.at).toBeGreaterThanOrEqual(900);
+      expect(at - sent[i]!.at).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
     }
   });
 
