@@ -11,7 +11,7 @@ Two locks space Moxfield calls, and both must allow a call before it is sent. In
 
 - At most one call a second, or Moxfield's firewall bans our server's address and revokes the user-agent (Moxfield's terms, Nov 6, 2026, `docs/architecture.md` §6). 1,100 ms leaves 100 ms for clocks that disagree. Counting from the end of one call to the start of the next keeps two calls a second apart even when the first is slow.
 - Whether production runs bare Node or Docker is not decided (Ronny, Nov 24, 2026), and a pause must survive a restart (Ronny, Nov 24, 2026, so that a deploy a minute after a 429 cannot call Moxfield again). A file on disk or a Unix socket depends on how the containers are laid out. Postgres is already on the server (decision 2), and a rolling deploy's two processes both reach it.
-- Each transaction takes about a millisecond, and the lease frees the row if a process dies mid-call. Holding a lock open for a call of up to 5 seconds would tie up a connection, and this server allows 20.
+- Each transaction takes about a millisecond, and the lease frees the row if a process dies mid-call. Holding a lock open for a call of up to 5 seconds would tie up a connection, and this server allowed 20 (60 since Nov 27, 2026, 57 of them for non-superusers).
 - The monotonic clock can't jump when the wall clock is set, and the gate answers without a query while calls come too fast.
 - Moxfield answers `cache-control: no-store` (`docs/research/moxfield-api.md`, "The response"). Players may check unlisted decks, which must not be kept (decision 126). A deck's prices change between two calls, so a cached copy is stale anyway.
 - Coalescing two requests for one deck in flight spends one call for both, and keeps nothing once the call ends.
@@ -29,3 +29,7 @@ The costs:
 - Every call costs two short transactions on the database the site uses.
 - A process that dies mid-call blocks every Moxfield call for up to 8 seconds, until its lease ends.
 - A player who sends the same Moxfield link twice, once the first call has ended, spends two calls.
+
+**Changes:**
+
+- Nov 27, 2026, corrected (LOC-91; Ronny raised the server's connection limit from 20 to 60): this server allows 60 connections, 57 of them to non-superusers. The decision stands, as a lock held through a call of up to 5 seconds still ties up a connection the site shares with every other session.
