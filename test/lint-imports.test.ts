@@ -30,6 +30,20 @@ const otherFetch = [
   "export const take = (options: { fetch?: typeof fetch }) => options.fetch;",
 ];
 const localFetch = 'export const get = () => fetch("http://127.0.0.1:3000/");';
+// Next runs a page, layout, template and default, and a route handler, on the server.
+const pageFetch = ["fetch", "globalThis.fetch"].map(
+  (call) =>
+    `export default async function Page() {\n  await ${call}("https://api.scryfall.com/sets");\n  return null;\n}`,
+);
+const pages = [
+  "src/app/page.tsx",
+  "src/app/layout.tsx",
+  "src/app/decks/template.tsx",
+  "src/app/decks/default.tsx",
+];
+const routeFetch = ["fetch", "globalThis.fetch"].map(
+  (call) => `export const GET = () => ${call}("https://api.scryfall.com/sets");`,
+);
 const ownCommandLine = [
   'import { parseArgs } from "node:util";\nparseArgs({ options: {} });',
   'import { connectForImport } from "@/db/client";\nconnectForImport();',
@@ -102,7 +116,10 @@ const cases = [
   ...globalFetch.flatMap((code) => [
     { path: "src/lib/mtgjson/files.ts", code },
     { path: "src/imports/prices.ts", code },
+    { path: "src/tools/scryfall-search.ts", code },
   ]),
+  ...pages.flatMap((path) => pageFetch.map((code) => ({ path, code }))),
+  ...routeFetch.map((code) => ({ path: "src/app/api/search/route.ts", code })),
   ...otherFetch.map((code) => ({ path: "src/lib/scryfall/search.ts", code })),
   { path: "src/lib/http-client/index.ts", code: localFetch },
   { path: "src/tools/dev-server.ts", code: localFetch },
@@ -136,15 +153,29 @@ describe("HTTP from the server code", () => {
   it.each(globalFetch)("refuses the global fetch outside createHttpClient: %s", (code) => {
     expect(errors("src/lib/mtgjson/files.ts", code)).toEqual([HTTP]);
     expect(errors("src/imports/prices.ts", code)).toEqual([HTTP]);
+    expect(errors("src/tools/scryfall-search.ts", code)).toEqual([HTTP]);
+  });
+
+  it.each(pages)("refuses it in %s, which Next runs on the server", (path) => {
+    for (const code of pageFetch) expect(errors(path, code), code).toEqual([HTTP]);
+  });
+
+  it("refuses it in a route handler", () => {
+    for (const code of routeFetch) {
+      expect(errors("src/app/api/search/route.ts", code), code).toEqual([HTTP]);
+    }
+  });
+
+  it("refuses it in the tools, a local page included", () => {
+    expect(errors("src/tools/dev-server.ts", localFetch)).toEqual([HTTP]);
   });
 
   it.each(otherFetch)("allows a fetch that isn't the global one, and its type: %s", (code) => {
     expect(errors("src/lib/scryfall/search.ts", code)).toEqual([]);
   });
 
-  it("allows it in createHttpClient, and in the dev tools that wait on a local page", () => {
+  it("allows it in createHttpClient", () => {
     expect(errors("src/lib/http-client/index.ts", localFetch)).toEqual([]);
-    expect(errors("src/tools/dev-server.ts", localFetch)).toEqual([]);
   });
 });
 
