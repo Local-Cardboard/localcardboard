@@ -8,6 +8,16 @@ name: Motion score
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    # Only a PR that changes a file the checkout below takes, or this
+    # workflow, runs the score: any other PR's score is main's. No rule on
+    # main requires this check, so a PR the filter skips still merges
+    # (decision 21). test/motion-score-paths.test.ts fails when these paths
+    # and the checkout's patterns disagree.
+    paths:
+      - "src/app/**"
+      - "src/components/**"
+      - "!src/components/ui/**"
+      - ".github/workflows/transitions-agent.yml"
 
 permissions:
   contents: read
@@ -24,15 +34,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Check out source
+      - name: Check out the site's own UI
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Leave out stock shadcn components
-        # The agent has no setting to skip a folder, and src/components/ui
-        # holds only shadcn's files as its CLI writes them. Removed from this
-        # checkout only, so the score is our own code's.
-        run: rm -rf src/components/ui
+          # The agent has no setting to skip a folder, and it reads every
+          # .ts, .js and stylesheet it finds, the database code and test
+          # helpers too. So the checkout takes only the site's own UI, and
+          # leaves out src/components/ui, which holds only shadcn's files as
+          # its CLI writes them.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /src/app/
+            /src/components/
+            !/src/components/ui/
       - name: Score the motion
         # Pinned to a commit: the action gets this workflow's token.
         uses: Jakubantalik/transitions.dev/agent@add5b467b13be16664d10fd888330ce2f3288b07 # main, Nov 19, 2026
