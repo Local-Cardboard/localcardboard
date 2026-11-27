@@ -176,35 +176,3 @@ export const researchNoteIsWords = [
   ...["storageland", "tangoland", "battleland", "tricycleland", "trikeland", "triome"],
   "triland",
 ];
-
-// Each M8 ticket's unbuilt search words, copied by hand from the ticket (#37–#50,
-// #55–#57, split from #38, #63–#68, split from #39, and #70–#74, split from #40), so
-// the test checks words.ts against the tickets, not itself. `word` is a search word,
-// `word:value` one of its listed values; aliases go with their owner.
-export const ticketWords: Record<number, string> = {
-  // #40, split into #70 to #74: sets, collector numbers, set types and oracle IDs
-  // (#70), blocks and set groups (#71), rarity and EDHREC rank (#72), formats and
-  // games (#73), and dates (#74) are built.
-  // #41, built in three parts from #78: artists (#78), watermarks, borders and stamps
-  // (#79), and frames (#80) are built.
-  // #42, built in four parts from #123: print counts (#123) are built.
-  // Reprint, unique, first print and paper art (#125) are built.
-  // in: (#124) and new printings (#126) are built.
-  // #44, split into #127 to #132: the first land nicknames (#127), eight more (#128)
-  // and the commander roles (#130) are built, and the last nine land nicknames (#129)
-  // and the card shapes (#131) are built too, and the printing nicknames (#132).
-  // #46, split into #117 to #122: function tags (#117) and art tags (#118) by slug are
-  // built.
-  // #47, split into #107 to #110: the finishes (#107), languages (#108), prices (#109)
-  // and shops (#110) are built.
-  // #48, split into #133 to #147: prefer:best, oldest and newest (#136) are built, and
-  // prefer:promo, default, atypical, universesbeyond and notuniversesbeyond (#137).
-  // unique:cards and unique:prints (#138) are built, and unique:art (#139).
-  // order:name, cmc and released, and direction:asc and desc (#140) are built.
-  // order:power, toughness and edhrec (#141) are built, and rarity, set and artist (#142).
-  // order:color (#143) is built.
-  // order:penny and spoiled (#146) are built.
-  // order:imageupdated stays unknown, as on Scryfall (#147).
-  // prefer:usd-low and usd-high, and cheapest:usd (#144) are built.
-  // order:usd and order:shopprice (#145) are built.
-};

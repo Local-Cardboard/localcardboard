@@ -156,6 +156,7 @@ describe("game", () => {
   it("finds nothing for Scryfall's other games, with no warning", async () => {
     // Scryfall: game:astral and game:sega find nothing, with no warning (Oct 30, 2026).
     expect(await names("game:astral")).toEqual([]);
+    expect(await names("game:sega")).toEqual([]);
     expect((await find("game:sega")).warnings).toEqual([]);
   });
 

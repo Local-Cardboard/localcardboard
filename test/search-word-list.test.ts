@@ -3,7 +3,6 @@ import { WORD_GROUPS } from "@/db/search/engine";
 import { representativeOrder } from "@/db/search/representative";
 import { readSearch } from "@/lib/search/reader";
 import { searchWords, type ValueSpec } from "@/lib/search/words";
-import { ticketWords } from "./search-words";
 
 // Every entry in the word list whose treatment search can reach: each word, unless
 // all its values come from its list, and each listed value.
@@ -16,37 +15,11 @@ function entries(): [string, ValueSpec][] {
   ]);
 }
 
-// M8's tickets: #37–#50, the three parts #38 was split into, the six #39 was, and
-// the five #40 was.
-const M8_TICKETS = [
-  ...Array.from({ length: 14 }, (_, i) => 37 + i),
-  ...[55, 56, 57],
-  ...[63, 64, 65, 66, 67, 68],
-  ...[70, 71, 72, 73, 74],
-];
-
-describe("each unbuilt search word names its ticket", () => {
-  it("names an M8 ticket on every unbuilt word and value, and on no other", () => {
-    for (const [entry, spec] of entries()) {
-      if (spec.built || spec.noData) {
-        expect(spec.ticket, entry).toBeUndefined();
-      } else {
-        expect(M8_TICKETS, entry).toContain(spec.ticket);
-      }
-    }
-  });
-
-  it("names the ticket that lists the word", () => {
-    const expected = Object.entries(ticketWords).flatMap(([ticket, list]) =>
-      list
-        .trim()
-        .split(/\s+/)
-        .map((entry): [string, number] => [entry, Number(ticket)]),
-    );
-    const tagged = entries()
-      .filter(([, spec]) => spec.ticket !== undefined)
-      .map(([entry, spec]): [string, number] => [entry, spec.ticket!]);
-    expect(Object.fromEntries(tagged)).toEqual(Object.fromEntries(expected));
+describe("the search word list", () => {
+  // Search answers every word and value our data can, so none is left unmarked.
+  it("marks every word and value either built or as having no data", () => {
+    const marked = entries().map(([entry, spec]) => [entry, spec.built === true, !!spec.noData]);
+    expect(marked.filter(([, built, noData]) => built === noData)).toEqual([]);
   });
 
   // Many groups add is: words, so two could claim one value, and one group's condition
@@ -91,23 +64,6 @@ describe("each unbuilt search word names its ticket", () => {
     for (const [value, spec] of Object.entries(searchWords.prefer?.values ?? {})) {
       if (spec.built) expect(() => representativeOrder(value), value).not.toThrow();
       else expect(() => representativeOrder(value), value).toThrow();
-    }
-  });
-
-  // Every word and value that still names a ticket, so building one never breaks a
-  // fixed list of examples.
-  it("still shows an unbuilt word as not built yet", () => {
-    const unbuilt = entries()
-      .filter(([, spec]) => spec.ticket !== undefined)
-      .map(([entry]) => {
-        if (entry.includes(":")) return entry;
-        const comparison = searchWords[entry]?.comparisons?.[0] ?? ":";
-        return `${entry}${comparison}x`;
-      });
-    for (const text of unbuilt) {
-      const reading = readSearch(text);
-      if (!reading.ok || reading.root?.type !== "term") throw new Error(text);
-      expect(reading.root.treatment, text).toEqual({ kind: "not-built", reason: "not built yet" });
     }
   });
 });

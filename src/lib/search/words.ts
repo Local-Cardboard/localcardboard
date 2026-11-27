@@ -1,10 +1,9 @@
 // Every search word in Scryfall's search syntax, with its aliases (research note
 // docs/research/scryfall-search.md, §1 and §4), plus our own (decisions 68 and 73),
 // and how search treats each today. A word our data can't answer is ignored with
-// its reason, and the rest of the search runs (decision 56). A word not built yet is
-// ignored as "not built yet" and names the ticket that builds it (`ticket: 42`); since
-// M8 every word is built or has no data. Building a word marks it `built`;
-// docs/agents/search-words.md has the steps and the pieces to reuse.
+// its reason, and the rest of the search runs (decision 56). Every other word is
+// built, and marked `built`; docs/agents/search-words.md has the steps and the pieces
+// to reuse.
 import { readColours, readProducedMana, withoutMarks } from "./colours";
 import { readDate } from "./dates";
 import { readLanguage } from "./languages";
@@ -33,7 +32,7 @@ type WordKind = "printing" | "display-option";
 // "replaced" is a display option a later one of the same word replaces (prefer:).
 export type Treatment =
   | { kind: "searched" }
-  | { kind: "no-data" | "not-built" | "unknown" | "invalid" | "replaced"; reason: string };
+  | { kind: "no-data" | "unknown" | "invalid" | "replaced"; reason: string };
 
 export interface ValueSpec {
   aliases?: string[];
@@ -41,8 +40,6 @@ export interface ValueSpec {
   // Why our data can't answer it.
   noData?: string;
   built?: boolean;
-  // The ticket that builds it, until it is built.
-  ticket?: number;
 }
 
 interface WordSpec extends ValueSpec {
@@ -789,11 +786,9 @@ function spellings(
 }
 
 export const SEARCHED: Treatment = { kind: "searched" };
-const NOT_BUILT: Treatment = { kind: "not-built", reason: "not built yet" };
 
 function treatment(spec: ValueSpec): Treatment {
-  if (spec.noData) return { kind: "no-data", reason: spec.noData };
-  return spec.built ? SEARCHED : NOT_BUILT;
+  return spec.noData ? { kind: "no-data", reason: spec.noData } : SEARCHED;
 }
 
 function readValue(marks: RegExp | undefined, value: string): string {
