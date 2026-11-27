@@ -24,10 +24,28 @@ const globalFetch = [
   "export const pick = (options: { fetch?: typeof fetch }) => options.fetch ?? fetch;",
   'export const get = () => globalThis.fetch("https://mtgjson.com/api/v5/Meta.json");',
 ];
+// The global fetch reached through a global object: Node's global, a chain of them, a
+// TypeScript wrapper, a computed member, destructuring.
+const throughGlobalObject = [
+  'export const get = () => global.fetch("https://api.scryfall.com/sets");',
+  'export const get = () => global["fetch"]("https://api.scryfall.com/sets");',
+  'export const get = () => window.window.fetch("https://api.scryfall.com/sets");',
+  'export const get = () => globalThis.self["fetch"]("https://api.scryfall.com/sets");',
+  'export const get = () => self[`fetch`]("https://api.scryfall.com/sets");',
+  'export const get = () => (window.window as Window).fetch("https://api.scryfall.com/sets");',
+  'export const get = () => globalThis!.fetch("https://api.scryfall.com/sets");',
+  "export const { fetch } = globalThis;",
+  "export const { fetch: get } = global;",
+  "export const { window: { fetch: get } } = globalThis;",
+  "export const take = (to: { fetch?: unknown }) => ({ fetch: to.fetch } = window);",
+  "export const pick = ({ fetch: get } = self.window) => get;",
+];
 const otherFetch = [
   "export type Options = { fetch?: typeof fetch };",
+  "export type Fetch = typeof globalThis.fetch;",
   "export const call = (fetch: (url: string) => void) => fetch('x');",
   "export const take = (options: { fetch?: typeof fetch }) => options.fetch;",
+  "export const take = (window: { fetch: () => void }) => window.fetch;",
 ];
 const localFetch = 'export const get = () => fetch("http://127.0.0.1:3000/");';
 // Next runs a page, layout, template and default, and a route handler, on the server.
@@ -51,12 +69,29 @@ const serverModules = [
   { path: "src/components/shop-stock.tsx", directive: "" },
 ];
 // A module that starts with "use client" runs in the browser, where createHttpClient
-// can't, and calls our own routes with the bare fetch.
-const clientFetch = '"use client";\nexport const suggest = () => fetch("/api/suggest?q=bolt");';
-const clientGlobalFetch =
-  '"use client";\nexport const suggest = () => window.fetch("/api/suggest?q=bolt");';
+// can't, and calls our own routes with the bare fetch: an address of one slash and a
+// path. Anything else could send the player's browser to Scryfall's API.
+const clientModules = ["src/components/name-search.tsx", "src/app/decks/deck-form.tsx"];
+const USE_CLIENT = '"use client";\n';
+const ownRoutes = [
+  'export const suggest = () => fetch("/api/suggest?q=bolt");',
+  "export const suggest = (q: string) => fetch(`/api/suggest?q=${q}`);",
+  'export const suggest = (signal: AbortSignal) => fetch("/api/suggest?q=bolt", { signal });',
+];
+const otherAddresses = [
+  'export const get = () => fetch("https://api.scryfall.com/sets");',
+  "export const get = (id: string) => fetch(`https://api.scryfall.com/cards/${id}`);",
+  // A second slash or a backslash starts another host, and a tab or newline is dropped.
+  'export const get = () => fetch("//api.scryfall.com/sets");',
+  'export const get = () => fetch("/\\\\api.scryfall.com/sets");',
+  'export const get = () => fetch("/\\t/api.scryfall.com/sets");',
+  "export const get = (path: string) => fetch(`/${path}`);",
+  "export const get = (url: string) => fetch(url);",
+  "export const get = fetch;",
+  'export const suggest = () => window.fetch("/api/suggest?q=bolt");',
+];
 const BARE_FETCH = expect.stringContaining(
-  'Browser code calls the bare fetch, in a module that starts with "use client".',
+  'Browser code, in a module that starts with "use client", calls the bare fetch with one of our own routes',
 );
 const ownCommandLine = [
   'import { parseArgs } from "node:util";\nparseArgs({ options: {} });',
@@ -137,9 +172,17 @@ const cases = [
   ...serverModules.flatMap(({ path, directive }) =>
     globalFetch.map((code) => ({ path, code: directive + code })),
   ),
-  ...["src/components/name-search.tsx", "src/app/decks/deck-form.tsx"].flatMap((path) =>
-    [clientFetch, clientGlobalFetch].map((code) => ({ path, code })),
+  ...throughGlobalObject.flatMap((code) => [
+    { path: "src/lib/mtgjson/files.ts", code },
+    { path: "src/imports/prices.ts", code },
+  ]),
+  ...clientModules.flatMap((path) =>
+    [...ownRoutes, ...otherAddresses, ...throughGlobalObject].map((code) => ({
+      path,
+      code: USE_CLIENT + code,
+    })),
   ),
+  ...ownRoutes.map((code) => ({ path: "src/components/shop-stock.tsx", code })),
   ...otherFetch.map((code) => ({ path: "src/lib/scryfall/search.ts", code })),
   { path: "src/lib/http-client/index.ts", code: localFetch },
   { path: "src/tools/dev-server.ts", code: localFetch },
@@ -192,13 +235,26 @@ describe("HTTP from the server code", () => {
     }
   });
 
-  it.each(["src/components/name-search.tsx", "src/app/decks/deck-form.tsx"])(
-    "allows the bare fetch in %s when it starts with use client, and only the bare one",
-    (path) => {
-      expect(errors(path, clientFetch)).toEqual([]);
-      expect(errors(path, clientGlobalFetch)).toEqual([BARE_FETCH]);
-    },
-  );
+  it.each(throughGlobalObject)("refuses it through a global object: %s", (code) => {
+    expect(errors("src/lib/mtgjson/files.ts", code)).toEqual([HTTP]);
+    expect(errors("src/imports/prices.ts", code)).toEqual([HTTP]);
+  });
+
+  it.each(clientModules)("allows %s, starting with use client, our own routes", (path) => {
+    for (const code of ownRoutes) expect(errors(path, USE_CLIENT + code), code).toEqual([]);
+  });
+
+  it.each(clientModules)("refuses %s, starting with use client, any other fetch", (path) => {
+    for (const code of [...otherAddresses, ...throughGlobalObject]) {
+      expect(errors(path, USE_CLIENT + code), code).toEqual([BARE_FETCH]);
+    }
+  });
+
+  it("refuses our own routes in server code", () => {
+    for (const code of ownRoutes) {
+      expect(errors("src/components/shop-stock.tsx", code), code).toEqual([HTTP]);
+    }
+  });
 
   it("refuses it in the tools, a local page included", () => {
     expect(errors("src/tools/dev-server.ts", localFetch)).toEqual([HTTP]);

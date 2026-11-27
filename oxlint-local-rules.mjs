@@ -61,9 +61,12 @@ const restrictedSyntax = {
 };
 
 // ESLint's no-restricted-globals as ESLint 10 has it: a name in a type (typeof fetch)
-// is not a use. Oxlint's own rule reports it there too (decision 95). Unlike ESLint's,
-// it leaves alone a module that starts with "use client", which runs in the browser
-// (decision 136).
+// is not a use. Oxlint's own rule reports it there too (decision 95). With ESLint's
+// checkGlobalObject always on, it reports the name taken from a global object too, and
+// unlike ESLint's it follows a chain of any global objects (globalThis.window.fetch),
+// sees through a TypeScript wrapper and reads destructuring. In a module that starts with
+// "use client", which runs in the browser, it allows a call to the bare name with one of
+// our own routes, fetch("/api/suggest") (decision 136).
 const TYPE_NODES = new Set([
   "TSTypeReference",
   "TSInterfaceHeritage",
@@ -71,6 +74,80 @@ const TYPE_NODES = new Set([
   "TSTypeQuery",
   "TSQualifiedName",
 ]);
+const GLOBAL_OBJECTS = new Set(["globalThis", "window", "self", "global"]);
+const TS_WRAPPERS = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+]);
+// A path on this site. A second slash or a backslash would start another host
+// (//api.scryfall.com), and the browser drops a tab or newline before reading it.
+const OWN_ROUTE = /^\/[^/\\]/;
+const DROPPED = /[\t\n\r]/g;
+
+/** A member's or a pattern key's name, when the code spells it out. */
+function staticName(node, key) {
+  if (!node.computed) return key.type === "Identifier" ? key.name : undefined;
+  if (key.type === "Literal") return String(key.value);
+  if (key.type === "TemplateLiteral" && key.expressions.length === 0)
+    return key.quasis[0].value.cooked;
+  return undefined;
+}
+
+/** The end of a chain of global objects (window.window), through TypeScript wrappers. */
+function outermostGlobal(node) {
+  const { parent } = node;
+  if (TS_WRAPPERS.has(parent.type)) return outermostGlobal(parent);
+  if (
+    parent.type === "MemberExpression" &&
+    parent.object === node &&
+    GLOBAL_OBJECTS.has(staticName(parent, parent.property))
+  )
+    return outermostGlobal(parent);
+  return node;
+}
+
+/** The keys an object pattern takes, through nested patterns that take a global object. */
+function keysTaken(pattern) {
+  return pattern.properties.flatMap((property) => {
+    if (property.type !== "Property") return [];
+    const name = staticName(property, property.key);
+    const value =
+      property.value.type === "AssignmentPattern" ? property.value.left : property.value;
+    if (GLOBAL_OBJECTS.has(name) && value.type === "ObjectPattern") return keysTaken(value);
+    return [{ node: property.key, name }];
+  });
+}
+
+/** What code takes from a global object: a member, or the keys it is destructured into. */
+function takenFrom(globalObject) {
+  const { parent } = globalObject;
+  if (parent.type === "MemberExpression" && parent.object === globalObject)
+    return [{ node: parent.property, name: staticName(parent, parent.property) }];
+  const pattern =
+    parent.type === "VariableDeclarator" && parent.init === globalObject
+      ? parent.id
+      : ["AssignmentExpression", "AssignmentPattern"].includes(parent.type) &&
+          parent.right === globalObject
+        ? parent.left
+        : undefined;
+  return pattern?.type === "ObjectPattern" ? keysTaken(pattern) : [];
+}
+
+/** fetch("/api/suggest"), or with a template literal that starts with the path. */
+function callsOwnRoute(identifier) {
+  const { parent } = identifier;
+  if (parent.type !== "CallExpression" || parent.callee !== identifier) return false;
+  const [address] = parent.arguments;
+  const text =
+    address?.type === "Literal"
+      ? address.value
+      : address?.type === "TemplateLiteral"
+        ? address.quasis[0].value.cooked
+        : undefined;
+  return typeof text === "string" && OWN_ROUTE.test(text.replace(DROPPED, ""));
+}
 
 const restrictedGlobals = {
   meta: {
@@ -88,22 +165,30 @@ const restrictedGlobals = {
   },
   create(context) {
     const messages = new Map(context.options.map(({ name, message }) => [name, message]));
-    const report = (reference) => {
-      const { identifier } = reference;
-      if (!messages.has(identifier.name) || TYPE_NODES.has(identifier.parent.type)) return;
-      context.report({
-        node: identifier,
-        message: `Unexpected use of '${identifier.name}'. ${messages.get(identifier.name)}`,
-      });
+    const report = (node, name) => {
+      if (!messages.has(name)) return;
+      context.report({ node, message: `Unexpected use of '${name}'. ${messages.get(name)}` });
     };
     return {
       Program(node) {
-        if (node.body.some((statement) => statement.directive === "use client")) return;
+        const browser = node.body.some((statement) => statement.directive === "use client");
         const scope = context.sourceCode.getScope(node);
         // A global the environment declares, and one declared nowhere.
-        for (const variable of scope.variables)
-          if (variable.defs.length === 0) variable.references.forEach(report);
-        scope.through.forEach(report);
+        const references = [
+          ...scope.variables
+            .filter((variable) => variable.defs.length === 0)
+            .flatMap((variable) => variable.references),
+          ...scope.through,
+        ];
+        for (const { identifier } of references) {
+          if (TYPE_NODES.has(identifier.parent.type)) continue;
+          if (GLOBAL_OBJECTS.has(identifier.name)) {
+            for (const taken of takenFrom(outermostGlobal(identifier)))
+              report(taken.node, taken.name);
+          } else if (!(browser && callsOwnRoute(identifier))) {
+            report(identifier, identifier.name);
+          }
+        }
       },
     };
   },
