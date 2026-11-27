@@ -43,6 +43,9 @@ const throughGlobalObject = [
   'const g = window as Window;\nexport const get = () => g["fetch"]("https://api.scryfall.com/sets");',
   "const g = globalThis;\nconst w = g.window;\nexport const { fetch } = w;",
   'const { window: w } = globalThis;\nexport const get = () => w.fetch("https://api.scryfall.com/sets");',
+  'const g = globalThis?.window;\nexport const get = () => g.fetch("https://api.scryfall.com/sets");',
+  'const { window: w = window } = window;\nexport const get = () => w.fetch("https://api.scryfall.com/sets");',
+  'export const { "fetch": get } = globalThis;',
 ];
 // Requests the browser sends without fetch could go anywhere, so lint refuses them in all
 // of src, our own routes included.
@@ -58,6 +61,7 @@ const otherRequests = [
   "export const { navigator: { sendBeacon: beacon } } = window;",
   'const n = navigator;\nexport const beacon = () => n.sendBeacon("https://api.scryfall.com/sets");',
   'const { navigator: n } = self;\nexport const beacon = () => n.sendBeacon("/api/suggest");',
+  'const { "navigator": n } = window;\nexport const beacon = () => n.sendBeacon("/api/suggest");',
 ];
 const otherFetch = [
   "export type Options = { fetch?: typeof fetch };",
@@ -73,6 +77,12 @@ const otherFetch = [
   "export const copy = (text: string) => navigator.clipboard.writeText(text);",
   "const n = window.navigator;\nexport const agent = () => n.userAgent;",
   "export const send = (navigator: { sendBeacon: (url: string) => boolean }) => navigator.sendBeacon('x');",
+  // A default the value never needs, a key with a dot in it, and defaults that read the
+  // const they set.
+  'const { client = window } = { client: { fetch: () => Promise.resolve("cached") } };\nexport const load = () => client.fetch();',
+  'const globals = globalThis as Record<string, unknown>;\nexport const on = () => globals["navigator.sendBeacon"];',
+  "const { window: w = w } = window;\nexport const name = () => w.name;",
+  "const { window: { window: w } = w } = window;\nexport const name = () => w.name;",
 ];
 const localFetch = 'export const get = () => fetch("http://127.0.0.1:3000/");';
 // Next runs a page, layout, template and default, and a route handler, on the server.

@@ -64,9 +64,9 @@ const restrictedSyntax = {
 // is not a use. Oxlint's own rule reports it there too (decision 95). With ESLint's
 // checkGlobalObject always on, it reports the name taken from a global object too, and
 // unlike ESLint's it follows a chain of any global objects (globalThis.window.fetch),
-// sees through a TypeScript wrapper, reads destructuring and follows a const that keeps
-// a global object. A name may be a global's member, navigator.sendBeacon, found the same
-// ways. In a module that starts with "use client", which runs in the browser, it allows a
+// sees through a TypeScript wrapper or a ?. chain, reads destructuring and follows a
+// const that keeps a global object. A name may be a global's member, navigator.sendBeacon,
+// found the same ways. In a module that starts with "use client", which runs in the browser, it allows a
 // call to the bare name with one of our own routes, fetch("/api/suggest") (decision 136).
 const TYPE_NODES = new Set([
   "TSTypeReference",
@@ -76,7 +76,9 @@ const TYPE_NODES = new Set([
   "TSQualifiedName",
 ]);
 const GLOBAL_OBJECTS = new Set(["globalThis", "window", "self", "global"]);
-const TS_WRAPPERS = new Set([
+// What has the value of the expression it wraps: a TypeScript wrapper, or a ?. chain.
+const WRAPPERS = new Set([
+  "ChainExpression",
   "TSAsExpression",
   "TSSatisfiesExpression",
   "TSNonNullExpression",
@@ -89,7 +91,7 @@ const DROPPED = /[\t\n\r]/g;
 
 /** A member's or a pattern key's name, when the code spells it out. */
 function staticName(node, key) {
-  if (!node.computed) return key.type === "Identifier" ? key.name : undefined;
+  if (!node.computed && key.type === "Identifier") return key.name;
   if (key.type === "Literal") return String(key.value);
   if (key.type === "TemplateLiteral" && key.expressions.length === 0)
     return key.quasis[0].value.cooked;
@@ -140,9 +142,10 @@ const restrictedGlobals = {
     );
 
     // A name taken from the global at path ("" for a global object): reported when it is
-    // restricted, else the path it leads to when that holds a restricted name.
+    // restricted, else the path it leads to when that holds a restricted name. A name with
+    // a dot in it is one key, not a path.
     const take = (key, name, path) => {
-      if (name === undefined) return undefined;
+      if (name === undefined || name.includes(".")) return undefined;
       const taken = path === "" ? (GLOBAL_OBJECTS.has(name) ? "" : name) : `${path}.${name}`;
       if (messages.has(taken)) {
         context.report({
@@ -153,11 +156,12 @@ const restrictedGlobals = {
       }
       return taken === "" || holders.has(taken) ? taken : undefined;
     };
-    // An expression whose value is the global at path: a member taken from it, or a
-    // pattern or const it is given to.
+    // An expression whose value is the global at path: a member taken from it, a const
+    // it is given to, or a pattern it is destructured into, where it is also a default
+    // (({ fetch } = window) => fetch). A default given to a const may never be used.
     const follow = (node, path) => {
       const { parent } = node;
-      if (TS_WRAPPERS.has(parent.type)) {
+      if (WRAPPERS.has(parent.type)) {
         follow(parent, path);
       } else if (parent.type === "MemberExpression" && parent.object === node) {
         const taken = take(parent.property, staticName(parent, parent.property), path);
@@ -166,12 +170,15 @@ const restrictedGlobals = {
         give(parent.id, path);
       } else if (
         ["AssignmentExpression", "AssignmentPattern"].includes(parent.type) &&
-        parent.right === node
+        parent.right === node &&
+        parent.left.type === "ObjectPattern"
       ) {
         give(parent.left, path);
       }
     };
-    // A pattern or variable that the global at path is given to.
+    // A pattern or variable that the global at path is given to. Each const is followed
+    // once, as a default can read the const it sets: { window: { window: w } = w }.
+    const followed = new Set();
     const give = (target, path) => {
       if (target.type === "AssignmentPattern") {
         give(target.left, path);
@@ -184,7 +191,8 @@ const restrictedGlobals = {
       } else if (target.type === "Identifier") {
         // A const keeps it for good; a let or a parameter could hold anything later.
         const variable = sourceCode.getScope(target).set.get(target.name);
-        if (variable?.defs[0]?.parent?.kind !== "const") return;
+        if (variable?.defs[0]?.parent?.kind !== "const" || followed.has(variable)) return;
+        followed.add(variable);
         for (const reference of variable.references)
           if (reference.isRead()) follow(reference.identifier, path);
       }
