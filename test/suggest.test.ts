@@ -251,6 +251,11 @@ describe("a confident first name", () => {
       "firy intervention",
       "Fiery Intervention",
     ],
+    [
+      "a typo match well ahead, though a far more popular one is near",
+      "sacred gound",
+      "Sacred Ground",
+    ],
     ["a typo match far nearer its whole name", "thoughtsize", "Thoughtseize"],
   ])("is confident when %s: %s", async (_, text, name) => {
     expect(await firstName(text)).toBe(name);

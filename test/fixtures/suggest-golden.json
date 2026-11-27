@@ -1314,5 +1314,13 @@
     "mode": "syntax",
     "confident": false,
     "group": "or-names"
-  }
+  },
+  {
+    "text": "sacred gound",
+    "name": "Sacred Ground",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-missing"
+  },
+  { "text": "m or e", "name": null, "mode": "syntax", "confident": false, "group": "or-names" }
 ]

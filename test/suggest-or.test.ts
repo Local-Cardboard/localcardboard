@@ -12,6 +12,8 @@ let database: TestDatabase;
 const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
 const NAMES: [string, number][] = [
   ["Fact or Fiction", 700],
+  ["More or Less", 30000],
+  ["Death or Glory", 17600],
   ["Stand or Fall", 25541],
   ["Exotic Orchard", 300],
   ["Teysa, Orzhov Scion", 5000],
@@ -50,14 +52,14 @@ describe("a text with or in it", () => {
     expect(answer.mode === "name" && answer.names[0]?.name).toBe(name);
   });
 
-  it.each([
-    ["each typed word starts one of its words", "or fiction", "Fact or Fiction"],
-    ["each typed word starts one of its words, or among them", "s or f", "Stand or Fall"],
-  ])("reads as a name, not surely meant, when %s: %s", async (_, text, name) => {
-    const answer = await suggested(text);
-    expect(answer).toMatchObject({ mode: "name", confident: false });
-    expect(answer.mode === "name" && answer.names[0]?.name).toBe(name);
-  });
+  it.each([["each typed word starts one of its words", "or fiction", "Fact or Fiction"]])(
+    "reads as a name, not surely meant, when %s: %s",
+    async (_, text, name) => {
+      const answer = await suggested(text);
+      expect(answer).toMatchObject({ mode: "name", confident: false });
+      expect(answer.mode === "name" && answer.names[0]?.name).toBe(name);
+    },
+  );
 
   it.each([
     ["or starts a word of the one name each word starts", "teysa or scion"],
@@ -68,6 +70,9 @@ describe("a text with or in it", () => {
     ["names start with it, or starting a word", "t or s"],
     ["it is or and a mark", ", or"],
     ["it has two ors in a row", "fact or or fiction"],
+    ["the name holds the word or, though not where the text has it", "m or e"],
+    ["the name is it, a second or inside a word", "death or gl or y"],
+    ["each typed word starts one of the name's words, or among them", "s or f"],
     ["no name holds it", "bolt or shock"],
   ])("reads as search syntax when %s: %s", async (_, text) => {
     expect(await suggested(text)).toEqual({ mode: "syntax", query: text });
