@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { build } from "esbuild";
-import { holdHeavyRunLock } from "./machine-lock.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const directory = mkdtempSync(join(tmpdir(), "lcb-search-proof-"));
@@ -45,12 +44,15 @@ for (const file of inputFiles) {
 }
 // A run of the deep scope waits for any other heavy run on the machine, after the build,
 // so it proves the files as they were when it was asked to. --check-record,
-// --inputs-hash and --text run no scope, so they never wait.
+// --inputs-hash and --text run no scope, so they never wait. The lock's module is loaded
+// only here: it is the first TypeScript file Node loads, which costs every other run
+// about 90 ms.
 const args = process.argv.slice(2);
 if (
   args.includes("--deep") &&
   !args.some((arg) => /^--(check-record|inputs-hash|text)\b/.test(arg))
 ) {
+  const { holdHeavyRunLock } = await import("./machine-lock.ts");
   await holdHeavyRunLock("prove:search-text --deep");
 }
 const proof = new Worker(outfile, {
