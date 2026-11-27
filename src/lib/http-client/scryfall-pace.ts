@@ -8,21 +8,32 @@ import { setTimeout as delay } from "node:timers/promises";
 export const SCRYFALL_GAP_MS = 1000;
 
 // Turns start every TURN_MS, and a turn's request goes out in its first SEND_WINDOW_MS or
-// not at all: one that wakes later takes another turn. So two requests are more than
-// 1,010 ms apart however late a process wakes, 10 to spare for the moment between the
-// check and the call.
-const TURN_MS = 1100;
-const SEND_WINDOW_MS = 90;
+// not at all: one that wakes later takes another turn. So two calls to fetch are more
+// than 1,200 ms apart however late a process wakes. The 200 to spare are for what comes
+// after the call: a process opening its first connection sends its request tens of
+// milliseconds later than one that has a connection open (up to 68 ms to a local server
+// on this machine under load, Nov 27, 2026), and the system may stop a process between
+// the check and the call.
+const TURN_MS = 1250;
+const SEND_WINDOW_MS = 50;
 
 // The machine holds its requests for at most a minute after a 429; a job asked to wait
-// longer stops instead (decision 46). So a pause further off than this, and a turn
-// further off than any queue gets, are left from before the machine restarted.
+// longer stops instead (decision 46). So a pause further off than this is left from
+// before the machine restarted, when the clock had run further.
 const LONGEST_PAUSE_MS = 60_000;
-const LONGEST_QUEUE_MS = 10 * 60_000;
 
 // The machine's monotonic clock, in milliseconds: one clock for every process, which
-// setting the date never moves back.
-const monotonicNow = () => Number(process.hrtime.bigint() / 1_000_000n);
+// setting the date never moves back. Node reads it as the time since the machine
+// started; Bun's process.hrtime counts from the process's own start, so a turn would mean
+// something else there, and Node runs everything (decision 86).
+function monotonicNow(): number {
+  if (process.versions.bun) {
+    throw new Error(
+      "Not sent: requests to Scryfall go from Node, whose clock every process shares",
+    );
+  }
+  return Number(process.hrtime.bigint() / 1_000_000n);
+}
 
 const SCRYFALL_ROOTS = ["scryfall.com", "scryfall.io"];
 
@@ -59,8 +70,8 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
   }
 
   // When the latest pause ends. Files no request can use any more go on the way: a turn
-  // whose window has closed, a pause that has ended, and anything left from before a
-  // restart.
+  // whose window has closed, a pause that has ended or is left from before a restart. A
+  // turn left from before a restart is only skipped, as a taken one, until it closes.
   async function pausedUntil(): Promise<number> {
     const names = await readdir(dir);
     const at = now();
@@ -70,7 +81,7 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
       const [, kind, time] = /^(turn|pause)-(\d+)$/.exec(name) ?? [];
       if (kind === "turn") {
         const start = Number(time) * TURN_MS;
-        if (at - start >= SEND_WINDOW_MS || start > at + LONGEST_QUEUE_MS) done.push(name);
+        if (at - start >= SEND_WINDOW_MS) done.push(name);
       } else if (kind === "pause") {
         const end = Number(time);
         if (end <= at || end > at + LONGEST_PAUSE_MS) done.push(name);

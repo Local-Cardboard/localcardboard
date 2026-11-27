@@ -1,8 +1,8 @@
 // Shows what Scryfall's own search answers, to check our search against it. Use this
 // instead of curl: it sends our User-Agent and Accept header, and each search waits for
 // the machine's turn, at most one request a second to Scryfall from every process on
-// this machine together (decision 139). So 1,000 searches take at least 17 minutes,
-// longer while another process sends to Scryfall.
+// this machine together (decision 139). So 1,000 searches take about 21 minutes, longer
+// while another process sends to Scryfall.
 // Try values from Scryfall's syntax guide before sweeping every possible one.
 //   npm run scryfall:search -- 't:pest'                 total, warnings, first 5 names
 //   npm run scryfall:search -- 't:pest' 'o:"~ dies"'    several queries, spaced out

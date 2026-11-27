@@ -24,6 +24,11 @@ const MAX_RETRY_AFTER_MS = 60_000;
 // that isn't acceptable, so a 429 is never retried sooner (decision 46).
 const RATE_LIMIT_LOCKOUT_MS = 30_000;
 
+// fetch would follow a redirect in the same turn, a second request with no turn of its
+// own, so a request to Scryfall follows each hop itself, in a turn of the hop's own.
+const REDIRECTS = [301, 302, 303, 307, 308];
+const MAX_REDIRECTS = 5;
+
 const MOXFIELD_REFUSAL =
   "Not sent: Moxfield calls go through src/lib/http-client/moxfield.ts, not createHttpClient (decision 124)";
 
@@ -87,7 +92,12 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     return turn;
   }
 
-  async function send(url: string, accept: string, answers: readonly number[]): Promise<Response> {
+  async function send(
+    url: string,
+    accept: string,
+    answers: readonly number[],
+    hops = 0,
+  ): Promise<Response> {
     if (isMoxfield(url)) throw new Error(MOXFIELD_REFUSAL);
     if (stoppedBy429)
       throw new Error(`${url}: not sent, an HTTP 429 stopped the job (${stoppedBy429})`);
@@ -95,11 +105,13 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     // Calls fetch at once, in the tick that checked the turn. A network error comes back
     // as a value, so a failure of the pace itself, which nothing retries, is all that
     // rejects.
+    const init: RequestInit = {
+      headers: { "User-Agent": userAgent, Accept: accept },
+      redirect: paced ? "manual" : "follow",
+    };
     const sendOnce = async (): Promise<Sent> => {
       try {
-        return {
-          response: await fetchImpl(url, { headers: { "User-Agent": userAgent, Accept: accept } }),
-        };
+        return { response: await fetchImpl(url, init) };
       } catch (error) {
         return { error };
       }
@@ -113,13 +125,23 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       }
 
       const { response } = sent;
+      const location =
+        paced && REDIRECTS.includes(response.status) && response.headers.get("location");
+      if (location) {
+        await response.body?.cancel();
+        if (hops >= MAX_REDIRECTS) throw new Error(`${url}: more than ${MAX_REDIRECTS} redirects`);
+        return send(new URL(location, url).href, accept, answers, hops + 1);
+      }
       if (response.ok || answers.includes(response.status)) return response;
       const limited = response.status === 429;
       const retryable = limited || response.status >= 500;
       const asked = retryAfterMs(response);
-      await response.body?.cancel();
-      // Scryfall locks out our address, not one process: every process here waits it out.
-      if (limited && paced) await paced.pause(Math.max(asked ?? 0, RATE_LIMIT_LOCKOUT_MS));
+      try {
+        // Scryfall locks out our address, not one process: every process here waits it out.
+        if (limited && paced) await paced.pause(Math.max(asked ?? 0, RATE_LIMIT_LOCKOUT_MS));
+      } finally {
+        await response.body?.cancel();
+      }
       if (!retryable) throw new Error(`${url}: HTTP ${response.status}`);
       // Gives up on this request; a 429 that ends it ends the job's requests too.
       const giveUp = (problem: string) => {

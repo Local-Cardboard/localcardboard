@@ -400,6 +400,72 @@ describe("Scryfall requests' turns", () => {
     expect(other.sent[0]).toBeGreaterThanOrEqual(30_000 + SCRYFALL_GAP_MS);
   });
 
+  it("follows a redirect itself, each hop in a turn of its own", async () => {
+    const machine = fakeMachine();
+    const sent: { url: string; at: number; redirect?: RequestRedirect }[] = [];
+    const moved = (location: string) => new Response(null, { status: 302, headers: { location } });
+    const answers = [
+      () => moved("https://cards.scryfall.io/large/front/x.jpg"),
+      () => moved("/large/front/y.jpg"),
+      () => new Response("jpeg"),
+    ];
+    const client = createHttpClient({
+      fetch: async (input, init) => {
+        sent.push({ url: String(input), at: machine.now(), redirect: init?.redirect });
+        return answers.shift()!();
+      },
+      scryfallPace: paceOn(machine, await paceFolder()),
+      sleep: machine.sleep,
+    });
+    const named = "https://api.scryfall.com/cards/named?exact=Opt&format=image";
+
+    expect(await machine.run(() => client.getText(named))).toBe("jpeg");
+
+    expect(sent.map(({ url, redirect }) => [url, redirect])).toEqual([
+      [named, "manual"],
+      ["https://cards.scryfall.io/large/front/x.jpg", "manual"],
+      ["https://cards.scryfall.io/large/front/y.jpg", "manual"],
+    ]);
+    for (const gap of gaps(sent.map(({ at }) => at))) {
+      expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
+    }
+  });
+
+  it("stops after five redirects", async () => {
+    const machine = fakeMachine();
+    const { client, sent } = timedClient(
+      machine,
+      await paceFolder(),
+      Array.from(
+        { length: 7 },
+        () => () => new Response(null, { status: 301, headers: { location: url } }),
+      ),
+    );
+    await expect(machine.run(() => client.getJson(url))).rejects.toThrow(
+      `${url}: more than 5 redirects`,
+    );
+    expect(sent).toHaveLength(6);
+  });
+
+  it("holds every process through a 429 whose body fails as it is let go", async () => {
+    const machine = fakeMachine();
+    const dir = await paceFolder();
+    const reset = new ReadableStream({
+      cancel() {
+        throw new Error("connection reset");
+      },
+    });
+    const limited = timedClient(machine, dir, [() => new Response(reset, { status: 429 })]);
+    const other = timedClient(machine, dir);
+
+    await expect(machine.run(() => limited.client.getJson(url))).rejects.toThrow(
+      "connection reset",
+    );
+    await machine.run(() => other.client.getJson(sets));
+
+    expect(other.sent[0]).toBeGreaterThanOrEqual(30_000);
+  });
+
   it("holds a waiting request through another's 429 lockout, then doesn't send it once a second 429 stops the job", async () => {
     const machine = fakeMachine();
     const slowDown = () => new Response("slow down", { status: 429 });

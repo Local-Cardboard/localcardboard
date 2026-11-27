@@ -62,8 +62,8 @@ describe("the machine's turns for Scryfall", () => {
 
     expect(sent).toHaveLength(4);
     for (const gap of gaps(sent)) expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
-    // Not slower than a turn each.
-    expect(sent.at(-1)! - 250).toBeLessThan(4 * 1.2 * SCRYFALL_GAP_MS);
+    // Not slower than a turn each, a turn being a second and a quarter.
+    expect(sent.at(-1)!).toBeLessThanOrEqual(4 * 1.25 * SCRYFALL_GAP_MS);
   });
 
   it("keeps two callers in one process at least a second apart when they ask at the same moment", async () => {
@@ -217,14 +217,13 @@ describe("the machine's turns for Scryfall", () => {
   });
 
   it("removes what no request can use, as two processes clear the same files at once", async () => {
-    const machine = fakeMachine(100_000);
+    const machine = fakeMachine(1_000_000);
     const dir = await paceFolder();
-    // Turns whose windows closed by 100 s, an ended pause, and a turn and a pause left
+    // Turns whose windows closed long before 1,000 s, an ended pause, and a pause left
     // from before a restart, when the clock had run further.
     const leftover = [
-      ...Array.from({ length: 90 }, (_, turn) => `turn-${turn}`),
-      "pause-99000",
-      "turn-999999",
+      ...Array.from({ length: 100 }, (_, turn) => `turn-${turn}`),
+      "pause-999000",
       "pause-999999999",
     ];
     await Promise.all(leftover.map((name) => writeFile(join(dir, name), "")));
@@ -237,9 +236,57 @@ describe("the machine's turns for Scryfall", () => {
     );
 
     expect(sent).toHaveLength(2);
-    expect(sent[0]).toBeLessThan(100_000 + 2 * SCRYFALL_GAP_MS);
+    expect(sent[0]).toBeLessThan(1_000_000 + 2 * SCRYFALL_GAP_MS);
     const kept = await readdir(dir);
     expect(kept.filter((name) => leftover.includes(name))).toEqual([]);
+  });
+
+  it("skips a turn left from before a restart as a taken one", async () => {
+    const machine = fakeMachine();
+    const dir = await paceFolder();
+    await writeFile(join(dir, "turn-0"), "");
+    const { sent, request } = recorder(machine);
+
+    await machine.run(() => paceOn(machine, dir).send(request));
+
+    expect(sent[0]).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
+    expect(sent[0]).toBeLessThan(2 * SCRYFALL_GAP_MS);
+  });
+
+  it("leaves every turn other processes hold, however far ahead", async () => {
+    const machine = fakeMachine();
+    const dir = await paceFolder();
+    // A queue over ten minutes long: turns held by processes still asleep.
+    const held = Array.from({ length: 560 }, (_, index) => `turn-${index + 1}`);
+    await Promise.all(held.map((name) => writeFile(join(dir, name), "")));
+    const { sent, request } = recorder(machine);
+
+    await machine.run(() => paceOn(machine, dir).send(request));
+
+    expect(sent).toEqual([0]);
+    const kept = await readdir(dir);
+    expect(held.filter((name) => !kept.includes(name))).toEqual([]);
+  });
+
+  it("keeps requests a second apart when the system stops a late process for 49 ms between its check and its call", async () => {
+    const machine = fakeMachine();
+    const dir = await paceFolder();
+    const late = paceOn(machine, dir, machine.sleepLate(85));
+    const onTime = paceOn(machine, dir);
+    const sent: number[] = [];
+    const stalled = async () => {
+      machine.stall(49);
+      sent.push(machine.now());
+    };
+    const { request } = { request: async () => void sent.push(machine.now()) };
+
+    await Promise.all([
+      ...[1, 2].map(() => machine.run(() => late.send(stalled))),
+      ...[1, 2].map(() => machine.run(() => onTime.send(request))),
+    ]);
+
+    expect(sent).toHaveLength(4);
+    for (const gap of gaps(sent)) expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
   });
 
   it("sends nothing when it can't keep its turns", async () => {

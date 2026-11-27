@@ -31,6 +31,10 @@ export function fakeMachine(start = 0) {
     sleep,
     // A process whose timers fire `ms` late.
     sleepLate: (ms: number) => (wait: number) => sleep(wait + ms),
+    // The system stops the awake process for `ms`, between two of its steps.
+    stall: (ms: number) => {
+      time += ms;
+    },
     // Runs `work` as one sender: the clock doesn't move while it is awake.
     async run<T>(work: () => Promise<T>): Promise<T> {
       running++;

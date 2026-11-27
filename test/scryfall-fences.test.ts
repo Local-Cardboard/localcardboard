@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 
 // Every request to Scryfall takes the machine's turns, at most one a second (decision
 // 139). Lint keeps the global fetch and Node's network modules in the transports; these
-// fences keep the rest: Scryfall's addresses where requests to them are built, and the
-// client's fake network and pace in the tests.
+// fences keep the rest: Scryfall's addresses where requests to them are built, curl and
+// wget out of the code, and the client's fake network and pace in the tests.
 
 const CLIENT = "src/lib/http-client/index.ts";
 const PACE = "src/lib/http-client/scryfall-pace.ts";
@@ -20,7 +20,6 @@ const ADDRESSES: Record<string, string> = {
 };
 
 const CODE = /\.[cm]?[jt]sx?$/;
-const TEXT = /\.(?:sh|json|jsonc|ya?ml|toml|txt)$/;
 // The tests answer from fakes, the docs and migrations send nothing.
 const UNSENT = /^(?:test|docs|drizzle)\/|\.md$/;
 
@@ -49,11 +48,22 @@ function literals(path: string, source: string): string[] {
   return found;
 }
 
-// Whether a file writes a Scryfall address: in a literal, for code, or anywhere, for a
-// script or a config.
+// Whether a file writes a Scryfall address: in a literal, for code, or anywhere, for any
+// other text, such as a script in another language or a config.
 function namesScryfall(path: string, source: string): boolean {
   if (CODE.test(path)) return literals(path, source).some((text) => SCRYFALL_HOST.test(text));
   return SCRYFALL_HOST.test(source);
+}
+
+// Text, not a font or a picture: no NUL byte.
+const isText = (bytes: Buffer) => !bytes.includes(0);
+
+// curl or wget named as a program to run, as execFile("curl", …) or exec("curl -s …")
+// would: they send what they are given straight out, past the client.
+const DOWNLOADER = /^\s*(?:curl|wget)(?:\s|$)/;
+
+function runsDownloader(path: string, source: string): boolean {
+  return literals(path, source).some((text) => DOWNLOADER.test(text));
 }
 
 const TEST_OPTIONS = new Set(["fetch", "scryfallPace"]);
@@ -115,22 +125,48 @@ describe("Scryfall's fences", () => {
         "package.json",
         ".claude/skills/verify-localcardboard/scripts/lcb-verify.sh",
         "oxlint-local-rules.mjs",
+        "src/tools/build-commissioner-woff2.py",
       ]),
     );
   });
 
   it("write a Scryfall address only where its requests are built", () => {
-    const checked = files.filter(
-      (path) => !UNSENT.test(path) && (CODE.test(path) || TEXT.test(path)),
-    );
+    const checked = files.filter((path) => !UNSENT.test(path) && isText(readFileSync(path)));
     const named = checked.filter((path) => namesScryfall(path, read(path)));
     expect(named.filter((path) => !(path in ADDRESSES))).toEqual([]);
     // Each allowed file still needs its place on the list.
     expect(Object.keys(ADDRESSES).filter((path) => !named.includes(path))).toEqual([]);
   });
 
+  it("run neither curl nor wget from the code", () => {
+    expect(sources.filter((path) => runsDownloader(path, read(path)))).toEqual([]);
+  });
+
+  it.each([
+    'execFileSync("curl", ["-s", "-o", path, imageUri]);',
+    "spawn(`wget`, [address]);",
+    'execSync("curl -s " + address);',
+  ])("find curl or wget run from code: %s", (code) => {
+    expect(runsDownloader("src/tools/new-tool.ts", code)).toBe(true);
+  });
+
+  it("don't count a sentence that only mentions curl", () => {
+    expect(runsDownloader("src/tools/new-tool.ts", 'const tip = "use this instead of curl";')).toBe(
+      false,
+    );
+  });
+
   it("leave the client's fake network and pace to the tests", () => {
     expect(sources.flatMap((path) => untestedUses(path, read(path)))).toEqual([]);
+  });
+
+  // Lint finds the global fetch by its name; a string reaches it past lint, as in
+  // Reflect.get(globalThis, "fetch").
+  it("name the global fetch in a string only in the client", () => {
+    const outside = sources.filter(
+      (path) => path !== CLIENT && literals(path, read(path)).includes("fetch"),
+    );
+    expect(outside).toEqual([]);
   });
 
   it("reach the machine's pace only through the client", () => {
@@ -153,6 +189,9 @@ describe("Scryfall's fences", () => {
 
   it("find a Scryfall address in a script, and not one in a comment or in another host", () => {
     expect(namesScryfall("scripts/fetch.sh", "curl -s https://api.scryfall.com/sets\n")).toBe(true);
+    expect(
+      namesScryfall("src/tools/x.py", 'urllib.request.urlopen("https://api.scryfall.com/sets")'),
+    ).toBe(true);
     expect(namesScryfall("src/tools/x.ts", "// https://api.scryfall.com/sets\nconst a = 1;")).toBe(
       false,
     );
