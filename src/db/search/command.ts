@@ -3,14 +3,16 @@
 // name, anything search ignored, and any shop: that matches nothing.
 //
 //   npm run search -- '!"Lightning Bolt" or shock'
-//   npm run search -- --page 2 bolt
+//   npm run search -- --page 2 t:creature
 //   npm run search -- --place 36.154,-95.9928 --miles 10 'bolt include:unstocked'
 //   npm run search -- --each 'is:bear' '-is:bear' 'not:vanilla'
 //   npm run search -- --every-word
 //   npm run search -- --hide 963f4924-4857-4831-9fd5-1f44f8f6e3fd 'art:squirrel'
 //
 // Quote the search so the shell passes it as it is; separate words are joined with
-// spaces. A search may start with a minus. --page picks a page of results, from 1.
+// spaces. A search may start with a minus. --page picks a page of results, from 1 to
+// the last; past the last, it exits with 1 and names the last page, except with --each
+// or --every-word.
 // --place (latitude,longitude) and --miles set a search area, and go together
 // (decision 74). --each runs each quoted search on its own and prints one line for
 // each: its time, its count or refusal, how many terms it ignored, and how many match
@@ -49,10 +51,14 @@ import { errorMessage } from "@/lib/error-message";
 // the server would stop it.
 const SLOW_MS = TIME_LIMIT_MS * 0.6;
 
+function lastPage({ total, pageSize }: { total: number; pageSize: number }): number {
+  return Math.max(1, Math.ceil(total / pageSize));
+}
+
 function describe(result: SearchResult): string[] {
   const lines: string[] = [];
   if (result.ok) {
-    const pages = Math.max(1, Math.ceil(result.total / result.pageSize));
+    const pages = lastPage(result);
     const cards = result.total === 1 ? "card" : "cards";
     lines.push(`${result.total} ${cards}, page ${result.page} of ${pages}`);
     if (result.leftOut > 0) {
@@ -166,6 +172,11 @@ try {
       if (refused > 0 || (values["every-word"] && slow + unmatched > 0)) process.exitCode = 1;
     } else {
       const result = await search(db, { text: texts.join(" "), area, page, hiddenTags });
+      if (result.ok) {
+        const last = lastPage(result);
+        if (page > last)
+          throw new RangeError(`page ${page} isn't a page; the last is page ${last}`);
+      }
       console.log(describe(result).join("\n"));
       if (!result.ok) process.exitCode = 1;
     }

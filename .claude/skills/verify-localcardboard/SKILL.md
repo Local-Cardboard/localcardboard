@@ -53,7 +53,7 @@ Each command runs in this checkout with `DATABASE_URL` and `PGHOST` pointed at t
 ```sh
 $V search '!"Lightning Bolt"'                                # npm run search -- …
 $V search --place 36.154,-95.9928 --miles 10 'bolt'          # with a search area
-LCB_VERIFY_LABEL=bolt-area $V search --page 2 bolt           # names the evidence file
+LCB_VERIFY_LABEL=creatures $V search --page 2 t:creature     # names the evidence file
 $V run shops -- npm run -s import:shops                      # any command
 $V sql shop-rows 'SELECT slug, listed FROM shop ORDER BY slug'   # what is stored
 $V page / home                                               # status, HTML and a picture
