@@ -1,5 +1,6 @@
 import type { HttpClient } from "@/lib/http-client";
 import { parseOrThrow } from "@/lib/parse";
+import { readSyntax, unpairedBracket } from "@/lib/search/reader";
 import { z } from "zod";
 
 // Asks Scryfall's search what it answers for a query, to check our search against it.
@@ -24,9 +25,13 @@ export function readUnique(value: string | undefined): Unique {
 // Our database holds only paper printings (decision 31), so a query searches paper
 // cards only unless it names game: itself. game:paper is added with the query in
 // brackets, where Scryfall refuses a display option (prefer:, order:, unique: and so
-// on), so a query with one names game:paper itself.
+// on), so a query with one names game:paper itself. A query whose brackets don't pair,
+// which Scryfall refuses as typed (decision 141), takes game:paper before it with no
+// brackets added: in them, a `)` that closes nothing would close the added `(`, and the
+// added `)` a `(` left open, so `)t:legendary(` would pair (LOC-183).
 export function inPaper(query: string): string {
-  return /(^|[\s(-])game[:=]/i.test(query) ? query : `(${query}) game:paper`;
+  if (/(^|[\s(-])game[:=]/i.test(query)) return query;
+  return unpairedBracket(readSyntax(query)) ? `game:paper ${query}` : `(${query}) game:paper`;
 }
 
 // A card as Scryfall's search shows it, with the printing that stands for it, to check

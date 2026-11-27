@@ -22,8 +22,9 @@
 // further page, each in a turn of its own, as every search is.
 // Each query searches paper cards only (game:paper added), as our database holds only
 // paper printings, unless it names game: itself or --all-games is given. game:paper is
-// added with the query in brackets, where Scryfall refuses a display option (prefer:,
-// order:, unique: and so on), so a query with one names game:paper itself:
+// added with the query in brackets, or before it with none when its brackets don't pair,
+// so they stay as typed. Scryfall refuses a display option (prefer:, order:, unique: and
+// so on) in brackets, so a query with one names game:paper itself:
 //   npm run scryfall:search -- --printings 't:pest prefer:oldest game:paper'
 import { parseArgs } from "node:util";
 import { commandArgs } from "@/lib/command-args";
