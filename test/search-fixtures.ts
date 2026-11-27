@@ -343,6 +343,11 @@ export const flagLines: string[] = jsonLines("test/fixtures/search/flags.jsonl")
 export const extrasLines: string[] = jsonLines("test/fixtures/search/extras.jsonl");
 export const extrasSetLines: string[] = jsonLines("test/fixtures/search/extras-sets.jsonl");
 
+// Card-name autocomplete's test cards (npm run eval:suggest -- --write-cards): a real
+// printing, trimmed, of each card the golden list's answers name, with their sets.
+export const suggestCardLines: string[] = jsonLines("test/fixtures/suggest-cards.jsonl");
+export const suggestSetLines: string[] = jsonLines("test/fixtures/suggest-sets.jsonl");
+
 function jsonLines(path: string): string[] {
   return readFileSync(path, "utf8").trim().split("\n");
 }

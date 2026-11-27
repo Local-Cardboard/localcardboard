@@ -44,6 +44,15 @@ export function foldName(text: SQL): SQL {
   return sql`regexp_replace(${unaccentedLower(text)}, '[^a-z0-9]', '', 'g')`;
 }
 
+// A name's words folded as foldName folds letters, one space between them: an apostrophe
+// goes (Smuggler's is smugglers), and each other run of marks and spaces is one space
+// (Kiki-Jiki, Mirror Breaker is kiki jiki mirror breaker). For matching typed words to
+// the start of a name's words, and typos to a name.
+export function nameAsSpaced(text: SQL): SQL {
+  const words = sql`regexp_replace(${unaccentedLower(text)}, '[''‘’]', '', 'g')`;
+  return sql`btrim(regexp_replace(${words}, '[^a-z0-9]+', ' ', 'g'))`;
+}
+
 // What a name word and an exact name drop, and the name they are matched with. What
 // Scryfall drops: a space, every ASCII mark but # + = ^ and ~, … « » ¿ ¡ ® ꞉ 、, the
 // dashes, the curly quote marks, and a non-breaking hyphen, which it reads as a hyphen

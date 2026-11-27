@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { suggest } from "@/db/search/suggest";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import {
   checkNames,
@@ -8,13 +9,19 @@ import {
   loadGoldenList,
   readGoldenList,
   scoreSuggest,
-  suggestNothing,
   type GoldenEntry,
   type ScoreName,
   type Scores,
 } from "@/tools/suggest-eval";
+import { hasRealPostgres } from "./db";
 import { database, searchData } from "./search-data";
-import { extrasLines, extrasSetLines, searchLines } from "./search-fixtures";
+import {
+  extrasLines,
+  extrasSetLines,
+  searchLines,
+  suggestCardLines,
+  suggestSetLines,
+} from "./search-fixtures";
 
 const golden = await loadGoldenList();
 
@@ -155,28 +162,45 @@ describe("scoring a suggest", () => {
   });
 });
 
-const FLOORS: Record<ScoreName, number> = {
-  top1: 0,
-  recallAt5: 0,
-  meanReciprocalRank: 0,
-  confidentPrecision: 0,
-  confidentCoverage: 0,
-  mode: 0,
-  keptOut: 0,
+// What suggest reaches on the golden list, on the full card database and on its test
+// cards alike (npm run eval:suggest; Nov 27, 2026), as shares of the entries each score
+// applies to. A change that lowers one fails; one that raises one raises its floor.
+const FLOORS: Record<"tuning" | "heldOut", Record<ScoreName, number>> = {
+  tuning: {
+    top1: 101 / 108,
+    recallAt5: 107 / 108,
+    meanReciprocalRank: 0.961,
+    confidentPrecision: 1,
+    confidentCoverage: 79 / 90,
+    mode: 1,
+    keptOut: 1,
+  },
+  heldOut: {
+    top1: 1,
+    recallAt5: 1,
+    meanReciprocalRank: 1,
+    confidentPrecision: 1,
+    confidentCoverage: 1,
+    mode: 1,
+    keptOut: 1,
+  },
 };
 
-describe("the suggest npm run eval:suggest scores", () => {
-  it("keeps every floor on the golden list", async () => {
-    const { tuning, heldOut } = await scoreSuggest(golden, suggestNothing);
-    for (const [part, scores] of Object.entries({ tuning, heldOut })) {
-      for (const [score, floor] of Object.entries(FLOORS) as [ScoreName, number][]) {
-        const value = scores[score].value ?? 0;
-        expect(value, `${part} ${score}`).toBeGreaterThanOrEqual(floor);
+describe("the scores npm run eval:suggest gives suggest", () => {
+  searchData({ sets: suggestSetLines, printings: suggestCardLines, control: "Sol Ring" });
+
+  it("keeps every floor on the golden list's test cards", async () => {
+    const report = await scoreSuggest(golden, (text) => suggest(database.db, text));
+    for (const part of ["tuning", "heldOut"] as const) {
+      for (const [score, floor] of Object.entries(FLOORS[part]) as [ScoreName, number][]) {
+        const value = report[part][score].value ?? 0;
+        expect(value, `${part} ${score}`).toBeGreaterThanOrEqual(floor - 1e-9);
       }
     }
   });
 
-  it("prints the tuning and held-out scores, then each group's", () => {
+  // The command reaches the database through a connection of its own.
+  it.skipIf(!hasRealPostgres)("prints the tuning and held-out scores, then each group's", () => {
     const tsx = resolve("node_modules/.bin/tsx");
     const result = spawnSync(tsx, [resolve("src/tools/suggest-eval.ts")], { encoding: "utf8" });
     expect(result.status, result.stderr).toBe(0);

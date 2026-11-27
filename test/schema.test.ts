@@ -157,7 +157,7 @@ describe("the migrated database", () => {
   // Expression indexes (exactNamesOf, flavorNameOf), CHECK constraints, column types,
   // defaults, enums and generated formulas can drift from src/db/schema.ts without
   // changing any column's name or nullability.
-  it("matches src/db/schema.ts on every column type, default, enum, index, constraint and generated expression", async () => {
+  it("matches src/db/schema.ts and src/db/card-names.ts on every column type, default, enum, index, constraint, generated expression and view", async () => {
     const tables = [
       ...new Set([...schemaColumns().keys()].map((key) => key.split(".")[0]!)),
     ].sort();
@@ -224,9 +224,20 @@ describe("the migrated database", () => {
         WHERE n.nspname = ${namespace} AND c.relname IN (${tableList})
           AND a.attgenerated = 's' AND NOT a.attisdropped
         ORDER BY 1`);
+      // A view's definition holds rules it was built from, such as card_name's shown
+      // printings and extras (src/db/card-names.ts), which can change in their modules.
+      // Not an extension's views, such as PostGIS's geometry_columns.
+      const views = await query<NamedDef>(sql`
+        SELECT c.relname AS key, pg_get_viewdef(c.oid) AS def
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ${namespace} AND c.relkind IN ('v', 'm')
+          AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')
+        ORDER BY 1`);
       const asMap = (list: NamedDef[]) =>
         new Map(list.map(({ key, def }) => [key, normalize(def)]));
       return {
+        views: asMap(views),
         columnTypes: asMap(columnTypes),
         defaults: asMap(defaults),
         enums: asMap(enums),
@@ -244,7 +255,7 @@ describe("the migrated database", () => {
           issues.push(`${kind} ${key}: missing from migrations; run npm run db:generate`);
         } else if (got !== want) {
           issues.push(
-            `${kind} ${key}: differs from src/db/schema.ts; run npm run db:generate\n  migrated: ${got}\n  schema:   ${want}`,
+            `${kind} ${key}: differs from the schema drizzle.config.ts names; run npm run db:generate\n  migrated: ${got}\n  schema:   ${want}`,
           );
         }
       }
@@ -273,6 +284,7 @@ describe("the migrated database", () => {
         ...diff("index", actual.indexes, expected.indexes),
         ...diff("constraint", actual.constraints, expected.constraints),
         ...diff("generated column", actual.generated, expected.generated),
+        ...diff("view", actual.views, expected.views),
       ];
     });
     expect(problems).toEqual([]);

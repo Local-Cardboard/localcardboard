@@ -8,6 +8,7 @@ import type {
 } from "@/lib/scryfall/printings";
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
+import { refreshCardNames } from "./card-names";
 import { count, countChanged, type Db } from "./query";
 import { cardKeyword, cardPrinting, cardType, digitalPrinting } from "./schema";
 import { insertRows, toRows, type Stager, type StagingTable } from "./staging";
@@ -115,8 +116,9 @@ export interface ScryfallSnapshot {
 // Saves a snapshot, in the run's transaction: stages its sets and symbols, keeps
 // skipped printings' stored rows (decision 39), merges each table (insert new rows,
 // update changed ones, mark missing ones, clear `missing_since` on ones that came
-// back), applies the brake (decision 33), and replaces the keywords, digital-only
-// printings and types. Returns what it changed and what reading found.
+// back), applies the brake (decision 33), replaces the keywords, digital-only printings
+// and types, and refreshes the card names autocomplete reads, which a set's type alone
+// can change (an extra's set). Returns what it changed and what reading found.
 export async function saveSnapshot(
   tx: Db,
   snapshot: ScryfallSnapshot,
@@ -147,7 +149,7 @@ export async function saveSnapshot(
     return { added, changed, markedMissing, returned };
   };
 
-  return {
+  const counts = {
     sets: await merge(SET_TABLE),
     symbols: await merge(SYMBOL_TABLE),
     printings: cardFile ? await merge(PRINTING_TABLE) : null,
@@ -156,6 +158,8 @@ export async function saveSnapshot(
     ...cardFile?.summary(),
     ...letThroughCounts(brakeOverridden),
   };
+  await refreshCardNames(tx);
+  return counts;
 }
 
 // A printing skipped for failing the shape check is still in the file, so it isn't

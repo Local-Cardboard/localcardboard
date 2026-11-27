@@ -38,7 +38,7 @@ Keep implementation detail out of the map: user paths, commands, required state 
 
 ## Features
 
-- [Card search](./search.md): the search command's names, search words, display options and extras, pages, suggestions, ignored terms and refusals, the autocomplete scores, and Scryfall's counts beside ours.
+- [Card search](./search.md): the search command's names, search words, display options and extras, pages, suggestions, ignored terms and refusals, the names autocomplete suggests and its scores, and Scryfall's counts beside ours.
 - [Stock and the search area](./stock-and-area.md): which shops have a card, in-stock-only results, the search area, `shop:`, and made-up stock.
 - [Deck check](./deck.md): a saved Moxfield deck's or a pasted deck list's cards found, and the counted shops ranked by the copies they cover, in any or exact printings, with optional boards and a search area.
 - [Imports](./imports.md): the shop file import with its weekly events, the nightly imports' loads, `--check`, `--force` and safety brake, and the run log.
