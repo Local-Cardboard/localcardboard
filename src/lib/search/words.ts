@@ -249,9 +249,10 @@ const frameEras: Record<string, ValueSpec & { editions: string[] }> = {
 };
 
 // The frame effects Scryfall's frame: takes: every one in its card data but fullart,
-// which it ignores with "Unknown frame “fullart”"; and frame:legend for legendary,
+// surgefoil and translucent, each of which it ignores with "Unknown frame" and the
+// value, as in "Unknown frame “fullart”"; and frame:legend for legendary,
 // frame:extended for extendedart, frame:nyx and frame:nyxtouched for enchantment (Oct
-// 30, 2026).
+// 30, 2026; surgefoil and translucent Nov 27, 2026).
 const frameEffects = listed(
   `legendary/legend inverted extendedart/extended showcase enchantment/nyxtouched/nyx
    etched sunmoondfc devoid tombstone snow lesson colorshifted compasslanddfc companion
