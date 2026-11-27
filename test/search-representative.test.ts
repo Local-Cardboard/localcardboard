@@ -6,14 +6,17 @@ import { database, expectIgnored, printings, searchData } from "./search-data";
 import {
   editedLine,
   loadPrintings,
+  loadSets,
   loadStock,
   printingId,
   representativeLines,
   searchLine,
   searchLines,
+  setListLines,
   testShops,
   tulsaArea,
 } from "./search-fixtures";
+import { syntheticId } from "./scryfall-fixtures";
 
 // Which printing stands for a card without stock or prefer: (#133; decision 69): from
 // the card's printings that match the search, the newest released is:default printing,
@@ -33,6 +36,8 @@ const bolt = (n: number, set: string, released: string, changes: Record<string, 
 // Not default: a borderless frame, Scryfall's commonest atypical printing.
 const borderless = { border_color: "borderless" };
 const japanese = { lang: "ja" };
+// A made-up Scryfall ID, for a test of their order: n's is lower than n + 1's.
+const scryfallId = (n: number) => ({ id: syntheticId(n) });
 
 // Lightning Bolt's printing as "set number". !"Lightning Bolt" also finds Emeritus of
 // Conflict // Lightning Bolt, by its back face.
@@ -191,9 +196,19 @@ describe("the representative printing of an in-stock card", () => {
 // prefer:oldest and prefer:newest pick by release date alone, after the fitting copy
 // step, as Scryfall does (#136; research note §2, "prefer:oldest, newest and best"): a
 // printing in another language or an atypical one, and with newest an unreleased
-// preview, can stand for the card. English, then is:default, settle printings released
-// the same day. prefer:best is as if prefer: were left out.
+// preview, can stand for the card. Printings released the same day go by their set, a
+// promo set's last for oldest and first for newest, then by the lowest Scryfall ID, as
+// Scryfall's do (LOC-33; research note §2, "Printings released the same day, for
+// prefer:"). prefer:best is as if prefer: were left out.
 describe("prefer:", () => {
+  // A made-up promo set, as psos is for sos.
+  const promoSet = JSON.stringify({
+    ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
+    id: "00000000-0000-4000-8000-0000000000ee",
+    code: "zzp",
+    set_type: "promo",
+  });
+
   it("oldest shows each card by its oldest matching printing", async () => {
     expect(await shownBolt("prefer:oldest")).toEqual(["lea 161"]);
     expect(await shownBolt("year>2000 prefer:oldest")).toEqual(["m11 149"]);
@@ -216,17 +231,40 @@ describe("prefer:", () => {
     expect(await shownBolt("year<2050 prefer:newest")).toEqual(["zza s1"]);
   });
 
-  it("settles printings released the same day by English, then is:default", async () => {
+  it("in one set, settles printings released the same day by the lowest Scryfall ID, whatever the language, frame or number", async () => {
+    // As Scryfall shows Emeritus of Conflict with oldest by sos 332 (extended art), not
+    // the default sos 113, and Strategic Planning in sta with either by its Japanese sta
+    // 83, not sta 20 (Nov 27, 2026; LOC-33).
     await loadPrintings(database, [
-      bolt(1, "zza", "1990-01-01", japanese),
-      bolt(2, "zzb", "1990-01-01", borderless),
-      bolt(3, "zzc", "1990-01-01"),
-      bolt(4, "zza", "2099-01-01", japanese),
-      bolt(5, "zzb", "2099-01-01", borderless),
+      bolt(1, "zza", "1990-01-01", scryfallId(3)),
+      bolt(2, "zza", "1990-01-01", { ...japanese, ...borderless, ...scryfallId(1) }),
+      bolt(3, "zza", "1990-01-01", scryfallId(2)),
+      bolt(4, "zza", "2099-01-01", scryfallId(5)),
+      bolt(5, "zza", "2099-01-01", { ...borderless, ...scryfallId(4) }),
     ]);
-    expect(await shownBolt("prefer:oldest")).toEqual(["zzc s3"]);
-    expect(await shownBolt("-s:zzc prefer:oldest")).toEqual(["zzb s2"]);
-    expect(await shownBolt("prefer:newest")).toEqual(["zzb s5"]);
+    expect(await shownBolt("prefer:oldest")).toEqual(["zza s2"]);
+    expect(await shownBolt("-cn:s2 prefer:oldest")).toEqual(["zza s3"]);
+    expect(await shownBolt("prefer:newest")).toEqual(["zza s5"]);
+  });
+
+  it("between sets, settles printings released the same day with a promo set's last for oldest and first for newest, then by the lowest Scryfall ID", async () => {
+    // As Scryfall shows Emeritus of Conflict by sos 332 with oldest and psos 113p with
+    // newest, though psos 113p's ID is the lowest of the three, and each card of 13 sets
+    // and their promo sets so, among them sos and psos (80 cards) and stx and pstx (90);
+    // between other sets the lowest ID, as for fdn and j25 (72) (Nov 27, 2026; LOC-33).
+    // A promo set is the set's type, not the printing's promo flag.
+    await loadSets(database, [promoSet]);
+    await loadPrintings(database, [
+      bolt(1, "zzp", "1990-01-01", scryfallId(1)),
+      bolt(2, "zza", "1990-01-01", scryfallId(3)),
+      bolt(3, "zzb", "1990-01-01", scryfallId(2)),
+      bolt(4, "zzp", "2099-01-01", scryfallId(6)),
+      bolt(5, "zza", "2099-01-01", { promo: true, ...scryfallId(5) }),
+      bolt(6, "zzb", "2099-01-01", scryfallId(4)),
+    ]);
+    expect(await shownBolt("prefer:oldest")).toEqual(["zzb s3"]);
+    expect(await shownBolt("prefer:newest")).toEqual(["zzp s4"]);
+    expect(await shownBolt("-s:zzp prefer:newest")).toEqual(["zzb s6"]);
   });
 
   it("best is as if prefer: were left out", async () => {
@@ -305,6 +343,19 @@ describe("prefer: by kind of printing", () => {
     expect(await shownBolt("prefer:atypical")).toEqual(["zzc s3"]);
     // None atypical: the default pick.
     expect(await shownBolt("is:default prefer:atypical")).toEqual(["m11 149"]);
+  });
+
+  it("promo and atypical settle printings released the same day by English, then is:default, then set code", async () => {
+    // Not by the Scryfall ID, as newest does since LOC-33: Scryfall shows Strategic
+    // Planning with atypical by sta 20, not by its Japanese sta 83, the lower ID (Nov 27,
+    // 2026).
+    await loadPrintings(database, [
+      bolt(1, "zza", "2020-01-01", { ...promo, ...borderless, ...japanese, ...scryfallId(1) }),
+      bolt(2, "zzc", "2020-01-01", { ...promo, ...borderless, ...scryfallId(2) }),
+      bolt(3, "zzb", "2020-01-01", { ...promo, ...borderless, ...scryfallId(3) }),
+    ]);
+    expect(await shownBolt("prefer:promo")).toEqual(["zzb s3"]);
+    expect(await shownBolt("prefer:atypical")).toEqual(["zzb s3"]);
   });
 
   it("default shows each card by a matching default printing, picked as the default pick", async () => {
