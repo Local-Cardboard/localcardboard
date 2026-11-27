@@ -8,7 +8,6 @@ import { createHttpClient } from "@/lib/http-client";
 import { importPrices } from "@/lib/mtgjson/import";
 import { processPrintingLine } from "@/lib/scryfall/printings";
 import type { TypeCatalogs } from "@/lib/scryfall/api";
-import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { setShape, TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { importTagFile } from "@/lib/scryfall/tag-import";
@@ -390,10 +389,9 @@ export async function importSnapshot(
     sets: (snapshot.sets ?? []).map((line) => JSON.parse(line) as Record<string, unknown>),
     symbols: [],
   });
-  const client = createScryfallClient({
+  const client = createHttpClient({
     fetch: fake.fetch,
     sleep: async () => {},
-    minApiIntervalMs: 0,
   });
   const outcome = await importScryfall({ db: database.db, client });
   if (outcome.status !== "succeeded") {
@@ -875,10 +873,9 @@ export async function importTags(
   const fileLines = (kind: TagKind) =>
     tags.filter((tag) => tag.kind === kind).map((tag) => tagFileLine(tag, tags, lines));
   const fake = fakeScryfallTags({ oracle_tags: fileLines("function"), art_tags: fileLines("art") });
-  const client = createScryfallClient({
+  const client = createHttpClient({
     fetch: fake.fetch,
     sleep: async () => {},
-    minApiIntervalMs: 0,
   });
   for (const kind of TAG_KINDS) {
     if (!tags.some((tag) => tag.kind === kind)) continue;

@@ -21,9 +21,10 @@
 // option shows no extras, while its word unique:art does and ours always does (decision
 // 59), so a line wanting one result per artwork writes `unique:art game:paper` in the
 // search instead (g14, #154). Scryfall's side is `npm run scryfall:search`'s: our
-// User-Agent, paper cards only (game:paper added unless the search names game:), one
-// search a second, sharing its rate-limit stamp with other runs. About one search a
-// second, so 100 take about two minutes. A line's search may not hold a display option
+// User-Agent, paper cards only (game:paper added unless the search names game:), each
+// search waiting for the machine's turn, at most one request a second to Scryfall from
+// every process together (decision 139). So 100 take about two minutes, longer while
+// another process sends to Scryfall. A line's search may not hold a display option
 // (unique:, order:, prefer: …) unless it names game: itself, as
 // `npm run scryfall:search` says. Never run in CI (decision 21).
 import { readFile } from "node:fs/promises";
@@ -31,12 +32,8 @@ import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import { search } from "@/db/search/engine";
 import { readSearchList, runOursOnly, runSideBySide } from "@/db/search/side-by-side";
-import {
-  GAP_BETWEEN_RUNS_MS,
-  SEARCH_STAMP,
-  searchScryfall,
-  waitForTurn,
-} from "@/lib/scryfall/search";
+import { createHttpClient } from "@/lib/http-client";
+import { searchScryfall } from "@/lib/scryfall/search";
 import { errorMessage } from "@/lib/error-message";
 
 // The area `npm run search -- --place 0,0 --miles 1` searches: no shop in it, so a card
@@ -56,6 +53,7 @@ try {
   const searches = only ? listed.filter(({ label }) => only.includes(label)) : listed;
 
   const db = getDb();
+  const scryfall = createHttpClient();
   try {
     const ours = (text: string) => search(db, { text, area: NO_SHOP_AREA });
     if (values.ours) await runOursOnly(searches, ours, (line) => console.log(line));
@@ -64,10 +62,7 @@ try {
         searches,
         {
           ours,
-          scryfall: async (query, options) => {
-            await waitForTurn(SEARCH_STAMP, GAP_BETWEEN_RUNS_MS);
-            return searchScryfall(query, options);
-          },
+          scryfall: (query, options) => searchScryfall(scryfall, query, options),
         },
         (line) => console.log(line),
       );

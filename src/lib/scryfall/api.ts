@@ -1,5 +1,5 @@
 import { parseOrThrow } from "@/lib/parse";
-import type { ScryfallClient } from "./client";
+import type { HttpClient } from "@/lib/http-client";
 import {
   bulkListingShape,
   type BulkFileType,
@@ -18,7 +18,7 @@ const API = "https://api.scryfall.com";
 // Where today's bulk file of this type (Default Cards, Oracle Tags, Art Tags) is, how
 // big it is and when it was made.
 export async function fetchBulkListing(
-  client: ScryfallClient,
+  client: HttpClient,
   type: BulkFileType,
 ): Promise<BulkListing> {
   const value = await client.getJson(`${API}/bulk-data/${type}`);
@@ -28,7 +28,7 @@ export async function fetchBulkListing(
 
 // Every set, digital-only sets left out. Any set that doesn't look as expected
 // fails the run: unlike the card file, the set list has no room for odd entries.
-export async function fetchSets(client: ScryfallClient): Promise<ScryfallSet[]> {
+export async function fetchSets(client: HttpClient): Promise<ScryfallSet[]> {
   const sets = await fetchList(client, `${API}/sets`, "Scryfall set list");
   return sets
     .map((value, index) =>
@@ -37,7 +37,7 @@ export async function fetchSets(client: ScryfallClient): Promise<ScryfallSet[]> 
     .filter((set) => !set.digital);
 }
 
-export async function fetchSymbols(client: ScryfallClient): Promise<ScryfallSymbol[]> {
+export async function fetchSymbols(client: HttpClient): Promise<ScryfallSymbol[]> {
   const symbols = await fetchList(client, `${API}/symbology`, "Scryfall symbol list");
   return symbols.map((value, index) =>
     parseOrThrow(symbolShape, value, `Scryfall symbol list: ${label(value, index)}`),
@@ -64,7 +64,7 @@ export type TypeCatalogs = Record<TypeCatalogName, string[]>;
 // Each type catalog's types. A catalog that is empty, lists a type twice or doesn't
 // look as expected fails the run, as the set list does: like it, the catalogs have
 // no room for odd entries (decision 39).
-export async function fetchTypeCatalogs(client: ScryfallClient): Promise<TypeCatalogs> {
+export async function fetchTypeCatalogs(client: HttpClient): Promise<TypeCatalogs> {
   const catalogs: Partial<TypeCatalogs> = {};
   for (const name of TYPE_CATALOGS) {
     const value = await client.getJson(`${API}/catalog/${name}`);
@@ -77,7 +77,7 @@ export function typeCounts(catalogs: TypeCatalogs): Record<string, number> {
   return Object.fromEntries(Object.entries(catalogs).map(([name, types]) => [name, types.length]));
 }
 
-async function fetchList(client: ScryfallClient, url: string, what: string): Promise<unknown[]> {
+async function fetchList(client: HttpClient, url: string, what: string): Promise<unknown[]> {
   const items: unknown[] = [];
   let next: string | null | undefined = url;
   while (next) {

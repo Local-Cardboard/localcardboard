@@ -51,7 +51,7 @@ function readLine(line: string, where: string): ListedSearch {
 export interface Sides {
   // Our search on the full card database, in an area holding no shop.
   ours: (text: string) => Promise<SearchResult>;
-  // Scryfall's search, one request at a time inside its rate limit.
+  // Scryfall's search, one request at a time, each in the machine's turn (decision 139).
   scryfall: (
     query: string,
     options: { unique?: Unique; includeExtras: boolean },

@@ -1,26 +1,15 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import type { HttpClient } from "@/lib/http-client";
 import { parseOrThrow } from "@/lib/parse";
 import { z } from "zod";
-import { createScryfallClient } from "./client";
 
 // Asks Scryfall's search what it answers for a query, to check our search against it.
 // Search is never called from the site (decision 58); this is for people and agents.
-
-// Scryfall limits searches to 2 a second.
-const SEARCH_GAP_MS = 500;
-
-// Leave room for a second search process that claims the same timestamp.
-export const GAP_BETWEEN_RUNS_MS = 1000;
-export const SEARCH_STAMP = join(homedir(), ".cache", "localcardboard", "scryfall-last-search");
+// Each search waits for the machine's turn in the client, at most one a second across
+// every process (decision 139), inside Scryfall's own 2 a second for searches.
 
 export type Unique = "cards" | "art" | "prints";
 
 export interface SearchOptions {
-  fetch?: typeof fetch;
-  sleep?: (ms: number) => Promise<void>;
   unique?: Unique;
   includeExtras?: boolean;
   // From 1; Scryfall's first page when left out.
@@ -104,26 +93,24 @@ const answerShape = z.union([
   }),
 ]);
 
+// Scryfall answers a search that finds nothing with 404, and one it refuses (every
+// term ignored) with 400, each with an error object carrying its details and warnings.
+// Those are what a check is after, so both are read as answers.
+const ANSWERS = [400, 404];
+
+// A run's searches share its one client, so a second 429 stops the run (decision 46).
 export async function searchScryfall(
+  client: HttpClient,
   query: string,
   options: SearchOptions = {},
 ): Promise<SearchAnswer> {
-  // Scryfall answers a search that finds nothing with 404, and one it refuses (every
-  // term ignored) with 400, each with an error object carrying its details and
-  // warnings. Those are what a check is after, so both are read as answers.
-  const client = createScryfallClient({
-    fetch: options.fetch,
-    sleep: options.sleep,
-    minApiIntervalMs: SEARCH_GAP_MS,
-    answerStatuses: [400, 404],
-  });
   const url = new URL("https://api.scryfall.com/cards/search");
   url.searchParams.set("q", query);
   if (options.unique) url.searchParams.set("unique", options.unique);
   if (options.includeExtras) url.searchParams.set("include_extras", "true");
   if (options.page !== undefined) url.searchParams.set("page", String(options.page));
 
-  const response = await client.getResponse(String(url), "application/json");
+  const response = await client.getResponse(String(url), "application/json", ANSWERS);
   const answer = parseOrThrow(answerShape, await readAnswer(response), "Scryfall search");
   if (answer.object === "error") {
     return {
@@ -163,26 +150,4 @@ async function readAnswer(response: Response): Promise<unknown> {
     return { object: "error", status: 400, details: "Bad Request" };
   }
   return response.json();
-}
-
-export interface TurnOptions {
-  now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
-}
-
-// Reserve a request time before sleeping so later runs can see the reservation.
-// Simultaneous processes can read the same timestamp before either writes it.
-export async function waitForTurn(
-  stampPath: string,
-  gapMs: number,
-  options: TurnOptions = {},
-): Promise<void> {
-  const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? ((ms: number) => delay(ms));
-  const last = Number(await readFile(stampPath, "utf8").catch(() => "0")) || 0;
-  const start = now();
-  const slot = Math.max(start, last + gapMs);
-  await mkdir(dirname(stampPath), { recursive: true });
-  await writeFile(stampPath, String(slot));
-  if (slot > start) await sleep(slot - start);
 }
