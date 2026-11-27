@@ -327,9 +327,6 @@ describe("lcb-verify.sh", () => {
   });
 });
 
-// A stand-in Postgres on PATH, each database a file, that logs every copy it is asked
-// for. Like Postgres while another session is connected to the source, it refuses the
-// first FAKE_SOURCE_IN_USE template copies, or every one when that is `always`.
 describe("lcb-verify.sh launch", () => {
   const migrations = readdirSync("drizzle", { withFileTypes: true }).filter((entry) =>
     entry.isDirectory(),
@@ -339,7 +336,7 @@ describe("lcb-verify.sh launch", () => {
 echo "createdb $*" >>"$FAKE_COPIES"
 if [ "$1" = -T ]; then
   tries=$(grep -c '^createdb -T' "$FAKE_COPIES")
-  if [ "$FAKE_SOURCE_IN_USE" = always ] || [ "$tries" -le "\${FAKE_SOURCE_IN_USE:-0}" ]; then
+  if [ "$FAKE_REFUSED_TEMPLATE_COPIES" = always ] || [ "$tries" -le "\${FAKE_REFUSED_TEMPLATE_COPIES:-0}" ]; then
     echo "createdb: error: source database \\"$2\\" is being accessed by other users" >&2
     exit 1
   fi
@@ -418,7 +415,7 @@ exit 0
   const templateCopy = `createdb -T cards ${runDatabase}`;
 
   it("asks for a template copy again while the source is in use, up to four times", () => {
-    expect(lcbVerify(["launch"], { FAKE_SOURCE_IN_USE: "3" })).toMatchObject({
+    expect(lcbVerify(["launch"], { FAKE_REFUSED_TEMPLATE_COPIES: "3" })).toMatchObject({
       code: 0,
       stdout: expect.stringMatching(new RegExp(`^copied cards to ${runDatabase}\n`)),
       stderr: "",
@@ -428,14 +425,19 @@ exit 0
 
   it("copies a source still in use with pg_dump, after naming the sessions connected to it", () => {
     const launched = lcbVerify(["launch"], {
-      FAKE_SOURCE_IN_USE: "always",
-      FAKE_SESSIONS: "4242|2026-11-27 01:13:05|pg_dump\n4317|2026-11-27 01:13:40|",
+      FAKE_REFUSED_TEMPLATE_COPIES: "always",
+      FAKE_SESSIONS: [
+        "4242|2026-11-27 01:13:05|pg_dump",
+        "4317|2026-11-27 01:13:40|",
+        "4388|2026-11-27 01:13:52|psql|me",
+      ].join("\n"),
     });
     expect(launched).toMatchObject({ code: 0, stderr: "" });
-    expect(launched.stdout.split("\n").slice(0, 4)).toEqual([
+    expect(launched.stdout.split("\n").slice(0, 5)).toEqual([
       "cards is in use, so launch copies it with pg_dump (1 to 1.5 minutes). Connected to it:",
       "  pid 4242  pg_dump  since 2026-11-27 01:13:05",
       "  pid 4317  (no name)  since 2026-11-27 01:13:40",
+      "  pid 4388  psql|me  since 2026-11-27 01:13:52",
       `copied cards to ${runDatabase} with pg_dump (the source was in use)`,
     ]);
     expect(copies()).toEqual([
@@ -447,7 +449,7 @@ exit 0
 
   it("drops a copy pg_dump couldn't finish, so the next launch copies again", () => {
     const failed = lcbVerify(["launch"], {
-      FAKE_SOURCE_IN_USE: "always",
+      FAKE_REFUSED_TEMPLATE_COPIES: "always",
       FAKE_DUMP_ERROR: "connection to server lost",
     });
     expect(failed.code).not.toBe(0);
