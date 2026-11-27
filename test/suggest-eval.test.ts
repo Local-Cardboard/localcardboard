@@ -71,7 +71,7 @@ describe("reading a golden list", () => {
 });
 
 function answering(answers: Record<string, SuggestResponse>) {
-  return async (text: string) => answers[text] ?? { mode: "syntax" };
+  return async (text: string) => answers[text] ?? { mode: "syntax", query: text };
 }
 
 const named = (confident: boolean, ...names: string[]): SuggestResponse => ({

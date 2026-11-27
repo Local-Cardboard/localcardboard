@@ -68,12 +68,12 @@ describe("GET /api/suggest", () => {
     expect(body.mode === "name" && body.names.length).toBe(10);
   });
 
-  it("answers search syntax with no names", async () => {
+  it("answers search syntax with no names, and the text it answers (LOC-120)", async () => {
     expect(await get(typed("t:goblin"))).toEqual({
       status: 200,
       type: "application/json",
       caching: CACHED,
-      body: { mode: "syntax" },
+      body: { mode: "syntax", query: "t:goblin" },
     });
   });
 
