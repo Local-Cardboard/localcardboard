@@ -22,11 +22,12 @@ export const dateWords: WordGroup = {
 // face's toughness. A value that isn't a number or a stat finds nothing, with no
 // warning, as on Scryfall (`t:pest or year>=abc` finds the 8 Pests; Oct 30, 2026). A
 // lone star or X is 0, as there (`t:creature date<2026-11-01 year>x` finds every card;
-// Nov 24, 2026).
+// Nov 24, 2026). A decimal or a negative number is compared exactly, as there:
+// year<2020.5 finds what year<=2020 does, year=2020.5 nothing and year>-1 every card
+// (Nov 26, 2026).
 function yearCondition(term: Term): SQL {
   const year = readNumberValue(term.value);
   if (!year.ok) return sql`false`;
-  if (year.value.kind === "number" && !/^\d+$/.test(year.value.number)) return sql`false`;
   return compared(sql`extract(year from ${cardPrinting.releasedAt})`, term.comparison, year.value);
 }
 

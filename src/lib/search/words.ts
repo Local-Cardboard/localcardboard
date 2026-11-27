@@ -70,9 +70,10 @@ interface WordSpec extends ValueSpec {
   // ("Unknown keyword “pow”"), and with any other comparison `pow>=+0` finds nothing,
   // with no warning (Oct 30, 2026; research note §2).
   comparesNumbers?: boolean;
-  // Which of a number word's values it reads as text, in quotes or with a plus sign too,
-  // where Scryfall takes any other such value as no number (readsNoNumber).
-  readsAsText?: (value: string) => boolean;
+  // Which of a number word's values it reads as text with a comparison, in quotes or
+  // with a plus sign too, where Scryfall takes any other such value as no number
+  // (readsNoNumber).
+  readsAsText?: (value: string, comparison: Comparison) => boolean;
   // Whether a display option's values are switches that each count, wherever they sit,
   // with a minus sign or without (include:), rather than the last term counting.
   switches?: boolean;
@@ -476,9 +477,10 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     aliases: ["number", "collector", "collectornumber"],
     built: true,
     comparesNumbers: true,
-    // Any value, as a whole collector number: `cn:"84a"` finds 84a alone, and `cn=+5`
-    // nothing, with no warning (research note §2).
-    readsAsText: () => true,
+    // Any value with : or =, as a whole collector number: `cn:"84a"` finds 84a alone, and
+    // `cn=+5` nothing, with no warning (research note §2). With another comparison a
+    // quoted value is a name word, as every number word's is (asNameWord).
+    readsAsText: (_, comparison) => comparison === ":" || comparison === "=",
   },
   // Scryfall takes settype: as st: (Nov 23, 2026).
   st: {
@@ -830,7 +832,7 @@ interface CompiledWord {
   noQuotes: Treatment;
   plainValue: boolean;
   comparesNumbers: boolean;
-  readsAsText: ((value: string) => boolean) | undefined;
+  readsAsText: ((value: string, comparison: Comparison) => boolean) | undefined;
   valueProblem: ((value: string, comparison: Comparison) => string | undefined) | undefined;
   values: ValueTable | undefined;
   otherValues: boolean;
@@ -1087,17 +1089,53 @@ export function isSwitchOption(word: string): boolean {
   return word.length >= minSwitchOptionLength && switchOptionWords.has(word);
 }
 
-function compiledReadsNoNumber(spec: CompiledWord, value: string, form: Term["form"]): boolean {
+function compiledReadsNoNumber(
+  spec: CompiledWord,
+  value: string,
+  form: Term["form"],
+  comparison: Comparison,
+): boolean {
   if (!spec.comparesNumbers) return false;
   if (form !== "quoted" && (value.charCodeAt(0) !== 43 || !PLUS_SIGNED.test(value))) return false;
-  return !spec.readsAsText?.(value);
+  return !spec.readsAsText?.(value, comparison);
+}
+
+function compiledReadsAsName(
+  spec: CompiledWord,
+  value: string,
+  form: Term["form"],
+  comparison: Comparison,
+): boolean {
+  if (form !== "quoted" || comparison === ":" || comparison === "=") return false;
+  return compiledReadsNoNumber(spec, value, form, comparison);
 }
 
 // A number word's value Scryfall takes as no number: one in quotes, as "1", or with a
 // plus sign, as +1.
-export function readsNoNumber(term: Pick<Term, "word" | "value" | "form">): boolean {
+export function readsNoNumber(term: Pick<Term, "word" | "value" | "form" | "comparison">): boolean {
   const spec = compiledWords.get(term.word);
-  return spec !== undefined && compiledReadsNoNumber(spec, term.value, term.form);
+  return spec !== undefined && compiledReadsNoNumber(spec, term.value, term.form, term.comparison);
+}
+
+// The name word Scryfall reads a number word's term as, where its value in quotes is no
+// number and its comparison isn't : or =: the whole term as typed, of which a name word
+// drops the comparison's < > and !, the quote marks and the spaces, and keeps an =.
+// After t:creature date<2026-11-01, pow>"er" finds the 17 cards power does, pow>"der"
+// powder's 2, power>"." power's 17, usd>"." usd's 22 and cn>"ish" Arctic Nishoba, and
+// pow>="." nothing, as no name holds pow= (Nov 26, 2026; research note §2, "Numbers in
+// quotes").
+export function asNameWord(term: Term): Term | undefined {
+  const spec = compiledWords.get(term.word);
+  if (!spec || !compiledReadsAsName(spec, term.value, term.form, term.comparison)) return undefined;
+  return {
+    ...term,
+    word: "name",
+    typed: "",
+    comparison: ":",
+    value: `${term.typed}${term.comparison}${term.value}`,
+    form: "plain",
+    exact: false,
+  };
 }
 
 // Where the reader ends a number word's plain value, or undefined where it keeps it
@@ -1119,6 +1157,8 @@ export function treatTerm(
 ): Treatment {
   if (!spec) return { kind: "unknown", reason: `unknown search word "${word}"` };
   if (spec.alwaysSearchedOnEquals && (comparison === ":" || comparison === "=")) return SEARCHED;
+  // A name word (asNameWord) needs none of the word's data: eur>"." too.
+  if (compiledReadsAsName(spec, value, form, comparison)) return SEARCHED;
   if (spec.noData) return spec.defaultTreatment;
   if (spec.comparisonKind !== COMP_ANY) {
     const accepted =
@@ -1134,7 +1174,7 @@ export function treatTerm(
     if (form === "quoted" && !spec.takesQuotes) return spec.noQuotes;
   }
   if (spec.comparesNumbers) {
-    if (compiledReadsNoNumber(spec, value, form)) {
+    if (compiledReadsNoNumber(spec, value, form, comparison)) {
       if (comparison !== ":" && comparison !== "=") return spec.defaultTreatment;
       const why = form === "quoted" ? "is in quotes" : "has a plus sign";
       return { kind: "unknown", reason: `${word}: "${value}" ${why}` };
