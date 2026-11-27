@@ -52,7 +52,17 @@ describe("s (set)", () => {
     // find nothing; t:elf s:"duel decks elves vs goblins" gives dd1's 19, and
     // s:"Duel Decks: Elves vs. Goblins" and s:"duel decks: elves vs goblins" nothing, as
     // the colon stays (Nov 24, 2026).
-    for (const text of ["s:1.0e", 's:"1 0e"', "e:‘1—0e’", "s:10e.", "S:1'0E"]) {
+    // A tab or a no-break space in quotes too: s:"d<tab>tk" gives the 26 (Nov 27, 2026;
+    // LOC-150).
+    for (const text of [
+      "s:1.0e",
+      's:"1 0e"',
+      "e:‘1—0e’",
+      "s:10e.",
+      "S:1'0E",
+      's:"1\t0e"',
+      's:"1\u00a00e"',
+    ]) {
       expect(await printings(text), text).toEqual(["Cloud Sprite 10e 75"]);
     }
     expect(await printings("s:Rise.of.the.Eldrazi")).toEqual(["Pestilence Demon roe 124"]);

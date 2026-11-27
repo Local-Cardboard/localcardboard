@@ -1464,6 +1464,26 @@ describe("the marks six words drop from a value, and where an is: value ends (#6
     expect(asRead("in:“l ea”")).toBe("lea");
   });
 
+  it("drops every space the reader reads as one from them and frame:, a tab and a no-break space too (LOC-150)", () => {
+    // Scryfall: t:dragon s:"d<space>tk" gives s:dtk's 26 cards with a tab, a line feed, a
+    // vertical tab, a no-break space, U+1680, an em space, a narrow no-break space, an
+    // ideographic space, U+FEFF or U+200B; t:dragon layout:"trans<tab>form" gives
+    // layout:transform's 8, frame:"show<no-break space>case" frame:showcase's 73,
+    // in:"d<no-break space>tk" 26 and st:"duel<no-break space>deck" st:dueldeck's 17
+    // (Nov 27, 2026).
+    const spaces = [..."\t\n\v\u00a0\u1680\u2003\u202f\u3000\ufeff\u200b"];
+    for (const space of spaces) {
+      expect(asRead(`s:"d${space}tk"`), JSON.stringify(space)).toBe("dtk");
+      expect(asRead(`in:"d${space}tk"`), JSON.stringify(space)).toBe("dtk");
+      expect(canonicalValue("layout", only(`layout:"trans${space}form"`).value)).toBe("transform");
+      expect(canonicalValue("st", only(`st:"duel${space}deck"`).value)).toBe("duel_deck");
+      expect(canonicalValue("frame", only(`frame:"show${space}case"`).value)).toBe("showcase");
+    }
+    // U+0085 stays, as the reader keeps it in a word (Not followed, #633), though
+    // Scryfall's s:"d<U+0085>tk" gives 26 too.
+    expect(asRead('s:"d\u0085tk"')).toBe("d\u0085tk");
+  });
+
   it("keeps every other mark in their values", () => {
     // st:duel,deck, st:duel!deck, st:duel+deck, st:duel·deck and st:"duel(deck" are
     // ignored ("Unknown set type"); layout:trans,form, layout:trans·form, s:d,tk,
