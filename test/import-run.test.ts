@@ -319,6 +319,23 @@ describe("runImport", () => {
       expect(await stagingTables()).toEqual([]);
     });
 
+    it("when a query fails, logging Postgres's reason with the failed query", async () => {
+      const { source } = standIn(file());
+      const id = "zzz";
+      const failing: typeof source = {
+        ...source,
+        save: async (tx) => {
+          await tx.execute(sql`SELECT ${id}::uuid AS id`);
+          return { lines: 3, saved: 3 };
+        },
+      };
+      const error =
+        'invalid input syntax for type uuid: "zzz" (code 22P02)\n' +
+        "Failed query: SELECT $1::uuid AS id";
+      expect(await runImport(database.db, failing)).toMatchObject({ status: "failed", error });
+      expect(await runs()).toMatchObject([{ status: "failed", error }]);
+    });
+
     it("when reading fails part way, keeping what was read so far", async () => {
       const outcome = await runImport(database.db, standIn(file({ failReading: 2 })).source);
       expect(outcome).toMatchObject({ status: "failed", error: "line 3 is broken" });
