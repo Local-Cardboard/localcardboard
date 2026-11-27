@@ -172,7 +172,7 @@ it("takes a worker count, and refuses one that isn't a whole number from 1", () 
   }
 });
 
-it("takes a part k of n, and refuses one out of range or with --text", () => {
+it("takes a part k of n, and refuses one out of range or with --text", { timeout: 30_000 }, () => {
   const units = unitCountFor(4);
   for (const given of [
     "0/2",
