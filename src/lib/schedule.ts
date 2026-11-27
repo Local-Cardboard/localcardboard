@@ -47,6 +47,7 @@ function localMoment(timeZone: string, moment: Date): LocalMoment {
 // than the opening time runs past midnight into the next day, so the day before's
 // hours can decide the small hours. A day with an empty list is closed; a shop with no
 // hours has unknown hours.
+// @internal Only tests call it until the shop page does (LOC-216).
 export function openAt(schedule: Schedule, moment: Date): "open" | "closed" | "unknown" {
   const { hours } = schedule;
   if (!hours) return "unknown";
@@ -118,6 +119,7 @@ export function fromStoredSchedule({ timeZone, hours, weeklyEvents }: StoredSche
 
 // This week's events: each weekly event once, on its date from the shop's today through
 // six days on, in the shop's time zone; by date, then starting time.
+// @internal Only tests call it until the shop page does (LOC-217).
 export function eventsThisWeek(schedule: Schedule, moment: Date): DatedEvent[] {
   const today = localMoment(schedule.timeZone, moment);
   const todayIndex = weekdays.indexOf(today.day);

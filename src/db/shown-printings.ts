@@ -79,6 +79,7 @@ export function readShownPrinting(json: string): ShownPrinting {
 }
 
 // The shown printings among these, in the order given, leaving out any that isn't shown.
+// @internal Only tests call it until a page does (LOC-214).
 export async function shownPrintings(
   db: Db,
   printingIds: readonly string[],

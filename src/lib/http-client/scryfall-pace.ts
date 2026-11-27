@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 // At most one request a second from this machine to Scryfall, its API and its file hosts
 // alike, whichever process sends it (Ronny, Nov 27, 2026; decision 139).
+// @internal Only tests read it: the turns below are longer (LOC-215).
 export const SCRYFALL_GAP_MS = 1000;
 
 // Turns start every TURN_MS, and a turn's request goes out in its first SEND_WINDOW_MS or

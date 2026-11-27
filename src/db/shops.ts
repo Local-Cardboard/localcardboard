@@ -114,6 +114,7 @@ const storedEventFields = {
 
 // A listed shop's schedule by slug, as the shop file gave it, for M5's shop page; none
 // for a hidden shop or a slug not loaded (decision 26).
+// @internal Only tests call it until the shop page does (LOC-213).
 export async function shopSchedule(db: Db, slug: string): Promise<Schedule | undefined> {
   const [found] = await db
     .select({ id: shop.id, timeZone: shop.timeZone, hours: shop.hours })

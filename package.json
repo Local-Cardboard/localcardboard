@@ -11,7 +11,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next typegen && oxlint --type-aware --max-warnings 0 && oxfmt --check . && knip --no-progress",
+    "lint": "next typegen && oxlint --type-aware --max-warnings 0 && oxfmt --check . && knip --no-progress && knip --production --no-progress",
     "format": "oxfmt --write .",
     "prepare": "simple-git-hooks",
     "typecheck": "next typegen && bun check --no-script",
