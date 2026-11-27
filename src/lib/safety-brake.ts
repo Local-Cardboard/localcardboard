@@ -60,17 +60,22 @@ function describeShare({ what, wouldGo, outOf }: BrakeShare): string {
   return `${wouldGo} of ${outOf} ${what} (${percentNotRoundedToWhole(wouldGo, outOf)}%)`;
 }
 
-// toFixed throws past 100 places; 20 show the first digit of any share of two safe integers.
-const MOST_PLACES = 20;
+// toFixed throws past 100 places.
+const MOST_PLACES = 100;
 
+// The share as a percentage, with the fewest places, at least one, at which a share that
+// isn't whole doesn't read as a whole number: 1507 of 150,673 is 1.0002%, not 1.0%. More
+// places can't change a percentage that is a whole number as a float, as one of counts
+// too big to divide exactly can be, so it gets one. One too small for 100 places gets an
+// exponent (LOC-161).
 function percentNotRoundedToWhole(part: number, whole: number): string {
   const percent = (part / whole) * 100;
-  const isWhole = (part * 100) % whole === 0;
-  let digits = 1;
-  while (!isWhole && digits < MOST_PLACES && Number.isInteger(Number(percent.toFixed(digits)))) {
-    digits++;
+  if ((part * 100) % whole === 0 || Number.isInteger(percent)) return percent.toFixed(1);
+  for (let places = 1; places <= MOST_PLACES; places++) {
+    const shown = percent.toFixed(places);
+    if (!Number.isInteger(Number(shown))) return shown;
   }
-  return percent.toFixed(digits);
+  return percent.toExponential(1);
 }
 
 // One of a source's limits and the shares measured against it.
