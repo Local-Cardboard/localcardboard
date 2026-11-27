@@ -63,6 +63,8 @@ describe("a name or search syntax", () => {
     '"fact" or fiction',
     "(fact or fiction)",
     "fact or -fiction",
+    "-o>rnithopter",
+    'o>"rnithopter"',
   ])("reads %s as search syntax, with no names", async (text) => {
     expect(await suggested(text)).toEqual({ mode: "syntax", query: text });
   });
@@ -82,6 +84,26 @@ describe("a name or search syntax", () => {
       expect(await firstName(text)).toBe(name);
     },
   );
+
+  // Scryfall's autocomplete answers cn>ish with Arctic Nishoba and pow>er with names
+  // starting Power (Nov 27, 2026; LOC-169).
+  it.each([
+    ["o>rnithopter", "Ornithopter"],
+    ["t>armogoyf", "Tarmogoyf"],
+    ["pow>erbalance", "Powerbalance"],
+  ])(
+    "reads %s as a name, as search reads a term with a comparison or value its word doesn't take (LOC-169)",
+    async (text, name) => {
+      expect(await firstName(text)).toBe(name);
+    },
+  );
+
+  it("ranks such a term as its name word without the comparison, as name search reads it", async () => {
+    expect(await suggested("o>rnithopterr")).toEqual({
+      ...(await suggested("ornithopterr")),
+      query: "o>rnithopterr",
+    });
+  });
 
   it.each([
     ["fact or fiction", "Fact or Fiction"],
@@ -114,6 +136,41 @@ describe("a name or search syntax", () => {
 
   it("matches a name holding a mark name search keeps only with the mark: aether+vial is a typo", async () => {
     expect((await names("aether+vial"))[0]).toMatchObject({ name: "Aether Vial", tier: "fuzzy" });
+  });
+
+  // pg_trgm scores a text's set of trigrams, so a word typed again changes no typo match
+  // or order, and is read once for them (LOC-181).
+  it("answers a text repeating its words as it reads them, a typo's place included", async () => {
+    const answer = async (text: string) => {
+      const found = await suggested(text);
+      return found.mode === "name" ? [found.confident, ...found.names.map(({ name }) => name)] : [];
+    };
+    expect(await answer(Array(50).fill("of").join(" "))).toEqual([
+      false,
+      "Library of Alexandria",
+      "Path of Ancestry",
+      "Birds of Paradise",
+      "Force of Will",
+      "Wrath of God",
+      "Vault of Champions",
+      "Force of Negation",
+      "Mask of Memory",
+      "Echo of Eons",
+      "Bident of Thassa",
+    ]);
+    expect(await answer("counter counter spell spell")).toEqual([
+      true,
+      "Spell Counter",
+      "Counterspell",
+      "Countersquall",
+      "Counterflux",
+      "Spell Contortion",
+      "Gimli, Counter of Kills",
+      "Counterbalance",
+      "Countermand",
+      "Counterpoint",
+      "Counterlash",
+    ]);
   });
 
   it("answers the text it was given", async () => {

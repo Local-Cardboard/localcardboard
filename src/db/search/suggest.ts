@@ -11,7 +11,7 @@ import {
 import { rows, type Db } from "@/db/query";
 import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
-import { resolveSearchWord } from "@/lib/search/words";
+import { asNameWord, resolveSearchWord } from "@/lib/search/words";
 
 // Card-name autocomplete (decision 135): the names a typed text could be, best first, and
 // whether the first is surely the card the player means.
@@ -134,8 +134,11 @@ function partReads(part: Part): Reads {
   return part.parts.map(partReads).reduce(leastAName, joined);
 }
 
-function isNameWord(term: Term): boolean {
-  if (term.form !== "plain" || term.exact || term.negated) return false;
+function isNameWord(typedTerm: Term): boolean {
+  if (typedTerm.form !== "plain" || typedTerm.exact || typedTerm.negated) return false;
+  // A term search reads as the name word of its whole text (asNameWord) is one: on
+  // Scryfall's autocomplete cn>ish gives Arctic Nishoba (Nov 27, 2026; LOC-169).
+  const term = asNameWord(typedTerm) ?? typedTerm;
   // The reader keeps /bolt/ as a plain word. No name holds a slash but a split card's //.
   if (/^\/.*[^/]/.test(term.value)) return false;
   // A search word with its colon and no value yet, which the reader keeps as a word
@@ -321,10 +324,21 @@ async function rankNames(
   const reads = howItReads(reading);
   if (reads === "syntax") return null;
   const joinedByOr = reads === "name if one fits";
-  const queries = rankingQueries(text, joinedByOr);
+  const queries = rankingQueries(nameText(text, reading.terms), joinedByOr);
   const ranking = listed(rankingOf(await rows<NameRow>(db, queries[statement])));
   if (!joinedByOr) return ranking;
   return ranking.fits === 0 ? null : { ...ranking, joinedByOr };
+}
+
+// The text as name search reads it: a term read as the name word of its whole text
+// (asNameWord) without its comparison, which no name holds, so o>rnithopterr ranks as
+// ornithopterr does.
+function nameText(text: string, terms: Term[]): string {
+  return terms.reduceRight((read, term) => {
+    if (!asNameWord(term)) return read;
+    const { start, end } = term.span;
+    return `${read.slice(0, start)}${term.typed}${term.value}${read.slice(end)}`;
+  }, text);
 }
 
 // The names as listed: the clear typo winner first, and 10 at most.
@@ -358,6 +372,13 @@ function rankingQueries(text: string, joinedByOr: boolean): { first: SQL; every:
   const spaced = nameAsSpaced(typed);
   const typedFolded = sql`(SELECT folded FROM typed)`;
   const typedSpaced = sql`(SELECT spaced FROM typed)`;
+  // The typed words, each once, for pg_trgm's similarity and word_similarity: they read a
+  // text's set of trigrams, so a word typed again changes no score, only how long each
+  // takes. `of` 50 times read every name holding `of` in 170 ms, `of` once in 34 ms, with
+  // the same scores (LOC-181).
+  const trigramWords = sql`(SELECT trigram_words FROM typed)`;
+  const eachWordOnce = sql`(SELECT string_agg(DISTINCT word, ' ')
+    FROM regexp_split_to_table(${spaced}, ' ') AS word)`;
   // Each typed word starts a word of the name, in order: (^| )jace.* mind, and
   // jin-gitaxias tyrant's (^| )jin.* gitaxias.* tyrant. And each word the reader reads,
   // between spaces, is in the name, as name search has it: fire/ice is the one word
@@ -396,10 +417,10 @@ function rankingQueries(text: string, joinedByOr: boolean): { first: SQL; every:
     [sql`TRUE`, ...markedWords.map((word) => sql`strpos(${nameAsSearched}, ${word}) > 0`)],
     sql` AND `,
   );
-  const similarity = sql`word_similarity(${typedSpaced}, ${cardName.spaced})`;
+  const similarity = sql`word_similarity(${trigramWords}, ${cardName.spaced})`;
   const typedStep = sql`typed AS MATERIALIZED (
-      SELECT ${folded} AS folded, ${spaced} AS spaced, ${wordPattern} AS words,
-        ${readWords} AS read_words, ${typoBar} AS typo_bar
+      SELECT ${folded} AS folded, ${spaced} AS spaced, ${eachWordOnce} AS trigram_words,
+        ${wordPattern} AS words, ${readWords} AS read_words, ${typoBar} AS typo_bar
       WHERE length(${folded}) >= ${FEWEST_LETTERS}
     )`;
   // How near a typo match is, popularity counting a little (TYPO_POPULARITY), from its
@@ -407,11 +428,11 @@ function rankingQueries(text: string, joinedByOr: boolean): { first: SQL; every:
   const typoKey = (score: SQL, whole: SQL, start: SQL, rank: SQL) =>
     sql`(2 * ${score} + ${whole} + ${start}) / 4
       - ${TYPO_POPULARITY}::real * ln(coalesce(${rank}, ${UNRANKED}) + 1)`;
-  const startOf = (spacedName: SQL) => sql`similarity(${typedSpaced},
+  const startOf = (spacedName: SQL) => sql`similarity(${trigramWords},
     left(${spacedName}, length(${typedSpaced})))`;
   const listedStart = sql`CASE WHEN tier = ${tierNumber("fuzzy")} THEN ${startOf(sql`spaced`)} END`;
   const listedKey = typoKey(sql`score`, sql`whole`, sql`start_whole`, sql`prior`);
-  const matchedWhole = sql`similarity(${typedSpaced}, ${cardName.spaced})`;
+  const matchedWhole = sql`similarity(${trigramWords}, ${cardName.spaced})`;
   const matchedStart = startOf(sql`${cardName.spaced}`);
   const matchedKey = typoKey(similarity, matchedWhole, matchedStart, sql`${prior}`);
   // Read through an or (LOC-100), a text fits only names whose words hold its words in a
@@ -427,7 +448,7 @@ function rankingQueries(text: string, joinedByOr: boolean): { first: SQL; every:
       SELECT DISTINCT ON (card_key) * FROM matched
       ORDER BY card_key, tier, score DESC NULLS LAST, length(face), face_place
     ), by_face AS (
-      SELECT DISTINCT ON (face) *, similarity(${typedSpaced}, spaced) AS whole,
+      SELECT DISTINCT ON (face) *, similarity(${trigramWords}, spaced) AS whole,
         ${listedStart} AS start_whole,
         count(*) OVER (PARTITION BY face) <> 1
           AND count(*) FILTER (WHERE face = name) OVER (PARTITION BY face) <> 1 AS shared
@@ -475,7 +496,7 @@ function rankingQueries(text: string, joinedByOr: boolean): { first: SQL; every:
       SELECT ${columns}, ${tierNumber("fuzzy")} AS tier, ${similarity} AS score,
         ${matchedKey} AS listed_key
       FROM ${cardName}
-      WHERE ${typedSpaced} <% ${cardName.spaced}${typosRead}
+      WHERE ${trigramWords} <% ${cardName.spaced}${typosRead}
     ), typos AS (
       SELECT card_key, name, face, prior, spaced, face_place, tier, score FROM (
         (SELECT * FROM typo_matches

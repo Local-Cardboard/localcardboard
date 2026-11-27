@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { printingMarketPrice } from "@/db/prices";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, cardSet } from "@/db/schema";
 import { COLLECTOR_NUMBER_ORDER, collectorNumberColumns } from "./collector-numbers";
 import { defaultPrinting } from "./default-printing";
 import { universesBeyond } from "./promo-types";
@@ -64,8 +64,18 @@ export const defaultPickOrder: SQL = sql.join(DEFAULT_STEPS, sql`, `);
 // below are.
 const promoSetCodes = setCodesOfType("promo");
 const IN_PROMO_SET = sql`set_code IN (${promoSetCodes})`;
-const OLDEST = [sql`released_at`, IN_PROMO_SET, sql`scryfall_id`];
-const NEWEST = [sql`released_at DESC`, sql`${IN_PROMO_SET} DESC`, sql`scryfall_id`];
+// For oldest and newest a set whose printings are all promos counts as a promo set too,
+// whatever its type: Scryfall shows each of the 40 cards of in:puma in:uma
+// date=2018-12-07 by its puma printing with newest and its uma one with oldest, though
+// puma's type is masterpiece (Nov 27, 2026; LOC-145). Looked up once a search, a
+// printing a set, as the promo sets are.
+const noPrintingButPromos = sql`NOT EXISTS (SELECT FROM ${cardPrinting}
+  WHERE ${cardPrinting.setCode} = ${cardSet.code} AND NOT ${cardPrinting.promo})`;
+const promoLikeSetCodes = sql`SELECT ${cardSet.code} FROM ${cardSet}
+  WHERE ${cardSet.code} IN (${promoSetCodes}) OR ${noPrintingButPromos}`;
+const IN_PROMO_LIKE_SET = sql`set_code IN (${promoLikeSetCodes})`;
+const OLDEST = [sql`released_at`, IN_PROMO_LIKE_SET, sql`scryfall_id`];
+const NEWEST = [sql`released_at DESC`, sql`${IN_PROMO_LIKE_SET} DESC`, sql`scryfall_id`];
 
 // promo and atypical go by the date as newest does, but settle printings released the
 // same day by their set, a promo set's first, then by set code and collector number,

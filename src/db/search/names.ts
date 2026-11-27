@@ -5,16 +5,17 @@ import {
   marksAsRead,
   nameAsMatched,
   nameLettersAsRead,
+  nameLowered,
   nameWordAsMatched,
   phraseAsMatched,
   phraseCaseFolded,
-  unaccentedLower,
 } from "@/db/fold";
 import { rows, type TimedRead } from "@/db/query";
 import { cardPrinting, exactNamesOf, flavorNameOf } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readAnyLength, type Part, type Term } from "@/lib/search/reader";
+import { asNameWord } from "@/lib/search/words";
 import type { WordGroup } from "./word-group";
 
 // Names: plain words, quoted phrases, `!` exact names and `name:`, each a `name` term.
@@ -56,7 +57,7 @@ function nameCondition(term: Term): SQL {
   if (term.exact) {
     const isName = sql`${exactNamesOf(cardPrinting)} @> ARRAY[${matched}::text]`;
     const isFlavorName = sql`${nameAsMatched(flavorName.whole)} = ${matched}`;
-    const inFlavorName = flavorNameHolds(foldName(value), isFlavorName);
+    const inFlavorName = flavorNameIs(foldName(value), isFlavorName);
     return sql`(${isName} OR ${inFlavorName})`;
   }
   if (holdsControlCharacter(read)) return sql`FALSE`;
@@ -115,23 +116,36 @@ function flavorNameHolds(folded: SQL, test: SQL): SQL {
     AND ${test})`;
 }
 
+// For an exact name: the flavour name folds to `folded` whole, which the folded flavour
+// name index answers however short it is, where its LIKE read all 711 flavour names for
+// one of under three letters (`!x` took 25 ms; LOC-156). Every flavour name `test`
+// accepts passes it too: foldName keeps the letters and digits of what nameAsMatched
+// keeps.
+function flavorNameIs(folded: SQL, test: SQL): SQL {
+  return sql`(${flavorName.present} AND ${flavorName.folded} = ${folded} AND ${test})`;
+}
+
 // "Did you mean" (decision 61, spec #35 user story 4). The search's typed name words:
 // plain words and quoted phrases, not `name:`, `!` or a pattern, as Scryfall offers one
 // only for these (`lightening -t:instant` gets "lightning", `name:lightening` and
 // `!"lightening bolt"` nothing; Nov 2, 2026). Only those in the "and" at the search's
 // top: not negated, not in an "or", and not in brackets, for which Scryfall offers none
-// (`(lightening bolt) -t:creature`, `t:instant (lightening bolt)`; Nov 3, 2026).
+// (`(lightening bolt) -t:creature`, `t:instant (lightening bolt)`; Nov 3, 2026). A term
+// search reads as the name word of its whole text (asNameWord) is one: o>rnithopterr
+// (LOC-169).
 function typedNameWords(search: Part): Term[] {
-  return topParts(search).filter(
+  return topParts(search).filter((part): part is Term => {
+    if (part.type !== "term") return false;
+    const word = asNameWord(part) ?? part;
     // Typed with no word before it, as `name:` is.
-    (part): part is Term =>
-      part.type === "term" &&
-      part.word === "name" &&
-      part.typed === "" &&
-      !part.exact &&
-      part.form !== "regex" &&
-      !part.negated,
-  );
+    return (
+      word.word === "name" &&
+      word.typed === "" &&
+      !word.exact &&
+      word.form !== "regex" &&
+      !word.negated
+    );
+  });
 }
 
 // The parts of the "and" at the search's top, or the search itself.
@@ -198,16 +212,21 @@ async function suggestedName(
   words: Term[],
   extras: SQL,
 ): Promise<string | undefined> {
-  const typedWords = words.map((word) => word.value).join(" ");
+  // A name word asNameWord makes is compared without its comparison, which no name holds:
+  // o>rnithopterr as ornithopterr.
+  const typedWords = words.map(({ typed, value }) => `${typed}${value}`).join(" ");
   const typed = sql`${typedWords}::text`;
-  const spaced = unaccentedLower(typed);
+  const spaced = nameLowered(typed);
   const folded = foldName(typed);
   const face = sql`face`;
-  const spacedFace = unaccentedLower(face);
+  const spacedFace = nameLowered(face);
   const foldedFace = foldName(face);
   const score = sql`similarity(${spaced}, ${spacedFace})`;
   const faces = sql`unnest(string_to_array(${cardPrinting.name}, ' // ') || ${cardPrinting.name})`;
-  const wordsMatch = sql.join(words.map(nameCondition), sql` AND `);
+  const wordsMatch = sql.join(
+    words.map((word) => nameCondition(asNameWord(word) ?? word)),
+    sql` AND `,
+  );
   const query = sql`
     SELECT face AS name FROM (
       SELECT face, ${score} AS score

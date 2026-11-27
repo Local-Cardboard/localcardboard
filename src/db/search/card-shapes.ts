@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { foldName } from "@/db/fold";
+import { foldLettersAndDigits } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import { inList } from "./compare";
 import { hasKeyword } from "./keywords";
@@ -24,7 +24,7 @@ const KEYWORD_LINE = String.raw`^([^,;{(—0-9]*[^,;{(—0-9 ])(?:$| (?:\{[^}]*\
 // Keywords Scryfall doesn't count, though the line has the shape: Plot (Djinn of
 // Fool's Fall, "Flying" and "Plot {3}{U}", isn't one; Nov 2, 2026).
 const NOT_COUNTED = inList(["plot"]);
-const lineKeyword = foldName(sql`substring(line.text from ${KEYWORD_LINE})`);
+const lineKeyword = foldLettersAndDigits(sql`substring(line.text from ${KEYWORD_LINE})`);
 const everyLineAKeyword = sql`NOT EXISTS (
   SELECT FROM unnest(${cardPrinting.faceFullOracleText}) AS face (text),
     regexp_split_to_table(face.text, E'\\n') AS line (text)

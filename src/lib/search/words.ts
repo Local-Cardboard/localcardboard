@@ -74,9 +74,9 @@ interface WordSpec extends ValueSpec {
   // Whether a comparison it doesn't take makes the term a name word of its whole text
   // (asNameWord), a plain or quoted value and all, as Scryfall reads it: t:creature
   // date<2026-11-01 t>goblin gives the 6 cards of tgoblin, t>"" the 12,053 of t and
-  // name>"" 21, and t>="" nothing, as no name holds t= (Nov 27, 2026; LOC-138). Scryfall
-  // reads t>/goblin/ as the name word t, then /goblin/; ours still ignores a pattern so
-  // (We differ, LOC-167).
+  // name>"" 21, and t>="" nothing, as no name holds t= (Nov 27, 2026; LOC-138). With no
+  // value, t> is the name word t, and t>/goblin/ the name word t, then /goblin/, as the
+  // reader reads them (keyedSlow; LOC-167).
   readsOtherComparisonsAsName?: true;
   // Whether a display option's values are switches that each count, wherever they sit,
   // with a minus sign or without (include:), rather than the last term counting.
@@ -102,21 +102,24 @@ interface WordSpec extends ValueSpec {
 // hyphen the reader keeps beside a hyphen is a hyphen that pairs with none:
 // is:surge‑‑foil and is:‑‑surgefoil are is:surgefoil (Nov 27, 2026; LOC-27).
 const UNDERSCORES_AND_LONE_HYPHENS = /_|\u2011|(?<!-)-(?!-)/g;
-// What layout:, st:, s: and in: drop, and prefer: but the space: `_`, `-`, `.`, an en
+// What layout:, st:, s: and in: drop, and prefer: but the spaces: `_`, `-`, `.`, an en
 // or em dash, the quote marks and the space (t:dragon layout:trans.form,
 // layout:trans–form and layout:"trans form" give layout:transform's 8 cards; Nov 24,
 // 2026), and a non-breaking hyphen the reader keeps beside a hyphen, which is one
 // (layout:trans‑‑form and s:d‑‑tk give layout:transform's 8 and s:dtk's 26; Nov 27,
 // 2026; LOC-27). Every other mark stays: layout:trans,form finds nothing, and
-// st:duel·deck is ignored ("Unknown set type").
-const DOTS_DASHES_QUOTE_MARKS_AND_SPACES = /[ _\-\u2011.–—'"‘’“”]/g;
+// st:duel·deck is ignored ("Unknown set type"). The spaces are every one the reader
+// reads as a space (its SPACE): a tab, a no-break space, U+200B and the rest give
+// s:dtk's 26 in s:"d<space>tk", as a space does, but U+0085, which the reader keeps in a
+// word (Not followed, #633), stays (Nov 27, 2026; LOC-150).
+const DOTS_DASHES_QUOTE_MARKS_AND_SPACES = /[\s\u200b_\-\u2011.–—'"‘’“”]/g;
 const DOTS_DASHES_AND_QUOTE_MARKS = /[_\-\u2011.–—'"‘’“”]/g;
-// What frame: drops: the space, every ASCII mark but # + = ^ and ~, an en or em dash
-// and the curly quote marks (t:dragon frame:show!case, frame:show,case and
+// What frame: drops: the spaces (as above), every ASCII mark but # + = ^ and ~, an en
+// or em dash and the curly quote marks (t:dragon frame:show!case, frame:show,case and
 // frame:"show(case" give frame:showcase's 73 cards, and frame:show+case and
 // frame:show·case are ignored, "Unknown frame"; Nov 24, 2026), and a non-breaking
 // hyphen beside a hyphen, which is one (frame:show‑‑case gives the 73; LOC-27).
-const FRAME_MARKS = /[ !"$%&'()*,\-\u2011./:;<>?@[\\\]_`{|}–—‘’“”]/g;
+const FRAME_MARKS = /[\s\u200b!"$%&'()*,\-\u2011./:;<>?@[\\\]_`{|}–—‘’“”]/g;
 
 function withoutUnderscoresAndHyphens(text: string): string {
   const len = text.length;
