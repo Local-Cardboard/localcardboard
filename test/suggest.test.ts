@@ -138,6 +138,41 @@ describe("a name or search syntax", () => {
     expect((await names("aether+vial"))[0]).toMatchObject({ name: "Aether Vial", tier: "fuzzy" });
   });
 
+  // pg_trgm scores a text's set of trigrams, so a word typed again changes no typo match
+  // or order, and is read once for them (LOC-181).
+  it("answers a text repeating its words as it reads them, a typo's place included", async () => {
+    const answer = async (text: string) => {
+      const found = await suggested(text);
+      return found.mode === "name" ? [found.confident, ...found.names.map(({ name }) => name)] : [];
+    };
+    expect(await answer(Array(50).fill("of").join(" "))).toEqual([
+      false,
+      "Library of Alexandria",
+      "Path of Ancestry",
+      "Birds of Paradise",
+      "Force of Will",
+      "Wrath of God",
+      "Vault of Champions",
+      "Force of Negation",
+      "Mask of Memory",
+      "Echo of Eons",
+      "Bident of Thassa",
+    ]);
+    expect(await answer("counter counter spell spell")).toEqual([
+      true,
+      "Spell Counter",
+      "Counterspell",
+      "Countersquall",
+      "Counterflux",
+      "Spell Contortion",
+      "Gimli, Counter of Kills",
+      "Counterbalance",
+      "Countermand",
+      "Counterpoint",
+      "Counterlash",
+    ]);
+  });
+
   it("answers the text it was given", async () => {
     expect(await suggested("Sol Ring")).toMatchObject({ mode: "name", query: "Sol Ring" });
   });
