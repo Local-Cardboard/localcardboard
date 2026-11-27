@@ -52,9 +52,9 @@ export function leadingSide(value: string): string | undefined {
 // reads the run's leading number, with its decimals, or 0 where it has none: pow=0.5.5
 // is pow=0.5, and pow=., pow=-. and pow=..5 are pow=0 (Nov 24, 2026). The number stays
 // text, for Postgres to read exactly. Scryfall's number words take no plus sign:
-// PLUS_SIGNED finds a value that starts with one and a number, a star or an X, as +1,
-// +0e or +x, which Scryfall keeps whole (research note §2).
-export const PLUS_SIGNED = /^\+[\d.*x]/i;
+// PLUS_SIGNED finds a value that starts with one and a number, a star or an X, Y or Z,
+// as +1, +0e, +x or +y, which Scryfall keeps whole (research note §2).
+export const PLUS_SIGNED = /^\+[\d.*xyz]/i;
 
 function isAsciiDigit(code: number): boolean {
   return code >= 48 && code <= 57;
@@ -64,10 +64,16 @@ function isAsciiDigitOrDot(code: number): boolean {
   return (code >= 48 && code <= 57) || code === 46;
 }
 
+// A star, or an X, Y or Z in either case: what Scryfall reads alone as the number 0
+// (research note §2, "Where a number word's value ends", LOC-142).
+function isStarOrXyz(code: number): boolean {
+  return code === 42 || (code >= 88 && code <= 90) || (code >= 120 && code <= 122);
+}
+
 // Where Scryfall ends a number word's plain value: after its number's run of digits and
-// dots, a lone star or X counting as one. The reader reads the rest as more search text:
-// cn:84a is cn:84 a, pow=xx pow=x x, prints>xa prints>x a and pow=.x pow=. x (research
-// note §2).
+// dots, a lone star, X, Y or Z counting as one. The reader reads the rest as more search
+// text: cn:84a is cn:84 a, pow=xx pow=x x, prints>xa prints>x a, pow=.x pow=. x and
+// cn:zzz cn:z zz (research note §2).
 export function leadingNumber(value: string): string | undefined {
   const len = value.length;
   if (len === 0) return undefined;
@@ -85,7 +91,7 @@ export function leadingNumber(value: string): string | undefined {
     }
     return undefined;
   }
-  if (first === 42 || first === 120 || first === 88) {
+  if (isStarOrXyz(first)) {
     return len === 1 ? value : value[0]!;
   }
   return undefined;
@@ -93,14 +99,15 @@ export function leadingNumber(value: string): string | undefined {
 
 // A lone star or X reads as 0 in every number word, as the lookup columns read a * or X
 // stat (src/db/schema.ts): pow=* and pow=x give pow=0's cards, usd>x usd>0's and cn=x
-// cn=0's (Nov 23 and 24, 2026; research note §2).
+// cn=0's (Nov 23 and 24, 2026; research note §2). So does a lone Y or Z, which no stat
+// holds: pow=y and pow=Z give pow=0's cards and cn=z cn=0's (Nov 27, 2026; LOC-142).
 function readNumber(typed: string): string | undefined {
   const len = typed.length;
   if (len === 0) return undefined;
   if (len === 1) {
     const code = typed.charCodeAt(0);
     if (isAsciiDigit(code)) return typed;
-    if (code === 42 || code === 120 || code === 88 || code === 46) return "0";
+    if (isStarOrXyz(code) || code === 46) return "0";
     return undefined;
   }
   let i = typed.charCodeAt(0) === 45 ? 1 : 0;

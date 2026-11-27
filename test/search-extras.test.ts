@@ -236,6 +236,9 @@ describe("extras", () => {
     expect(await names("!Soldier or -cn:zzzzq !Lhurgoyf")).toEqual(["Lhurgoyf", "Soldier"]);
     const hidden = [
       "-(cn:1a)",
+      // Scryfall: t:pest -(cn:zzz) gives 8 cards, 11 with --extras, as -(cn:z zz)
+      // (Nov 27, 2026; LOC-142).
+      "-(cn:zzzzq)",
       "-(cn:5 t:goblin)",
       "-cn>99999",
       "-cn<1",
@@ -262,8 +265,8 @@ describe("extras", () => {
     // finds the Pest token tstx 5, an extra, which t:pest cn:5 doesn't (Nov 27, 2026).
     // We follow the form a player types, -cn:5 (research note §2, "`cn:1a` and
     // `-cn:1a`").
-    expect(await names("!Lhurgoyf -(cn:zzzzq)")).toEqual(["Lhurgoyf"]);
-    expect(await names("!Lhurgoyf -((cn:zzzzq))")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf -(cn:qqqqq)")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf -((cn:qqqqq))")).toEqual(["Lhurgoyf"]);
     expect(await names("!Lhurgoyf -(-cn:309)")).toEqual([]);
     expect(await names("!Lhurgoyf -(-cn:309) include:extras")).toEqual(["Lhurgoyf"]);
   });
@@ -276,7 +279,9 @@ describe("extras", () => {
     // extra, and t:pest cn:5 nothing. A value compared as a number shows none: t:pest or
     // cn:x, cn:*, cn:tou, cn:-1, cn:1.5, cn:1a (cn:1 a), cn:104★ (cn:104 ★) and
     // cn:xln-178 (cn:x ln-178) give fewer cards than with --extras, and so do cn>"zzz",
-    // cn<"zzz" and cn!="zzz", read as name words (Nov 27, 2026). No fixture printing has
+    // cn<"zzz" and cn!="zzz", read as name words (Nov 27, 2026). So do cn:z and cn:y,
+    // 12 cards (91 with --extras) as cn:x, cn:zzz (cn:z zz) 8 (11) and cn:za (cn:z a)
+    // 10 (78), as Scryfall reads a lone Y or Z as an X (LOC-142). No fixture printing has
     // any of these numbers but Lhurgoyf's wc97 sg309 and Storm Crow's tust 5, a token.
     const showing = [
       'cn:"zzzzq"',
@@ -312,6 +317,11 @@ describe("extras", () => {
       "cn:1a",
       "cn:104★",
       "cn:xln-178",
+      "cn:z",
+      "cn:Y",
+      "cn:zzzzq",
+      "cn=Zzzzq",
+      "cn:za",
       'cn>"zzzzq"',
       'cn<"zzzzq"',
       'cn!="zzzzq"',
