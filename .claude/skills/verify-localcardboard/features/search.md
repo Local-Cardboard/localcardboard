@@ -13,8 +13,11 @@ A player types a search in Scryfall's syntax. By default, each card gets one lin
 - `search-refused` refuses a search it can't run, with the reason, and exits 1.
 - `search-each` runs several searches, one line each.
 - `search-display` changes which printings are shown and in what order.
+- `search-extras` shows extras, such as tokens, with `include:extras` or `unique:art`.
+- `search-replaced` ignores a display option that a later one of the same word replaces, and says which.
 - `search-hidden-tag` tries hiding a tag before adding it to the hidden list.
 - `search-autocomplete-eval` scores a card-name autocomplete on the golden list of typed names (`test/fixtures/suggest-golden.json`), and checks the list's names against the cards.
+- `search-vs-scryfall` shows what Scryfall's own search answers, and our count beside Scryfall's on the listed test searches.
 
 ## How to get to it (user POV)
 
@@ -22,6 +25,7 @@ A player types a search in Scryfall's syntax. By default, each card gets one lin
 - Run `npm run search -- --each '<search>' '<search>' …` for one line a search.
 - Run `npm run search -- --hide <tag-id> '<search>'` to use a temporary hidden list. Repeat `--hide` to hide more than one tag.
 - Run `npm run eval:suggest` for the autocomplete scores, and `npm run eval:suggest -- --check-names` to check the golden list's names on the card database.
+- Run `npm run scryfall:search -- '<search>'` for Scryfall's answer, and `npm run side-by-side -- --only <labels>` for our counts beside Scryfall's on the test searches in `src/tools/side-by-side.txt`.
 
 ## Driving it with lcb-verify
 
@@ -32,6 +36,9 @@ Preconditions:
 - **Exact name.** Run `$V search '!"Lightning Bolt" (s:lea or s:m11) include:unstocked'`. Expect `1 card, page 1 of 1` and a Lightning Bolt line with its set, collector number, release date, and stock. Exact names also match card faces, so the set restriction keeps this example to one card.
 - **Name word.** Run `$V search bolt`, then `$V search BOLT`. Both first lines give the same total and page count: matching ignores case. Run `$V search 'limdulsvault include:unstocked'`. Expect `1 card, page 1 of 1` and a `Lim-Dûl's Vault` line: matching ignores accents, punctuation, and spaces.
 - **Display options.** Run `$V search '!"Lightning Bolt" (s:lea or s:m11) include:unstocked unique:prints order:released direction:asc'`. Expect two printings, `lea 161` before `m11 149`. Use an area with no pilot shops so both printings have the same stock status. Run `$V search --place 0,0 --miles 1 '!"Lightning Bolt" (s:lea or s:m11) include:unstocked prefer:oldest'`. Expect one card shown as `lea 161` and marked `not in stock`.
+- **Extras.** Run `$V search --each 't:pest include:unstocked' 't:pest include:unstocked include:extras'`. The second count is higher. Run `$V search 't:pest include:unstocked include:extras'`: the lines the first search lacks are extras, such as the `Pest` tokens.
+- **One line an artwork.** Run `$V search --each '!"Lightning Bolt" include:unstocked unique:art' '!"Lightning Bolt" include:unstocked unique:prints'`. The `unique:art` count is above 1 and below the `unique:prints` count (36 and 64 on Nov 27, 2026). Then `$V search --each 't:pest include:unstocked unique:art' 't:pest include:unstocked unique:prints'`. Here `unique:art` counts more (15 against 14): it shows extras too, as Scryfall's does.
+- **Replaced display option.** Run `$V search 't:pest include:unstocked unique:art unique:prints'`. Exit code 0, one line a printing, and the output ends with `Ignored:` and `  unique:art: a later unique: replaces it`. The count is that of `$V search 't:pest include:unstocked include:extras unique:prints'`: the replaced `unique:art` still shows extras, as on Scryfall.
 - **Search words.** Run `$V search 't:goblin c:r mv<=2'`. Exit code 0 and a card count. Then run `$V search 't:goblin c:r mv<=2 -t:goblin'`. It prints `0 cards, page 1 of 1`: the minus sign took every card away.
 - **Or and brackets.** Run `$V search --each 't:elf' 't:goblin' '(t:elf or t:goblin)'`. Three lines; the third count is at most the sum of the first two and at least the larger.
 - **Second page.** Run `$V search t:creature`, read P from `page 1 of P`, then `$V search --page 2 t:creature`. The first line reads `page 2 of P` with the same total, and no card line repeats one from page 1.
@@ -44,6 +51,8 @@ Preconditions:
 - **Wrong flag.** Run `$V search --help bolt`, then `$V search --hide zzz 'art:squirrel'`. Each exits 1 with one `search:` line naming the flag (`Unknown option '--help'`, `--hide takes a Scryfall tag ID, not zzz`), and no card lines.
 - **Autocomplete scores.** Run `$V run eval-suggest -- npm run -s eval:suggest`. Exit code 0, then the entry and held-out counts, a `tuning` row, a `held out` row, and a row for each group. Until a real suggest is plugged in it scores `suggestNothing`: 0.0% top-1, recall@5 and coverage, MRR 0.000, 0 confident answers, and `–` for precision.
 - **The golden list's names.** Run `$V run check-names -- npm run -s eval:suggest -- --check-names`. Exit code 0 and `<n> names checked, 0 problems`. Each problem line gives the typed text and the name that search doesn't show as a card, or shows though it is never to be suggested.
+- **Scryfall's answer.** Run `$V run scryfall-search -- npm run -s scryfall:search -- 't:pest'`. Exit code 0, the search as sent, `(t:pest) game:paper`, then Scryfall's count and its first five names. It is the count `$V search 't:pest include:unstocked'` gives (8 on Nov 27, 2026), unless `docs/research/search-vs-scryfall.md` records a difference.
+- **Side by side.** Run `$V run side-by-side -- npm run -s side-by-side -- --only q01`. Exit code 0, a `Run on <date>` line, a `q01` line with the search, our count, Scryfall's and the difference, and `1 search: 1 the same, 0 different, 0 refused`. `$V run side-by-side-ours -- npm run -s side-by-side -- --ours --only q01` prints `q01` and the same count of ours, without asking Scryfall.
 
 ## Gotchas
 
@@ -51,6 +60,7 @@ Preconditions:
 - A search starting with a minus sign is fine: the command passes it through.
 - By default only cards a shop has in stock are listed; `N more no shop has` counts the rest. A card missing from the output may only be unstocked: add `include:unstocked` before calling it a search bug. See [Stock and the search area](./stock-and-area.md).
 - Use the comparison rules and recorded differences in [Search vs Scryfall](../../../../docs/research/search-vs-scryfall.md). Run `$V run counts -- npm run -s side-by-side -- --ours` before and after a change to compare local counts on the same database. Read `docs/agents/scryfall.md` before running without `--ours`.
+- `scryfall:search` and `side-by-side` without `--ours` ask Scryfall one search a second, so 100 labels take about two minutes. Keep `--only` to the labels the proof needs. A count can also differ because the run's database holds an older day's cards than Scryfall's search: compare on a database loaded the same day before calling a difference a search bug.
 - A change to what every search runs, the modules that step 6 of `docs/agents/search-words.md` lists, also needs `$V run every-word -- npm run -s search -- --every-word`. It exits 1 on a refusal, a slow search, or a land-list name that matches no card.
 - `eval:suggest` reads only the list in the checkout; `--check-names` alone reads the database. Card names follow Scryfall's data, so a `--check-names` problem after a rename is the list's to fix, not the scorer's.
 - Term checks, kept warnings and results share five seconds. A suggestion can use up to one second of the time left. Run a timed-out search again on its own before reporting it.

@@ -39,7 +39,60 @@ Pasted deck lists. Write each to a file outside the repository, such as `/tmp/pr
 - **Moxfield's Plain Text.** Paste Moxfield's Copy Plain Text of a commander deck: the main deck with no header, then `SIDEBOARD:`, `ATTRACTIONS:` and `STICKERS:` each after a blank line, then the commander alone after one more (the research note for #207, "Moxfield"). Run `$V run deck-paste-plain -- npm run -s deck -- --paste /tmp/pr-plain.txt`. Expect the commander under `commander:`, not `stickers:`; `1 Revival/Revenge: by name, as Revival // Revenge`; `1 Swords to Plowshares: by name`, never as Emeritus of Truce; `1 The Superlatorium: 6 cards have this name`; and no `Left out:` line.
 - **MTG Arena.** Paste its export of the same deck, which opens with `About` and `Name <deck name>`. Run `$V run deck-paste-arena -- npm run -s deck -- --paste /tmp/pr-arena.txt`. Expect `companion:`, `commander:`, `main:` and `sideboard:` sections, every entry found, and no `Left out:` line for `About` or `Name`.
 - **Flavour names, rebalanced cards and set codes.** Paste `1 Godzilla, King of the Monsters`, `1 Dracula, Lord of Bats`, `1 A-Sorcerer Class`, `1 Wirewood Lodge (EVG) 26`, `1 Elvish Eulogist (EVG) 3` and `1 Llanowar Elves (DAR) 168`. Expect `by flavour name, as Zilortha, Strength Incarnate`, `by flavour name, as Voldaren Bloodcaster // Bloodbat Summoner` (a flavour name on the back face alone), `by the paper card's name, Arena's A- marking it rebalanced, as Sorcerer Class`, and `by set and number, as dd1 26`, `as evg 3` and `as dom 168`: a set's own code comes before another set's Arena or Magic Online code (dd1's are evg).
+- **Archidekt.** Paste Archidekt's export lines, each with a category in brackets:
+
+  ```text
+  1x Ayli, Eternal Pilgrim (ogw) 151 [Commander{top}]
+  1x Lurrus of the Dream-Den (iko) 226 [Companion{top}]
+  4x Plains (lci) 287 [Land]
+  1x Swords to Plowshares (sta) 10 *F* [Removal]
+  1x Path to Exile (2xm) 25 [Removal] ^Have,#37d67a^
+  1x Duress (m19) 94 [Sideboard{noDeck}]
+  1x Vindicate (dmr) 213 [Maybeboard{noDeck}{noPrice}]
+  ```
+
+  Run `$V run deck-paste-archidekt -- npm run -s deck -- --paste /tmp/pr-archidekt.txt`. Expect `Counted: 9 copies in 6 entries`. Plains, Swords to Plowshares and Path to Exile are under `main:`: a category that names no board leaves a card in the main deck. Ayli is under `commander:`, Lurrus under `companion:` and Duress under `sideboard:`. Then `Not counted: maybe, 1 copy; add --include maybe`. Swords to Plowshares reads `(sta 10) foil`. Each entry ends `by set and number, as <set> <number> <id>`, and there is no `Left out:` line.
+- **Magic Online.** Paste a main deck, a blank line, then the sideboard with no header:
+
+  ```text
+  4 Plains
+  1 Swords to Plowshares
+  1 Path to Exile
+  1 Life/Death
+
+  1 Duress
+  1 Lurrus of the Dream-Den
+  ```
+
+  Run `$V run deck-paste-mtgo -- npm run -s deck -- --paste /tmp/pr-mtgo.txt`. Expect `main: 7 copies in 4 entries` and `sideboard: 2 copies in 2 entries`, with the blank line starting the sideboard. Magic Online's split-card name gives `1 Life/Death: by name, as Life // Death`.
+- **Cockatrice.** Paste sideboard lines marked `SB:` and a count written `2X`:
+
+  ```text
+  4 Plains
+  1 Swords to Plowshares
+  2X Path to Exile
+  SB: 1 Duress
+  SB: 1 Lurrus of the Dream-Den
+  ```
+
+  Run `$V run deck-paste-cockatrice -- npm run -s deck -- --paste /tmp/pr-cockatrice.txt`. Expect `main: 7 copies in 3 entries` with `2 Path to Exile: by name`, and `sideboard: 2 copies in 2 entries` holding Duress and Lurrus.
 - **Lines it can't read.** Add `Creatures (20)` and `Lightning Bolt` with no count: each is a `Left out: line N, …` line, and the rest is checked.
+- **Optional boards.** Paste a deck list with a board of each kind `--include` takes but maybe:
+
+  ```text
+  1 Lightning Bolt
+
+  Tokens
+  1 Food
+
+  Planes
+  1 Tazeem
+
+  Schemes
+  1 Your Inescapable Doom
+  ```
+
+  Run `$V run deck-boards -- npm run -s deck -- --paste /tmp/pr-boards.txt`. Expect `Counted: 1 copy in 1 entry` and a `Not counted: <board>, 1 copy; add --include <board>` line for tokens, planes and schemes. Run it again with `--include tokens`: `Counted: 2 copies in 2 entries`, a `tokens:` section, and `Not counted:` lines for planes and schemes only. With `--include tokens,planes,schemes`, then with `--include tokens --include planes --include schemes`: both print `Counted: 4 copies in 4 entries`, a `tokens:`, `planes:` and `schemes:` section, and `Found: 4 of 4 copies`. `--include sideboard` exits 1 with `deck: --include takes maybe, tokens, planes, schemes, not "sideboard"`.
 - **Standard input.** `cat /tmp/pr-plain.txt | npm run -s deck -- --paste - --parse-only` prints the same deck list by board, with no `Found:` line. So does a pipe that waits first, as a slow program does: `(sleep 1.5; cat /tmp/pr-plain.txt) | npm run -s deck -- --paste - --parse-only`.
 
 ## Gotchas
@@ -48,4 +101,5 @@ Pasted deck lists. Write each to a file outside the repository, such as `/tmp/pr
 - Nothing here asks Moxfield. Never fetch a deck to make a file; use a saved one.
 - A player's saved deck can be unlisted: keep it, and its Moxfield ID, out of the repository, PRs and evidence you share.
 - The made-up stock differs between databases, so read the shop counts back with `$V sql` rather than expecting fixed numbers.
+- A name in a pasted list can stand for more than one card, as many token names do: `1 Goblin` gives `7 cards have this name`. A set and number that name no printing fall back to `by name`. Read a printing's set and number with `$V sql` before writing one into a recipe's list.
 - The development database can lag this checkout's migrations; `$V launch` applies them to the copy. A name found slowly (seconds) means the exact names index is missing; a flavour name found slowly, the folded flavour name index.
