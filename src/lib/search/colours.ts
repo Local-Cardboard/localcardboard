@@ -80,12 +80,11 @@ const COLOURLESS = new Set(["c", "colorless", "colourless"]);
 // slashes among them: t:pest c:/b/ and c:"/b/" are c:b, t:dragon c:/b|r/, c:/[br]/,
 // c:b"r and c:rak.dos are c:br, and t:pest c=-1 is c=1. It names # + = ^ and ~ as
 // unknown colours (c:w#, c:/b+/). Marks outside ASCII it drops only in part, and some
-// accented letters it reads as their letter; ours drops and folds none (#606;
-// Nov 23, 2026). It drops a space in quotes, of each of the 13 kinds measured, all of
-// which \s matches: t:dragon c:"b r", c:"b\tr", c:" br " and c:"b\u3000r" are c:br
-// (#626; Nov 24, 2026). A non-breaking hyphen the reader keeps beside a hyphen is a
+// accented letters it reads as their letter (#606, not followed). In quotes Scryfall
+// drops spaces, including U+200B: t:dragon c:"b\u200br" gives 43 cards, as c:br does
+// (#626, LOC-187). A non-breaking hyphen the reader keeps beside a hyphen is a
 // hyphen, not one of those marks: t:goblin c:r‑‑g is c:r-g (Nov 27, 2026; LOC-27).
-const MARKS = /[\s!"$%&'*,\-\u2011./:;<>?@[\\\]_`{|}]/g;
+const MARKS = /[\s\u200b!"$%&'*,\-\u2011./:;<>?@[\\\]_`{|}]/g;
 const IS_ASCII_MARK = new Uint8Array(128);
 for (let code = 0; code < 128; code += 1) {
   if (MARKS.test(String.fromCharCode(code))) {
