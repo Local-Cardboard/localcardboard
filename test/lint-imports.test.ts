@@ -44,6 +44,20 @@ const pages = [
 const routeFetch = ["fetch", "globalThis.fetch"].map(
   (call) => `export const GET = () => ${call}("https://api.scryfall.com/sets");`,
 );
+// Server code beside a page: a server action, a module a page imports, a server component.
+const serverModules = [
+  { path: "src/app/decks/actions.ts", directive: '"use server";\n' },
+  { path: "src/app/decks/read-deck.ts", directive: "" },
+  { path: "src/components/shop-stock.tsx", directive: "" },
+];
+// A module that starts with "use client" runs in the browser, where createHttpClient
+// can't, and calls our own routes with the bare fetch.
+const clientFetch = '"use client";\nexport const suggest = () => fetch("/api/suggest?q=bolt");';
+const clientGlobalFetch =
+  '"use client";\nexport const suggest = () => window.fetch("/api/suggest?q=bolt");';
+const BARE_FETCH = expect.stringContaining(
+  'Browser code calls the bare fetch, in a module that starts with "use client".',
+);
 const ownCommandLine = [
   'import { parseArgs } from "node:util";\nparseArgs({ options: {} });',
   'import { connectForImport } from "@/db/client";\nconnectForImport();',
@@ -120,6 +134,12 @@ const cases = [
   ]),
   ...pages.flatMap((path) => pageFetch.map((code) => ({ path, code }))),
   ...routeFetch.map((code) => ({ path: "src/app/api/search/route.ts", code })),
+  ...serverModules.flatMap(({ path, directive }) =>
+    globalFetch.map((code) => ({ path, code: directive + code })),
+  ),
+  ...["src/components/name-search.tsx", "src/app/decks/deck-form.tsx"].flatMap((path) =>
+    [clientFetch, clientGlobalFetch].map((code) => ({ path, code })),
+  ),
   ...otherFetch.map((code) => ({ path: "src/lib/scryfall/search.ts", code })),
   { path: "src/lib/http-client/index.ts", code: localFetch },
   { path: "src/tools/dev-server.ts", code: localFetch },
@@ -165,6 +185,20 @@ describe("HTTP from the server code", () => {
       expect(errors("src/app/api/search/route.ts", code), code).toEqual([HTTP]);
     }
   });
+
+  it.each(serverModules)("refuses it in $path, server code beside the pages", (module) => {
+    for (const code of globalFetch) {
+      expect(errors(module.path, module.directive + code), code).toEqual([HTTP]);
+    }
+  });
+
+  it.each(["src/components/name-search.tsx", "src/app/decks/deck-form.tsx"])(
+    "allows the bare fetch in %s when it starts with use client, and only the bare one",
+    (path) => {
+      expect(errors(path, clientFetch)).toEqual([]);
+      expect(errors(path, clientGlobalFetch)).toEqual([BARE_FETCH]);
+    },
+  );
 
   it("refuses it in the tools, a local page included", () => {
     expect(errors("src/tools/dev-server.ts", localFetch)).toEqual([HTTP]);
