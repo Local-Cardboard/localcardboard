@@ -576,8 +576,8 @@ function deletions(reading: SyntaxReading, doomed: Set<SyntaxTerm>): Edit[] {
 
 // Applies replacements of stretches of `text`, merging deletions that overlap. A
 // deletion that would bring two characters together leaves a space between them, as
-// `a(order:cmc)b` would read as the one word `ab`; not beside a bracket that stays,
-// which needs none. A term written over a quoted value or a pattern, which ends at its
+// `t:a(order:cmc)b` would read as `t:ab`; not beside a bracket that stays, which needs
+// none, unless it is the end of a name word that runs on through it (`!( (order:cmc)b`). A term written over a quoted value or a pattern, which ends at its
 // closing mark, is followed by a space where the text runs straight on: its plain value
 // runs to the next space or bracket, and `order:usd-t:warrior` has the value
 // `usd-t:warrior`. And a term written right after a letter, digit, `_` or `-` is set
@@ -652,6 +652,12 @@ function runsOnCode(code: number): boolean {
 
 function joins(text: string, start: number, end: number): boolean {
   if (start === 0 || end >= text.length) return false;
-  if (text.charCodeAt(start - 1) === 40 || text.charCodeAt(end) === 41) return false;
+  if (opensBracketAt(text, start - 1) || text.charCodeAt(end) === 41) return false;
   return !isSpaceAt(text, start - 1) && !isSpaceAt(text, end);
+}
+
+// Whether the character at `index` is a `(` that opens a bracket, not one a name word runs
+// on through (LOC-32).
+function opensBracketAt(text: string, index: number): boolean {
+  return text.charCodeAt(index) === 40 && unclosedOf(text, index + 1) !== unclosedOf(text, index);
 }

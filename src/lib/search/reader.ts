@@ -283,6 +283,68 @@ function isWordChar(code: number): boolean {
   return code < 128 && (CHAR_FLAGS[code]! & CHAR_WORD) !== 0;
 }
 
+// Where a name word read on from `from` ends. Scryfall ends a search word's value, an exact
+// name and a quoted phrase at an opening bracket, but not a name word, which runs on to
+// the next space or closing bracket: t:dragon date<2026-11-01 dra(gon and dragon( give the
+// 151 cards of dragon, and dragon(t:legendary) is refused, the ) after the name word
+// closing nothing (Nov 27, 2026; LOC-32). An em dash right before the bracket, typed or as
+// two hyphens, still ends it there (Ronny, Nov 24, 2026; #610, not followed).
+function nameWordEnd(text: string, from: number): number {
+  const len = text.length;
+  let end = from;
+  while (end < len) {
+    const code = text.charCodeAt(end);
+    if (code === 40 ? emDashBefore(text, end) : isPlainEndCode(code, text, end)) break;
+    end += 1;
+  }
+  return end;
+}
+
+// Whether an em dash ends right before `i`: a typed one, or the second of two hyphens
+// paired from the left, as Scryfall pairs them.
+function emDashBefore(text: string, i: number): boolean {
+  const before = text.charCodeAt(i - 1);
+  if (before === 8212) return true;
+  if (before !== 45) return false;
+  let run = 1;
+  while (text.charCodeAt(i - 1 - run) === 45) run += 1;
+  return run % 2 === 0;
+}
+
+// `++` or `@@` as a word of its own at `pos`.
+function shorthandAt(text: string, pos: number): Shorthand | undefined {
+  const first = text.charCodeAt(pos);
+  const shorthands = first < 128 ? SHORTHANDS_BY_FIRST_CODE[first] : undefined;
+  if (shorthands === undefined) return undefined;
+  const len = text.length;
+  for (let i = 0; i < shorthands.length; i += 1) {
+    const shorthand = shorthands[i]!;
+    const end = pos + shorthand.typed.length;
+    if (
+      end <= len &&
+      text.startsWith(shorthand.typed, pos) &&
+      (end === len || isPlainEndCode(text.charCodeAt(end), text, end))
+    ) {
+      return shorthand;
+    }
+  }
+  return undefined;
+}
+
+// "or" or "and" as a word of its own from `start` to `end`.
+function isConnector(text: string, start: number, end: number): boolean {
+  const length = end - start;
+  return (
+    (length === 2 &&
+      (text.charCodeAt(start) | 32) === 111 &&
+      (text.charCodeAt(start + 1) | 32) === 114) ||
+    (length === 3 &&
+      (text.charCodeAt(start) | 32) === 97 &&
+      (text.charCodeAt(start + 1) | 32) === 110 &&
+      (text.charCodeAt(start + 2) | 32) === 100)
+  );
+}
+
 // What an is:, has: or not: value holds, as Scryfall reads it: letters, digits, `_` and
 // `-` but two together, which it reads as an em dash. Any other character ends the value
 // and starts more search text: t:dragon date<2026-11-01 is:b.a.b is is:b and the name
@@ -413,6 +475,10 @@ export function unclosedOf(text: string, end = text.length): string {
     if (c > 47 && c < 128) continue;
     if (c === 32) continue;
     if (c === 40) {
+      // Only a bracket that starts a term opens one here; any other may be inside a name
+      // word (nameWordEnd).
+      if (!startsTermAt(text, i))
+        return unclosedSlow(end === text.length ? text : text.slice(0, end));
       openBrackets += 1;
     } else if (c === 41) {
       if (openBrackets > 0) openBrackets -= 1;
@@ -424,6 +490,19 @@ export function unclosedOf(text: string, end = text.length): string {
     }
   }
   return openBrackets === 0 ? "" : openBrackets === 1 ? ")" : ")".repeat(openBrackets);
+}
+
+// Whether a term starts at `i` for certain: at the start, after a space or a bracket, or
+// after a minus sign that does.
+function startsTermAt(text: string, i: number): boolean {
+  if (i === 0) return true;
+  const before = text.charCodeAt(i - 1);
+  if (before === 45) return i === 1 || endsTermBefore(text.charCodeAt(i - 2));
+  return endsTermBefore(before);
+}
+
+function endsTermBefore(code: number): boolean {
+  return code === 32 || code === 40 || code === 41 || (code >= 9 && code <= 13);
 }
 
 function unclosedSlow(text: string): string {
@@ -459,6 +538,10 @@ function unclosedSlow(text: string): string {
 
     if (first === 33) {
       pos += 1;
+      if (s.charCodeAt(pos) === 40) {
+        pos = nameWordEnd(s, pos);
+        continue;
+      }
       const next = scanPlainOrQuotedValue(s, pos);
       if (next === UNCLOSED_QUOTE) {
         openQuote = true;
@@ -503,6 +586,10 @@ function unclosedSlow(text: string): string {
         const valStart = opEnd;
         if (valStart >= len) break;
         const valFirst = s.charCodeAt(valStart);
+        if (valFirst === 40) {
+          pos = nameWordEnd(s, valStart);
+          continue;
+        }
         if (isPlainEndCode(valFirst, s, valStart)) {
           pos = valStart;
           continue;
@@ -542,7 +629,9 @@ function unclosedSlow(text: string): string {
         }
         const wordStart = pos;
         pos = end;
-        if (hasQuoteOrSlash) {
+        // What a number word's or an is: value cuts off is read as more text, which runs on
+        // as a name word through a bracket right after the value.
+        if (hasQuoteOrSlash || s.charCodeAt(end) === 40) {
           const spec = resolveSearchWord(s.slice(wordStart, wordEnd), pureLower);
           if (spec !== undefined) {
             if (!negated && spec.comparesNumbers) {
@@ -555,18 +644,26 @@ function unclosedSlow(text: string): string {
         }
         continue;
       }
-      let end = wordEnd;
-      while (end < len && !isPlainEndCode(s.charCodeAt(end), s, end)) end += 1;
-      pos = end;
+      pos =
+        !negated && s.charCodeAt(wordEnd) === 40 && isConnector(s, pos, wordEnd)
+          ? wordEnd
+          : nameWordEnd(s, wordEnd);
       continue;
     }
 
-    const next = scanPlainOrQuotedValue(s, pos);
-    if (next === UNCLOSED_QUOTE) {
-      openQuote = true;
-      break;
+    if (first === 34 || first === 39 || first >= 8216) {
+      const quotedEnd = scanQuotedValue(s, pos, first);
+      if (quotedEnd === UNCLOSED_QUOTE) {
+        openQuote = true;
+        break;
+      }
+      if (quotedEnd !== pos) {
+        pos = quotedEnd;
+        continue;
+      }
     }
-    pos = next;
+    const shorthand = shorthandAt(s, pos);
+    pos = shorthand === undefined ? nameWordEnd(s, pos) : pos + shorthand.typed.length;
   }
 
   return formatUnclosed(openQuote, openBrackets);
@@ -957,10 +1054,7 @@ class Reader {
       }
       return this.keyedSlow(start, pos, opEnd, negated, typed, spec, word, comparison);
     }
-    let end = wordEnd;
-    if (opCode !== -1 && opCode !== 32 && opCode !== 40 && opCode !== 41) {
-      while (end < len && !isPlainEndCode(text.charCodeAt(end), text, end)) end += 1;
-    }
+    const end = nameWordEnd(text, wordEnd);
     this.pos = end;
     const nameValue =
       end === pos + 1 && pureLower ? SINGLE_LETTERS[first - 97]! : text.slice(pos, end);
@@ -997,14 +1091,18 @@ class Reader {
     // A word and a colon with nothing after them is a name word, as on Scryfall:
     // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured
     // Nov 4, 2026, #184). With another comparison Scryfall finds nothing, so it is
-    // skipped.
-    if (rawValue === "" && form === "plain" && comparison === ":") {
+    // skipped. Either runs on through a bracket right after it, as a name word does:
+    // t:dragon date<2026-11-01 t:( gives the 289 cards of t, and t:(t:legendary) and
+    // t=(t:legendary) are refused there, the ) closing nothing (Nov 27, 2026; LOC-32).
+    if (rawValue === "" && form === "plain") {
+      if (this.text.charCodeAt(this.pos) === 40) this.pos = nameWordEnd(this.text, this.pos);
+      if (comparison !== ":") return this.skip(start, this.pos, "has no value");
       return this.makeTerm(
         start,
         "name",
         "",
         ":",
-        this.text.slice(pos, opEnd),
+        this.text.slice(pos, this.pos),
         "plain",
         '"',
         false,
@@ -1058,14 +1156,20 @@ class Reader {
 
   private nonWordTerm(start: number, negated: boolean, first: number): Term | null {
     const { text } = this;
-    const len = text.length;
     const pos = this.pos;
 
     // A lone `!` is a name word of nothing, which matches every name, as on Scryfall:
     // t:dragon date<2026-11-01 (! or t:legendary) gives its 428 cards. It ignores `!""`
-    // (Nov 24, 2026; #620).
+    // (Nov 24, 2026; #620). With a bracket right after it, it is a name word that runs on
+    // through it: there !( gives the 428 too, !(dragon the 151 of dragon, and
+    // !(t:legendary) is refused (Nov 27, 2026; LOC-32).
     if (first === 33) {
       this.pos = pos + 1;
+      if (text.charCodeAt(this.pos) === 40) {
+        this.pos = nameWordEnd(text, this.pos);
+        const value = text.slice(pos, this.pos);
+        return this.makeTerm(start, "name", "", ":", value, "plain", '"', false, negated, SEARCHED);
+      }
       const value = this.value(false);
       if (value === "" && this.valueForm === "quoted") {
         return this.skip(start, this.pos, "has no name after it");
@@ -1084,37 +1188,31 @@ class Reader {
       );
     }
 
-    const shorthands = first < 128 ? SHORTHANDS_BY_FIRST_CODE[first] : undefined;
-    if (shorthands !== undefined) {
-      for (let i = 0; i < shorthands.length; i += 1) {
-        const shorthand = shorthands[i]!;
-        const end = pos + shorthand.typed.length;
-        if (
-          end <= len &&
-          text.startsWith(shorthand.typed, pos) &&
-          (end === len || isPlainEndCode(text.charCodeAt(end), text, end))
-        ) {
-          this.pos = end;
-          return this.makeTerm(
-            start,
-            shorthand.word,
-            shorthand.typed,
-            ":",
-            shorthand.value,
-            "plain",
-            '"',
-            false,
-            negated,
-            SEARCHED,
-          );
-        }
-      }
+    const shorthand = shorthandAt(text, pos);
+    if (shorthand !== undefined) {
+      this.pos = pos + shorthand.typed.length;
+      return this.makeTerm(
+        start,
+        shorthand.word,
+        shorthand.typed,
+        ":",
+        shorthand.value,
+        "plain",
+        '"',
+        false,
+        negated,
+        SEARCHED,
+      );
     }
 
     // Nothing but quotes is no word, and nothing after a lone minus sign a name word of
     // nothing, negated, which matches no name.
-    const value = this.value(false);
+    let value = this.value(false);
     if (value === "" && this.valueForm === "quoted") return this.skip(start, this.pos, "is empty");
+    if (this.valueForm === "plain" && text.charCodeAt(this.pos) === 40) {
+      this.pos = nameWordEnd(text, this.pos);
+      value = text.slice(pos, this.pos);
+    }
     return this.makeTerm(
       start,
       "name",

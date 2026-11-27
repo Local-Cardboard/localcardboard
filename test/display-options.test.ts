@@ -569,26 +569,46 @@ describe("going back to name order", () => {
 describe("taking out a display option in brackets with nothing on one side", () => {
   const names = (text: string) => readAnyLength(text).terms.map((term) => term.value);
 
+  // A search word's value and an exact name end at the bracket; a name word runs on through
+  // it, so a(order:cmc)b holds no order: term (LOC-32).
   it("leaves a space between neighbours it would otherwise join", () => {
-    expect(clearDisplayOption("a(order:cmc)b", "order")).toBe("a b");
-    expect(names(clearDisplayOption("a(order:cmc)b", "order"))).toEqual(["a", "b"]);
+    expect(clearDisplayOption("t:a(order:cmc)b", "order")).toBe("t:a b");
+    expect(names(clearDisplayOption("t:a(order:cmc)b", "order"))).toEqual(["a", "b"]);
     expect(clearDisplayOption("a (order:cmc)b", "order")).toBe("a b");
-    expect(clearDisplayOption("a(include:unstocked)b", "include", "unstocked")).toBe("a b");
-    expect(clearDisplayOption('a(order:cmc)"b c"', "order")).toBe('a "b c"');
-    expect(clearDisplayOption("!(order:cmc)b", "order")).toBe("! b");
+    expect(clearDisplayOption("t:a(include:unstocked)b", "include", "unstocked")).toBe("t:a b");
+    expect(clearDisplayOption('t:a(order:cmc)"b c"', "order")).toBe('t:a "b c"');
+    expect(clearDisplayOption("!a(order:cmc)b", "order")).toBe("!a b");
     expect(clearDisplayOption("a or(order:cmc)b", "order")).toBe("a or b");
+    expect(clearDisplayOption("a(order:cmc)b", "order")).toBe("a(order:cmc)b");
+  });
+
+  // !( and '( are name words that end in a bracket, which opens nothing (LOC-32): text
+  // brought up against one would run on into it.
+  it("leaves a space after a name word that ends in a bracket", () => {
+    expect(clearDisplayOption("!( (order:cmc)b", "order")).toBe("!( b");
+    expect(names(clearDisplayOption("!( (order:cmc)b", "order"))).toEqual(["!(", "b"]);
+    expect(clearDisplayOption("!( ++(", "unique")).toBe("!( (");
+    expect(clearDisplayOption("'()++(", "unique")).toBe("'( (");
+    expect(setDisplayOption("!( (order:cmc)sort=usd", "order", "name")).toBe("!( sort:name");
+    expect(setDisplayOption("!( (order:cmc)sort=usd", "order", "name")).toBe(
+      setDisplayOption(
+        setDisplayOption("!( (order:cmc)sort=usd", "order", "name"),
+        "order",
+        "name",
+      ),
+    );
   });
 
   it("leaves one beside the rewritten term, or before the one written at the end", () => {
-    expect(setDisplayOption("a(order:cmc)order:cmc", "order", "usd")).toBe("a order:usd");
-    expect(setDisplayOption("a(order:cmc)b", "order", "usd")).toBe("a b order:usd");
-    expect(names(setDisplayOption("a(order:cmc)b", "order", "usd"))).toEqual(["a", "b", "usd"]);
+    expect(setDisplayOption("t:a(order:cmc)order:cmc", "order", "usd")).toBe("t:a order:usd");
+    expect(setDisplayOption("t:a(order:cmc)b", "order", "usd")).toBe("t:a b order:usd");
+    expect(names(setDisplayOption("t:a(order:cmc)b", "order", "usd"))).toEqual(["a", "b", "usd"]);
   });
 
   it("adds no space next to a bracket, or where one is left", () => {
-    expect(clearDisplayOption("(a(order:cmc))b", "order")).toBe("(a)b");
+    expect(clearDisplayOption("(t:a(order:cmc))b", "order")).toBe("(t:a)b");
     expect(clearDisplayOption("((order:cmc)b)", "order")).toBe("(b)");
-    expect(clearDisplayOption("a(order:cmc) b", "order")).toBe("a b");
+    expect(clearDisplayOption("t:a(order:cmc) b", "order")).toBe("t:a b");
   });
 });
 
