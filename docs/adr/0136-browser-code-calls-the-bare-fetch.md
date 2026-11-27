@@ -17,7 +17,7 @@ The rule that sends server code's HTTP through `createHttpClient` covers every f
 The costs:
 
 - Browser code spells out the start of each address it fetches: `fetch(url)` is refused even when `url` is one of our own routes.
-- A global object that reaches code other than through a `const` (a `let`, a function's argument, an import from another module) gets past lint, and only a reviewer would see it.
+- A global object that reaches code other than as a `const`'s whole value (a `let`, a function's argument, an import from another module, or one side of a choice such as `typeof window === "undefined" ? global : window`, LOC-135) gets past lint, and only a reviewer would see it.
 - Browser code can't open an `EventSource` or send a beacon even to our own routes: it calls them with `fetch`.
 - A module that only browser code imports, without the directive, is refused the bare `fetch` until it starts with `"use client"`.
 
