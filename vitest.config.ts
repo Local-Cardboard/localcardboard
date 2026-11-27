@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { basename } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { maxWorkersFor } from "./test/local-postgres-workers.js";
@@ -26,6 +27,9 @@ export default defineConfig(async () => ({
     // On Postgres each worker gets a database of its own (test/worker-databases.ts);
     // on PGlite each file has its own. Either way files run in parallel.
     provide: { testDatabase },
+    // A deep proof a test starts takes this lock file, never the machine's heavy-run
+    // lock that real runs share (src/tools/machine-lock.ts, decision 140).
+    env: { HEAVY_RUN_LOCK_FILE: join(tmpdir(), "localcardboard-tests-heavy-run.lock") },
     globalSetup: ["test/worker-databases.ts"],
     setupFiles: ["test/worker-database-setup.ts"],
     // On real Postgres, one worker per CPU: CI's 2 CPUs get 2, where Vitest's default

@@ -81,7 +81,7 @@ jobs:
           git diff --no-renames --name-only "$BASE" "$GITHUB_SHA" > "$changed"
           # test/ci-change-detection.test.ts fails when the prover loads a file
           # this filter misses.
-          if grep -qE '^(src/lib/search/|src/lib/scryfall/languages\.ts$|src/tools/prove-search-text\.(mjs|ts)$|tsconfig\.json$|\.nvmrc$|\.github/workflows/ci\.yml$)' "$changed"; then
+          if grep -qE '^(src/lib/search/|src/lib/scryfall/languages\.ts$|src/tools/(prove-search-text\.(mjs|ts)|machine-lock\.ts)$|tsconfig\.json$|\.nvmrc$|\.github/workflows/ci\.yml$)' "$changed"; then
             echo "search_text=true" >> "$GITHUB_OUTPUT"
           else
             echo "search_text=false" >> "$GITHUB_OUTPUT"
