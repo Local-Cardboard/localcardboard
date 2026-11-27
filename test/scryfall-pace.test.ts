@@ -92,6 +92,27 @@ describe("the machine's turns for Scryfall", () => {
     for (const gap of gaps(sent)) expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
   });
 
+  // LOC-163: main's waitForTurn sent a search as soon as its sleep returned, so a sleep
+  // 25 ms early sent it 975 ms after the last. The pace sleeps again until the turn has
+  // started, and checks the time in the tick it sends.
+  it("keeps requests a second apart when the timers of two processes fire early", async () => {
+    const machine = fakeMachine(5000);
+    const dir = await paceFolder();
+    const paces = [1, 2].map(() => paceOn(machine, dir, machine.sleepEarly(25)));
+    const { sent, request } = recorder(machine);
+
+    await Promise.all(
+      paces.map((pace) =>
+        machine.run(async () => {
+          for (let i = 0; i < 3; i++) await pace.send(request);
+        }),
+      ),
+    );
+
+    expect(sent).toHaveLength(6);
+    for (const gap of gaps(sent)) expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
+  });
+
   it("gives up a turn its process wakes too late for, and sends in a later one", async () => {
     const machine = fakeMachine(500);
     const dir = await paceFolder();

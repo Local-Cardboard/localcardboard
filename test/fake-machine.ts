@@ -31,6 +31,8 @@ export function fakeMachine(start = 0) {
     sleep,
     // A process whose timers fire `ms` late.
     sleepLate: (ms: number) => (wait: number) => sleep(wait + ms),
+    // A process whose timers fire `ms` early, as a timer may, though never at once.
+    sleepEarly: (ms: number) => (wait: number) => sleep(Math.max(1, wait - ms)),
     // The system stops the awake process for `ms`, between two of its steps.
     stall: (ms: number) => {
       time += ms;
