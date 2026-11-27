@@ -25,7 +25,7 @@ import type { TableCounts } from "@/db/scryfall";
 import { describeOdd } from "@/lib/odd-records";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { checkScryfall, importScryfall } from "@/lib/scryfall/import";
-import { printReportLines, runImportCommand } from "./command";
+import { printReportLines, printRunReportLine, runImportCommand } from "./command";
 
 const client = createScryfallClient();
 
@@ -60,15 +60,18 @@ await runImportCommand("import:scryfall", {
   print: (result) => {
     const { counts } = result;
     console.log(`import:scryfall: ${result.status}, ${result.fileUri}`);
-    console.log(
-      `  printings  ${counts.printings ? describe(counts.printings) : "card file unchanged; left alone"}`,
+    printRunReportLine(
+      "printings",
+      counts.printings ? describe(counts.printings) : "card file unchanged; left alone",
     );
-    console.log(`  sets       ${describe(counts.sets)}`);
-    console.log(`  symbols    ${describe(counts.symbols)}`);
-    console.log(`  types      ${describeTypes(counts.types)}`);
-    if (counts.keywords !== undefined) console.log(`  keywords   ${counts.keywords} known to kw:`);
+    printRunReportLine("sets", describe(counts.sets));
+    printRunReportLine("symbols", describe(counts.symbols));
+    printRunReportLine("types", describeTypes(counts.types));
+    if (counts.keywords !== undefined) {
+      printRunReportLine("keywords", `${counts.keywords} known to kw:`);
+    }
     if (counts.digitalKept !== undefined) {
-      console.log(`  digital    ${counts.digitalKept} digital-only kept for the print counts`);
+      printRunReportLine("digital", `${counts.digitalKept} digital-only kept for the print counts`);
     }
     if (counts.printings) {
       console.log(

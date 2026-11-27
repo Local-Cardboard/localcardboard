@@ -36,7 +36,7 @@ import { createScryfallClient } from "@/lib/scryfall/client";
 import { checkTags, importTagFiles, type TagFileOutcome } from "@/lib/scryfall/tag-import";
 import { TAG_KINDS } from "@/lib/scryfall/shapes";
 import { TAG_FILES } from "@/lib/scryfall/tags";
-import { runImportCommand } from "./command";
+import { printRunReportLine, runImportCommand } from "./command";
 
 const client = createScryfallClient();
 
@@ -66,14 +66,16 @@ function printOutcome(outcome: Exclude<TagFileOutcome, { status: "failed" }>, na
   console.log(`import:tags: ${name} ${outcome.status}, ${outcome.fileUri}`);
   if (outcome.status === "unchanged") return;
   const { counts } = outcome;
-  console.log(
-    `  tags      ${counts.tags} read, ${counts.tagsAdded} added, ` +
+  printRunReportLine(
+    "tags",
+    `${counts.tags} read, ${counts.tagsAdded} added, ` +
       `${counts.tagsChanged} changed, ${counts.tagsRemoved} removed`,
   );
-  console.log(
-    `  taggings  ${counts.taggings} read, ${counts.taggingsAdded} added, ` +
+  printRunReportLine(
+    "taggings",
+    `${counts.taggings} read, ${counts.taggingsAdded} added, ` +
       `${counts.taggingsRemoved} removed`,
   );
-  console.log(`  odd       ${counts.oddRecords.length} lines skipped`);
+  printRunReportLine("odd", `${counts.oddRecords.length} lines skipped`);
   for (const odd of counts.oddRecords) console.warn(`  warning: ${describeOdd(odd)}`);
 }

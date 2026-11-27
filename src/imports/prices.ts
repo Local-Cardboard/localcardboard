@@ -18,7 +18,7 @@ import type { PriceCounts } from "@/db/prices";
 import { createHttpClient } from "@/lib/http-client";
 import { checkPrices, importPrices } from "@/lib/mtgjson/import";
 import { describeOdd, type OddRecord } from "@/lib/odd-records";
-import { printReportLines, runImportCommand } from "./command";
+import { printReportLines, printRunReportLine, runImportCommand } from "./command";
 
 const client = createHttpClient();
 
@@ -48,15 +48,17 @@ await runImportCommand("import:prices", {
 });
 
 function printCounts(counts: PriceCounts) {
-  console.log(
-    `  prices     ${counts.added} added, ${counts.changed} changed, ` +
+  printRunReportLine(
+    "prices",
+    `${counts.added} added, ${counts.changed} changed, ` +
       `${counts.redated} re-dated, ${counts.keptFromBefore} kept from before`,
   );
-  console.log(
-    `  skipped    ${counts.notInCatalogue} not in our catalogue, ` +
+  printRunReportLine(
+    "skipped",
+    `${counts.notInCatalogue} not in our catalogue, ` +
       `${counts.finishNotOnPrinting} for a finish the printing doesn't have`,
   );
-  console.log(`  odd        ${counts.oddRecords.length}`);
+  printRunReportLine("odd", counts.oddRecords.length);
   warnOdd(counts.oddRecords);
 }
 
