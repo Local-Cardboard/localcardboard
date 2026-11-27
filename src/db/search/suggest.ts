@@ -9,7 +9,7 @@ import {
   nameWordAsMatched,
 } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
-import { readSearch, type SearchReading, type Term } from "@/lib/search/reader";
+import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import { resolveSearchWord } from "@/lib/search/words";
 
@@ -69,11 +69,10 @@ const FEWEST_LETTERS = 2;
 const CONFIDENT_LETTERS = 3;
 
 // The names for the text, best first, and whether the first is surely the card the
-// player means. Search syntax gets no names (readsAsName).
+// player means. Search syntax gets no names (howItReads).
 export async function suggest(db: Db, text: string): Promise<SuggestResponse> {
-  const reading = readSearch(text);
-  if (reading.ok && !readsAsName(reading)) return { mode: "syntax", query: text };
-  const ranking = reading.ok ? await rankNames(db, text) : NO_NAMES;
+  const ranking = await rankNames(db, text, "first");
+  if (ranking === null) return { mode: "syntax", query: text };
   return {
     mode: "name",
     query: text,
@@ -86,26 +85,41 @@ export async function suggest(db: Db, text: string): Promise<SuggestResponse> {
 // but may not list (Ranking's readKeys). On test cards holding them it gives the same
 // answer (npm run eval:suggest -- --write-cards).
 export async function cardsAnswerReads(db: Db, text: string): Promise<string[]> {
-  const reading = readSearch(text);
-  if (!reading.ok || !readsAsName(reading)) return [];
-  const found = await rows<NameRow>(db, rankingQueries(text).every);
-  const { names, readKeys } = rankingOf(found);
-  return [...names.map(({ cardKey }) => cardKey), ...readKeys];
+  const ranking = await rankNames(db, text, "every");
+  if (ranking === null) return [];
+  return [...ranking.names.map(({ cardKey }) => cardKey), ...ranking.readKeys];
 }
 
+// How a text reads, from most to least a name: a name; a name only if a card's name fits
+// it by more than a typo, as Fact or Fiction fits `fact or f` (LOC-100); or search syntax.
+const READS = ["name", "name if one fits", "syntax"] as const;
+type Reads = (typeof READS)[number];
+
+const leastAName = (a: Reads, b: Reads): Reads =>
+  READS[Math.max(READS.indexOf(a), READS.indexOf(b))]!;
+
 // A text is a name when each part of it is a plain word, joined to the next by a space:
-// no `or`, brackets, minus sign, `!`, quotes or pattern, and no search word, though a word
+// no brackets, minus sign, `!`, quotes or pattern, and no search word, though a word
 // before a colon that isn't one is part of a name (circle of protection:red). The reader
 // reads an `and` as a space, and here it is part of a name (Show and Tell), at the end
-// too, where the reader skips it and searches the rest (show and). An `and` or `or`
+// too, where the reader skips it and searches the rest (show and). An `or` joining such
+// words, or skipped at an end, makes it a name only if a card's name fits it: `fact or`
+// is on its way to Fact or Fiction, and `bolt or shock` is syntax. An `and` or `or`
 // alone, which search refuses, is syntax.
-function readsAsName(reading: SearchReading): boolean {
-  const { root } = reading;
-  const skippedOnlyAnd = reading.skipped.every(({ text }) => text.toLowerCase() === "and");
-  if (!skippedOnlyAnd || reading.brackets.length > 0 || reading.unclosed !== "") return false;
-  if (root === null) return reading.skipped.length === 0;
-  const parts = root.type === "term" ? [root] : root.join === "and" && !root.negated && root.parts;
-  return parts !== false && parts.every((part) => part.type === "term" && isNameWord(part));
+function howItReads(reading: SearchReading): Reads {
+  const { root, skipped } = reading;
+  const joins = skipped.map(({ text }) => text.toLowerCase());
+  if (reading.brackets.length > 0 || reading.unclosed !== "") return "syntax";
+  if (!joins.every((join) => join === "and" || join === "or")) return "syntax";
+  if (root === null) return joins.length === 0 ? "name" : "syntax";
+  return leastAName(partReads(root), joins.includes("or") ? "name if one fits" : "name");
+}
+
+function partReads(part: Part): Reads {
+  if (part.type === "term") return isNameWord(part) ? "name" : "syntax";
+  if (part.negated) return "syntax";
+  const joined: Reads = part.join === "or" ? "name if one fits" : "name";
+  return part.parts.map(partReads).reduce(leastAName, joined);
 }
 
 function isNameWord(term: Term): boolean {
@@ -264,9 +278,19 @@ interface NameRow {
   typed_spaced: string;
 }
 
-// The first names for the text, in order, and what isConfident reads about the rest.
-async function rankNames(db: Db, text: string): Promise<Ranking> {
-  return rankingOf(await rows<NameRow>(db, rankingQueries(text).first));
+// The first names for the text, in order, and what isConfident reads about the rest, by
+// rankingQueries' first or every statement; null when the text reads as search syntax.
+async function rankNames(
+  db: Db,
+  text: string,
+  statement: "first" | "every",
+): Promise<Ranking | null> {
+  const reading = readSearch(text);
+  if (!reading.ok) return NO_NAMES;
+  const reads = howItReads(reading);
+  if (reads === "syntax") return null;
+  const ranking = rankingOf(await rows<NameRow>(db, rankingQueries(text)[statement]));
+  return reads === "name if one fits" && ranking.fits === 0 ? null : ranking;
 }
 
 // The statements ranking names for the text, in order: by tier, a typo match by how
