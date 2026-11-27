@@ -576,6 +576,24 @@ describe("a colour word's value", () => {
     expect(await names('bolt -produces:" "')).toEqual([]);
   });
 
+  it.each([
+    ['c:"b\u200br"', "c:br"],
+    ['c="b\u200br"', "c=br"],
+    ['c!="b\u200br"', "c!=br"],
+    ['c<"b\u200br"', "c<br"],
+    ['c>"b\u200br"', "c>br"],
+    ['c<="b\u200br"', "c<=br"],
+    ['c>="b\u200br"', "c>=br"],
+    ['-c:"b\u200br"', "-c:br"],
+    ['id:"b\u200br"', "id:br"],
+    ['produces:"w\u200bu"', "produces:wu"],
+    ['c="\u200b"', "c=0"],
+  ])("reads %s as %s (LOC-187)", async (text, same) => {
+    const result = await find(text);
+    expect(result.cards.map((card) => card.name)).toEqual(await names(same));
+    expect(result.warnings).toEqual([]);
+  });
+
   // Scryfall: t:pest c:. and c:/ give all 8 cards, c=. the colourless one, as c=0 does,
   // c>. the 7 others, and -c:. and -c:/ none; id:. gives 1; t:land
   // date<2026-11-01 produces:. gives all 1,224 and -produces:. none (Nov 23, 2026).
@@ -609,6 +627,8 @@ describe("a colour word's value", () => {
       ['c:"r x"', 'c: unknown colour "x"'],
       ['c:"r #g"', 'c: unknown colour "#"'],
       ['c:"1 2"', 'c: unknown colour "1"'],
+      ['c:"b\u200bx"', 'c: unknown colour "x"'],
+      ['c:"b\u0085r"', 'c: unknown colour "\u0085"'],
     ] as const) {
       const result = await find(`!shock ${text}`);
       expect(

@@ -720,9 +720,17 @@ describe("searching names", () => {
     expect(await names(`"fire ice"`)).toEqual([]);
     expect(await names(`"æther vial"`)).toEqual(["Aether Vial"]);
     expect(await names(`"ÆTHER VIAL"`)).toEqual(["Aether Vial"]);
-    // Scryfall: goblin then U+200B or two spaces in quotes gives goblin's 259 cards.
-    expect(await names(`bolt "\u200b"`)).toEqual(BOLTS);
-    expect(await names(`bolt "  "`)).toEqual(BOLTS);
+  });
+
+  it("matches every name with a quoted phrase of only spaces (LOC-151)", async () => {
+    for (const text of ['bolt "\u200b"', 'bolt "  "']) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(BOLTS);
+      expect(result.warnings, text).toEqual([]);
+    }
   });
 
   it("combines words with and, or, brackets and minus signs, and binds and tighter than or", async () => {
