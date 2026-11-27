@@ -56,7 +56,13 @@ const weeklyEvent = z.strictObject({
   note: z.string().min(1).max(200).optional(),
 });
 
-function isTimeZone(name: string): boolean {
+// IANA names a place's zone Area/Location, and it follows that place's daylight saving
+// rules. Other names the runtime knows (EST, CST6CDT, +05:00, Etc/GMT+6) have no place.
+const placeZone =
+  /^(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific)\//;
+
+function isPlaceTimeZone(name: string): boolean {
+  if (!placeZone.test(name)) return false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: name });
     return true;
@@ -84,7 +90,7 @@ const shop = z
       lng: z.number().min(-180).max(-64),
       source: z.enum(["census", "manual"]),
     }),
-    timeZone: z.string().refine(isTimeZone, "must be a time zone name like America/Chicago"),
+    timeZone: z.string().refine(isPlaceTimeZone, "must be a time zone name like America/Chicago"),
     inventoryRoute: z.enum(inventoryRoutes),
     listed: z.boolean(),
     hours: hours.optional(),

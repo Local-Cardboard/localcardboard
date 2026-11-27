@@ -40,7 +40,7 @@ Pasted deck lists. Write each to a file outside the repository, such as `/tmp/pr
 - **MTG Arena.** Paste its export of the same deck, which opens with `About` and `Name <deck name>`. Run `$V run deck-paste-arena -- npm run -s deck -- --paste /tmp/pr-arena.txt`. Expect `companion:`, `commander:`, `main:` and `sideboard:` sections, every entry found, and no `Left out:` line for `About` or `Name`.
 - **Flavour names, rebalanced cards and set codes.** Paste `1 Godzilla, King of the Monsters`, `1 Dracula, Lord of Bats`, `1 A-Sorcerer Class`, `1 Wirewood Lodge (EVG) 26`, `1 Elvish Eulogist (EVG) 3` and `1 Llanowar Elves (DAR) 168`. Expect `by flavour name, as Zilortha, Strength Incarnate`, `by flavour name, as Voldaren Bloodcaster // Bloodbat Summoner` (a flavour name on the back face alone), `by the paper card's name, Arena's A- marking it rebalanced, as Sorcerer Class`, and `by set and number, as dd1 26`, `as evg 3` and `as dom 168`: a set's own code comes before another set's Arena or Magic Online code (dd1's are evg).
 - **Lines it can't read.** Add `Creatures (20)` and `Lightning Bolt` with no count: each is a `Left out: line N, …` line, and the rest is checked.
-- **Standard input.** `cat /tmp/pr-plain.txt | npm run -s deck -- --paste - --parse-only` prints the same deck list by board, with no `Found:` line.
+- **Standard input.** `cat /tmp/pr-plain.txt | npm run -s deck -- --paste - --parse-only` prints the same deck list by board, with no `Found:` line. So does a pipe that waits first, as a slow program does: `(sleep 1.5; cat /tmp/pr-plain.txt) | npm run -s deck -- --paste - --parse-only`.
 
 ## Gotchas
 

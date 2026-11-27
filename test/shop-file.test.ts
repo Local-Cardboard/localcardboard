@@ -107,4 +107,22 @@ describe("parseShopFile", () => {
     ).toThrow(/startsAt must be a 24-hour time/);
     expect(() => parseShopFile([testShop("zone", { timeZone: "Central" })])).toThrow(/timeZone/);
   });
+
+  it("rejects time zone names that aren't a place's, such as EST or +05:00", () => {
+    for (const timeZone of ["EST", "CST6CDT", "+05:00", "Etc/GMT+6", "America/Atlantis"]) {
+      expect(() => parseShopFile([testShop("zone", { timeZone })]), timeZone).toThrow(
+        /shop 1 \(zone\): timeZone must be a time zone name like America\/Chicago/,
+      );
+    }
+  });
+
+  it("accepts a place's time zone, with or without daylight saving", () => {
+    for (const timeZone of [
+      "America/Phoenix",
+      "America/Indiana/Indianapolis",
+      "Pacific/Honolulu",
+    ]) {
+      expect(parseShopFile([testShop("zone", { timeZone })])[0]?.timeZone).toBe(timeZone);
+    }
+  });
 });
