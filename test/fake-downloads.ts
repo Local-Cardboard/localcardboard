@@ -38,7 +38,7 @@ const answer: typeof fetch = async (input, init) => {
   return new Response("not found", { status: 404 });
 };
 globalThis.fetch = answer;
-scryfallTransport.send = (url, headers) => answer(url, { headers });
+scryfallTransport.open = async (url, headers) => () => answer(url, { headers });
 // The fakes stand in for Scryfall here, so the client may send to its hosts.
 delete process.env.REFUSE_SCRYFALL;
 
