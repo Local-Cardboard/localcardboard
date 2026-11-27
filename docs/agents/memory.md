@@ -21,6 +21,12 @@ No agent keeps notes of its own beside it. Claude's own memory folder is switche
 - End the note with the agent that wrote it, such as "Written by Codex." Notion's own "Created by" shows Ronny's account for every agent.
 - A decision with a real trade-off goes in `docs/adr/` and a term in `GLOSSARY.md` (`docs/agents/domain.md`). A memory note never takes the place of either.
 
+## After a task
+
+- When your change makes a note wrong (a decision, a file, a command, a flag, or project state it names), update that note before you finish and say which note in your reply.
+- When you spot an out-of-date note on the way, fix it the same way.
+- Removing a note still waits for Ronny.
+
 ## What never goes in
 
 - Server facts, network addresses, host names, SSH targets, paths to keys or tokens, and account names. They belong in `SERVER.local.md`.
