@@ -3,7 +3,9 @@
    ui-sdk's default look, web.css, is left out: it styles parts by data-slot name, and
    shadcn's components use the same names (decision 89). */
 @layer ui-sdk;
-@import "tailwindcss";
+/* source("../") scans only src/ for class names, so a class written in a test or a doc
+   stays out of the stylesheet every page downloads (test/stylesheet-sources.test.ts). */
+@import "tailwindcss" source("../");
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 /* Radix Colors' stock scales (decision 128), each light file before its dark one so .dark wins. */

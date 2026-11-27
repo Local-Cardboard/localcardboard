@@ -25,3 +25,4 @@ The costs:
 - Nov 23, 2026, corrected which folders the lint leaves out: `src/components/ui` (decision 89, Nov 19, 2026) and `src/app/prototypes` (#499, Nov 21, 2026). The `src/dev` exception went with that folder, which #522 removed with the motion inspector on Nov 21, 2026, and `test/lint-design.test.ts` checks the `src/components/ui` one in its place.
 - Nov 25, 2026, decision 130: outtrue checks the classes in `@shadcn/lint`'s place, over the same folders.
 - Nov 25, 2026: deleted `src/app/prototypes` and removed its lint exclusion; `src/components/ui` is the only excluded folder.
+- Nov 27, 2026: `src/app/globals.css` imports Tailwind with `source("../")`, so it builds classes from `src` only. Scanning the whole repository had put classes from tests and agent docs in the stylesheet; `test/stylesheet-sources.test.ts` checks that one written only in a test stays out.
