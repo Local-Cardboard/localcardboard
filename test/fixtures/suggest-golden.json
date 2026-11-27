@@ -147,6 +147,13 @@
     "group": "start-of-name"
   },
   {
+    "text": "dockside",
+    "name": "Dockside Extortionist",
+    "mode": "name",
+    "confident": "either",
+    "group": "start-of-name"
+  },
+  {
     "text": "the one r",
     "name": "The One Ring",
     "mode": "name",
@@ -249,13 +256,7 @@
     "group": "start-of-word"
   },
   { "text": "goyf", "name": null, "mode": "name", "confident": false, "group": "middle" },
-  {
-    "text": "hoof",
-    "name": "Craterhoof Behemoth",
-    "mode": "name",
-    "confident": false,
-    "group": "middle"
-  },
+  { "text": "hoof", "name": null, "mode": "name", "confident": false, "group": "middle" },
   {
     "text": "crusher giant",
     "name": "Bonecrusher Giant // Stomp",
@@ -899,13 +900,7 @@
   { "text": "op", "name": null, "mode": "name", "confident": false, "group": "two-letters" },
   { "text": "zq", "name": null, "mode": "name", "confident": false, "group": "two-letters" },
   { "text": "ow", "name": "Ow", "mode": "name", "confident": "either", "group": "two-letters" },
-  {
-    "text": "bolt",
-    "name": "Lightning Bolt",
-    "mode": "name",
-    "confident": false,
-    "group": "ambiguous"
-  },
+  { "text": "bolt", "name": null, "mode": "name", "confident": false, "group": "ambiguous" },
   { "text": "thrax", "name": null, "mode": "name", "confident": false, "group": "ambiguous" },
   {
     "text": "lightn",
