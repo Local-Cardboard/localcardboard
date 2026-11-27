@@ -60,7 +60,7 @@ export function nameAsSpaced(text: SQL): SQL {
 // dashes, the curly quote marks, and a non-breaking hyphen, which it reads as a hyphen
 // (#616). And U+0085, which Scryfall reads as a space, so bo U+0085 lt finds the 60
 // cards of bo lt there and bolt's 40 here (#633, not followed), and a zero-width space,
-// which the reader reads as a space (LOC-31), so only a quoted value holds one.
+// which the reader reads as a space (LOC-31), so a plain word never holds one.
 // Every other character stays, so the name must hold it too: on
 // Scryfall `+` finds +2 Mace alone, `drag…on` the 151 cards of t:dragon date<2026-11-01
 // `dragon`, and `drag·on`, `drag★on`, `drag©on` and `drag` U+00AD `on` nothing, and
