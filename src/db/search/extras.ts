@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet } from "@/db/schema";
 import { readValue } from "@/lib/search/read";
 import type { Part, Term } from "@/lib/search/reader";
-import { canonicalValue, setsNamed } from "@/lib/search/words";
+import { asNameWord, canonicalValue, setsNamed } from "@/lib/search/words";
 import { blockCondition, setGroupCondition } from "./blocks";
 import { inList } from "./compare";
 import { funnyPrinting } from "./joke-printings";
@@ -141,7 +141,9 @@ export function extrasCondition(part: Part): SQL {
 // a set word, under which a term shows them.
 function showingTerms(part: Part, negated: boolean): true | SQL[] {
   const isNegated = negated !== part.negated;
-  if (part.type === "term") return termShows(part, isNegated);
+  // A term searched as a name word shows what a name word shows: t>token is the name word
+  // ttoken, which shows no extras (LOC-138).
+  if (part.type === "term") return termShows(asNameWord(part) ?? part, isNegated);
   const found: SQL[] = [];
   for (const inner of part.parts) {
     const shows = showingTerms(inner, isNegated);

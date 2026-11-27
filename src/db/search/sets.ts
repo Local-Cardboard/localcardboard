@@ -46,18 +46,17 @@ export function setNamed(typed: string): SQL {
 // value, or one in quotes, matches the whole collector number with : or =, whatever
 // its capitals (s:unh cn:"104★" finds 104★ alone, s:pbro cn:"105S" finds 105s), with
 // its escapes read (escapesAsRead: s:pbro cn:"105\S" and cn:\105s find 105s, and s:dmu
-// cn:"1\\0" nothing; Nov 27, 2026). With any other comparison a plain one finds nothing
-// (s:unh cn>abc finds nothing, with no warning), and the engine searches a quoted one as
-// a name word (asNameWord in the words module), so s:unh cn>="104" finds nothing, as no
-// name holds "cn=104", and t:creature date<2026-11-01 cn>"ish" finds Arctic Nishoba
-// (Nov 26, 2026). A plain number may have a minus sign or decimals, but not a plus sign:
+// cn:"1\\0" nothing; Nov 27, 2026). With any other comparison the engine searches such a
+// value as a name word (asNameWord in the words module), in quotes or not: s:unh cn>abc
+// and cn>="104" find nothing, with no warning, as no name holds "cnabc" or "cn=104", and
+// t:creature date<2026-11-01 cn>"ish" and cn>ish find Arctic Nishoba (Nov 26 and 27,
+// 2026; LOC-69). A plain number may have a minus sign or decimals, but not a plus sign:
 // s:unh cn>-1 finds the whole set, s:unh cn=5.0 finds 5, and s:unh cn=+5 nothing. A
 // stat's name compares the number with each face's stat: Scryfall's t:creature
 // date<2026-11-01 cn:tou finds 195 cards, as ours does (Nov 24, 2026).
 function collectorNumberCondition(term: Term): SQL {
   const number = collectorNumberCompared(term);
   if (number) return compared(collectorNumberValue, term.comparison, number);
-  if (term.comparison !== ":" && term.comparison !== "=") return sql`false`;
   const typed = escapesAsRead(term.value);
   if (typed === null) return sql`false`;
   return sql`lower(${cardPrinting.collectorNumber}) = lower(${typed})`;
