@@ -17,7 +17,7 @@ The rule that sends server code's HTTP through `createHttpClient` covers every f
 The costs:
 
 - Browser code spells out the start of each address it fetches: `fetch(url)` is refused even when `url` is one of our own routes.
-- A global object kept in a variable of its own (`const g = globalThis; g.fetch(…)`) gets past lint, and only a reviewer would see it.
+- A global object kept in a variable of its own (`const g = globalThis; g.fetch(…)`) gets past lint, and only a reviewer would see it (LOC-126).
 - A module that only browser code imports, without the directive, is refused the bare `fetch` until it starts with `"use client"`.
 
 **Changes:**
