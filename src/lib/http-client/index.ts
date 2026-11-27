@@ -36,7 +36,8 @@ export interface HttpClientOptions {
   // Retries after the first try, for 5xx, network errors and bad downloads. A 429
   // gets one retry at most; the next one stops the job (decision 46).
   maxRetries?: number;
-  // Requests to this host are kept at least `minIntervalMs` apart (an API's rate limit).
+  // Requests to this host take turns: each waits until the one before it is done, then
+  // until `minIntervalMs` has passed since that one was sent (an API's rate limit).
   spacedHost?: string;
   minIntervalMs?: number;
   // Statuses whose body is the answer rather than a failure, as Scryfall's search
@@ -64,6 +65,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const maxRetries = options.maxRetries ?? 3;
   const minIntervalMs = options.minIntervalMs ?? 0;
   let lastSpacedRequestAt = 0;
+  let previousSpacedRequest: Promise<unknown> = Promise.resolve();
+  const isSpaced = (url: string) => new URL(url).host === options.spacedHost;
   // A job makes one client, so a second 429 anywhere in the job stops it: that request
   // fails, and every later one fails without being sent, so nothing reaches Scryfall in
   // its lockout. The tag import's two runs share one (decision 46).
@@ -73,11 +76,18 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const backoff = (attempt: number) => 1000 * 2 ** attempt;
 
   async function request(url: string, accept: string): Promise<Response> {
+    if (!isSpaced(url)) return send(url, accept);
+    const turn = previousSpacedRequest.then(() => send(url, accept));
+    previousSpacedRequest = turn.catch(() => undefined);
+    return turn;
+  }
+
+  async function send(url: string, accept: string): Promise<Response> {
     if (isMoxfield(url)) throw new Error(MOXFIELD_REFUSAL);
     if (stoppedBy429)
       throw new Error(`${url}: not sent, an HTTP 429 stopped the job (${stoppedBy429})`);
     for (let attempt = 0; ; attempt++) {
-      if (new URL(url).host === options.spacedHost && minIntervalMs > 0) {
+      if (isSpaced(url) && minIntervalMs > 0) {
         const wait = lastSpacedRequestAt + minIntervalMs - Date.now();
         if (wait > 0) await sleep(wait);
         lastSpacedRequestAt = Date.now();
