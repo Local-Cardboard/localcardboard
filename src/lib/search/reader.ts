@@ -1,4 +1,5 @@
 import {
+  compiledReadsAsName,
   leadingValue,
   PACKED_WORD_BASE,
   PACKED_WORD_MAX_LEN,
@@ -1110,7 +1111,13 @@ class Reader {
         SEARCHED,
       );
     }
-    if (rawValue === "") return this.skip(start, this.pos, "has no value");
+    // Empty quotes or slashes are no value either, but where the words module reads the
+    // term as a name word: t:creature date<2026-11-01 pow>"" gives the name word pow's 19
+    // cards on Scryfall, as pow>"." does, and pow:"", pow="" and date>"" are ignored there
+    // (Nov 27, 2026; LOC-70).
+    if (rawValue === "" && !(spec && compiledReadsAsName(spec, rawValue, form, comparison))) {
+      return this.skip(start, this.pos, "has no value");
+    }
     // A number word's plain value ends early (leadingValue), as Scryfall's reader
     // ends it, and what follows is read as more search text: `cn:84a` is `cn:84 a`,
     // `pow=0-1` is `pow=0 -1`, `pow=xx` is `pow=x x`, and `pow>toux` is `pow>tou x`.

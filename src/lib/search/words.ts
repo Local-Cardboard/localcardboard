@@ -1107,7 +1107,9 @@ function compiledReadsNoNumber(
   return !spec.readsAsText?.(value, comparison);
 }
 
-function compiledReadsAsName(
+// Whether a number word's term is the name word of its whole text (asNameWord): its
+// value in quotes, empty quotes too, is no number, and its comparison isn't : or =.
+export function compiledReadsAsName(
   spec: CompiledWord,
   value: string,
   form: Term["form"],
