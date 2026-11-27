@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SET_NICKNAMES, squashed } from "@/db/search/set-nicknames";
 import {
   editedLine,
+  firstPrintLines,
   loadPrintings,
   loadSets,
   markMissing,
@@ -66,6 +67,14 @@ describe("s (set)", () => {
     expect(await printings('e:"rise of the eldrazi"')).toEqual(["Pestilence Demon roe 124"]);
     expect(await printings('set="Tenth Edition"')).toEqual(["Cloud Sprite 10e 75"]);
     expect(await names("s:zendi")).toEqual([]);
+  });
+
+  it("reads æ as ae in a set name", async () => {
+    await loadPrintings(
+      database,
+      firstPrintLines.filter((line) => line.includes('"set": "aer"')),
+    );
+    expect(await printings('s:"æther revolt"')).toEqual(["Trophy Mage aer 48"]);
   });
 
   it("finds nothing for a set code no printing has", async () => {
