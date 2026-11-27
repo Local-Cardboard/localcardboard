@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import type { TestProject } from "vitest/node";
-import { acquireLocalPostgresLock, needsLocalPostgresLock } from "./local-postgres-lock";
-import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database";
+import { acquireLocalPostgresLock, needsLocalPostgresLock } from "./local-postgres-lock.js";
+import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database.js";
 
 // On Postgres, each vitest worker runs its test files on a database of its own, named for
 // the base database and the worker's VITEST_POOL_ID (ci becomes ci_w1), so files run in
@@ -52,15 +52,24 @@ async function dropWorkerDatabases(base: string): Promise<void> {
     const named = await sql<{ datname: string }[]>`
       SELECT datname FROM pg_database WHERE starts_with(datname, ${prefix})`;
     const stale = named.filter(({ datname }) => /^\d+$/.test(datname.slice(prefix.length)));
-    for (const { datname } of stale) {
-      const database = sql(datname);
-      await sql`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`;
-    }
+    for (const { datname } of stale) await dropDatabase(sql, datname);
   });
 }
 
+// Ends this role's sessions in the database, then drops it. Not WITH (FORCE): Postgres
+// refuses that to a non-superuser while autovacuum works in the database, as autovacuum
+// runs as no role whose privileges it could have (LOC-112). A plain DROP DATABASE ends
+// autovacuum itself.
+export async function dropDatabase(sql: postgres.Sql, name: string): Promise<void> {
+  await sql`
+    SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+    WHERE datname = ${name} AND usename = current_user`;
+  const database = sql(name);
+  await sql`DROP DATABASE IF EXISTS ${database}`;
+}
+
 // The maintenance database, where a "local" run makes and drops its base.
-function maintenanceUrl(base: string): string {
+export function maintenanceUrl(base: string): string {
   const url = new URL(base);
   url.pathname = "/postgres";
   return url.href;
@@ -81,11 +90,7 @@ async function createLocalBase(base: string): Promise<void> {
 }
 
 async function dropLocalBase(base: string): Promise<void> {
-  const database = databaseName(base);
-  await onBase(
-    maintenanceUrl(base),
-    (sql) => sql`DROP DATABASE IF EXISTS ${sql(database)} WITH (FORCE)`,
-  );
+  await onBase(maintenanceUrl(base), (sql) => dropDatabase(sql, databaseName(base)));
 }
 
 // Vitest's globalSetup: runs once before the workers start, and its return after they end.
