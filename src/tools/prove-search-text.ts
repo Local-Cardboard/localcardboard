@@ -1161,7 +1161,7 @@ function readOptions() {
   if (values["write-record"] && one !== undefined) {
     throw new TypeError("--write-record records a whole scope, so it takes no --text");
   }
-  const workers = Number(values.workers ?? Math.ceil((availableParallelism() * 2) / 3));
+  const workers = Number(values.workers ?? availableParallelism());
   if (!Number.isSafeInteger(workers) || workers < 1) {
     throw new TypeError(`--workers takes a whole number from 1, not ${values.workers}`);
   }

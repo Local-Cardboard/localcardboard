@@ -57,7 +57,7 @@ npm run prove:search-text -- --check-record    # whether the usual entry is for 
 npm run prove:search-text -- --inputs-hash     # the hash of the files the proof runs
 ```
 
-The usual and deep scopes split the texts across worker threads, by default two thirds of the available CPUs (8 on this server's 12), and print the same counts and results with any number of workers. On Nov 25, 2026 the usual scope of 37 pieces took about 11 s with 8 workers (down from 116.9 s median before the reader, display-options and prover speedups). `--text` checks one text directly.
+The usual and deep scopes split the texts across worker threads, by default one for each available CPU (12 on this server, 2 on CI), and print the same counts and results with any number of workers. On Nov 25, 2026 the usual scope of 37 pieces took about 11 s with 8 workers (down from 116.9 s median before the reader, display-options and prover speedups). `--text` checks one text directly.
 
 Only one `--deep` run at a time is practical on this server. On Nov 25, 2026 the 71,270,178 texts of 37 pieces took about 7 minutes with 8 workers (down from 82 minutes on Nov 24, 2026). Before starting one, look for another with `pgrep -af 'prove-search-text[.]mjs --deep'`.
 
