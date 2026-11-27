@@ -1,6 +1,13 @@
 import { sql } from "drizzle-orm";
 import { cardName } from "@/db/card-names";
-import { foldName, nameAsSpaced, nameLettersAsRead } from "@/db/fold";
+import {
+  foldName,
+  marksAsRead,
+  nameAsMatched,
+  nameAsSpaced,
+  nameLettersAsRead,
+  nameWordAsMatched,
+} from "@/db/fold";
 import { rows, type Db } from "@/db/query";
 import { readSearch, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
@@ -22,7 +29,9 @@ const tierNumber = (tier: Tier) => sql.raw(String(TIERS.indexOf(tier) + 1));
 // least this: `ragavn` is 0.71 from Ragavan, Nimble Pilferer.
 const TYPO_FLOOR = 0.5;
 
-// The typo matches looked at, nearest first. A card's faces and whole name each take one.
+// The typo matches looked at, nearest first, then most popular: Postgres reads every
+// match as near as the last, so a tie past it still goes by popularity. A card's faces and
+// whole name each take one.
 const TYPO_CANDIDATES = 50;
 
 // A typo match is surely the card meant when it is at least this similar and this far
@@ -36,6 +45,13 @@ const TYPO_LEAD = 0.1;
 // word_similarity, and from Wall of Lost Thoughts too, which shares a word, but 0.67
 // from all of Thoughtseize and at most 0.44 from any other listed name.
 const TYPO_WHOLE_LEAD = 0.2;
+
+// And a typo match, or a name that alone holds the text, is surely meant only when it is
+// at least this near to the text as a whole, and no name matched is nearer: `poner` is
+// 0.67 from Weed-Pruner Poplar by word_similarity, a word of it, but 0.44 from all of
+// Ponder and 0.2 from all of Weed-Pruner Poplar, and `blance` is in Semblance Anvil
+// alone, 0.28 from its whole. A typo of a short name finds such a word often.
+const WHOLE_FLOOR = 0.4;
 
 const MOST_NAMES = 10;
 
@@ -58,16 +74,27 @@ export async function suggest(db: Db, text: string): Promise<SuggestResponse> {
   };
 }
 
+// The cards suggest's answer for the text depends on: those it lists, and the one nearest
+// the text as a whole, which it may not list. On test cards holding them it gives the
+// same answer (npm run eval:suggest -- --write-cards).
+export async function cardsAnswerReads(db: Db, text: string): Promise<string[]> {
+  const reading = readSearch(text);
+  if (!reading.ok || !readsAsName(reading)) return [];
+  const { names, bestWholeKey } = await rankNames(db, text);
+  return [...names.map(({ cardKey }) => cardKey), ...(bestWholeKey ? [bestWholeKey] : [])];
+}
+
 // A text is a name when each part of it is a plain word, joined to the next by a space:
 // no `or`, brackets, minus sign, `!`, quotes or pattern, and no search word, though a word
 // before a colon that isn't one is part of a name (circle of protection:red). The reader
-// reads an `and` as a space, and here it is part of a name (Show and Tell).
+// reads an `and` as a space, and here it is part of a name (Show and Tell), at the end
+// too, where the reader skips it and searches the rest (show and). An `and` or `or`
+// alone, which search refuses, is syntax.
 function readsAsName(reading: SearchReading): boolean {
   const { root } = reading;
-  if (reading.skipped.length > 0 || reading.brackets.length > 0 || reading.unclosed !== "") {
-    return false;
-  }
-  if (root === null) return true;
+  const skippedOnlyAnd = reading.skipped.every(({ text }) => text.toLowerCase() === "and");
+  if (!skippedOnlyAnd || reading.brackets.length > 0 || reading.unclosed !== "") return false;
+  if (root === null) return reading.skipped.length === 0;
   const parts = root.type === "term" ? [root] : root.join === "and" && !root.negated && root.parts;
   return parts !== false && parts.every((part) => part.type === "term" && isNameWord(part));
 }
@@ -76,7 +103,13 @@ function isNameWord(term: Term): boolean {
   if (term.form !== "plain" || term.exact || term.negated) return false;
   // The reader keeps /bolt/ as a plain word. No name holds a slash but a split card's //.
   if (/^\/.*[^/]/.test(term.value)) return false;
-  return term.typed === "" || (term.comparison === ":" && !resolveSearchWord(term.typed));
+  // A search word with its colon and no value yet, which the reader keeps as a word
+  // (sol ring t:). No card's name has a search word before a colon.
+  const beforeColon = /^([^:]+):/.exec(term.value)?.[1];
+  if (term.typed === "") return beforeColon === undefined || !resolveSearchWord(beforeColon);
+  // Not ++ or @@ either, which the reader reads as unique:prints and unique:art.
+  const unknown = !resolveSearchWord(term.typed) && !resolveSearchWord(term.word);
+  return term.comparison === ":" && unknown;
 }
 
 interface Candidate extends Suggestion {
@@ -84,36 +117,97 @@ interface Candidate extends Suggestion {
   score: number | null;
   // similarity of the typed words to the whole face or name.
   whole: number;
-  // Whether each typed word shares a trigram with the face or name.
-  everyWord: boolean;
+  // The face's or name's words, as nameAsSpaced writes them.
+  words: string[];
   // card_name's prior: the card's EDHREC rank, null when it has none.
   prior: number | null;
+  // Whether other cards matched by the same face, which lists them once, and not exactly
+  // one of them has it as its whole name: Omit Variables is the back face of three cards,
+  // and six of Unstable's cards are named Very Cryptic Command.
+  shared: boolean;
 }
 
 interface Ranking {
   names: Candidate[];
   // How many names match by more than a typo, of all of them, not only those listed.
   fits: number;
-  // The text's letters and digits, as foldName keeps them.
+  // The best whole similarity of any name matched, listed or not, and its card's key.
+  bestWhole: number;
+  bestWholeKey: string | null;
+  // The text's letters and digits, as foldName keeps them, and its words, as nameAsSpaced
+  // writes them.
   letters: number;
+  words: string[];
 }
 
-const NO_NAMES: Ranking = { names: [], fits: 0, letters: 0 };
+const NO_NAMES: Ranking = {
+  names: [],
+  fits: 0,
+  bestWhole: 0,
+  bestWholeKey: null,
+  letters: 0,
+  words: [],
+};
 
 // Surely meant when the first name is the text and no other, or more popular one, goes on
 // from it; when it is the only name matching by more than a typo; or when it is a typo
-// match well ahead of the next name, with something of each typed word. `lightn` and
-// `bolt` start or hold many names, `thrax` is as near three and `goblin` starts more
-// popular names than _____ Goblin, so none is.
-function isConfident({ names: [first, ...others], fits, letters }: Ranking): boolean {
-  if (first === undefined || letters < CONFIDENT_LETTERS) return false;
-  const [next] = others;
+// match well ahead of the next name, each typed word a slip of one of its words. Never
+// when it stands for several cards. `lightn` and `bolt` start or hold many names, `thrax`
+// is as near three and `goblin` starts more popular names than _____ Goblin, so none is.
+function isConfident(ranking: Ranking): boolean {
+  const { names, fits, letters } = ranking;
+  const [first, next] = names;
+  if (first === undefined || first.shared || letters < CONFIDENT_LETTERS) return false;
   if (first.tier === "exact") return next === undefined || !goesOnMorePopular(first, next);
-  if (fits === 1) return true;
-  if (first.tier !== "fuzzy" || first.score === null) return false;
-  if (first.score < TYPO_CONFIDENT || !first.everyWord) return false;
+  if (fits === 1) return first.tier !== "infix" || nearestWhole(first, ranking);
+  if (first.tier !== "fuzzy" || first.score === null || first.score < TYPO_CONFIDENT) return false;
+  if (!nearestWhole(first, ranking) || !slipsOf(ranking.words, first.words)) return false;
   if (first.score - (next?.score ?? 0) >= TYPO_LEAD) return true;
-  return others.every((other) => first.whole - other.whole >= TYPO_WHOLE_LEAD);
+  return names.slice(1).every((other) => first.whole - other.whole >= TYPO_WHOLE_LEAD);
+}
+
+// Whether the name is near enough the text as a whole, and no name matched is nearer:
+// `geness` is 1.0 from Formless Genesis by word_similarity, across its two words, but
+// 0.41 from its whole, and Genesis, though not listed, 0.5.
+function nearestWhole(first: Candidate, { bestWhole }: Ranking): boolean {
+  return first.whole >= WHOLE_FLOOR && first.whole >= bestWhole;
+}
+
+// Whether each typed word is a slip of a word of the name, or of its start: one letter
+// left out, added, changed or swapped with the next, or two in a word of six letters or
+// more. `ajani steadfast emblem` is near Ajani Steadfast, but emblem is no slip of its
+// words.
+function slipsOf(typedWords: string[], nameWords: string[]): boolean {
+  return typedWords.every((word) => {
+    const most = word.length >= 6 ? 2 : 1;
+    return nameWords.some(
+      (nameWord) =>
+        editDistance(word, nameWord) <= most ||
+        editDistance(word, nameWord.slice(0, word.length)) <= most,
+    );
+  });
+}
+
+// The fewest letters left out, added, changed or swapped with the next turning a into b.
+function editDistance(a: string, b: string): number {
+  const rows = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)),
+  );
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const changed = a[i - 1] === b[j - 1] ? 0 : 1;
+      let best = Math.min(
+        rows[i - 1]![j]! + 1,
+        rows[i]![j - 1]! + 1,
+        rows[i - 1]![j - 1]! + changed,
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        best = Math.min(best, rows[i - 2]![j - 2]! + 1);
+      }
+      rows[i]![j] = best;
+    }
+  }
+  return rows[a.length]![b.length]!;
 }
 
 // Whether the name after an exact match is one too, or starts with the text and is more
@@ -130,10 +224,14 @@ interface NameRow {
   tier: number;
   score: number | null;
   whole: number;
-  every_word: boolean;
+  spaced: string;
   prior: number | null;
+  shared: boolean;
   fits: number;
+  best_whole: number;
+  best_whole_key: string;
   letters: number;
+  typed_spaced: string;
 }
 
 // The first names for the text, in order: by tier, a typo match by its word_similarity,
@@ -148,52 +246,70 @@ async function rankNames(db: Db, text: string): Promise<Ranking> {
   const spaced = nameAsSpaced(typed);
   const typedFolded = sql`(SELECT folded FROM typed)`;
   const typedSpaced = sql`(SELECT spaced FROM typed)`;
-  // Each typed word starts a word of the name, in order: (^| )jace.* mind. A word is what
-  // the reader reads as one, between spaces, folded, so fire/ice is one word, as search
-  // reads it, and not the start of Sword of Fire and Ice's words.
+  // Each typed word starts a word of the name, in order: (^| )jace.* mind, and
+  // jin-gitaxias tyrant's (^| )jin.* gitaxias.* tyrant. And each word the reader reads,
+  // between spaces, is in the name, as name search has it: fire/ice is the one word
+  // fireice, so Sword of Fire and Ice doesn't match it.
   const typedWords = sql`(SELECT words FROM typed)`;
+  const wordPattern = sql`('(^| )' || replace(${spaced}, ' ', '.* '))`;
   const foldedWord = foldName(sql`word`);
-  const wordPattern = sql`(SELECT '(^| )' || string_agg(folded_word, '.* ' ORDER BY place)
-    FROM (SELECT ${foldedWord} AS folded_word, place
-      FROM regexp_split_to_table(${typed}, '\\s+') WITH ORDINALITY AS typed_word(word, place)
-    ) AS typed_words WHERE folded_word <> '')`;
+  const readWords = sql`ARRAY(SELECT folded_word
+    FROM (SELECT ${foldedWord} AS folded_word FROM regexp_split_to_table(${typed}, '\\s+') AS word)
+      AS typed_words WHERE folded_word <> '')`;
+  const wordsInName = sql`NOT EXISTS (SELECT FROM unnest((SELECT read_words FROM typed)) AS piece
+    WHERE strpos(${cardName.folded}, piece) = 0)`;
   const { cardKey, name, face, prior } = cardName;
   const columns = sql`${cardKey}, ${name}, ${face}, ${prior}, ${cardName.spaced}`;
   const fitTier = sql`CASE WHEN ${cardName.folded} = ${typedFolded} THEN ${tierNumber("exact")}
     WHEN ${cardName.folded} LIKE ${typedFolded} || '%' THEN ${tierNumber("prefix")}
     WHEN ${cardName.spaced} ~ ${typedWords} THEN ${tierNumber("word")}
     ELSE ${tierNumber("infix")} END`;
+  // A typed word holding a mark name search keeps, such as +, matches a name holding it:
+  // aether+vial is no name to search, so only a typo of Aether Vial.
+  const markedWords = text
+    .split(/\s+/)
+    .map((word) => nameWordAsMatched(marksAsRead(word)))
+    .filter((word) => /[^a-z0-9]/.test(word));
+  const nameAsSearched = nameAsMatched(sql`${cardName.name}`);
+  const holdsMarks = sql.join(
+    [sql`TRUE`, ...markedWords.map((word) => sql`strpos(${nameAsSearched}, ${word}) > 0`)],
+    sql` AND `,
+  );
   const similarity = sql`word_similarity(${typedSpaced}, ${cardName.spaced})`;
-  const typedWordList = sql`unnest(string_to_array(${typedSpaced}, ' '))`;
   const query = sql`
     WITH typed AS MATERIALIZED (
-      SELECT ${folded} AS folded, ${spaced} AS spaced, ${wordPattern} AS words
+      SELECT ${folded} AS folded, ${spaced} AS spaced, ${wordPattern} AS words,
+        ${readWords} AS read_words
       WHERE length(${folded}) >= ${FEWEST_LETTERS}
     ), fits AS (
       SELECT ${columns}, ${fitTier} AS tier, NULL::real AS score FROM ${cardName}
-      WHERE ${cardName.folded} LIKE '%' || ${typedFolded} || '%'
+      WHERE ${cardName.folded} LIKE '%' || ${typedFolded} || '%' AND ${holdsMarks}
       UNION
       SELECT ${columns}, ${tierNumber("word")}, NULL FROM ${cardName}
-      WHERE ${cardName.spaced} ~ ${typedWords}
+      WHERE ${cardName.spaced} ~ ${typedWords} AND ${wordsInName} AND ${holdsMarks}
     ), typos AS (
       SELECT ${columns}, ${tierNumber("fuzzy")} AS tier, ${similarity} AS score FROM ${cardName}
       WHERE ${typedSpaced} IS NOT NULL
-      ORDER BY ${typedSpaced} <<-> ${cardName.spaced} LIMIT ${TYPO_CANDIDATES}
+      ORDER BY ${typedSpaced} <<-> ${cardName.spaced}, ${prior} NULLS LAST
+      LIMIT ${TYPO_CANDIDATES}
     ), matched AS (
       SELECT * FROM fits UNION ALL SELECT * FROM typos WHERE score >= ${TYPO_FLOOR}
     ), by_card AS (
       SELECT DISTINCT ON (card_key) * FROM matched
       ORDER BY card_key, tier, score DESC NULLS LAST, length(face)
     ), by_face AS (
-      SELECT DISTINCT ON (face) * FROM by_card
-      ORDER BY face, face = name DESC, name LIKE face || ' // %' DESC, prior NULLS LAST, name
+      SELECT DISTINCT ON (face) *, similarity(${typedSpaced}, spaced) AS whole,
+        count(*) OVER (PARTITION BY face) <> 1
+          AND count(*) FILTER (WHERE face = name) OVER (PARTITION BY face) <> 1 AS shared
+      FROM by_card
+      ORDER BY face, face = name DESC, name LIKE face || ' // %' DESC, prior NULLS LAST, name,
+        card_key
     )
-    SELECT card_key::text, name, face, tier, score, prior,
-      similarity(${typedSpaced}, spaced) AS whole,
-      NOT EXISTS (SELECT FROM ${typedWordList} AS typed_word(word)
-        WHERE word_similarity(word, spaced) = 0) AS every_word,
+    SELECT card_key::text, name, face, tier, score, prior, shared, whole, spaced,
       (count(*) FILTER (WHERE tier < ${tierNumber("fuzzy")}) OVER ())::int AS fits,
-      length(${typedFolded}) AS letters
+      max(whole) OVER () AS best_whole,
+      first_value(card_key::text) OVER (ORDER BY whole DESC, card_key) AS best_whole_key,
+      length(${typedFolded}) AS letters, ${typedSpaced} AS typed_spaced
     FROM by_face
     ORDER BY tier, score DESC NULLS LAST, prior NULLS LAST, length(name), name
     LIMIT ${MOST_NAMES}`;
@@ -206,10 +322,14 @@ async function rankNames(db: Db, text: string): Promise<Ranking> {
       tier: TIERS[row.tier - 1]!,
       score: row.score,
       whole: row.whole,
-      everyWord: row.every_word,
+      words: row.spaced.split(" "),
       prior: row.prior,
+      shared: row.shared,
     })),
     fits: found[0]?.fits ?? 0,
+    bestWhole: found[0]?.best_whole ?? 0,
+    bestWholeKey: found[0]?.best_whole_key ?? null,
     letters: found[0]?.letters ?? 0,
+    words: found[0]?.typed_spaced.split(" ") ?? [],
   };
 }

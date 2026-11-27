@@ -31,11 +31,12 @@
 // database after changing the list's names. It exits with 1 on a problem.
 //
 // --write-cards writes the test cards test/suggest-eval.test.ts scores suggest on, from
-// the full card database: a printing of each card the list's answers name, of each card
+// the full card database: a printing of each card the list's answers depend on (the names
+// listed, and the one nearest the text as a whole; cardsAnswerReads), of each card
 // sharing a face's name with one, and of each entry's card; a reversible printing
 // repeating a card's name, where its card has one; a printing of each name never to
 // suggest; and the sets of them all. On them suggest gives each entry the answer it gives
-// on the full database, as every name it lists is there, so run it after changing the
+// on the full database, as every card it depends on is there, so run it after changing the
 // list or how suggest ranks names, then check the scores are the same on both.
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
@@ -47,7 +48,7 @@ import { count, rows, type Db } from "@/db/query";
 import { cardPrinting, cardSet } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { extraPrinting } from "@/db/search/extras";
-import { suggest } from "@/db/search/suggest";
+import { cardsAnswerReads, suggest } from "@/db/search/suggest";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { errorMessage } from "@/lib/error-message";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
@@ -396,8 +397,7 @@ function textList(values: readonly string[]) {
 async function writeCards(db: Db, entries: readonly GoldenEntry[]) {
   const answered = new Set<string>();
   for (const entry of entries) {
-    const answer = await suggest(db, entry.text);
-    if (answer.mode === "name") for (const { cardKey: key } of answer.names) answered.add(key);
+    for (const key of await cardsAnswerReads(db, entry.text)) answered.add(key);
   }
   const keys = textList([...answered]);
   const names = textList(entries.flatMap(({ name }) => (name === null ? [] : [name])));
@@ -420,8 +420,10 @@ async function writeCards(db: Db, entries: readonly GoldenEntry[]) {
     (SELECT DISTINCT ON (${cardPrinting.name}) ${cardPrinting.data} FROM ${cardPrinting}
       WHERE ${cardPrinting.name} IN (${never}) ORDER BY ${cardPrinting.name}, ${id})`,
   );
-  const lines = printings.map(({ data }) => testCard(data)).sort();
-  const codes = textList([...new Set(printings.map(({ data }) => String(data.set)))]);
+  // A card whose one shown printing is reversible is picked twice.
+  const byId = new Map(printings.map(({ data }) => [data.id, data]));
+  const lines = [...byId.values()].map(testCard).sort();
+  const codes = textList([...new Set([...byId.values()].map((data) => String(data.set)))]);
   const sets = await rows<{ data: Record<string, unknown> }>(
     db,
     sql`SELECT ${cardSet.data} AS data FROM ${cardSet} WHERE ${cardSet.code} IN (${codes})

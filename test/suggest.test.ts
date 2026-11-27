@@ -49,6 +49,13 @@ describe("a name or search syntax", () => {
     "order:cmc bolt",
     "lightning -bolt",
     "mv<=2",
+    "sol ring ++",
+    "sol ring @@",
+    "sol ring t:",
+    "goblin is:",
+    "or",
+    "and",
+    "show or",
   ])("reads %s as search syntax, with no names", async (text) => {
     expect(await suggested(text)).toEqual({ mode: "syntax" });
   });
@@ -60,6 +67,8 @@ describe("a name or search syntax", () => {
     ["fire/ice", "Fire // Ice"],
     ["smuggler's copter", "Smuggler's Copter"],
     ["show and tell", "Show and Tell"],
+    ["show and", "Show and Tell"],
+    ["jin-gitaxias tyrant", "Jin-Gitaxias, Progress Tyrant"],
   ])(
     "reads %s as a name, a word before a colon that is no search word, an and and a slash in it",
     async (text, name) => {
@@ -70,6 +79,10 @@ describe("a name or search syntax", () => {
   it("reads a letter as name search reads it: bølt is bolt", async () => {
     expect(await firstName("lightning bølt")).toBe("Lightning Bolt");
     expect(await confident("lightning bølt")).toBe(true);
+  });
+
+  it("matches a name holding a mark name search keeps only with the mark: aether+vial is a typo", async () => {
+    expect((await names("aether+vial"))[0]).toMatchObject({ name: "Aether Vial", tier: "fuzzy" });
   });
 
   it("answers the text it was given", async () => {
@@ -181,6 +194,14 @@ describe("a confident first name", () => {
     ["a more popular name goes on from a whole name, _____ Goblin", "goblin"],
     ["a typed word is in no part of the name", "ajani steadfast emblem"],
     ["it has two letters, though one name holds them", "zq"],
+    ["three cards share it as a back face, none named by it alone", "omit variables"],
+    ["six cards have that whole name, Unstable's variants", "very cryptic command"],
+    ["a typo match is near a word of a name, but another name is nearer the whole text", "poner"],
+    ["a typo match is near two words of a name, but Counterspell is nearer whole", "counterpell"],
+    ["the one name holding the text is far from it as a whole, as Balance is not", "blance"],
+    ["the one name holding three letters holds them across two words", "kci"],
+    ["a name not listed, Genesis, is nearer the whole text", "geness"],
+    ["a typed word is no slip of a word of the name: the emblem's", "sorin, solemn visitor emblem"],
   ])("is not confident when %s: %s", async (_, text) => {
     expect(await confident(text)).toBe(false);
   });

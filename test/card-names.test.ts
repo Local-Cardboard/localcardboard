@@ -149,16 +149,12 @@ describe("card_name", () => {
   });
 
   it("ranks a card by its best EDHREC rank, a card Commander bans for its strength first, and one Vintage bans too not at all", async () => {
-    const lessPopular = editedLine(lineNamed("Lightning Bolt"), 5, { edhrec_rank: 9000 });
-    await load([
-      lineNamed("Lightning Bolt"),
-      lessPopular,
-      lineNamed("Dockside Extortionist"),
-      anteCard,
-    ]);
+    const bolt = lineNamed("Lightning Bolt");
+    const lessPopular = editedLine(bolt, 5, { edhrec_rank: 90000 });
+    await load([bolt, lessPopular, lineNamed("Dockside Extortionist"), anteCard]);
     const priors = Object.fromEntries((await nameRows()).map(({ face, prior }) => [face, prior]));
     expect(priors).toEqual({
-      "Lightning Bolt": 158,
+      "Lightning Bolt": (JSON.parse(bolt) as { edhrec_rank: number }).edhrec_rank,
       "Dockside Extortionist": 0,
       "Contract from Below": null,
     });

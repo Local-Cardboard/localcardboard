@@ -177,6 +177,13 @@
     "heldOut": true
   },
   {
+    "text": "show and",
+    "name": "Show and Tell",
+    "mode": "name",
+    "confident": "either",
+    "group": "start-of-name"
+  },
+  {
     "text": "jace mind",
     "name": "Jace, the Mind Sculptor",
     "mode": "name",
@@ -372,6 +379,27 @@
     "name": "Birds of Paradise",
     "mode": "name",
     "confident": true,
+    "group": "typo-missing"
+  },
+  {
+    "text": "poner",
+    "name": "Ponder",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-missing"
+  },
+  {
+    "text": "blance",
+    "name": "Balance",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-missing"
+  },
+  {
+    "text": "counterpell",
+    "name": "Counterspell",
+    "mode": "name",
+    "confident": "either",
     "group": "typo-missing"
   },
   {
@@ -651,6 +679,20 @@
     "confident": true,
     "group": "punctuation",
     "heldOut": true
+  },
+  {
+    "text": "aether+vial",
+    "name": "Aether Vial",
+    "mode": "name",
+    "confident": "either",
+    "group": "punctuation"
+  },
+  {
+    "text": "jin-gitaxias tyrant",
+    "name": "Jin-Gitaxias, Progress Tyrant",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation"
   },
   { "text": "lim dul", "name": null, "mode": "name", "confident": false, "group": "accents" },
   {
@@ -948,6 +990,22 @@
     "group": "ambiguous",
     "heldOut": true
   },
+  {
+    "text": "omit variables",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "ambiguous"
+  },
+  {
+    "text": "very cryptic command",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "ambiguous"
+  },
+  { "text": "geness", "name": null, "mode": "name", "confident": false, "group": "ambiguous" },
+  { "text": "kci", "name": null, "mode": "name", "confident": false, "group": "ambiguous" },
   { "text": "t:goblin", "name": null, "mode": "syntax", "confident": false, "group": "syntax" },
   { "text": "-bolt", "name": null, "mode": "syntax", "confident": false, "group": "syntax" },
   { "text": "\"bolt\"", "name": null, "mode": "syntax", "confident": false, "group": "syntax" },
@@ -1013,6 +1071,9 @@
     "group": "syntax",
     "heldOut": true
   },
+  { "text": "sol ring ++", "name": null, "mode": "syntax", "confident": false, "group": "syntax" },
+  { "text": "sol ring t:", "name": null, "mode": "syntax", "confident": false, "group": "syntax" },
+  { "text": "or", "name": null, "mode": "syntax", "confident": false, "group": "syntax" },
   {
     "text": "lightning",
     "name": null,
@@ -1094,6 +1155,14 @@
     "confident": false,
     "group": "never-suggested",
     "neverSuggested": ["Fblthp: Completely, Utterly, Totally Lost"]
+  },
+  {
+    "text": "sorin, solemn visitor emblem",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested",
+    "neverSuggested": ["Sorin, Solemn Visitor Emblem"]
   },
   {
     "text": "ajani steadfast emblem",
