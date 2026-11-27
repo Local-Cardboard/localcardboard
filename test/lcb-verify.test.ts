@@ -100,17 +100,18 @@ describe("isTestArgv", () => {
   });
 });
 
+const script = resolve(".claude/skills/verify-localcardboard/scripts/lcb-verify.sh");
+const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+const name = basename(root)
+  .toLowerCase()
+  .replace(/[^a-z0-9]/g, "_");
+const runDatabase = `lcb_verify_${name}`;
+
 // The real script, with its run folder in a temporary one and stubs on PATH for every
 // tool it would reach a database or a test run with: a psql that says the run's database
 // is there (unless `database` is false) and names any other statement it is given, and an
 // npm, npx and dropdb that say they ran.
 describe("lcb-verify.sh", () => {
-  const script = resolve(".claude/skills/verify-localcardboard/scripts/lcb-verify.sh");
-  const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-  const name = basename(root)
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "_");
-  const runDatabase = `lcb_verify_${name}`;
   const refusal =
     "lcb-verify: run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify\n";
   let folder: string;
@@ -327,14 +328,15 @@ describe("lcb-verify.sh", () => {
 });
 
 describe("lcb-verify.sh launch", () => {
-  const script = resolve(".claude/skills/verify-localcardboard/scripts/lcb-verify.sh");
   const migrations = readdirSync("drizzle", { withFileTypes: true }).filter((entry) =>
     entry.isDirectory(),
   ).length;
   const fakePostgres = {
     createdb: `#!/bin/sh
+echo "createdb $*" >>"$FAKE_COPIES"
 if [ "$1" = -T ]; then
-  if [ -n "$FAKE_SOURCE_IN_USE" ]; then
+  tries=$(grep -c '^createdb -T' "$FAKE_COPIES")
+  if [ "$FAKE_REFUSED_TEMPLATE_COPIES" = always ] || [ "$tries" -le "\${FAKE_REFUSED_TEMPLATE_COPIES:-0}" ]; then
     echo "createdb: error: source database \\"$2\\" is being accessed by other users" >&2
     exit 1
   fi
@@ -344,6 +346,7 @@ touch "$FAKE_SERVER/$1"
 `,
     dropdb: '#!/bin/sh\nrm "$FAKE_SERVER/$1"\n',
     pg_dump: `#!/bin/sh
+echo pg_dump >>"$FAKE_COPIES"
 if [ -n "$FAKE_DUMP_ERROR" ]; then echo "pg_dump: error: $FAKE_DUMP_ERROR" >&2; exit 1; fi
 echo 'CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;'
 case " $* " in *" --no-comments "*) ;; *) echo "COMMENT ON EXTENSION pg_trgm IS 'text similarity';" ;; esac
@@ -362,6 +365,7 @@ case $sql in
   *'COMMENT ON EXTENSION'*) echo 'ERROR:  must be owner of extension pg_trgm' >&2; exit 3 ;;
   *'COPY public.spatial_ref_sys'*) echo 'ERROR:  permission denied for table spatial_ref_sys' >&2; exit 3 ;;
   esac ;;
+*pg_stat_activity*) [ -z "$FAKE_SESSIONS" ] || printf '%s\\n' "$FAKE_SESSIONS" ;;
 *pg_database*) name=\${sql#*datname = \\'}; [ -f "$FAKE_SERVER/\${name%\\'}" ] && echo 1 ;;
 *__drizzle_migrations*) echo "$FAKE_MIGRATIONS" ;;
 *card_printing*) echo "$FAKE_PRINTINGS" ;;
@@ -376,8 +380,8 @@ exit 0
     folder = mkdtempSync(join(tmpdir(), "lcb-verify-"));
     bin = join(folder, "bin");
     mkdirSync(bin);
-    for (const [name, body] of Object.entries(fakePostgres)) {
-      writeFileSync(join(bin, name), body, { mode: 0o755 });
+    for (const [tool, body] of Object.entries(fakePostgres)) {
+      writeFileSync(join(bin, tool), body, { mode: 0o755 });
     }
     writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     mkdirSync(join(folder, "server"));
@@ -398,6 +402,7 @@ exit 0
         LCB_VERIFY_SOURCE_DB: "cards",
         PGHOST: join(folder, "no-server"),
         FAKE_SERVER: join(folder, "server"),
+        FAKE_COPIES: join(folder, "copies.log"),
         FAKE_MIGRATIONS: String(migrations),
         FAKE_PRINTINGS: "110000",
         ...fake,
@@ -406,16 +411,45 @@ exit 0
     });
     return { code: ran.status, stdout: ran.stdout, stderr: ran.stderr };
   };
+  const copies = () => readFileSync(join(folder, "copies.log"), "utf8").split("\n").filter(Boolean);
+  const templateCopy = `createdb -T cards ${runDatabase}`;
 
-  it("copies a source in use with pg_dump, leaving out what only the extensions' owner may write", () => {
-    const launched = lcbVerify(["launch"], { FAKE_SOURCE_IN_USE: "1" });
+  it("asks for a template copy again while the source is in use, up to four times", () => {
+    expect(lcbVerify(["launch"], { FAKE_REFUSED_TEMPLATE_COPIES: "3" })).toMatchObject({
+      code: 0,
+      stdout: expect.stringMatching(new RegExp(`^copied cards to ${runDatabase}\n`)),
+      stderr: "",
+    });
+    expect(copies()).toEqual(Array(4).fill(templateCopy));
+  });
+
+  it("copies a source still in use with pg_dump, after naming the sessions connected to it", () => {
+    const launched = lcbVerify(["launch"], {
+      FAKE_REFUSED_TEMPLATE_COPIES: "always",
+      FAKE_SESSIONS: [
+        "4242|2026-11-27 01:13:05|pg_dump",
+        "4317|2026-11-27 01:13:40|",
+        "4388|2026-11-27 01:13:52|psql|me",
+      ].join("\n"),
+    });
     expect(launched).toMatchObject({ code: 0, stderr: "" });
-    expect(launched.stdout).toMatch(/^copied cards to lcb_verify_\w+ with pg_dump/);
+    expect(launched.stdout.split("\n").slice(0, 5)).toEqual([
+      "cards is in use, so launch copies it with pg_dump (1 to 1.5 minutes). Connected to it:",
+      "  pid 4242  pg_dump  since 2026-11-27 01:13:05",
+      "  pid 4317  (no name)  since 2026-11-27 01:13:40",
+      "  pid 4388  psql|me  since 2026-11-27 01:13:52",
+      `copied cards to ${runDatabase} with pg_dump (the source was in use)`,
+    ]);
+    expect(copies()).toEqual([
+      ...Array(4).fill(templateCopy),
+      `createdb ${runDatabase}`,
+      "pg_dump",
+    ]);
   });
 
   it("drops a copy pg_dump couldn't finish, so the next launch copies again", () => {
     const failed = lcbVerify(["launch"], {
-      FAKE_SOURCE_IN_USE: "1",
+      FAKE_REFUSED_TEMPLATE_COPIES: "always",
       FAKE_DUMP_ERROR: "connection to server lost",
     });
     expect(failed.code).not.toBe(0);
@@ -437,5 +471,48 @@ exit 0
     expect(empty.stdout).toMatch(/\n {11}NO PRINTINGS: /);
     expect(lcbVerify(["cleanup"]).code).toBe(0);
     expect(lcbVerify(["launch", "--empty"], { FAKE_PRINTINGS: "0" }).code).toBe(0);
+  });
+});
+
+// Every command a person runs from package.json has a step in a feature file's "Driving
+// it with lcb-verify" section, so a new script can't land with no way to prove it in the
+// real app (LOC-54). A script with no step says why here.
+describe("the feature map", () => {
+  const NO_STEP: Record<string, string> = {
+    dev: "launch --web runs its command, next dev",
+    "db:migrate": "launch runs it on the run's database",
+    lint: "checks the code, not the app",
+    format: "rewrites the code's layout, which lint checks",
+    typecheck: "checks the code, not the app",
+    test: "the tests, which reset tables, so run refuses them",
+    prepare: "installs the git hooks",
+    "prove:search-text": "the prove-search-text skill drives it",
+    "web:guidance": "looks up a web platform guide for the modern-web-guidance skill",
+  };
+  const features = resolve(".claude/skills/verify-localcardboard/features");
+  const steps = readdirSync(features)
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => readFileSync(join(features, name), "utf8").split(/^## /m))
+    .flatMap((sections) => sections.filter((section) => section.startsWith("Driving it")))
+    .join("\n");
+  // A script counts as driven only inside a command the helper runs, `$V run <label> --
+  // …npm run <script>`, or as `$V search`, the helper's npm run -s search. A sentence that
+  // only names `npm run <script>` doesn't count.
+  const driven = new Set(
+    [...steps.matchAll(/\$V run \S+ -- [^`\n]*?npm run (?:-s )?([\w:-]+)|\$V (search) /g)].map(
+      ([, script, search]) => script ?? search,
+    ),
+  );
+  const scripts = Object.keys(JSON.parse(readFileSync("package.json", "utf8")).scripts);
+
+  it("drives every script but those it says why it doesn't", () => {
+    expect(scripts.filter((script) => !(script in NO_STEP) && !driven.has(script))).toEqual([]);
+  });
+
+  it("says why only for scripts that are there and have no step", () => {
+    const stale = Object.keys(NO_STEP).filter(
+      (script) => !scripts.includes(script) || driven.has(script),
+    );
+    expect(stale).toEqual([]);
   });
 });

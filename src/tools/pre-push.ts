@@ -13,6 +13,8 @@
 // - Oxfmt: the changed files, or every file when .oxfmtrc.jsonc changed.
 // - Oxlint: every file when a TypeScript file or a lint setting changed, since its
 //   type-aware rules read other files' types; otherwise the changed JavaScript files.
+//   A lint setting is a file Oxlint reads besides the ones it lints: its config, its
+//   plugins, the theme the design rules read, tsconfig.json and the packages.
 // - Typecheck (next typegen, then tsrs) and Knip: the whole project when code changed.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -27,6 +29,8 @@ const JAVASCRIPT = /\.(js|jsx|mjs|cjs)$/;
 const LINT_SETTINGS = new Set([
   "oxlint.config.ts",
   "oxlint-local-rules.mjs",
+  "oxlint-design-rules.mjs",
+  "src/app/globals.css",
   "tsconfig.json",
   "package.json",
   "bun.lock",

@@ -10,7 +10,8 @@ What a user touches today:
 - **The search command**, `npm run search`. It is the product's search until there is a search screen (decision 61), and the primary surface.
 - **The deck command**, `npm run deck`: checks a saved Moxfield deck or a pasted deck list against the counted shops' stock.
 - **The imports**, `npm run import:*`, and the made-up stock seeder, `npm run dev-stock`.
-- **The site**, `next dev`: the home screen `/`.
+- **The site**, `next dev`: the home screen `/`; and its production build, `npm run build` and `npm run start`.
+- **The change checks**, `npm run db:generate`, `stock-reads` and `ci:times`, and Scryfall's side of a search, `scryfall:search` and `side-by-side`.
 
 Everything goes through one helper, `.claude/skills/verify-localcardboard/scripts/lcb-verify.sh` (`$V` below). It gives each checkout one run: a throwaway database named for the checkout, a dev site on a port of its own, and an evidence folder outside the repository.
 
@@ -27,7 +28,7 @@ $V launch          # the database only: enough for search, stock and imports
 $V launch --web    # the database and the dev site
 ```
 
-- The database is `lcb_verify_<name>`, where the name is the checkout folder's in lower case with every other character turned into `_` (`doctor` prints it), a copy of the development database `localcardboard` (about 110,000 printings, 16 shops, made-up stock at each). The copy takes 8 to 20 seconds. While another session is connected to `localcardboard`, launch copies it with `pg_dump` instead, which takes 1 to 1.5 minutes. A copy that fails is dropped and launch exits 1. `LCB_VERIFY_SOURCE_DB` names another database to copy.
+- The database is `lcb_verify_<name>`, where the name is the checkout folder's in lower case with every other character turned into `_` (`doctor` prints it), a copy of the development database `localcardboard` (about 110,000 printings, 16 shops, made-up stock at each). The copy takes 8 to 20 seconds. While another session is connected to `localcardboard`, launch waits up to 20 seconds for it to leave, then copies it with `pg_dump` instead, which takes 1 to 1.5 minutes. Before the dump it lists the sessions still connected: each one's pid, client name and connection time. A copy that fails is dropped and launch exits 1. `LCB_VERIFY_SOURCE_DB` names another database to copy.
 - Launch then runs this checkout's `db:migrate`, so a migration under test is applied to the copy and never to `localcardboard`.
 - `--empty` starts instead from an empty database with this checkout's migrations and the shop file loaded: no cards, no stock. Use it for an import's first run.
 - `--fresh` builds everything from nothing on a machine with no development database: migrations, `import:shops`, `import:scryfall`, `import:prices`, `import:tags`, `dev-stock`. It downloads Scryfall's and MTGJSON's files (about 150 MB) and takes about three and a half minutes. Don't use it where a development database exists.

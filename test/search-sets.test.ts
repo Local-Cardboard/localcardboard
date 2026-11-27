@@ -314,6 +314,21 @@ describe("cn (collector number)", () => {
     expect(await names('cn:"233b"')).toEqual([]);
   });
 
+  it("reads a backslash in the whole collector number as making the next character plain (LOC-37)", async () => {
+    // Scryfall: s:pbro cn:"105\S" and s:pbro cn:\105s find 105s, as s:pbro cn:"105S"
+    // does, and s:dmu cn:"1\0" finds 10, where s:dmu cn:"1\\0" finds nothing (Nov 27,
+    // 2026).
+    expect(await printings(String.raw`cn:"75\★"`)).toEqual(["Cloud Sprite 10e 75★"]);
+    expect(await printings(String.raw`cn:"1\66P"`)).toEqual(["Bloom Tender pecl 166p"]);
+    expect(await printings(String.raw`cn:"1\66"`)).toEqual(["Bloom Tender ecl 166"]);
+    expect(await printings(String.raw`cn:\166p`)).toEqual(["Bloom Tender pecl 166p"]);
+    for (const text of [String.raw`cn:"1\\66"`, String.raw`cn:"166\"`]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
   it("reads the letters after a plain number as a name word, unless it has its own minus sign", async () => {
     // Scryfall: s:atq cn:84a finds 84a to 84d (all Urza's Power Plant), s:atq cn:84b
     // and s:unh cn:104★ find nothing, and s:atq -cn:84a leaves out 84a alone (Oct 30,

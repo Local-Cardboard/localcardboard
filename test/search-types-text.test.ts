@@ -1044,3 +1044,91 @@ describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
     expect(await names('o:"eminence - whenever"')).toEqual([]);
   });
 });
+
+// Scryfall (Nov 27, 2026, research note §2, "A backslash in a value"): in t:, o:, fo: and
+// ft:, quoted or not, a `\` makes the character after it plain, and one with nothing after
+// it matches nothing. With date<2026-11-01, o:"dr\aw a card", o:'dr\aw a card', o:"draw\ a
+// card" and o:"\draw a card" find the 2,489 cards of o:"draw a card", o:dr\aw the 3,688 of
+// o:draw, and t:"dra\gon" and t:dra\gon the 428 of t:dragon, where o:"dr\\aw a card" and
+// t:"dra\\gon" find nothing. Magical Hacker, whose flavour text holds `(4|\|` and `/\r3`,
+// is found by ft:"/\\r3", ft:IVI0/\\ and ft:"\\", and not by ft:"/\r3", ft:"/\" or
+// ft:IVI0/\.
+describe("a backslash in t:, o:, fo: and ft: (LOC-37)", () => {
+  const HACKER = "Magical Hacker";
+  const EDGAR = "Edgar Markov";
+  const DRAW_A_CARD = ["A Good Day to Die", FIRE_ICE];
+
+  it("makes the character after it plain, quoted or not", async () => {
+    for (const text of [
+      String.raw`o:"dr\aw a card."`,
+      String.raw`o:'dr\aw a card.'`,
+      String.raw`o:"draw\ a card."`,
+      String.raw`o:"\draw a card."`,
+      String.raw`o:"draw a card\."`,
+    ]) {
+      expect(await names(text), text).toEqual(DRAW_A_CARD);
+    }
+    expect(await names(String.raw`o:dr\aw`)).toEqual(await names("o:draw"));
+    expect(await names(String.raw`fo:"dr\aw a card."`)).toEqual(await names('fo:"draw a card."'));
+    expect(await names(String.raw`ft:"do\ve"`)).toEqual(["Ethereal Haze", BLOODCASTER]);
+    expect(await names(String.raw`flavor:do\ve`)).toEqual(["Ethereal Haze", BLOODCASTER]);
+    expect(await names(String.raw`t:"legendary cre\ature"`)).toEqual(
+      await names('t:"legendary creature"'),
+    );
+    expect(await names(String.raw`t:cre\ature`)).toEqual(await names("t:creature"));
+    expect(await names(String.raw`t:"\instant"`)).toEqual(await names("t:instant"));
+  });
+
+  it("reads two as one, which only text holding a backslash matches", async () => {
+    for (const text of [
+      String.raw`ft:"/\\r3"`,
+      String.raw`ft:'/\\r3'`,
+      String.raw`ft:IVI0/\\`,
+      String.raw`ft:"\\"`,
+      String.raw`ft:"(4|\\|"`,
+    ]) {
+      expect(await names(text), text).toEqual([HACKER]);
+    }
+    for (const text of [
+      String.raw`ft:"/\r3"`,
+      String.raw`ft:IVI0/\/$+3|2`,
+      String.raw`ft:"\\\\"`,
+      String.raw`o:"dr\\aw a card."`,
+      String.raw`o:"dr\\\aw a card."`,
+      String.raw`t:"legen\\dary"`,
+    ]) {
+      expect(await names(text), text).toEqual([]);
+    }
+  });
+
+  it("finds nothing for one with nothing after it, and the term is still searched", async () => {
+    for (const text of [String.raw`ft:"/\"`, "ft:IVI0/\\", String.raw`o:"\"`]) {
+      const result = await find(text);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+    expect(await names(String.raw`ft:"/\" or ft:dove`)).toEqual(await names("ft:dove"));
+    expect(await names(String.raw`-ft:"/\"`)).toEqual(await names("-zzzzq"));
+  });
+
+  it("leaves the marks typed before it to be read as Scryfall reads them", async () => {
+    // Scryfall, with date<2026-11-01: o:"\--" and o:"\–" find the 3,350 cards of o:"—",
+    // and o:"-\-" nothing. Edgar Markov: "Eminence — Whenever you cast …"
+    expect(await names(String.raw`o:"eminence \-- whenever"`)).toEqual([EDGAR]);
+    expect(await names(String.raw`o:"eminence \– whenever"`)).toEqual([EDGAR]);
+    expect(await names(String.raw`o:"eminence -\- whenever"`)).toEqual([]);
+  });
+
+  it("still reads ~ after it as the card", async () => {
+    // Scryfall: o:"\~ deals 3 damage" date<2026-11-01 finds the 287 cards of
+    // o:"~ deals 3 damage".
+    expect(await names(String.raw`o:"\~ deals 2 damage"`)).toEqual(["Firebolt", FIRE_ICE, "Shock"]);
+  });
+
+  it("matches whatever the capitals, with =, or negated", async () => {
+    expect(await names(String.raw`O:"DR\AW A CARD."`)).toEqual(DRAW_A_CARD);
+    expect(await names(String.raw`o="dr\aw a card."`)).toEqual(DRAW_A_CARD);
+    expect(await names(String.raw`!"Fire // Ice" -o:"dr\aw a card."`)).toEqual([]);
+    expect(await names(String.raw`-o:"dr\aw a card."`)).toEqual(await names('-o:"draw a card."'));
+  });
+});

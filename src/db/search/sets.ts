@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { escapesAsRead } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { readValue } from "@/lib/search/read";
@@ -43,12 +44,13 @@ export function setNamed(typed: string): SQL {
 // none (!"Viscera Seer" s:sld cn>=0 finds VS). A lone star or X is 0 (t:creature
 // date<2026-11-01 cn=x and cn=* find Viscera Seer alone; Nov 24, 2026). Any other
 // value, or one in quotes, matches the whole collector number with : or =, whatever
-// its capitals (s:unh cn:"104★" finds 104★ alone, s:pbro cn:"105S" finds 105s). With
-// any other comparison a plain one finds nothing (s:unh cn>abc finds nothing, with no
-// warning), and the engine searches a quoted one as a name word (asNameWord in the
-// words module), so s:unh cn>="104" finds nothing, as no name holds "cn=104", and
-// t:creature date<2026-11-01 cn>"ish" finds Arctic Nishoba (Nov 26, 2026). A plain
-// number may have a minus sign or decimals, but not a plus sign:
+// its capitals (s:unh cn:"104★" finds 104★ alone, s:pbro cn:"105S" finds 105s), with
+// its escapes read (escapesAsRead: s:pbro cn:"105\S" and cn:\105s find 105s, and s:dmu
+// cn:"1\\0" nothing; Nov 27, 2026). With any other comparison a plain one finds nothing
+// (s:unh cn>abc finds nothing, with no warning), and the engine searches a quoted one as
+// a name word (asNameWord in the words module), so s:unh cn>="104" finds nothing, as no
+// name holds "cn=104", and t:creature date<2026-11-01 cn>"ish" finds Arctic Nishoba
+// (Nov 26, 2026). A plain number may have a minus sign or decimals, but not a plus sign:
 // s:unh cn>-1 finds the whole set, s:unh cn=5.0 finds 5, and s:unh cn=+5 nothing. A
 // stat's name compares the number with each face's stat: Scryfall's t:creature
 // date<2026-11-01 cn:tou finds 195 cards, as ours does (Nov 24, 2026).
@@ -56,7 +58,9 @@ function collectorNumberCondition(term: Term): SQL {
   const number = term.form === "plain" ? readNumberValue(term.value) : undefined;
   if (number?.ok) return compared(collectorNumberValue, term.comparison, number.value);
   if (term.comparison !== ":" && term.comparison !== "=") return sql`false`;
-  return sql`lower(${cardPrinting.collectorNumber}) = lower(${term.value})`;
+  const typed = escapesAsRead(term.value);
+  if (typed === null) return sql`false`;
+  return sql`lower(${cardPrinting.collectorNumber}) = lower(${typed})`;
 }
 
 const collectorNumberValue = sql`coalesce(nullif(regexp_replace(${cardPrinting.collectorNumber}, '[^0-9]', '', 'g'), '')::numeric, 0)`;

@@ -22,6 +22,22 @@ export function marksAsRead(value: string): string {
   return straightQuoteMarks(value).replace(/–|--/g, "—");
 }
 
+// A typed value as Scryfall reads it against a card's name, text, type line or collector
+// number, quoted or not, after its marks (marksAsRead): each `\` makes the character
+// after it plain. Null when the last `\` has nothing after it, which matches nothing
+// there. On Scryfall, with date<2026-11-01, o:"dr\aw a card" and o:dr\aw find what
+// o:"draw a card" and o:draw do, ft:"/\\r3" and ft:IVI0/\\ find Magical Hacker, whose
+// flavour text holds `/\r3` and `IVI0/\/`, ft:"/\r3", ft:"/\" and ft:IVI0/\ nothing,
+// and o:"-\-" nothing where o:"\--" finds the em dash's 3,350 cards (Nov 27, 2026;
+// LOC-37). Sets, watermarks, borders and games keep a `\` as typed there: s:"dm\u" and
+// wm:"orz\hov" find nothing.
+export function escapesAsRead(value: string): string | null {
+  return ENDS_IN_A_LONE_BACKSLASH.test(value) ? null : value.replace(/\\(.)/gsu, "$1");
+}
+
+// An odd run of `\` at the end: the last one has nothing after it to make plain.
+const ENDS_IN_A_LONE_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
+
 // Letters and digits only: for plain name words and the name order (decision 70). In
 // Scryfall's names, nothing else from outside ASCII survives but a dash, a colon and ®.
 export function foldName(text: SQL): SQL {
@@ -123,16 +139,14 @@ export function nameAsMatched(text: SQL): SQL {
 }
 
 // A typed quoted phrase as Scryfall matches it with a name, keeping its marks and
-// accents: composed, a `\` making the character after it plain, and each run of spaces
-// one space, U+0085 and U+200B among them. On Scryfall "lightn\ing bolt" and "lightning
-// bolt" with two spaces or a U+200B between the words find Lightning Bolt, "lightning
-// bolt\" nothing, and goblin then a U+200B in quotes goblin's 259 cards (Nov 24, 2026;
-// #617).
-export function phraseAsMatched(value: string): string {
-  return value
-    .normalize("NFC")
-    .replace(/\\(.)/gsu, "$1")
-    .replace(/[\s\u0085\u200b]+/gu, " ");
+// accents: composed, its escapes read (escapesAsRead), and each run of spaces one space,
+// U+0085 and U+200B among them. Null where escapesAsRead gives null. On Scryfall
+// "lightn\ing bolt" and "lightning bolt" with two spaces or a U+200B between the words
+// find Lightning Bolt, "lightning bolt\" nothing, and goblin then a U+200B in quotes
+// goblin's 259 cards (Nov 24, 2026; #617).
+export function phraseAsMatched(value: string): string | null {
+  const plain = escapesAsRead(value.normalize("NFC"));
+  return plain === null ? null : plain.replace(/[\s\u0085\u200b]+/gu, " ");
 }
 
 // A name, or a typed phrase, with its capitals and Æ folded, as Scryfall folds them for a
