@@ -355,11 +355,18 @@ export default defineConfig({
     },
     {
       // All of src is server code but a module that starts with "use client", where
-      // local/restricted-globals allows the bare fetch of our own routes (decision 136).
+      // local/restricted-globals allows the bare fetch of our own routes and nothing else
+      // (decision 136).
       files: ["src/**"],
       excludeFiles: ["src/lib/http-client/index.ts"],
       rules: {
-        "local/restricted-globals": ["error", { name: "fetch", message: FETCH_MESSAGE }],
+        "local/restricted-globals": [
+          "error",
+          ...["fetch", "XMLHttpRequest", "EventSource", "navigator.sendBeacon"].map((name) => ({
+            name,
+            message: FETCH_MESSAGE,
+          })),
+        ],
       },
     },
     {
