@@ -196,9 +196,6 @@ try {
   const sections = includedSections(include);
   const mode = readMode(values.mode);
   const area = readArea(values.place, values.miles);
-  if (area && !(Number.isFinite(area.miles) && area.miles > 0)) {
-    throw new Error(`--miles takes a distance above 0, not ${area.miles}`);
-  }
   const deck = await readDeck(values.saved, values.paste);
   if (values["parse-only"]) {
     console.log(describe(deck, sections).join("\n"));

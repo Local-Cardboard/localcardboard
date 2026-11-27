@@ -146,22 +146,25 @@ it.each([
 });
 
 it("refuses a misspelled option and --text with no value", () => {
-  expect(prove("--txet", "a")).toMatchObject({
+  expect(prove("--txet", "a")).toEqual({
     code: 1,
-    err: expect.stringContaining("Unknown option '--txet'"),
+    out: "",
+    err: "prove:search-text: Unknown option '--txet'\n",
   });
-  expect(prove("--text")).toMatchObject({
+  expect(prove("--text")).toEqual({
     code: 1,
-    err: expect.stringContaining("Option '--text <value>' argument missing"),
+    out: "",
+    err: "prove:search-text: Option '--text <value>' argument missing\n",
   });
 });
 
 it("takes a worker count, and refuses one that isn't a whole number from 1", () => {
   expect(prove("--workers", "2", "--text", "a")).toMatchObject({ code: 0, err: "" });
   for (const count of ["0", "2.5", "x"]) {
-    expect(prove(`--workers=${count}`, "--text", "a")).toMatchObject({
+    expect(prove(`--workers=${count}`, "--text", "a")).toEqual({
       code: 1,
-      err: expect.stringContaining(`--workers takes a whole number from 1, not ${count}`),
+      out: "",
+      err: `prove:search-text: --workers takes a whole number from 1, not ${count}\n`,
     });
   }
 });
@@ -208,9 +211,10 @@ it("hashes the files the proof runs: the same in another checkout, and changed b
 it("refuses --write-record with --text, and writes no record", async () => {
   await inTemporaryDirectory(async (directory) => {
     const file = join(directory, "coverage.json");
-    expect(prove("--write-record", "--record-file", file, "--text", "a")).toMatchObject({
+    expect(prove("--write-record", "--record-file", file, "--text", "a")).toEqual({
       code: 1,
-      err: expect.stringContaining("--write-record records a whole scope, so it takes no --text"),
+      out: "",
+      err: "prove:search-text: --write-record records a whole scope, so it takes no --text\n",
     });
     expect(await readdir(directory)).toEqual([]);
   });

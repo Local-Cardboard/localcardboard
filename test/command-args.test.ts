@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { describe, expect, it } from "vitest";
-import { commandArgs } from "@/lib/command-args";
+import { commandArgs, readArea } from "@/lib/command-args";
 
 describe("commandArgs", () => {
   function parse(args: string[]) {
@@ -29,5 +29,48 @@ describe("commandArgs", () => {
 
   it("still refuses an unknown long option", () => {
     expect(() => parse(["--nmes", "0"])).toThrow(/Unknown option '--nmes'/);
+  });
+});
+
+describe("readArea", () => {
+  const PLACE = "--place takes a latitude from -90 to 90 and a longitude from -180 to 180";
+
+  it("reads a place and a distance, and none without either", () => {
+    expect(readArea("36.154,-95.9928", "10")).toEqual({
+      place: { lat: 36.154, lng: -95.9928 },
+      miles: 10,
+    });
+    expect(readArea("-90,180", "0.5")).toEqual({ place: { lat: -90, lng: 180 }, miles: 0.5 });
+    expect(readArea(undefined, undefined)).toBeUndefined();
+  });
+
+  it.each([
+    "999,999",
+    "91,0",
+    "-90.5,0",
+    "0,180.5",
+    "0,-181",
+    "Infinity,0",
+    ",",
+    "36.154,",
+    ",-95.9928",
+    " ,1",
+    "36.154",
+    "1,2,3",
+    "a,b",
+    "",
+  ])("refuses %j, which is no place on the earth", (place) => {
+    expect(() => readArea(place, "10")).toThrow(`${PLACE}, such as 36.154,-95.9928, not ${place}`);
+  });
+
+  it("refuses one of --place and --miles without the other", () => {
+    expect(() => readArea("36.154,-95.9928", undefined)).toThrow("--place needs --miles");
+    expect(() => readArea(undefined, "10")).toThrow("--miles needs --place");
+  });
+
+  it.each(["0", "-5", "abc", "", "Infinity"])("refuses %j miles", (miles) => {
+    expect(() => readArea("36.154,-95.9928", miles)).toThrow(
+      `--miles takes a distance above 0, not ${miles}`,
+    );
   });
 });

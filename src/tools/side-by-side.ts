@@ -43,11 +43,10 @@ import { errorMessage } from "@/lib/error-message";
 // is found through its printings only.
 const NO_SHOP_AREA = { place: { lat: 0, lng: 0 }, miles: 1 };
 
-const { values } = parseArgs({
-  options: { only: { type: "string" }, ours: { type: "boolean" } },
-});
-
 try {
+  const { values } = parseArgs({
+    options: { only: { type: "string" }, ours: { type: "boolean" } },
+  });
   const listed = readSearchList(
     await readFile(new URL("./side-by-side.txt", import.meta.url), "utf8"),
   );

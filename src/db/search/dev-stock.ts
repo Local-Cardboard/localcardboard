@@ -13,7 +13,8 @@
 // plus a tenth when there is one. It writes each shop's made-up stock through the stock
 // module, from the source "made-up", so the stock table's rules hold as for real stock.
 // It is a development seeder, not an import, so it logs no run and doesn't use the
-// shared import code.
+// shared import code. It takes no arguments, and refuses any before writing.
+import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { type Db, rows } from "@/db/query";
@@ -101,6 +102,7 @@ async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
 }
 
 async function main() {
+  parseArgs({ options: {} });
   const db = getDb();
   try {
     const problem = developmentDatabaseProblem(db.$client.options.path);

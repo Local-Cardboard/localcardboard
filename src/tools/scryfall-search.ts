@@ -18,6 +18,7 @@
 //   npm run scryfall:search -- --printings 't:pest prefer:oldest game:paper'
 import { parseArgs } from "node:util";
 import { commandArgs } from "@/lib/command-args";
+import { errorMessage } from "@/lib/error-message";
 import {
   GAP_BETWEEN_RUNS_MS,
   inPaper,
@@ -27,31 +28,39 @@ import {
   waitForTurn,
 } from "@/lib/scryfall/search";
 
-const { values, positionals } = parseArgs({
-  args: commandArgs(),
-  allowPositionals: true,
-  options: {
-    names: { type: "string", default: "5" },
-    unique: { type: "string" },
-    extras: { type: "boolean", default: false },
-    printings: { type: "boolean", default: false },
-    "all-games": { type: "boolean", default: false },
-  },
-});
-
-const unique = values.unique === undefined ? undefined : readUnique(values.unique);
-const shown = Number(values.names);
-if (positionals.length === 0) throw new Error("give at least one query");
-
-const queries = positionals.map((positional) => positional.trim());
-for (const query of values["all-games"] ? queries : queries.map(inPaper)) {
-  await waitForTurn(SEARCH_STAMP, GAP_BETWEEN_RUNS_MS);
-  const answer = await searchScryfall(query, { unique, includeExtras: values.extras });
-  console.log(`${query}\n  ${answer.total} ${answer.total === 1 ? "card" : "cards"}`);
-  for (const warning of answer.warnings) console.log(`  warning: ${warning}`);
-  if (answer.details) console.log(`  ${answer.details}`);
-  answer.names.slice(0, shown).forEach((name, index) => {
-    const printing = values.printings ? `  ${answer.printings[index]}` : "";
-    console.log(`  ${name}${printing}`);
+try {
+  const { values, positionals } = parseArgs({
+    args: commandArgs(),
+    allowPositionals: true,
+    options: {
+      names: { type: "string", default: "5" },
+      unique: { type: "string" },
+      extras: { type: "boolean", default: false },
+      printings: { type: "boolean", default: false },
+      "all-games": { type: "boolean", default: false },
+    },
   });
+
+  const unique = values.unique === undefined ? undefined : readUnique(values.unique);
+  if (!/^\d+$/.test(values.names)) {
+    throw new Error(`--names takes a whole number from 0, not ${values.names}`);
+  }
+  const shown = Number(values.names);
+  if (positionals.length === 0) throw new Error("give at least one query");
+
+  const queries = positionals.map((positional) => positional.trim());
+  for (const query of values["all-games"] ? queries : queries.map(inPaper)) {
+    await waitForTurn(SEARCH_STAMP, GAP_BETWEEN_RUNS_MS);
+    const answer = await searchScryfall(query, { unique, includeExtras: values.extras });
+    console.log(`${query}\n  ${answer.total} ${answer.total === 1 ? "card" : "cards"}`);
+    for (const warning of answer.warnings) console.log(`  warning: ${warning}`);
+    if (answer.details) console.log(`  ${answer.details}`);
+    answer.names.slice(0, shown).forEach((name, index) => {
+      const printing = values.printings ? `  ${answer.printings[index]}` : "";
+      console.log(`  ${name}${printing}`);
+    });
+  }
+} catch (error) {
+  console.error(`scryfall:search: ${errorMessage(error)}`);
+  process.exit(1);
 }

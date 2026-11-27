@@ -23,13 +23,15 @@
 // extras, stock, display options). It also names each card on a land list
 // (data/land-lists.json) that matches no card, a typo or a renamed card, which the
 // test cards are too few to catch. A refused search, or with --every-word a slow one
-// or a land list name matching no card, exits with 1. --hide, once for each tag ID,
+// or a land list name matching no card, exits with 1, as does a flag it doesn't know,
+// a --hide that isn't a tag ID or a --place that isn't on the earth. --hide, once for each tag ID,
 // hides those tags instead of data/hidden-tags.json's, to try a tag hidden before
 // listing it there (decision 63).
 // The development database has stock only after `npm run dev-stock`.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import { commandArgs, readArea } from "@/lib/command-args";
+import { tagId } from "@/lib/hidden-tag-file";
 import { everyBuiltListedValue } from "@/lib/search/words";
 import {
   isKeptWarning,
@@ -117,22 +119,23 @@ function describeBriefly(text: string, result: SearchResult, ms: number): string
   return `${isSlow(result, ms) ? "SLOW " : "     "}${seconds.padStart(7)}  ${answer}${notes}  ${text}`;
 }
 
-const { values, positionals } = parseArgs({
-  args: commandArgs(),
-  allowPositionals: true,
-  options: {
-    page: { type: "string", default: "1" },
-    place: { type: "string" },
-    miles: { type: "string" },
-    each: { type: "boolean", default: false },
-    "every-word": { type: "boolean", default: false },
-    hide: { type: "string", multiple: true },
-  },
-});
-const texts = positionals.map((text) => text.trim());
-const hiddenTags = values.hide;
-
 try {
+  const { values, positionals } = parseArgs({
+    args: commandArgs(),
+    allowPositionals: true,
+    options: {
+      page: { type: "string", default: "1" },
+      place: { type: "string" },
+      miles: { type: "string" },
+      each: { type: "boolean", default: false },
+      "every-word": { type: "boolean", default: false },
+      hide: { type: "string", multiple: true },
+    },
+  });
+  const texts = positionals.map((text) => text.trim());
+  const hiddenTags = values.hide;
+  const notTagId = hiddenTags?.find((id) => !tagId.safeParse(id).success);
+  if (notTagId !== undefined) throw new Error(`--hide takes a Scryfall tag ID, not ${notTagId}`);
   const area = readArea(values.place, values.miles);
   const page = Number(values.page);
   const db = getDb();
