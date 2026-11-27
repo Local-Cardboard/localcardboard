@@ -255,7 +255,7 @@ describe("the migrated database", () => {
           issues.push(`${kind} ${key}: missing from migrations; run npm run db:generate`);
         } else if (got !== want) {
           issues.push(
-            `${kind} ${key}: differs from src/db/schema.ts; run npm run db:generate\n  migrated: ${got}\n  schema:   ${want}`,
+            `${kind} ${key}: differs from the schema drizzle.config.ts names; run npm run db:generate\n  migrated: ${got}\n  schema:   ${want}`,
           );
         }
       }

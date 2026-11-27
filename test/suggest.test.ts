@@ -67,6 +67,11 @@ describe("a name or search syntax", () => {
     },
   );
 
+  it("reads a letter as name search reads it: bølt is bolt", async () => {
+    expect(await firstName("lightning bølt")).toBe("Lightning Bolt");
+    expect(await confident("lightning bølt")).toBe(true);
+  });
+
   it("answers the text it was given", async () => {
     expect(await suggested("Sol Ring")).toMatchObject({ mode: "name", query: "Sol Ring" });
   });

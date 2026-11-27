@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { cardName } from "@/db/card-names";
-import { foldName, nameAsSpaced } from "@/db/fold";
+import { foldName, nameAsSpaced, nameLettersAsRead } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
 import { readSearch, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
@@ -142,7 +142,8 @@ interface NameRow {
 // card whose whole name or front face it is, else the most popular: Lightning Bolt, not
 // Emeritus of Conflict // Lightning Bolt (LOC-82).
 async function rankNames(db: Db, text: string): Promise<Ranking> {
-  const typed = sql`${text}::text`;
+  // Read as name search reads it: bølt is bolt.
+  const typed = sql`${nameLettersAsRead(text)}::text`;
   const folded = foldName(typed);
   const spaced = nameAsSpaced(typed);
   const typedFolded = sql`(SELECT folded FROM typed)`;
