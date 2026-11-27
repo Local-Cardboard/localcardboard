@@ -46,6 +46,12 @@ const throughGlobalObject = [
   'const g = globalThis?.window;\nexport const get = () => g.fetch("https://api.scryfall.com/sets");',
   'const { window: w = window } = window;\nexport const get = () => w.fetch("https://api.scryfall.com/sets");',
   'export const { "fetch": get } = globalThis;',
+  // A choice whose every side is a global object.
+  'const root = typeof window === "undefined" ? global : window;\nexport const get = () => root.fetch("https://api.scryfall.com/sets");',
+  'const g = window ?? globalThis;\nexport const get = () => g.fetch("https://api.scryfall.com/sets");',
+  'export const get = () => (self || window).fetch("https://api.scryfall.com/sets");',
+  'export const get = (a: boolean, b: boolean) => (a ? window : b ? self : globalThis.window).fetch("x");',
+  "export const { fetch } = typeof window === 'undefined' ? global : (window as Window);",
 ];
 // Requests the browser sends without fetch could go anywhere, so lint refuses them in all
 // of src, our own routes included.
@@ -62,6 +68,7 @@ const otherRequests = [
   'const n = navigator;\nexport const beacon = () => n.sendBeacon("https://api.scryfall.com/sets");',
   'const { navigator: n } = self;\nexport const beacon = () => n.sendBeacon("/api/suggest");',
   'const { "navigator": n } = window;\nexport const beacon = () => n.sendBeacon("/api/suggest");',
+  'const n = typeof window === "undefined" ? globalThis.navigator : navigator;\nexport const beacon = () => n.sendBeacon("/api/suggest");',
 ];
 const otherFetch = [
   "export type Options = { fetch?: typeof fetch };",
@@ -83,6 +90,13 @@ const otherFetch = [
   'const globals = globalThis as Record<string, unknown>;\nexport const on = () => globals["navigator.sendBeacon"];',
   "const { window: w = w } = window;\nexport const name = () => w.name;",
   "const { window: { window: w } = w } = window;\nexport const name = () => w.name;",
+  // A choice with another value on one side, which may never hold the global; one whose
+  // test alone is a global object; and one between two different globals.
+  'const cached = { fetch: () => Promise.resolve("cached") };\nconst g = typeof window === "undefined" ? cached : window;\nexport const load = () => g.fetch();',
+  "export const load = (cached?: { fetch: () => void }) => (cached ?? window).fetch();",
+  "export const load = (cached: { fetch: () => void }) => (window || cached).fetch();",
+  "export const load = (a: { fetch: () => void }, b: { fetch: () => void }) => (window ? a : b).fetch();",
+  'const n = self.window ? navigator : globalThis;\nexport const beacon = () => n.sendBeacon("x");',
 ];
 const localFetch = 'export const get = () => fetch("http://127.0.0.1:3000/");';
 // Next runs a page, layout, template and default, and a route handler, on the server.
