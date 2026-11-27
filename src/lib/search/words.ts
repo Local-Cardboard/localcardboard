@@ -1107,7 +1107,7 @@ function compiledReadsNoNumber(
   return !spec.readsAsText?.(value, comparison);
 }
 
-function compiledReadsAsName(
+export function compiledReadsAsName(
   spec: CompiledWord,
   value: string,
   form: Term["form"],
