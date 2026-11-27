@@ -22,20 +22,28 @@ export const setWords: WordGroup = {
 };
 
 function setCodeCondition(term: Term): SQL {
-  const sets = readValue(setsNamed(term.value), "s").map(setNamed);
-  const anySet = sql.join(sets, sql` OR `);
-  return sql`(${anySet})`;
+  return setsNamedBy(readValue(setsNamed(term.value), "s"));
 }
 
-// The printings in a set of an s: value (setsNamed), read without the marks s: drops,
-// whatever its capitals: by its code, its name squashed or one of Scryfall's nicknames,
-// as `b:` and `g:` name one (set-lookup.ts; Scryfall's s:zendikar finds zen's printings,
-// and s:zendi nothing). A set code no printing has finds nothing, with no warning, as on
-// Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026).
+// The printings in a set of an s: value (setsNamed).
 export function setNamed(typed: string): SQL {
-  const value = foldAeLigature(valueAsRead("s", typed));
-  const byName = setsOf(value, sql`${member.code} = ${named.code}`);
-  return sql`(${cardPrinting.setCode} = lower(${value}) OR ${byName})`;
+  return setsNamedBy([typed]);
+}
+
+// The printings in any of these sets of an s: value, each read without the marks s:
+// drops, whatever its capitals: by its code, its name squashed or one of Scryfall's
+// nicknames, as `b:` and `g:` name one (set-lookup.ts; Scryfall's s:zendikar finds zen's
+// printings, and s:zendi nothing). A set code no printing has finds nothing, with no
+// warning, as on Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026). Each
+// way of naming a set is one list, compared once (LOC-155).
+function setsNamedBy(typed: readonly string[]): SQL {
+  const values = typed.map((set) => foldAeLigature(valueAsRead("s", set)));
+  const codes = sql.join(
+    values.map((value) => sql`lower(${value})`),
+    sql`, `,
+  );
+  const byName = setsOf(values, sql`${member.code} = ${named.code}`);
+  return sql`(${cardPrinting.setCode} IN (${codes}) OR ${byName})`;
 }
 
 // `cn` compares numbers when its value is a plain number, as Scryfall does (Oct 30,

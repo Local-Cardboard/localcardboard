@@ -15,16 +15,17 @@ import { setNicknameOf, squashed } from "./set-nicknames";
 export const named = alias(cardSet, "named");
 export const member = alias(cardSet, "member");
 
-// The printings whose set is a `member` that `related` ties to the set `value` names.
-export function setsOf(value: string, related: SQL): SQL {
+// The printings whose set is a `member` that `related` ties to a set one of `values`
+// names.
+export function setsOf(values: readonly string[], related: SQL): SQL {
   return sql`${cardPrinting.setCode} IN (SELECT ${member.code} FROM ${cardSet} AS member JOIN ${cardSet} AS named
-    ON ${isNamed(named, value)}
+    ON ${isNamed(named, values)}
     WHERE ${related})`;
 }
 
 // True when the set table lists a set `value` names.
 export function aSetNamed(value: string): SQL {
-  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${isNamed(cardSet, value)})`;
+  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${isNamed(cardSet, [value])})`;
 }
 
 // A set's name squashed: lower-cased, without its spaces and the marks Scryfall drops
@@ -39,15 +40,21 @@ const squashedName = (set: typeof cardSet | typeof named): SQL =>
 // when it holds a mark the squashed name drops and a typed value keeps: t:elf b:"Duel
 // Decks Elves vs Goblins" gives dd1's 19 cards on Scryfall, and b:"Duel Decks: Elves vs.
 // Goblins", g:"Warhammer 40,000 Commander", b:"URL/Convention Promos" and b:"Global
-// Series Jiang Yanggu & Mu Yanling" nothing (Nov 24, 2026; #635).
-function isNamed(set: typeof cardSet | typeof named, value: string): SQL {
-  const straight = straightQuoteMarks(value);
-  const squashedValue = squashed(straight);
-  const byName = sql`${set.code} = lower(${straight}) OR ${squashedName(set)} = ${squashedValue}`;
-  const nicknamed = setNicknameOf(straight);
-  return nicknamed === undefined
-    ? sql`(${byName})`
-    : sql`(${byName} OR ${set.code} = ${nicknamed})`;
+// Series Jiang Yanggu & Mu Yanling" nothing (Nov 24, 2026; #635). Whether one of the
+// values names the set, each way a list, so a set code compares once with all of them:
+// 230 set codes in s:, each compared on its own, took 2.6 s (LOC-155).
+function isNamed(set: typeof cardSet | typeof named, values: readonly string[]): SQL {
+  const straight = values.map(straightQuoteMarks);
+  const codes = sql.join(
+    straight.map((value) => sql`lower(${value})`),
+    sql`, `,
+  );
+  const squashedValues = inList(straight.map(squashed));
+  const byName = sql`${set.code} IN (${codes}) OR ${squashedName(set)} IN (${squashedValues})`;
+  const nicknamed = straight.flatMap((value) => setNicknameOf(value) ?? []);
+  if (nicknamed.length === 0) return sql`(${byName})`;
+  const nicknameCodes = inList(nicknamed);
+  return sql`(${byName} OR ${set.code} IN (${nicknameCodes}))`;
 }
 
 // The printings whose set has one of these set types. A printing whose set the set

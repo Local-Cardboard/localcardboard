@@ -22,7 +22,7 @@ export const blockWords: WordGroup = {
 // pecl and ecl, b:ecl ecl alone; Oct 30, 2026).
 export function blockCondition(term: Term): SQL {
   return setsOf(
-    term.value,
+    [term.value],
     sql`${member.blockCode} = ${named.blockCode}
       OR (${named.blockCode} IS NULL AND ${member.code} IN (${named.code}, ${named.parentSetCode}))`,
   );
@@ -33,7 +33,7 @@ export function blockCondition(term: Term): SQL {
 // out tecc) nor a grandparent (g:tecc leaves out ecl).
 export function setGroupCondition(term: Term): SQL {
   return setsOf(
-    term.value,
+    [term.value],
     sql`${member.code} IN (${named.code}, ${named.parentSetCode})
       OR ${member.parentSetCode} IN (${named.code}, ${named.parentSetCode})`,
   );

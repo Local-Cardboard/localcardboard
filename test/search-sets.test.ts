@@ -222,6 +222,22 @@ describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
     expect(await names("s:10th")).toEqual([]);
   });
 
+  // A list compares each way of naming a set once, for all its sets (LOC-155).
+  it("names each set of a list by its code, its name or its nickname", async () => {
+    const both = ["Cloud Sprite", "Pestilence Demon"];
+    for (const text of [
+      "s:tenth,riseoftheeldrazi",
+      "s:roe,tenth",
+      's:"10e, rise of the eldrazi"',
+    ]) {
+      expect(await names(text), text).toEqual(both);
+    }
+    expect(await names("s:tenth,zzz")).toEqual(["Cloud Sprite"]);
+    const neither = await printings("-s:tenth,riseoftheeldrazi");
+    expect(neither.length).toBeGreaterThan(0);
+    expect(neither).toEqual(await printings("-s:10e -s:roe"));
+  });
+
   it("reads a nickname or name without its spaces, hyphens, underscores, dots and apostrophes", async () => {
     // Scryfall: s:khansoftarkir and s:"urzas saga" find the set, as do
     // s:Time.Spiral, s:time_spiral, s:"time-spiral", s:"al-pha" and s:"alpha,"; but
