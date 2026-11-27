@@ -1,1 +1,4 @@
+# Git never uses this line: graphify-out/ is ignored, so graph.json is never merged.
+# It stays because `graphify hook install` writes it back when it is missing, leaving
+# an untracked .gitattributes, and `graphify hook status` reports it missing.
 graphify-out/graph.json merge=graphify

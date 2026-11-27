@@ -1,8 +1,7 @@
 // How long CI's Test step took on recent runs, newest first, then the median: the
-// baseline for a spec's limit on test time, taken before its first ticket, and the
-// figure to compare its PR's first CI run against. CI skips a draft PR, so a branch
-// has no CI time until its PR is marked ready; a test time from the server is not
-// CI's (M17: +27 s on the server was +50 s on CI).
+// baseline to compare a PR's first CI run against. CI skips a draft PR, so a branch
+// has no CI time until its PR is marked ready. A test time from the server is not
+// CI's: PR #431 added 27 s to the tests on the server and 50 s on CI.
 //   npm run ci:times          the last 20 runs that ran the tests
 //   npm run ci:times -- 40    the last 40
 // Only successful runs that ran the tests count. Docs-only runs skipped them until
