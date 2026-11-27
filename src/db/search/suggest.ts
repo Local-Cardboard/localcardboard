@@ -33,16 +33,25 @@ const TYPO_FLOOR = 0.5;
 // still goes by popularity. A card's faces and whole name each take one.
 const TYPO_CANDIDATES = 50;
 
+// Typo matches are listed by how close each is to the text: the mean of its
+// word_similarity and of pg_trgm's similarity to the whole face or name. Those this
+// close to the closest are as close, and go by popularity (LOC-108). `poner` is 0.67
+// from a word of Weed-Pruner Poplar but 0.2 from all of it, 0.43 in all, and 0.47 from
+// Ponder; `counterpell` is 0.73 from Spell Counter and 0.67 from Counterspell, the more
+// popular. `tarmogyf` is further from Tarmogoyf Nest than this, so Tarmogoyf comes first.
+const TYPO_CLOSE = 0.07;
+
 // A typo match is surely the card meant when it is at least this similar and this far
-// ahead of the next name: `lightnig bolt` is 0.71 from Lightning Bolt and 0.5 from the
-// next, while `brainstrom` is 0.64 from Brainstorm, Brainstone and Brainstealer Dragon.
+// ahead of the next name by word_similarity: `lightnig bolt` is 0.71 from Lightning Bolt
+// and 0.5 from the next, while `brainstrom` is 0.64 from Brainstorm, Brainstone and
+// Brainstealer Dragon.
 const TYPO_CONFIDENT = 0.6;
 const TYPO_LEAD = 0.1;
 
-// Or when it is this much nearer to its whole name, by pg_trgm's similarity, than any
-// other name listed is to its own: `thoughtsize` is 0.67 from Thoughtseize by
-// word_similarity, and from Wall of Lost Thoughts too, which shares a word, but 0.67
-// from all of Thoughtseize and at most 0.44 from any other listed name.
+// Or when it is this much nearer to its whole name, by pg_trgm's similarity, than any of
+// the next nine names by word_similarity is to its own: `thoughtsize` is 0.67 from
+// Thoughtseize by word_similarity, and from Wall of Lost Thoughts too, which shares a
+// word, but 0.67 from all of Thoughtseize and at most 0.44 from any of the others.
 const TYPO_WHOLE_LEAD = 0.2;
 
 // And a typo match, or a name that alone holds the text, is surely meant only when it is
@@ -73,15 +82,15 @@ export async function suggest(db: Db, text: string): Promise<SuggestResponse> {
   };
 }
 
-// The cards suggest's answer for the text depends on: those it lists, and the one nearest
-// the text as a whole, which it may not list. On test cards holding them it gives the
-// same answer (npm run eval:suggest -- --write-cards).
+// The cards suggest's answer for the text depends on: those it lists, and those it reads
+// but may not list (Ranking's readKeys). On test cards holding them it gives the same
+// answer (npm run eval:suggest -- --write-cards).
 export async function cardsAnswerReads(db: Db, text: string): Promise<string[]> {
   const reading = readSearch(text);
   if (!reading.ok || !readsAsName(reading)) return [];
   const found = await rows<NameRow>(db, rankingQueries(text).every);
-  const { names, bestWholeKey } = rankingOf(found);
-  return [...names.map(({ cardKey }) => cardKey), ...(bestWholeKey ? [bestWholeKey] : [])];
+  const { names, readKeys } = rankingOf(found);
+  return [...names.map(({ cardKey }) => cardKey), ...readKeys];
 }
 
 // A text is a name when each part of it is a plain word, joined to the next by a space:
@@ -131,9 +140,18 @@ interface Ranking {
   names: Candidate[];
   // How many names match by more than a typo, of all of them, not only those listed.
   fits: number;
-  // The best whole similarity of any name matched, listed or not, and its card's key.
+  // The best whole similarity of any name matched, listed or not.
   bestWhole: number;
-  bestWholeKey: string | null;
+  // Of the typo matches by word_similarity, then popularity, as decision 135 first ordered
+  // them: the first's card's key, the second's word_similarity, and the best whole
+  // similarity of the second to the tenth, 0 for none. isConfident reads these, so how
+  // close a typo match is (TYPO_CLOSE) never makes it surely meant.
+  similarFirstKey: string | null;
+  similarNextScore: number;
+  similarNextWhole: number;
+  // The cards of names read but maybe not listed: the first 10 by word_similarity, the
+  // one nearest the text as a whole, and the closest typo match.
+  readKeys: string[];
   // The text's letters and digits, as foldName keeps them, and its words, as nameAsSpaced
   // writes them.
   letters: number;
@@ -144,16 +162,23 @@ const NO_NAMES: Ranking = {
   names: [],
   fits: 0,
   bestWhole: 0,
-  bestWholeKey: null,
+  similarFirstKey: null,
+  similarNextScore: 0,
+  similarNextWhole: 0,
+  readKeys: [],
   letters: 0,
   words: [],
 };
 
 // Surely meant when the first name is the text and no other, or more popular one, goes on
 // from it; when it is the only name matching by more than a typo; or when it is a typo
-// match well ahead of the next name, each typed word a slip of one of its words. Never
-// when it stands for several cards. `lightn` and `bolt` start or hold many names, `thrax`
-// is as near three and `goblin` starts more popular names than _____ Goblin, so none is.
+// match well ahead of the next name by word_similarity, each typed word a slip of one of
+// its words. Never when it stands for several cards. `lightn` and `bolt` start or hold
+// many names, `thrax` is as near three and `goblin` starts more popular names than _____
+// Goblin, so none is. Nor when popularity, or the whole name's similarity, put a typo
+// match first that word_similarity alone doesn't (TYPO_CLOSE): `poner` lists Ponder
+// first, by popularity, and `sheoldredd` the face Sheoldred, nearest as a whole, where
+// word_similarity puts Sheoldred, the Apocalypse first.
 function isConfident(ranking: Ranking): boolean {
   const { names, fits, letters } = ranking;
   const [first, next] = names;
@@ -161,9 +186,10 @@ function isConfident(ranking: Ranking): boolean {
   if (first.tier === "exact") return next === undefined || !goesOnMorePopular(first, next);
   if (fits === 1) return first.tier !== "infix" || nearestWhole(first, ranking);
   if (first.tier !== "fuzzy" || first.score === null || first.score < TYPO_CONFIDENT) return false;
+  if (first.cardKey !== ranking.similarFirstKey) return false;
   if (!nearestWhole(first, ranking) || !slipsOf(ranking.words, first.words)) return false;
-  if (first.score - (next?.score ?? 0) >= TYPO_LEAD) return true;
-  return names.slice(1).every((other) => first.whole - other.whole >= TYPO_WHOLE_LEAD);
+  if (first.score - ranking.similarNextScore >= TYPO_LEAD) return true;
+  return first.whole - ranking.similarNextWhole >= TYPO_WHOLE_LEAD;
 }
 
 // Whether the name is near enough the text as a whole, and no name matched is nearer:
@@ -229,7 +255,11 @@ interface NameRow {
   shared: boolean;
   fits: number;
   best_whole: number;
+  similar_first_key: string | null;
+  similar_next_score: number;
+  similar_next_whole: number;
   best_whole_key: string;
+  typo_keys: string[] | null;
   letters: number;
   typed_spaced: string;
 }
@@ -239,10 +269,10 @@ async function rankNames(db: Db, text: string): Promise<Ranking> {
   return rankingOf(await rows<NameRow>(db, rankingQueries(text).first));
 }
 
-// The statements ranking names for the text, in order: by tier, a typo match by its
-// word_similarity, then by popularity (card_name's prior), shorter name and A to Z
-// (decision 135). Each card is listed once, by its best matching face or name, and each
-// face once, by the card whose whole name or front face it is, else the most popular:
+// The statements ranking names for the text, in order: by tier, a typo match by how
+// close it is, those as close as the closest together (TYPO_CLOSE), then by popularity
+// (card_name's prior), how close, shorter name and A to Z (decision 135). Each card is
+// listed once, by its best matching face or name, and each face once, by the card whose whole name or front face it is, else the most popular:
 // Lightning Bolt, not Emeritus of Conflict // Lightning Bolt (LOC-82).
 //
 // `every` ranks every name matched. `first` ranks first only those the text is or starts,
@@ -303,6 +333,11 @@ function rankingQueries(text: string): { first: SQL; every: SQL } {
         ${readWords} AS read_words, ${typoBar} AS typo_bar
       WHERE length(${folded}) >= ${FEWEST_LETTERS}
     )`;
+  // How close a typo match is (TYPO_CLOSE), and where it falls: with the closest when it
+  // is as close, so popularity orders them. typo_order holds the typo matches by
+  // word_similarity, and typo_lead what Ranking reads of them.
+  const near = sql`(score + whole) / 2`;
+  const band = sql`CASE WHEN ${near} >= closest - ${TYPO_CLOSE}::real THEN closest ELSE ${near} END`;
   // The first names of the matches, each with its place among them.
   const ranked = (matched: SQL) => sql`(
     WITH ${matched}, by_card AS (
@@ -315,15 +350,30 @@ function rankingQueries(text: string): { first: SQL; every: SQL } {
       FROM by_card
       ORDER BY face, face = name DESC, name LIKE face || ' // %' DESC, prior NULLS LAST, name,
         card_key
+    ), typo_order AS (
+      SELECT card_key, score, whole, ${near} AS near,
+        row_number() OVER (ORDER BY score DESC, prior NULLS LAST, length(name), name, card_key,
+          face_place) AS place
+      FROM by_face WHERE tier = ${tierNumber("fuzzy")}
+    ), typo_lead AS (
+      SELECT max(near) AS closest,
+        (array_agg(card_key::text ORDER BY place))[1] AS similar_first_key,
+        coalesce(max(score) FILTER (WHERE place = 2), 0) AS similar_next_score,
+        coalesce(max(whole) FILTER (WHERE place BETWEEN 2 AND ${MOST_NAMES}), 0)
+          AS similar_next_whole,
+        array_agg(card_key::text ORDER BY place) FILTER (WHERE place <= ${MOST_NAMES})
+          || (array_agg(card_key::text ORDER BY near DESC, card_key))[1] AS typo_keys
+      FROM typo_order
     )
     SELECT card_key::text, name, face, tier, score, prior, shared, whole, spaced,
       (count(*) FILTER (WHERE tier < ${tierNumber("fuzzy")}) OVER ())::int AS fits,
       max(whole) OVER () AS best_whole,
       first_value(card_key::text) OVER (ORDER BY whole DESC, card_key) AS best_whole_key,
+      similar_first_key, similar_next_score, similar_next_whole, typo_keys,
       length(${typedFolded}) AS letters, ${typedSpaced} AS typed_spaced,
-      row_number() OVER (ORDER BY tier, score DESC NULLS LAST, prior NULLS LAST, length(name),
-        name, card_key, face_place) AS place
-    FROM by_face
+      row_number() OVER (ORDER BY tier, ${band} DESC NULLS LAST, prior NULLS LAST,
+        ${near} DESC NULLS LAST, length(name), name, card_key, face_place) AS place
+    FROM by_face CROSS JOIN typo_lead
     ORDER BY place
     LIMIT ${MOST_NAMES})`;
   const starts = sql`matched AS (
@@ -373,7 +423,10 @@ function rankingOf(found: NameRow[]): Ranking {
     })),
     fits: found[0]?.fits ?? 0,
     bestWhole: found[0]?.best_whole ?? 0,
-    bestWholeKey: found[0]?.best_whole_key ?? null,
+    similarFirstKey: found[0]?.similar_first_key ?? null,
+    similarNextScore: found[0]?.similar_next_score ?? 0,
+    similarNextWhole: found[0]?.similar_next_whole ?? 0,
+    readKeys: found[0] ? [...(found[0].typo_keys ?? []), found[0].best_whole_key] : [],
     letters: found[0]?.letters ?? 0,
     words: found[0]?.typed_spaced.split(" ") ?? [],
   };
