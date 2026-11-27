@@ -51,7 +51,7 @@ The costs:
 - The transport takes no proxy: `NODE_USE_ENV_PROXY` and `HTTPS_PROXY` reach `fetch`, not it, so a proxy can't stand between a Scryfall request and Scryfall.
 - MTGJSON and every other host still go through `fetch`, which sends a request again after a 421.
 - A test can lift the refusal, as two do with the pace and the transport stubbed; `test/scryfall-fences.test.ts` lists where `REFUSE_SCRYFALL` may be named, and a reviewer judges a new one.
-- A command a test runs refuses Scryfall by its environment, or by the ones above it in `/proc`, which only Linux has: elsewhere a command started with an environment of its own has none, as does one started after the processes above it have ended, by a command a test left running.
+- A command a test runs refuses Scryfall by its environment, or by the ones above it in `/proc`, which only Linux has: elsewhere a command started with an environment of its own has none, as does one whose processes above it end before it loads the client, as when a shell starts it with `setsid … &` and exits, or a command a test left running starts it after its worker has ended.
 - A program a test runs that sends with something other than the client, such as curl, or a script the test writes, isn't stopped; nor is a test that connects to a Scryfall address written in numbers, or looked up other than by `lookup`. Only a reviewer would see them.
 
 **Changes:**
