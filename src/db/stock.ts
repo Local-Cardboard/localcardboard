@@ -61,7 +61,9 @@ export interface ShopStock {
 // isn't stored, one line listed twice, or U+0000 or half of a surrogate pair in the shop's
 // slug, the source or a line's text fails the whole write, and nothing changes. A count
 // that isn't a whole number, any refused shop price and a line's text with either
-// character are named with their line and value, the slug or source with its value.
+// character are named with their line and value, the slug or source with its value. Of
+// several refused lines, the first in the stock's order is named, and a refused shop
+// price is shown up to its first 40 characters.
 export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> {
   const unstorableStock =
     unstorableTextRefusal("a shop's slug", stock.shop) ??
@@ -79,16 +81,17 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
         `${finish}, ${condition}, ${lang})`,
     );
   };
-  const refusePrice = (line: ShopStockLine, shown: string | null) =>
+  const refusePrice = (line: ShopStockLine, price: string) =>
     refuse(
       line,
       "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
-        `to the cent, not ${shown}`,
+        `to the cent, not ${shownPrice(price)}`,
     );
+  const refusedPriceIndex = await firstRefusedShopPrice(db, stock.lines);
   // JSON would turn a count that isn't a whole number into no count at all, so the
   // write would quietly keep the line as just "in stock" (Greptile on #188), and a
   // price passed as the number NaN into no price (#583).
-  for (const line of stock.lines) {
+  for (const [index, line] of stock.lines.entries()) {
     const unstorableLine =
       unstorableTextRefusal("a stock line's printing", line.scryfallId) ??
       unstorableTextRefusal("a stock line's finish", line.finish) ??
@@ -101,12 +104,13 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
     if (line.shopPrice !== null && typeof line.shopPrice !== "string") {
       throw refuse(line, `a stock line's shop price must be text, not ${line.shopPrice}`);
     }
-    if (line.shopPrice !== null && UNSTORABLE_TEXT.test(line.shopPrice)) {
-      throw refusePrice(line, JSON.stringify(line.shopPrice));
+    if (
+      line.shopPrice !== null &&
+      (UNSTORABLE_TEXT.test(line.shopPrice) || index === refusedPriceIndex)
+    ) {
+      throw refusePrice(line, line.shopPrice);
     }
   }
-  const refusedPrice = await firstRefusedShopPrice(db, stock.lines);
-  if (refusedPrice) throw refusePrice(refusedPrice, refusedPrice.shopPrice);
   const lines = stock.lines.map((line) => {
     const quantity = "quantity" in line ? line.quantity : null;
     return {
@@ -168,14 +172,34 @@ function unstorableTextRefusal(what: string, text: string): string | undefined {
 const quoteUnstorable = (text: string) =>
   UNSTORABLE_TEXT.test(text) ? JSON.stringify(text) : text;
 
-// The first of the lines whose shop price the stock table would refuse: text Postgres
-// can't read as the column's type, or a value its check refuses. The table's own refusal
-// reaches the caller as drizzle's failed statement, naming neither the line nor the price.
+const SHOWN_PRICE_CHARACTERS = 40;
+
+// A refused shop price as its refusal shows it: quoted when it holds a character
+// Postgres can't store, and cut to its first 40 characters (whole code points, so a
+// surrogate pair is never split) with its length when it is longer.
+function shownPrice(price: string): string {
+  const characters = Array.from(price);
+  const cut = characters.length > SHOWN_PRICE_CHARACTERS;
+  const firstCharacters = characters.slice(0, SHOWN_PRICE_CHARACTERS).join("");
+  const head = cut ? `${firstCharacters}…` : price;
+  const shown = UNSTORABLE_TEXT.test(price) ? JSON.stringify(head) : head;
+  return cut ? `${shown} (${characters.length} characters)` : shown;
+}
+
+// The place of the first of the lines whose shop price the stock table would refuse: text
+// Postgres can't read as the column's type, or a value its check refuses. The table's own
+// refusal reaches the caller as drizzle's failed statement, naming neither the line nor the
+// price. A price that isn't text, or holds a character jsonb refuses, is left out here:
+// writeShopStock refuses it by itself.
 async function firstRefusedShopPrice(
   db: Db,
   lines: readonly ShopStockLine[],
-): Promise<ShopStockLine | undefined> {
-  const prices = JSON.stringify(lines.map((line) => line.shopPrice));
+): Promise<number | undefined> {
+  const prices = JSON.stringify(
+    lines.map(({ shopPrice }) =>
+      typeof shopPrice === "string" && !UNSTORABLE_TEXT.test(shopPrice) ? shopPrice : null,
+    ),
+  );
   const columnType = stockLine.shopPrice.getSQLType();
   const asColumnType = sql.raw(columnType);
   const taken = takesShopPrice(sql`price::${asColumnType}`);
@@ -188,7 +212,7 @@ async function firstRefusedShopPrice(
       ORDER BY place
       LIMIT 1`,
   );
-  return refused && lines[refused.index];
+  return refused?.index;
 }
 
 // The stock lines that count (decisions 49, 60, 74 and 77) of the printings `printings`
