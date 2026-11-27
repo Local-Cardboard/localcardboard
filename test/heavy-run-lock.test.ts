@@ -3,8 +3,16 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
-import { acquireMachineLock, isFlockAvailable } from "../src/tools/machine-lock";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  acquireMachineLock,
+  isFlockAvailable,
+  progressNote,
+  runningProcesses,
+  takeHeavyRunLock,
+  unlockedHeavyRuns,
+  type RunningProcess,
+} from "../src/tools/machine-lock";
 
 const hasFlock = isFlockAvailable();
 
@@ -169,5 +177,154 @@ describe.skipIf(!hasFlock)("prove:search-text and the heavy-run lock", slow, () 
     const run = start([prover, ...args], lockFile);
     expect(await run.exited).toBe(code);
     expect(run.out.stderr).not.toContain("waits for another heavy run");
+  });
+});
+
+// A run's processes as /proc lists them: each [pid, parent's pid, command line].
+function processes(...rows: [number, number, string][]): RunningProcess[] {
+  return rows.map(([pid, ppid, command]) => ({ pid, ppid, command }));
+}
+
+const HOLDER = "flock /home/me/.cache/localcardboard/heavy-run.lock sh -c echo ready; read -r _";
+const DEEP = "node --enable-source-maps src/tools/prove-search-text.mjs --deep --write-record";
+const BENCH = "node /c/node_modules/tsx/dist/cli.mjs src/tools/suggest-bench.ts";
+// Above Linux's largest pid.
+const NO_SUCH_PID = 2_147_483_647;
+
+describe("unlockedHeavyRuns", () => {
+  it("lists a deep proof and a bench:suggest of older code, each by its first process", () => {
+    const running = processes(
+      [10, 1, "npm run prove:search-text -- --deep --write-record"],
+      [11, 10, `sh -c ${DEEP}`],
+      [12, 11, DEEP],
+      [20, 1, "npm run bench:suggest"],
+      [21, 20, "sh -c tsx src/tools/suggest-bench.ts"],
+      [22, 21, BENCH],
+      [23, 22, "node --require /c/node_modules/tsx/dist/preflight.cjs src/tools/suggest-bench.ts"],
+      [30, 1, "node /c/node_modules/tsx/dist/cli.mjs src/tools/prove-search-text.ts --deep"],
+    );
+    expect(unlockedHeavyRuns(running, 99).map(({ pid }) => pid)).toEqual([11, 21, 30]);
+  });
+
+  it("leaves out a run with a flock on a heavy-run lock below it, held or waited in", () => {
+    const running = processes(
+      [10, 1, `sh -c ${DEEP}`],
+      [11, 10, DEEP],
+      [12, 11, HOLDER],
+      [20, 1, BENCH],
+      [21, 20, "node src/tools/suggest-bench.ts"],
+      [22, 21, HOLDER.replace("/home/me/.cache/localcardboard/", "/tmp/test-dir/")],
+    );
+    expect(unlockedHeavyRuns(running, 99)).toEqual([]);
+  });
+
+  it("leaves out a proof that takes no lock, other work, and the asking process and those above it", () => {
+    const running = processes(
+      [10, 1, "node src/tools/prove-search-text.mjs --deep --check-record"],
+      [11, 1, "node src/tools/prove-search-text.mjs --inputs-hash --deep"],
+      [12, 1, "node src/tools/prove-search-text.mjs --deep --text a"],
+      [13, 1, "node src/tools/prove-search-text.mjs --write-record"],
+      [14, 1, "node node_modules/vitest/vitest.mjs run"],
+      [20, 1, `sh -c ${DEEP}`],
+      [21, 20, DEEP],
+    );
+    expect(unlockedHeavyRuns(running, 21)).toEqual([]);
+  });
+});
+
+describe("runningProcesses", () => {
+  it("lists this process with its parent and its command line", () => {
+    expect(runningProcesses()).toContainEqual({
+      pid: process.pid,
+      ppid: process.ppid,
+      command: [process.argv0, ...process.execArgv, ...process.argv.slice(1)].join(" "),
+    });
+  });
+});
+
+describe.skipIf(!hasFlock)("takeHeavyRunLock and older code's heavy runs", slow, () => {
+  it("holds the lock while it waits for a heavy run of older code to end, naming it", async () => {
+    const lockFile = join(scratchDir(), "heavy-run.lock");
+    vi.stubEnv("HEAVY_RUN_LOCK_FILE", lockFile);
+    cleanups.push(() => vi.unstubAllEnvs());
+    const said = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    cleanups.push(() => said.mockRestore());
+    // No process has this pid, so the line names no folder it runs in.
+    let older = processes([NO_SUCH_PID, 1, DEEP]);
+
+    const taking = takeHeavyRunLock("new run", { olderRuns: () => older, pollMs: 10 });
+    await expect
+      .poll(() => readFileSync(lockFile, "utf8"), poll)
+      .toMatch(/^new run in \/.+, since .+, waiting for older code's heavy run, pid 2147483647\n$/);
+    let otherWaited = false;
+    const other = acquireMachineLock({
+      lockPath: lockFile,
+      notifyAfterMs: 100,
+      onWait: () => (otherWaited = true),
+    });
+    await expect.poll(() => otherWaited, poll).toBe(true);
+
+    older = [];
+    const lock = await taking;
+    expect(readFileSync(lockFile, "utf8")).toMatch(/^new run in \/.+, since \d{1,2}:\d\d [AP]M\n$/);
+    expect(said.mock.calls.map(([line]) => String(line))).toEqual([
+      `new run waits for a heavy run of older code, which takes no heavy-run lock, to finish: pid ${NO_SUCH_PID}, ${DEEP}\n`,
+      expect.stringMatching(/^new run starts, after \d+ s waiting\n$/),
+    ]);
+    await lock.release();
+    await (await other).release();
+  });
+});
+
+describe("progressNote", () => {
+  it("says how far a run is, and when it ends at its pace so far", () => {
+    const startedAt = Date.parse("2026-11-27T15:00:00");
+    const now = startedAt + 10 * 60_000;
+    const ends = new Date(now + 30 * 60_000).toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    expect(progressNote(400, 1600, "units of work", startedAt, now)).toBe(
+      `400 of 1,600 units of work done, ends about ${ends}`,
+    );
+    expect(progressNote(0, 5, "runs", startedAt, now)).toBe("0 of 5 runs done");
+  });
+});
+
+describe.skipIf(!hasFlock)("the holder's progress in the lock file", slow, () => {
+  it("is what a run waiting for the lock prints", async () => {
+    const lockFile = join(scratchDir(), "heavy-run.lock");
+    const script = `
+      const { holdHeavyRunLock } = await import(${JSON.stringify(lockModule)});
+      const note = await holdHeavyRunLock("bench:suggest");
+      note("2 of 5 runs done, ends about 4:10 PM");
+      console.log("noted");
+      setInterval(() => {}, 1000);`;
+    const holder = start(["--input-type=module", "-e", script], lockFile);
+    await expect.poll(() => holder.out.stdout, poll).toBe("noted\n");
+    const line =
+      /bench:suggest in \/.+, since \d{1,2}:\d\d [AP]M, 2 of 5 runs done, ends about 4:10 PM/;
+    expect(readFileSync(lockFile, "utf8")).toMatch(new RegExp(`^${line.source}\\n$`));
+
+    const waiting = heavyRun("second run", lockFile);
+    await expect
+      .poll(() => waiting.out.stderr, poll)
+      .toMatch(
+        new RegExp(
+          `^second run waits for another heavy run on this machine to finish: ${line.source} \\(`,
+        ),
+      );
+  });
+
+  it("is left alone once the lock is let go, as the file is the next holder's", async () => {
+    const lockFile = join(scratchDir(), "heavy-run.lock");
+    vi.stubEnv("HEAVY_RUN_LOCK_FILE", lockFile);
+    cleanups.push(() => vi.unstubAllEnvs());
+    const lock = await takeHeavyRunLock("new run");
+    lock.note("1 of 5 runs done");
+    expect(readFileSync(lockFile, "utf8")).toMatch(/, 1 of 5 runs done\n$/);
+    await lock.release();
+    lock.note("2 of 5 runs done");
+    expect(readFileSync(lockFile, "utf8")).toMatch(/, 1 of 5 runs done\n$/);
   });
 });

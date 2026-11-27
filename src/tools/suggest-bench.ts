@@ -1,19 +1,21 @@
 // Times card-name autocomplete's endpoint, GET /api/suggest (src/app/api/suggest/route.ts),
 // on a production build of the site and the database DATABASE_URL names:
 //
-//   npm run bench:suggest
+//   npm run bench:suggest              5 runs of each kind, about 4 minutes in all
+//   npm run bench:suggest -- --runs 1  1 run of each kind, about a minute: to see that the
+//                                      bench works before a result, which takes 5
 //
 // It builds the site (next build) and serves the build on 127.0.0.1:3170 (next start). It
 // sends each text once, one request at a time: every text in the golden list
 // (test/fixtures/suggest-golden.json), and the starts of the 500 names with the best
 // EDHREC rank (card_name's prior), up to their 2nd to 8th letter or digit. It does that 5
-// times on a server just started (cold), each time followed by once more on the same
-// server (warm) and once through suggest in this process (direct): the endpoint's work
-// without HTTP, Next and its time limit.
+// times, or --runs times, on a server just started (cold), each time followed by once
+// more on the same server (warm) and once through suggest in this process (direct): the
+// endpoint's work without HTTP, Next and its time limit.
 //
 // For each run it prints the p50, p95 and slowest answer in ms, the first answer, the late
 // answers and errors, the load average, the busy cores, and the CPU seconds the server,
-// Postgres and this process used. Then the median and range of the 5 runs' p50 and p95
+// Postgres and this process used. Then the median and range of the runs' p50 and p95
 // for each kind, beside the target, p95 under 30 ms: over every text, then apart over
 // those under 3 letters and digits, whose middle no trigram holds, and the rest
 // (LOC-127). It checks the work was done: each answer the endpoint sent in time is
@@ -28,7 +30,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { cardName } from "@/db/card-names";
@@ -37,12 +39,11 @@ import { suggest } from "@/db/search/suggest";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
-import { holdHeavyRunLock } from "./machine-lock";
+import { holdHeavyRunLock, progressNote } from "./machine-lock";
 import { loadGoldenList } from "./suggest-eval";
 
 const PORT = 3170;
 const SITE = `http://127.0.0.1:${PORT}`;
-const RUNS = 5;
 const TARGET_P95_MS = 30;
 const BEST_NAMES = 500;
 const FEWEST_LETTERS = 2;
@@ -326,7 +327,9 @@ function summaryLine(kind: Kind, runs: readonly Run[]): string {
 }
 
 function printSummary(label: string, runs: readonly Run[]): void {
-  console.log(`\nmedian of ${RUNS} runs (range)${label}:`);
+  const count = runs.filter((run) => run.kind === "cold").length;
+  const counted = count === 1 ? "1 run" : `${count} runs`;
+  console.log(`\nmedian of ${counted} (range)${label}:`);
   for (const kind of ["cold", "warm", "direct"] as const) console.log(summaryLine(kind, runs));
 }
 
@@ -383,8 +386,19 @@ function listed(label: string, items: readonly string[]): string[] {
   return [`  ${label}: ${items.length}`, ...shown, ...more];
 }
 
+// How many runs of each kind: 5, or what --runs says.
+function readRuns(): number {
+  const { values } = parseArgs({ options: { runs: { type: "string", default: "5" } } });
+  const runs = Number(values.runs);
+  if (!Number.isSafeInteger(runs) || runs < 1) {
+    throw new TypeError(`--runs takes a whole number from 1, not ${values.runs}`);
+  }
+  return runs;
+}
+
 async function main(): Promise<number> {
-  await holdHeavyRunLock("bench:suggest");
+  const runCount = readRuns();
+  const note = await holdHeavyRunLock("bench:suggest");
   const db = getDb();
   try {
     console.log(`database ${await describeDatabase(db)}`);
@@ -394,13 +408,16 @@ async function main(): Promise<number> {
       `texts    ${golden} from the golden list and ${starts} starts of the ${BEST_NAMES} best-ranked names, ${texts.length} in all, one request at a time`,
     );
     console.log(`machine  ${availableParallelism()} cores`);
+    note("building the site");
     build();
+    const startedAt = Date.now();
+    note(progressNote(0, runCount, "runs", startedAt));
     const runs: Run[] = [];
     const header = ["run", "kind  ", "   p50", "   p95", "    max", "  first", "late", "errors"]
       .concat(["load average   ", " busy", "server", "postgres", "bench", "wall s"])
       .join("  ");
     console.log(`\ntimes in ms, CPU in s\n${header}`);
-    for (let number = 1; number <= RUNS; number++) {
+    for (let number = 1; number <= runCount; number++) {
       const server = await serve();
       try {
         for (const kind of ["cold", "warm"] as const) {
@@ -412,6 +429,7 @@ async function main(): Promise<number> {
       }
       runs.push(await timeRun(db, "direct", texts, sendToSuggest(db)));
       console.log(runLine(number, runs.at(-1)!));
+      note(progressNote(number, runCount, "runs", startedAt));
     }
 
     printSummary("", runs);

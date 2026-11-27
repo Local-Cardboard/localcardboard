@@ -53,6 +53,7 @@ import { writeSearch } from "@/lib/search/writer";
 // code changes").
 export const PIECES = [
   " ",
+  "\u200b", // a zero-width space, which the reader reads as a space, as Scryfall does (LOC-31)
   "a", // a name word
   "t:b", // a search word that is no display option
   "or",
@@ -1098,11 +1099,15 @@ async function checkInWorker(work: WorkQueue): Promise<Summary> {
   return summary;
 }
 
+// How many of the run's units of work are done, for the heavy-run lock file to say.
+type Progress = (done: number, total: number) => void;
+
 async function checkScope(
   most: number,
   one: string | undefined,
   workers: number,
   part: ScopePart | undefined,
+  progress: Progress | undefined,
 ) {
   if (one !== undefined) {
     return checkText(one);
@@ -1113,14 +1118,24 @@ async function checkScope(
     let checked = 0;
     for (let next = 0; next < units.count; next += 1) {
       checked += visitUnit(units.first + next * units.step, most, checkText);
+      progress?.(next + 1, units.count);
     }
     return checked;
   }
 
   const nextUnit = new SharedArrayBuffer(4);
-  Atomics.store(new Int32Array(nextUnit), 0, 0);
+  const cursor = new Int32Array(nextUnit);
+  Atomics.store(cursor, 0, 0);
   const work: WorkQueue = { most, nextUnit, ...units };
-  const summaries = await Promise.all(Array.from({ length: threads }, () => checkInWorker(work)));
+  // The units the workers have taken, each done or under way.
+  const taken = () => Math.min(Atomics.load(cursor, 0), units.count);
+  const noting = progress && setInterval(() => progress(taken(), units.count), 15_000);
+  let summaries: Summary[];
+  try {
+    summaries = await Promise.all(Array.from({ length: threads }, () => checkInWorker(work)));
+  } finally {
+    clearInterval(noting);
+  }
   let checked = 0;
   for (const summary of summaries) {
     checked += summary.checked;
@@ -1342,12 +1357,15 @@ async function main(data: MainData): Promise<void> {
     if (!checkRecord(recordFile, scope, data)) process.exitCode = 1;
     return;
   }
+  let progress: Progress | undefined;
   if (scope === "deep" && one === undefined) {
-    const { holdHeavyRunLock } = await import("./machine-lock");
-    await holdHeavyRunLock("prove:search-text --deep");
+    const { holdHeavyRunLock, progressNote } = await import("./machine-lock");
+    const note = await holdHeavyRunLock("prove:search-text --deep");
+    const startedAt = Date.now();
+    progress = (done, total) => note(progressNote(done, total, "units of work", startedAt));
   }
   const started = performance.now();
-  const checked = await checkScope(most, one, workers, part);
+  const checked = await checkScope(most, one, workers, part, progress);
 
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   const ofPart = part ? `, part ${part.index} of ${part.of}` : "";
