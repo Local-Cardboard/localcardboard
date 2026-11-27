@@ -135,10 +135,19 @@ describe("extras", () => {
     expect(await names("is:extra t:stickers")).toEqual(["Sticker sheet"]);
   });
 
-  it("stay hidden when the type is negated, a pattern, or part of a type", async () => {
+  it("stay hidden when the type is negated, a pattern, part of a type, or a name word", async () => {
     // Scryfall: t:goblin -t:token, t:goblin or t:tok, t:goblin or t:/^token$/ and t:goblin
-    // or t:"token creature" all leave out the extra Goblins (Oct 30, 2026).
-    for (const text of ["-t:token", "t:tok", "t:/^token$/", `t:"token creature"`]) {
+    // or t:"token creature" all leave out the extra Goblins (Oct 30, 2026). t>token is the
+    // name word ttoken: !Soldier or !Lhurgoyf or (t>token !Dragon) finds Lhurgoyf alone,
+    // and with t:token 25 cards (Nov 27, 2026; LOC-138).
+    for (const text of [
+      "-t:token",
+      "t:tok",
+      "t:/^token$/",
+      `t:"token creature"`,
+      "t>token",
+      't<"token"',
+    ]) {
       expect(await names(`!Soldier or !Lhurgoyf or (${text} !Dragon)`), text).toEqual([]);
     }
   });

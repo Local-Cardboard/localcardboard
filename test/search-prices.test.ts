@@ -271,7 +271,41 @@ describe("as number words", () => {
 
   it("ignore a value that isn't a number, with a warning", async () => {
     await expectIgnored("usd:abc", 'usd: "abc" isn\'t a number or a stat');
-    await expectIgnored("shopprice>abc", 'shopprice: "abc" isn\'t a number or a stat');
+    await expectIgnored("shopprice=abc", 'shopprice: "abc" isn\'t a number or a stat');
+  });
+
+  it("read a value that isn't a number with another comparison as a name word", async () => {
+    // Scryfall: t:creature date<2026-11-01 usd>abc and usd>to find nothing, as no name
+    // holds usdabc or usdto (Nov 27, 2026; LOC-69); !"Callous Deceiver" usd>"." finds it
+    // (Nov 26, 2026).
+    for (const [text, expected] of [
+      ["shock usd>abc", []],
+      ["shock shopprice>abc", []],
+      ["shock usdfoil<abc", []],
+      ["shock -usd>abc", ["Shock"]],
+    ] as const) {
+      const result = await find(`${text} include:unstocked`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(expected);
+      expect(result.warnings, text).toEqual([]);
+    }
+    // t:creature date<2026-11-01 usd>ec finds Callous Deceiver alone, and -usd>ec every
+    // other card (Nov 27, 2026).
+    const deceiver = editedLine(searchLine("Shock"), 1, {
+      name: "Callous Deceiver",
+      oracle_id: syntheticId(300),
+    });
+    await loadPrintings(database, [deceiver]);
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: syntheticId(1) }]);
+    expect(await shown("usd>ec")).toEqual([["Callous Deceiver", true, ["test-downtown"]]]);
+    expect(await shown("usd<ec include:unstocked")).toEqual([
+      ["Callous Deceiver", true, ["test-downtown"]],
+    ]);
+    expect(await shown("usd>=ec include:unstocked")).toEqual([]);
+    expect(await names("!shock -usd>ec include:unstocked")).toEqual(["Shock"]);
+    expect(await names('!"Callous Deceiver" -usd>ec include:unstocked')).toEqual([]);
   });
 
   it("ignore a plus sign with : or =, and find nothing with it otherwise", async () => {

@@ -540,23 +540,24 @@ describe("searching names", () => {
     ]);
   });
 
-  it("takes name= as name:, and no other comparison", async () => {
+  it("takes name= as name:, and reads any other comparison as part of a name word", async () => {
     // Scryfall: t:pest name=pest gives the 6 cards name:pest does, name=/pest$/ the 6
     // name:/pest$/ does, and name!=pest, name>pest, name<pest and name>=pest nothing
-    // (Nov 23, 2026).
+    // (Nov 23, 2026), as no Pest's name holds namepest or name=pest: after t:creature
+    // date<2026-11-01, name>"" and name>"." give the 21 cards of the name word name
+    // (Captain America, First Avenger among them), and name<bolt, name!="" and name>""
+    // t:goblin nothing, each with no warning (Nov 27, 2026; LOC-138).
     expect(await names("name=limdul")).toEqual(await names("name:limdul"));
     expect(await names('name="lightning bolt"')).toEqual(await names('name:"lightning bolt"'));
     expect(await names("name=/^fire/")).toEqual(await names("name:/^fire/"));
     expect((await find("name=bolt")).warnings).toEqual([]);
-    for (const text of ["name!=bolt", "name>bolt", "name<=bolt"]) {
+    for (const text of ["name!=bolt", "name>bolt", "name<=bolt", 'name>""', "NAME<'.'"]) {
       const result = await find(`shock ${text}`);
       expect(
         result.cards.map((card) => card.name),
         text,
-      ).toEqual(["Shock"]);
-      expect(result.warnings.map((warning) => warning.reason)).toEqual([
-        'name: takes only ":", "="',
-      ]);
+      ).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
     }
   });
 

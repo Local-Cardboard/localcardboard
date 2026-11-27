@@ -753,10 +753,35 @@ describe("search words", () => {
   });
 
   it("ignores a comparison the word doesn't take", () => {
-    for (const text of ["name!=bolt", "name<bolt", "is!=contentwarning"]) {
+    for (const text of ["s>roe", "a<avon", "is!=contentwarning", "t>/goblin/"]) {
       const { treatment } = only(text);
       expect(treatment.kind, text).toBe("unknown");
       expect(treatment.kind !== "searched" && treatment.reason, text).toMatch(/only ":"/);
+    }
+  });
+
+  // Scryfall reads a type line, text or name word with any comparison but : and = as the
+  // name word of the whole term, as it reads a number word's quoted value: after
+  // t:creature date<2026-11-01, t>goblin, T>goblin, t>'goblin' and t>"gob lin" give the 6
+  // cards of tgoblin, t>"" and t<"" the 12,053 of t, type>"" 9, o>ath 14, fo>g 12, kw>""
+  // 85, ft>"" 881 and name>"" 21, and t>="", t!=goblin and name<bolt nothing, where t:""
+  // and o:"" are ignored, "Unknown keyword “t”" (Nov 27, 2026; LOC-138). A pattern isn't
+  // read so here: there t>/goblin/ is the name word t and then /goblin/ (above).
+  it("reads a text or name word with a comparison it doesn't take as a name word", () => {
+    for (const typed of ["t", "T", "type", "o", "oracle", "fo", "kw", "ft", "flavor", "name"]) {
+      for (const comparison of ["!=", "<", "<=", ">", ">="]) {
+        for (const value of ["goblin", '"gob lin"', "'goblin'", '""', "“”"]) {
+          const text = `${typed}${comparison}${value}`;
+          expect(only(text).treatment, text).toEqual({ kind: "searched" });
+          expect(writeSearch(read(text).root), text).toBe(text.replace("“”", '""'));
+        }
+      }
+      for (const comparison of [":", "="]) {
+        const text = `${typed}${comparison}""`;
+        expect(read(text).skipped.map(({ text, reason }) => [text, reason])).toEqual([
+          [text, "has no value"],
+        ]);
+      }
     }
   });
 
@@ -806,11 +831,48 @@ describe("search words", () => {
     expect(only('eur="1"').treatment).toMatchObject({ kind: "no-data" });
   });
 
+  // Scryfall reads a number word's plain value that is no number or stat as it reads a
+  // quoted one: after t:creature date<2026-11-01, pow>er, pow<er, POW>er, pow>-er and
+  // pow>e.r give the 17 cards of the name word power, cn>ish Arctic Nishoba, and pow>=er,
+  // pow!=er, pow>+er, usd>abc, edhrec>abc, mv>even, mv<odd and mv>"even" nothing, as no
+  // name holds pow=er, pow+er, usdabc, edhrecabc, mveven or mvodd, each with no warning;
+  // pow:er and pow=er are ignored, "Unknown keyword “pow”", and pow>pow and mv>mv, "The
+  // sides of your comparison must be different" (Nov 27, 2026; LOC-69).
+  it("reads a number word's plain value that is no number or stat as a name word", () => {
+    const typedWords = [
+      ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "cn", "number", "year"],
+      ...["edhrec", "prints", "artists", "usd", "usdfoil", "eur", "tix", "shopprice"],
+    ];
+    for (const typed of typedWords) {
+      for (const comparison of ["!=", "<", "<=", ">", ">="]) {
+        for (const value of ["er", "-er", "e.r", "+er", "even"]) {
+          const text = `${typed}${comparison}${value}`;
+          expect(only(text), text).toMatchObject({ typed, value, treatment: { kind: "searched" } });
+        }
+      }
+    }
+    for (const [text, reason] of [
+      ["pow:er", 'pow: "er" isn\'t a number or a stat'],
+      ["pow=er", 'pow: "er" isn\'t a number or a stat'],
+      ["usd:abc", 'usd: "abc" isn\'t a number or a stat'],
+      ["mv=ev", 'mv: "ev" isn\'t a number, even or odd'],
+      ["pow>pow", "pow: the two sides compare the same stat"],
+      ["mv>cmc", "mv: the two sides compare the same stat"],
+      ["pow>2461449601", 'pow: "2461449601" is out of range'],
+    ] as const) {
+      expect(only(text).treatment, text).toEqual({ kind: "unknown", reason });
+    }
+    // mv!=even reads as "not even", as Scryfall's guide reads !=, where its search finds
+    // nothing (Ronny, Nov 24, 2026; #625).
+    expect(only("mv!=even").treatment).toEqual({ kind: "searched" });
+    expect(only('mv!="even"').treatment).toEqual({ kind: "searched" });
+  });
+
   // Empty quotes are a quoted value like any other: after t:creature date<2026-11-01,
   // pow>"", pow<"", pow>'' and pow>“” give the name word pow's 19 cards and mv>"" mv's 11,
   // as pow>"." and mv>"." do, and pow:"", pow="", mv:"", cn:"" and cn="" are ignored
-  // with "Unknown keyword" (Nov 27, 2026; LOC-70). A word that compares no numbers still
-  // skips them, as date>"" is ignored there too.
+  // with "Unknown keyword" (Nov 27, 2026; LOC-70). date: still skips them, as date>"" is
+  // ignored there too, and so do t: and o:, as t:"" and o:"" are.
   it("reads a number word's empty quotes as its value with any comparison but : and =", () => {
     const typedWords = [
       ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "cn", "number", "year"],
@@ -905,8 +967,8 @@ describe("search words", () => {
     // USD>X and usd>* give the 18,281 cards usd>0 does, edhrec>x the 18,025 of edhrec>0,
     // usdfoil>x the 15,836 of usdfoil>0, cn=x and cn:x the 1 of cn=0, and year>x,
     // prints>x, sets>x, paperprints>x, papersets>x, artists>x and illustrations>x all
-    // 18,288. usd>-x finds nothing there, with no warning; we ignore it, as we do
-    // usd>abc (research note §2).
+    // 18,288. usd>-x finds nothing there, with no warning, as the name word usdx does
+    // (research note §2; LOC-69).
     const typedWords = [
       ...["mv", "cmc", "pow", "power", "tou", "pt", "loy", "cn", "number", "year"],
       ...["edhrec", "prints", "sets", "paperprints", "papersets", "artists", "illustrations"],
@@ -919,10 +981,7 @@ describe("search words", () => {
         });
       }
     }
-    expect(only("usd>-x").treatment).toEqual({
-      kind: "unknown",
-      reason: 'usd: "-x" isn\'t a number or a stat',
-    });
+    expect(only("usd>-x").treatment).toEqual({ kind: "searched" });
   });
 
   it("reads a run of digits and dots as a number in every number word", () => {
