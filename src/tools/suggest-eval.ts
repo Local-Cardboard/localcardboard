@@ -1,9 +1,10 @@
-// Scores a card-name autocomplete on the golden list, test/fixtures/suggest-golden.json:
-// typed texts, each with the card a player means by it, or none. Until there is a real
-// suggest, it scores suggestNothing, a stand-in that suggests no card.
+// Scores card-name autocomplete, suggest (src/db/search/suggest.ts), on the database
+// DATABASE_URL names, with the golden list, test/fixtures/suggest-golden.json: typed
+// texts, each with the card a player means by it, or none.
 //
 //   npm run eval:suggest                    the scores
 //   npm run eval:suggest -- --check-names   the list's names, on the card database
+//   npm run eval:suggest -- --write-cards   the test cards, from the card database
 //
 // It prints the tuning entries' scores, the held-out entries' scores, and the tuning
 // entries' scores group by group (GROUPS). Tune on the tuning entries alone; the
@@ -21,21 +22,33 @@
 //   kept out   of the entries listing names never to suggest, those suggesting none
 // Beside precision, "confident" counts the answers marked confident. The scores compare
 // names, not card keys: an extra named as a card is, such as the Tarmogoyf token,
-// scores as that card.
+// scores as that card. The scores mean something only on the full card database, such
+// as verify-localcardboard's copy, or on the test cards.
 //
-// --check-names runs each entry's card as !"<name>" include:unstocked on the database
-// DATABASE_URL names, and reports it unless search shows a card of exactly that name;
-// and reports each name never to suggest that search shows a card by, or that no
-// printing has. Run it on the full card database, such as verify-localcardboard's copy,
-// after changing the list's names. It exits with 1 on a problem.
-import { readFile } from "node:fs/promises";
+// --check-names runs each entry's card as !"<name>" include:unstocked, and reports it
+// unless search shows a card of exactly that name; and reports each name never to
+// suggest that search shows a card by, or that no printing has. Run it on the full card
+// database after changing the list's names. It exits with 1 on a problem.
+//
+// --write-cards writes the test cards test/suggest-eval.test.ts scores suggest on, from
+// the full card database: a printing of each card the list's answers name, of each card
+// sharing a face's name with one, and of each entry's card; a reversible printing
+// repeating a card's name, where its card has one; a printing of each name never to
+// suggest; and the sets of them all. On them suggest gives each entry the answer it gives
+// on the full database, as every name it lists is there, so run it after changing the
+// list or how suggest ranks names, then check the scores are the same on both.
+import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
-import { count, type Db } from "@/db/query";
-import { cardPrinting } from "@/db/schema";
+import { cardName } from "@/db/card-names";
+import { count, rows, type Db } from "@/db/query";
+import { cardPrinting, cardSet } from "@/db/schema";
 import { search } from "@/db/search/engine";
+import { extraPrinting } from "@/db/search/extras";
+import { suggest } from "@/db/search/suggest";
+import { cardKey, isShown } from "@/db/shown-printings";
 import { errorMessage } from "@/lib/error-message";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
 
@@ -104,13 +117,6 @@ export async function loadGoldenList(): Promise<GoldenEntry[]> {
 }
 
 export type Suggest = (text: string) => Promise<SuggestResponse>;
-
-export const suggestNothing: Suggest = async (text) => ({
-  mode: "name",
-  query: text,
-  names: [],
-  confident: false,
-});
 
 interface Outcome {
   entry: GoldenEntry;
@@ -308,18 +314,148 @@ export async function checkNames(db: Db, entries: readonly GoldenEntry[]): Promi
   return problems;
 }
 
+// The test cards' files: a Scryfall card line a printing, and a set line a set.
+const TEST_CARDS = new URL("../../test/fixtures/suggest-cards.jsonl", import.meta.url);
+const TEST_SETS = new URL("../../test/fixtures/suggest-sets.jsonl", import.meta.url);
+
+// Of a stored printing, what the import's shape check needs and card_name reads: the
+// pictures, links, artists and the other formats' legalities go.
+const KEPT_FIELDS = [
+  "id",
+  "oracle_id",
+  "layout",
+  "name",
+  "set",
+  "collector_number",
+  "lang",
+  "released_at",
+  "rarity",
+  "edhrec_rank",
+  "finishes",
+  "games",
+  "border_color",
+  "security_stamp",
+  "frame",
+  "promo",
+  "promo_types",
+  "digital",
+  "content_warning",
+  "colors",
+  "color_identity",
+  "cmc",
+  "mana_cost",
+  "type_line",
+  "oracle_text",
+  "keywords",
+];
+const KEPT_FACE_FIELDS = [
+  "name",
+  "oracle_id",
+  "layout",
+  "colors",
+  "cmc",
+  "mana_cost",
+  "type_line",
+  "oracle_text",
+];
+const KEPT_FORMATS = ["commander", "vintage"];
+// Of a stored set, what the import's shape check needs and the extras rule reads.
+const KEPT_SET_FIELDS = [
+  "id",
+  "code",
+  "name",
+  "set_type",
+  "released_at",
+  "block_code",
+  "block",
+  "parent_set_code",
+  "tcgplayer_id",
+  "icon_svg_uri",
+  "digital",
+];
+
+function kept(object: Record<string, unknown>, fields: readonly string[]) {
+  return Object.fromEntries(fields.filter((field) => field in object).map((f) => [f, object[f]]));
+}
+
+function testCard(data: Record<string, unknown>): string {
+  const faces = data.card_faces as Record<string, unknown>[] | undefined;
+  const legalities = data.legalities as Record<string, string>;
+  return JSON.stringify({
+    ...kept(data, KEPT_FIELDS),
+    legalities: kept(legalities, KEPT_FORMATS),
+    ...(faces ? { card_faces: faces.map((face) => kept(face, KEPT_FACE_FIELDS)) } : {}),
+  });
+}
+
+// A list of texts, for IN (…).
+function textList(values: readonly string[]) {
+  return sql`SELECT jsonb_array_elements_text(${JSON.stringify(values)}::text::jsonb)`;
+}
+
+async function writeCards(db: Db, entries: readonly GoldenEntry[]) {
+  const answered = new Set<string>();
+  for (const entry of entries) {
+    const answer = await suggest(db, entry.text);
+    if (answer.mode === "name") for (const { cardKey: key } of answer.names) answered.add(key);
+  }
+  const keys = textList([...answered]);
+  const names = textList(entries.flatMap(({ name }) => (name === null ? [] : [name])));
+  const never = textList(entries.flatMap(neverSuggested));
+  const faces = sql`SELECT ${cardName.face} FROM ${cardName} WHERE ${cardName.cardKey}::text IN (${keys})`;
+  const cards = sql`SELECT ${cardName.cardKey} FROM ${cardName}
+    WHERE ${cardName.cardKey}::text IN (${keys}) OR ${cardName.face} IN (${faces})
+      OR ${cardName.name} IN (${names})`;
+  const shown = sql`${isShown} AND NOT ${extraPrinting} AND ${cardKey} IN (${cards})`;
+  const repeatsName = sql`${cardPrinting.name} ~ '^(.+) // \\1$'`;
+  const id = cardPrinting.scryfallId;
+  const printings = await rows<{ data: Record<string, unknown> }>(
+    db,
+    sql`(SELECT DISTINCT ON (${cardKey}) ${cardPrinting.data} AS data FROM ${cardPrinting}
+      WHERE ${shown} ORDER BY ${cardKey}, ${cardPrinting.edhrecRank} NULLS LAST, ${id})
+    UNION ALL
+    (SELECT DISTINCT ON (${cardKey}) ${cardPrinting.data} FROM ${cardPrinting}
+      WHERE ${shown} AND ${repeatsName} ORDER BY ${cardKey}, ${id})
+    UNION ALL
+    (SELECT DISTINCT ON (${cardPrinting.name}) ${cardPrinting.data} FROM ${cardPrinting}
+      WHERE ${cardPrinting.name} IN (${never}) ORDER BY ${cardPrinting.name}, ${id})`,
+  );
+  const lines = printings.map(({ data }) => testCard(data)).sort();
+  const codes = textList([...new Set(printings.map(({ data }) => String(data.set)))]);
+  const sets = await rows<{ data: Record<string, unknown> }>(
+    db,
+    sql`SELECT ${cardSet.data} AS data FROM ${cardSet} WHERE ${cardSet.code} IN (${codes})
+      ORDER BY ${cardSet.code}`,
+  );
+  await writeFile(TEST_CARDS, `${lines.join("\n")}\n`);
+  const setLines = sets.map(({ data }) => JSON.stringify(kept(data, KEPT_SET_FIELDS)));
+  await writeFile(TEST_SETS, `${setLines.join("\n")}\n`);
+  return { printings: lines.length, sets: sets.length };
+}
+
 async function main(): Promise<number> {
-  const { values } = parseArgs({ options: { "check-names": { type: "boolean", default: false } } });
+  const { values } = parseArgs({
+    options: {
+      "check-names": { type: "boolean", default: false },
+      "write-cards": { type: "boolean", default: false },
+    },
+  });
   const entries = await loadGoldenList();
   const heldOut = entries.filter((entry) => entry.heldOut).length;
   console.log(`${entries.length} entries, ${heldOut} held out (test/fixtures/suggest-golden.json)`);
-  if (!values["check-names"]) {
-    console.log("Scoring suggestNothing, which suggests no card.\n");
-    console.log(formatReport(await scoreSuggest(entries, suggestNothing)).join("\n"));
-    return 0;
-  }
   const db = getDb();
   try {
+    if (values["write-cards"]) {
+      const written = await writeCards(db, entries);
+      console.log(`${written.printings} printings and ${written.sets} sets written`);
+      return 0;
+    }
+    if (!values["check-names"]) {
+      console.log(
+        formatReport(await scoreSuggest(entries, (text) => suggest(db, text))).join("\n"),
+      );
+      return 0;
+    }
     const problems = await checkNames(db, entries);
     for (const { text, problem } of problems) console.log(`${JSON.stringify(text)}: ${problem}`);
     const checked =
