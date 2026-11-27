@@ -22,8 +22,12 @@ function writePart(part: Part, parentJoin: Join | undefined): string {
 
 function writeTerm(term: Term): string {
   // `not:x` is itself negated, so it takes a minus sign only when the term isn't.
-  const minus = term.negated !== isNegatingWord(term.typed) ? "-" : "";
   const bare = writeBare(term);
+  // A term that starts with a hyphen with no hyphen after it was read after a
+  // non-breaking hyphen's minus sign, the one that doesn't pair with it into an em dash
+  // (LOC-27): `‑-blex` is the name word -blex, negated.
+  const sign = bare.startsWith("-") && !bare.startsWith("--") ? "‑" : "-";
+  const minus = term.negated !== isNegatingWord(term.typed) ? sign : "";
   const text = minus + bare;
   // After a minus sign the reader reads some text as it reads it nowhere else (`-or` is
   // the name word or, `-cn:8a` collector number 8a), and a minus sign before brackets
@@ -31,7 +35,7 @@ function writeTerm(term: Term): string {
   // make it longer, not negated, so that one goes in brackets: `-(--a)`. Written bare,
   // such a term reads as something else, so it's written as it can only have been typed.
   if (readsBackAs(text, term)) return text;
-  return minus === "" ? `-(-${bare})` : `-(${bare})`;
+  return minus === "" ? `-(${sign}${bare})` : `-(${bare})`;
 }
 
 function writeBare(term: Term): string {

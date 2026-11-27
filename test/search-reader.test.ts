@@ -478,9 +478,13 @@ describe("writing search text", () => {
     expectTypeOf({ ...term, quote: undefined }).not.toExtend<Term>();
   });
 
-  it("reads no plain name word starting with one minus sign, which no text could write", () => {
+  it("reads a plain name word starting with one minus sign only after a non-breaking hyphen's", () => {
+    // After a hyphen's minus sign the two would be an em dash, so only a non-breaking
+    // hyphen's, which pairs with none, can come right before one (LOC-27); the writer
+    // writes it that way.
     const pieces = ["-", "x", " ", "(", ")", '"', "'", "!", "o:", "‑"];
     const startsWithOneMinus: string[] = [];
+    const notAfterNonBreakingHyphen: string[] = [];
     let texts = [""];
     for (let length = 1; length <= 5; length++) {
       texts = texts.flatMap((text) => pieces.map((piece) => text + piece));
@@ -489,11 +493,16 @@ describe("writing search text", () => {
           ({ typed, form, exact, value }) =>
             typed === "" && form === "plain" && !exact && /^-(?!-)/.test(value),
         );
-        if (term) startsWithOneMinus.push(text);
+        if (!term) continue;
+        startsWithOneMinus.push(text);
+        if (!text.slice(term.span.start, term.span.end).includes("‑-")) {
+          notAfterNonBreakingHyphen.push(text);
+        }
       }
     }
     expect(texts).toHaveLength(10 ** 5);
-    expect(startsWithOneMinus).toEqual([]);
+    expect(startsWithOneMinus).toContain("‑-x");
+    expect(notAfterNonBreakingHyphen).toEqual([]);
   });
 
   it("writes a term whose minus sign a minus sign before its brackets undid so it reads back", () => {
@@ -1548,6 +1557,9 @@ describe("a non-breaking hyphen beside a hyphen (LOC-27)", () => {
       expect(term.treatment, text).toEqual({ kind: "searched" });
       expect(canonicalValue("is", term.value), text).toBe("surgefoil");
     }
+    // Two typed hyphens still end the value, and the non-breaking hyphen they leave is a
+    // hyphen: Scryfall pairs them first, so is:surgefoil‑-- is is:surgefoil- then —.
+    expect(outline(read(`is:surgefoil${NB}--`).root)).toBe("and(is:surgefoil-, name:--)");
     for (const text of [`c:r${NB}${NB}g`, `c:r-${NB}g`]) {
       expect(only(text).treatment, text).toEqual({ kind: "searched" });
     }
