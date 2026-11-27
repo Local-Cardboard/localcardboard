@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { importRun, shop, shopWeeklyEvent } from "@/db/schema";
-import { loadShops, shopSchedule } from "@/db/shops";
+import { listCountedShops, loadShops, shopSchedule } from "@/db/shops";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
-import { importShopFile, SHOP_FILE_SOURCE } from "@/lib/shop-import";
+import { describeShopLosses, importShopFile, SHOP_FILE_SOURCE } from "@/lib/shop-import";
 import { openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { readShopFile, testShop } from "./fixtures";
 
@@ -51,6 +51,10 @@ const withEvents: ShopEntry = testShop("game-night", {
   scheduleCheckedOn: "2026-10-28",
 });
 
+const withoutSchedule: ShopEntry = { ...withEvents, hours: undefined, weeklyEvents: undefined };
+
+const noLosses = { hours: [], weeklyEvents: [], listing: [] };
+
 async function shops() {
   return database.db.select().from(shop).orderBy(asc(shop.slug));
 }
@@ -68,6 +72,7 @@ describe("loadShops", () => {
       unchanged: 0,
       notInFile: [],
       eventsWritten: 2,
+      lost: noLosses,
     });
 
     const [gameNight, plain] = await shops();
@@ -175,6 +180,111 @@ describe("loadShops", () => {
   });
 });
 
+describe("loadShops on shops that lose hours, weekly events or their listing", () => {
+  it("reports a shop that lost its hours and still clears them", async () => {
+    await loadShops(database.db, [withEvents]);
+    const summary = await loadShops(database.db, [{ ...withEvents, hours: undefined }]);
+    expect(summary).toMatchObject({
+      updated: ["game-night"],
+      lost: { hours: ["game-night"], weeklyEvents: [], listing: [] },
+    });
+
+    const [gameNight] = await shops();
+    expect(gameNight?.hours).toBeNull();
+    expect((await shopSchedule(database.db, "game-night"))?.hours).toBeUndefined();
+  });
+
+  it.each([
+    ["leaves them out", undefined],
+    ["lists none", []],
+  ])("reports a shop that lost its weekly events when its entry %s", async (_, weeklyEvents) => {
+    await loadShops(database.db, [withEvents]);
+    const summary = await loadShops(database.db, [{ ...withEvents, weeklyEvents }]);
+    expect(summary).toMatchObject({
+      updated: ["game-night"],
+      eventsWritten: 0,
+      lost: { hours: [], weeklyEvents: ["game-night"], listing: [] },
+    });
+    expect(await events()).toEqual([]);
+  });
+
+  it("reports a shop that lost its listing and still hides it", async () => {
+    await loadShops(database.db, [testShop("plain")]);
+    const summary = await loadShops(database.db, [testShop("plain", { listed: false })]);
+    expect(summary).toMatchObject({
+      updated: ["plain"],
+      lost: { hours: [], weeklyEvents: [], listing: ["plain"] },
+    });
+    expect(await listCountedShops(database.db)).toEqual([]);
+  });
+
+  it("reports one shop under every kind of loss it had", async () => {
+    await loadShops(database.db, [withEvents]);
+    const summary = await loadShops(database.db, [{ ...withoutSchedule, listed: false }]);
+    expect(summary.lost).toEqual({
+      hours: ["game-night"],
+      weeklyEvents: ["game-night"],
+      listing: ["game-night"],
+    });
+
+    const [gameNight] = await shops();
+    expect(gameNight).toMatchObject({ hours: null, listed: false });
+    expect(await events()).toEqual([]);
+  });
+
+  it("names every shop that lost the same thing, in the file's order", async () => {
+    const second = { ...withEvents, slug: "board-night" };
+    await loadShops(database.db, [withEvents, second]);
+    const summary = await loadShops(database.db, [
+      { ...withEvents, hours: undefined },
+      { ...second, hours: undefined },
+    ]);
+    expect(summary.lost).toEqual({
+      hours: ["game-night", "board-night"],
+      weeklyEvents: [],
+      listing: [],
+    });
+    expect((await shops()).map((row) => row.hours)).toEqual([null, null]);
+  });
+
+  it("reports no loss for a new shop without hours, weekly events or a listing", async () => {
+    const summary = await loadShops(database.db, [testShop("plain", { listed: false })]);
+    expect(summary).toMatchObject({ added: ["plain"], lost: noLosses });
+  });
+
+  it("reports no loss for a shop that already had no hours, weekly events or listing", async () => {
+    await loadShops(database.db, [testShop("plain", { listed: false })]);
+    const summary = await loadShops(database.db, [
+      testShop("plain", { listed: false, phone: "(918) 555-0199" }),
+    ]);
+    expect(summary).toMatchObject({ updated: ["plain"], lost: noLosses });
+  });
+
+  it("reports no loss when a shop's hours change or its weekly events shrink but some remain", async () => {
+    await loadShops(database.db, [withEvents]);
+    const summary = await loadShops(database.db, [
+      {
+        ...withEvents,
+        hours: { ...withEvents.hours!, mon: [["12:00", "20:00"]] },
+        weeklyEvents: withEvents.weeklyEvents!.slice(0, 1),
+      },
+    ]);
+    expect(summary).toMatchObject({ updated: ["game-night"], eventsWritten: 1, lost: noLosses });
+  });
+
+  it("reports no loss for a shop listed again", async () => {
+    await loadShops(database.db, [testShop("plain", { listed: false })]);
+    const summary = await loadShops(database.db, [testShop("plain")]);
+    expect(summary).toMatchObject({ updated: ["plain"], lost: noLosses });
+  });
+
+  it("reports no loss for a shop left out of the file", async () => {
+    await loadShops(database.db, [testShop("plain"), withEvents]);
+    const summary = await loadShops(database.db, [testShop("plain")]);
+    expect(summary).toMatchObject({ notInFile: ["game-night"], lost: noLosses });
+  });
+});
+
 describe("importShopFile", () => {
   async function shopFile(name: string, entries: unknown): Promise<string> {
     const path = join(folder, name);
@@ -200,6 +310,7 @@ describe("importShopFile", () => {
       unchanged: 0,
       notInFile: [],
       eventsWritten: 2,
+      lost: noLosses,
       peakMemoryMb,
     };
     expect(await importShopFile(database.db, path)).toEqual({
@@ -224,6 +335,31 @@ describe("importShopFile", () => {
     expect(await runs()).toMatchObject([{ status: "succeeded" }, { status: "succeeded" }]);
   });
 
+  it("logs the shops that lost something with the run's counts and still loads the file", async () => {
+    await importShopFile(
+      database.db,
+      await shopFile("shops.json", [testShop("plain"), withEvents]),
+    );
+    const emptied = await shopFile("emptied.json", [
+      testShop("plain", { listed: false }),
+      withoutSchedule,
+    ]);
+
+    const lost = { hours: ["game-night"], weeklyEvents: ["game-night"], listing: ["plain"] };
+    expect(await importShopFile(database.db, emptied)).toMatchObject({
+      status: "succeeded",
+      counts: { updated: ["plain", "game-night"], lost },
+    });
+    expect(await runs()).toMatchObject([
+      { status: "succeeded" },
+      { status: "succeeded", fileUri: emptied, counts: { lost }, error: null },
+    ]);
+    const [gameNight, plain] = await shops();
+    expect(gameNight).toMatchObject({ hours: null, listed: true });
+    expect(plain).toMatchObject({ listed: false });
+    expect(await events()).toEqual([]);
+  });
+
   it("logs a failed row and changes nothing when the file fails its check", async () => {
     await importShopFile(database.db, await shopFile("shops.json", [testShop("plain")]));
     const before = { shops: await shops(), events: await events() };
@@ -241,6 +377,46 @@ describe("importShopFile", () => {
     expect(await runs()).toMatchObject([
       { status: "succeeded" },
       { status: "failed", fileUri: bad, counts: { peakMemoryMb }, error },
+    ]);
+  });
+});
+
+describe("describeShopLosses", () => {
+  it("says nothing when no shop lost anything", () => {
+    expect(describeShopLosses(noLosses)).toEqual([]);
+  });
+
+  it.each([
+    [{ hours: ["board-wipe-owasso"] }, "1 shop lost hours: board-wipe-owasso"],
+    [
+      { hours: ["board-wipe-owasso", "dice-addiction-tulsa"] },
+      "2 shops lost hours: board-wipe-owasso, dice-addiction-tulsa",
+    ],
+    [{ weeklyEvents: ["board-wipe-owasso"] }, "1 shop lost weekly events: board-wipe-owasso"],
+    [
+      { weeklyEvents: ["board-wipe-owasso", "dice-addiction-tulsa"] },
+      "2 shops lost weekly events: board-wipe-owasso, dice-addiction-tulsa",
+    ],
+    [{ listing: ["board-wipe-owasso"] }, "1 shop lost its listing: board-wipe-owasso"],
+    [
+      { listing: ["board-wipe-owasso", "dice-addiction-tulsa"] },
+      "2 shops lost their listing: board-wipe-owasso, dice-addiction-tulsa",
+    ],
+  ])("words %o as %j", (lost, line) => {
+    expect(describeShopLosses({ ...noLosses, ...lost })).toEqual([line]);
+  });
+
+  it("gives one line per kind of loss: hours, then weekly events, then listing", () => {
+    expect(
+      describeShopLosses({
+        listing: ["dice-addiction-tulsa"],
+        weeklyEvents: ["board-wipe-owasso", "card-vault-owasso"],
+        hours: ["board-wipe-owasso"],
+      }),
+    ).toEqual([
+      "1 shop lost hours: board-wipe-owasso",
+      "2 shops lost weekly events: board-wipe-owasso, card-vault-owasso",
+      "1 shop lost its listing: dice-addiction-tulsa",
     ]);
   });
 });
