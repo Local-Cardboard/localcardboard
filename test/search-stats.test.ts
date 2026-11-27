@@ -708,18 +708,68 @@ describe("a number in quotes", () => {
     }
   });
 
-  it("finds nothing with any other comparison, with no warning", async () => {
-    for (const text of ['pow<"1"', "tou>'0'", "pt<“9”", 'mv!="0"', 'cmc<"5"', 'pow>="0"']) {
-      const result = await find(`!tarmogoyf ${text}`);
+  // With any other comparison Scryfall reads the whole term as a name word, which drops
+  // the comparison's < > and !, the quote marks and the spaces, and keeps its =. After
+  // t:creature date<2026-11-01, pow>"." and pow<"." give the 19 cards the name word pow
+  // does, pow>"er", pow>"e r" and power>"." power's 17, pow>"der" powder's 2 and
+  // POW>"*" 19; pow>=".", pow<="." and pow!="." find nothing, as no name holds pow=, and
+  // so do pow>"1", pow>"x" and powtou>"."; -pow>"." gives -pow's 18,270, with no warning.
+  // !"Abrupt Decay" pt>"d" and !"Ulvenwald Captive" pt>"ive" find the card, and
+  // !"Abrupt Decay" -pt>"." nothing (Nov 26, 2026; research note §2, "Numbers in
+  // quotes").
+  it("reads the term as a name word with any other comparison", async () => {
+    const ulvenwald = "Ulvenwald Captive // Ulvenwald Abomination";
+    for (const [text, expected] of [
+      ['pt>"."', ["Abrupt Decay", ulvenwald]],
+      ["pt<'.'", ["Abrupt Decay", ulvenwald]],
+      ['pt>" "', ["Abrupt Decay", ulvenwald]],
+      ['pt>"d"', ["Abrupt Decay"]],
+      ["PT>“IVE”", [ulvenwald]],
+      ['pt>="."', []],
+      ['pt<="."', []],
+      ['pt!="."', []],
+      ['pt>"1"', []],
+      ['powtou>"."', []],
+      ['!"Abrupt Decay" -pt>"."', []],
+      ['!tarmogoyf -pt>"."', ["Tarmogoyf"]],
+      ['!tarmogoyf pow<"1"', []],
+    ] as const) {
+      const result = await find(text);
       expect(
         result.cards.map((card) => card.name),
         text,
-      ).toEqual([]);
+      ).toEqual(expected);
       expect(result.warnings, text).toEqual([]);
     }
-    expect(await names('!"Nissa, Steward of Elements" loy<"5"')).toEqual([]);
-    // A minus sign means "not", as Scryfall's syntax guide says (research note §2).
-    expect(await names('!tarmogoyf -pow>"1"')).toEqual(["Tarmogoyf"]);
+  });
+
+  // cn matches a quoted value with : or = as a whole collector number, and we load no
+  // euro prices, yet Scryfall reads these as the rest: after t:creature
+  // date<2026-11-01, cn>"." and cn<"." give the name word cn's 7 cards, cn>"ish" Arctic
+  // Nishoba alone, cn>="." none and number>"." none, as the name word number does; and
+  // eur>"." gives the name word eur's 35, Amateur Auteur among them (Nov 26, 2026).
+  it("reads cn's and eur's the same way", async () => {
+    const tarmogoyf = statsLines.find((line) => line.includes('"name": "Tarmogoyf"'))!;
+    await loadPrintings(database, [
+      editedLine(tarmogoyf, 1, { name: "Arctic Nishoba", oracle_id: syntheticId(300) }),
+      editedLine(tarmogoyf, 2, { name: "Amateur Auteur", oracle_id: syntheticId(301) }),
+    ]);
+    for (const [text, expected] of [
+      ['cn>"."', ["Arctic Nishoba"]],
+      ['cn<"."', ["Arctic Nishoba"]],
+      ['cn>"ish"', ["Arctic Nishoba"]],
+      ['number>"."', []],
+      ['cn>="."', []],
+      ['eur>"."', ["Amateur Auteur"]],
+      ["tix<'.'", []],
+    ] as const) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(expected);
+      expect(result.warnings, text).toEqual([]);
+    }
   });
 
   it("reads mv's even and odd in quotes, as Scryfall does", async () => {

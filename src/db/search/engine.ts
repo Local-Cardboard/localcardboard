@@ -21,7 +21,7 @@ import {
   type Span,
   type Term,
 } from "@/lib/search/reader";
-import { canonicalValue, readsNoNumber, type Treatment } from "@/lib/search/words";
+import { asNameWord, canonicalValue, readsNoNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
 import { cardShapeWords } from "./card-shapes";
 import { cheapestWords } from "./cheapest";
@@ -477,7 +477,10 @@ function copySide(copyCondition: CopyCondition, side: Side): SQL {
 
 function termCondition(term: Term, side: Side, context: SearchContext): SQL {
   // A number word's value in quotes or with a plus sign: the words module ignored it with
-  // : or =, and with any other comparison it finds nothing, as on Scryfall.
+  // : or =. With any other comparison, as on Scryfall, the term is a name word when the
+  // value is in quotes (pow>"er" is power), and finds nothing when it has a plus sign.
+  const nameWord = asNameWord(term);
+  if (nameWord) return termCondition(nameWord, side, context);
   if (readsNoNumber(term)) return sql`false`;
   const makeCopyCondition = copyConditionMaker(term);
   if (makeCopyCondition) return copySide(makeCopyCondition(term), side);

@@ -2,13 +2,16 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { syntheticId } from "./scryfall-fixtures";
 import {
   copyLines,
+  editedLine,
   idIn,
   loadPrices,
   loadPrintings,
   loadStock,
   printingId,
+  searchLine,
   searchLines,
   testShops,
 } from "./search-fixtures";
@@ -283,10 +286,12 @@ describe("as number words", () => {
     }
   });
 
-  it("ignore a value in quotes with : or =, and find nothing with it otherwise", async () => {
-    // Scryfall (Nov 24, 2026): t:pest usd="1" is ignored ("Unknown keyword “usd”"), and
-    // usd>"1", usd>'1' and usd>“1” find nothing, with no warning, as do usd<"1" and
-    // usd!="1".
+  it("ignore a value in quotes with : or =, and read the term as a name word otherwise", async () => {
+    // Scryfall: t:pest usd="1" is ignored ("Unknown keyword “usd”"), and usd>"1",
+    // usd>'1' and usd>“1” find nothing, with no warning, as do usd<"1" and usd!="1" (Nov
+    // 24, 2026); t:creature date<2026-11-01 usd>"." and usd<"." give the 22 cards of the
+    // name word usd, Callous Deceiver among them (Nov 26, 2026; research note §2,
+    // "Numbers in quotes").
     await expectIgnored('usd="1.93"', 'usd: "1.93" is in quotes');
     await expectIgnored("shopprice:'1.93'", 'shopprice: "1.93" is in quotes');
     for (const text of ['shock usd>"1"', "shock usd>'1'", "shock shopprice>“1”"]) {
@@ -294,6 +299,17 @@ describe("as number words", () => {
       expect(result.cards, text).toEqual([]);
       expect(result.warnings, text).toEqual([]);
     }
+    const deceiver = editedLine(searchLine("Shock"), 1, {
+      name: "Callous Deceiver",
+      oracle_id: syntheticId(300),
+    });
+    await loadPrintings(database, [deceiver]);
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: syntheticId(1) }]);
+    expect(await shown('usd>"."')).toEqual([["Callous Deceiver", true, ["test-downtown"]]]);
+    expect(await shown("usd<'.' include:unstocked")).toEqual([
+      ["Callous Deceiver", true, ["test-downtown"]],
+    ]);
+    expect(await shown('usd>="." include:unstocked')).toEqual([]);
   });
 });
 
