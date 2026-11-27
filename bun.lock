@@ -44,6 +44,7 @@
         "outtrue": "0.2.0",
         "oxfmt": "0.79.0",
         "oxlint": "1.94.0",
+        "postcss": "8.5.32",
         "simple-git-hooks": "2.14.0",
         "tailwindcss": "4.3.5",
         "tsrs": "7.1.0-beta.tsrs4",
