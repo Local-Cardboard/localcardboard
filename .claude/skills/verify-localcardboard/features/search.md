@@ -39,6 +39,7 @@ Preconditions:
 - **Refused.** Run `$V search '(order:cmc bolt)'`. Exit code 1 and `Refused: order: may not be used inside brackets.`
 - **Hidden tag.** Run `$V search 'art:squirrel include:unstocked'` and confirm it finds cards. Read the ID with `$V sql squirrel-tag "SELECT id FROM tag WHERE kind = 'art' AND slug = 'squirrel'"`. Repeat with `$V search --hide <tag-id> 'art:squirrel include:unstocked'`. Expect exit 1, `Refused: Every search word was ignored, so there's nothing to search for.`, and the hidden-tag reason under `Ignored:`.
 - **Too long.** Run `$V search "$(printf 'a%.0s' $(seq 1001))"`. Exit code 1 and a `Refused:` line that names the 1,000-character limit.
+- **Wrong flag.** Run `$V search --help bolt`, then `$V search --hide zzz 'art:squirrel'`. Each exits 1 with one `search:` line naming the flag (`Unknown option '--help'`, `--hide takes a Scryfall tag ID, not zzz`), and no card lines.
 
 ## Gotchas
 

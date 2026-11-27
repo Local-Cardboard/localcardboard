@@ -1128,7 +1128,7 @@ function today(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-async function main(data: MainData): Promise<void> {
+function readOptions() {
   // parseArgs refuses a value after --text that starts with a minus sign, but takes
   // --text=<value> whole.
   const given = process.argv.slice(2);
@@ -1160,6 +1160,20 @@ async function main(data: MainData): Promise<void> {
   if (!Number.isSafeInteger(workers) || workers < 1) {
     throw new TypeError(`--workers takes a whole number from 1, not ${values.workers}`);
   }
+  return { values, scope, most, one, recordFile, workers };
+}
+
+async function main(data: MainData): Promise<void> {
+  let options: ReturnType<typeof readOptions>;
+  try {
+    options = readOptions();
+  } catch (error) {
+    // A wrong flag gets one line; a crash in the proof itself keeps its stack trace.
+    console.error(`prove:search-text: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+    return;
+  }
+  const { values, scope, most, one, recordFile, workers } = options;
   if (values["inputs-hash"]) {
     console.log(data.inputsSha256);
     return;
