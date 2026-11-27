@@ -1,7 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isTestArgv, isTestCommand } from "../.claude/hooks/card-database-tests.mjs";
 
@@ -100,75 +100,214 @@ describe("isTestArgv", () => {
   });
 });
 
-// The real script, with its run folder in a temporary one and a psql on PATH that
-// says the run's database is there, so `run` goes as far as it would after launch.
-// The npm and npx there say they ran, in place of a real test run.
-describe("lcb-verify.sh run", () => {
+// The real script, with its run folder in a temporary one and stubs on PATH for every
+// tool it would reach a database or a test run with: a psql that says the run's database
+// is there (unless `database` is false) and names any other statement it is given, and an
+// npm, npx and dropdb that say they ran.
+describe("lcb-verify.sh", () => {
   const script = resolve(".claude/skills/verify-localcardboard/scripts/lcb-verify.sh");
+  const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const name = basename(root)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "_");
+  const runDatabase = `lcb_verify_${name}`;
   const refusal =
     "lcb-verify: run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify\n";
   let folder: string;
   let runs: string;
   let bin: string;
+  // The fake dev sites a test started, stopped after it whatever cleanup did.
+  let sites: number[];
 
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), "lcb-verify-"));
     runs = join(folder, "runs");
     bin = join(folder, "bin");
+    sites = [];
     mkdirSync(bin);
-    writeFileSync(join(bin, "psql"), "#!/bin/sh\necho 1\n", { mode: 0o755 });
-    for (const name of ["npm", "npx"]) {
-      writeFileSync(join(bin, name), '#!/bin/sh\necho "ran $0 $*"\n', { mode: 0o755 });
+    writeFileSync(
+      join(bin, "psql"),
+      '#!/bin/sh\ncase "$*" in\n*pg_database*) [ -n "$FAKE_DATABASE" ] && echo 1 ;;\n*) echo "ran psql $*" ;;\nesac\n',
+      { mode: 0o755 },
+    );
+    for (const tool of ["npm", "npx", "dropdb"]) {
+      writeFileSync(join(bin, tool), '#!/bin/sh\necho "ran $0 $*"\n', { mode: 0o755 });
     }
   });
 
   afterEach(() => {
+    for (const pid of sites) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // Already stopped.
+      }
+    }
     rmSync(folder, { recursive: true, force: true });
   });
 
-  const run = (args: string[], { database = true } = {}) => {
-    const PATH = database ? `${bin}:${process.env.PATH}` : process.env.PATH;
-    const ran = spawnSync("bash", [script, "run", ...args], {
+  const lcbVerify = (args: string[], { database = true } = {}) => {
+    const ran = spawnSync("bash", [script, ...args], {
       encoding: "utf8",
-      env: { ...process.env, PATH, LCB_VERIFY_HOME: runs, PGHOST: join(folder, "no-server") },
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        FAKE_DATABASE: database ? "1" : "",
+        LCB_VERIFY_HOME: runs,
+        PGHOST: join(folder, "no-server"),
+      },
       timeout: 30_000,
     });
     return { code: ran.status, stdout: ran.stdout, stderr: ran.stderr };
   };
+  const run = (args: string[], options?: { database?: boolean }) =>
+    lcbVerify(["run", ...args], options);
   const kept = () =>
     readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((path) =>
       path.startsWith("runs"),
     );
+  const runFolder = () => join(runs, name);
 
-  it("refuses a test command, runs nothing and keeps no evidence", () => {
-    for (const command of [
-      ["npm", "test"],
-      ["npx", "vitest", "run", "test/skills.test.ts"],
-      ["bash", "-c", "npm test"],
-    ]) {
-      expect(run(["bad", "--", ...command])).toEqual({ code: 1, stdout: "", stderr: refusal });
+  // A process in its own process group, as launch --web starts the dev site, with its
+  // folder `cwd`; its parent exits at once, as launch's does.
+  const startSite = (cwd: string) => {
+    const started = "setsid sleep 60 </dev/null >/dev/null 2>&1 & echo $!";
+    const pid = Number(execFileSync("bash", ["-c", started], { cwd, encoding: "utf8" }).trim());
+    sites.push(pid);
+    return pid;
+  };
+  // Gone, or a zombie its new parent has yet to collect, is stopped.
+  const running = (pid: number) => {
+    try {
+      return !/^\d+ \(.*\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    } catch {
+      return false;
     }
-    expect(kept()).toEqual([]);
-  });
+  };
+  // A run folder as launch --web leaves it: state naming the dev site, logs and evidence.
+  const launched = (sitePid: number) => {
+    mkdirSync(join(runFolder(), "evidence"), { recursive: true });
+    writeFileSync(
+      join(runFolder(), "state"),
+      `MODE=empty\nHEAD=0000000\nWEB_PID=${sitePid}\nWEB_PORT=3100\n`,
+    );
+    for (const log of ["migrate.log", "seed.log", "web.log"]) {
+      writeFileSync(join(runFolder(), log), "");
+    }
+    writeFileSync(join(runFolder(), "evidence", "01-search.txt"), "kept");
+  };
 
-  it("refuses a test command before looking for the run's database", () => {
-    expect(run(["bad", "--", "npm", "test"], { database: false })).toEqual({
-      code: 1,
-      stdout: "",
-      stderr: refusal,
+  describe("run", () => {
+    it("refuses a test command, runs nothing and keeps no evidence", () => {
+      for (const command of [
+        ["npm", "test"],
+        ["npx", "vitest", "run", "test/skills.test.ts"],
+        ["bash", "-c", "npm test"],
+      ]) {
+        expect(run(["bad", "--", ...command])).toEqual({ code: 1, stdout: "", stderr: refusal });
+      }
+      expect(kept()).toEqual([]);
+    });
+
+    it("refuses a test command before looking for the run's database", () => {
+      expect(run(["bad", "--", "npm", "test"], { database: false })).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: refusal,
+      });
+    });
+
+    it("runs any other command and keeps its evidence", () => {
+      expect(run(["ok", "--", "echo", "hello"])).toMatchObject({ code: 0, stdout: "hello\n" });
+      const files = kept().filter((path) => path.endsWith(".txt"));
+      expect(files).toEqual([expect.stringMatching(/\/evidence\/01-ok\.txt$/)]);
+      expect(readFileSync(join(folder, files[0] ?? ""), "utf8")).toMatch(
+        /^\$ echo hello\n[\s\S]*--- stdout ---\nhello\n/,
+      );
+      expect(run(["search", "--", "npm", "run", "-s", "search", "--", "bolt"])).toMatchObject({
+        code: 0,
+        stdout: `ran ${join(bin, "npm")} run -s search -- bolt\n`,
+      });
     });
   });
 
-  it("runs any other command and keeps its evidence", () => {
-    expect(run(["ok", "--", "echo", "hello"])).toMatchObject({ code: 0, stdout: "hello\n" });
-    const files = kept().filter((path) => path.endsWith(".txt"));
-    expect(files).toEqual([expect.stringMatching(/\/evidence\/01-ok\.txt$/)]);
-    expect(readFileSync(join(folder, files[0] ?? ""), "utf8")).toMatch(
-      /^\$ echo hello\n[\s\S]*--- stdout ---\nhello\n/,
-    );
-    expect(run(["search", "--", "npm", "run", "-s", "search", "--", "bolt"])).toMatchObject({
+  it("search runs npm run search on the run's database and keeps it as evidence", () => {
+    expect(lcbVerify(["search", "--page", "2", "bolt"])).toMatchObject({
       code: 0,
-      stdout: `ran ${join(bin, "npm")} run -s search -- bolt\n`,
+      stdout: `ran ${join(bin, "npm")} run -s search -- --page 2 bolt\n`,
+    });
+    expect(readFileSync(join(runFolder(), "evidence", "01-search.txt"), "utf8")).toMatch(
+      `database: ${runDatabase}  commit: `,
+    );
+  });
+
+  it("sql runs one statement on the run's database, and takes nothing else", () => {
+    expect(lcbVerify(["sql", "shop-rows", "SELECT slug FROM shop"])).toMatchObject({
+      code: 0,
+      stdout: `ran psql -X -d ${runDatabase} -v ON_ERROR_STOP=1 -c SELECT slug FROM shop\n`,
+    });
+    expect(kept().filter((path) => path.endsWith(".txt"))).toEqual([
+      expect.stringMatching(/\/evidence\/01-shop-rows\.txt$/),
+    ]);
+    expect(lcbVerify(["sql", "shop-rows"])).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: "lcb-verify: sql takes a label and one statement\n",
+    });
+  });
+
+  it("env names the run's database for a shell", () => {
+    expect(lcbVerify(["env"])).toEqual({
+      code: 0,
+      stdout: `export PGHOST=${join(folder, "no-server")} DATABASE_URL=postgresql:///${runDatabase}\n`,
+      stderr: "",
+    });
+  });
+
+  it("doctor says when the run's database is missing", () => {
+    expect(lcbVerify(["doctor"], { database: false })).toEqual({
+      code: 1,
+      stdout: [
+        `checkout   ${root}`,
+        `run folder ${runFolder()}`,
+        `database   MISSING: ${runDatabase} (run 'launch')`,
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+  });
+
+  describe("cleanup", () => {
+    it("stops the dev site's process group, drops the database and keeps only the evidence", () => {
+      const site = startSite(root);
+      launched(site);
+      expect(lcbVerify(["cleanup"])).toEqual({
+        code: 0,
+        stdout: [
+          `stopped the dev site (process group ${site})`,
+          `ran ${join(bin, "dropdb")} ${runDatabase}`,
+          `dropped ${runDatabase}`,
+          `evidence kept in ${join(runFolder(), "evidence")}`,
+          "",
+        ].join("\n"),
+        stderr: "",
+      });
+      expect(running(site)).toBe(false);
+      expect(readdirSync(runFolder(), { recursive: true })).toEqual([
+        "evidence",
+        join("evidence", "01-search.txt"),
+      ]);
+    });
+
+    it("leaves a process that isn't this checkout's running, and drops no database that isn't there", () => {
+      const other = startSite(folder);
+      launched(other);
+      expect(lcbVerify(["cleanup"], { database: false })).toEqual({
+        code: 0,
+        stdout: `evidence kept in ${join(runFolder(), "evidence")}\n`,
+        stderr: "",
+      });
+      expect(running(other)).toBe(true);
     });
   });
 });
