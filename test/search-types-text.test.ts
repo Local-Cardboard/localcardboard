@@ -731,6 +731,23 @@ describe("kw: (keyword abilities)", () => {
 });
 
 describe("ft: (flavour text)", () => {
+  it("validates the pattern after expanding typed æ", async () => {
+    const card = '!"A Good Day to Die"';
+    const valid = await find(`${card} ft:/[æ-z]/`);
+    expect(valid.warnings).toEqual([]);
+    expect(valid.cards.map((printing) => printing.name)).toEqual(["A Good Day to Die"]);
+
+    const invalid = await find(`${card} ft:/[z-æ]/`);
+    expect(invalid.warnings).toMatchObject([
+      {
+        text: "ft:/[z-æ]/",
+        kind: "invalid",
+        reason: "invalid pattern: invalid character range",
+      },
+    ]);
+    expect(invalid.cards.map((printing) => printing.name)).toEqual(["A Good Day to Die"]);
+  });
+
   it.each(["ft:æther", "ft:/æther/"])(
     "reads typed æ as ae in flavour text with %s",
     async (word) => {

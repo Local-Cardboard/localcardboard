@@ -140,6 +140,11 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
     ELSE EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE ${match}) END)`;
 }
 
+export function textPattern(value: string): string {
+  // A literal Æ expands before pattern parsing, so [æ] reads as [ae] (LOC-86).
+  return postgresPattern(foldAeLigature(marksAsRead(value)));
+}
+
 // True when the text matches the term: a pattern runs over it as written, and a word
 // or phrase matches inside it, whatever its capitals, a run of spaces counting as one.
 // In both, a typed mark is read as Scryfall reads it (marksAsRead): on Scryfall
@@ -154,14 +159,11 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
 // and o:/\u22123:/ date<2026-11-01 none (Nov 24, 2026). A word or phrase is read with its
 // escapes after its marks (escapesAsRead): o:dr\aw is o:draw, and ft:"/\" matches nothing.
 function textMatches(text: SQLWrapper, term: Term): SQL {
-  // A literal Æ expands before pattern parsing, so [æ] reads as [ae] (LOC-86).
-  const value = foldAeLigature(marksAsRead(term.value));
+  const value =
+    term.form === "regex" ? textPattern(term.value) : foldAeLigature(marksAsRead(term.value));
   const reachesMinusSigns = term.form === "regex" || /[-−]/.test(value);
   const searched = term.word === "o" && reachesMinusSigns ? sql`replace(${text}, '−', '-')` : text;
-  if (term.form === "regex") {
-    const pattern = postgresPattern(value);
-    return sql`${searched} ~ ${pattern}`;
-  }
+  if (term.form === "regex") return sql`${searched} ~ ${value}`;
   const typed = escapesAsRead(value);
   if (typed === null) return sql`false`;
   const inside = `%${likeEscaped(typed.replace(/\s+/g, " "))}%`;
