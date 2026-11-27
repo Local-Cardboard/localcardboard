@@ -47,6 +47,16 @@ web_alive() {
   [ -n "$pid" ] && [ -d "/proc/$pid" ] && [ "$(readlink "/proc/$pid/cwd")" = "$ROOT" ]
 }
 
+# createdb -T refuses while another session is connected to the source, and only
+# after Postgres itself has waited up to 5 seconds for it to leave: four tries wait
+# about 20 seconds in all.
+template_copy() {
+  for _ in 1 2 3 4; do
+    createdb -T "$SOURCE_DB" "$DB" 2>/dev/null && return
+  done
+  return 1
+}
+
 launch() {
   local mode=clone web=0
   for arg in "$@"; do
@@ -65,15 +75,19 @@ launch() {
       die "no database $SOURCE_DB to copy: use --fresh (downloads the card data) or --empty"
     fi
     if [ "$mode" = clone ]; then
-      # A template copy takes seconds but needs the source idle; a dump works while
-      # something else is connected to it. The new database gets its extensions from
-      # template1, owned by postgres, so the dump leaves out what only their owner may
-      # write: their comments and PostGIS's spatial_ref_sys rows, which template1 has
-      # already.
-      if createdb -T "$SOURCE_DB" "$DB" 2>/dev/null; then
+      if template_copy; then
         say "copied $SOURCE_DB to $DB"
       else
+        say "$SOURCE_DB is in use, so launch copies it with pg_dump (1 to 1.5 minutes). Connected to it:"
+        psql -X -d postgres -At -c "SELECT pid, backend_start::timestamp(0), application_name
+          FROM pg_stat_activity WHERE datname = '$SOURCE_DB' ORDER BY backend_start" |
+          while IFS='|' read -r pid since client; do
+            say "  pid $pid  ${client:-(no name)}  since $since"
+          done
         createdb "$DB"
+        # The new database gets its extensions from template1, owned by postgres, so the
+        # dump leaves out what only their owner may write: their comments and PostGIS's
+        # spatial_ref_sys rows, which template1 has already.
         if ! pg_dump --no-comments --exclude-table-data=public.spatial_ref_sys -d "$SOURCE_DB" |
           psql -X -q -d "$DB" -v ON_ERROR_STOP=1 >/dev/null; then
           dropdb "$DB"
