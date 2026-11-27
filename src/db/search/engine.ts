@@ -214,7 +214,7 @@ export async function searchWithTimeLimit(
       return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
     }
     // Then brackets that don't pair, as on Scryfall, which names a display option inside a
-    // `(` left open first (decision 140).
+    // `(` left open first (decision 141).
     const unpaired = unpairedBracket(reading);
     if (unpaired) return refuse("unpaired-bracket", unpairedMessage(unpaired, reading.unclosed));
     const order = resultOrder(displayOptions.order, displayOptions.direction);

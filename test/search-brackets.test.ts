@@ -4,7 +4,7 @@ import { setDisplayOption } from "@/lib/search/display-options";
 import { database, expectPlaced, names, searchData } from "./search-data";
 import { searchLines } from "./search-fixtures";
 
-// Brackets that don't pair (LOC-122, decision 140; research note §2, "Brackets that
+// Brackets that don't pair (LOC-122, decision 141; research note §2, "Brackets that
 // don't pair"). Scryfall refuses a search with a ) that closes nothing or a ( left open,
 // "Your search contains unclosed parentheses.", and so does search, with the brackets as
 // the reader reads them. Which ( is a bracket and which runs on in a name word is the
@@ -107,13 +107,18 @@ describe("brackets that don't pair", () => {
     );
   });
 
-  it("are closed by a sort the selector sets, and the search runs", async () => {
+  it("are closed by a display option the selector writes at the end, and the search runs", async () => {
     const sorted = setDisplayOption("(t:instant", "order", "usd");
     expect(sorted).toBe("(t:instant) order:usd");
     expect(await names(sorted)).toEqual(await names("t:instant order:usd"));
     const shown = setDisplayOption("t:instant (shock or bolt", "include", "unstocked");
     expect(shown).toBe("t:instant (shock or bolt) include:unstocked");
     expect((await search(database.db, { text: shown })).ok).toBe(true);
+    // Writing over a term already there leaves the rest as typed, so the search stays
+    // refused.
+    const rewritten = setDisplayOption("order:name (t:instant", "order", "usd");
+    expect(rewritten).toBe("order:usd (t:instant");
+    expect(await search(database.db, { text: rewritten })).toMatchObject(LEFT_OPEN);
   });
 });
 

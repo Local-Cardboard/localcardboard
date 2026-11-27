@@ -158,7 +158,7 @@ export type UnpairedBracket = "(" | ")";
 // nothing, or else a `(` left open at the end. A `(` a name word runs on through is none
 // (nameWordEnd), nor is a bracket inside quotes or a pattern. Scryfall refuses such a
 // search, "Your search contains unclosed parentheses.", and search refuses it too (Nov 27,
-// 2026; LOC-122, decision 140). The reader reads on: it skips the `)`, and `unclosed`
+// 2026; LOC-122, decision 141). The reader reads on: it skips the `)`, and `unclosed`
 // keeps the `(` for the display options module to close.
 export function unpairedBracket(
   reading: Pick<SyntaxReading, "skipped" | "unclosed">,

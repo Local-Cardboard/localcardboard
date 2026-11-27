@@ -555,7 +555,7 @@ it("keeps unclosedOf and readSyntax equivalent to readAnyLength on every text of
   expect(wrong).toEqual([]);
 });
 
-// Search refuses a text whose brackets don't pair (decision 140). The set and clear
+// Search refuses a text whose brackets don't pair (decision 141). The set and clear
 // properties compare parts, and a ) that closes nothing is skipped text, so they don't see
 // an edit that leaves one (LOC-123).
 it("never sets or clears a display option into brackets that don't pair, on every text of two pieces", () => {
