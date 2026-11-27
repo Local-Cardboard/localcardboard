@@ -28,13 +28,13 @@ $V launch          # the database only: enough for search, stock and imports
 $V launch --web    # the database and the dev site
 ```
 
-- The database is `lcb_verify_<name>`, where the name is the checkout folder's in lower case with every other character turned into `_` (`doctor` prints it), a copy of the development database `localcardboard` (about 110,000 printings, 16 shops, made-up stock at each). The copy takes 8 to 20 seconds. While another session is connected to `localcardboard`, launch waits up to 20 seconds for it to leave, then copies it with `pg_dump` instead, which takes 1 to 1.5 minutes. Before the dump it lists the sessions still connected: each one's pid, client name and connection time. A copy that fails is dropped and launch exits 1. `LCB_VERIFY_SOURCE_DB` names another database to copy.
+- The database is `lcb_verify_<name>`, where the name is the checkout folder's in lower case with every other character turned into `_` (`doctor` prints it), a copy of the development database `localcardboard` (about 110,000 printings, 16 shops, made-up stock at each). The copy takes 8 to 20 seconds. While another session is connected to `localcardboard`, launch waits up to 20 seconds for it to leave, then copies it with `pg_dump` instead, which takes 1 to 1.5 minutes. Before the dump it lists the sessions still connected: each one's pid, client name and connection time. A template copy refused for any other reason stops launch with `createdb`'s own error. A copy that fails is dropped and launch exits 1. `LCB_VERIFY_SOURCE_DB` names another database to copy.
 - Launch then runs this checkout's `db:migrate`, so a migration under test is applied to the copy and never to `localcardboard`.
 - `--empty` starts instead from an empty database with this checkout's migrations and the shop file loaded: no cards, no stock. Use it for an import's first run.
 - `--fresh` builds everything from nothing on a machine with no development database: migrations, `import:shops`, `import:scryfall`, `import:prices`, `import:tags`, `dev-stock`. It downloads Scryfall's and MTGJSON's files (about 150 MB) and takes about three and a half minutes. Don't use it where a development database exists.
 - `--web` starts `next dev` on the first free port from 3100 to 3199, bound to 127.0.0.1. It never uses port 3000, which is the dev site Ronny looks at.
 - Ready is the last block launch prints, which is `doctor`'s: migrations `N applied of N`, row counts above 0 for what the journey needs, and for the site a `dev site http://127.0.0.1:<port>` line. Launch waits for the home screen to answer 200 before it prints that.
-- Running launch again keeps the database and applies any new migration. Run it again after adding one.
+- Running launch again keeps the database and applies any new migration. Run it again after adding one. A database whose launch stopped before it finished isn't kept: launch says to run `cleanup` first.
 
 Teardown is `$V cleanup` (below).
 
@@ -107,7 +107,7 @@ Run cleanup after a failed attempt too. Then check: `$V doctor` says the databas
 ## Limits
 
 - One run per checkout. Two agents in one checkout would share the database; work in separate worktrees.
-- Postgres here gives non-superusers 17 of its 20 connections, as `superuser_reserved_connections` keeps 3. Every agent shares those 17. Don't run several searches at once from one run alongside tests in another.
+- Postgres here gives non-superusers 17 of its 20 connections, as `superuser_reserved_connections` keeps 3. Every agent shares those 17. Don't run several searches at once from one run alongside tests in another. While all 17 are taken, a command that asks Postgres stops with psql's `remaining connection slots are reserved` error instead of calling a database missing; run it again once a slot is free.
 - `side-by-side` without `--ours`, `scryfall:search`, and the nightly imports call Scryfall or MTGJSON. Read `docs/agents/scryfall.md` first, and run each at most once per proof.
 - There is no search, card or shop screen yet. When one is added, add its feature file and drive it with `page` and agent-browser.
 - Keep this skill and the feature map current with `/maintain-verification-skill`.

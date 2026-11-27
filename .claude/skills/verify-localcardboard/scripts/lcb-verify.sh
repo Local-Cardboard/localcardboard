@@ -27,7 +27,12 @@ set_state() {
   sed -i "/^$1=/d" "$STATE"
   say "$1=$2" >>"$STATE"
 }
-db_exists() { [ "$(psql -X -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = '$1'")" = 1 ]; }
+db_exists() {
+  local found
+  found=$(psql -X -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = '$1'") ||
+    die "couldn't ask Postgres whether $1 is there (psql's error is above)"
+  [ "$found" = 1 ]
+}
 need_launch() { db_exists "$DB" || die "no database $DB: run 'lcb-verify.sh launch' first"; }
 in_db() { psql -X -d "$DB" -v ON_ERROR_STOP=1 -At "$@"; }
 # The next numbered evidence file, without its extension: 03-<label>. The numbers go on
@@ -51,8 +56,16 @@ web_alive() {
 # after Postgres itself has waited up to 5 seconds for it to leave: four tries wait
 # about 20 seconds in all.
 template_copy() {
+  local error
   for _ in 1 2 3 4; do
-    createdb -T "$SOURCE_DB" "$DB" 2>/dev/null && return
+    error=$(createdb -T "$SOURCE_DB" "$DB" 2>&1) && return
+    case $error in
+    *"is being accessed by other users"*) ;;
+    *)
+      say "$error" >&2
+      die "createdb couldn't copy $SOURCE_DB to $DB (its error is above)"
+      ;;
+    esac
   done
   return 1
 }
@@ -69,6 +82,8 @@ launch() {
   done
   mkdir -p "$EVIDENCE"
   if db_exists "$DB"; then
+    [ -n "$(state MODE)" ] ||
+      die "database $DB is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'"
     say "database $DB is already there; kept as it is ('cleanup' first for a new one)"
   else
     if [ "$mode" = clone ] && ! db_exists "$SOURCE_DB"; then
