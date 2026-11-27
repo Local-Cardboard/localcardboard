@@ -10,7 +10,9 @@
 // Checks run on the working tree, so a pushed ref must be HEAD and no code file may have
 // uncommitted changes; otherwise the hook stops instead of checking other content.
 // Which checks run, from the changed paths (code is any file not *.md and not under docs/):
-// - Oxfmt: the changed files, or every file when .oxfmtrc.jsonc changed.
+// - Oxfmt: every file when a format setting changed, otherwise the changed files.
+//   A format setting changes how Oxfmt formats every other file: its config, and the
+//   packages, which pin its version.
 // - Oxlint: every file when a TypeScript file or a lint setting changed, since its
 //   type-aware rules read other files' types; otherwise the changed JavaScript files.
 //   A lint setting is a file Oxlint reads besides the ones it lints: its config, its
@@ -26,6 +28,7 @@ type Check = { name: string; command: string; args: string[] };
 const NO_COMMIT = /^0+$/;
 const TYPESCRIPT = /\.(ts|tsx|mts|cts)$/;
 const JAVASCRIPT = /\.(js|jsx|mjs|cjs)$/;
+const FORMAT_SETTINGS = new Set([".oxfmtrc.jsonc", "package.json", "bun.lock"]);
 const LINT_SETTINGS = new Set([
   "oxlint.config.ts",
   "oxlint-local-rules.mjs",
@@ -134,7 +137,7 @@ function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks:
   const code = all || paths.some(isCode);
   const checks: Check[] = [];
 
-  if (all || changed.has(".oxfmtrc.jsonc")) {
+  if (all || paths.some((path) => FORMAT_SETTINGS.has(path))) {
     checks.push({ name: "format", command: bin("oxfmt"), args: ["--check", "."] });
   } else if (present.length > 0) {
     checks.push({
