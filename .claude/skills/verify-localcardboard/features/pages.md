@@ -23,13 +23,13 @@ Preconditions:
 - **Home screen.** Run `$V page / home`. It prints `GET … -> 200`, and exits 0. The saved HTML contains `<h1>Local Cardboard</h1>` and `Coming soon to Tulsa`; the picture shows the heading and that line.
 - **Missing page.** Run `$V page /no-such-page missing`. It prints `-> 404` and `picture in …/<n>-missing.png`, and exits 1, which is the expected result here. The saved HTML contains `This page could not be found`; the picture shows `404` and that line.
 - **Production build.** Run `$V run build -- npm run -s build`. Exit code 0, `✓ Compiled successfully`, and a route list with `○ /` and `○ /_not-found`, both prerendered as static content.
-- **Serve the build.** Pick a free port from 3100 to 3199, one `ss -ltn 'sport = :<port>'` lists nothing for, such as 3190. Run `$V run start -- sh -c 'npm run -s start -- -H 127.0.0.1 -p 3190 & curl -s --retry 15 --retry-connrefused --retry-delay 1 -o /dev/null -w "/ %{http_code}\n" http://127.0.0.1:3190/; curl -s http://127.0.0.1:3190/ | grep -o "<h1>Local Cardboard</h1>"; curl -s -o /dev/null -w "/no-such-page %{http_code}\n" http://127.0.0.1:3190/no-such-page; fuser -k 3190/tcp; wait'`. Expect `/ 200`, `<h1>Local Cardboard</h1>` and `/no-such-page 404`. Afterwards `ss -ltn 'sport = :3190'` lists nothing.
+- **Serve the build.** Pick a free port from 3100 to 3199, one `ss -ltn 'sport = :<port>'` lists nothing for, such as 3190. Run `$V run start -- sh -c 'setsid npm run -s start -- -H 127.0.0.1 -p 3190 & pid=$!; curl -s --retry 15 --retry-connrefused --retry-delay 1 -o /dev/null -w "/ %{http_code}\n" http://127.0.0.1:3190/; curl -s http://127.0.0.1:3190/ | grep -o "<h1>Local Cardboard</h1>"; curl -s -o /dev/null -w "/no-such-page %{http_code}\n" http://127.0.0.1:3190/no-such-page; kill -- -$pid; wait $pid'`. Expect `/ 200`, `<h1>Local Cardboard</h1>` and `/no-such-page 404`, then exit code 143: the server stopping on the signal the step sends. Afterwards `ss -ltn 'sport = :3190'` lists nothing.
 
 ## Gotchas
 
 - CI builds the site too. The production build recipe proves the build serves the same pages locally.
 - `npm run start` alone listens on every address of the server. Always pass `-H 127.0.0.1` and a port other than 3000.
-- Stopping npm leaves the production server running: stop it by its port, `fuser -k <port>/tcp`, as the recipe does.
+- Stopping npm alone leaves the production server running. The recipe starts it in a process group of its own (`setsid`) and stops that whole group, never a process by its port, which could be another run's.
 - A 200 response can still come back without a picture if the capture failed. Check that the PNG exists and open it before citing it.
 - A route's first load compiles it and can take many seconds. `page` waits; a hand-written `curl` with a short timeout may not.
 - CSS-module class names are renamed when the page is built. Select by role, attribute or `[class*=…]`.

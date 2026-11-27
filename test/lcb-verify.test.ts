@@ -461,9 +461,13 @@ describe("the feature map", () => {
     .map((name) => readFileSync(join(features, name), "utf8").split(/^## /m))
     .flatMap((sections) => sections.filter((section) => section.startsWith("Driving it")))
     .join("\n");
-  // `$V search` is the helper's npm run -s search.
+  // A script counts as driven only inside a command the helper runs, `$V run <label> --
+  // …npm run <script>`, or as `$V search`, the helper's npm run -s search. A sentence that
+  // only names `npm run <script>` doesn't count.
   const driven = new Set(
-    [...steps.matchAll(/(?:npm run (?:-s )?|\$V )([\w:-]+)/g)].map(([, script]) => script),
+    [...steps.matchAll(/\$V run \S+ -- [^`\n]*?npm run (?:-s )?([\w:-]+)|\$V (search) /g)].map(
+      ([, script, search]) => script ?? search,
+    ),
   );
   const scripts = Object.keys(JSON.parse(readFileSync("package.json", "utf8")).scripts);
 
