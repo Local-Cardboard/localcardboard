@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { basename } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { maxWorkersFor } from "./test/local-postgres-workers.js";
@@ -26,10 +27,15 @@ export default defineConfig(async () => ({
     // On Postgres each worker gets a database of its own (test/worker-databases.ts);
     // on PGlite each file has its own. Either way files run in parallel.
     provide: { testDatabase },
-    // No test sends to Scryfall (decision 139): with this set, in every test and every
-    // command a test runs, the HTTP client's real network refuses Scryfall's hosts at
-    // once. A test answers through a fake network or a stand-in server instead.
-    env: { REFUSE_SCRYFALL: "1" },
+    env: {
+      // No test sends to Scryfall (decision 139): with this set, in every test and every
+      // command a test runs, the HTTP client's real network refuses Scryfall's hosts at
+      // once. A test answers through a fake network or a stand-in server instead.
+      REFUSE_SCRYFALL: "1",
+      // A deep proof a test starts takes this lock file, never the machine's heavy-run
+      // lock that real runs share (src/tools/machine-lock.ts, decision 140).
+      HEAVY_RUN_LOCK_FILE: join(tmpdir(), "localcardboard-tests-heavy-run.lock"),
+    },
     globalSetup: ["test/worker-databases.ts"],
     // test/refuse-scryfall.ts first, so the baseline the second takes holds its fetch.
     setupFiles: ["test/refuse-scryfall.ts", "test/worker-database-setup.ts"],

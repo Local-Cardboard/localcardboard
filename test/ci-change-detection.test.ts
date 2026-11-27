@@ -25,9 +25,19 @@ it("runs the search text prover for every file it loads", async () => {
     metafile: true,
     write: false,
   });
+  // The .mjs that builds it, and what the .mjs itself imports from the repository.
+  const entry = await build({
+    entryPoints: ["src/tools/prove-search-text.mjs"],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    packages: "external",
+    metafile: true,
+    write: false,
+  });
   const files = [
     ...Object.keys(metafile.inputs),
-    "src/tools/prove-search-text.mjs",
+    ...Object.keys(entry.metafile.inputs),
     // esbuild reads its paths.
     "tsconfig.json",
     // The Node version the prover builds for and runs on.
