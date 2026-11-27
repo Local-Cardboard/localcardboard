@@ -108,7 +108,11 @@ export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
   await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
 
   return {
-    endpoint: { host: "127.0.0.1", port: (proxy.address() as AddressInfo).port, ca: cert },
+    endpoint: {
+      addresses: ["127.0.0.1"],
+      port: (proxy.address() as AddressInfo).port,
+      ca: cert,
+    },
     hellos,
     arrivals,
     answer(next) {

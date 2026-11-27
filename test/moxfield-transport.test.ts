@@ -98,9 +98,12 @@ describe("the request", () => {
     expect(moxfieldUserAgentProblem()).toBeUndefined();
   });
 
-  it("connects to a test endpoint on the loopback address only", () => {
-    const outside = { ...standIn.endpoint, host: "10.0.0.1" as "127.0.0.1" };
-    expect(() => sendDeckRequest(DECK_ID, { endpoint: outside })).toThrow(/127\.0\.0\.1 or ::1/);
+  it("connects to a test endpoint on loopback addresses only", () => {
+    const outside = "10.0.0.1" as "127.0.0.1";
+    for (const addresses of [[outside], ["127.0.0.1", outside]] as const) {
+      const endpoint = { ...standIn.endpoint, addresses };
+      expect(() => sendDeckRequest(DECK_ID, { endpoint })).toThrow(/127\.0\.0\.1 or ::1/);
+    }
     expect(standIn.hellos).toEqual([]);
   });
 

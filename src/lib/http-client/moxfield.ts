@@ -51,11 +51,13 @@ export type MoxfieldAnswer =
   | { kind: "refused" }
   | { kind: "trouble"; problem: string };
 
+type LoopbackAddress = "127.0.0.1" | "::1";
+
 // A test's own HTTPS server. The request is the one sent to Moxfield, its host name,
-// TLS hello and headers included; only the address it connects to and the certificate
-// it trusts change.
+// TLS hello and headers included; only the addresses it connects to and the certificate
+// it trusts change. Moxfield's host has several addresses, and so can a test's.
 export interface LoopbackEndpoint {
-  host: "127.0.0.1" | "::1";
+  addresses: readonly [LoopbackAddress, ...LoopbackAddress[]];
   port: number;
   ca: string | Buffer;
 }
@@ -103,7 +105,7 @@ export function sendDeckRequest(
   const userAgent = readUserAgent();
   if (!userAgent.ok) throw new Error(userAgent.problem);
   const { endpoint } = options;
-  if (endpoint && endpoint.host !== "127.0.0.1" && endpoint.host !== "::1") {
+  if (endpoint?.addresses.some((address) => address !== "127.0.0.1" && address !== "::1")) {
     throw new Error("A test endpoint is 127.0.0.1 or ::1 only");
   }
 
@@ -119,7 +121,11 @@ export function sendDeckRequest(
           Accept: "application/json",
           "Accept-Encoding": "gzip, deflate, br",
         },
-        ...(endpoint && { port: endpoint.port, ca: endpoint.ca, lookup: lookupAt(endpoint.host) }),
+        ...(endpoint && {
+          port: endpoint.port,
+          ca: endpoint.ca,
+          lookup: lookupAt(endpoint.addresses),
+        }),
       },
       (response) => {
         received.response = response;
@@ -157,11 +163,11 @@ export function sendDeckRequest(
   });
 }
 
-function lookupAt(address: LoopbackEndpoint["host"]): LookupFunction {
-  const family = address === "::1" ? 6 : 4;
+function lookupAt(addresses: LoopbackEndpoint["addresses"]): LookupFunction {
+  const found = addresses.map((address) => ({ address, family: address === "::1" ? 6 : 4 }));
   return (_hostname, options, callback) => {
-    if (options.all) callback(null, [{ address, family }]);
-    else callback(null, address, family);
+    if (options.all) callback(null, found);
+    else callback(null, found[0]!.address, found[0]!.family);
   };
 }
 
