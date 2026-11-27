@@ -14,10 +14,12 @@
 // For each run it prints the p50, p95 and slowest answer in ms, the first answer, the late
 // answers and errors, the load average, the busy cores, and the CPU seconds the server,
 // Postgres and this process used. Then the median and range of the 5 runs' p50 and p95
-// for each kind, beside the target, p95 under 30 ms. It checks the work was done: each
-// answer the endpoint sent in time is suggest's own, each name listed is a card's, and
-// the start of a name finds a name starting so, unless it reads as search syntax. It exits
-// with 1 on an error, a late answer or a failed check: a late answer did no work.
+// for each kind, beside the target, p95 under 30 ms: over every text, then apart over
+// those under 3 letters and digits, whose middle no trigram holds, and the rest
+// (LOC-127). It checks the work was done: each answer the endpoint sent in time is
+// suggest's own, each name listed is a card's, and the start of a name finds a name
+// starting so, unless it reads as search syntax. It exits with 1 on an error, a late
+// answer or a failed check: a late answer did no work.
 //
 // Run it on the full card database with every migration applied, such as
 // verify-localcardboard's copy, on a quiet machine: busy cores well above 2 during a run
@@ -43,6 +45,8 @@ const TARGET_P95_MS = 30;
 const BEST_NAMES = 500;
 const FEWEST_LETTERS = 2;
 const MOST_LETTERS = 8;
+const FEW_LETTERS = 3;
+const LETTER = /[\p{L}\p{N}]/u;
 // Linux's USER_HZ, the unit of the CPU times in /proc.
 const TICKS_PER_SECOND = 100;
 
@@ -76,7 +80,7 @@ function startsOf(name: string): string[] {
   let letters = 0;
   for (const character of name.toLowerCase()) {
     typed += character;
-    if (!/[\p{L}\p{N}]/u.test(character)) continue;
+    if (!LETTER.test(character)) continue;
     letters++;
     if (letters >= FEWEST_LETTERS) starts.push(typed);
     if (letters === MOST_LETTERS) break;
@@ -319,6 +323,11 @@ function summaryLine(kind: Kind, runs: readonly Run[]): string {
   return `  ${kind.padEnd(6)}  p50 ${spread(at(50))}, p95 ${spread(at(95))}`;
 }
 
+function printSummary(label: string, runs: readonly Run[]): void {
+  console.log(`\nmedian of ${RUNS} runs (range)${label}:`);
+  for (const kind of ["cold", "warm", "direct"] as const) console.log(summaryLine(kind, runs));
+}
+
 interface Checks {
   differing: string[];
   notCards: string[];
@@ -402,8 +411,15 @@ async function main(): Promise<number> {
       console.log(runLine(number, runs.at(-1)!));
     }
 
-    console.log(`\nmedian of ${RUNS} runs (range):`);
-    for (const kind of ["cold", "warm", "direct"] as const) console.log(summaryLine(kind, runs));
+    printSummary("", runs);
+    const few = texts.map(
+      ({ text }) => [...text].filter((c) => LETTER.test(c)).length < FEW_LETTERS,
+    );
+    const timesOf = (wanted: boolean) =>
+      runs.map((run) => ({ ...run, times: run.times.filter((_, n) => few[n] === wanted) }));
+    const fewCount = few.filter(Boolean).length;
+    printSummary(` for the ${fewCount} texts under ${FEW_LETTERS} letters`, timesOf(true));
+    printSummary(` for the other ${texts.length - fewCount}`, timesOf(false));
 
     const cardNames = new Set(
       (
