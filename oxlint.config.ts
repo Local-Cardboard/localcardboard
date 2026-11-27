@@ -128,6 +128,9 @@ const dbBoundaries = [
   },
 ];
 
+// The files Next renders a route from: a page, layout, template or default.
+const PAGE_FILES = "src/app/**/{page,layout,template,default}.tsx";
+
 // What Next reads from a page or layout besides its default export
 // (node_modules/next/dist/docs/01-app/03-api-reference: metadata, generate-viewport,
 // generate-static-params, route-segment-config). Knip leaves those files' exports
@@ -355,7 +358,8 @@ export default defineConfig({
       rules: { "no-restricted-imports": ["error", NETWORK_IMPORTS] },
     },
     {
-      files: ["src/{lib,db,imports}/**"],
+      // The server code, Next's pages and route handlers included.
+      files: ["src/{lib,db,imports,tools}/**", PAGE_FILES, "src/app/**/route.ts"],
       excludeFiles: ["src/lib/http-client/index.ts"],
       rules: {
         "local/restricted-globals": ["error", { name: "fetch", message: FETCH_MESSAGE }],
@@ -400,7 +404,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/app/**/{page,layout,template,default}.tsx"],
+      files: [PAGE_FILES],
       rules: {
         "local/restricted-syntax": [
           "error",
