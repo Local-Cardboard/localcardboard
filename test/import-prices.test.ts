@@ -671,14 +671,14 @@ describe.runIf(hasRealPostgres)("npm run import:prices", { timeout: 30_000 }, ()
     expect(await prices()).toEqual([]);
   });
 
-  it("prints what a run loaded, then a night MTGJSON hasn't rebuilt, then that night with --force", async () => {
+  it("prints what a run loaded with every value in one column, then a night MTGJSON hasn't rebuilt, then that night with --force", async () => {
     const loaded = (counts: string) => ({
       status: 0,
       stdout: [
         `import:prices: succeeded, MTGJSON build ${FIXTURE_DATE}`,
-        `  prices     ${counts}`,
-        "  skipped    0 not in our catalogue, 0 for a finish the printing doesn't have",
-        "  odd        0",
+        `  prices      ${counts}`,
+        "  skipped     0 not in our catalogue, 0 for a finish the printing doesn't have",
+        "  odd         0",
         "  peak memory N MB",
         "",
       ].join("\n"),

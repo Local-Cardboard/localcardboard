@@ -1302,7 +1302,7 @@ describe.runIf(hasRealPostgres)("npm run import:tags", { timeout: 30_000 }, () =
     expect(await tags()).toEqual([]);
   });
 
-  it("prints each file's run, each odd line as a warning, then two files no newer", async () => {
+  it("prints each file's run with every value in one column, peak memory's included, each odd line as a warning, then two files no newer", async () => {
     // Elwing, with its one tagging, read as an odd line.
     const oddAt = artTagLines.findIndex((line) => line.includes(tagIds.elwing));
     const artTags = artTagLines.with(oddAt, changedTagLine(tagIds.elwing, { slug: "" }));
@@ -1310,13 +1310,13 @@ describe.runIf(hasRealPostgres)("npm run import:tags", { timeout: 30_000 }, () =
       status: 0,
       stdout: [
         `import:tags: Oracle Tags succeeded, ${functionFile}`,
-        `  tags      ${FUNCTION_TAGS} read, ${FUNCTION_TAGS} added, 0 changed, 0 removed`,
-        `  taggings  ${FUNCTION_TAGGINGS} read, ${FUNCTION_TAGGINGS} added, 0 removed`,
-        "  odd       0 lines skipped",
+        `  tags        ${FUNCTION_TAGS} read, ${FUNCTION_TAGS} added, 0 changed, 0 removed`,
+        `  taggings    ${FUNCTION_TAGGINGS} read, ${FUNCTION_TAGGINGS} added, 0 removed`,
+        "  odd         0 lines skipped",
         `import:tags: Art Tags succeeded, ${artFile}`,
-        `  tags      ${ART_TAGS - 1} read, ${ART_TAGS - 1} added, 0 changed, 0 removed`,
-        `  taggings  ${ART_TAGGINGS - 1} read, ${ART_TAGGINGS - 1} added, 0 removed`,
-        "  odd       1 lines skipped",
+        `  tags        ${ART_TAGS - 1} read, ${ART_TAGS - 1} added, 0 changed, 0 removed`,
+        `  taggings    ${ART_TAGGINGS - 1} read, ${ART_TAGGINGS - 1} added, 0 removed`,
+        "  odd         1 lines skipped",
         "  peak memory N MB",
         "",
       ].join("\n"),
@@ -1339,9 +1339,9 @@ describe.runIf(hasRealPostgres)("npm run import:tags", { timeout: 30_000 }, () =
       status: 1,
       stdout: [
         `import:tags: Oracle Tags succeeded, ${functionFile}`,
-        `  tags      ${FUNCTION_TAGS} read, ${FUNCTION_TAGS} added, 0 changed, 0 removed`,
-        `  taggings  ${FUNCTION_TAGGINGS} read, ${FUNCTION_TAGGINGS} added, 0 removed`,
-        "  odd       0 lines skipped",
+        `  tags        ${FUNCTION_TAGS} read, ${FUNCTION_TAGS} added, 0 changed, 0 removed`,
+        `  taggings    ${FUNCTION_TAGGINGS} read, ${FUNCTION_TAGGINGS} added, 0 removed`,
+        "  odd         0 lines skipped",
         "  peak memory N MB",
         "",
       ].join("\n"),

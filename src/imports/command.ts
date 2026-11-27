@@ -19,8 +19,9 @@ type Done<O extends Outcome> = Exclude<O, { status: "failed" }>;
 type Runs<O extends Outcome> = O | { name: string; outcome: O }[];
 
 interface Printed<O extends Outcome> {
-  // Prints a run that didn't fail, `name` being the run's when the job ran several. Any
-  // share its brake let through and the job's peak memory are printed after.
+  // Prints a run that didn't fail, `name` being the run's when the job ran several, its
+  // labelled lines through printRunReportLine. Any share its brake let through and the
+  // job's peak memory are printed after.
   print: (outcome: Done<O>, name?: string) => void;
 }
 
@@ -76,6 +77,12 @@ export function printReportLines(lines: readonly ReportLine[]): void {
   }
 }
 
+// Prints a run report's labelled line with its value in the column of the peak memory
+// line that ends the report: one space past "peak memory", the longest label it has.
+export function printRunReportLine(label: string, value: string | number): void {
+  console.log(`  ${label.padEnd("peak memory".length)} ${value}`);
+}
+
 // The flags every nightly import takes, which its usage comment names.
 export const NIGHTLY_FLAGS = {
   force: { type: "boolean", default: false },
@@ -113,7 +120,7 @@ function report<O extends Outcome>(name: string, runs: Runs<O>, print: Printed<O
   if (!Array.isArray(runs)) {
     const error = printed(runs);
     if (error !== undefined) throw new Error(error);
-    console.log(`  peak memory ${peakMemoryMb()} MB`);
+    printRunReportLine("peak memory", `${peakMemoryMb()} MB`);
     return;
   }
 
@@ -124,6 +131,6 @@ function report<O extends Outcome>(name: string, runs: Runs<O>, print: Printed<O
     console.error(`${name}: ${run.name} failed: ${error}`);
     failed.push(run.name);
   }
-  console.log(`  peak memory ${peakMemoryMb()} MB`);
+  printRunReportLine("peak memory", `${peakMemoryMb()} MB`);
   if (failed.length > 0) throw new Error(`${failed.join(" and ")} failed; see above`);
 }
