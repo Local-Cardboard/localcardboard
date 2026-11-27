@@ -320,7 +320,7 @@ describe("extras", () => {
     // ignores it, with "Unknown keyword “collector”", for any other value: t:pest or
     // collector:"zzz", collector:'zzz' and collector:t1 give 8 cards, and s:atq
     // collector:"84a" all 85 (Nov 27, 2026). We read it as cn: for every value, so it
-    // shows extras as cn:"zzz" does (research note §2, "Collector numbers matched whole").
+    // shows extras as cn:"zzz" does (research note §2, "`cn:1a` and `-cn:1a`").
     expect(await names('!Lhurgoyf (collector:"zzzzq" or -t:goblin)')).toEqual(["Lhurgoyf"]);
     expect(await names("!Lhurgoyf collectornumber:sg309")).toEqual(["Lhurgoyf"]);
   });
