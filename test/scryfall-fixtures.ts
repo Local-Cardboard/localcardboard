@@ -90,6 +90,9 @@ export interface FakeScryfallState {
   catalogs: Record<string, unknown>;
   // Split the set list over two pages, as Scryfall may.
   pagedSets?: boolean;
+  // How many cards a page of Scryfall's search holds. Its search answers every query
+  // with every line, in order.
+  cardsPerPage: number;
 }
 
 export interface FakeRequest {
@@ -107,6 +110,7 @@ export function fakeScryfall(overrides: Partial<FakeScryfallState> = {}) {
     symbols: fixtureSymbolList.data,
     updatedAt: "2026-10-28T09:05:49.381+00:00",
     catalogs: fixtureTypeCatalogs,
+    cardsPerPage: 175,
     ...overrides,
   };
   const requests: FakeRequest[] = [];
@@ -145,6 +149,16 @@ export function fakeScryfall(overrides: Partial<FakeScryfallState> = {}) {
     }
     if (url === "https://api.scryfall.com/symbology") {
       return json({ object: "list", has_more: false, data: state.symbols });
+    }
+    if (url.startsWith("https://api.scryfall.com/cards/search?")) {
+      const page = Number(new URL(url).searchParams.get("page") ?? "1");
+      const size = state.cardsPerPage;
+      return json({
+        object: "list",
+        total_cards: state.lines.length,
+        has_more: page * size < state.lines.length,
+        data: state.lines.slice((page - 1) * size, page * size).map((line) => JSON.parse(line)),
+      });
     }
     const catalog = /^https:\/\/api\.scryfall\.com\/catalog\/([a-z-]+)$/.exec(url)?.[1];
     if (catalog && catalog in state.catalogs) return json(state.catalogs[catalog]);
