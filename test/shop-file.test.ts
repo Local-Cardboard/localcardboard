@@ -109,7 +109,7 @@ describe("parseShopFile", () => {
   });
 
   it("rejects time zone names that aren't a place's, such as EST or +05:00", () => {
-    for (const timeZone of ["EST", "CST6CDT", "+05:00", "Etc/GMT+6"]) {
+    for (const timeZone of ["EST", "CST6CDT", "+05:00", "Etc/GMT+6", "America/Atlantis"]) {
       expect(() => parseShopFile([testShop("zone", { timeZone })]), timeZone).toThrow(
         /shop 1 \(zone\): timeZone must be a time zone name like America\/Chicago/,
       );
