@@ -66,12 +66,19 @@ launch() {
     fi
     if [ "$mode" = clone ]; then
       # A template copy takes seconds but needs the source idle; a dump works while
-      # something else is connected to it.
+      # something else is connected to it. The new database gets its extensions from
+      # template1, owned by postgres, so the dump leaves out what only their owner may
+      # write: their comments and PostGIS's spatial_ref_sys rows, which template1 has
+      # already.
       if createdb -T "$SOURCE_DB" "$DB" 2>/dev/null; then
         say "copied $SOURCE_DB to $DB"
       else
         createdb "$DB"
-        pg_dump -d "$SOURCE_DB" | psql -X -q -d "$DB" -v ON_ERROR_STOP=1 >/dev/null
+        if ! pg_dump --no-comments --exclude-table-data=public.spatial_ref_sys -d "$SOURCE_DB" |
+          psql -X -q -d "$DB" -v ON_ERROR_STOP=1 >/dev/null; then
+          dropdb "$DB"
+          die "pg_dump couldn't copy $SOURCE_DB (its error is above); dropped the unfinished $DB"
+        fi
         say "copied $SOURCE_DB to $DB with pg_dump (the source was in use)"
       fi
     else
@@ -155,8 +162,14 @@ doctor() {
   files=$(find "$ROOT/drizzle" -mindepth 1 -maxdepth 1 -type d | wc -l)
   say "database   $DB ($(state MODE)), migrations $applied applied of $files in this checkout"
   [ "$applied" = "$files" ] || { say "           STALE: run 'launch' again to migrate" && bad=1; }
-  say "rows       $(in_db -F ' ' -c "SELECT 'printings', (SELECT count(*) FROM card_printing),
-    'shops', (SELECT count(*) FROM shop), 'stock lines', (SELECT count(*) FROM stock_line)")"
+  local printings
+  printings=$(in_db -c 'SELECT count(*) FROM card_printing' 2>/dev/null || echo "?")
+  say "rows       printings $printings $(in_db -F ' ' -c "SELECT 'shops', (SELECT count(*) FROM shop),
+    'stock lines', (SELECT count(*) FROM stock_line)")"
+  if [ "$printings" = 0 ] && [ "$(state MODE)" != empty ]; then
+    say "           NO PRINTINGS: nothing to search; run 'cleanup', then 'launch' again"
+    bad=1
+  fi
   local head
   head=$(git -C "$ROOT" rev-parse HEAD)
   [ "$(state HEAD)" = "$head" ] ||
