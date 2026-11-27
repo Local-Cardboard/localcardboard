@@ -7,6 +7,10 @@ export function unaccentedLower(text: SQL): SQL {
     '[\\u0300-\\u036f]', '', 'g'))`;
 }
 
+export function foldAeLigature(value: string): string {
+  return value.replaceAll("Æ", "AE").replaceAll("æ", "ae");
+}
+
 // Card names, type lines, rules text and flavour text hold only straight quote marks,
 // and Scryfall reads a typed curly one as the straight one (research note §2, "Quote
 // marks").

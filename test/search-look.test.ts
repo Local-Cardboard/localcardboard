@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { expectIgnored, find, names, others, searchData } from "./search-data";
-import { lookLines } from "./search-fixtures";
+import { database, expectIgnored, find, names, others, searchData } from "./search-data";
+import { editedLine, loadPrintings, lookLines, searchLine } from "./search-fixtures";
 
 // Who drew a printing and how it looks (#41, built in parts from #78), as Scryfall
 // matches them (research note §1.9 and §2). Each expected list is worked out by hand
@@ -133,6 +133,12 @@ describe("artists", () => {
 });
 
 describe("wm (watermark)", () => {
+  it("reads æ as ae in a watermark", async () => {
+    const printing = editedLine(searchLine("Lightning Bolt", "lea"), 1, { watermark: "maestros" });
+    await loadPrintings(database, [printing]);
+    expect(await names("wm:mæstros")).toEqual(["Lightning Bolt"]);
+  });
+
   it("takes a whole watermark name, whatever its capitals", async () => {
     // Scryfall: wm:orzhov, wm:ORZHOV, watermark:orzhov and wm="orzhov" give the same
     // 186 printings; wm:orz finds nothing; wm:"d&d" finds Sword of Dungeons & Dragons
