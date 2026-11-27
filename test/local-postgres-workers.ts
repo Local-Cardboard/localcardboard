@@ -64,12 +64,18 @@ export async function maxWorkersFor(
   }
   const held = count.holders.reduce((sum, { sessions }) => sum + sessions, 0);
   const workers = workersFor(count.slots - held, cap);
+  // Every counted run says how many workers it starts (LOC-146), and who holds the
+  // connections when it starts fewer than its cap.
   if (workers < cap) {
     const who = count.holders
       .map(({ database, application, sessions }) => `${database} ${application || "-"} ${sessions}`)
       .join(", ");
     process.stderr.write(
       `Other sessions hold ${held} of the ${count.slots} Postgres connections (${who}), so this run starts ${workers} of ${cap} workers\n`,
+    );
+  } else {
+    process.stderr.write(
+      `This run starts ${workers} of ${cap} workers: other sessions hold ${held} of the ${count.slots} Postgres connections\n`,
     );
   }
   return workers;
