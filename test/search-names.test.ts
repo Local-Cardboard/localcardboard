@@ -237,8 +237,8 @@ describe("searching names", () => {
   });
 
   // As on Scryfall, `protection: red` is the name words `protection` and `red`, and
-  // `goblin t:` counts as `goblin t` (measured Nov 4, 2026, #184). With another
-  // comparison and no value Scryfall finds nothing, so ours still ignores it.
+  // `goblin t:` counts as `goblin t` (measured Nov 4, 2026, #184). With = and no value
+  // Scryfall finds nothing, so ours still ignores it; with < or > it is a name word (#650).
   it("reads a word with a colon and no value as a name word", async () => {
     expect(await names("lightning: bolt")).toEqual(await names("lightning bolt"));
     expect(await names("bolt fire:")).toEqual(["Firebolt"]);
@@ -250,10 +250,145 @@ describe("searching names", () => {
     ]);
   });
 
+  // Scryfall reads a word it doesn't know, then < or >, as a name word, and drops the < or
+  // >: t:dragon date<2026-11-01 drag<on, dragon<, drag>on, dragon>, drag<<on, drag<>on,
+  // DRAG<ON and drag<"on" give the 151 cards of dragon, drag<"on ancient" the 5 of dragon
+  // ancient, -drag<on the 278 of -dragon and (drag<on or t:legendary) the 273 of (dragon
+  // or t:legendary), each with no warning. drag:on and drag=on are ignored there,
+  // "Unknown keyword “drag”", and drag<=on, drag>=on and drag!=on find nothing with no
+  // warning, which ours ignores with a warning (Nov 27, 2026; #650).
+  it("reads a word it doesn't know, then < or >, as a name word", async () => {
+    for (const text of [
+      "bo<lt",
+      "bolt<",
+      "bo>lt",
+      "bolt>",
+      "bo<<lt",
+      "bo<>lt",
+      "BO<LT",
+      'bo<"lt"',
+    ]) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(BOLTS);
+      expect(result.warnings, text).toEqual([]);
+    }
+    expect(await names('bo<"lt lightning"')).toEqual(
+      BOLTS.filter((name) => name.includes("Lightning")),
+    );
+    expect(await names("bolt -fire<bolt")).toEqual(BOLTS.filter((name) => name !== "Firebolt"));
+    expect(await names("(fire<bolt or shock)")).toEqual(["Firebolt", "Shock"]);
+    for (const text of ["bo:lt", "bo=lt", "bo<=lt", "bo>=lt", "bo!=lt"]) {
+      const result = await find(`shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      expect(
+        result.warnings.map((warning) => warning.reason),
+        text,
+      ).toEqual(['unknown search word "bo"']);
+    }
+  });
+
+  // Scryfall: t:dragon date<2026-11-01 ::, name::, :::, name:::, ::dragon, dragon::,
+  // drag::on, name::dragon, a::b, t::dragon, c::r, o::flying, !:: and !"::" find nothing,
+  // with no warning; -::, -name::, -name::dragon and -c::r give its 428 cards, and (:: or
+  // t:legendary), (name::dragon or t:legendary) and (c::r or t:legendary) t:legendary's
+  // 137. A colon with no colon beside it is dropped: :, :%:, :.:, name=: and !":" give the
+  // 428 (Nov 27, 2026; #651).
+  it("matches no name with two colons together, and reads a word before them into the name word", async () => {
+    const none = [
+      "::",
+      "name::",
+      ":::",
+      "name:::",
+      "::bolt",
+      "bolt::",
+      "bo::lt",
+      "name::bolt",
+      "t::instant",
+      "c::r",
+      "!::",
+      '!"::"',
+    ];
+    for (const text of none) {
+      const result = await find(`bolt ${text}`);
+      expect(result.cards, text).toEqual([]);
+      expect(result.warnings, text).toEqual([]);
+    }
+    for (const text of ["-::", "-name::", "-name::bolt", "-c::r"]) {
+      expect(await names(`bolt ${text}`), text).toEqual(BOLTS);
+    }
+    expect(await names("(:: or shock)")).toEqual(["Shock"]);
+    expect(await names("(c::r or shock)")).toEqual(["Shock"]);
+    for (const text of [":", ":%:", ":.:", "name=:", '!":"']) {
+      expect(await names(`bolt ${text}`), text).toEqual(BOLTS);
+    }
+  });
+
   // Old printings spell Aether with Æ, and players still type it.
   it("reads Æ as ae", async () => {
     expect(await names("æther")).toEqual(["Aether Vial"]);
     expect(await names('!"Æther Vial"')).toEqual(["Aether Vial"]);
+  });
+
+  // Scryfall reads the letters Unicode's decomposition leaves whole as these, in a name
+  // word and an exact name, capitals too: ø as o (ø and o find 22,007 cards, bølt, BØLT,
+  // name:bølt and bołt bolt's 40), ð and đ as d, þ as th, ß and ẞ as ss, œ as oe, ı as i,
+  // ħ as h, ŧ as t, ĸ as k, ŀ and ł as l, ĳ as ij, ŉ as n and ŋ as ng, and !"Phœnix Chick"
+  // finds Phoenix Chick. ſ and ƒ stay, so ſoldier and ƒire find nothing, and a quoted
+  // phrase keeps each: "lightning bølt" finds nothing (Nov 27, 2026; #652).
+  it("reads ø, ł, þ, ß, œ and the other letters with no accent to fold as Scryfall reads them", async () => {
+    const phoenix = editedLine(searchLine("Shock"), 32, {
+      name: "Phoenix Assault of Boseiju",
+      oracle_id: "00000000-0000-4000-8000-0000000000b2",
+    });
+    await loadPrintings(database, [phoenix]);
+    const read: [string, string][] = [
+      ["ø", "o"],
+      ["Ø", "o"],
+      ["bølt", "bolt"],
+      ["BØLT", "bolt"],
+      ["name:bølt", "name:bolt"],
+      ["bołt", "bolt"],
+      ["BOŁT", "bolt"],
+      ["ŀightning", "lightning"],
+      ["Ŀightning", "lightning"],
+      ["marauđer", "marauder"],
+      ["MARAUĐER", "marauder"],
+      ["marauðer", "marauder"],
+      ["MARAUÐER", "marauder"],
+      ["þe necromancer", "the necromancer"],
+      ["ÞE NECROMANCER", "the necromancer"],
+      ["aßault", "assault"],
+      ["AẞAULT", "assault"],
+      ["phœnix", "phoenix"],
+      ["PHŒNIX", "phoenix"],
+      ["lıghtning", "lightning"],
+      ["ligħtning", "lightning"],
+      ["LIGĦTNING", "lightning"],
+      ["lighŧning", "lightning"],
+      ["LIGHŦNING", "lightning"],
+      ["shocĸ", "shock"],
+      ["boseĳu", "boseiju"],
+      ["BOSEĲU", "boseiju"],
+      ["lightniŋ", "lightning"],
+      ["LIGHTNIŊ", "lightning"],
+      ["ŉ", "n"],
+    ];
+    for (const [typed, plain] of read) {
+      const found = await names(plain);
+      expect(found.length, plain).toBeGreaterThan(0);
+      expect(await names(typed), typed).toEqual(found);
+    }
+    expect(await names('!"lightning bølt"')).toEqual(await names('!"lightning bolt"'));
+    expect(await names('!"Phœnix Assault of Boseĳu"')).toEqual(["Phoenix Assault of Boseiju"]);
+    for (const text of ["ſhock", "ƒirebolt", '"lightning bølt"']) {
+      expect(await names(text), text).toEqual([]);
+    }
   });
 
   it("matches a quoted phrase as one piece", async () => {

@@ -45,25 +45,65 @@ const DROPPED = new Set(DROPPED_FROM_NAMES);
 // to the list needs a migration building that index again (decision 123).
 const DROPPED_IN_SQL = sql.raw(`'${DROPPED_FROM_NAMES.replaceAll("'", "''")}'`);
 
-// A typed name word as Scryfall matches it: composed, each letter folded as
-// unaccentedLower folds it, and without what it drops. A mark that stands apart from a
-// letter stays, and no name holds one: on Scryfall goblin then a lone U+0301 or ≮ finds
-// nothing, and b U+0301 olt too, where bo U+0301 lt, which composes into bólt, finds
-// bolt's 40 cards (Nov 24, 2026).
+// The letters Unicode's decomposition leaves whole that Scryfall reads as others in a name
+// word and an exact name, capitals too: on Scryfall ø and o find 22,007 cards, bølt, BØLT
+// and bołt bolt's 40, þran thran's 27, aßault and AẞAULT assault's 43, phœnix phoenix's
+// 37, ŋ ng's 4,800 and ŉ n's 22,125, and !"Phœnix Chick" finds Phoenix Chick, where ſoldier
+// and ƒire find nothing and "lightning bølt", a quoted phrase, nothing (Nov 27, 2026;
+// #652). No card's name or flavour name holds one, so the names are folded as before,
+// which turns only æ into ae (LOC-84).
+const LETTERS_AS_READ = new Map([
+  ["æ", "ae"],
+  ["ð", "d"],
+  ["đ", "d"],
+  ["ø", "o"],
+  ["þ", "th"],
+  ["ß", "ss"],
+  ["ħ", "h"],
+  ["ı", "i"],
+  ["ĳ", "ij"],
+  ["ĸ", "k"],
+  ["ŀ", "l"],
+  ["ł", "l"],
+  ["ŉ", "n"],
+  ["ŋ", "ng"],
+  ["œ", "oe"],
+  ["ŧ", "t"],
+]);
+const LETTERS_READ = [...LETTERS_AS_READ.keys()].join("");
+const LETTER_AS_READ = new RegExp(`[${LETTERS_READ}]`, "giu");
+
+// The SQL folds keep these letters, so a typed value is read through this before foldName.
+export function nameLettersAsRead(value: string): string {
+  return value.replace(LETTER_AS_READ, (letter) => LETTERS_AS_READ.get(letter.toLowerCase())!);
+}
+
+// A typed name word as Scryfall matches it: composed, each letter read as
+// nameLettersAsRead reads it and folded as unaccentedLower folds it, and without what it
+// drops. A mark that stands apart from a letter stays, and no name holds one: on Scryfall
+// goblin then a lone U+0301 or ≮ finds nothing, and b U+0301 olt too, where bo U+0301 lt,
+// which composes into bólt, finds bolt's 40 cards (Nov 24, 2026). Two colons together
+// stay too, and no name holds them: t:dragon date<2026-11-01 ::, ::: and !:: find
+// nothing, where :, :%: and !":" give its 428 cards (Nov 27, 2026; #651).
 export function nameWordAsMatched(value: string): string {
   const folded = [...value.normalize("NFC")]
     .map((character) =>
       /\p{L}/u.test(character)
-        ? character
-            .replace(/[Ææ]/, "ae")
+        ? nameLettersAsRead(character)
             .normalize("NFD")
             .replace(/[\u0300-\u036f]/g, "")
         : character,
     )
     .join("")
     .toLowerCase();
-  return [...folded]
-    .filter((character) => !DROPPED.has(character) && !/\s/.test(character))
+  const characters = [...folded];
+  return characters
+    .filter(
+      (character, i) =>
+        (!DROPPED.has(character) ||
+          (character === ":" && (characters[i - 1] === ":" || characters[i + 1] === ":"))) &&
+        !/\s/.test(character),
+    )
     .join("");
 }
 

@@ -15,6 +15,7 @@ import {
   type SyntaxReading,
   type SyntaxTerm,
   type Term,
+  unclosedOf,
 } from "@/lib/search/reader";
 import { canonicalValue, valueAsRead } from "@/lib/search/words";
 import { writeSearch } from "@/lib/search/writer";
@@ -973,7 +974,8 @@ describe("underscores, hyphens and short spellings", () => {
 
   it("ignores the name of any other word with them in it, as an unknown word", () => {
     // Scryfall: "Unknown keyword “po_w”", and so on; mana_value=3 and cm_c=3 are ignored
-    // with "The value must be a number"; an unknown word with > or < finds nothing.
+    // with "The value must be a number". With > or < an unknown word is a name word of its
+    // whole text, which finds nothing (#650).
     const unknown = [
       "i_d:b",
       "c_:b",
@@ -990,18 +992,7 @@ describe("underscores, hyphens and short spellings", () => {
       "mana_value=3",
       "cm_c=3",
       "collector_number:1",
-      "c_n>280",
       "ra_rity:mythic",
-      "ed_hrec<1000",
-      "y_ear>2020",
-      "da_te>2020",
-      "us_d>1",
-      "usd_foil>1",
-      "pri_nts>20",
-      "se_ts>3",
-      "paper-sets>10",
-      "illus_trations>1",
-      "art_ists>1",
       "h_as:surgefoil",
       "n-ot:surgefoil",
       "i-s:surgefoil",
@@ -1016,11 +1007,32 @@ describe("underscores, hyphens and short spellings", () => {
     ];
     for (const text of unknown) {
       const term = only(text);
-      const typed = text.split(/[:=<>]/)[0]!;
+      const typed = text.split(/[:=]/)[0]!;
       expect(term.negated, text).toBe(false);
       expect(term.treatment, text).toEqual({
         kind: "unknown",
         reason: `unknown search word "${typed.toLowerCase()}"`,
+      });
+    }
+    const nameWords = [
+      "c_n>280",
+      "ed_hrec<1000",
+      "y_ear>2020",
+      "da_te>2020",
+      "us_d>1",
+      "usd_foil>1",
+      "pri_nts>20",
+      "se_ts>3",
+      "paper-sets>10",
+      "illus_trations>1",
+      "art_ists>1",
+    ];
+    for (const text of nameWords) {
+      expect(only(text), text).toMatchObject({
+        word: "name",
+        value: text,
+        negated: false,
+        treatment: { kind: "searched" },
       });
     }
   });
@@ -1429,6 +1441,93 @@ describe("a non-breaking hyphen (#616)", () => {
       expect(only(`${dash}c:r`)).toMatchObject({ word: "name", negated: false });
       expect(only(`flavor${dash}text:x`)).toMatchObject({ word: "name", negated: false });
     }
+  });
+});
+
+describe("marks after a word that make it a name word (#650, #651)", () => {
+  const NAME_WORD = { word: "name", typed: "", comparison: ":", form: "plain", exact: false };
+
+  // Scryfall: t:dragon date<2026-11-01 drag<on, dragon<, drag>on, dragon>, drag<<on,
+  // drag<>on, DRAG<ON, dra-g<on and drag<"on" give the 151 cards of dragon, drag<"on
+  // ancient" the 5 of dragon ancient, and t:battle def>5 nothing, each with no warning
+  // (Nov 27, 2026).
+  it("reads a word it doesn't know, then < or >, as a name word up to the next space or bracket", () => {
+    const texts = [
+      "drag<on",
+      "dragon<",
+      "drag>on",
+      "dragon>",
+      "drag<<on",
+      "drag<>on",
+      "DRAG<ON",
+      "dra-g<on",
+      'drag<"on"',
+      "def>5",
+    ];
+    for (const text of texts) {
+      expect(only(text), text).toMatchObject({
+        ...NAME_WORD,
+        value: text,
+        treatment: { kind: "searched" },
+      });
+    }
+    expect(outline(read('drag<"on ancient"').root)).toBe('and(name:drag<"on, name:ancient")');
+    expect(outline(read("-drag<on").root)).toBe("-name:drag<on");
+    expect(outline(read("(drag<on or t:legendary)").root)).toBe("or(name:drag<on, t:legendary)");
+    const unclosedTexts: [string, string][] = [
+      ['drag<"on', ""],
+      ['dragon> "a', '"'],
+    ];
+    for (const [text, unclosed] of unclosedTexts) {
+      expect(read(text).unclosed, text).toBe(unclosed);
+      expect(unclosedOf(text), text).toBe(unclosed);
+    }
+  });
+
+  // Scryfall: t:dragon date<2026-11-01 drag:on and drag=on are ignored, "Unknown keyword
+  // “drag”", and drag<=on, drag>=on, drag!=on and dragon<= find nothing with no warning,
+  // which ours ignores with a warning, as docs/agents/search-words.md step 2 has (Nov 27,
+  // 2026).
+  it("still ignores a word it doesn't know with any other comparison, and reads a word it knows as before", () => {
+    for (const text of ["drag:on", "drag=on", "drag<=on", "drag>=on", "drag!=on"]) {
+      expect(only(text).treatment, text).toEqual({
+        kind: "unknown",
+        reason: 'unknown search word "drag"',
+      });
+    }
+    expect(read("dragon<=").skipped.map(({ text, reason }) => [text, reason])).toEqual([
+      ["dragon<=", "has no value"],
+    ]);
+    expect(only("pow<3")).toMatchObject({ word: "pow", comparison: "<", value: "3" });
+    expect(only("usd>1")).toMatchObject({ word: "usd", comparison: ">", value: "1" });
+  });
+
+  // Scryfall: t:dragon date<2026-11-01 name::, name:::, name::dragon, drag::on, dragon::,
+  // a::b, t::dragon and c::r find nothing with no warning, where :%:, :.: and name=: give
+  // its 428 cards, as one colon does (Nov 27, 2026).
+  it("reads two colons after a word as no comparison, so the whole stretch is a name word", () => {
+    const texts = [
+      "name::",
+      "NAME::",
+      "name:::",
+      "name::dragon",
+      "drag::on",
+      "dragon::",
+      "a::b",
+      "t::dragon",
+      "c::r",
+    ];
+    for (const text of texts) {
+      expect(only(text), text).toMatchObject({
+        ...NAME_WORD,
+        value: text,
+        treatment: { kind: "searched" },
+      });
+    }
+    expect(outline(read("-c::r").root)).toBe("-name:c::r");
+    expect(only("name=:")).toMatchObject({ word: "name", comparison: "=", value: ":" });
+    expect(only("name:%:")).toMatchObject({ word: "name", comparison: ":", value: "%:" });
+    expect(only("c:r")).toMatchObject({ word: "c", comparison: ":", value: "r" });
   });
 });
 
