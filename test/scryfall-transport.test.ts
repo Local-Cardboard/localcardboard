@@ -1,0 +1,449 @@
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { createServer as createTcpServer, Socket, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { TLSSocket } from "node:tls";
+import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { createHttpClient, userAgent } from "@/lib/http-client";
+import { scryfallPace, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
+import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryfall-transport";
+import { refusedPort } from "./moxfield-server";
+import { selfSigned } from "./self-signed";
+
+type Answer = (request: IncomingMessage, response: ServerResponse) => void;
+
+interface Arrival {
+  method: string;
+  path: string;
+  servername: string | false | null;
+  host: string | undefined;
+  userAgent: string | undefined;
+  accept: string | undefined;
+  acceptEncoding: string | undefined;
+}
+
+// A test's own Scryfall on this machine, over TLS with a certificate for Scryfall's
+// hosts, answering each request with the next of `answers`. The client sends it the
+// request it would send Scryfall; only the address and the trusted certificate change.
+async function scryfallStandIn(answers: Answer[], tls = true) {
+  const arrivals: Arrival[] = [];
+  const onRequest = (request: IncomingMessage, response: ServerResponse) => {
+    arrivals.push({
+      method: request.method ?? "",
+      path: request.url ?? "",
+      servername: tls ? (request.socket as TLSSocket).servername : null,
+      host: request.headers.host,
+      userAgent: request.headers["user-agent"],
+      accept: request.headers.accept,
+      acceptEncoding: request.headers["accept-encoding"],
+    });
+    (answers.shift() ?? ((_request, unasked) => unasked.writeHead(500).end()))(request, response);
+  };
+  const { key, cert } = selfSigned("scryfall stand-in", ["*.scryfall.com", "*.scryfall.io"]);
+  const server: Server = tls
+    ? createHttpsServer({ key, cert }, onRequest)
+    : createHttpServer(onRequest);
+  const connections = { opened: 0 };
+  server.on("connection", () => connections.opened++);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(async () => {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+  });
+  const standIn: ScryfallStandIn = { port: (server.address() as AddressInfo).port, ca: cert };
+  return { standIn, arrivals, connections };
+}
+
+// A server that writes `head` when a request comes, and then nothing more, keeping the
+// connection open: an answer that stops partway.
+async function stoppingStandIn(head: string): Promise<ScryfallStandIn> {
+  const sockets = new Set<Socket>();
+  const server = createTcpServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.once("data", () => socket.write(head));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((done) => server.close(done));
+  });
+  return { port: (server.address() as AddressInfo).port };
+}
+
+// The transport's 10 seconds for a connection to open, 100 ms in this test.
+function shortConnect() {
+  const setTimeout = globalThis.setTimeout;
+  const shortened = vi
+    .spyOn(globalThis, "setTimeout")
+    .mockImplementation(((handler: () => void, ms?: number) =>
+      setTimeout(handler, ms === 10_000 ? 100 : ms)) as typeof globalThis.setTimeout);
+  onTestFinished(() => shortened.mockRestore());
+}
+
+// The transport's 300 seconds to wait, 100 ms in this test.
+function shortWait() {
+  const setTimeout = Socket.prototype.setTimeout;
+  const shortened = vi.spyOn(Socket.prototype, "setTimeout").mockImplementation(function (
+    this: Socket,
+    ms: number,
+    ...rest: [(() => void)?]
+  ) {
+    return setTimeout.call(this, ms === 300_000 ? 100 : ms, ...rest);
+  });
+  onTestFinished(() => shortened.mockRestore());
+}
+
+// A pace that counts the turns taken and sends at once, and keeps the pauses asked for.
+function countedPace() {
+  const turns = { taken: 0 };
+  const pauses: number[] = [];
+  const pace: ScryfallPace = {
+    send: (request) => {
+      turns.taken++;
+      return request();
+    },
+    pause: async (ms) => void pauses.push(ms),
+  };
+  return { pace, turns, pauses };
+}
+
+const sets = "https://api.scryfall.com/sets";
+const json =
+  (body: unknown): Answer =>
+  (_request, response) =>
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+
+describe("Scryfall's transport", () => {
+  it("sends one request for a 421, in one turn, and the client stops there", async () => {
+    const scryfall = await scryfallStandIn([(_request, response) => response.writeHead(421).end()]);
+    const { pace, turns } = countedPace();
+    const client = createHttpClient({ scryfallStandIn: scryfall.standIn, scryfallPace: pace });
+
+    await expect(client.getJson(sets)).rejects.toThrow(`${sets}: HTTP 421`);
+
+    expect(scryfall.arrivals).toHaveLength(1);
+    expect(turns.taken).toBe(1);
+  });
+
+  it("sends Scryfall's host name, our User-Agent and Accept header, and asks for no encoding", async () => {
+    const scryfall = await scryfallStandIn([json({ object: "card" })]);
+    const client = createHttpClient({ scryfallStandIn: scryfall.standIn });
+
+    expect(await client.getJson("https://api.scryfall.com/cards/named?exact=Opt")).toEqual({
+      object: "card",
+    });
+
+    expect(scryfall.arrivals).toEqual([
+      {
+        method: "GET",
+        path: "/cards/named?exact=Opt",
+        servername: "api.scryfall.com",
+        host: `api.scryfall.com:${scryfall.standIn.port}`,
+        userAgent,
+        accept: "application/json",
+        acceptEncoding: "identity",
+      },
+    ]);
+  });
+
+  it("sends each redirect hop and each retry as a request of its own, in a turn of its own", async () => {
+    const scryfall = await scryfallStandIn([
+      (_request, response) =>
+        response.writeHead(302, { location: "https://data.scryfall.io/sets?page=2" }).end(),
+      (_request, response) => response.writeHead(503).end(),
+      json({ ok: true }),
+    ]);
+    const { pace, turns } = countedPace();
+    const waited: number[] = [];
+    const client = createHttpClient({
+      scryfallStandIn: scryfall.standIn,
+      scryfallPace: pace,
+      sleep: async (ms) => void waited.push(ms),
+    });
+
+    expect(await client.getJson(sets)).toEqual({ ok: true });
+
+    expect(scryfall.arrivals.map(({ servername, path }) => [servername, path])).toEqual([
+      ["api.scryfall.com", "/sets"],
+      ["data.scryfall.io", "/sets?page=2"],
+      ["data.scryfall.io", "/sets?page=2"],
+    ]);
+    expect(turns.taken).toBe(3);
+    expect(waited).toEqual([1000]);
+  });
+
+  // A request on an open connection goes out at once, in its turn; one on a new
+  // connection waits for it to open, and may reach Scryfall late.
+  it("keeps its connection open for the next request", async () => {
+    const scryfall = await scryfallStandIn([json({ n: 1 }), json({ n: 2 }), json({ n: 3 })]);
+    const client = createHttpClient({ scryfallStandIn: scryfall.standIn });
+
+    for (const n of [1, 2, 3]) expect(await client.getJson(`${sets}?n=${n}`)).toEqual({ n });
+
+    expect(scryfall.arrivals).toHaveLength(3);
+    expect(scryfall.connections.opened).toBe(1);
+  });
+
+  it("saves a download as it streams in", async () => {
+    const file = Buffer.alloc(3 * 1024 * 1024, "lcb");
+    const scryfall = await scryfallStandIn([
+      (_request, response) => {
+        response.writeHead(200, { "content-type": "application/gzip" });
+        for (let at = 0; at < file.length; at += 64 * 1024) {
+          response.write(file.subarray(at, at + 64 * 1024));
+        }
+        response.end();
+      },
+    ]);
+    const dir = await mkdtemp(join(tmpdir(), "lcb-transport-"));
+    try {
+      await createHttpClient({ scryfallStandIn: scryfall.standIn }).download(
+        "https://data.scryfall.io/default-cards/x.jsonl.gz",
+        join(dir, "x.jsonl.gz"),
+        { bytes: file.length },
+      );
+      expect((await readFile(join(dir, "x.jsonl.gz"))).equals(file)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("sends to http:// as it was given", async () => {
+    const scryfall = await scryfallStandIn([json({ ok: true })], false);
+    const client = createHttpClient({ scryfallStandIn: scryfall.standIn });
+
+    expect(await client.getJson("http://api.scryfall.com/sets")).toEqual({ ok: true });
+
+    expect(scryfall.arrivals.map(({ path, host }) => [path, host])).toEqual([
+      ["/sets", `api.scryfall.com:${scryfall.standIn.port}`],
+    ]);
+  });
+
+  it("keeps an encoded answer's status, so a 429 still holds every process, and fails its body when read", async () => {
+    const gzipped =
+      (status: number, headers: Record<string, string> = {}): Answer =>
+      (_request, response) =>
+        response.writeHead(status, { "content-encoding": "gzip", ...headers }).end(gzipSync("{}"));
+    const scryfall = await scryfallStandIn([gzipped(429, { "retry-after": "45" }), gzipped(200)]);
+    const { pace, turns, pauses } = countedPace();
+    const waited: number[] = [];
+    const client = createHttpClient({
+      scryfallStandIn: scryfall.standIn,
+      scryfallPace: pace,
+      sleep: async (ms) => void waited.push(ms),
+    });
+
+    await expect(client.getText(sets)).rejects.toThrow("answered in gzip, which was not asked for");
+
+    expect(pauses).toEqual([45_000]);
+    expect(waited).toEqual([45_000]);
+    expect(turns.taken).toBe(2);
+    expect(scryfall.arrivals).toHaveLength(2);
+  });
+
+  it("fails a body that stops coming, even one its server would end by closing", async () => {
+    shortWait();
+    const closes = await stoppingStandIn(
+      'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{"partial":1}',
+    );
+    const chunked = await stoppingStandIn(
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n",
+    );
+    const nothing = await stoppingStandIn("");
+
+    await expect(
+      createHttpClient({ scryfallStandIn: closes }).getJson("http://api.scryfall.com/sets"),
+    ).rejects.toThrow("no answer for 300 seconds");
+    await expect(
+      createHttpClient({ scryfallStandIn: chunked }).getText("http://api.scryfall.com/sets"),
+    ).rejects.toThrow("no answer for 300 seconds");
+    await expect(
+      createHttpClient({ scryfallStandIn: nothing, maxRetries: 0 }).getText(
+        "http://api.scryfall.com/sets",
+      ),
+    ).rejects.toThrow(
+      "http://api.scryfall.com/sets: gave up after 1 try (no answer for 300 seconds)",
+    );
+  });
+
+  it("gives up on a connection that doesn't open in 10 seconds", async () => {
+    shortConnect();
+    const silent = await stoppingStandIn("");
+    const { pace, turns } = countedPace();
+
+    await expect(
+      createHttpClient({ scryfallStandIn: silent, scryfallPace: pace, maxRetries: 0 }).getJson(
+        sets,
+      ),
+    ).rejects.toThrow(`${sets}: gave up after 1 try (no connection in 10 seconds)`);
+    expect(turns.taken).toBe(1);
+  });
+
+  it("fails a request that closes with no answer, as after a 101", async () => {
+    const switches = await stoppingStandIn(
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\nConnection: Upgrade\r\n\r\n",
+    );
+    const { pace, turns } = countedPace();
+
+    await expect(
+      createHttpClient({ scryfallStandIn: switches, scryfallPace: pace, maxRetries: 0 }).getText(
+        "http://api.scryfall.com/sets",
+      ),
+    ).rejects.toThrow("http://api.scryfall.com/sets: gave up after 1 try (closed with no answer)");
+    expect(turns.taken).toBe(1);
+  });
+
+  it("says why a connection failed, and sends it no second time", async () => {
+    const port = await refusedPort();
+    const { pace, turns } = countedPace();
+    const client = createHttpClient({
+      scryfallStandIn: { port },
+      scryfallPace: pace,
+      maxRetries: 0,
+    });
+
+    await expect(client.getJson(sets)).rejects.toThrow(
+      `${sets}: gave up after 1 try (connect ECONNREFUSED 127.0.0.1:${port})`,
+    );
+    expect(turns.taken).toBe(1);
+  });
+});
+
+// vitest.config.ts sets REFUSE_SCRYFALL for every test, and loads test/refuse-scryfall.ts
+// in every worker. Here the machine's pace and Scryfall's transport, or the machine's
+// connections, fail if they are reached, so nothing would be sent even if the refusal
+// failed.
+describe("a test that forgot its fake network", () => {
+  const refusal =
+    "Not sent: a test reaches Scryfall only through a fake network or a stand-in server (REFUSE_SCRYFALL)";
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function tripwires() {
+    return {
+      turn: vi.spyOn(scryfallPace, "send").mockRejectedValue(new Error("took a turn")),
+      sent: vi.spyOn(scryfallTransport, "send").mockRejectedValue(new Error("sent")),
+    };
+  }
+
+  it("fails at once, before a turn, with nothing sent", async () => {
+    const { turn, sent } = tripwires();
+    const waited: number[] = [];
+    const client = createHttpClient({ sleep: async (ms) => void waited.push(ms) });
+    const file = "https://data.scryfall.io/default-cards/x.jsonl.gz";
+
+    await expect(client.getJson(sets)).rejects.toThrow(refusal);
+    await expect(client.download(file, "/nowhere", { bytes: 1 })).rejects.toThrow(refusal);
+    await expect(
+      client.getResponse("https://api.scryfall.com/cards/search?q=opt", "application/json", [404]),
+    ).rejects.toThrow(refusal);
+
+    expect(turn).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
+    expect(waited).toEqual([]);
+  });
+
+  it("fails at a redirect to Scryfall from another host", async () => {
+    const { turn, sent } = tripwires();
+    const elsewhere = createHttpServer((_request, response) =>
+      response.writeHead(302, { location: sets }).end(),
+    );
+    elsewhere.listen(0, "127.0.0.1");
+    await once(elsewhere, "listening");
+    onTestFinished(async () => {
+      elsewhere.closeAllConnections();
+      await new Promise((done) => elsewhere.close(done));
+    });
+    const { port } = elsewhere.address() as AddressInfo;
+
+    await expect(createHttpClient().getJson(`http://127.0.0.1:${port}/card`)).rejects.toThrow(
+      refusal,
+    );
+    expect(turn).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  // What test/refuse-scryfall.ts puts in place, read as any test sees it.
+  const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
+  const REFUSAL = "Not sent: no test sends to Scryfall (test/refuse-scryfall.ts)";
+
+  function connections() {
+    const tried: unknown[] = [];
+    vi.spyOn(Socket.prototype, "connect").mockImplementation(function (...args: unknown[]) {
+      tried.push(args[0]);
+      throw new Error("tried to connect");
+    });
+    return tried;
+  }
+
+  it("fails with a fake network that calls the real fetch", async () => {
+    expect(REFUSES in globalThis.fetch).toBe(true);
+    const tried = connections();
+    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const fake = vi.fn(fetch);
+
+    await expect(createHttpClient({ fetch: fake, maxRetries: 0 }).getJson(sets)).rejects.toThrow(
+      `${sets}: gave up after 1 try (${REFUSAL})`,
+    );
+    await expect(fetch(new URL("https://API.Scryfall.com./cards/named?exact=Opt"))).rejects.toThrow(
+      REFUSAL,
+    );
+    await expect(fetch(new Request("https://cards.scryfall.io/large/x.jpg"))).rejects.toThrow(
+      REFUSAL,
+    );
+
+    expect(fake).toHaveBeenCalledOnce();
+    expect(tried).toEqual([]);
+    expect(said.mock.calls).toEqual([
+      [`refuse-scryfall: not sent to ${sets}\n`],
+      ["refuse-scryfall: not sent to https://api.scryfall.com./cards/named?exact=Opt\n"],
+      ["refuse-scryfall: not sent to https://cards.scryfall.io/large/x.jpg\n"],
+    ]);
+  });
+
+  it("fails at Scryfall's transport called with no stand-in server", async () => {
+    expect(REFUSES in scryfallTransport.send).toBe(true);
+    const tried = connections();
+    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+    await expect(scryfallTransport.send(sets, { Accept: "application/json" })).rejects.toThrow(
+      REFUSAL,
+    );
+    expect(tried).toEqual([]);
+  });
+
+  // test/scryfall-tripwire.ts stands in the command for the spies above.
+  it("fails in a command a test runs, too", { timeout: 30_000 }, async () => {
+    const ran = await promisify(execFile)(
+      resolve("node_modules/.bin/tsx"),
+      [
+        ...["--import", resolve("test/scryfall-tripwire.ts")],
+        ...[resolve("src/tools/scryfall-get.ts"), "https://api.scryfall.com/symbology"],
+      ],
+      { env: process.env },
+    ).then(
+      () => ({ status: 0, stderr: "" }),
+      (failure: { code: number; stderr: string }) => ({
+        status: failure.code,
+        stderr: failure.stderr,
+      }),
+    );
+    expect(ran).toEqual({ status: 1, stderr: `scryfall:get: ${refusal}\n` });
+  });
+});
