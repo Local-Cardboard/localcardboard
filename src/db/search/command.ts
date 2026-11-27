@@ -8,11 +8,15 @@
 //   npm run search -- --each 'is:bear' '-is:bear' 'not:vanilla'
 //   npm run search -- --every-word
 //   npm run search -- --hide 963f4924-4857-4831-9fd5-1f44f8f6e3fd 'art:squirrel'
+//   npm run search -- --page all --ids 't:pest prefer:oldest include:unstocked'
 //
 // Quote the search so the shell passes it as it is; separate words are joined with
 // spaces. A search may start with a minus. --page picks a page of results, from 1 to
 // the last; past the last, it exits with 1 and names the last page, except with --each
-// or --every-word.
+// or --every-word. --page all prints every page's cards under one count. --ids prints
+// each card as its printing's Scryfall ID, set and number, then its name, as
+// npm run scryfall:search --ids does, so the two compare line for line
+// (docs/agents/search-words.md, "Comparing printings with Scryfall's").
 // --place (latitude,longitude) and --miles set a search area, and go together
 // (decision 74). --each runs each quoted search on its own and prints one line for
 // each: its time, its count or refusal, how many terms it ignored, and how many match
@@ -33,14 +37,17 @@
 // The development database has stock only after `npm run dev-stock`.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
+import type { Db } from "@/db/query";
 import { commandArgs, readArea } from "@/lib/command-args";
 import { tagId } from "@/lib/hidden-tag-file";
+import { idLine } from "@/lib/scryfall/search";
 import { everyBuiltListedValue } from "@/lib/search/words";
 import {
   isKeptWarning,
   search,
   TIME_LIMIT_MS,
   type SearchCard,
+  type SearchRequest,
   type SearchResult,
   type SearchWarning,
 } from "./engine";
@@ -55,12 +62,29 @@ function lastPage({ total, pageSize }: { total: number; pageSize: number }): num
   return Math.max(1, Math.ceil(total / pageSize));
 }
 
-function describe(result: SearchResult): string[] {
+// Every page's cards, under the first page's count and warnings; a page refused partway
+// is the answer instead.
+async function everyPage(db: Db, request: SearchRequest): Promise<SearchResult> {
+  const first = await search(db, { ...request, page: 1 });
+  if (!first.ok) return first;
+  const cards = [...first.cards];
+  for (let page = 2; page <= lastPage(first); page += 1) {
+    const next = await search(db, { ...request, page });
+    if (!next.ok) return next;
+    cards.push(...next.cards);
+  }
+  return { ...first, cards };
+}
+
+function describe(
+  result: SearchResult,
+  { allPages, ids }: { allPages: boolean; ids: boolean },
+): string[] {
   const lines: string[] = [];
   if (result.ok) {
-    const pages = lastPage(result);
+    const pages = allPages ? "every page" : `page ${result.page} of ${lastPage(result)}`;
     const cards = result.total === 1 ? "card" : "cards";
-    lines.push(`${result.total} ${cards}, page ${result.page} of ${pages}`);
+    lines.push(`${result.total} ${cards}, ${pages}`);
     if (result.leftOut > 0) {
       lines.push(`${result.leftOut} more no shop has; add include:unstocked to see them`);
     }
@@ -70,6 +94,10 @@ function describe(result: SearchResult): string[] {
     }
     const width = Math.max(0, ...result.cards.map((card) => card.name.length));
     for (const card of result.cards) {
+      if (ids) {
+        lines.push(idLine(card));
+        continue;
+      }
       const { name, printing } = card;
       const shown = `${printing.setCode} ${printing.collectorNumber}`;
       lines.push(
@@ -137,14 +165,20 @@ try {
       each: { type: "boolean", default: false },
       "every-word": { type: "boolean", default: false },
       hide: { type: "string", multiple: true },
+      ids: { type: "boolean", default: false },
     },
   });
+  const allPages = values.page === "all";
+  if (!allPages && !/^\d+$/.test(values.page)) {
+    throw new Error(`--page takes a page number from 1, or all, not ${values.page}`);
+  }
   const texts = positionals.map((text) => text.trim());
   const hiddenTags = values.hide;
   const notTagId = hiddenTags?.find((id) => !tagId.safeParse(id).success);
   if (notTagId !== undefined) throw new Error(`--hide takes a Scryfall tag ID, not ${notTagId}`);
   const area = readArea(values.place, values.miles);
-  const page = Number(values.page);
+  // --each and --every-word print only counts, the same on every page.
+  const page = allPages ? 1 : Number(values.page);
   const db = getDb();
   try {
     if (values.each || values["every-word"]) {
@@ -171,13 +205,14 @@ try {
       }
       if (refused > 0 || (values["every-word"] && slow + unmatched > 0)) process.exitCode = 1;
     } else {
-      const result = await search(db, { text: texts.join(" "), area, page, hiddenTags });
+      const request = { text: texts.join(" "), area, page, hiddenTags };
+      const result = allPages ? await everyPage(db, request) : await search(db, request);
       if (result.ok) {
         const last = lastPage(result);
         if (page > last)
           throw new RangeError(`page ${page} isn't a page; the last is page ${last}`);
       }
-      console.log(describe(result).join("\n"));
+      console.log(describe(result, { allPages, ids: values.ids }).join("\n"));
       if (!result.ok) process.exitCode = 1;
     }
   } finally {

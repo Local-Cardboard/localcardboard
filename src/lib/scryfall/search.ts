@@ -23,6 +23,8 @@ export interface SearchOptions {
   sleep?: (ms: number) => Promise<void>;
   unique?: Unique;
   includeExtras?: boolean;
+  // From 1; Scryfall's first page when left out.
+  page?: number;
 }
 
 export function readUnique(value: string | undefined): Unique {
@@ -38,27 +40,54 @@ export function inPaper(query: string): string {
   return /(^|[\s(-])game[:=]/i.test(query) ? query : `(${query}) game:paper`;
 }
 
+// A card as Scryfall's search shows it, with the printing that stands for it, to check
+// prefer: against.
+export interface FoundCard {
+  name: string;
+  printing: {
+    scryfallId: string;
+    setCode: string;
+    collectorNumber: string;
+    releasedAt: string;
+    lang: string;
+  };
+}
+
 export interface SearchAnswer {
   total: number;
   warnings: string[];
-  // The first page's card names, in Scryfall's order.
-  names: string[];
-  // The printing that stands for each of them, "lea 161 (1993-08-05, en)", to check
-  // prefer: against.
-  printings: string[];
+  // The page's cards, in Scryfall's order.
+  cards: FoundCard[];
+  // Another page follows this one.
+  hasMore?: true;
   // Why nothing matched, or why Scryfall refused the search.
   details?: string;
   // Scryfall refused the search (every term ignored), rather than finding nothing.
   refused?: true;
 }
 
+// A card as --ids prints it, on npm run scryfall:search and npm run search alike, so the
+// two outputs compare line for line: the Scryfall ID, set and number of the printing
+// that stands for it, then its name.
+export function idLine({
+  name,
+  printing,
+}: {
+  name: string;
+  printing: { scryfallId: string; setCode: string; collectorNumber: string };
+}): string {
+  return `  ${printing.scryfallId}  ${printing.setCode} ${printing.collectorNumber}  ${name}`;
+}
+
 const answerShape = z.union([
   z.object({
     object: z.literal("list"),
     total_cards: z.number().int().nonnegative(),
+    has_more: z.boolean().optional(),
     warnings: z.array(z.string()).nullish(),
     data: z.array(
       z.object({
+        id: z.string(),
         name: z.string(),
         set: z.string(),
         collector_number: z.string(),
@@ -92,6 +121,7 @@ export async function searchScryfall(
   url.searchParams.set("q", query);
   if (options.unique) url.searchParams.set("unique", options.unique);
   if (options.includeExtras) url.searchParams.set("include_extras", "true");
+  if (options.page !== undefined) url.searchParams.set("page", String(options.page));
 
   const response = await client.getResponse(String(url), "application/json");
   const answer = parseOrThrow(answerShape, await readAnswer(response), "Scryfall search");
@@ -99,8 +129,7 @@ export async function searchScryfall(
     return {
       total: 0,
       warnings: answer.warnings ?? [],
-      names: [],
-      printings: [],
+      cards: [],
       details: answer.details,
       ...(answer.status === 400 && { refused: true }),
     };
@@ -108,10 +137,17 @@ export async function searchScryfall(
   return {
     total: answer.total_cards,
     warnings: answer.warnings ?? [],
-    names: answer.data.map((card) => card.name),
-    printings: answer.data.map(
-      (card) => `${card.set} ${card.collector_number} (${card.released_at}, ${card.lang})`,
-    ),
+    cards: answer.data.map((card) => ({
+      name: card.name,
+      printing: {
+        scryfallId: card.id,
+        setCode: card.set,
+        collectorNumber: card.collector_number,
+        releasedAt: card.released_at,
+        lang: card.lang,
+      },
+    })),
+    ...(answer.has_more && { hasMore: true }),
   };
 }
 

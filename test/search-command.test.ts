@@ -4,7 +4,7 @@ import { landNamesMatchingNoCard } from "@/db/search/land-lists";
 import { loadShops } from "@/db/shops";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import { everyBuiltListedValue } from "@/lib/search/words";
-import { runCommand } from "./command";
+import { runCommand, type Ran } from "./command";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -22,6 +22,7 @@ import {
   testShops,
   testTags,
 } from "./search-fixtures";
+import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 
 // npm run search itself (src/db/search/command.ts): what it prints for each flag, and
 // its exit code, on the search test cards with made-up stock. The search it runs is
@@ -45,6 +46,15 @@ function untimed(line: string): string {
 
 const eachLines = (stdout: string) => stdout.trimEnd().split("\n").map(untimed);
 
+// A made-up card with one printing more than a page holds, so unique:prints shows it
+// over two pages.
+const PAGED_CARD = "Pagination Tester";
+const pagedPrintings = Array.from({ length: 176 }, (_, n) =>
+  syntheticPrinting(n, { name: PAGED_CARD, oracle_id: "11111111-2222-4333-8444-555555555555" }),
+);
+
+const cardLines = ({ stdout }: Ran) => stdout.split("\n").filter((line) => line.startsWith("  "));
+
 // Each search takes about half a second to start and run, --every-word a few seconds.
 describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   let database: TestDatabase;
@@ -55,7 +65,7 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
     await resetScryfall(database);
     await resetTags(database);
     await loadShops(database.db, testShops);
-    await loadPrintings(database, searchLines);
+    await loadPrintings(database, [...searchLines, ...pagedPrintings]);
     await importTags(database, testTags, searchLines);
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: 1 },
@@ -121,6 +131,40 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
         "",
       ].join("\n"),
     });
+  });
+
+  it("with --ids, prints each card as its printing's Scryfall ID, set and number, then its name", async () => {
+    expect(await search("--ids", "bolt or shock")).toEqual({
+      status: 0,
+      stdout: [
+        "4 cards, page 1 of 1",
+        "1 more no shop has; add include:unstocked to see them",
+        `  ${printingId("Emeritus of Conflict // Lightning Bolt", "sos")}  sos 113  Emeritus of Conflict // Lightning Bolt`,
+        `  ${printingId("Firebolt", "mh1")}  mh1 122  Firebolt`,
+        `  ${printingId("Lightning Bolt", "m11")}  m11 149  Lightning Bolt`,
+        `  ${printingId("Shock", "m21")}  m21 159  Shock`,
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+  });
+
+  it("with --page all, prints every page's cards in order under one count", async () => {
+    const text = `!"${PAGED_CARD}" unique:prints include:unstocked`;
+    const [first, second, every] = await Promise.all([
+      search("--ids", text),
+      search("--ids", "--page", "2", text),
+      search("--ids", "--page", "all", text),
+    ]);
+    expect(first.stdout.split("\n")[0]).toBe("176 cards, page 1 of 2");
+    expect(cardLines(first)).toHaveLength(175);
+    expect(every).toEqual({
+      status: 0,
+      stdout: ["176 cards, every page", ...cardLines(first), ...cardLines(second), ""].join("\n"),
+      stderr: "",
+    });
+    const shownIds = cardLines(every).map((card) => card.trim().split(" ")[0]);
+    expect(shownIds.toSorted()).toEqual(pagedPrintings.map((_, n) => syntheticId(n)).toSorted());
   });
 
   it("refuses a --page past the last page, naming the last page", async () => {
