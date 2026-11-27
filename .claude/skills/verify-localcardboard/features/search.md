@@ -14,12 +14,14 @@ A player types a search in Scryfall's syntax. By default, each card gets one lin
 - `search-each` runs several searches, one line each.
 - `search-display` changes which printings are shown and in what order.
 - `search-hidden-tag` tries hiding a tag before adding it to the hidden list.
+- `search-autocomplete-eval` scores a card-name autocomplete on the golden list of typed names (`test/fixtures/suggest-golden.json`), and checks the list's names against the cards.
 
 ## How to get to it (user POV)
 
 - Run `npm run search -- '<search>'` in a terminal, in the repository.
 - Run `npm run search -- --each '<search>' '<search>' …` for one line a search.
 - Run `npm run search -- --hide <tag-id> '<search>'` to use a temporary hidden list. Repeat `--hide` to hide more than one tag.
+- Run `npm run eval:suggest` for the autocomplete scores, and `npm run eval:suggest -- --check-names` to check the golden list's names on the card database.
 
 ## Driving it with lcb-verify
 
@@ -40,6 +42,8 @@ Preconditions:
 - **Hidden tag.** Run `$V search 'art:squirrel include:unstocked'` and confirm it finds cards. Read the ID with `$V sql squirrel-tag "SELECT id FROM tag WHERE kind = 'art' AND slug = 'squirrel'"`. Repeat with `$V search --hide <tag-id> 'art:squirrel include:unstocked'`. Expect exit 1, `Refused: Every search word was ignored, so there's nothing to search for.`, and the hidden-tag reason under `Ignored:`.
 - **Too long.** Run `$V search "$(printf 'a%.0s' $(seq 1001))"`. Exit code 1 and a `Refused:` line that names the 1,000-character limit.
 - **Wrong flag.** Run `$V search --help bolt`, then `$V search --hide zzz 'art:squirrel'`. Each exits 1 with one `search:` line naming the flag (`Unknown option '--help'`, `--hide takes a Scryfall tag ID, not zzz`), and no card lines.
+- **Autocomplete scores.** Run `$V run eval-suggest -- npm run -s eval:suggest`. Exit code 0, then the entry and held-out counts, a `tuning` row, a `held out` row, and a row for each group. Until a real suggest is plugged in it scores `suggestNothing`: 0.0% top-1, recall@5 and coverage, MRR 0.000, 0 confident answers, and `–` for precision.
+- **The golden list's names.** Run `$V run check-names -- npm run -s eval:suggest -- --check-names`. Exit code 0 and `<n> names checked, 0 problems`. Each problem line gives the typed text and the name that search doesn't show as a card, or shows though it is never to be suggested.
 
 ## Gotchas
 
@@ -48,4 +52,5 @@ Preconditions:
 - By default only cards a shop has in stock are listed; `N more no shop has` counts the rest. A card missing from the output may only be unstocked: add `include:unstocked` before calling it a search bug. See [Stock and the search area](./stock-and-area.md).
 - Use the comparison rules and recorded differences in [Search vs Scryfall](../../../../docs/research/search-vs-scryfall.md). Run `$V run counts -- npm run -s side-by-side -- --ours` before and after a change to compare local counts on the same database. Read `docs/agents/scryfall.md` before running without `--ours`.
 - A change to what every search runs, the modules that step 6 of `docs/agents/search-words.md` lists, also needs `$V run every-word -- npm run -s search -- --every-word`. It exits 1 on a refusal, a slow search, or a land-list name that matches no card.
+- `eval:suggest` reads only the list in the checkout; `--check-names` alone reads the database. Card names follow Scryfall's data, so a `--check-names` problem after a rename is the list's to fix, not the scorer's.
 - Term checks, kept warnings and results share five seconds. A suggestion can use up to one second of the time left. Run a timed-out search again on its own before reporting it.
