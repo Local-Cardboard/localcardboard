@@ -1,23 +1,37 @@
 import { execFile } from "node:child_process";
+import dns from "node:dns";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import {
   createServer as createHttpServer,
+  get as httpGet,
   type IncomingMessage,
   type Server,
   type ServerResponse,
 } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
-import { createServer as createTcpServer, Socket, type AddressInfo } from "node:net";
+import { connect as http2Connect } from "node:http2";
+import { createServer as createHttpsServer, request as httpsRequest } from "node:https";
+import {
+  connect as tcpConnect,
+  createServer as createTcpServer,
+  Socket,
+  type AddressInfo,
+} from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { TLSSocket } from "node:tls";
+import { connect as tlsConnect, type TLSSocket } from "node:tls";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createHttpClient, userAgent } from "@/lib/http-client";
-import { scryfallPace, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
+import {
+  createScryfallPace,
+  SCRYFALL_GAP_MS,
+  scryfallPace,
+  type ScryfallPace,
+} from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryfall-transport";
+import { paceFolder } from "./fake-machine";
 import { refusedPort } from "./moxfield-server";
 import { selfSigned } from "./self-signed";
 
@@ -38,7 +52,10 @@ interface Arrival {
 // request it would send Scryfall; only the address and the trusted certificate change.
 async function scryfallStandIn(answers: Answer[], tls = true) {
   const arrivals: Arrival[] = [];
+  // When each request's head came in, on this process's clock.
+  const times: number[] = [];
   const onRequest = (request: IncomingMessage, response: ServerResponse) => {
+    times.push(performance.now());
     arrivals.push({
       method: request.method ?? "",
       path: request.url ?? "",
@@ -63,7 +80,34 @@ async function scryfallStandIn(answers: Answer[], tls = true) {
     await new Promise((done) => server.close(done));
   });
   const standIn: ScryfallStandIn = { port: (server.address() as AddressInfo).port, ca: cert };
-  return { standIn, arrivals, connections };
+  return { standIn, arrivals, times, connections };
+}
+
+// A relay in front of a stand-in that holds the first bytes of its nth connection, the
+// client's TLS hello, for `slowMs[n - 1]` before passing them on: a connection slow to
+// open, as after a lost packet or a slow DNS answer.
+async function slowRelay(to: ScryfallStandIn, slowMs: number[]): Promise<ScryfallStandIn> {
+  const sockets = new Set<Socket>();
+  let opened = 0;
+  const relay = createTcpServer((socket) => {
+    const slow = slowMs[opened++] ?? 0;
+    const upstream = tcpConnect(to.port, "127.0.0.1");
+    for (const end of [socket, upstream]) {
+      sockets.add(end);
+      end.on("error", () => {});
+      end.on("close", () => (end === socket ? upstream : socket).destroy());
+    }
+    socket.pause();
+    upstream.pipe(socket);
+    setTimeout(() => socket.pipe(upstream), slow);
+  });
+  relay.listen(0, "127.0.0.1");
+  await once(relay, "listening");
+  onTestFinished(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((done) => relay.close(done));
+  });
+  return { port: (relay.address() as AddressInfo).port, ca: to.ca };
 }
 
 // A server that writes `head` when a request comes, and then nothing more, keeping the
@@ -197,6 +241,26 @@ describe("Scryfall's transport", () => {
     expect(scryfall.arrivals).toHaveLength(3);
     expect(scryfall.connections.opened).toBe(1);
   });
+
+  // The machine's turns keep calls to the transport more than 1,200 ms apart; a request
+  // must reach Scryfall more than a second after the one before it too (LOC-191).
+  it(
+    "sends each request in its turn however long its connection takes to open",
+    { timeout: 20_000 },
+    async () => {
+      const scryfall = await scryfallStandIn([json({ n: 1 }), json({ n: 2 }), json({ n: 3 })]);
+      const client = createHttpClient({
+        scryfallStandIn: await slowRelay(scryfall.standIn, [1000]),
+        scryfallPace: createScryfallPace({ dir: await paceFolder() }),
+      });
+
+      for (const n of [1, 2, 3]) expect(await client.getJson(`${sets}?n=${n}`)).toEqual({ n });
+
+      const gaps = scryfall.times.slice(1).map((at, index) => at - scryfall.times[index]!);
+      expect(gaps).toHaveLength(2);
+      for (const gap of gaps) expect(gap).toBeGreaterThan(SCRYFALL_GAP_MS);
+    },
+  );
 
   it("saves a download as it streams in", async () => {
     const file = Buffer.alloc(3 * 1024 * 1024, "lcb");
@@ -428,15 +492,16 @@ describe("a test that forgot its fake network", () => {
     expect(tried).toEqual([]);
   });
 
-  // test/scryfall-tripwire.ts stands in the command for the spies above.
-  it("fails in a command a test runs, too", { timeout: 30_000 }, async () => {
-    const ran = await promisify(execFile)(
+  // Runs npm run scryfall:get with `env`, and test/scryfall-tripwire.ts standing in the
+  // command for the spies above.
+  const scryfallGet = (env: NodeJS.ProcessEnv) =>
+    promisify(execFile)(
       resolve("node_modules/.bin/tsx"),
       [
         ...["--import", resolve("test/scryfall-tripwire.ts")],
         ...[resolve("src/tools/scryfall-get.ts"), "https://api.scryfall.com/symbology"],
       ],
-      { env: process.env },
+      { env },
     ).then(
       () => ({ status: 0, stderr: "" }),
       (failure: { code: number; stderr: string }) => ({
@@ -444,6 +509,60 @@ describe("a test that forgot its fake network", () => {
         stderr: failure.stderr,
       }),
     );
-    expect(ran).toEqual({ status: 1, stderr: `scryfall:get: ${refusal}\n` });
+
+  it("fails in a command a test runs, too", { timeout: 30_000 }, async () => {
+    expect(await scryfallGet(process.env)).toEqual({
+      status: 1,
+      stderr: `scryfall:get: ${refusal}\n`,
+    });
+  });
+
+  // Its environment, built from scratch, has no REFUSE_SCRYFALL; this worker, above it,
+  // was started with it.
+  it(
+    "fails in a command a test runs with an environment of its own",
+    { timeout: 30_000 },
+    async () => {
+      expect(await scryfallGet({ NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH })).toEqual(
+        {
+          status: 1,
+          stderr: `scryfall:get: ${refusal}\n`,
+        },
+      );
+    },
+  );
+
+  // Each request asks for port 9, which no web server serves: should one get past the
+  // refusal, it would still reach no Scryfall server.
+  it("fails with Node's network modules called with one of Scryfall's hosts", async () => {
+    expect(REFUSES in dns.lookup).toBe(true);
+    expect(REFUSES in dns.promises.lookup).toBe(true);
+    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const failure = (emitter: { on(event: "error", listener: (error: Error) => void): unknown }) =>
+      new Promise<string>((done) => emitter.on("error", (error) => done(error.message)));
+
+    const sent = [
+      httpsRequest("https://api.scryfall.com:9/sets").end(),
+      httpGet("http://scryfall.com:9/"),
+      tcpConnect(9, "data.scryfall.io"),
+      tlsConnect({ host: "cards.scryfall.io", port: 9, servername: "cards.scryfall.io" }),
+      http2Connect("https://API.Scryfall.com.:9"),
+    ];
+    expect(await Promise.all(sent.map(failure))).toEqual(Array(sent.length).fill(REFUSAL));
+    await expect(dns.promises.lookup("api.scryfall.com")).rejects.toThrow(REFUSAL);
+    for (const socket of sent) socket.destroy();
+
+    expect(said.mock.calls.map(([text]) => text).sort()).toEqual(
+      [
+        "api.scryfall.com",
+        "scryfall.com",
+        "data.scryfall.io",
+        "cards.scryfall.io",
+        "api.scryfall.com.",
+        "api.scryfall.com",
+      ]
+        .map((host) => `refuse-scryfall: not looked up: ${host}\n`)
+        .sort(),
+    );
   });
 });
