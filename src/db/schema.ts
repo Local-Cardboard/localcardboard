@@ -18,11 +18,10 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-// Relative imports: drizzle-kit loads this file without the @/ path alias.
-import { scryfallLanguages } from "../lib/scryfall/languages";
-import { MOST_FACES, TAG_KINDS, type TagKind } from "../lib/scryfall/shapes";
-import { COLOUR_BITS, COLOURLESS_MANA_BIT } from "../lib/search/colours";
-import { eventFormats, inventoryRoutes, type Hours } from "../lib/shop-file";
+import { scryfallLanguages } from "@/lib/scryfall/languages";
+import { MOST_FACES, TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
+import { COLOUR_BITS, COLOURLESS_MANA_BIT } from "@/lib/search/colours";
+import { eventFormats, inventoryRoutes, type Hours } from "@/lib/shop-file";
 import { foldName, nameAsMatched, unaccentedLower } from "./fold";
 import { geographyPoint } from "./geography";
 
