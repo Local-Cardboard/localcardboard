@@ -17,6 +17,7 @@
 // the reader refuses, a missing file, a flag it doesn't know or a check past its time
 // limit exits with 1.
 import { readFileSync } from "node:fs";
+import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -60,7 +61,7 @@ function readMode(flag = "any") {
   return parsed.data;
 }
 
-function readDeck(saved: string | undefined, paste: string | undefined): DeckList {
+async function readDeck(saved: string | undefined, paste: string | undefined): Promise<DeckList> {
   if (saved !== undefined && paste !== undefined) {
     throw new Error("--saved and --paste each name a deck to read: give one");
   }
@@ -70,7 +71,7 @@ function readDeck(saved: string | undefined, paste: string | undefined): DeckLis
   const result =
     paste === undefined
       ? readMoxfieldDeck(JSON.parse(readFileSync(saved!, "utf8")))
-      : readPastedDeck(readFileSync(paste === "-" ? process.stdin.fd : paste, "utf8"));
+      : readPastedDeck(paste === "-" ? await text(process.stdin) : readFileSync(paste, "utf8"));
   if (!result.ok) throw new Error(result.message);
   return result.deck;
 }
@@ -198,7 +199,7 @@ try {
   if (area && !(Number.isFinite(area.miles) && area.miles > 0)) {
     throw new Error(`--miles takes a distance above 0, not ${area.miles}`);
   }
-  const deck = readDeck(values.saved, values.paste);
+  const deck = await readDeck(values.saved, values.paste);
   if (values["parse-only"]) {
     console.log(describe(deck, sections).join("\n"));
   } else {
