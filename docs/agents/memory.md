@@ -10,6 +10,7 @@ No agent keeps notes of its own beside it. Claude's own memory folder is switche
 - The first time in a session, read Notion's own guidance first: the `notion://docs/memory` resource, or `notion-fetch` with that address when your agent cannot read resources.
 - A note says what was true when it was written. Check a file, a command or a flag it names before relying on it.
 - When your session has no Notion tools, say so in your reply to Ronny and carry on. Never guess what a note says.
+- Each commit records whether you searched first (decision 133). A git hook reads T3's record of your thread and adds a `Memory-search:` trailer saying `searched`, `skipped` or `unknown`. `node src/tools/memory-search.ts` prints it for your checkout. CI fails a PR with a `skipped` commit unless its body has a line starting `Memory search skipped:` with the reason, such as "the session had no Notion tools".
 
 ## Saving a note
 
