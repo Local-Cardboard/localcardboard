@@ -58,15 +58,27 @@ export interface ShopStock {
 // Returns how many lines were written. A line the stock table refuses (its checks:
 // condition, finish, language, a count of 0 or more, a shop price that is a number above
 // 0), a count that isn't a whole number, a shop price that isn't text, a printing that
-// isn't stored, or one line listed twice fails the whole write, and nothing changes. A
-// count that isn't a whole number and any refused shop price are named with their line
-// and value.
+// isn't stored, one line listed twice, or U+0000 or half of a surrogate pair in the shop's
+// slug, the source or a line's text fails the whole write, and nothing changes. A count
+// that isn't a whole number, any refused shop price and a line's text with either
+// character are named with their line and value, the slug or source with its value.
 export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> {
-  const refuse = (line: ShopStockLine, problem: string) =>
-    new Error(
-      `${problem} (${stock.shop}'s stock line of printing ${line.scryfallId}: ` +
-        `${line.finish}, ${line.condition}, ${line.lang})`,
+  const unstorableStock =
+    unstorableTextRefusal("a shop's slug", stock.shop) ??
+    unstorableTextRefusal("a stock source", stock.source);
+  if (unstorableStock) throw new Error(unstorableStock);
+  const refuse = (line: ShopStockLine, problem: string) => {
+    const [printing, finish, condition, lang] = [
+      line.scryfallId,
+      line.finish,
+      line.condition,
+      line.lang,
+    ].map(quoteUnstorable);
+    return new Error(
+      `${problem} (${stock.shop}'s stock line of printing ${printing}: ` +
+        `${finish}, ${condition}, ${lang})`,
     );
+  };
   const refusePrice = (line: ShopStockLine, shown: string | null) =>
     refuse(
       line,
@@ -75,17 +87,21 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
     );
   // JSON would turn a count that isn't a whole number into no count at all, so the
   // write would quietly keep the line as just "in stock" (Greptile on #188), and a
-  // price passed as the number NaN into no price (#583). Postgres's jsonb refuses
-  // U+0000 and half of a surrogate pair, so a price with either would fail the price
-  // question below whole; quoted as JSON, the value shows the character.
+  // price passed as the number NaN into no price (#583).
   for (const line of stock.lines) {
+    const unstorableLine =
+      unstorableTextRefusal("a stock line's printing", line.scryfallId) ??
+      unstorableTextRefusal("a stock line's finish", line.finish) ??
+      unstorableTextRefusal("a stock line's condition", line.condition) ??
+      unstorableTextRefusal("a stock line's language", line.lang);
+    if (unstorableLine) throw refuse(line, unstorableLine);
     if ("quantity" in line && !Number.isSafeInteger(line.quantity)) {
       throw refuse(line, `a stock line's count must be a whole number, not ${line.quantity}`);
     }
     if (line.shopPrice !== null && typeof line.shopPrice !== "string") {
       throw refuse(line, `a stock line's shop price must be text, not ${line.shopPrice}`);
     }
-    if (line.shopPrice !== null && /[\0\p{Surrogate}]/u.test(line.shopPrice)) {
+    if (line.shopPrice !== null && UNSTORABLE_TEXT.test(line.shopPrice)) {
       throw refusePrice(line, JSON.stringify(line.shopPrice));
     }
   }
@@ -139,6 +155,18 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
     );
   });
 }
+
+// Postgres's text and jsonb refuse U+0000, its jsonb refuses half of a surrogate pair,
+// and Node's UTF-8 encoding turns half a pair sent as text into U+FFFD.
+const UNSTORABLE_TEXT = /[\0\p{Surrogate}]/u;
+
+function unstorableTextRefusal(what: string, text: string): string | undefined {
+  if (!UNSTORABLE_TEXT.test(text)) return undefined;
+  return `${what} must be text without U+0000 or an unpaired surrogate, not ${JSON.stringify(text)}`;
+}
+
+const quoteUnstorable = (text: string) =>
+  UNSTORABLE_TEXT.test(text) ? JSON.stringify(text) : text;
 
 // The first of the lines whose shop price the stock table would refuse: text Postgres
 // can't read as the column's type, or a value its check refuses. The table's own refusal
