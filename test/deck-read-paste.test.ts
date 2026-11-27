@@ -437,6 +437,27 @@ describe("npm run deck --paste --parse-only", () => {
     });
   });
 
+  it("reads Cockatrice's deck list, its SB: lines into the sideboard", () => {
+    const path = join(folder, "cockatrice.txt");
+    writeFileSync(
+      path,
+      ["4 Plains", "2X Path to Exile", "SB: 1 Duress", "SB: 1 Lurrus of the Dream-Den"].join("\n"),
+    );
+    expect(deck(["--paste", path])).toEqual({
+      status: 0,
+      out: [
+        "Counted: 8 copies in 4 entries",
+        "main: 6 copies in 2 entries",
+        "  4 Plains",
+        "  2 Path to Exile",
+        "sideboard: 2 copies in 2 entries",
+        "  1 Duress",
+        "  1 Lurrus of the Dream-Den",
+      ],
+      error: "",
+    });
+  });
+
   it("refuses --saved with --paste", () => {
     expect(deck(["--saved", "deck.json", "--paste", "-"], "4 Shock")).toEqual({
       status: 1,
