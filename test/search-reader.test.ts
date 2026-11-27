@@ -1444,6 +1444,136 @@ describe("a non-breaking hyphen (#616)", () => {
   });
 });
 
+// Scryfall reads two typed hyphens together as an em dash first, then each
+// non-breaking hyphen (‑ in these comments) as a hyphen, and pairs no more (Nov 27,
+// 2026; research note §2, "A non-breaking hyphen"; LOC-27).
+describe("a non-breaking hyphen beside a hyphen (LOC-27)", () => {
+  const NB = "\u2011";
+
+  it("reads one starting a term as a minus sign", () => {
+    // Scryfall: t:pest ‑‑blex, ‑-blex, ‑‑‑blex, -‑‑blex, ‑‑-blex, ‑‑"blex" and ‑‑!blex
+    // give the 7 Pests of t:pest -blex, where --blex finds Blex alone; t:goblin ‑‑ finds
+    // nothing, as t:goblin - does; t:pest ‑--t:legendary gives all 8, as a name word.
+    const read: [string, string][] = [
+      [`${NB}${NB}blex`, `${NB}blex`],
+      [`${NB}-blex`, "-blex"],
+      [`${NB}${NB}${NB}blex`, `${NB}${NB}blex`],
+      [`-${NB}${NB}blex`, `${NB}${NB}blex`],
+      [`${NB}${NB}-blex`, `${NB}-blex`],
+      [`${NB}${NB}"blex"`, `${NB}"blex"`],
+      [`${NB}${NB}!blex`, `${NB}!blex`],
+      [`${NB}${NB}`, NB],
+      [`${NB}--t:legendary`, "--t:legendary"],
+    ];
+    for (const [text, value] of read) {
+      expect(only(text), text).toMatchObject({
+        word: "name",
+        value,
+        negated: true,
+        form: "plain",
+        exact: false,
+      });
+    }
+    expect(only("--blex")).toMatchObject({ word: "name", value: "--blex", negated: false });
+  });
+
+  it("reads a hyphen after that minus sign as the start of a word's name", () => {
+    // Scryfall: t:pest ‑‑t:legendary, ‑-t:legendary, -‑t:legendary, ‑‑‑t:legendary,
+    // -‑-t:legendary, ‑‑_t:legendary, ‑‑type:legendary, ‑‑t=legendary, ‑‑t:"legendary"
+    // and -‑t:/legend/ give the 5 Pests of t:pest -t:legendary; ‑‑flavor:x, ‑‑ft:x and
+    // -‑ft:x the 8 of -ft:x, ‑‑o:food the 8 of -o:food and ‑‑name:blex the 7 of -blex.
+    const searched: [string, string, string][] = [
+      [`${NB}${NB}t:legendary`, "t", "legendary"],
+      [`${NB}-t:legendary`, "t", "legendary"],
+      [`-${NB}t:legendary`, "t", "legendary"],
+      [`${NB}${NB}${NB}t:legendary`, "t", "legendary"],
+      [`-${NB}-t:legendary`, "t", "legendary"],
+      [`${NB}${NB}_t:legendary`, "t", "legendary"],
+      [`${NB}${NB}type:legendary`, "t", "legendary"],
+      [`${NB}${NB}t=legendary`, "t", "legendary"],
+      [`${NB}${NB}t:"legendary"`, "t", "legendary"],
+      [`-${NB}t:/legend/`, "t", "legend"],
+      [`${NB}${NB}flavor:x`, "ft", "x"],
+      [`${NB}${NB}ft:x`, "ft", "x"],
+      [`-${NB}ft:x`, "ft", "x"],
+      [`${NB}${NB}o:food`, "o", "food"],
+      [`${NB}${NB}name:blex`, "name", "blex"],
+    ];
+    for (const [text, word, value] of searched) {
+      expect(only(text), text).toMatchObject({
+        word,
+        value,
+        negated: true,
+        treatment: { kind: "searched" },
+      });
+    }
+  });
+
+  it("ignores a word that keeps that hyphen in its name, as Scryfall does", () => {
+    // Scryfall ignores t:goblin ‑‑c:r, -‑c:r and ‑-c:r ("Unknown keyword “--c”"),
+    // ‑‑color:r, ‑‑id:r, t:creature ‑‑pow=1, t:dragon ‑‑is:surgefoil and t:pest ‑‑:x,
+    // as it ignores -colo-r:r ("Unknown keyword “-colo-r”").
+    for (const text of [
+      `${NB}${NB}c:r`,
+      `-${NB}c:r`,
+      `${NB}-c:r`,
+      `${NB}${NB}color:r`,
+      `${NB}${NB}id:r`,
+      `${NB}${NB}pow=1`,
+      `${NB}${NB}is:surgefoil`,
+      `${NB}${NB}:x`,
+    ]) {
+      expect(only(text), text).toMatchObject({ negated: true, treatment: { kind: "unknown" } });
+    }
+  });
+
+  it("reads them as hyphens in a word's name and a value, never paired", () => {
+    // Scryfall: t:pest flavor‑‑text:x, flavor-‑text:x and flavor‑-text:x give the 2 cards
+    // of ft:x, where flavor--text:x finds nothing; with t:dragon date<2026-11-01,
+    // is:surge‑‑foil, is:surge-‑foil, is:‑‑surgefoil and is:surgefoil‑‑ the 11 of
+    // is:surgefoil, where is:surge--foil finds nothing and is:--surgefoil is ignored;
+    // t:goblin date<2026-11-01 c:r‑‑g and c:r-‑g the 25 of c:r-g; and t:dragon s:d‑‑tk
+    // the 26 of s:dtk, layout:trans‑‑form the 8 of layout:transform and
+    // frame:show‑‑case the 73 of frame:showcase.
+    for (const text of [`flavor${NB}${NB}text:x`, `flavor-${NB}text:x`, `flavor${NB}-text:x`]) {
+      expect(only(text), text).toMatchObject({ word: "ft", value: "x", negated: false });
+    }
+    for (const text of [
+      `is:surge${NB}${NB}foil`,
+      `is:surge-${NB}foil`,
+      `is:${NB}${NB}surgefoil`,
+      `is:surgefoil${NB}${NB}`,
+    ]) {
+      const term = only(text);
+      expect(term.treatment, text).toEqual({ kind: "searched" });
+      expect(canonicalValue("is", term.value), text).toBe("surgefoil");
+    }
+    for (const text of [`c:r${NB}${NB}g`, `c:r-${NB}g`]) {
+      expect(only(text).treatment, text).toEqual({ kind: "searched" });
+    }
+    expect(canonicalValue("layout", only(`layout:trans${NB}${NB}form`).value)).toBe("transform");
+    expect(canonicalValue("frame", only(`frame:show${NB}${NB}case`).value)).toBe("showcase");
+    expect(valueAsRead("s", only(`s:d${NB}${NB}tk`).value)).toBe("dtk");
+  });
+
+  it("writes a term that starts with a hyphen so it reads back", () => {
+    // Read after a non-breaking hyphen's minus sign, these start with a hyphen; after a
+    // hyphen's, the two would be an em dash.
+    const texts = [
+      `${NB}-blex`,
+      `${NB}-t:legendary`,
+      `-(${NB}-blex)`,
+      `-(${NB}-t:legendary)`,
+      `${NB}-`,
+      `a ${NB}-c:r b`,
+    ];
+    for (const text of texts) {
+      const first = read(text).root;
+      expect(withoutSpans(read(writeSearch(first)).root), text).toEqual(withoutSpans(first));
+    }
+  });
+});
+
 describe("marks after a word that make it a name word (#650, #651)", () => {
   const NAME_WORD = { word: "name", typed: "", comparison: ":", form: "plain", exact: false };
 

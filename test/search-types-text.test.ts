@@ -1019,6 +1019,22 @@ describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
     expect(await names("t:/creature -- human elf/")).toEqual([KRYDLE]);
   });
 
+  it("reads a non-breaking hyphen beside a hyphen as a hyphen, never paired (LOC-27)", async () => {
+    // Scryfall: o:/‑‑?x: exile/, o:/‑-?x: exile/ and o:/-‑?x: exile/ find the 2 cards of
+    // o:/-x: exile/, Tamiyo, Compleated Sage first; t:dragon o:/‑‑?/ finds the 25 with a
+    // hyphen, where o:/---?/ finds the 43 of o:"—"; and o:"eminence ‑‑ whenever" and
+    // o:"‑-x: exile" find nothing (Nov 27, 2026).
+    for (const text of [
+      "o:/\u2011\u2011?x: exile/",
+      "o:/\u2011-?x: exile/",
+      "o:/-\u2011?x: exile/",
+    ]) {
+      expect(await names(text), text).toEqual([TAMIYO]);
+    }
+    expect(await names('o:"eminence \u2011\u2011 whenever"')).toEqual([]);
+    expect(await names('o:"\u2011-x: exile"')).toEqual([]);
+  });
+
   it("matches them whatever the capitals, with =, or negated", async () => {
     expect(await names('O:"EMINENCE -- WHENEVER"')).toEqual([EDGAR]);
     expect(await names('o="eminence -- whenever"')).toEqual([EDGAR]);

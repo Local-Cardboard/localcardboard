@@ -84,6 +84,23 @@ describe("searching names", () => {
     // Scryfall: lim‑dul, with a non-breaking hyphen, finds the 8 cards lim-dul does
     // (Nov 24, 2026; #616, #643).
     expect(await names("lim‑dul")).toEqual(await names("lim-dul"));
+    // Beside a hyphen it is a hyphen too, which never pairs with one into an em dash: one
+    // starting a term is a minus sign, and the next starts the term (LOC-27). Scryfall:
+    // t:pest ‑‑blex and ‑-blex give the 7 Pests of t:pest -blex, and ‑‑t:legendary the 5
+    // of -t:legendary; t:goblin ‑‑c:r is ignored, "Unknown keyword “--c”" (Nov 27, 2026).
+    expect(await names("bolt ‑‑lightning")).toEqual(await names("bolt -lightning"));
+    expect(await names("bolt ‑-lightning")).toEqual(await names("bolt -lightning"));
+    expect(await names("bolt ‑‑t:instant")).toEqual(await names("bolt -t:instant"));
+    const ignored = await find("bolt ‑‑c:r");
+    expect(ignored.cards.map((card) => card.name)).toEqual(BOLTS);
+    expect(ignored.warnings).toEqual([
+      {
+        text: "‑‑c:r",
+        kind: "unknown",
+        reason: 'unknown search word "‑c"',
+        span: placeAfter("bolt ", "‑‑c:r"),
+      },
+    ]);
     for (const mark of ["…", "«", "»", "¿", "¡", "®"]) {
       expect(await names(`bolt ${mark}`), mark).toEqual(BOLTS);
       expect(await names(`bo${mark}lt`), mark).toEqual(BOLTS);

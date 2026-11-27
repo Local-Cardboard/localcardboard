@@ -500,6 +500,10 @@ describe("a colour word's value", () => {
       ["produces=/c/", "produces=c"],
       ["produces>-1", "produces>1"],
       ["produces:/m/", "produces:m"],
+      // Scryfall: t:goblin date<2026-11-01 c:r‑‑g and c:r-‑g, with a non-breaking hyphen
+      // (U+2011) beside a hyphen, give the 25 cards of c:r-g (Nov 27, 2026; LOC-27).
+      ["c:r‑‑g", "c:rg"],
+      ["c:r-‑g", "c:rg"],
     ] as const) {
       const result = await find(text);
       expect(
