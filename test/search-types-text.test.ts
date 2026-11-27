@@ -4,10 +4,14 @@ import { search } from "@/db/search/engine";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import {
   digitalKeywordLines,
+  editedLine,
+  layoutLines,
   loadPrintings,
   manaLines,
   rulesTypeLines,
+  searchLine,
   searchLines,
+  setsLines,
   statManaRuleLines,
   textLines,
   typeCatalogLines,
@@ -109,6 +113,11 @@ describe("t: (type line)", () => {
     expect(await names("t:legend")).toEqual(await names("t:legendary"));
     expect(await names("t:goyf")).toEqual([]);
     expect(await names("t:ephil")).toEqual(["Glint-Eye Nephilim"]);
+  });
+
+  it.each(["t:færie", "t:/færie/"])("reads æ as ae in a type with %s", async (word) => {
+    await loadPrintings(database, setsLines);
+    expect(await names(`!"Cloud Sprite" ${word}`)).toEqual(["Cloud Sprite"]);
   });
 
   it("takes a quoted phrase, with the type line's own spaces and dash", async () => {
@@ -360,6 +369,14 @@ const BLOODCASTER = "Voldaren Bloodcaster // Bloodbat Summoner";
 const FIRE_ICE = "Fire // Ice";
 
 describe("o: (rules text)", () => {
+  it.each(["o:æther", 'fo="ÆTHER"', "o:/æther/", "fo:/æther/"])(
+    "reads æ as ae in rules text with %s",
+    async (word) => {
+      await loadPrintings(database, layoutLines);
+      expect(await names(`!"Chaotic Aether" include:extras ${word}`)).toEqual(["Chaotic Aether"]);
+    },
+  );
+
   it("matches a word in the rules text, whatever its capitals, inside longer words too", async () => {
     // Voldaren Bloodcaster says "Sacrifice this token" only in reminder text.
     expect(await names("o:sacrifice")).toEqual([RAVAGER, "Wasteland", WESTVALE]);
@@ -627,6 +644,17 @@ describe("kw: (keyword abilities)", () => {
     expect(await names("kw:flashback")).toEqual(["Firebolt"]);
   });
 
+  it("reads other letters as part of a known keyword", async () => {
+    const result = await find("kw:flyıng t:creature");
+    expect(result.warnings).toEqual([]);
+    expect(result.cards.map((card) => card.name)).toEqual([
+      "Black Waltz No. 3",
+      "Boltwing Marauder",
+      BLOODCASTER,
+      WESTVALE,
+    ]);
+  });
+
   it("finds nothing for a keyword some printing lists but no card here has", async () => {
     // Specialize is listed only by Arena cards, which the import reads and skips.
     await loadPrintings(database, [], { digital: digitalKeywordLines });
@@ -703,6 +731,37 @@ describe("kw: (keyword abilities)", () => {
 });
 
 describe("ft: (flavour text)", () => {
+  it("validates the pattern after expanding typed æ", async () => {
+    const card = '!"A Good Day to Die"';
+    const valid = await find(`${card} ft:/[æ-z]/`);
+    expect(valid.warnings).toEqual([]);
+    expect(valid.cards.map((printing) => printing.name)).toEqual(["A Good Day to Die"]);
+
+    const invalid = await find(`${card} ft:/[z-æ]/`);
+    expect(invalid.warnings).toMatchObject([
+      {
+        text: "ft:/[z-æ]/",
+        kind: "invalid",
+        reason: "invalid pattern: invalid character range",
+      },
+    ]);
+    expect(invalid.cards.map((printing) => printing.name)).toEqual(["A Good Day to Die"]);
+  });
+
+  it.each(["ft:æther", "ft:/æther/"])(
+    "reads typed æ as ae in flavour text with %s",
+    async (word) => {
+      const ascii = editedLine(searchLine("Lightning Bolt", "lea"), 1, {
+        flavor_text: "The Aether.",
+      });
+      const ligature = editedLine(searchLine("Shock", "m21"), 2, {
+        flavor_text: "The Æther.",
+      });
+      await loadPrintings(database, [ascii, ligature]);
+      expect(await names(word)).toEqual(["Lightning Bolt"]);
+    },
+  );
+
   it("matches a word in the flavour text, whatever its capitals, inside longer words too", async () => {
     expect(await names("ft:dove")).toEqual(["Ethereal Haze", BLOODCASTER]);
     expect(await names("flavor:DOVE")).toEqual(await names("ft:dove"));

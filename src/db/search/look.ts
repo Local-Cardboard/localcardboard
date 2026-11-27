@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldName, holdsControlCharacter } from "@/db/fold";
+import { foldAeLigature, foldName, holdsControlCharacter } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { canonicalValue, frameEditionsOf } from "@/lib/search/words";
@@ -68,7 +68,8 @@ function artistCountCondition(term: Term): SQL {
 // finds the printing with golgari on its back face. An unknown one finds nothing, with
 // no warning (Oct 30, 2026).
 function watermarkCondition(term: Term): SQL {
-  return sql`${cardPrinting.watermarks} @> ARRAY[lower(${term.value})]::text[]`;
+  const typed = foldAeLigature(term.value);
+  return sql`${cardPrinting.watermarks} @> ARRAY[lower(${typed})]::text[]`;
 }
 
 // `border:black` matches the printing's border colour, whatever its capitals. An
