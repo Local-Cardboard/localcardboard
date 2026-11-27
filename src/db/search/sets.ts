@@ -3,7 +3,7 @@ import { escapesAsRead } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { readValue } from "@/lib/search/read";
-import { readNumberValue } from "@/lib/search/stats";
+import { readNumberValue, type StatValue } from "@/lib/search/stats";
 import { canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
 import { compared } from "./compare";
 import { member, named, setsOf, setTypeIs } from "./set-lookup";
@@ -55,12 +55,21 @@ export function setNamed(typed: string): SQL {
 // stat's name compares the number with each face's stat: Scryfall's t:creature
 // date<2026-11-01 cn:tou finds 195 cards, as ours does (Nov 24, 2026).
 function collectorNumberCondition(term: Term): SQL {
-  const number = term.form === "plain" ? readNumberValue(term.value) : undefined;
-  if (number?.ok) return compared(collectorNumberValue, term.comparison, number.value);
+  const number = collectorNumberCompared(term);
+  if (number) return compared(collectorNumberValue, term.comparison, number);
   if (term.comparison !== ":" && term.comparison !== "=") return sql`false`;
   const typed = escapesAsRead(term.value);
   if (typed === null) return sql`false`;
   return sql`lower(${cardPrinting.collectorNumber}) = lower(${typed})`;
+}
+
+// What a cn term compares the collector number's number with: its plain number or the
+// stat it names. Undefined when the term matches a whole collector number instead, as
+// such a term shows extras (extras.ts; LOC-134).
+export function collectorNumberCompared(term: Term): StatValue | undefined {
+  if (term.form !== "plain") return undefined;
+  const number = readNumberValue(term.value);
+  return number.ok ? number.value : undefined;
 }
 
 const collectorNumberValue = sql`coalesce(nullif(regexp_replace(${cardPrinting.collectorNumber}, '[^0-9]', '', 'g'), '')::numeric, 0)`;

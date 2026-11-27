@@ -8,7 +8,7 @@ import { inList } from "./compare";
 import { funnyPrinting } from "./joke-printings";
 import { layoutIn, token } from "./layout-lookup";
 import { setTypeIs } from "./set-lookup";
-import { setNamed } from "./sets";
+import { collectorNumberCompared, setNamed } from "./sets";
 
 // Extras are left out of results unless the search names them, as on Scryfall (decision
 // 59; research note §2, "Extras", measured Oct 30, 2026), or says include:extras, which
@@ -157,12 +157,14 @@ function termShows(term: Term, negated: boolean): true | SQL[] {
   if (term.word === "t" && plain && !negated && EXTRA_TYPES.has(value)) return true;
   if (term.word === "border" && !negated && value === "silver") return true;
   if (EXTRA_WORDS.has(term.word)) return true;
-  // A collector number word with : or = and its own minus sign, whatever its value
-  // (-cn:1a, -number:"zzz"; LOC-34). Its own is term.negated, not negated, which counts
-  // a minus sign before brackets around it too: -(cn:5 t:goblin) shows none. The reader
-  // gives a term alone in brackets their minus sign, so -(cn:5) shows them.
-  const negatedCn = term.word === "cn" && term.negated;
-  if (negatedCn && (term.comparison === ":" || term.comparison === "=")) return true;
+  // A collector number word with : or = whose value is matched as a whole collector
+  // number, whatever minus signs come before it (cn:"zzz", cn:t1, -(cn:"zzz" t:goblin);
+  // LOC-134), or with its own minus sign, whatever its value (-cn:1a; LOC-34). A number
+  // negated only by a minus sign before brackets around it shows none (-(cn:5
+  // t:goblin)): that sign is negated's, not term.negated. The reader gives a term alone
+  // in brackets their minus sign, so -(cn:5) shows them.
+  const cnWord = term.word === "cn" && (term.comparison === ":" || term.comparison === "=");
+  if (cnWord && (term.negated || !collectorNumberCompared(term))) return true;
   // A name: pattern, negated too, but not a plain name, an exact one or another word's
   // pattern (name:/./ does, name:bird, !bird and o:/./ don't; #160).
   if (term.word === "name" && term.form === "regex") return true;
