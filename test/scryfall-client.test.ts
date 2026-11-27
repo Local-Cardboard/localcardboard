@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchBulkListing, fetchSets, fetchSymbols } from "@/lib/scryfall/api";
 import { createHttpClient, userAgent } from "@/lib/http-client";
 import { createScryfallClient } from "@/lib/scryfall/client";
@@ -273,5 +273,67 @@ describe("Scryfall client", () => {
     await expect(fetchBulkListing(client, "default_cards")).rejects.toThrow(
       /^Scryfall bulk listing: jsonl_download_uri: /,
     );
+  });
+});
+
+// The client's 100 ms gap, timed on Vitest's fake clock. That clock doesn't reach the
+// client's own sleep (from node:timers/promises), so each client sleeps on it instead.
+describe("Scryfall API requests' gap", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const sets = "https://api.scryfall.com/sets";
+  const symbols = "https://api.scryfall.com/symbology";
+
+  function timedClient(responses: (() => Response)[] = []) {
+    const gaps: number[] = [];
+    let lastSentAt: number | undefined;
+    const client = createScryfallClient({
+      fetch: async () => {
+        if (lastSentAt !== undefined) gaps.push(Date.now() - lastSentAt);
+        lastSentAt = Date.now();
+        return (responses.shift() ?? (() => Response.json({ ok: true })))();
+      },
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    });
+    return { client, gaps };
+  }
+
+  it("keeps requests sent one after another 100 ms apart", async () => {
+    const { client, gaps } = timedClient();
+    const run = (async () => {
+      for (const address of [url, sets, symbols]) await client.getJson(address);
+    })();
+    await vi.runAllTimersAsync();
+    await run;
+    expect(gaps).toEqual([100, 100]);
+  });
+
+  it("keeps requests sent at the same moment 100 ms apart", async () => {
+    const { client, gaps } = timedClient();
+    const run = Promise.all([url, sets, symbols].map((address) => client.getJson(address)));
+    await vi.runAllTimersAsync();
+    await run;
+    expect(gaps).toEqual([100, 100]);
+  });
+
+  it("holds a waiting request through another's 429 lockout, then doesn't send it once a second 429 stops the job", async () => {
+    const slowDown = () => new Response("slow down", { status: 429 });
+    const { client, gaps } = timedClient([slowDown, slowDown]);
+    const outcomes = Promise.all(
+      [url, sets].map((address) =>
+        client.getJson(address).then(
+          () => "answered",
+          (error: Error) => error.message,
+        ),
+      ),
+    );
+    await vi.runAllTimersAsync();
+    const stop = `${url}: gave up after 2 tries (HTTP 429 again after waiting out the lockout)`;
+    expect(await outcomes).toEqual([
+      stop,
+      `${sets}: not sent, an HTTP 429 stopped the job (${stop})`,
+    ]);
+    expect(gaps).toEqual([30_000]);
   });
 });
