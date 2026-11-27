@@ -28,13 +28,18 @@ const toLoopback: LookupFunction = (_hostname, options, callback) => {
   else callback(null, "127.0.0.1", 4);
 };
 
+// A body that fails when read, and only then: letting it go, as after a 429, still works.
+function unreadable(problem: string): ReadableStream<Uint8Array> {
+  return new ReadableStream(
+    { pull: (controller) => controller.error(new Error(problem)) },
+    { highWaterMark: 0 },
+  );
+}
+
 // The answer as fetch would give it. Nothing here decodes a body, so the request asks for
-// none to be encoded, and an encoded answer fails as a network error does.
+// none to be encoded. An encoded answer keeps its status and headers, so a 429 still
+// holds every process, and its body fails when read.
 function answerOf(message: IncomingMessage): Response {
-  const encoding = message.headers["content-encoding"]?.trim().toLowerCase();
-  if (encoding && encoding !== "identity") {
-    throw new Error(`answered in ${encoding}, which was not asked for`);
-  }
   const status = message.statusCode ?? 0;
   const headers = new Headers();
   for (let at = 0; at < message.rawHeaders.length; at += 2) {
@@ -43,6 +48,14 @@ function answerOf(message: IncomingMessage): Response {
   if (NO_BODY.includes(status)) {
     message.resume();
     return new Response(null, { status, headers });
+  }
+  const encoding = message.headers["content-encoding"]?.trim().toLowerCase();
+  if (encoding && encoding !== "identity") {
+    message.destroy();
+    return new Response(unreadable(`answered in ${encoding}, which was not asked for`), {
+      status,
+      headers,
+    });
   }
   return new Response(Readable.toWeb(message) as ReadableStream<Uint8Array>, { status, headers });
 }

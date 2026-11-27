@@ -38,7 +38,7 @@ The costs:
 - A process another account runs, or a device elsewhere on the same network, isn't counted.
 - A pause is a minute at most, though Scryfall may ask for longer: the job that got the 429 stops, and every other process waits a minute.
 - `/cards/manifest` allows 10 requests a minute; code that calls it needs a longer wait of its own on top.
-- The transport asks for no encoding (`Accept-Encoding: identity`) and decodes none, so Scryfall's API answers come uncompressed, and an answer in an encoding it didn't ask for fails as a network error does. Each request opens a connection, and a TLS session, of its own.
+- The transport asks for no encoding (`Accept-Encoding: identity`) and decodes none, so Scryfall's API answers come uncompressed. An answer in an encoding it didn't ask for keeps its status and headers, so a 429 still holds every process, and its body fails when read. Each request opens a connection, and a TLS session, of its own.
 - MTGJSON and every other host still go through `fetch`, which sends a request again after a 421.
 - A test can lift the refusal, as two do with the pace and the transport stubbed; `test/scryfall-fences.test.ts` lists where `REFUSE_SCRYFALL` may be named, and a reviewer judges a new one.
 

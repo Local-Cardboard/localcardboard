@@ -64,17 +64,18 @@ async function scryfallStandIn(answers: Answer[], tls = true) {
   return { standIn, arrivals };
 }
 
-// A pace that counts the turns taken and sends at once.
+// A pace that counts the turns taken and sends at once, and keeps the pauses asked for.
 function countedPace() {
   const turns = { taken: 0 };
+  const pauses: number[] = [];
   const pace: ScryfallPace = {
     send: (request) => {
       turns.taken++;
       return request();
     },
-    pause: async () => {},
+    pause: async (ms) => void pauses.push(ms),
   };
-  return { pace, turns };
+  return { pace, turns, pauses };
 }
 
 const sets = "https://api.scryfall.com/sets";
@@ -177,17 +178,26 @@ describe("Scryfall's transport", () => {
     ]);
   });
 
-  it("fails an answer in an encoding it didn't ask for, rather than read it as sent", async () => {
-    const scryfall = await scryfallStandIn([
+  it("keeps an encoded answer's status, so a 429 still holds every process, and fails its body when read", async () => {
+    const gzipped =
+      (status: number, headers: Record<string, string> = {}): Answer =>
       (_request, response) =>
-        response.writeHead(200, { "content-encoding": "gzip" }).end(gzipSync("{}")),
-    ]);
-    const client = createHttpClient({ scryfallStandIn: scryfall.standIn, maxRetries: 0 });
+        response.writeHead(status, { "content-encoding": "gzip", ...headers }).end(gzipSync("{}"));
+    const scryfall = await scryfallStandIn([gzipped(429, { "retry-after": "45" }), gzipped(200)]);
+    const { pace, turns, pauses } = countedPace();
+    const waited: number[] = [];
+    const client = createHttpClient({
+      scryfallStandIn: scryfall.standIn,
+      scryfallPace: pace,
+      sleep: async (ms) => void waited.push(ms),
+    });
 
-    await expect(client.getText(sets)).rejects.toThrow(
-      `${sets}: gave up after 1 try (answered in gzip, which was not asked for)`,
-    );
-    expect(scryfall.arrivals).toHaveLength(1);
+    await expect(client.getText(sets)).rejects.toThrow("answered in gzip, which was not asked for");
+
+    expect(pauses).toEqual([45_000]);
+    expect(waited).toEqual([45_000]);
+    expect(turns.taken).toBe(2);
+    expect(scryfall.arrivals).toHaveLength(2);
   });
 
   it("says why a connection failed, and sends it no second time", async () => {
