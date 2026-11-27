@@ -150,6 +150,16 @@ describe.skipIf(!hasFlock)("prove:search-text and the heavy-run lock", slow, () 
     expect(await proof.exited).toBe("SIGINT");
   });
 
+  it("reports an invalid deep flag while another run holds the lock", async () => {
+    const { lockFile } = await holdLock();
+    const run = start([prover, "--deep", "--wokers", "1"], lockFile);
+    expect(await run.exited).toBe(1);
+    expect(run.out).toEqual({
+      stdout: "",
+      stderr: "prove:search-text: Unknown option '--wokers'\n",
+    });
+  });
+
   it.each([
     ["--check-record --deep", ["--check-record", "--deep", "--record-file", "missing.json"], 1],
     ["--inputs-hash --deep", ["--inputs-hash", "--deep"], 0],

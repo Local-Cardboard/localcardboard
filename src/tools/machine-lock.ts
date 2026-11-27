@@ -8,8 +8,6 @@ import { dirname, join } from "node:path";
 // flock holds it, reading a pipe from the process that took it, so the kernel frees the
 // lock when that process ends, killed included: the pipe closes, the read returns, and
 // the shell and flock exit. A process waiting for it waits in flock.
-// Node runs this file as it is, from prove-search-text.mjs, so it imports Node's own
-// modules only.
 
 export function isFlockAvailable(flockBin = "flock"): boolean {
   return spawnSync(flockBin, ["--version"]).error === undefined;
