@@ -79,7 +79,8 @@ interface WordSpec extends ValueSpec {
   // (`flavor_text:` and `flavor-text:` are `ft:`). Any other word keeps them: `po_w=1`
   // is an unknown word (research note §2, "Underscores, hyphens and short spellings").
   // It reads two hyphens together as an em dash first, which no word's name holds (the
-  // reader's SEARCH_WORD).
+  // reader's term), and a non-breaking hyphen the reader keeps as a hyphen after
+  // (`flavor‑‑text:` is `ft:`; LOC-27).
   dropsFromName?: true;
   // The marks Scryfall drops wherever they are typed in the word's value, in quotes too
   // (`is:surge_foil` is `is:surgefoil`, `s:d.tk` is `s:dtk`, `frame:"show case"` is
@@ -89,21 +90,26 @@ interface WordSpec extends ValueSpec {
 }
 
 // A `_`, or a `-` with no `-` beside it: Scryfall reads two together as an em dash,
-// which ends an is: value (the reader's IS_VALUE) but stays in one that starts with it:
-// it ignores is:--surgefoil (“is:—surgefoil”; Nov 24, 2026).
-const UNDERSCORES_AND_LONE_HYPHENS = /_|(?<!-)-(?!-)/g;
+// which ends an is: value (the reader's cutIsValueEnd) but stays in one that starts
+// with it: it ignores is:--surgefoil (“is:—surgefoil”; Nov 24, 2026). A non-breaking
+// hyphen the reader keeps beside a hyphen is a hyphen that pairs with none:
+// is:surge‑‑foil and is:‑‑surgefoil are is:surgefoil (Nov 27, 2026; LOC-27).
+const UNDERSCORES_AND_LONE_HYPHENS = /_|\u2011|(?<!-)-(?!-)/g;
 // What layout:, st:, s: and in: drop, and prefer: but the space: `_`, `-`, `.`, an en
 // or em dash, the quote marks and the space (t:dragon layout:trans.form,
 // layout:trans–form and layout:"trans form" give layout:transform's 8 cards; Nov 24,
-// 2026). Every other mark stays: layout:trans,form finds nothing, and st:duel·deck is
-// ignored ("Unknown set type").
-const DOTS_DASHES_QUOTE_MARKS_AND_SPACES = /[ _\-.–—'"‘’“”]/g;
-const DOTS_DASHES_AND_QUOTE_MARKS = /[_\-.–—'"‘’“”]/g;
+// 2026), and a non-breaking hyphen the reader keeps beside a hyphen, which is one
+// (layout:trans‑‑form and s:d‑‑tk give layout:transform's 8 and s:dtk's 26; Nov 27,
+// 2026; LOC-27). Every other mark stays: layout:trans,form finds nothing, and
+// st:duel·deck is ignored ("Unknown set type").
+const DOTS_DASHES_QUOTE_MARKS_AND_SPACES = /[ _\-\u2011.–—'"‘’“”]/g;
+const DOTS_DASHES_AND_QUOTE_MARKS = /[_\-\u2011.–—'"‘’“”]/g;
 // What frame: drops: the space, every ASCII mark but # + = ^ and ~, an en or em dash
 // and the curly quote marks (t:dragon frame:show!case, frame:show,case and
 // frame:"show(case" give frame:showcase's 73 cards, and frame:show+case and
-// frame:show·case are ignored, "Unknown frame"; Nov 24, 2026).
-const FRAME_MARKS = /[ !"$%&'()*,\-./:;<>?@[\\\]_`{|}–—‘’“”]/g;
+// frame:show·case are ignored, "Unknown frame"; Nov 24, 2026), and a non-breaking
+// hyphen beside a hyphen, which is one (frame:show‑‑case gives the 73; LOC-27).
+const FRAME_MARKS = /[ !"$%&'()*,\-\u2011./:;<>?@[\\\]_`{|}–—‘’“”]/g;
 
 function withoutUnderscoresAndHyphens(text: string): string {
   const len = text.length;
@@ -111,7 +117,7 @@ function withoutUnderscoresAndHyphens(text: string): string {
   let start = 0;
   for (let i = 0; i < len; i += 1) {
     const code = text.charCodeAt(i);
-    if (code === 95 || code === 45) {
+    if (code === 95 || code === 45 || code === 8209) {
       if (i > start) result += text.slice(start, i);
       start = i + 1;
     }
@@ -794,7 +800,12 @@ function treatment(spec: ValueSpec): Treatment {
 
 function readValue(marks: RegExp | undefined, value: string): string {
   if (!marks) return value;
-  if (marks === UNDERSCORES_AND_LONE_HYPHENS && !value.includes("_") && !value.includes("-")) {
+  if (
+    marks === UNDERSCORES_AND_LONE_HYPHENS &&
+    !value.includes("_") &&
+    !value.includes("-") &&
+    !value.includes("\u2011")
+  ) {
     return value;
   }
   return value.replace(marks, "");
@@ -1052,7 +1063,7 @@ export function resolveSearchWord(
   let hasMark = false;
   for (let i = 0; i < len; i += 1) {
     const code = typed.charCodeAt(i);
-    if (code === 95 || code === 45) hasMark = true;
+    if (code === 95 || code === 45 || code === 8209) hasMark = true;
     else if ((code >= 65 && code <= 90) || code >= 128) hasUpper = true;
   }
   if (!hasUpper && !hasMark) return undefined;

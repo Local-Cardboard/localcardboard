@@ -83,8 +83,9 @@ const COLOURLESS = new Set(["c", "colorless", "colourless"]);
 // accented letters it reads as their letter; ours drops and folds none (#606;
 // Nov 23, 2026). It drops a space in quotes, of each of the 13 kinds measured, all of
 // which \s matches: t:dragon c:"b r", c:"b\tr", c:" br " and c:"b\u3000r" are c:br
-// (#626; Nov 24, 2026).
-const MARKS = /[\s!"$%&'*,\-./:;<>?@[\\\]_`{|}]/g;
+// (#626; Nov 24, 2026). A non-breaking hyphen the reader keeps beside a hyphen is a
+// hyphen, not one of those marks: t:goblin c:r‑‑g is c:r-g (Nov 27, 2026; LOC-27).
+const MARKS = /[\s!"$%&'*,\-\u2011./:;<>?@[\\\]_`{|}]/g;
 const IS_ASCII_MARK = new Uint8Array(128);
 for (let code = 0; code < 128; code += 1) {
   if (MARKS.test(String.fromCharCode(code))) {

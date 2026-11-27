@@ -17,9 +17,11 @@ export function straightQuoteMarks(value: string): string {
 // A typed value's marks as Scryfall reads them against a card's name or text: a curly
 // quote mark as the straight one, and an en dash or two hyphens together, paired from
 // the left, as the em dash. No card's name or text holds either (research note §2,
-// "Other typed marks").
+// "Other typed marks"). Then a non-breaking hyphen the reader kept beside a hyphen as
+// a hyphen, which it pairs with none: on Scryfall t:dragon o:/‑‑?/ finds the 25 cards
+// with a hyphen, where o:/---?/ finds the 43 with an em dash (Nov 27, 2026; LOC-27).
 export function marksAsRead(value: string): string {
-  return straightQuoteMarks(value).replace(/–|--/g, "—");
+  return straightQuoteMarks(value).replace(/–|--/g, "—").replaceAll("\u2011", "-");
 }
 
 // A typed value as Scryfall reads it against a card's name, text, type line or collector

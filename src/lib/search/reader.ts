@@ -185,11 +185,12 @@ function readInternal(text: string, withTreatment: boolean): SearchReading {
 // Scryfall reads a typed non-breaking hyphen (U+2011) as a hyphen wherever it stands,
 // and no other dash: `t:goblin ‑c:r` finds the 65 cards of `t:goblin -c:r`, and
 // `o:non‑human date<2026-11-01` the 33 of `o:non-human`, where `t:goblin ‐c:r`
-// (U+2010), `‒c:r` (U+2012) and `−c:r` (U+2212) find nothing (Nov 24, 2026, #616). Nor
-// does it pair with a hyphen into an em dash, as two hyphens do: `t:dragon o:"‑‑"` and
-// `o:"-‑"` find nothing, where `o:"--"` finds 43 cards. Ours reads any two hyphens as an
-// em dash, so one beside a hyphen stays a mark of its own (research note §2, "A
-// non-breaking hyphen"; #642).
+// (U+2010), `‒c:r` (U+2012) and `−c:r` (U+2212) find nothing (Nov 24, 2026, #616). It
+// reads two typed hyphens as an em dash first, so a non-breaking hyphen never pairs
+// with a hyphen into one: `t:dragon o:"‑‑"` and `o:"-‑"` find nothing, where `o:"--"`
+// finds 43 cards (Nov 27, 2026; LOC-27). So one beside a hyphen stays, a hyphen that
+// pairs with none (isLoneHyphen), and the words module and `marksAsRead` read it as a
+// hyphen after pairing (research note §2, "A non-breaking hyphen").
 function textAsRead(text: string): string {
   let i = text.indexOf("\u2011");
   if (i === -1) return text;
@@ -206,6 +207,13 @@ function textAsRead(text: string): string {
     i = text.indexOf("\u2011", i + 1);
   }
   return copied === 0 ? text : out + text.slice(copied);
+}
+
+// A hyphen that doesn't pair with the next character into an em dash: a hyphen with no
+// hyphen after it, or a non-breaking hyphen that textAsRead kept.
+function isLoneHyphen(text: string, i: number): boolean {
+  const code = text.charCodeAt(i);
+  return code === 8209 || (code === 45 && text.charCodeAt(i + 1) !== 45);
 }
 
 // `++` and `@@`, Scryfall's old spellings of unique:prints and unique:art, typed alone:
@@ -281,20 +289,29 @@ function isWordChar(code: number): boolean {
 // .a.b, ignoring is:b and giving .a.b's 7 cards; is:surgefoil., is:surgefoil-- and
 // -is:surgefoil. are is:surgefoil's 11 and -is:surgefoil's 467; and is:zz+, is:zzé
 // and is:zz★ ignore is:zz (Nov 24, 2026). A value that starts with such a character
-// is ignored whole (is:.surgefoil, "Unknown keyword “is”").
+// is ignored whole (is:.surgefoil, "Unknown keyword “is”"). A non-breaking hyphen
+// beside a hyphen is a hyphen too: is:surge‑‑foil and is:‑‑surgefoil are is:surgefoil
+// (Nov 27, 2026).
 function cutIsValueEnd(text: string, start: number, end: number): number {
   let i = start;
   while (i < end) {
     const code = text.charCodeAt(i);
     if (code < 128 && (CHAR_FLAGS[code]! & (CHAR_WORD | CHAR_DIGIT)) !== 0) {
       i += 1;
-    } else if (code === 45 && (i + 1 >= end || text.charCodeAt(i + 1) !== 45)) {
+    } else if (isLoneHyphen(text, i)) {
       i += 1;
     } else {
       break;
     }
   }
   return i === start ? end : i;
+}
+
+// An is: value cut at `end`. A non-breaking hyphen the cut leaves with no hyphen beside
+// it is a hyphen, as anywhere else: is:x‑-- is is:x- and the name word --, as it is on
+// Scryfall, where the two hyphens are an em dash first (LOC-27).
+function cutIsValue(value: string, end: number): string {
+  return textAsRead(value.slice(0, end));
 }
 
 // Scryfall reads a word it doesn't know, then < or > with no = after it, as part of a
@@ -428,7 +445,7 @@ function unclosedSlow(text: string): string {
     }
 
     let negated = false;
-    if (first === 45 && (pos + 1 >= len || s.charCodeAt(pos + 1) !== 45)) {
+    if (isLoneHyphen(s, pos)) {
       negated = true;
       pos += 1;
       if (pos >= len) break;
@@ -451,15 +468,15 @@ function unclosedSlow(text: string): string {
       continue;
     }
 
-    if (isWordChar(first)) {
-      let pureLower = first >= 97;
+    if (isWordChar(first) || isLoneHyphen(s, pos)) {
+      let pureLower = first >= 97 && first <= 122;
       let wordEnd = pos + 1;
       while (wordEnd < len) {
         const code = s.charCodeAt(wordEnd);
         if (code < 128 && (CHAR_FLAGS[code]! & CHAR_WORD) !== 0) {
           if (code < 97) pureLower = false;
           wordEnd += 1;
-        } else if (code === 45 && (wordEnd + 1 >= len || s.charCodeAt(wordEnd + 1) !== 45)) {
+        } else if (isLoneHyphen(s, wordEnd)) {
           pureLower = false;
           wordEnd += 1;
         } else {
@@ -644,7 +661,10 @@ class Reader {
         this.pos = pos + 3;
         continue;
       }
-      const part = first === 45 || first === 40 ? this.unary(depth) : this.term(pos, false, first);
+      const part =
+        first === 45 || first === 40 || first === 8209
+          ? this.unary(depth)
+          : this.term(pos, false, first);
       if (part) {
         if (items) items.push(part);
         else if (parts) parts.push(part);
@@ -709,8 +729,10 @@ class Reader {
     const start = this.pos;
     let negated = false;
     // Two hyphens together are no minus sign: Scryfall reads them as an em dash, so
-    // `--blex` is a name word, as `—blex` is (Nov 24, 2026).
-    if (text.charCodeAt(start) === 45 && (start + 1 >= len || text.charCodeAt(start + 1) !== 45)) {
+    // `--blex` is a name word, as `—blex` is (Nov 24, 2026). A non-breaking hyphen pairs
+    // with none, so it is a minus sign, and a hyphen before one too: `‑‑blex` and
+    // `-‑blex` are `-blex` (Nov 27, 2026).
+    if (isLoneHyphen(text, start)) {
       negated = true;
       this.pos = start + 1;
     }
@@ -785,17 +807,21 @@ class Reader {
   }
 
   private term(start: number, negated: boolean, first: number): Term | null {
-    if (!isWordChar(first)) return this.nonWordTerm(start, negated, first);
     const { text } = this;
-    const len = text.length;
     const pos = this.pos;
+    if (!isWordChar(first) && !isLoneHyphen(text, pos)) {
+      return this.nonWordTerm(start, negated, first);
+    }
+    const len = text.length;
 
     // A search word and its comparison, e.g. `usd>=`. A hyphen after the word's first
     // character is part of it, as on Scryfall: `flavor-text:x` is `ft:x`, and `colo-r:b`
     // an unknown word (Nov 23, 2026; the words module says which words drop it). Two
     // together aren't: Scryfall reads `--` as an em dash, so `flavor--text:x` is a name
-    // (Nov 24).
-    let pureLower = first >= 97;
+    // (Nov 24). A lone hyphen can start a term only after a minus sign that pairs with
+    // none, a non-breaking hyphen, and starts the word there: `‑‑t:legendary` is
+    // `-t:legendary`, and `‑‑c:r` the unknown word `-c` (Nov 27, 2026; LOC-27).
+    let pureLower = first >= 97 && first <= 122;
     let smi = pureLower ? first - 96 : 0;
     let wordEnd = pos + 1;
     let opCode = -1;
@@ -813,7 +839,7 @@ class Reader {
         wordEnd += 1;
         continue;
       }
-      if (code === 45 && (wordEnd + 1 >= len || text.charCodeAt(wordEnd + 1) !== 45)) {
+      if (isLoneHyphen(text, wordEnd)) {
         pureLower = false;
         wordEnd += 1;
         continue;
@@ -904,7 +930,7 @@ class Reader {
               const cutEnd = cutIsValueEnd(value, 0, value.length);
               if (cutEnd !== value.length) {
                 this.pos -= value.length - cutEnd;
-                value = value.slice(0, cutEnd);
+                value = cutIsValue(value, cutEnd);
               }
             }
           }
@@ -1007,7 +1033,7 @@ class Reader {
         const cutEnd = cutIsValueEnd(value, 0, value.length);
         if (cutEnd !== value.length) {
           this.pos -= value.length - cutEnd;
-          value = value.slice(0, cutEnd);
+          value = cutIsValue(value, cutEnd);
         }
       }
     }
