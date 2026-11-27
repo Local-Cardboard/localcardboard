@@ -19,8 +19,8 @@
 // f:commander, …), and each built option value on `game:paper include:unstocked`
 // (unique:art, order:cmc, …): about 280 searches, two and a half minutes, on the full
 // card database, and marks each that is refused for taking too long or comes near the
-// 5-second limit; run it when a change touches what every search runs (the engine,
-// extras, stock, display options). It also names each card on a land list
+// 5-second limit; run it when a change touches what every search runs, the modules that
+// step 6 of docs/agents/search-words.md lists. It also names each card on a land list
 // (data/land-lists.json) that matches no card, a typo or a renamed card, which the
 // test cards are too few to catch. A refused search, or with --every-word a slow one
 // or a land list name matching no card, exits with 1, as does a flag it doesn't know,
