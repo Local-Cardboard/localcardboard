@@ -86,16 +86,23 @@ function heldBy(holder: ChildProcessWithoutNullStreams): MachineLock {
   };
 }
 
-// One heavy run at a time on this machine, such as a deep search text proof or a
-// benchmark (Ronny, Nov 27, 2026; decision 140): two deep proofs at once shared 8 cores,
-// and one took over 17 minutes where one alone takes 7 to 9 (LOC-175, LOC-176).
-// HEAVY_RUN_LOCK_FILE names another lock file, for tests only.
+// One heavy run at a time on this machine, such as a deep search text proof, a
+// benchmark or a test run on PGlite (Ronny, Nov 27, 2026; decision 140): two deep proofs
+// at once shared 8 cores, and one took over 17 minutes where one alone takes 7 to 9
+// (LOC-175, LOC-176). HEAVY_RUN_LOCK_FILE names another lock file, for tests only.
 const HEAVY_RUN_LOCK = join(userInfo().homedir, ".cache", "localcardboard", "heavy-run.lock");
 
 // Waits for any other heavy run to end, saying on stderr which one it waits for, then
-// holds the lock until this process exits. The holder writes what it is into the lock
-// file, for the next run to name.
+// holds the lock until this process exits.
 export async function holdHeavyRunLock(run: string): Promise<void> {
+  const lock = await takeHeavyRunLock(run);
+  lock.holdUntilExit();
+}
+
+// Waits for any other heavy run to end, saying on stderr which one it waits for, and
+// takes the lock. The holder writes what it is into the lock file, for the next run to
+// name.
+export async function takeHeavyRunLock(run: string): Promise<MachineLock> {
   const lockPath = process.env.HEAVY_RUN_LOCK_FILE || HEAVY_RUN_LOCK;
   mkdirSync(dirname(lockPath), { recursive: true });
   const asked = performance.now();
@@ -110,8 +117,7 @@ export async function holdHeavyRunLock(run: string): Promise<void> {
       );
     },
   });
-  if (!lock.held) return;
-  lock.holdUntilExit();
+  if (!lock.held) return lock;
   const since = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   writeFileSync(lockPath, `${run} in ${process.cwd()}, since ${since}\n`);
   if (waited) {
@@ -119,6 +125,7 @@ export async function holdHeavyRunLock(run: string): Promise<void> {
     const wait = seconds < 60 ? `${Math.round(seconds)} s` : `${(seconds / 60).toFixed(1)} min`;
     process.stderr.write(`${run} starts, after ${wait} waiting\n`);
   }
+  return lock;
 }
 
 // What the lock file says holds it, or nothing when it can't be read.
