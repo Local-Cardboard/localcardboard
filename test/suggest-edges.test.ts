@@ -7,8 +7,8 @@ import { syntheticId } from "./scryfall-fixtures";
 
 // Made-up cards at the edges of how suggest finds names (LOC-127): ten names starting a
 // text, and nine; more than ten, one of them exact and one a back face; ten starting a
-// text but for a mark only another name holds; and a typo match between suggest's bar,
-// 0.5, and pg_trgm's own, 0.6.
+// text but for a mark only another name holds; a typo match between suggest's bar, 0.5,
+// and pg_trgm's own, 0.6; and cards whose two faces match as well as each other.
 let database: TestDatabase;
 
 const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
@@ -41,6 +41,7 @@ beforeAll(async () => {
       ...named("Plusher", 10),
       card("Plus+Card", 200),
       card("Dragon 000", 300),
+      ...Array.from({ length: 6 }, (_, n) => card(`Twin Zeta ${n} // Twin Beta ${n}`, 400 + n)),
     ],
   });
 });
@@ -115,3 +116,15 @@ it("reads each answer in one statement, whether ten names start the text or not"
     expect(statements, text).toBe(1);
   }
 });
+
+// Twin Zeta 0 and Twin Beta 0 are as long, and twin starts both and twim is as near both.
+it.each(["twin", "twim"])(
+  "lists a card whose two faces match %s as well as each other by its front face (LOC-140)",
+  async (text) => {
+    const answer = await suggest(database.db, text);
+    if (answer.mode !== "name") throw new Error(`${text} reads as search syntax`);
+    expect(answer.names.map(({ face }) => face)).toEqual(
+      Array.from({ length: 6 }, (_, n) => `Twin Zeta ${n}`),
+    );
+  },
+);

@@ -275,7 +275,13 @@ function rankingQueries(text: string): { first: SQL; every: SQL } {
   // typo scan can't start before typed's row is made, so it reads TYPO_FLOOR.
   const typoBar = sql`set_config('pg_trgm.word_similarity_threshold', ${String(TYPO_FLOOR)}, true)`;
   const { cardKey, name, face, prior } = cardName;
-  const columns = sql`${cardKey}, ${name}, ${face}, ${prior}, ${cardName.spaced}`;
+  // Where a face comes in its card's name: the front face 1, the next 2, and none for a
+  // two-faced card's whole name, which comes after its faces. Of a card's faces matching
+  // as well, the front one stands for it, and rows tied at the typo scan's cut and in the
+  // order go by card key, then face_place (decision 135, LOC-140).
+  const facePlace = sql`array_position(string_to_array(${name}, ' // '), ${face})`;
+  const columns = sql`${cardKey}, ${name}, ${face}, ${prior}, ${cardName.spaced},
+    ${facePlace} AS face_place`;
   const fitTier = sql`CASE WHEN ${cardName.folded} = ${typedFolded} THEN ${tierNumber("exact")}
     WHEN ${cardName.folded} LIKE ${typedFolded} || '%' THEN ${tierNumber("prefix")}
     WHEN ${cardName.spaced} ~ ${typedWords} THEN ${tierNumber("word")}
@@ -301,7 +307,7 @@ function rankingQueries(text: string): { first: SQL; every: SQL } {
   const ranked = (matched: SQL) => sql`(
     WITH ${matched}, by_card AS (
       SELECT DISTINCT ON (card_key) * FROM matched
-      ORDER BY card_key, tier, score DESC NULLS LAST, length(face)
+      ORDER BY card_key, tier, score DESC NULLS LAST, length(face), face_place
     ), by_face AS (
       SELECT DISTINCT ON (face) *, similarity(${typedSpaced}, spaced) AS whole,
         count(*) OVER (PARTITION BY face) <> 1
@@ -316,7 +322,7 @@ function rankingQueries(text: string): { first: SQL; every: SQL } {
       first_value(card_key::text) OVER (ORDER BY whole DESC, card_key) AS best_whole_key,
       length(${typedFolded}) AS letters, ${typedSpaced} AS typed_spaced,
       row_number() OVER (ORDER BY tier, score DESC NULLS LAST, prior NULLS LAST, length(name),
-        name) AS place
+        name, card_key, face_place) AS place
     FROM by_face
     ORDER BY place
     LIMIT ${MOST_NAMES})`;
@@ -335,7 +341,7 @@ function rankingQueries(text: string): { first: SQL; every: SQL } {
     ), typos AS (
       SELECT ${columns}, ${tierNumber("fuzzy")} AS tier, ${similarity} AS score FROM ${cardName}
       WHERE ${typedSpaced} <% ${cardName.spaced}
-      ORDER BY ${typedSpaced} <<-> ${cardName.spaced}, ${prior} NULLS LAST
+      ORDER BY ${typedSpaced} <<-> ${cardName.spaced}, ${prior} NULLS LAST, ${cardKey}, ${facePlace}
       LIMIT ${TYPO_CANDIDATES}
     ), matched AS (
       SELECT * FROM fits UNION ALL SELECT * FROM typos
