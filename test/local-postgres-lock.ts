@@ -3,8 +3,8 @@ import { realpathSync } from "node:fs";
 import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database.js";
 
 // A test run on this machine's Postgres holds this lock from its global setup to its
-// teardown, so two runs at once can't need more than the 17 connections the server gives
-// non-superusers (max_connections 20, less superuser_reserved_connections 3). A run
+// teardown, so two runs at once can't need more than the 57 connections the server gives
+// non-superusers (max_connections 60, less superuser_reserved_connections 3). A run
 // waits in flock, with no connection open, and the kernel frees the lock when the run
 // ends, killed included: the shell under flock reads the run's pipe until it closes.
 // Not under tmpdir(): each Antigravity session has a TMPDIR of its own.
