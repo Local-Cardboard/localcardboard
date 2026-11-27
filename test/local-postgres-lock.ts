@@ -1,6 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database";
+import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database.js";
 
 // A test run on this machine's Postgres holds this lock from its global setup to its
 // teardown, so two runs at once can't need more than the 17 connections the server gives
