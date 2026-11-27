@@ -227,7 +227,7 @@ describe("extras", () => {
     expect(await names("!Soldier or -cn:zzzzq !Lhurgoyf")).toEqual(["Lhurgoyf", "Soldier"]);
     const hidden = [
       "-(cn:1a)",
-      "-(cn:zzzzq t:goblin)",
+      "-(cn:5 t:goblin)",
       "-cn>99999",
       "-cn<1",
       "-cn>=99999",
@@ -257,6 +257,72 @@ describe("extras", () => {
     expect(await names("!Lhurgoyf -((cn:zzzzq))")).toEqual(["Lhurgoyf"]);
     expect(await names("!Lhurgoyf -(-cn:309)")).toEqual([]);
     expect(await names("!Lhurgoyf -(-cn:309) include:extras")).toEqual(["Lhurgoyf"]);
+  });
+
+  it("show for a collector number word with : or = whose value is matched as a whole collector number (LOC-134)", async () => {
+    // Scryfall: t:pest or cn:"zzz", cn="zzz", cn='zzz', cn:“zzz”, CN:"zzz", Number:"zzz",
+    // cn:qqq, cn=t1, number:t1, cn:abc, cn:+5, cn:"+5", cn:★, cn:t-1 and (cn:"zzz") give
+    // t:pest's 11 cards with extras, or more, without --extras too, and so do t:pest
+    // -(cn:"zzz") and -(cn:"zzz" t:goblin); t:pest cn:"5" finds the Pest token tstx 5, an
+    // extra, and t:pest cn:5 nothing. A value compared as a number shows none: t:pest or
+    // cn:x, cn:*, cn:tou, cn:-1, cn:1.5, cn:1a (cn:1 a), cn:104★ (cn:104 ★) and
+    // cn:xln-178 (cn:x ln-178) give fewer cards than with --extras, and so do cn>"zzz",
+    // cn<"zzz" and cn!="zzz", read as name words (Nov 27, 2026). No fixture printing has
+    // any of these numbers but Lhurgoyf's wc97 sg309 and Storm Crow's tust 5, a token.
+    const showing = [
+      'cn:"zzzzq"',
+      'cn="zzzzq"',
+      "cn:'zzzzq'",
+      "cn:“zzzzq”",
+      'CN:"zzzzq"',
+      'Number:"zzzzq"',
+      "cn:qqqqq",
+      "cn=qqqqq",
+      "number:qqqqq",
+      "cn:+5",
+      'cn:"+5"',
+      "cn:★",
+      "cn:t-1",
+      '(cn:"zzzzq")',
+      '-(cn:"zzzzq" t:goblin)',
+    ];
+    for (const text of showing) {
+      expect(await names(`!Lhurgoyf (${text} or -t:goblin)`), text).toEqual(["Lhurgoyf"]);
+    }
+    expect(await names("!Lhurgoyf cn:sg309")).toEqual(["Lhurgoyf"]);
+    expect(await names('!Lhurgoyf cn:"SG309"')).toEqual(["Lhurgoyf"]);
+    expect(await names('!"Storm Crow" cn:"5"')).toEqual(["Storm Crow"]);
+    expect(await names('!"Storm Crow" cn:5')).toEqual([]);
+    const hidden = [
+      "cn:309",
+      "cn:x",
+      "cn:*",
+      "cn:tou",
+      "cn:-1",
+      "cn:1.5",
+      "cn:1a",
+      "cn:104★",
+      "cn:xln-178",
+      'cn>"zzzzq"',
+      'cn<"zzzzq"',
+      'cn!="zzzzq"',
+    ];
+    for (const text of hidden) {
+      expect(await names(`!Lhurgoyf (${text} or -t:goblin)`), text).toEqual([]);
+      expect(await names(`!Lhurgoyf (${text} or -t:goblin) include:extras`), text).toEqual([
+        "Lhurgoyf",
+      ]);
+    }
+  });
+
+  it("show for collector: with a value matched whole, which Scryfall ignores (LOC-134)", async () => {
+    // Scryfall takes collector: as cn: for a number (s:atq collector:84a finds 84a), but
+    // ignores it, with "Unknown keyword “collector”", for any other value: t:pest or
+    // collector:"zzz", collector:'zzz' and collector:t1 give 8 cards, and s:atq
+    // collector:"84a" all 85 (Nov 27, 2026). We read it as cn: for every value, so it
+    // shows extras as cn:"zzz" does (research note §2, "Collector numbers matched whole").
+    expect(await names('!Lhurgoyf (collector:"zzzzq" or -t:goblin)')).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf collectornumber:sg309")).toEqual(["Lhurgoyf"]);
   });
 
   it("show for layout:, whatever its value, negated too", async () => {
