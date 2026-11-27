@@ -372,11 +372,19 @@ echo 'CREATE TABLE public.card_printing (scryfall_id uuid);'
 case " $* " in *" --exclude-table-data=public.spatial_ref_sys "*) ;; *) echo 'COPY public.spatial_ref_sys (srid) FROM stdin;' ;; esac
 `,
     psql: `#!/bin/sh
-if [ -f "$FAKE_SLOTS_TAKEN" ]; then echo 'psql: error: ${noFreeSlot}' >&2; exit 2; fi
 sql=
 while [ $# -gt 0 ]; do
   case $1 in -c | -Atc) sql=$2; shift ;; esac
   shift
+done
+refuse() { echo 'psql: error: ${noFreeSlot}' >&2; exit 2; }
+[ ! -f "$FAKE_SLOTS_TAKEN" ] || refuse
+[ -z "$FAKE_REFUSED_SQL" ] || case $sql in $FAKE_REFUSED_SQL) refuse ;; esac
+for table in $FAKE_UNMADE_TABLES; do
+  case $sql in
+  *"to_regclass('$table')"*) echo f; exit 0 ;;
+  *"FROM $table"*) echo "ERROR:  relation \\"$table\\" does not exist" >&2; exit 1 ;;
+  esac
 done
 case $sql in
 '')
@@ -389,8 +397,11 @@ case $sql in
   name=\${sql#*\\"}; name=\${name%%\\"*}; label=\${sql#*\\'}; label=\${label%\\'}
   printf %s "$label" >"$FAKE_SERVER/$name" ;;
 *pg_database*) name=\${sql#*datname = \\'}; [ -f "$FAKE_SERVER/\${name%\\'}" ] && echo 1 ;;
+*to_regclass*) echo t ;;
 *__drizzle_migrations*) echo "$FAKE_MIGRATIONS" ;;
 *card_printing*) echo "$FAKE_PRINTINGS" ;;
+*'FROM shop'*) echo 16 ;;
+*'FROM stock_line'*) echo 2400 ;;
 esac
 exit 0
 `,
@@ -538,6 +549,72 @@ exit 0
       stdout: expect.stringContaining(`dropped ${runDatabase}\n`),
     });
     expect(existsSync(database)).toBe(false);
+  });
+
+  const refusal = [`psql: error: ${noFreeSlot}`, expect.stringMatching(/^lcb-verify: /), ""];
+
+  it.each([
+    ["--empty", "shops", "*FROM shop*"],
+    ["--fresh", "printings", "*FROM card_printing*"],
+  ])(
+    "launch %s stops with Postgres's refusal when it can't count the %s, instead of skipping their import",
+    (mode, _, statement) => {
+      const refused = lcbVerify(["launch", mode], { FAKE_REFUSED_SQL: statement });
+      expect(refused).toMatchObject({
+        code: 1,
+        stdout: `created the empty database ${runDatabase}\n`,
+      });
+      expect(refused.stderr.split("\n")).toEqual(refusal);
+    },
+  );
+
+  it.each([
+    ["migrations", "*FROM drizzle.__drizzle_migrations*"],
+    ["printings", "*FROM card_printing*"],
+    ["shops", "*FROM shop*"],
+    ["stock lines", "*FROM stock_line*"],
+  ])(
+    "doctor fails with Postgres's refusal when it can't count the %s, and gives no advice from that count",
+    (_, statement) => {
+      expect(lcbVerify(["launch"]).code).toBe(0);
+      const refused = lcbVerify(["doctor"], { FAKE_REFUSED_SQL: statement });
+      expect(refused.code).toBe(1);
+      expect(refused.stderr.split("\n")).toEqual(refusal);
+      expect(refused.stdout).not.toMatch(/\?|STALE|NO PRINTINGS/);
+    },
+  );
+
+  it("doctor shows ? for each table no migration has made yet, and says to migrate", () => {
+    const unmigrated = {
+      FAKE_UNMADE_TABLES: "drizzle.__drizzle_migrations card_printing shop stock_line",
+    };
+    writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 1\n");
+    expect(lcbVerify(["launch", "--empty"], unmigrated).code).toBe(1);
+    const doctor = lcbVerify(["doctor"], unmigrated);
+    expect(doctor).toMatchObject({ code: 1, stderr: "" });
+    expect(doctor.stdout.split("\n").slice(2, 5)).toEqual([
+      `database   ${runDatabase} (empty), migrations ? applied of ${migrations} in this checkout`,
+      "           STALE: run 'launch' again to migrate",
+      "rows       printings ? shops ? stock lines ?",
+    ]);
+  });
+
+  it("launch and doctor stop with psql's error for a table missing once every migration has run", () => {
+    const missing = [
+      'ERROR:  relation "shop" does not exist',
+      expect.stringMatching(/^lcb-verify: /),
+      "",
+    ];
+    const launched = lcbVerify(["launch", "--empty"], { FAKE_UNMADE_TABLES: "shop" });
+    expect(launched).toMatchObject({
+      code: 1,
+      stdout: `created the empty database ${runDatabase}\n`,
+    });
+    expect(launched.stderr.split("\n")).toEqual(missing);
+    const doctor = lcbVerify(["doctor"], { FAKE_UNMADE_TABLES: "shop" });
+    expect(doctor.code).toBe(1);
+    expect(doctor.stderr.split("\n")).toEqual(missing);
+    expect(doctor.stdout).not.toMatch(/\?|STALE/);
   });
 
   it.each([
