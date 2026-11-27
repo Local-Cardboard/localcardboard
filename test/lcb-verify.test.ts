@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -128,7 +136,7 @@ describe("lcb-verify.sh", () => {
     mkdirSync(bin);
     writeFileSync(
       join(bin, "psql"),
-      '#!/bin/sh\ncase "$*" in\n*pg_database*) [ -n "$FAKE_DATABASE" ] && echo 1 ;;\n*) echo "ran psql $*" ;;\nesac\n',
+      '#!/bin/sh\ncase "$*" in\n*pg_database*) [ -z "$FAKE_DATABASE" ] || echo 1 ;;\n*) echo "ran psql $*" ;;\nesac\n',
       { mode: 0o755 },
     );
     for (const tool of ["npm", "npx", "dropdb"]) {
@@ -331,10 +339,16 @@ describe("lcb-verify.sh launch", () => {
   const migrations = readdirSync("drizzle", { withFileTypes: true }).filter((entry) =>
     entry.isDirectory(),
   ).length;
+  const noFreeSlot =
+    'connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute';
   const fakePostgres = {
     createdb: `#!/bin/sh
 echo "createdb $*" >>"$FAKE_COPIES"
 if [ "$1" = -T ]; then
+  if [ -n "$FAKE_TEMPLATE_COPY_ERROR" ]; then
+    echo "createdb: error: database creation failed: ERROR:  $FAKE_TEMPLATE_COPY_ERROR" >&2
+    exit 1
+  fi
   tries=$(grep -c '^createdb -T' "$FAKE_COPIES")
   if [ "$FAKE_REFUSED_TEMPLATE_COPIES" = always ] || [ "$tries" -le "\${FAKE_REFUSED_TEMPLATE_COPIES:-0}" ]; then
     echo "createdb: error: source database \\"$2\\" is being accessed by other users" >&2
@@ -343,8 +357,12 @@ if [ "$1" = -T ]; then
   shift 2
 fi
 touch "$FAKE_SERVER/$1"
+[ -z "$FAKE_SLOTS_TAKEN_AFTER_COPY" ] || touch "$FAKE_SLOTS_TAKEN"
 `,
-    dropdb: '#!/bin/sh\nrm "$FAKE_SERVER/$1"\n',
+    dropdb: `#!/bin/sh
+if [ -n "$FAKE_DROP_ERROR" ]; then echo "dropdb: error: $FAKE_DROP_ERROR" >&2; exit 1; fi
+rm "$FAKE_SERVER/$1"
+`,
     pg_dump: `#!/bin/sh
 echo pg_dump >>"$FAKE_COPIES"
 if [ -n "$FAKE_DUMP_ERROR" ]; then echo "pg_dump: error: $FAKE_DUMP_ERROR" >&2; exit 1; fi
@@ -354,6 +372,7 @@ echo 'CREATE TABLE public.card_printing (scryfall_id uuid);'
 case " $* " in *" --exclude-table-data=public.spatial_ref_sys "*) ;; *) echo 'COPY public.spatial_ref_sys (srid) FROM stdin;' ;; esac
 `,
     psql: `#!/bin/sh
+if [ -f "$FAKE_SLOTS_TAKEN" ]; then echo 'psql: error: ${noFreeSlot}' >&2; exit 2; fi
 sql=
 while [ $# -gt 0 ]; do
   case $1 in -c | -Atc) sql=$2; shift ;; esac
@@ -366,6 +385,9 @@ case $sql in
   *'COPY public.spatial_ref_sys'*) echo 'ERROR:  permission denied for table spatial_ref_sys' >&2; exit 3 ;;
   esac ;;
 *pg_stat_activity*) [ -z "$FAKE_SESSIONS" ] || printf '%s\\n' "$FAKE_SESSIONS" ;;
+*'COMMENT ON DATABASE'*)
+  name=\${sql#*\\"}; name=\${name%%\\"*}; label=\${sql#*\\'}; label=\${label%\\'}
+  printf %s "$label" >"$FAKE_SERVER/$name" ;;
 *pg_database*) name=\${sql#*datname = \\'}; [ -f "$FAKE_SERVER/\${name%\\'}" ] && echo 1 ;;
 *__drizzle_migrations*) echo "$FAKE_MIGRATIONS" ;;
 *card_printing*) echo "$FAKE_PRINTINGS" ;;
@@ -403,6 +425,7 @@ exit 0
         PGHOST: join(folder, "no-server"),
         FAKE_SERVER: join(folder, "server"),
         FAKE_COPIES: join(folder, "copies.log"),
+        FAKE_SLOTS_TAKEN: join(folder, "slots-taken"),
         FAKE_MIGRATIONS: String(migrations),
         FAKE_PRINTINGS: "110000",
         ...fake,
@@ -471,6 +494,79 @@ exit 0
     expect(empty.stdout).toMatch(/\n {11}NO PRINTINGS: /);
     expect(lcbVerify(["cleanup"]).code).toBe(0);
     expect(lcbVerify(["launch", "--empty"], { FAKE_PRINTINGS: "0" }).code).toBe(0);
+  });
+
+  it("stops with createdb's own error when a template copy fails for a reason other than the source being in use", () => {
+    expect(
+      lcbVerify(["launch"], {
+        FAKE_TEMPLATE_COPY_ERROR: 'permission denied to copy database "cards"',
+      }),
+    ).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: [
+        'createdb: error: database creation failed: ERROR:  permission denied to copy database "cards"',
+        `lcb-verify: createdb couldn't copy cards to ${runDatabase} (its error is above)`,
+        "",
+      ].join("\n"),
+    });
+    expect(copies()).toEqual([templateCopy]);
+  });
+
+  it("stops with Postgres's refusal while every connection slot is taken, and calls no database missing", () => {
+    const database = join(folder, "server", runDatabase);
+    writeFileSync(database, "development");
+    writeFileSync(join(folder, "slots-taken"), "");
+    for (const command of ["launch", "doctor", "cleanup"]) {
+      const refused = lcbVerify([command]);
+      expect.soft(refused.code, command).toBe(1);
+      expect.soft(refused.stdout, command).not.toMatch(/MISSING|dropped/);
+      expect
+        .soft(refused.stderr, command)
+        .toBe(
+          [
+            `psql: error: ${noFreeSlot}`,
+            `lcb-verify: couldn't ask Postgres whether ${runDatabase} is there (psql's error is above)`,
+            "",
+          ].join("\n"),
+        );
+    }
+    expect(existsSync(database)).toBe(true);
+    rmSync(join(folder, "slots-taken"));
+    expect(lcbVerify(["cleanup"])).toMatchObject({
+      code: 0,
+      stdout: expect.stringContaining(`dropped ${runDatabase}\n`),
+    });
+    expect(existsSync(database)).toBe(false);
+  });
+
+  it.each([
+    ["after a template copy, before its label", { FAKE_SLOTS_TAKEN_AFTER_COPY: "1" }, noFreeSlot],
+    [
+      "in a pg_dump copy whose drop was refused too",
+      {
+        FAKE_REFUSED_TEMPLATE_COPIES: "always",
+        FAKE_DUMP_ERROR: "connection to server lost",
+        FAKE_DROP_ERROR: noFreeSlot,
+      },
+      "pg_dump: error: connection to server lost",
+    ],
+  ])("keeps no database whose launch was cut off %s", (_, fake, reason) => {
+    const cutOff = lcbVerify(["launch"], fake);
+    expect(cutOff.code).not.toBe(0);
+    expect(cutOff.stderr).toContain(reason);
+    rmSync(join(folder, "slots-taken"), { force: true });
+    expect(lcbVerify(["launch"])).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: `lcb-verify: database ${runDatabase} is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'\n`,
+    });
+    expect(lcbVerify(["cleanup"])).toMatchObject({ code: 0 });
+    expect(lcbVerify(["launch"])).toMatchObject({
+      code: 0,
+      stdout: expect.stringContaining(`\ndatabase   ${runDatabase} (clone), migrations `),
+    });
+    expect(readFileSync(join(folder, "server", runDatabase), "utf8")).toBe("development");
   });
 });
 
