@@ -191,14 +191,30 @@ async function firstRefusedShopPrice(
   return refused && lines[refused.index];
 }
 
-// The stock lines that count (decisions 49, 60, 74 and 77): in stock, at a counted shop
-// (listed, inside the search area when there is one), on a shown printing.
-function countingLines(area: Area | undefined): SQL {
+// The stock lines that count (decisions 49, 60, 74 and 77) of the printings `printings`
+// picks, read through cardPrinting: in stock, at a counted shop (listed, inside the search
+// area when there is one), on a shown printing. A statement for the caller to sort, taking
+// `columns` from `line` (the stock line's own columns and its printing's card_key,
+// set_code and collector_number) and `counted` (countedShops' columns).
+//
+// The printings' lines are read on their own first, and only then matched to the counted
+// shops (decision 134): Postgres judges a search area to hold one shop however many it
+// holds, so a single join starts from the area's shops and looks at every line they hold.
+function countingLines(printings: SQL, area: Area | undefined, columns: SQL): SQL {
   const counted = countedShops({ area });
-  return sql`FROM ${stockLine}
-    JOIN ${counted} AS counted ON counted.id = ${stockLine.shopId}
-    JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = ${stockLine.scryfallId}
-    WHERE ${stockLine.inStock} AND ${isShown}`;
+  return sql`WITH line AS MATERIALIZED (
+      SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
+        ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
+        ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
+        ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
+        ${cardKey} AS card_key, ${cardPrinting.setCode} AS set_code,
+        ${cardPrinting.collectorNumber} AS collector_number
+      FROM ${cardPrinting}
+      JOIN ${stockLine} ON ${stockLine.scryfallId} = ${cardPrinting.scryfallId}
+      WHERE ${stockLine.inStock} AND ${isShown} AND ${printings}
+    )
+    SELECT ${columns}
+    FROM line JOIN ${counted} AS counted ON counted.id = line.shop_id`;
 }
 
 // The stock summary (decision 62), for a read that joins it only to printings it has
@@ -241,11 +257,12 @@ function inListOrder(list: readonly string[], column: unknown): SQL {
 
 // The order of a card's stock lines: by shop in the counted shops' order (nearest first
 // with an area, else by slug), then by printing (set code and collector number), finish
-// in the schema's order, condition from best to worst, and language.
-const finishOrder = inListOrder(finishes, stockLine.finish);
-const conditionOrder = inListOrder(conditions, stockLine.condition);
-const cardStockOrder = sql`${countedShopOrder}, ${cardPrinting.setCode},
-  ${cardPrinting.collectorNumber}, ${finishOrder}, ${conditionOrder}, ${stockLine.lang}`;
+// in the schema's order, condition from best to worst, and language. Over countingLines'
+// columns.
+const finishOrder = inListOrder(finishes, sql`line.finish`);
+const conditionOrder = inListOrder(conditions, sql`line.condition`);
+const cardStockOrder = sql`${countedShopOrder}, line.set_code, line.collector_number,
+  ${finishOrder}, ${conditionOrder}, line.lang`;
 
 // The stock lines that count of the card with this key (decision 47): in stock, at a
 // counted shop, on its shown printings, in cardStockOrder.
@@ -254,8 +271,11 @@ export async function cardStock(
   cardKey: string,
   { area }: { area?: Area } = {},
 ): Promise<CardStockLine[]> {
-  const lines = countingLines(area);
-  const ofCard = isOfCard(cardKey);
+  const columns = sql`line.scryfall_id::text AS scryfall_id, line.finish, line.condition,
+    line.lang, line.quantity, line.shop_price::text AS shop_price,
+    to_char(line.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_updated,
+    counted.found::text AS shop`;
+  const lines = countingLines(isOfCard(cardKey), area, columns);
   const found = await rows<{
     scryfall_id: string;
     finish: Finish;
@@ -265,17 +285,7 @@ export async function cardStock(
     shop_price: string | null;
     last_updated: string;
     shop: string;
-  }>(
-    db,
-    sql`SELECT ${stockLine.scryfallId}::text AS scryfall_id, ${stockLine.finish} AS finish,
-        ${stockLine.condition} AS condition, ${stockLine.lang} AS lang,
-        ${stockLine.quantity} AS quantity, ${stockLine.shopPrice}::text AS shop_price,
-        to_char(${stockLine.updatedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-          AS last_updated,
-        counted.found::text AS shop
-      ${lines} AND ${ofCard}
-      ORDER BY ${cardStockOrder}`,
-  );
+  }>(db, sql`${lines} ORDER BY ${cardStockOrder}`);
   return found.map((line) => ({
     scryfallId: line.scryfall_id,
     finish: line.finish,
@@ -321,8 +331,11 @@ export async function cardsStock(
   { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
 ): Promise<{ copies: CopiesAtShop[]; firstShopLeftOut: string | null }> {
   if (cardKeys.length === 0) return { copies: [], firstShopLeftOut: null };
-  const lines = countingLines(area);
-  const ofCards = isOfCards(cardKeys);
+  const columns = sql`counted.slug AS shop, line.card_key::text AS card_key,
+    line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number, line.finish,
+    line.condition, line.lang, line.quantity,
+    (line.shop_price * 100)::float8 AS shop_price_cents`;
+  const lines = countingLines(isOfCards(cardKeys), area, columns);
   const found = await rows<{
     shop: string;
     card_key: string;
@@ -334,18 +347,7 @@ export async function cardsStock(
     lang: string;
     quantity: number | null;
     shop_price_cents: number | null;
-  }>(
-    db,
-    sql`SELECT counted.slug AS shop, ${cardKey}::text AS card_key,
-        ${stockLine.scryfallId}::text AS scryfall_id, ${cardPrinting.setCode} AS set_code,
-        ${cardPrinting.collectorNumber} AS collector_number, ${stockLine.finish} AS finish,
-        ${stockLine.condition} AS condition, ${stockLine.lang} AS lang,
-        ${stockLine.quantity} AS quantity,
-        (${stockLine.shopPrice} * 100)::float8 AS shop_price_cents
-      ${lines} AND ${ofCards}
-      ORDER BY ${cardStockOrder}
-      LIMIT ${most + 1}`,
-  );
+  }>(db, sql`${lines} ORDER BY ${cardStockOrder} LIMIT ${most + 1}`);
   const cut = found[most]?.shop;
   const kept = cut === undefined ? found : found.filter(({ shop }) => shop !== cut);
   const copies = kept.map((line) => ({
