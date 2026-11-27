@@ -5,6 +5,7 @@ The shop file loads by hand. Scryfall cards and tags and MTGJSON prices load nig
 ## Sub-features
 
 - `import-shops` loads `data/shops.json`: added, updated and unchanged shops, and weekly events.
+- `import-shops-losses` warns when a shop already in the database loses its hours, weekly events or listing, with a count and each shop's slug, and loads the file anyway.
 - `import-shops-bad-file` refuses a shop file that fails its check, changes no shop, and logs a failed run.
 - `import-check` reads a nightly source's real files through the run's own reader, with no database.
 - `import-run-log` records source, status, counts, and peak memory for loads. A recorded failure includes the error.
@@ -24,6 +25,15 @@ Preconditions:
 - **Shop file, nothing changed.** Run `$V run shops -- npm run -s import:shops`. It prints `import:shops: 0 added, 0 updated, 16 unchanged, 0 weekly events written` and a `peak memory` line. Exit code 0.
 - **Run log.** Run `$V sql run-log "SELECT source, status, counts->>'unchanged' AS unchanged, finished_at FROM import_run ORDER BY id DESC LIMIT 1"`. One row: `shops`, `succeeded`, `16`, and a time within the last minute.
 - **Shop file, one change.** Copy the file outside the repository and change one shop's phone: `sed '0,/"phone": "[^"]*"/s//"phone": "(918) 555-0100"/' data/shops.json > ~/lcb-verify/shops-changed.json`. Run `$V run shops-changed -- npm run -s import:shops -- ~/lcb-verify/shops-changed.json`. It prints `0 added, 1 updated, 15 unchanged` and `  updated <slug>`. Then `$V sql phone "SELECT slug, phone FROM shop WHERE phone = '(918) 555-0100'"` gives that one slug. Put the baseline back with `$V run shops-back -- npm run -s import:shops` (`1 updated`).
+- **Shop file, losses.** Copy the file outside the repository without the first shop's hours, weekly events and listing, and without the second shop's weekly events: `node -e 'const s = require("./data/shops.json"); delete s[0].hours; delete s[0].weeklyEvents; s[0].listed = false; delete s[1].weeklyEvents; console.log(JSON.stringify(s, null, 2))' > ~/lcb-verify/shops-lost.json`. In today's file those shops are `board-wipe-owasso` and `brick-and-board-glenpool`. Run `$V run shops-lost -- npm run -s import:shops -- ~/lcb-verify/shops-lost.json`. Exit code 0. It prints `0 added, 2 updated, 14 unchanged` and an `updated` line for each of the two shops. On stderr it prints one warning per kind of loss, each with the count and the slugs:
+
+  ```text
+    warning: 1 shop lost hours: board-wipe-owasso
+    warning: 2 shops lost weekly events: board-wipe-owasso, brick-and-board-glenpool
+    warning: 1 shop lost its listing: board-wipe-owasso
+  ```
+
+  The file still loads. `$V sql lost-rows "SELECT slug, listed, hours IS NULL AS no_hours, (SELECT count(*) FROM shop_weekly_event e WHERE e.shop_id = shop.id) AS weekly_events FROM shop WHERE slug IN ('board-wipe-owasso', 'brick-and-board-glenpool') ORDER BY slug"` gives `board-wipe-owasso` unlisted with no hours and 0 weekly events, and `brick-and-board-glenpool` listed with its hours and 0 weekly events. `$V sql lost-log "SELECT status, counts->'lost' FROM import_run ORDER BY id DESC LIMIT 1"` gives `succeeded` and the same slugs. A player no longer finds the unlisted shop: `$V search 'shop:board-wipe-owasso bolt'` gives `0 cards` and `no shop matches "board-wipe-owasso"`. Put the baseline back with `$V run shops-back -- npm run -s import:shops` (`2 updated` and no warning).
 - **Bad shop file.** Write a file that isn't a shop list: `echo '{"shops": "none"}' > ~/lcb-verify/shops-bad.json`. Run `$V run shops-bad -- npm run -s import:shops -- ~/lcb-verify/shops-bad.json`. Exit code 1 and `import:shops: the shop file is invalid:` with the reason on the next line. `$V sql shops-kept 'SELECT count(*) FROM shop'` is still 16, and the newest `import_run` row has status `failed` with the error.
 - **First load.** On `$V launch --empty` (after `$V cleanup`), launch itself loads the shop file: `$V sql first-load "SELECT status, counts->'added' FROM import_run WHERE source = 'shops'"` gives `succeeded` and 16 slugs.
 - **Check, no database.** Run `$V sql runs-before 'SELECT max(id), count(*) FROM import_run'`. Run each check once and expect exit 0 and a summary of what it read. Read the same query after each check and compare both values with the baseline.
