@@ -107,7 +107,7 @@ A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as 
 - Whether the reader reads a text the way Scryfall does. The reader is checked only for taking any text and for where its stretches lie. A reader that dropped the `a` of `cn:8a` passed this check; the reader's tests and `npm run side-by-side` are what compare with Scryfall.
 - Spacing. Set and clear promise to leave the player's spacing alone, but for a space left where a deletion would join two characters or a rewritten term would run on into the text after it; the check compares meaning and typing, not spaces.
 - `display:`, setting `prefer:`, and setting values beyond those in `SETS`.
-- The generated scope uses `direction:desc` and `prefer:oldest`. Use `--text` to check an alias such as `dir:desc`, an alternate comparison such as `prefer=oldest`, or bracket adjacency such as `a(direction:desc)a`.
+- The generated scope uses `direction:desc` and `prefer:oldest`. Use `--text` to check an alias such as `dir:desc`, an alternate comparison such as `prefer=oldest`, or bracket adjacency such as `t:a(direction:desc)a`.
 - The search engine, the database, and how results are sorted: `npm test`, `npm run search -- --every-word` and the `verify-localcardboard` skill.
 - The 1,000-character limit (`readSearch`); the check calls `readAnyLength`.
 
