@@ -388,6 +388,39 @@ describe("values that aren't numbers", () => {
     expect((await find("pow=*")).warnings).toEqual([]);
   });
 
+  it("read a lone Y or Z as 0, as a lone X (LOC-142)", async () => {
+    // Scryfall, each t:creature date<2026-11-01 (Nov 27, 2026): pow=y, pow=z, pow=Y,
+    // pow=Z and power=y give the 1,029 cards pow=0 does, and pow>y, pow<z, pow!=y, pow>=Z
+    // and pow<=y the 17,268, 4, 17,272, 18,283 and 1,033 of pow>0, pow<0, pow!=0, pow>=0
+    // and pow<=0; tou=y and toughness=z tou=0's 423, pt=y and powtou=Z pt=0's 398, mv=z,
+    // manavalue=y and cmc=z mv=0's 37, and t:planeswalker date<2026-11-01 loy=y loy=0's 4.
+    for (const text of ["pow=y", "pow=z", "pow=Y", "pow=Z", "pow:y", "power=y"]) {
+      expect(await names(text), text).toEqual(await names("pow=0"));
+    }
+    for (const [text, same] of [
+      ["pow>y", "pow>0"],
+      ["pow<z", "pow<0"],
+      ["pow!=y", "pow!=0"],
+      ["pow>=Z", "pow>=0"],
+      ["pow<=y", "pow<=0"],
+      ["tou=y", "tou=0"],
+      ["toughness=z", "tou=0"],
+      ["pt=y", "pt=0"],
+      ["powtou=Z", "pt=0"],
+      ["loy=y", "loy=0"],
+      ["mv=z", "mv=0"],
+      ["manavalue=y", "mv=0"],
+      ["cmc=Z", "mv=0"],
+    ] as const) {
+      const result = await find(text);
+      expect(result.warnings, text).toEqual([]);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(await names(same));
+    }
+  });
+
   it("end a value after its first star or X, and read the rest as more search text", async () => {
     // Scryfall: t:creature date<2026-11-01 pow=xx gives the 44 cards pow=x x does, pow=*x
     // the 44 of pow=* x, pow=xxx none, tou=xx 16, mv=xx 2, pt=xx 14, pow>xx 761 and
@@ -410,6 +443,13 @@ describe("values that aren't numbers", () => {
       ["cmc=*x", "mv=* x"],
       ["pow>toux", "pow>tou x"],
       ["mv>=powx", "mv>=pow x"],
+      // Scryfall: pow=yy and pow=y y give 195, pow=zz, pow=yz and pow=z z 38, pow=yx 44,
+      // as pow=x x, and pow>yy and pow>y y 2,933 (Nov 27, 2026; LOC-142).
+      ["pow=yy", "pow=y y"],
+      ["pow=zz", "pow=z z"],
+      ["pow=yx", "pow=y x"],
+      ["POW=ZY", "pow=Z Y"],
+      ["pow>yy", "pow>y y"],
     ] as const) {
       const result = await find(text);
       expect(result.warnings, text).toEqual([]);
@@ -515,6 +555,41 @@ describe("a lone star or X in the other number words", () => {
           text,
         ).toEqual(await names(same));
       }
+    }
+  });
+
+  // Scryfall reads a lone Y or Z as it reads an X, each t:creature date<2026-11-01 (Nov
+  // 27, 2026; LOC-142): usd>y gives usd>0's 18,281 cards, edhrec>y edhrec>0's 18,025,
+  // usdfoil>z usdfoil>0's 15,837, year>y, prints>z, sets>y, paperprints>Y, papersets>z,
+  // artists>y and illustrations>z all 18,288, usd>y1 usd>x 1's 5, and cn=y, cn=z, cn:Y,
+  // number=z and cn=ys Viscera Seer alone, as cn=0 does.
+  it("reads a lone Y or Z as 0 too, and ends the value after it (LOC-142)", async () => {
+    const words = [
+      ...["cn", "year", "edhrec", "usd", "usdfoil", "shopprice", "prints", "sets"],
+      ...["paperprints", "papersets", "illustrations", "artists"],
+    ];
+    for (const word of words) {
+      for (const [text, same] of [
+        [`${word}>y`, `${word}>0`],
+        [`${word}>=Z`, `${word}>=0`],
+        [`${word}>za`, `${word}>0 a`],
+      ] as const) {
+        const result = await find(text);
+        expect(result.warnings, text).toEqual([]);
+        expect(
+          result.cards.map((card) => card.name),
+          text,
+        ).toEqual(await names(same));
+      }
+    }
+    for (const [text, same] of [
+      ["cn=y", "cn=0"],
+      ["cn=z", "cn=0"],
+      ["cn:Y", "cn=0"],
+      ["number=z", "cn=0"],
+      ["cn=ys", "cn=0 s"],
+    ] as const) {
+      expect(await names(text), text).toEqual(await names(same));
     }
   });
 });
@@ -654,6 +729,11 @@ describe("a number with a plus sign", () => {
       ["pow=+X", 'pow: "+X" has a plus sign'],
       ["pow=+*", 'pow: "+*" has a plus sign'],
       ["mv=+x", 'mv: "+x" has a plus sign'],
+      // Scryfall reads a lone Y or Z as an X here too: t:creature date<2026-11-01 pow=+y
+      // and pow=+z are ignored, "Unknown keyword “pow”", as pow=+x is, and pow>+y and
+      // pow>=+Z find nothing, with no warning (Nov 27, 2026; LOC-142).
+      ["pow=+y", 'pow: "+y" has a plus sign'],
+      ["pow=+Z", 'pow: "+Z" has a plus sign'],
     ] as const) {
       const result = await find(`!shock ${text}`);
       expect(
@@ -670,7 +750,7 @@ describe("a number with a plus sign", () => {
     for (const text of [
       ...["pow>=+0", "tou>+0", "pow!=+5", "pt<+9", "cmc<+5", "mv>=+0", "pow>=+0q"],
       ...["pow>+.", "pow>+.5", "pow>+x", "pow>=+x", "pow>+*", "mv>+x"],
-      ...["usd>+x", "year>+x", "edhrec<+x", "cn>+x"],
+      ...["usd>+x", "year>+x", "edhrec<+x", "cn>+x", "pow>+y", "pow>=+Z"],
     ]) {
       const result = await find(`!tarmogoyf ${text}`);
       expect(

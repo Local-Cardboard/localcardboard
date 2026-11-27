@@ -274,6 +274,35 @@ describe("reading search text", () => {
     expect(name!.span).toEqual({ start: 5, end: 6 });
   });
 
+  it("ends a number word's value after a lone Y or Z, as after a lone X (LOC-142)", () => {
+    // Scryfall, each t:creature date<2026-11-01 (Nov 27, 2026): pow=yy and pow=y y give
+    // the same 195 cards, pow=zz, pow=yz and pow=z z 38, pow=yx pow=x x's 44,
+    // pow=yt:goblin pow=x t:goblin's 19, pow=ya pow=x a's 809, pow>yy and pow>y y 2,933,
+    // usd>y1 usd>x 1's 5 and cn=ys Viscera Seer; t:pest or cn:za gives the 10 cards of
+    // cn:z a and cn:x a, and t:pest or cn:zzz t:pest's 8; s:plst cn:zen-109 and
+    // cn:ZEN-109 find nothing, where cn:"zen-109" finds Ravenous Trap (plst ZEN-109).
+    expect(outline(read("pow=yy").root)).toBe("and(pow=y, name:y)");
+    expect(outline(read("pow=yz").root)).toBe("and(pow=y, name:z)");
+    expect(outline(read("pow=yx").root)).toBe("and(pow=y, name:x)");
+    expect(outline(read("POW=ZY").root)).toBe("and(pow=Z, name:Y)");
+    expect(outline(read("pow=yt:goblin").root)).toBe("and(pow=y, t:goblin)");
+    expect(outline(read("cn:zzz").root)).toBe("and(cn:z, name:zz)");
+    expect(outline(read("cn:ZEN-109").root)).toBe("and(cn:Z, name:EN-109)");
+    const numberWords = [
+      ...["mv", "pow", "tou", "pt", "loy", "cn", "year", "edhrec", "usd", "usdfoil"],
+      ...["shopprice", "eur", "tix", "prints", "sets", "paperprints", "papersets"],
+      ...["illustrations", "artists"],
+    ];
+    for (const word of numberWords) {
+      expect(outline(read(`${word}>ya`).root), word).toBe(`and(${word}>y, name:a)`);
+      expect(outline(read(`${word}>=Za`).root), word).toBe(`and(${word}>=Z, name:a)`);
+    }
+    // A negated word's value and a quoted one stay whole, as after an X: Scryfall's
+    // t:pest -cn:zzz and t:pest or cn:"zzz" give 11 cards, t:pest's 8 with extras.
+    expect(outline(read("-cn:zzz").root)).toBe("-cn:zzz");
+    expect(outline(read('cn:"zzz"').root)).toBe("cn:zzz");
+  });
+
   it("ends a stat's or the mana value's value after the stat it names, by its longest spelling", () => {
     // Scryfall, each t:creature date<2026-11-01 (Nov 24, 2026): pow>toux and pow>tou x
     // give 163 cards, as do pow>toughnessx and pow>toughness x; pow>touc and pow>tou c
@@ -982,6 +1011,31 @@ describe("search words", () => {
       }
     }
     expect(only("usd>-x").treatment).toEqual({ kind: "searched" });
+  });
+
+  it("reads a lone Y or Z as a number in every number word, as a lone X (LOC-142)", () => {
+    // Scryfall reads one as 0, each t:creature date<2026-11-01 (Nov 27, 2026): pow=y,
+    // pow=z, pow=Y, pow=Z and power=y give the 1,029 cards pow=x does, tou=y and
+    // toughness=z tou=0's 423, pt=y and powtou=Z pt=0's 398, mv=z, manavalue=y and cmc=z
+    // mv=0's 37, and cn=y, cn=z, cn:Y, number=z and collector:z Viscera Seer alone, as
+    // cn=0 does; pow=w is ignored, "Unknown keyword “pow”" (research note §2, "Where a
+    // number word's value ends", LOC-142).
+    const typedWords = [
+      ...["mv", "cmc", "pow", "power", "tou", "pt", "loy", "cn", "number", "year"],
+      ...["edhrec", "prints", "sets", "paperprints", "papersets", "artists", "illustrations"],
+      ...["usd", "USD", "usdfoil", "shopprice"],
+    ];
+    for (const typed of typedWords) {
+      for (const value of ["y", "Y", "z", "Z"]) {
+        expect(only(`${typed}=${value}`).treatment, `${typed}=${value}`).toEqual({
+          kind: "searched",
+        });
+      }
+    }
+    expect(only("pow=w").treatment).toEqual({
+      kind: "unknown",
+      reason: 'pow: "w" isn\'t a number or a stat',
+    });
   });
 
   it("reads a run of digits and dots as a number in every number word", () => {
