@@ -783,6 +783,13 @@ describe("search words", () => {
       expect(only(text).treatment, text).toEqual({ kind: "searched" });
     }
     expect(only('mv="ev"').treatment).toEqual({ kind: "unknown", reason: 'mv: "ev" is in quotes' });
+    // With any other comparison the term is a name word, so eur and tix need no prices
+    // for it: t:creature date<2026-11-01 eur>"." gives the name word eur's 35 cards
+    // (Nov 26, 2026), where eur="1" is ignored there too.
+    for (const text of ['eur>"1"', "tix<'.'", 'eur!="1"']) {
+      expect(only(text).treatment, text).toEqual({ kind: "searched" });
+    }
+    expect(only('eur="1"').treatment).toMatchObject({ kind: "no-data" });
   });
 
   // Scryfall ignores each number word's value past 2,461,449,600 either side of 0, with
