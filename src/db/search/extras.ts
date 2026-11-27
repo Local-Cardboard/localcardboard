@@ -157,6 +157,12 @@ function termShows(term: Term, negated: boolean): true | SQL[] {
   if (term.word === "t" && plain && !negated && EXTRA_TYPES.has(value)) return true;
   if (term.word === "border" && !negated && value === "silver") return true;
   if (EXTRA_WORDS.has(term.word)) return true;
+  // A collector number word with : or = and its own minus sign, whatever its value
+  // (-cn:1a, -number:"zzz"; LOC-34). Its own is term.negated, not negated, which counts
+  // a minus sign before brackets around it too: -(cn:5 t:goblin) shows none. The reader
+  // gives a term alone in brackets their minus sign, so -(cn:5) shows them.
+  const negatedCn = term.word === "cn" && term.negated;
+  if (negatedCn && (term.comparison === ":" || term.comparison === "=")) return true;
   // A name: pattern, negated too, but not a plain name, an exact one or another word's
   // pattern (name:/./ does, name:bird, !bird and o:/./ don't; #160).
   if (term.word === "name" && term.form === "regex") return true;

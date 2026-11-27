@@ -196,6 +196,69 @@ describe("extras", () => {
     }
   });
 
+  it("show for a collector number word with its own minus sign and : or =, whatever its value (LOC-34)", async () => {
+    // Scryfall: t:pest -cn:1a, -cn:1, -cn:84a, -cn=1, -number:1a, -CN:1a, -Number:1,
+    // -cn:"1a", -cn:'1a', -cn:zzz, -cn:+5, ‑cn:1 (a non-breaking hyphen) and (-cn:1)
+    // give 11 cards, t:pest's 8 with extras, and so do t:pest (-cn:1 or t:creature),
+    // ((-cn:5)) and -(-cn:5 t:goblin); t:pest -cn:5 or t:goblin gives 587, t:goblin or
+    // t:pest's 555 with extras. t:pest -(cn:1a), -(cn:5 t:goblin), -cn>1, -cn<1,
+    // -cn>=1, -cn<=1, -cn!=1, -cn: and -cn:/1/ (ignored), and -mv>=9, -pow>99 and
+    // -year<1900 give 8 (Nov 27, 2026). Each value here leaves Lhurgoyf (sg309) in.
+    const showing = [
+      "-cn:zzzzq",
+      "-cn:1",
+      "-cn:1a",
+      "-cn=1",
+      "-number:zzzzq",
+      "-CN:zzzzq",
+      "-Number:1",
+      '-cn:"zzzzq"',
+      "-cn:'1a'",
+      "-cn:+5",
+      "\u2011cn:1",
+      "(-cn:zzzzq)",
+      "((-cn:zzzzq))",
+      "(-cn:zzzzq or t:goblin)",
+      "-(-cn:zzzzq t:goblin)",
+    ];
+    for (const text of showing) {
+      expect(await names(`!Lhurgoyf ${text}`), text).toEqual(["Lhurgoyf"]);
+    }
+    expect(await names("!Soldier or -cn:zzzzq !Lhurgoyf")).toEqual(["Lhurgoyf", "Soldier"]);
+    const hidden = [
+      "-(cn:1a)",
+      "-(cn:zzzzq t:goblin)",
+      "-cn>99999",
+      "-cn<1",
+      "-cn>=99999",
+      "-cn<=1",
+      "-cn!=309",
+      "-cn:",
+      "-cn:/1/",
+      "cn:309",
+      "-mv>=99",
+      "-pow>99",
+      "-year<1900",
+    ];
+    for (const text of hidden) {
+      expect(await names(`!Lhurgoyf ${text}`), text).toEqual([]);
+      expect(await names(`!Lhurgoyf ${text} include:extras`), text).toEqual(["Lhurgoyf"]);
+    }
+  });
+
+  it("show for a collector number word negated by a minus sign before brackets holding it alone (LOC-34)", async () => {
+    // Scryfall's syntax guide makes -(cn:5) the same search as -cn:5 and -(-cn:5) as
+    // cn:5 ("Negating Conditions"), and so does our reader, but Scryfall's results
+    // don't: t:pest -(cn:1), -((cn:5)) and -(cn:1a) give 8 cards, and t:pest -(-cn:5)
+    // finds the Pest token tstx 5, an extra, which t:pest cn:5 doesn't (Nov 27, 2026).
+    // We follow the form a player types, -cn:5 (research note §2, "`cn:1a` and
+    // `-cn:1a`").
+    expect(await names("!Lhurgoyf -(cn:zzzzq)")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf -((cn:zzzzq))")).toEqual(["Lhurgoyf"]);
+    expect(await names("!Lhurgoyf -(-cn:309)")).toEqual([]);
+    expect(await names("!Lhurgoyf -(-cn:309) include:extras")).toEqual(["Lhurgoyf"]);
+  });
+
   it("show for layout:, whatever its value, negated too", async () => {
     // Scryfall: t:pest layout:normal finds the playtest Bin Chicken, an extra, and
     // t:pest -layout:token 9 cards, t:pest's 8 and Bin Chicken; layout:emblem 89 cards,
