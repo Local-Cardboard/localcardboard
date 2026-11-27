@@ -1,6 +1,6 @@
 {
   "name": "localcardboard",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "packageManager": "bun@1.4.4",
   "type": "module",
@@ -27,6 +27,7 @@
     "deck": "tsx src/lib/deck/command.ts",
     "dev-stock": "tsx src/db/search/dev-stock.ts",
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
+    "scryfall:get": "tsx src/tools/scryfall-get.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
     "ci:times": "tsx src/tools/ci-times.ts",
     "stock-reads": "tsx src/tools/stock-reads.ts",

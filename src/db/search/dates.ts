@@ -19,8 +19,9 @@ export const dateWords: WordGroup = {
 };
 
 // `year<=1994` compares the printing's release year, and `year>tou` the year with each
-// face's toughness. A value that isn't a number or a stat finds nothing, with no
-// warning, as on Scryfall (`t:pest or year>=abc` finds the 8 Pests; Oct 30, 2026). A
+// face's toughness. With : or =, a value that isn't a number or a stat finds nothing,
+// with no warning; with another comparison it is a name word (asNameWord in the words
+// module), so `t:pest or year>=abc` finds the 8 Pests, as on Scryfall (Oct 30, 2026). A
 // lone star or X is 0, as there (`t:creature date<2026-11-01 year>x` finds every card;
 // Nov 24, 2026). A decimal or a negative number is compared exactly, as there:
 // year<2020.5 finds what year<=2020 does, year=2020.5 nothing and year>-1 every card

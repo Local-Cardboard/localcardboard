@@ -180,6 +180,8 @@ Deep-module vocabulary (the `codebase-design` skill): a module is _deep_ when a 
 
 Today `createHttpClient(options)` returns `{ getJson, getText, download }`, a small interface over a lot: User-Agent and Accept on every request ([decision 36][adr36]); retries with doubling backoff for 5xx and network errors; `Retry-After` honoured up to 60 s and the run stopped beyond that; a 30 s floor after a 429 and a stop on a second 429 in a run ([decision 46][adr46]); per-host spacing; downloads checked by size or SHA-256 and retried; `withDownloadFolder`'s always-clean temp folder. Its seams are injected `fetch` and `sleep`.
 
+Nov 27, 2026: the per-host spacing is now the machine's turns for every Scryfall host, one request a second from all processes together, in `src/lib/http-client/scryfall-pace.ts` (decision 139).
+
 What Effect offers for it:
 
 - `Schedule` for backoff, `Effect.acquireRelease`/`Scope` for the temp folder, tagged errors, `TestClock` for tests without real waits (all stable).

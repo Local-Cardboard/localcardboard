@@ -1091,8 +1091,10 @@ class Reader {
     const quote = this.valueQuote;
     // A word and a colon with nothing after them is a name word, as on Scryfall:
     // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured
-    // Nov 4, 2026, #184). With another comparison Scryfall finds nothing, so it is
-    // skipped. Either runs on through a bracket right after it, as a name word does:
+    // Nov 4, 2026, #184). With another comparison it is skipped, as goblin t= and goblin
+    // pow>= find nothing there, though t> and pow> are the name words t and pow there
+    // (Nov 27, 2026; We differ, LOC-167). Either runs on through a bracket right after
+    // it, as a name word does:
     // t:dragon date<2026-11-01 t:( gives the 289 cards of t, and t:(t:legendary) and
     // t=(t:legendary) are refused there, the ) closing nothing (Nov 27, 2026; LOC-32).
     if (rawValue === "" && form === "plain") {
@@ -1113,8 +1115,8 @@ class Reader {
     }
     // Empty quotes or slashes are no value either, except in a term the words module reads
     // as a name word (compiledReadsAsName): t:creature date<2026-11-01 pow>"" gives the name
-    // word pow's 19 cards on Scryfall, as pow>"." does, and pow:"", pow="" and date>"" are
-    // ignored there (Nov 27, 2026; LOC-70).
+    // word pow's 19 cards on Scryfall, as pow>"." does, and t>"" the 12,053 of t, and
+    // pow:"", pow="", t:"" and date>"" are ignored there (Nov 27, 2026; LOC-70, LOC-138).
     if (rawValue === "" && !(spec && compiledReadsAsName(spec, rawValue, form, comparison))) {
       return this.skip(start, this.pos, "has no value");
     }

@@ -23,11 +23,11 @@
 //                                              no database
 import type { TableCounts } from "@/db/scryfall";
 import { describeOdd } from "@/lib/odd-records";
-import { createScryfallClient } from "@/lib/scryfall/client";
+import { createHttpClient } from "@/lib/http-client";
 import { checkScryfall, importScryfall } from "@/lib/scryfall/import";
 import { printReportLines, printRunReportLine, runImportCommand } from "./command";
 
-const client = createScryfallClient();
+const client = createHttpClient();
 
 await runImportCommand("import:scryfall", {
   check: async () => {

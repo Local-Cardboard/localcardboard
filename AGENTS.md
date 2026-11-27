@@ -11,6 +11,7 @@ Shows Magic players which local game shops have a card in stock, then sends them
 - Never scrape TCGplayer, Shopify or any storefront. Stock comes only through routes a shop agreed to.
 - Never crop, alter, blur or watermark Scryfall images; keep artist and copyright visible.
 - Every Scryfall and MTGJSON request goes through `createHttpClient` (`src/lib/http-client/index.ts`), which sends our User-Agent and an Accept header and respects rate limits.
+- Every Scryfall request, from code or by hand, waits for the machine's turn in `src/lib/http-client/scryfall-pace.ts`: at most one a second from all processes together (decision 139). By hand, send it with `npm run scryfall:get` or `npm run scryfall:search` (`docs/agents/scryfall.md`), never curl.
 - Every Moxfield request goes through `getMoxfieldDeck` (`src/lib/moxfield/deck.ts`), which keeps calls more than a second apart and stops after a refusal. The user-agent Moxfield issued us is a server secret in `MOXFIELD_USER_AGENT`, which only `src/lib/http-client/moxfield.ts` reads.
 - Secrets (shop API keys, database URL) live in environment variables on the server, never in the repo.
 
@@ -35,6 +36,7 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | Rule | Enforced by |
 | --- | --- |
 | Server code's HTTP goes through `createHttpClient`, and Moxfield's through `getMoxfieldDeck`, the one caller of `src/lib/http-client/moxfield.ts`, the only module that imports Node's network modules | lint; `test/moxfield-fences.test.ts` |
+| Every Scryfall request takes the machine's turn, at most one a second; a Scryfall address is written only in the modules that build its requests, code runs neither curl nor wget, and only tests give `createHttpClient` a fake network or pace | `test/scryfall-pace.test.ts`; `test/scryfall-fences.test.ts`; lint for the global `fetch` |
 | An import's command line, connection and exit go through `runImportCommand` | lint |
 | Staging tables and `COPY` live in `src/db/staging.ts` | lint |
 | Migrated columns (types, defaults, `NOT NULL`, `STORAGE MAIN`, generated expressions), enums, indexes, constraints and `numeric` `CHECK` constraints refusing `'NaN'` match `src/db/schema.ts` | `test/schema.test.ts` |

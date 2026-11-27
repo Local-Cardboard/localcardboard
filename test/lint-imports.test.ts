@@ -197,7 +197,7 @@ const transportTypes =
 const moxfieldFolder =
   'import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";\nexport const read = readMoxfieldDeck;';
 const outsideTransport = [
-  "src/lib/scryfall/client.ts",
+  "src/lib/scryfall/api.ts",
   "src/lib/http-client/index.ts",
   "src/lib/moxfield/gate.ts",
   "src/db/stock.ts",

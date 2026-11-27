@@ -82,7 +82,6 @@ describe("mv (mana value)", () => {
   it("ignores a value it can't take, with a warning, and searches the rest", async () => {
     for (const [text, reason] of [
       ["mv=two", 'mv: "two" isn\'t a number, even or odd'],
-      ["cmc>even", "mv: even and odd take only :, = and !="],
       ["mv=abc", 'mv: "abc" isn\'t a number, even or odd'],
       ["mv:/1/", "mv: takes no pattern"],
       ["-mv=1k", 'mv: "1k" isn\'t a number, even or odd'],
@@ -440,7 +439,7 @@ describe("values that aren't numbers", () => {
 describe("stat values", () => {
   it("ignores a value that isn't a number or a stat, with a warning", async () => {
     for (const [text, reason] of [
-      ["pow>y", 'pow: "y" isn\'t a number or a stat'],
+      ["pow:er", 'pow: "er" isn\'t a number or a stat'],
       ["tou=abc", 'tou: "abc" isn\'t a number or a stat'],
       ["loy:/3/", "loy: takes no pattern"],
     ] as const) {
@@ -485,7 +484,7 @@ describe("every other number word against a stat", () => {
   });
 
   it("ignores a value that is neither a number nor a stat, with a warning", async () => {
-    const result = await find("!shock usd>defense");
+    const result = await find("!shock usd=defense");
     expect(result.cards.map((card) => card.name)).toEqual(["Shock"]);
     expect(result.warnings).toEqual([
       expect.objectContaining({ reason: 'usd: "defense" isn\'t a number or a stat' }),
@@ -832,5 +831,72 @@ describe("a number in quotes", () => {
       ).toEqual(["Shock"]);
     }
     expect(await names('!shock mv="even"')).toEqual([]);
+  });
+});
+
+// Scryfall reads a number word's plain value that is no number or stat as it reads a
+// quoted one, as the name word of the whole term: after t:creature date<2026-11-01,
+// pow>er, pow<er, POW>er, pow>-er and pow>e.r give the 17 cards of the name word power,
+// pow>der 2, tou>gh 3 (Raphael, Tough Turtle among them), loy>al 28 and cn>ish Arctic
+// Nishoba; pow>=er, pow<=er, pow!=er, power>er, pow>+er, usd>abc, usd>to, edhrec>abc,
+// mv>even, mv<odd and mv>"even" find nothing, as no name holds pow=er, powerer, pow+er,
+// usdabc, usdto, edhrecabc, mveven or mvodd; -pow>er gives -power's 18,272 and (pow>er
+// or t:goblin) 557, each with no warning; and pow:er and pow=er are ignored, "Unknown
+// keyword “pow”" (Nov 27, 2026; LOC-69).
+describe("a plain value that is no number or stat", () => {
+  it("reads the term as a name word with any comparison but : and =", async () => {
+    const ulvenwald = "Ulvenwald Captive // Ulvenwald Abomination";
+    for (const [text, expected] of [
+      ["pt>d", ["Abrupt Decay"]],
+      ["pt<d", ["Abrupt Decay"]],
+      ["PT>IVE", [ulvenwald]],
+      ["pt>-d", ["Abrupt Decay"]],
+      ["pt>d.ecay", ["Abrupt Decay"]],
+      ["pt>=d", []],
+      ["pt<=d", []],
+      ["pt!=d", []],
+      ["pt>+d", []],
+      ["powtou>d", []],
+      ["pt>d t:goblin", []],
+      ["(pt>d or !shock)", ["Abrupt Decay", "Shock"]],
+      ['!"Abrupt Decay" -pt>d', []],
+      ["!tarmogoyf -pt>d", ["Tarmogoyf"]],
+      ["!tarmogoyf pow>goyf", []],
+      ["!shock usd>defense", []],
+      ["!shock cmc>even", []],
+      ["!shock mv<odd", []],
+      ['!shock mv>"even"', []],
+      // mv!=even reads as "not even", where Scryfall finds nothing (Ronny, Nov 24, 2026; #625).
+      ["!shock mv!=even", ["Shock"]],
+    ] as const) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(expected);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
+  it("reads cn's, eur's and tix's the same way", async () => {
+    const tarmogoyf = statsLines.find((line) => line.includes('"name": "Tarmogoyf"'))!;
+    await loadPrintings(database, [
+      editedLine(tarmogoyf, 1, { name: "Arctic Nishoba", oracle_id: syntheticId(300) }),
+      editedLine(tarmogoyf, 2, { name: "Amateur Auteur", oracle_id: syntheticId(301) }),
+    ]);
+    for (const [text, expected] of [
+      ["cn>ish", ["Arctic Nishoba"]],
+      ["number<ish", []],
+      ["cn>=ish", []],
+      ["eur>a", ["Amateur Auteur"]],
+      ["tix>a", []],
+    ] as const) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(expected);
+      expect(result.warnings, text).toEqual([]);
+    }
   });
 });

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import type { SearchResult } from "@/db/search/engine";
 import { readSearchList, runOursOnly, runSideBySide } from "@/db/search/side-by-side";
-import { userAgent } from "@/lib/http-client";
+import { createHttpClient, userAgent } from "@/lib/http-client";
 import { searchScryfall } from "@/lib/scryfall/search";
 
 describe("readSearchList", () => {
@@ -62,8 +62,9 @@ function madeUpScryfall(answers: Record<string, () => Response>) {
     sent.push({ query, url, headers: init?.headers as Record<string, string> });
     return answers[query]!();
   };
-  const scryfall = (query: string, options: Parameters<typeof searchScryfall>[1]) =>
-    searchScryfall(query, { ...options, fetch, sleep: async () => {} });
+  const client = createHttpClient({ fetch, sleep: async () => {} });
+  const scryfall = (query: string, options: Parameters<typeof searchScryfall>[2]) =>
+    searchScryfall(client, query, options);
   return { scryfall, sent };
 }
 

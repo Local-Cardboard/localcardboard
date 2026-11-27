@@ -17,3 +17,4 @@ After an HTTP 429, imports wait at least 30 seconds (Scryfall's lockout), or lon
 **Changes:**
 
 - Nov 18, 2026, widened (Ronny, in chat, from that day's repo audit): a second 429 stops the whole job, not only its run. The tag import's two runs (decision 72) share one client, and after a second 429 stopped the function tag run, the art tag run still sent its first request inside the lockout. Now every later request in the job fails without being sent.
+- Nov 27, 2026, widened (decision 139): a 429 from Scryfall holds every process on the machine for the same wait, a minute at most, and a run of `npm run scryfall:search` or `npm run side-by-side` is one job with one client, so a second 429 stops it.
