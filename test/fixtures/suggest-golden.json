@@ -1,0 +1,467 @@
+{
+  "main": [
+    { "text": "sol ring", "group": "exact", "top": "Sol Ring", "confident": true },
+    { "text": "counterspell", "group": "exact", "top": "Counterspell", "confident": true },
+    { "text": "rhystic study", "group": "exact", "top": "Rhystic Study", "confident": true },
+    { "text": "the one ring", "group": "exact", "top": "The One Ring", "confident": true },
+    { "text": "tithe", "group": "exact", "top": "Tithe", "confident": true },
+    { "text": "study", "group": "exact", "top": "Study", "confident": true },
+
+    { "text": "craterhoof", "group": "prefix", "top": "Craterhoof Behemoth", "confident": true },
+    { "text": "snapcaster", "group": "prefix", "top": "Snapcaster Mage", "confident": true },
+    { "text": "cyclonic", "group": "prefix", "top": "Cyclonic Rift", "confident": true },
+    {
+      "text": "sheoldred the a",
+      "group": "prefix",
+      "top": "Sheoldred, the Apocalypse",
+      "confident": true
+    },
+    { "text": "lightning bo", "group": "prefix", "top": "Lightning Bolt", "confident": false },
+    { "text": "rhystic", "group": "prefix", "top": "Rhystic Study", "confident": false },
+    { "text": "ragavan", "group": "prefix", "top": "Ragavan, Nimble Pilferer", "confident": false },
+
+    { "text": "greaves", "group": "word-prefix", "top": "Lightning Greaves", "confident": true },
+    {
+      "text": "nimble pil",
+      "group": "word-prefix",
+      "top": "Ragavan, Nimble Pilferer",
+      "confident": true
+    },
+    {
+      "text": "sword fire ice",
+      "group": "word-prefix",
+      "top": "Sword of Fire and Ice",
+      "confident": true
+    },
+    {
+      "text": "jace mind",
+      "group": "word-prefix",
+      "top": "Jace, the Mind Sculptor",
+      "confident": false
+    },
+    { "text": "goyf", "group": "word-prefix", "top": "Altar of the Goyf", "confident": false },
+    { "text": "signet", "group": "word-prefix", "top": "Arcane Signet", "confident": false },
+
+    { "text": "ystic study", "group": "infix", "top": "Rhystic Study", "confident": true },
+    { "text": "hoof behemoth", "group": "infix", "top": "Craterhoof Behemoth", "confident": true },
+    { "text": "pcaster mage", "group": "infix", "top": "Snapcaster Mage", "confident": true },
+    { "text": "nterspell", "group": "infix", "top": "Counterspell", "confident": false },
+    { "text": "mogoyf", "group": "infix", "confident": false },
+
+    {
+      "text": "lightnig bolt",
+      "group": "typo-missing",
+      "top": "Lightning Bolt",
+      "confident": true
+    },
+    {
+      "text": "snapcastr mage",
+      "group": "typo-missing",
+      "top": "Snapcaster Mage",
+      "confident": true
+    },
+    { "text": "brainstrm", "group": "typo-missing", "top": "Brainstorm", "confident": true },
+    {
+      "text": "swords to plowshres",
+      "group": "typo-missing",
+      "top": "Swords to Plowshares",
+      "confident": true
+    },
+    {
+      "text": "craterhof behemoth",
+      "group": "typo-missing",
+      "top": "Craterhoof Behemoth",
+      "confident": true
+    },
+    { "text": "ragavn", "group": "typo-missing", "top": "Ragavan, Nimble Pilferer" },
+
+    { "text": "counterspelll", "group": "typo-extra", "top": "Counterspell", "confident": true },
+    { "text": "brainstorrm", "group": "typo-extra", "top": "Brainstorm", "confident": true },
+    {
+      "text": "lightningg bolt",
+      "group": "typo-extra",
+      "top": "Lightning Bolt",
+      "confident": true
+    },
+    { "text": "rhystic studdy", "group": "typo-extra", "top": "Rhystic Study", "confident": true },
+    { "text": "path to exxile", "group": "typo-extra", "top": "Path to Exile", "confident": true },
+    { "text": "sol rinng", "group": "typo-extra", "top": "Sol Ring" },
+
+    { "text": "thoughtsieze", "group": "typo-swapped", "top": "Thoughtseize", "confident": true },
+    { "text": "counterpsell", "group": "typo-swapped", "top": "Counterspell", "confident": true },
+    {
+      "text": "bonecrusher gaint",
+      "group": "typo-swapped",
+      "top": "Bonecrusher Giant // Stomp",
+      "confident": true
+    },
+    {
+      "text": "craterhoof behmeoth",
+      "group": "typo-swapped",
+      "top": "Craterhoof Behemoth",
+      "confident": true
+    },
+    { "text": "rhsytic study", "group": "typo-swapped", "top": "Rhystic Study", "confident": true },
+    { "text": "brainstrom", "group": "typo-swapped", "top": "Brainstorm" },
+
+    { "text": "lightning bolf", "group": "typo-wrong", "top": "Lightning Bolt", "confident": true },
+    { "text": "counterspall", "group": "typo-wrong", "top": "Counterspell", "confident": true },
+    { "text": "arcane signat", "group": "typo-wrong", "top": "Arcane Signet", "confident": true },
+    { "text": "esper sentinal", "group": "typo-wrong", "top": "Esper Sentinel", "confident": true },
+    {
+      "text": "smothering tythe",
+      "group": "typo-wrong",
+      "top": "Smothering Tithe",
+      "confident": true
+    },
+    { "text": "cyclonic rist", "group": "typo-wrong", "top": "Cyclonic Rift", "confident": true },
+
+    {
+      "text": "smugglers copter",
+      "group": "punctuation",
+      "top": "Smuggler's Copter",
+      "confident": true
+    },
+    { "text": "urzas saga", "group": "punctuation", "top": "Urza's Saga", "confident": true },
+    {
+      "text": "jace the mind sculptor",
+      "group": "punctuation",
+      "top": "Jace, the Mind Sculptor",
+      "confident": true
+    },
+    {
+      "text": "sensei’s divining top",
+      "group": "punctuation",
+      "top": "Sensei's Divining Top",
+      "confident": true
+    },
+    {
+      "text": "will o the wisp",
+      "group": "punctuation",
+      "top": "Will-o'-the-Wisp",
+      "confident": true
+    },
+    {
+      "text": "sword of fire and ice",
+      "group": "punctuation",
+      "top": "Sword of Fire and Ice",
+      "confident": true
+    },
+    {
+      "text": "kiki jiki",
+      "group": "punctuation",
+      "top": "Kiki-Jiki, Mirror Breaker",
+      "confident": false
+    },
+
+    { "text": "seance", "group": "accents", "top": "Séance", "confident": true },
+    { "text": "juzam djinn", "group": "accents", "top": "Juzám Djinn", "confident": true },
+    { "text": "Æther Vial", "group": "accents", "top": "Aether Vial", "confident": true },
+    { "text": "nazgul", "group": "accents", "top": "Nazgûl", "confident": true },
+    { "text": "lim dul", "group": "accents", "top": "Lim-Dûl's Vault", "confident": false },
+    { "text": "eowyn", "group": "accents", "confident": false },
+
+    { "text": "fire ice", "group": "split", "top": "Fire // Ice", "confident": true },
+    { "text": "fire // ice", "group": "split", "top": "Fire // Ice", "confident": true },
+    { "text": "wear tear", "group": "split", "top": "Wear // Tear", "confident": true },
+    { "text": "commit memory", "group": "split", "top": "Commit // Memory", "confident": true },
+    { "text": "memory", "group": "split", "top": "Commit // Memory", "confident": true },
+
+    {
+      "text": "insectile",
+      "group": "back-face",
+      "top": "Delver of Secrets // Insectile Aberration",
+      "confident": true
+    },
+    {
+      "text": "insectile aberration",
+      "group": "back-face",
+      "top": "Delver of Secrets // Insectile Aberration",
+      "confident": true
+    },
+    {
+      "text": "ravager of the fells",
+      "group": "back-face",
+      "top": "Huntmaster of the Fells // Ravager of the Fells",
+      "confident": true
+    },
+    {
+      "text": "agadeem the undercrypt",
+      "group": "back-face",
+      "top": "Agadeem's Awakening // Agadeem, the Undercrypt",
+      "confident": true
+    },
+    {
+      "text": "nicol bolas the arisen",
+      "group": "back-face",
+      "top": "Nicol Bolas, the Ravager // Nicol Bolas, the Arisen",
+      "confident": true
+    },
+    {
+      "text": "stomp",
+      "group": "back-face",
+      "top": "Bonecrusher Giant // Stomp",
+      "confident": true
+    },
+
+    {
+      "text": "circle of protection: red",
+      "group": "colon",
+      "top": "Circle of Protection: Red",
+      "confident": true
+    },
+    {
+      "text": "circle of protection red",
+      "group": "colon",
+      "top": "Circle of Protection: Red",
+      "confident": true
+    },
+    { "text": "summon: bahamut", "group": "colon", "top": "Summon: Bahamut", "confident": true },
+    { "text": "summon bahamut", "group": "colon", "top": "Summon: Bahamut", "confident": true },
+    {
+      "text": "vault 12: the necropolis",
+      "group": "colon",
+      "top": "Vault 12: The Necropolis",
+      "confident": true
+    },
+
+    { "text": "so", "group": "short", "top": "Sol Ring", "confident": false },
+    { "text": "li", "group": "short", "top": "Lightning Greaves", "confident": false },
+    { "text": "zz", "group": "short", "top": "Zzzyxas's Abyss", "confident": false },
+    { "text": "el", "group": "short", "top": "Elvish Mystic", "confident": false },
+    { "text": "ow", "group": "short", "top": "Ow", "confident": true },
+
+    { "text": "bolt", "group": "ambiguous", "top": "Bolt Bend", "confident": false },
+    { "text": "lightn", "group": "ambiguous", "top": "Lightning Greaves", "confident": false },
+    { "text": "thrax", "group": "ambiguous", "confident": false },
+    { "text": "jace", "group": "ambiguous", "confident": false },
+    { "text": "atraxa", "group": "ambiguous", "confident": false },
+    { "text": "dockside", "group": "ambiguous", "confident": false },
+    { "text": "tarmo", "group": "ambiguous", "confident": false },
+
+    { "text": "t:goblin", "group": "syntax", "mode": "syntax" },
+    { "text": "-bolt", "group": "syntax", "mode": "syntax" },
+    { "text": "\"bolt\"", "group": "syntax", "mode": "syntax" },
+    { "text": "!bolt", "group": "syntax", "mode": "syntax" },
+    { "text": "bolt or shock", "group": "syntax", "mode": "syntax" },
+    { "text": "lightning bolt t:instant", "group": "syntax", "mode": "syntax" },
+    { "text": "usd<5", "group": "syntax", "mode": "syntax" },
+    { "text": "lightning \"bolt", "group": "syntax", "mode": "syntax" },
+
+    {
+      "text": "lightning bolt",
+      "group": "extras",
+      "top": "Lightning Bolt",
+      "confident": true,
+      "absent": ["Lightning Bolt // Lightning Bolt"]
+    },
+    {
+      "text": "goblin",
+      "group": "extras",
+      "top": "_____ Goblin",
+      "confident": true,
+      "absent": ["Goblin"]
+    },
+    {
+      "text": "elspeth knight errant",
+      "group": "extras",
+      "top": "Elspeth, Knight-Errant",
+      "confident": true,
+      "absent": ["Elspeth, Knight-Errant Emblem"]
+    },
+    { "text": "treasure", "group": "extras", "confident": false, "absent": ["Treasure"] },
+    { "text": "clue", "group": "extras", "confident": false, "absent": ["Clue"] },
+    { "text": "tazeem", "group": "extras", "confident": false, "absent": ["Tazeem"] }
+  ],
+  "heldOut": [
+    { "text": "exile", "group": "exact", "top": "Exile", "confident": true },
+    { "text": "opt", "group": "exact", "top": "Opt", "confident": true },
+    { "text": "PATH TO EXILE", "group": "exact", "top": "Path to Exile", "confident": true },
+
+    { "text": "esper sent", "group": "prefix", "top": "Esper Sentinel", "confident": true },
+    { "text": "mana cry", "group": "prefix", "top": "Mana Crypt", "confident": true },
+    { "text": "smothering", "group": "prefix", "top": "Smothering Tithe", "confident": false },
+    { "text": "teferis prot", "group": "prefix", "top": "Teferi's Protection", "confident": false },
+
+    {
+      "text": "pilferer",
+      "group": "word-prefix",
+      "top": "Ragavan, Nimble Pilferer",
+      "confident": false
+    },
+    { "text": "ur dragon", "group": "word-prefix", "top": "The Ur-Dragon", "confident": false },
+    {
+      "text": "plowshares",
+      "group": "word-prefix",
+      "top": "Swords to Plowshares",
+      "confident": false
+    },
+
+    { "text": "aterhoof", "group": "infix", "top": "Craterhoof Behemoth", "confident": true },
+    { "text": "oltwing", "group": "infix", "top": "Boltwing Marauder", "confident": true },
+    {
+      "text": "onecrusher giant",
+      "group": "infix",
+      "top": "Bonecrusher Giant // Stomp",
+      "confident": true
+    },
+    { "text": "ftblade", "group": "infix", "confident": false },
+
+    { "text": "conterspell", "group": "typo-missing", "top": "Counterspell", "confident": true },
+    {
+      "text": "esper sentnel",
+      "group": "typo-missing",
+      "top": "Esper Sentinel",
+      "confident": true
+    },
+    {
+      "text": "smotherng tithe",
+      "group": "typo-missing",
+      "top": "Smothering Tithe",
+      "confident": true
+    },
+    {
+      "text": "sheoldred the apocalyse",
+      "group": "typo-missing",
+      "top": "Sheoldred, the Apocalypse",
+      "confident": true
+    },
+
+    { "text": "arcanne signet", "group": "typo-extra", "top": "Arcane Signet", "confident": true },
+    { "text": "the one rring", "group": "typo-extra", "top": "The One Ring", "confident": true },
+    { "text": "demonic tuttor", "group": "typo-extra", "top": "Demonic Tutor", "confident": true },
+    { "text": "cultivatte", "group": "typo-extra", "top": "Cultivate", "confident": true },
+
+    {
+      "text": "lightinng bolt",
+      "group": "typo-swapped",
+      "top": "Lightning Bolt",
+      "confident": true
+    },
+    {
+      "text": "sylvan lirbary",
+      "group": "typo-swapped",
+      "top": "Sylvan Library",
+      "confident": true
+    },
+    {
+      "text": "snapcatser mage",
+      "group": "typo-swapped",
+      "top": "Snapcaster Mage",
+      "confident": true
+    },
+    { "text": "cultviate", "group": "typo-swapped", "top": "Cultivate", "confident": true },
+
+    { "text": "rhystic stady", "group": "typo-wrong", "top": "Rhystic Study", "confident": true },
+    {
+      "text": "fierce guardianshop",
+      "group": "typo-wrong",
+      "top": "Fierce Guardianship",
+      "confident": true
+    },
+    {
+      "text": "jace the mind sculpter",
+      "group": "typo-wrong",
+      "top": "Jace, the Mind Sculptor",
+      "confident": true
+    },
+    { "text": "mana vsult", "group": "typo-wrong", "top": "Mana Vault" },
+
+    { "text": "gaea's cradle", "group": "punctuation", "top": "Gaea's Cradle", "confident": true },
+    {
+      "text": "ach hans run",
+      "group": "punctuation",
+      "top": "\"Ach! Hans, Run!\"",
+      "confident": true
+    },
+    {
+      "text": "sakura tribe elder",
+      "group": "punctuation",
+      "top": "Sakura-Tribe Elder",
+      "confident": true
+    },
+    { "text": "thought seize", "group": "punctuation", "top": "Thoughtseize", "confident": true },
+
+    {
+      "text": "marton stromgald",
+      "group": "accents",
+      "top": "Márton Stromgald",
+      "confident": true
+    },
+    {
+      "text": "lim-dûl the necromancer",
+      "group": "accents",
+      "top": "Lim-Dûl the Necromancer",
+      "confident": true
+    },
+    { "text": "theoden", "group": "accents", "top": "Théoden, King of Rohan", "confident": true },
+    { "text": "deja vu", "group": "accents", "top": "Déjà Vu", "confident": true },
+
+    { "text": "boom bust", "group": "split", "top": "Boom // Bust", "confident": true },
+    { "text": "dead gone", "group": "split", "top": "Dead // Gone", "confident": true },
+    { "text": "turn burn", "group": "split", "top": "Turn // Burn", "confident": true },
+
+    {
+      "text": "emeria shattered skyclave",
+      "group": "back-face",
+      "top": "Emeria's Call // Emeria, Shattered Skyclave",
+      "confident": true
+    },
+    {
+      "text": "azcanta the sunken ruin",
+      "group": "back-face",
+      "top": "Search for Azcanta // Azcanta, the Sunken Ruin",
+      "confident": true
+    },
+    {
+      "text": "erayos essence",
+      "group": "back-face",
+      "top": "Erayo, Soratami Ascendant // Erayo's Essence",
+      "confident": true
+    },
+    {
+      "text": "westvale",
+      "group": "back-face",
+      "top": "Westvale Abbey // Ormendahl, Profane Prince",
+      "confident": false
+    },
+
+    {
+      "text": "ultimate magic: holy",
+      "group": "colon",
+      "top": "Ultimate Magic: Holy",
+      "confident": true
+    },
+    {
+      "text": "sidequest: raise a chocobo",
+      "group": "colon",
+      "top": "Sidequest: Raise a Chocobo // Black Chocobo",
+      "confident": true
+    },
+    { "text": "summon:shiva", "group": "colon", "top": "Summon: Shiva", "confident": true },
+
+    { "text": "go", "group": "short", "top": "Godless Shrine", "confident": false },
+    { "text": "ur", "group": "short", "confident": false },
+
+    { "text": "teferi", "group": "ambiguous", "confident": false },
+    { "text": "sword of", "group": "ambiguous", "confident": false },
+    { "text": "llanowar", "group": "ambiguous", "confident": false },
+
+    { "text": "o:flying", "group": "syntax", "mode": "syntax" },
+    { "text": "is:commander", "group": "syntax", "mode": "syntax" },
+    { "text": "f:modern bolt", "group": "syntax", "mode": "syntax" },
+    { "text": "name:bolt", "group": "syntax", "mode": "syntax" },
+
+    {
+      "text": "experience",
+      "group": "extras",
+      "top": "Near-Death Experience",
+      "confident": true,
+      "absent": ["Experience"]
+    },
+    { "text": "food", "group": "extras", "confident": false, "absent": ["Food"] },
+    { "text": "soldier", "group": "extras", "confident": false, "absent": ["Soldier"] },
+    { "text": "the monarch", "group": "extras", "confident": false, "absent": ["The Monarch"] },
+    { "text": "eldrazi spawn", "group": "extras", "confident": false, "absent": ["Eldrazi Spawn"] }
+  ]
+}

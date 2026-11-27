@@ -23,6 +23,7 @@
     "import:tags": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/tags.ts",
     "import:shops": "tsx src/imports/shops.ts",
     "search": "tsx src/db/search/command.ts",
+    "eval:suggest": "tsx src/tools/eval-suggest.ts",
     "deck": "tsx src/lib/deck/command.ts",
     "dev-stock": "tsx src/db/search/dev-stock.ts",
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
