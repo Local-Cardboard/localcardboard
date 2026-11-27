@@ -10,7 +10,6 @@ import {
   cardStock,
   type ShopStock,
   type ShopStockLine,
-  stockSummary,
   stockSummaryOfShown,
   writeShopStock,
 } from "@/db/stock";
@@ -34,14 +33,6 @@ import {
   tulsaArea,
   twoCardReversibleLine,
 } from "./search-fixtures";
-
-// The stock module (decisions 7, 62 and 80): its write, one shop's whole stock from one
-// source at a time, and its reads: the stock summary and a card's stock for its page,
-// which give the stock lines that count, and the summary search reads
-// (stockSummaryOfShown), which gives the in-stock lines at counted shops, and the stock
-// lines that count once joined to shown printings. The write's tests read every stored
-// line back with SQL where they need what no read gives: a line's source, and the lines
-// out of stock or at a shop that isn't counted.
 
 let database: TestDatabase;
 
@@ -638,21 +629,6 @@ const setOf = new Map(
   }),
 );
 const reads: [string, (area?: Area) => Promise<string[]>][] = [
-  [
-    "the stock summary",
-    async (area) =>
-      (
-        await database.rows<{ line: string }>(
-          sql`SELECT concat_ws(' ', shop.slug, card_printing.name, card_printing.set_code,
-              summary.finish) AS line
-            FROM ${stockSummary({ area })} AS summary
-            JOIN shop ON shop.id = summary.shop_id
-            JOIN card_printing ON card_printing.scryfall_id = summary.scryfall_id`,
-        )
-      )
-        .map(({ line }) => line)
-        .sort(),
-  ],
   [
     "search's summary, joined to shown printings",
     async (area) =>
