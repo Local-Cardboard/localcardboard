@@ -27,7 +27,7 @@ $V launch          # the database only: enough for search, stock and imports
 $V launch --web    # the database and the dev site
 ```
 
-- The database is `lcb_verify_<name>`, where the name is the checkout folder's in lower case with every other character turned into `_` (`doctor` prints it), a copy of the development database `localcardboard` (about 110,000 printings, 16 shops, made-up stock at each). The copy takes 8 to 20 seconds. `LCB_VERIFY_SOURCE_DB` names another database to copy.
+- The database is `lcb_verify_<name>`, where the name is the checkout folder's in lower case with every other character turned into `_` (`doctor` prints it), a copy of the development database `localcardboard` (about 110,000 printings, 16 shops, made-up stock at each). The copy takes 8 to 20 seconds. While another session is connected to `localcardboard`, launch copies it with `pg_dump` instead, which takes 1 to 1.5 minutes. A copy that fails is dropped and launch exits 1. `LCB_VERIFY_SOURCE_DB` names another database to copy.
 - Launch then runs this checkout's `db:migrate`, so a migration under test is applied to the copy and never to `localcardboard`.
 - `--empty` starts instead from an empty database with this checkout's migrations and the shop file loaded: no cards, no stock. Use it for an import's first run.
 - `--fresh` builds everything from nothing on a machine with no development database: migrations, `import:shops`, `import:scryfall`, `import:prices`, `import:tags`, `dev-stock`. It downloads Scryfall's and MTGJSON's files (about 150 MB) and takes about three and a half minutes. Don't use it where a development database exists.
@@ -43,7 +43,7 @@ Teardown is `$V cleanup` (below).
 $V doctor
 ```
 
-Read-only. Run it first whenever anything looks off. It prints the checkout, the run folder, the database with its applied and expected migration counts, the row counts, whether the commit moved since launch, and whether the dev site is this run's own and answering. It exits 1 when the database is missing or behind on migrations, or the site is down.
+Read-only. Run it first whenever anything looks off. It prints the checkout, the run folder, the database with its applied and expected migration counts, the row counts, whether the commit moved since launch, and whether the dev site is this run's own and answering. It exits 1 when the database is missing, behind on migrations or without printings (unless launched with `--empty`), or the site is down.
 
 ## Drive
 

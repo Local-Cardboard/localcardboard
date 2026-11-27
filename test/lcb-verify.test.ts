@@ -311,3 +311,117 @@ describe("lcb-verify.sh", () => {
     });
   });
 });
+
+describe("lcb-verify.sh launch", () => {
+  const script = resolve(".claude/skills/verify-localcardboard/scripts/lcb-verify.sh");
+  const migrations = readdirSync("drizzle", { withFileTypes: true }).filter((entry) =>
+    entry.isDirectory(),
+  ).length;
+  const fakePostgres = {
+    createdb: `#!/bin/sh
+if [ "$1" = -T ]; then
+  if [ -n "$FAKE_SOURCE_IN_USE" ]; then
+    echo "createdb: error: source database \\"$2\\" is being accessed by other users" >&2
+    exit 1
+  fi
+  shift 2
+fi
+touch "$FAKE_SERVER/$1"
+`,
+    dropdb: '#!/bin/sh\nrm "$FAKE_SERVER/$1"\n',
+    pg_dump: `#!/bin/sh
+if [ -n "$FAKE_DUMP_ERROR" ]; then echo "pg_dump: error: $FAKE_DUMP_ERROR" >&2; exit 1; fi
+echo 'CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;'
+case " $* " in *" --no-comments "*) ;; *) echo "COMMENT ON EXTENSION pg_trgm IS 'text similarity';" ;; esac
+echo 'CREATE TABLE public.card_printing (scryfall_id uuid);'
+case " $* " in *" --exclude-table-data=public.spatial_ref_sys "*) ;; *) echo 'COPY public.spatial_ref_sys (srid) FROM stdin;' ;; esac
+`,
+    psql: `#!/bin/sh
+sql=
+while [ $# -gt 0 ]; do
+  case $1 in -c | -Atc) sql=$2; shift ;; esac
+  shift
+done
+case $sql in
+'')
+  case $(cat) in
+  *'COMMENT ON EXTENSION'*) echo 'ERROR:  must be owner of extension pg_trgm' >&2; exit 3 ;;
+  *'COPY public.spatial_ref_sys'*) echo 'ERROR:  permission denied for table spatial_ref_sys' >&2; exit 3 ;;
+  esac ;;
+*pg_database*) name=\${sql#*datname = \\'}; [ -f "$FAKE_SERVER/\${name%\\'}" ] && echo 1 ;;
+*__drizzle_migrations*) echo "$FAKE_MIGRATIONS" ;;
+*card_printing*) echo "$FAKE_PRINTINGS" ;;
+esac
+exit 0
+`,
+  };
+  let folder: string;
+  let bin: string;
+
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), "lcb-verify-"));
+    bin = join(folder, "bin");
+    mkdirSync(bin);
+    for (const [name, body] of Object.entries(fakePostgres)) {
+      writeFileSync(join(bin, name), body, { mode: 0o755 });
+    }
+    writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    mkdirSync(join(folder, "server"));
+    writeFileSync(join(folder, "server", "cards"), "");
+  });
+
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  const lcbVerify = (args: string[], fake: Record<string, string> = {}) => {
+    const ran = spawnSync("bash", [script, ...args], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        LCB_VERIFY_HOME: join(folder, "runs"),
+        LCB_VERIFY_SOURCE_DB: "cards",
+        PGHOST: join(folder, "no-server"),
+        FAKE_SERVER: join(folder, "server"),
+        FAKE_MIGRATIONS: String(migrations),
+        FAKE_PRINTINGS: "110000",
+        ...fake,
+      },
+      timeout: 30_000,
+    });
+    return { code: ran.status, stdout: ran.stdout, stderr: ran.stderr };
+  };
+
+  it("copies a source in use with pg_dump, leaving out what only the extensions' owner may write", () => {
+    const launched = lcbVerify(["launch"], { FAKE_SOURCE_IN_USE: "1" });
+    expect(launched).toMatchObject({ code: 0, stderr: "" });
+    expect(launched.stdout).toMatch(/^copied cards to lcb_verify_\w+ with pg_dump/);
+  });
+
+  it("drops a copy pg_dump couldn't finish, so the next launch copies again", () => {
+    const failed = lcbVerify(["launch"], {
+      FAKE_SOURCE_IN_USE: "1",
+      FAKE_DUMP_ERROR: "connection to server lost",
+    });
+    expect(failed.code).not.toBe(0);
+    expect(failed.stderr).toContain("pg_dump: error: connection to server lost");
+    expect(failed.stdout).not.toContain("rows ");
+    expect(lcbVerify(["doctor"])).toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining("database   MISSING"),
+    });
+    expect(lcbVerify(["launch"])).toMatchObject({
+      code: 0,
+      stdout: expect.stringMatching(/^copied cards to lcb_verify_\w+\n/),
+    });
+  });
+
+  it("fails a copy with no printings, and not an --empty database", () => {
+    const empty = lcbVerify(["launch"], { FAKE_PRINTINGS: "0" });
+    expect(empty.code).toBe(1);
+    expect(empty.stdout).toMatch(/\n {11}NO PRINTINGS: /);
+    expect(lcbVerify(["cleanup"]).code).toBe(0);
+    expect(lcbVerify(["launch", "--empty"], { FAKE_PRINTINGS: "0" }).code).toBe(0);
+  });
+});
