@@ -39,6 +39,26 @@ const throughGlobalObject = [
   "export const { window: { fetch: get } } = globalThis;",
   "export const take = (to: { fetch?: unknown }) => ({ fetch: to.fetch } = window);",
   "export const pick = ({ fetch: get } = self.window) => get;",
+  // A const that keeps a global object, or one taken from another.
+  'const g = globalThis;\nexport const get = () => g.fetch("https://api.scryfall.com/sets");',
+  'const g = window as Window;\nexport const get = () => g["fetch"]("https://api.scryfall.com/sets");',
+  "const g = globalThis;\nconst w = g.window;\nexport const { fetch } = w;",
+  'const { window: w } = globalThis;\nexport const get = () => w.fetch("https://api.scryfall.com/sets");',
+];
+// The browser's other ways to send a request, which could go anywhere, our own routes
+// included: lint refuses them in all of src.
+const otherRequests = [
+  'export const get = () => {\n  const request = new XMLHttpRequest();\n  request.open("GET", "https://api.scryfall.com/sets");\n  request.send();\n};',
+  'export const events = () => new EventSource("https://api.scryfall.com/sets");',
+  'export const events = () => new EventSource("/api/suggest?q=bolt");',
+  'export const events = () => new window.EventSource("https://api.scryfall.com/sets");',
+  'export const beacon = () => navigator.sendBeacon("https://api.scryfall.com/sets");',
+  'export const beacon = () => navigator.sendBeacon("/api/suggest?q=bolt");',
+  'export const beacon = () => globalThis.window.navigator["sendBeacon"]("/api/suggest");',
+  "export const { sendBeacon } = navigator;",
+  "export const { navigator: { sendBeacon: beacon } } = window;",
+  'const n = navigator;\nexport const beacon = () => n.sendBeacon("https://api.scryfall.com/sets");',
+  'const { navigator: n } = self;\nexport const beacon = () => n.sendBeacon("/api/suggest");',
 ];
 const otherFetch = [
   "export type Options = { fetch?: typeof fetch };",
@@ -46,6 +66,14 @@ const otherFetch = [
   "export const call = (fetch: (url: string) => void) => fetch('x');",
   "export const take = (options: { fetch?: typeof fetch }) => options.fetch;",
   "export const take = (window: { fetch: () => void }) => window.fetch;",
+  // A const that keeps a global object but takes something else from it, and a
+  // parameter of the same name.
+  "const holder = globalThis as { gate?: number };\nexport const gate = () => holder.gate;",
+  "const g = globalThis;\nexport const call = (g: { fetch: () => void }) => g.fetch();\nexport const all = g;",
+  // The rest of navigator, and a sendBeacon that isn't the browser's.
+  "export const copy = (text: string) => navigator.clipboard.writeText(text);",
+  "const n = window.navigator;\nexport const agent = () => n.userAgent;",
+  "export const send = (navigator: { sendBeacon: (url: string) => boolean }) => navigator.sendBeacon('x');",
 ];
 const localFetch = 'export const get = () => fetch("http://127.0.0.1:3000/");';
 // Next runs a page, layout, template and default, and a route handler, on the server.
@@ -176,8 +204,12 @@ const cases = [
     { path: "src/lib/mtgjson/files.ts", code },
     { path: "src/imports/prices.ts", code },
   ]),
+  ...otherRequests.flatMap((code) => [
+    { path: "src/lib/mtgjson/files.ts", code },
+    { path: "src/imports/prices.ts", code },
+  ]),
   ...clientModules.flatMap((path) =>
-    [...ownRoutes, ...otherAddresses, ...throughGlobalObject].map((code) => ({
+    [...ownRoutes, ...otherAddresses, ...throughGlobalObject, ...otherRequests].map((code) => ({
       path,
       code: USE_CLIENT + code,
     })),
@@ -240,12 +272,17 @@ describe("HTTP from the server code", () => {
     expect(errors("src/imports/prices.ts", code)).toEqual([HTTP]);
   });
 
+  it.each(otherRequests)("refuses the browser's other requests: %s", (code) => {
+    expect(errors("src/lib/mtgjson/files.ts", code)).toEqual([HTTP]);
+    expect(errors("src/imports/prices.ts", code)).toEqual([HTTP]);
+  });
+
   it.each(clientModules)("allows %s, starting with use client, our own routes", (path) => {
     for (const code of ownRoutes) expect(errors(path, USE_CLIENT + code), code).toEqual([]);
   });
 
   it.each(clientModules)("refuses %s, starting with use client, any other fetch", (path) => {
-    for (const code of [...otherAddresses, ...throughGlobalObject]) {
+    for (const code of [...otherAddresses, ...throughGlobalObject, ...otherRequests]) {
       expect(errors(path, USE_CLIENT + code), code).toEqual([BARE_FETCH]);
     }
   });
